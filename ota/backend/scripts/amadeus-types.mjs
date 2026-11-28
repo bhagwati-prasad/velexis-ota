@@ -3,7 +3,8 @@
 // (OADR-0001 point 2, task OBE-017).
 //
 // Usage (from ota/backend; `pnpm --filter @velexis/ota-backend amadeus:types` runs it):
-//   node scripts/amadeus-types.mjs                              # docs/amadeus-api/*.json into src/amadeus/generated
+//   node scripts/amadeus-types.mjs                              # docs/amadeus-api/*.json into
+//                                                               # src/supply/adapters/amadeus/generated
 //   node scripts/amadeus-types.mjs --specs <dir> --out <dir>    # other folders (a copy of the layout)
 //
 // Every `<Name>_v<N>_Version_<x.y>_swagger_specification.json` of the specification folder (the 9 files of
@@ -70,7 +71,9 @@ function readOptions(argv) {
     });
     return {
       specs: path.resolve(values.specs ?? path.join(REPO_ROOT, "docs", "amadeus-api")),
-      out: path.resolve(values.out ?? path.join(PACKAGE_DIR, "src", "amadeus", "generated")),
+      out: path.resolve(
+        values.out ?? path.join(PACKAGE_DIR, "src", "supply", "adapters", "amadeus", "generated"),
+      ),
     };
   } catch (err) {
     throw new GenerateError(`${message(err)}\n${USAGE}`);

@@ -1,6 +1,6 @@
 import { AppError } from "@velexis/errors";
 import { describe, expect, it } from "vitest";
-import { CLI_COMMANDS, runCli } from "../cli";
+import { CLI_COMMANDS, runCli } from "../../../cli";
 import { AMADEUS_PING_USAGE, describeFailure, pingArgumentsOf } from "./amadeus-ping.command";
 import { AmadeusConnectionUnusableError } from "./connection-resolver";
 import { AmadeusRateLimitedError } from "./rate-limiter";

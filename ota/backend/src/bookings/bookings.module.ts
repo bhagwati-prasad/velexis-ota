@@ -54,7 +54,7 @@
 // take the process's options: STAFF_ALERT_OPTIONS from `apiStaffAlertOptions` here, `workerStaffAlertOptions` in the
 // worker.
 import { Module } from "@nestjs/common";
-import { AmadeusModule, AmadeusWorkerModule } from "../amadeus/amadeus.module";
+import { AmadeusModule, AmadeusWorkerModule } from "../supply/adapters/amadeus/amadeus.module";
 import { CheckoutRepository } from "../checkout/checkout.repository";
 import { checkoutKeyProvider, TravelerDocuments } from "../checkout/traveler-documents";
 import { BookingAccessContext, BookingAccessGuard } from "../common/auth/booking-access.guard";

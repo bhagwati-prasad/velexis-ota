@@ -42,7 +42,7 @@ components
 | `bookings` | Orchestration, ticketing, [[booking-sync]], [[reconciliation]], change and cancel, my bookings, guest lookup | `bookings`, `booking_*` | both |
 | `documents` | Itinerary and e-ticket receipt PDFs, [[signed-url]] downloads | `booking_documents` | both |
 | `notifications` | [[outbox]], templates, renderer, SMTP mailer, [[staff-alert]] recipients | `notifications`, `notification_templates` | both (send: worker) |
-| `amadeus` | The only Amadeus caller: connection resolver, token provider, [[rate-limit-bucket]]s, timeouts, error mapper, [[supplier-request]] log | `supplier_requests` | both |
+| `supply/adapters/amadeus` | The only Amadeus caller (the folder `src/amadeus` until OBE-111): connection resolver, token provider, [[rate-limit-bucket]]s, timeouts, error mapper; each call writes a [[supplier-request]] row through the common call log `supply/supplier-requests.repository.ts` | `supplier_requests` | both |
 | `console` | Console bookings, [[pnr-import]], queues, customers, supplier log, [[raw-amadeus]], payments; [[staff-action]] writer; review closure; [[queue-poller]] | `staff_actions`, `queue_snapshots` | API (+ poller in worker) |
 | `settings` | Markup and fee rules, storefront settings, pages, assets, templates | settings tables | API |
 | `provisioning` | [[ota-tenant-ops]] consumer, seeds, [[platform-tenant-events]] producer | whole schema (DDL as `velexis_provisioner`) | worker |
@@ -237,7 +237,7 @@ platform-api/tenant-states
 
 | System | Where | How |
 |---|---|---|
-| [[amadeus-enterprise]] | `repo:ota/backend/src/amadeus/amadeus.client.ts` | 12 operations over `fetch` (types generated in `src/amadeus/generated` from `docs/amadeus-api/*.json`); credentials from the tenant's [[supplier-connection]] (Velexis shared account office or OTA-owned), OAuth token cached encrypted (`amadeus:token:*`, single flight `amadeus:tokenlock:*`); token buckets per credential set and per tenant with a background reserve; per-operation timeouts (`repo:ota/backend/src/amadeus/limits.ts`); retries only for reads and token requests; errors mapped in `error-mapper.ts`; every call one redacted `supplier_requests` row; [[office-isolation]] on imports and raw reads |
+| [[amadeus-enterprise]] | `repo:ota/backend/src/supply/adapters/amadeus/amadeus.client.ts` | 12 operations over `fetch` (types generated in `src/supply/adapters/amadeus/generated` from `docs/amadeus-api/*.json`); credentials from the tenant's [[supplier-connection]] (Velexis shared account office or OTA-owned), OAuth token cached encrypted (`amadeus:token:*`, single flight `amadeus:tokenlock:*`); token buckets per credential set and per tenant with a background reserve; per-operation timeouts (`repo:ota/backend/src/supply/adapters/amadeus/limits.ts`); retries only for reads and token requests; errors mapped in `error-mapper.ts`; every call one redacted `supplier_requests` row; [[office-isolation]] on imports and raw reads |
 | Stripe | `repo:ota/backend/src/payments/stripe/stripe.gateway.ts` | PaymentIntents with manual capture ([[payment-intent]]); account modes `velexis` (Velexis account), `connect_standard` (`Stripe-Account` header), `api_keys` (OTA's own keys, decrypted only here); idempotency keys `pi:create:<pay_id>`, `pi:update:<pay_id>:<version>`, `pi:capture:<pay_id>:<amount>` (`…:cancellation:<amount>` for a cancellation's kept amount), `pi:cancel:<pay_id>`, `refund:<rfd_id>`; webhooks on three endpoints. Both test keys must be set (or both empty): the `.env.example` dummies count as set |
 | SMTP | `repo:ota/backend/src/notifications/mailer.gateway.ts` | Nodemailer from the worker only; `From: "<brand>" <MAIL_FROM>`, `Reply-To` support e-mail; Mailpit locally |
 | Storage | `@velexis/db/storage` (local disk under `STORAGE_DIR`) | `tenant_<key>/…` keys; PDFs downloaded through HMAC-signed URLs (`DOCUMENT_URL_KEY_FILE`, 5 min); images public and immutable |
@@ -312,7 +312,7 @@ The API and the worker validate separate schemas. Template: `repo:ota/backend/.e
 | `TEST_DATABASE_ADMIN_URL`, `MAILPIT_API_URL` | tests | Integration harness |
 
 Never in environment variables: Amadeus credentials and OTA Stripe keys (encrypted in platform rows), card data.
-Timeouts and batch sizes are constants (`repo:ota/backend/src/amadeus/limits.ts`, `repo:ota/backend/src/jobs/limits.ts`).
+Timeouts and batch sizes are constants (`repo:ota/backend/src/supply/adapters/amadeus/limits.ts`, `repo:ota/backend/src/jobs/limits.ts`).
 
 ## Testing
 
@@ -372,7 +372,7 @@ a behaviour you suspect.
 | E-mail rendering, sending, recipients of staff alerts | `repo:ota/backend/src/notifications/renderer.ts`, `repo:ota/backend/src/notifications/notifications.processor.ts`, `repo:ota/backend/src/notifications/staff-recipients.ts` |
 | PDF layout | `repo:ota/backend/src/documents/renderers/itinerary.renderer.ts`, `repo:ota/backend/src/documents/renderers/e-ticket-receipt.renderer.ts` |
 | Signed download URLs | `repo:ota/backend/src/documents/signed-url.ts`, `repo:ota/backend/src/documents/files.controller.ts` |
-| Amadeus timeouts, buckets, retries, error mapping | `repo:ota/backend/src/amadeus/limits.ts`, `repo:ota/backend/src/amadeus/rate-limiter.ts`, `repo:ota/backend/src/amadeus/error-mapper.ts`, `repo:ota/backend/src/amadeus/token-provider.ts`, `repo:ota/backend/src/amadeus/connection-resolver.ts` |
+| Amadeus timeouts, buckets, retries, error mapping | `repo:ota/backend/src/supply/adapters/amadeus/limits.ts`, `repo:ota/backend/src/supply/adapters/amadeus/rate-limiter.ts`, `repo:ota/backend/src/supply/adapters/amadeus/error-mapper.ts`, `repo:ota/backend/src/supply/adapters/amadeus/token-provider.ts`, `repo:ota/backend/src/supply/adapters/amadeus/connection-resolver.ts` |
 | Schedules (cron, statuses), batch sizes | `repo:ota/backend/src/jobs/schedulers.ts`, `repo:ota/backend/src/jobs/limits.ts`, `repo:ota/backend/src/jobs/fan-out.ts` |
 | Retention purges | `repo:ota/backend/src/jobs/retention.repository.ts`, `repo:ota/backend/src/shopping/offers-purge.processor.ts` |
 | Provisioning, tenant seeds (default settings, markup, templates) | `repo:ota/backend/src/provisioning/provisioning.service.ts`, `repo:ota/backend/src/provisioning/seeds/storefront-settings.seed.ts`, `repo:ota/backend/src/provisioning/seeds/markup-rules.seed.ts`, `repo:ota/backend/src/provisioning/seeds/templates.seed.ts` |

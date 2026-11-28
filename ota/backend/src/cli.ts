@@ -3,13 +3,14 @@
 // (provisioning/report-migrations.command.ts, the deploy step after the tenant fan-out) and `dev:seed`
 // (dev/dev-seed.command.ts, development only); FIX-W30-OTA adds `tenants:scrub-card-copies`
 // (payments/airline-card/scrub-card-copies.command.ts, the one-off scrub of the card copies stored before
-// FIX-W29-SECURITY); OBE-025 adds `amadeus:ping` (amadeus/amadeus-ping.command.ts, the support check of one OTA's
-// Amadeus connection); OBE-100 adds `secrets:rewrap` (secrets/rewrap.command.ts, the re-wrap of every tenant ciphertext
-// under the current master key, master-key-rotation.md steps 5 and 7). A command's module is loaded only when it runs,
-// so `help` needs neither a configuration nor a connection. Exit codes: 0 success, 1 error or unknown command;
-// `secrets:rewrap` also exits 1 while a value remains under an old master key and 2 on invalid arguments.
+// FIX-W29-SECURITY); OBE-025 adds `amadeus:ping` (supply/adapters/amadeus/amadeus-ping.command.ts, the support check
+// of one OTA's Amadeus connection); OBE-100 adds `secrets:rewrap` (secrets/rewrap.command.ts, the re-wrap of every
+// tenant ciphertext under the current master key, master-key-rotation.md steps 5 and 7). A command's module is loaded
+// only when it runs, so `help` needs neither a configuration nor a connection. Exit codes: 0 success, 1 error or
+// unknown command; `secrets:rewrap` also exits 1 while a value remains under an old master key and 2 on invalid
+// arguments.
 import type { EnvSource } from "@velexis/config";
-import type * as AmadeusPingCommand from "./amadeus/amadeus-ping.command";
+import type * as AmadeusPingCommand from "./supply/adapters/amadeus/amadeus-ping.command";
 import type * as DevSeedCommand from "./dev/dev-seed.command";
 import type * as ScrubCardCopiesCommand from "./payments/airline-card/scrub-card-copies.command";
 import type * as ReportMigrationsCommand from "./provisioning/report-migrations.command";
@@ -66,9 +67,12 @@ function scrubCardCopiesCommand(): Promise<typeof ScrubCardCopiesCommand> {
   return import("./payments/airline-card/scrub-card-copies.command.js");
 }
 
-/** The support check of an OTA's Amadeus connection, loaded when it runs (amadeus/amadeus-ping.command.ts). */
+/**
+ * The support check of an OTA's Amadeus connection, loaded when it runs
+ * (supply/adapters/amadeus/amadeus-ping.command.ts).
+ */
 function amadeusPingCommand(): Promise<typeof AmadeusPingCommand> {
-  return import("./amadeus/amadeus-ping.command.js");
+  return import("./supply/adapters/amadeus/amadeus-ping.command.js");
 }
 
 /** The re-wrap of the tenant ciphertexts under the current master key, loaded when it runs (secrets/rewrap.command.ts). */

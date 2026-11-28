@@ -1,6 +1,6 @@
 // The bodies of `supplier_requests` (OBE-018; db README §8, flows/amadeus-connection-and-tokens.md §6): the shared
-// redactor, then e-mail addresses and phone numbers masked, then the 64 KB limit. The rows themselves, in a tenant
-// schema, are test/integration/amadeus/client.int.test.ts.
+// redactor, then e-mail addresses and phone numbers masked, then the 64 KB limit; and the record's provider in the row
+// (OBE-111). The rows themselves, in a tenant schema, are test/integration/amadeus/client.int.test.ts.
 import { redactPayload } from "@velexis/logger";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -13,6 +13,9 @@ import {
   maskPhone,
   SUPPLIER_REQUEST_BODY_LIMIT_BYTES,
   supplierRequestBody,
+  SupplierRequestsRepository,
+  type SupplierRequestRecord,
+  type TenantTransaction,
 } from "./supplier-requests.repository";
 
 /** A Flight Create Orders body with a passport, a card, an e-mail address and phone numbers (all synthetic). */
@@ -516,5 +519,92 @@ describe("isForeignKeyViolation", () => {
     expect(isForeignKeyViolation(Object.assign(new Error("fk"), { code: "23503" }))).toBe(true);
     expect(isForeignKeyViolation(Object.assign(new Error("unique"), { code: "23505" }))).toBe(false);
     expect(isForeignKeyViolation("23503")).toBe(false);
+  });
+});
+
+// ---- The row of a call (OBE-111: the common call log) ------------------------------------------------------------
+
+/** A record of one call with synthetic values; `overrides` replaces members. */
+function recordOf(overrides: Partial<SupplierRequestRecord> = {}): SupplierRequestRecord {
+  return {
+    id: "sreq_01JD0000000000000000000000",
+    environment: "test",
+    provider: "amadeus",
+    operation: "flights.search",
+    amadeusApi: "FlightOffersSearch",
+    amadeusOperationId: "searchFlightOffers",
+    httpMethod: "POST",
+    path: "/v2/shopping/flight-offers",
+    officeId: "NCE1A0955",
+    httpStatus: 200,
+    outcome: "success",
+    errorCodes: [],
+    durationMs: 12,
+    correlationId: null,
+    requestId: null,
+    requestBody: { sources: ["GDS"] },
+    responseBody: undefined,
+    bookingId: null,
+    searchId: null,
+    staffId: null,
+    ...overrides,
+  };
+}
+
+/** A transaction that keeps what `insertInto(table).values(row).execute()` would write, and writes nothing. */
+function capturingTransaction(): {
+  trx: TenantTransaction;
+  inserted: { table: string; row: Record<string, unknown> }[];
+} {
+  const inserted: { table: string; row: Record<string, unknown> }[] = [];
+  const trx = {
+    insertInto: (table: string) => ({
+      values: (row: Record<string, unknown>) => ({
+        execute: () => {
+          inserted.push({ table, row });
+          return Promise.resolve([]);
+        },
+      }),
+    }),
+  } as unknown as TenantTransaction;
+  return { trx, inserted };
+}
+
+describe("SupplierRequestsRepository.insert [OBE-111]", () => {
+  it("[OBE-111 AC2] stores the record's provider, not a literal of its own", async () => {
+    const { trx, inserted } = capturingTransaction();
+    const repository = new SupplierRequestsRepository();
+
+    await repository.insert(trx, recordOf({ provider: "amadeus" }));
+    // Another value reaches the row as it is (the table's CHECK, not this repository, allows `amadeus` only).
+    await repository.insert(
+      trx,
+      recordOf({ id: "sreq_01JD0000000000000000000001", provider: "other-supplier" }),
+    );
+
+    expect(inserted.map(({ table, row }) => [table, row["id"], row["provider"]])).toEqual([
+      ["supplier_requests", "sreq_01JD0000000000000000000000", "amadeus"],
+      ["supplier_requests", "sreq_01JD0000000000000000000001", "other-supplier"],
+    ]);
+    expect(inserted[0]?.row).toMatchObject({
+      environment: "test",
+      operation: "flights.search",
+      amadeus_api: "FlightOffersSearch",
+      amadeus_operation_id: "searchFlightOffers",
+      redacted: true,
+      request_body: JSON.stringify({ sources: ["GDS"] }),
+      response_body: null,
+      truncated: false,
+    });
+  });
+
+  it("[OBE-111 AC2] takes no record without its supplier: a missing provider does not compile", () => {
+    const { provider, ...withoutProvider } = recordOf();
+    const insertWithout = (trx: TenantTransaction): Promise<void> =>
+      // @ts-expect-error `provider` is required: `pnpm typecheck` fails if this call compiles.
+      new SupplierRequestsRepository().insert(trx, withoutProvider);
+
+    expect(provider).toBe("amadeus");
+    expect(insertWithout).toBeTypeOf("function");
   });
 });

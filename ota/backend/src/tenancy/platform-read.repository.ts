@@ -5,9 +5,9 @@
 // in front of it, and when Redis is down the lookups come here directly. API keys joined in OBE-011 (`apiKeyByPrefix`,
 // for the key verifier), verified storefront domains in OBE-012 (`tenantIdByStorefrontHost`, for the tenant
 // resolver), the Amadeus connection and the shared Amadeus account in OBE-017 (`amadeusConnection`,
-// `amadeusAccountById`, for the connection resolver of src/amadeus/; since OBE-079 with the Velexis account of the
-// connection's environment and the account's offices that serve a tenant, for the releasing-office rule of OTA-owned
-// credentials), the tenants a scheduled job fans out to in
+// `amadeusAccountById`, for the connection resolver of src/supply/adapters/amadeus/; since OBE-079 with the Velexis
+// account of the connection's environment and the account's offices that serve a tenant, for the releasing-office
+// rule of OTA-owned credentials), the tenants a scheduled job fans out to in
 // OBE-024 (`tenantIdsByStatus`, for src/jobs/fan-out.ts), the default payment connection of an environment in OBE-038
 // (`paymentConnection`, for the Stripe gateway of src/payments/), a staff member's membership with its account in
 // OBE-059 (`staffMember`, for the staff sessions of src/identity/staff/), the account modes of a tenant's payment

@@ -1,7 +1,7 @@
 // The supplier log (OBE-066; ota/docs/flows/console-operations.md §2 "Supplier log", db README §8 "Redaction rule for
 // jsonb copies" and §10 "B4 Console" (Diagnostics), the document's consoleListSupplierRequests and
 // ConsoleSupplierRequest): the `supplier_requests` rows of the request's environment, newest first, as the Amadeus
-// client wrote them (amadeus/supplier-requests.repository.ts).
+// client wrote them (supply/supplier-requests.repository.ts).
 //
 // - Filters, AND-ed (list values OR-ed), every query leading with `environment` as the table's indexes do:
 //   `bookingId`, `searchId`, `amadeusApi`, `amadeusOperationId` (exact), `outcome`, `httpStatus`, `errorCode` (one of

@@ -18,7 +18,7 @@
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
-import { AmadeusClient } from "../amadeus/amadeus.client";
+import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import { priceOffer } from "../pricing/pricing-engine";
 import {
   Money,

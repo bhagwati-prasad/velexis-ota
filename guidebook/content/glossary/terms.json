@@ -294,7 +294,7 @@
     ],
     "see": [
       "docs/mvp/adr/0012-amadeus-account-model.md",
-      "ota/backend/src/amadeus/amadeus.client.ts",
+      "ota/backend/src/supply/adapters/amadeus/amadeus.client.ts",
       "docs/amadeus-api"
     ],
     "classOf": "Supplier"
@@ -374,7 +374,7 @@
       "velexis-amadeus-account",
       "supplier-connection"
     ],
-    "see": ["ota/backend/src/amadeus/token-provider.ts"],
+    "see": ["ota/backend/src/supply/adapters/amadeus/token-provider.ts"],
     "classOf": "RedisKeyFamily"
   },
   {
@@ -3562,7 +3562,10 @@
       "retry-after",
       "noeviction-policy"
     ],
-    "see": ["ota/backend/src/amadeus/limits.ts", "ota/backend/src/amadeus/rate-limiter.ts"],
+    "see": [
+      "ota/backend/src/supply/adapters/amadeus/limits.ts",
+      "ota/backend/src/supply/adapters/amadeus/rate-limiter.ts"
+    ],
     "classOf": "RateLimit"
   },
   {
@@ -5094,7 +5097,7 @@
     ],
     "see": [
       "platform/backend/src/supplier-connections/connections.service.ts",
-      "ota/backend/src/amadeus/connection-resolver.ts",
+      "ota/backend/src/supply/adapters/amadeus/connection-resolver.ts",
       "platform/docs/flows/amadeus-connection.md"
     ],
     "classOf": "SupplierConnection"
@@ -5126,7 +5129,7 @@
       "raw-amadeus"
     ],
     "see": [
-      "ota/backend/src/amadeus/supplier-requests.repository.ts",
+      "ota/backend/src/supply/supplier-requests.repository.ts",
       "ota/backend/src/jobs/retention.processor.ts"
     ],
     "classOf": "LogRecord"

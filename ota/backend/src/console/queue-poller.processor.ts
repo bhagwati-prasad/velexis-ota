@@ -33,7 +33,7 @@ import { isAppError } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import type { Job } from "bullmq";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../amadeus/amadeus.client";
+import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import { jobRequestId } from "../bookings/ticketing.processor";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";

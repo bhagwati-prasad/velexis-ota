@@ -100,9 +100,9 @@ import { sql, type TenantSchema } from "@velexis/db";
 import { AppError } from "@velexis/errors";
 import type { Queue } from "bullmq";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../amadeus/amadeus.client";
-import type { AmadeusCallContext } from "../amadeus/call-context";
-import { AmadeusCallError } from "../amadeus/error-mapper";
+import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
+import type { AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
+import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import {
   CheckoutRepository,
   type CheckoutContactRow,

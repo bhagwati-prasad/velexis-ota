@@ -43,7 +43,7 @@ import { startAmadeusStub, stubScenario, type AmadeusStub } from "@velexis/testi
 import { Job, type Queue } from "bullmq";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { REFRESH_THROTTLE_MS } from "../../../src/bookings/allowed-actions";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { BookingsRepository, REFRESH_CLAIM_EVENT } from "../../../src/bookings/bookings.repository";

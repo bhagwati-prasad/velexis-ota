@@ -57,7 +57,7 @@ import { AppError } from "@velexis/errors";
 import type { Job, Queue } from "bullmq";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { OrderRecorder, readCreatedOrder } from "../../../src/bookings/order-recorder";
 import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";

@@ -38,11 +38,11 @@ import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import type { Queue } from "bullmq";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import {
   SupplierRequestsRepository,
   type SupplierRequestRecord,
-} from "../../../src/amadeus/supplier-requests.repository";
+} from "../../../src/supply/supplier-requests.repository";
 import { buildCreateOrderRequest, buildIssueRequest } from "../../../src/bookings/order-request.builder";
 import { newId } from "../../../src/common/ids";
 import { OTA_QUEUE } from "../../../src/common/queues/queue-names";

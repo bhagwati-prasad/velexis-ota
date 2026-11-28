@@ -26,10 +26,10 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import type { Redis } from "ioredis";
-import { Clock } from "../common/clock";
-import { redisKeys, type RedisKey } from "../common/redis/redis.keys";
-import { REDIS_CLIENT } from "../common/redis/redis.module";
-import type { AmadeusEnvironment } from "../tenancy/platform-read.repository";
+import { Clock } from "../../../common/clock";
+import { redisKeys, type RedisKey } from "../../../common/redis/redis.keys";
+import { REDIS_CLIENT } from "../../../common/redis/redis.module";
+import type { AmadeusEnvironment } from "../../../tenancy/platform-read.repository";
 import type { AmadeusCallPriority } from "./call-context";
 import {
   AMADEUS_LIMITS,

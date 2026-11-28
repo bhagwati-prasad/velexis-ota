@@ -58,8 +58,8 @@ import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { aadFor } from "@velexis/crypto";
 import { AppError } from "@velexis/errors";
-import type { ApiConfig } from "../config";
-import { PlatformCache, type CacheParser } from "../tenancy/platform-cache";
+import type { ApiConfig } from "../../../config";
+import { PlatformCache, type CacheParser } from "../../../tenancy/platform-cache";
 import {
   AMADEUS_CREDENTIAL_STATUSES,
   AMADEUS_ENVIRONMENTS,
@@ -71,7 +71,7 @@ import {
   type PlatformAmadeusAccount,
   type PlatformAmadeusAccountOffice,
   type PlatformAmadeusConnection,
-} from "../tenancy/platform-read.repository";
+} from "../../../tenancy/platform-read.repository";
 
 /** The Amadeus Enterprise hosts, when neither an override nor the row names one (rule 5). */
 export const AMADEUS_OFFICIAL_BASE_URLS: Readonly<Record<AmadeusEnvironment, string>> = Object.freeze({

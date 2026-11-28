@@ -33,7 +33,7 @@
 //
 // The API imports `PaymentsModule`, the worker `PaymentsWorkerModule`.
 import { Module } from "@nestjs/common";
-import { AmadeusModule } from "../amadeus/amadeus.module";
+import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { CheckoutModule } from "../checkout/checkout.module";
 import { RequestContext } from "../common/http/request-context";
 import { QueuesModule } from "../common/queues/queues.module";

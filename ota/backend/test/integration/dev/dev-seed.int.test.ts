@@ -25,7 +25,7 @@ import { Redis } from "ioredis";
 import type { PinoLogger } from "nestjs-pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runCli } from "../../../src/cli";
-import { ConnectionResolver } from "../../../src/amadeus/connection-resolver";
+import { ConnectionResolver } from "../../../src/supply/adapters/amadeus/connection-resolver";
 import type { ApiConfig } from "../../../src/config";
 import {
   DEV_OWN_AMADEUS_TENANT,

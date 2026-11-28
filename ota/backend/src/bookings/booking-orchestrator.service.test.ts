@@ -11,7 +11,7 @@ import {
   buildCreatedOrderBody,
   buildOrderRequestInput,
 } from "../../test/builders/bookings";
-import { AmadeusCallError, mapAmadeusError } from "../amadeus/error-mapper";
+import { AmadeusCallError, mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
 import { SensitiveCard } from "../payments/airline-card/sensitive-card";
 import { parseOffer, type ParsedOffer } from "../shopping/offers.mapper";
 import {

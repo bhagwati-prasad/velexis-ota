@@ -4,7 +4,7 @@
 // one offer and its Branded Fares Upsell alternatives (`offer_upsells`, OBE-022); priced offers from Flight Offers
 // Price with their ancillary catalogue and fare rules (`priced_offers`, OBE-023). API only; the worker never imports it.
 import { Module } from "@nestjs/common";
-import { AmadeusModule } from "../amadeus/amadeus.module";
+import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { RequestContext } from "../common/http/request-context";
 import { PricingModule } from "../pricing/pricing.module";
 import { TenancyModule } from "../tenancy/tenancy.module";

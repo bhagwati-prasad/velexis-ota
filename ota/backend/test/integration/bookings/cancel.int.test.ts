@@ -53,8 +53,12 @@ import { uniqueEmail } from "@velexis/testing/mailpit";
 import type { Job, Queue } from "bullmq";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
-import { AMADEUS_LIMITS, DEFAULT_AMADEUS_LIMITS, type AmadeusLimits } from "../../../src/amadeus/limits";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
+import {
+  AMADEUS_LIMITS,
+  DEFAULT_AMADEUS_LIMITS,
+  type AmadeusLimits,
+} from "../../../src/supply/adapters/amadeus/limits";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { localDayOf } from "../../../src/bookings/cancellation-mode";
 import {

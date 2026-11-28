@@ -94,11 +94,11 @@ import {
   type SearchFlightAvailabilitiesRequest,
   type SearchFlightOffersRequest,
   type UpsellAirOffersRequest,
-} from "../amadeus/amadeus.client";
-import { bookingOrderOffice, type AmadeusCallContext } from "../amadeus/call-context";
-import { ConnectionResolver, type TenantOffices } from "../amadeus/connection-resolver";
-import { AmadeusCallError } from "../amadeus/error-mapper";
-import { AMADEUS_OPERATIONS, type AmadeusOperationName } from "../amadeus/limits";
+} from "../supply/adapters/amadeus/amadeus.client";
+import { bookingOrderOffice, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
+import { ConnectionResolver, type TenantOffices } from "../supply/adapters/amadeus/connection-resolver";
+import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
+import { AMADEUS_OPERATIONS, type AmadeusOperationName } from "../supply/adapters/amadeus/limits";
 import { consoleDictionariesOf } from "../bookings/bookings.mapper";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";

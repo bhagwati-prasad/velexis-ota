@@ -36,7 +36,7 @@ import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import type { Queue } from "bullmq";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { orderSegmentsOf } from "../../../src/bookings/order-diff";
 import { buildCreateOrderRequest, buildIssueRequest } from "../../../src/bookings/order-request.builder";

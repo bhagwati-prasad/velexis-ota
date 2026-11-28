@@ -5,7 +5,7 @@
 // stored reason, the flag's staff part and the airline's refusal. No service is called; the flows are proven in test/integration/bookings/cancel.int.test.ts.
 import { AppError } from "@velexis/errors";
 import { describe, expect, it } from "vitest";
-import { AmadeusCallError } from "../amadeus/error-mapper";
+import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import type { PaymentRow } from "../payments/payments.repository";
 import type { BookingChildren, BookingRow } from "./bookings.repository";
 import { localDayOf } from "./cancellation-mode";

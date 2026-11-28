@@ -8,7 +8,10 @@ import { GUARDS_METADATA } from "@nestjs/common/constants";
 import { Reflector } from "@nestjs/core";
 import { AppError, isAppError } from "@velexis/errors";
 import { describe, expect, it } from "vitest";
-import type { ConnectionResolver, ResolvedAmadeusConnection } from "../amadeus/connection-resolver";
+import type {
+  ConnectionResolver,
+  ResolvedAmadeusConnection,
+} from "../supply/adapters/amadeus/connection-resolver";
 import { OPENAPI_OPERATION } from "../common/http/openapi-operation.decorator";
 import {
   NotImplementedController,

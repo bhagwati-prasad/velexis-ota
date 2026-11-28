@@ -36,8 +36,8 @@ import { aadFor, decryptValue, DecryptionError, encryptValue, type KeyProvider }
 import { AppError } from "@velexis/errors";
 import type { Redis } from "ioredis";
 import { PinoLogger } from "nestjs-pino";
-import { redisKeys, type RedisKey } from "../common/redis/redis.keys";
-import { REDIS_CLIENT } from "../common/redis/redis.module";
+import { redisKeys, type RedisKey } from "../../../common/redis/redis.keys";
+import { REDIS_CLIENT } from "../../../common/redis/redis.module";
 import type { ResolvedAmadeusConnection } from "./connection-resolver";
 
 /** Injection token of the process's `KeyProvider` (the KEKs of MASTER_KEY_DIR). */

@@ -1,7 +1,7 @@
 // AmadeusClient (OADR-0001, flows/amadeus-connection-and-tokens.md, ADR-0012; OBE-018): the one entry point of the OTA
-// backend to Amadeus, one method per operation, typed by the generated types of `docs/amadeus-api/` (src/amadeus/
-// generated). Business modules call it with a call context (call-context.ts) and never `fetch` Amadeus themselves
-// (ESLint forbids `fetch` and HTTP client imports outside src/amadeus/).
+// backend to Amadeus, one method per operation, typed by the generated types of `docs/amadeus-api/`
+// (src/supply/adapters/amadeus/generated). Business modules call it with a call context (call-context.ts) and never
+// `fetch` Amadeus themselves (ESLint forbids `fetch` and HTTP client imports outside src/supply/adapters/amadeus/).
 //
 // Every call, in order:
 //   1. checks the call context, and that it names the tenant of the request or job context (the row of step 6 goes to
@@ -39,10 +39,10 @@ import { ConfigService } from "@nestjs/config";
 import { AppError } from "@velexis/errors";
 import { CLS_REQ, ClsService } from "nestjs-cls";
 import { PinoLogger } from "nestjs-pino";
-import { IdGenerator } from "../common/ids";
-import type { ApiConfig } from "../config";
-import { NoTenantContextError, TenantContext } from "../tenancy/tenant-context";
-import { TenantTx } from "../tenancy/tenant-tx";
+import { IdGenerator } from "../../../common/ids";
+import type { ApiConfig } from "../../../config";
+import { NoTenantContextError, TenantContext } from "../../../tenancy/tenant-context";
+import { TenantTx } from "../../../tenancy/tenant-tx";
 import {
   callPriority,
   checkCallContext,
@@ -86,7 +86,7 @@ import {
   isForeignKeyViolation,
   SupplierRequestsRepository,
   type SupplierRequestRecord,
-} from "./supplier-requests.repository";
+} from "../../supplier-requests.repository";
 import { AMADEUS_FETCH, AmadeusTokenRequestError, TokenProvider, type AmadeusFetch } from "./token-provider";
 
 // ---- Types of the operations ---------------------------------------------------------------------------------------
@@ -708,6 +708,7 @@ export class AmadeusClient {
     const record: SupplierRequestRecord = {
       id: this.ids.newId("sreq"),
       environment: context.environment,
+      provider: "amadeus",
       operation: context.operation,
       amadeusApi: spec.api,
       amadeusOperationId: spec.operationId,

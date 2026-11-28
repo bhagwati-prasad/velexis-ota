@@ -138,10 +138,13 @@ import { AppError, toErrorEnvelope } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import type { JobsOptions, Queue } from "bullmq";
 import { PinoLogger } from "nestjs-pino";
-import { AmadeusClient, type AmadeusResponse } from "../amadeus/amadeus.client";
-import { bookingOrderOffice, type AmadeusCallContext } from "../amadeus/call-context";
-import { ConnectionResolver, type ResolvedAmadeusConnection } from "../amadeus/connection-resolver";
-import { AmadeusCallError } from "../amadeus/error-mapper";
+import { AmadeusClient, type AmadeusResponse } from "../supply/adapters/amadeus/amadeus.client";
+import { bookingOrderOffice, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
+import {
+  ConnectionResolver,
+  type ResolvedAmadeusConnection,
+} from "../supply/adapters/amadeus/connection-resolver";
+import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import {
   buildServicesRequest,
   extraNets,

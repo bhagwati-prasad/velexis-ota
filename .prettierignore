@@ -13,7 +13,7 @@ docs/*.html
 packages/api-types/src/generated/
 packages/db/src/generated/
 packages/errors/src/generated/
-ota/backend/src/amadeus/generated/
+ota/backend/src/supply/adapters/amadeus/generated/
 ota/sdk/src/internal/operations.js
 guidebook/dist/
 

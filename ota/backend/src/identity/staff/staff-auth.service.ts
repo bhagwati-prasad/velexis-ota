@@ -75,7 +75,7 @@ import { ConfigService } from "@nestjs/config";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { parseAmadeusConnection, AMADEUS_OFFICE_ID } from "../../amadeus/connection-resolver";
+import { parseAmadeusConnection, AMADEUS_OFFICE_ID } from "../../supply/adapters/amadeus/connection-resolver";
 import { AmadeusTools, type SupplierTool } from "../../console/amadeus-tools.guard";
 import { assertRoleEnvironment, environmentsOf, permissionsOf } from "../../common/auth/roles";
 import { Clock } from "../../common/clock";

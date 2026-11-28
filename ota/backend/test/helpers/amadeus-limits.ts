@@ -8,7 +8,11 @@
 //
 //   api = await createTestApp({ database: db, redis, imports: [journeyAmadeusLimitsModule()] });
 import { Global, Module, type DynamicModule } from "@nestjs/common";
-import { AMADEUS_LIMITS, DEFAULT_AMADEUS_LIMITS, type AmadeusLimits } from "../../src/amadeus/limits";
+import {
+  AMADEUS_LIMITS,
+  DEFAULT_AMADEUS_LIMITS,
+  type AmadeusLimits,
+} from "../../src/supply/adapters/amadeus/limits";
 
 /** The default limits with buckets that a whole integration file cannot empty. */
 export const JOURNEY_AMADEUS_LIMITS: AmadeusLimits = Object.freeze({

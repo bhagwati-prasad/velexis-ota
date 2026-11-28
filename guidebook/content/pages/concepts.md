@@ -153,7 +153,7 @@ Flights come from [[amadeus-enterprise]] (ADR-0012, `repo:docs/mvp/adr/0012-amad
   ([[amadeus-token-cache]]).
 - **Rate limits.** Token buckets in Redis ([[rate-limit-bucket]]): per credential set 20 requests/s (burst 20), per
   tenant 5/s (burst 10), with half of each burst reserved for background work (booking sync) so shoppers keep a share
-  (`repo:ota/backend/src/amadeus/limits.ts`). An empty bucket answers `429 RATE_LIMITED`.
+  (`repo:ota/backend/src/supply/adapters/amadeus/limits.ts`). An empty bucket answers `429 RATE_LIMITED`.
 - **Log.** Every call is a row in `supplier_requests` with redacted bodies (the console's "Supplier log").
 - **Failures** map to `SUPPLIER_TIMEOUT`, `SUPPLIER_UNAVAILABLE`, `SOLD_OUT`, `PRICE_CHANGED`,
   `TRAVELER_DATA_INVALID`… **Order creation is never retried blindly**: a timeout leaves the booking `pending` and the

@@ -6,7 +6,7 @@
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it } from "vitest";
-import { mapAmadeusError, type AmadeusIssue } from "../amadeus/error-mapper";
+import { mapAmadeusError, type AmadeusIssue } from "../supply/adapters/amadeus/error-mapper";
 import { priceOffer } from "../pricing/pricing-engine";
 import type { FeeLine, FeeRule, PricingInput } from "../pricing/pricing.types";
 import { parseOffer } from "../shopping/offers.mapper";

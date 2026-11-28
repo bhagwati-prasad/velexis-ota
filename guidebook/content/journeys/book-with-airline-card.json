@@ -124,7 +124,7 @@
       "data": "The payment stays unpaid (`failed` or `requires_payment_method`); `supplier_requests` shows the refused Flight Create Orders calls.",
       "code": [
         "ota/backend/src/payments/airline-card/abuse-limits.ts",
-        "ota/backend/src/amadeus/error-mapper.ts"
+        "ota/backend/src/supply/adapters/amadeus/error-mapper.ts"
       ]
     },
     {

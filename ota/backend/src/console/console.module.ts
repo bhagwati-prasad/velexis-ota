@@ -45,7 +45,7 @@
 // the module is global, so that AmadeusToolsGuard also runs on HttpModule's 501 routes and the staff sessions answer
 // `ConsoleTenant.supplierTools` by the same rule (identity/staff/staff-auth.service.ts).
 import { Global, Module } from "@nestjs/common";
-import { AmadeusModule } from "../amadeus/amadeus.module";
+import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";
 import { StaffContext, StaffRefusalAudit } from "../common/auth/staff.guard";
 import { loadOpenApiDocument, OpenApiDocument } from "../common/http/openapi-validation.interceptor";

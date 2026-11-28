@@ -9,8 +9,8 @@ import { AppError } from "@velexis/errors";
 import { FakeClock } from "@velexis/testing";
 import type { Redis } from "ioredis";
 import { beforeEach, describe, expect, it } from "vitest";
-import { newId } from "../common/ids";
-import { AMADEUS_BUCKET_TTL_SECONDS, redisKeys } from "../common/redis/redis.keys";
+import { newId } from "../../../common/ids";
+import { AMADEUS_BUCKET_TTL_SECONDS, redisKeys } from "../../../common/redis/redis.keys";
 import { AMADEUS_BACKGROUND_RESERVE, DEFAULT_AMADEUS_LIMITS, type AmadeusLimits } from "./limits";
 import {
   AmadeusRateLimitedError,

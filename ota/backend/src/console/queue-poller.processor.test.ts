@@ -5,7 +5,7 @@
 import { AppError } from "@velexis/errors";
 import type { Job } from "bullmq";
 import { describe, expect, it, vi } from "vitest";
-import type { AmadeusClient } from "../amadeus/amadeus.client";
+import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import type { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import { JOB_BATCH_LIMITS } from "../jobs/limits";

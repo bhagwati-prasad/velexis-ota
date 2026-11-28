@@ -40,7 +40,7 @@ import { DELETED_ADDRESS_KEY_BYTES, deletedAddress } from "../../../src/account/
 import {
   SupplierRequestsRepository,
   type SupplierRequestRecord,
-} from "../../../src/amadeus/supplier-requests.repository";
+} from "../../../src/supply/supplier-requests.repository";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { newId } from "../../../src/common/ids";
 import { redisKeys } from "../../../src/common/redis/redis.keys";
@@ -467,6 +467,7 @@ async function writeCall(record: Partial<SupplierRequestRecord>, time: CallTime 
     await new SupplierRequestsRepository().insert(trx, {
       id,
       environment: "test",
+      provider: "amadeus",
       operation: "checkout.complete",
       amadeusApi: "FlightCreateOrders",
       amadeusOperationId: "createFligtOrders",

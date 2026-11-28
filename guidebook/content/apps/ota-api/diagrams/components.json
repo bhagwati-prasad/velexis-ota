@@ -110,7 +110,7 @@
       "label": "amadeus",
       "group": "integr",
       "kind": "lib",
-      "detail": "`src/amadeus`: the only Amadeus caller: connection resolver, token provider, rate limiter, call context, error mapper, `supplier_requests` log."
+      "detail": "`src/supply/adapters/amadeus`: the only Amadeus caller: connection resolver, token provider, rate limiter, call context, error mapper; its calls go to the `supplier_requests` log through the common call log of `src/supply` (OBE-111)."
     },
     {
       "id": "console",

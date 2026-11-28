@@ -139,7 +139,7 @@ The options of each run are added to `--visitors 10 --searches 200` unless they 
 
 ## 3. The Amadeus buckets: kept
 
-**Decision (OBE-028, 28 October 2026):** the bucket constants of [`ota/backend/src/amadeus/limits.ts`](../backend/src/amadeus/limits.ts) stay as they are:
+**Decision (OBE-028, 28 October 2026):** the bucket constants of [`ota/backend/src/supply/adapters/amadeus/limits.ts`](../backend/src/supply/adapters/amadeus/limits.ts) (in `src/amadeus/` until OBE-111) stay as they are:
 
 - the credential set: 20 per second, burst 20;
 - each tenant: 5 per second, burst 10.

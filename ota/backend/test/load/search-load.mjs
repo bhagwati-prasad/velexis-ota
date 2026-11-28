@@ -173,7 +173,7 @@ const WITHHELD = Object.freeze([
 ]);
 /**
  * The pause between the warm-up and the measured phase: a tenant's bucket refills its burst of 10 in 2 s at 5 per
- * second (src/amadeus/limits.ts), well before the API's pool closes an idle connection (10 s).
+ * second (src/supply/adapters/amadeus/limits.ts), well before the API's pool closes an idle connection (10 s).
  */
 export const BUCKET_REFILL_MS = 3_000;
 /** How long the API may take to answer GET /health/ready, and to stop after SIGTERM before it gets SIGKILL. */

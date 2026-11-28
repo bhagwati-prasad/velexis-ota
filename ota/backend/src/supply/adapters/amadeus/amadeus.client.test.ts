@@ -7,11 +7,15 @@ import { AppError } from "@velexis/errors";
 import type { ClsService } from "nestjs-cls";
 import type { PinoLogger } from "nestjs-pino";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Clock } from "../common/clock";
-import { IdGenerator, newId } from "../common/ids";
-import type { ApiConfig } from "../config";
-import { NoTenantContextError, type RequestTenant, type TenantContext } from "../tenancy/tenant-context";
-import type { TenantTx } from "../tenancy/tenant-tx";
+import { Clock } from "../../../common/clock";
+import { IdGenerator, newId } from "../../../common/ids";
+import type { ApiConfig } from "../../../config";
+import {
+  NoTenantContextError,
+  type RequestTenant,
+  type TenantContext,
+} from "../../../tenancy/tenant-context";
+import type { TenantTx } from "../../../tenancy/tenant-tx";
 import {
   AmadeusClient,
   AmadeusOfficeNotAllowedError,
@@ -36,7 +40,7 @@ import {
   type AmadeusOperationName,
 } from "./limits";
 import type { AmadeusRateLimiter } from "./rate-limiter";
-import type { SupplierRequestRecord, SupplierRequestsRepository } from "./supplier-requests.repository";
+import type { SupplierRequestRecord, SupplierRequestsRepository } from "../../supplier-requests.repository";
 import { AmadeusTokenRequestError, type AmadeusFetch, type TokenProvider } from "./token-provider";
 
 const BASE_URL = "http://127.0.0.1:4900";
@@ -314,6 +318,14 @@ describe("the operations", () => {
     ]);
     expect(JSON.stringify(logs)).not.toContain("originDestinations");
     expect(JSON.stringify(logs)).not.toContain(TOKEN);
+  });
+
+  it("[OBE-111 AC2] names its supplier in the row it records: provider amadeus", async () => {
+    fetchMock.mockResolvedValueOnce(json({ data: [] }, 200));
+
+    await CALLS.searchFlightOffers(client());
+
+    expect(rows.map((row) => row.provider)).toEqual(["amadeus"]);
   });
 
   it("answers a 204 without a body", async () => {

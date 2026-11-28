@@ -57,7 +57,11 @@ import {
 import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { AMADEUS_LIMITS, DEFAULT_AMADEUS_LIMITS, type AmadeusLimits } from "../../../src/amadeus/limits";
+import {
+  AMADEUS_LIMITS,
+  DEFAULT_AMADEUS_LIMITS,
+  type AmadeusLimits,
+} from "../../../src/supply/adapters/amadeus/limits";
 import { BOOKING_TOKEN_PATTERN } from "../../../src/common/auth/booking-access.guard";
 import { CSRF_TOKEN_PATTERN } from "../../../src/common/auth/csrf.guard";
 import { parseBookingTokens, STOREFRONT_COOKIES } from "../../../src/common/http/cookie-writer";

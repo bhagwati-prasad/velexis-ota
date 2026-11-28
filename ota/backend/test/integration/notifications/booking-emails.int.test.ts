@@ -47,7 +47,7 @@ import { mailpit, uniqueEmail, waitForMessage, type MailpitMessage } from "@vele
 import type { Job, Queue } from "bullmq";
 import type { PinoLogger } from "nestjs-pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { BookingUpdatedEmails } from "../../../src/bookings/booking-updated-emails";
 import { BookingsRepository } from "../../../src/bookings/bookings.repository";

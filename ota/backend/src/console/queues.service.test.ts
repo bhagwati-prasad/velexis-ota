@@ -3,7 +3,7 @@
 // against PostgreSQL 16, Redis 7 and the Amadeus stub are in test/integration/console/queues.int.test.ts.
 import { isAppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
-import type { AmadeusClient } from "../amadeus/amadeus.client";
+import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import type { StaffContext } from "../common/auth/staff.guard";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";

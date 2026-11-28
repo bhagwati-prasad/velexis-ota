@@ -64,10 +64,10 @@ import { AppError, isAppError, type FieldError, type OtaErrorCode } from "@velex
 import { holdsCardNumber, redactPayload } from "@velexis/logger";
 import type { Queue } from "bullmq";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../amadeus/amadeus.client";
-import type { AmadeusCallContext } from "../amadeus/call-context";
-import { ConnectionResolver } from "../amadeus/connection-resolver";
-import { AmadeusCallError } from "../amadeus/error-mapper";
+import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
+import type { AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
+import { ConnectionResolver } from "../supply/adapters/amadeus/connection-resolver";
+import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import { BookingsRepository } from "../bookings/bookings.repository";
 import { eventActorOf, OrderRecorder, type CreatedOrder } from "../bookings/order-recorder";
 import {

@@ -36,7 +36,7 @@ import {
 import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { REFRESH_THROTTLE_MS } from "../../../src/bookings/allowed-actions";
 import { newId } from "../../../src/common/ids";
 import { seedDefaultMarkupRule } from "../../../src/provisioning/seeds/markup-rules.seed";

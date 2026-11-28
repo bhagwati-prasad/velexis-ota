@@ -10,7 +10,7 @@
 import { AppError, isAppError } from "@velexis/errors";
 import { holdsCardNumber } from "@velexis/logger";
 import { describe, expect, it } from "vitest";
-import { AmadeusCallError } from "../amadeus/error-mapper";
+import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import {
   AIRLINE_CARD_CHARGE_NOTE,
   closureEventOf,

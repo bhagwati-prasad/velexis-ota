@@ -77,16 +77,16 @@ import type { Insertable, TenantDatabase } from "@velexis/db";
 import { AppError, isAppError, type OtaErrorCode, type SupplierIssue } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient, requestPath, type AmadeusCallInfo } from "../amadeus/amadeus.client";
-import type { AmadeusCallContext } from "../amadeus/call-context";
+import { AmadeusClient, requestPath, type AmadeusCallInfo } from "../supply/adapters/amadeus/amadeus.client";
+import type { AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
 import {
   AMADEUS_OFFICE_ID,
   ConnectionResolver,
   type ResolvedAmadeusConnection,
   type TenantOffices,
-} from "../amadeus/connection-resolver";
-import { AmadeusCallError } from "../amadeus/error-mapper";
-import { AMADEUS_OPERATIONS, type AmadeusOperationName } from "../amadeus/limits";
+} from "../supply/adapters/amadeus/connection-resolver";
+import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
+import { AMADEUS_OPERATIONS, type AmadeusOperationName } from "../supply/adapters/amadeus/limits";
 import { newBookingReference } from "../bookings/booking-reference";
 import { AIRLINE_CANCEL_REASON } from "../bookings/booking-sync.service";
 import { dictionariesOf } from "../bookings/bookings.mapper";

@@ -214,9 +214,9 @@ import { AppError, isAppError, toErrorEnvelope, type OtaErrorCode } from "@velex
 import { UnrecoverableError, type Job, type Queue } from "bullmq";
 import type { Redis } from "ioredis";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../amadeus/amadeus.client";
-import { orderOfficeContext, type AmadeusCallContext } from "../amadeus/call-context";
-import { AmadeusCallError } from "../amadeus/error-mapper";
+import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
+import { orderOfficeContext, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
+import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import { ifMatchSatisfied } from "../checkout/checkout.mapper";
 import { BookingAccessContext } from "../common/auth/booking-access.guard";
 import { Clock } from "../common/clock";

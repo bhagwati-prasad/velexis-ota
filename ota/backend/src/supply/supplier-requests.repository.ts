@@ -1,7 +1,8 @@
 // The `supplier_requests` rows of the tenant (db README §8, flows/amadeus-connection-and-tokens.md §6, OADR-0001
 // point 9; OBE-018): one row per Amadeus call, written by the client in a short tenant transaction of its own after
 // the call. Like every tenant repository it takes the `tenantTx` transaction first, never opens one and never names a
-// schema (ADR-0004).
+// schema (ADR-0004). Since OBE-111 it is the common call log of src/supply/: the record names its supplier in
+// `provider` (the Amadeus client passes `amadeus`, the only value the table's CHECK allows today).
 //
 // Bodies are stored as `supplierRequestBody` makes them (the column comments of tenant.sql):
 //   1. the shared redactor of @velexis/logger (`redactPayload`): document, discount and card numbers masked to their
@@ -26,8 +27,8 @@
 import { Injectable } from "@nestjs/common";
 import type { Insertable, TenantDatabase, Transaction } from "@velexis/db";
 import { redactPayload } from "@velexis/logger";
-import type { AmadeusOutcome } from "./error-mapper";
-import type { AmadeusApi } from "./limits";
+import type { AmadeusOutcome } from "./adapters/amadeus/error-mapper";
+import type { AmadeusApi } from "./adapters/amadeus/limits";
 
 /** The open tenant transaction (`tenantTx`). */
 export type TenantTransaction = Transaction<TenantDatabase>;
@@ -40,6 +41,8 @@ export interface SupplierRequestRecord {
   /** `sreq_…` */
   readonly id: string;
   readonly environment: "test" | "live";
+  /** The supplier the call went to: the row's `provider` (`amadeus`). */
+  readonly provider: string;
   /** The Velexis use case or SDK method (`flights.search`). */
   readonly operation: string;
   /** `Authorization` or the specification of the operation. */
@@ -448,7 +451,7 @@ export class SupplierRequestsRepository {
     const row: Insertable<TenantDatabase["supplier_requests"]> = {
       id: record.id,
       environment: record.environment,
-      provider: "amadeus",
+      provider: record.provider,
       operation: record.operation,
       amadeus_api: record.amadeusApi,
       amadeus_operation_id: record.amadeusOperationId,

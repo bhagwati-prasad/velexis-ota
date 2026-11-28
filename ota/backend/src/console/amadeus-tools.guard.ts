@@ -45,7 +45,7 @@ import { Reflector } from "@nestjs/core";
 import type { OtaOperationId } from "@velexis/api-types/operations";
 import { AppError, isAppError } from "@velexis/errors";
 import type { Request } from "express";
-import { ConnectionResolver } from "../amadeus/connection-resolver";
+import { ConnectionResolver } from "../supply/adapters/amadeus/connection-resolver";
 import { AUTOMATION_SCOPE } from "../common/auth/scope.guard";
 import { ENVIRONMENT_HEADER } from "../common/auth/tenant.guard";
 import { OPENAPI_OPERATION } from "../common/http/openapi-operation.decorator";

@@ -10,8 +10,8 @@
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
-import type { AmadeusClient } from "../amadeus/amadeus.client";
-import { AmadeusCallError } from "../amadeus/error-mapper";
+import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
+import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import type {
   BookingChildren,
   BookingRemarkRow,

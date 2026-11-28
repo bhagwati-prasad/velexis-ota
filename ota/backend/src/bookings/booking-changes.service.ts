@@ -54,9 +54,9 @@ import type { Insertable, TenantDatabase } from "@velexis/db";
 import { AppError, isAppError, type FieldError, type OtaErrorCode } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient, type PatchFlightOrderRequest } from "../amadeus/amadeus.client";
-import { bookingOrderOffice, type AmadeusCallContext } from "../amadeus/call-context";
-import { AmadeusCallError } from "../amadeus/error-mapper";
+import { AmadeusClient, type PatchFlightOrderRequest } from "../supply/adapters/amadeus/amadeus.client";
+import { bookingOrderOffice, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
+import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import { ifMatchSatisfied } from "../checkout/checkout.mapper";
 import {
   contactErrors,

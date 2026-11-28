@@ -148,10 +148,10 @@ import {
   requestPath,
   type IssueFlightOrderRequest,
   type PatchFlightOrderRequest,
-} from "../amadeus/amadeus.client";
-import { bookingOrderOffice, type AmadeusCallContext } from "../amadeus/call-context";
-import { AmadeusCallError } from "../amadeus/error-mapper";
-import { AMADEUS_OPERATIONS } from "../amadeus/limits";
+} from "../supply/adapters/amadeus/amadeus.client";
+import { bookingOrderOffice, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
+import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
+import { AMADEUS_OPERATIONS } from "../supply/adapters/amadeus/limits";
 import {
   createFailureKind,
   pendingBookingOf,

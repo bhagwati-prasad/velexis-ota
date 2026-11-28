@@ -126,7 +126,8 @@
 #      velexis-egress that is not the release's, a failing refresh and an apt source outside the list. velexis-egress
 #      keeps a host's last good addresses while its lookup fails, adds a new answer and keeps the earlier ones for 24
 #      hours, repairs a table changed by hand without touching an emergency opening, and alerts once for a run of
-#      failures. The list names every host of the step packages and the official Amadeus hosts, and no VM-side script
+#      failures. The list names every host of the step packages and the official Amadeus hosts (read from the two
+#      backends' files; a file that is missing, or names no such host, fails the case, OBE-111), and no VM-side script
 #      or unit names GitHub. With a real nft, the same table loads, a second run changes nothing, and check-vm.sh
 #      passes on it and names changes made by hand; without a working nft the test fails ([FIX-W49-SHARED AC4]).
 #      Neither the SMTP password nor the bucket key that velexis-egress reads hosts beside reaches an output (step 7).
@@ -2479,24 +2480,34 @@ fi
 egress_reset
 
 # Step 1 of X-041 from the files: every host the step packages fetches from and the official Amadeus hosts of both
-# backends have a line; no script or unit of the VM names GitHub (the Deploy workflow connects in over SSH).
+# backends have a line; no script or unit of the VM names GitHub (the Deploy workflow connects in over SSH). A file
+# the case reads that is missing fails it (OBE-111): skipping it would check no Amadeus host without saying so. So
+# does a file that names no official Amadeus host (the hosts moved elsewhere), for the same reason.
 missing=""
+unread=""
 has_line() { awk -v h="$1" -v p="$2" '$1 == h && $2 == p && $3 == "tcp" { f = 1 } END { exit !f }' "$DEPLOY/egress/allowed-hosts.conf"; }
 while read -r h; do
   has_line "$h" 443 || missing="$missing $h"
 done < <(grep -vE '^[[:space:]]*#' "$PROVISION" | grep -oE 'https://[a-z0-9.-]+' | sed 's#^https://##' | sort -u)
-for f in "$DEPLOY/../platform/backend/src/config.ts" "$DEPLOY/../ota/backend/src/amadeus/connection-resolver.ts"; do
-  [ -f "$f" ] || continue
+for f in "$DEPLOY/../platform/backend/src/config.ts" "$DEPLOY/../ota/backend/src/supply/adapters/amadeus/connection-resolver.ts"; do
+  hosts=""
+  if [ -f "$f" ]; then
+    hosts="$(grep -oE 'https://[a-z0-9.-]+\.amadeus\.com' "$f" | sed 's#^https://##' | sort -u || true)"
+  fi
+  if [ -z "$hosts" ]; then
+    unread="$unread ${f#"$DEPLOY/../"}"
+    continue
+  fi
   while read -r h; do
     has_line "$h" 443 || missing="$missing $h"
-  done < <(grep -oE 'https://[a-z0-9.-]+\.amadeus\.com' "$f" | sed 's#^https://##' | sort -u)
+  done <<<"$hosts"
 done
 github="$(grep -lE 'github\.com|githubusercontent\.com' "$DEPLOY"/scripts/*.sh "$DEPLOY"/systemd/*.service "$DEPLOY"/systemd/*.timer \
   "$DEPLOY/caddy/Caddyfile" 2>/dev/null | grep -vE '/(pack-release|dev-setup)\.sh$' || true)"
-if [ -z "$missing" ] && [ -z "$github" ] && bash "$DEPLOY/scripts/egress.sh" validate "$DEPLOY/egress/allowed-hosts.conf"; then
+if [ -z "$unread" ] && [ -z "$missing" ] && [ -z "$github" ] && bash "$DEPLOY/scripts/egress.sh" validate "$DEPLOY/egress/allowed-hosts.conf"; then
   pass "allowed-hosts.conf is valid, lists every host of the step packages and the official Amadeus hosts, and no VM-side script or unit names GitHub [X-041]"
 else
-  fail "allowed-hosts.conf lists every host of the step packages and Amadeus (missing:${missing:- none}), and no VM-side file names GitHub (${github:-none}) [X-041]"
+  fail "allowed-hosts.conf lists every host of the step packages and Amadeus (missing:${missing:- none}; files it reads that are missing or name no Amadeus host:${unread:- none}), and no VM-side file names GitHub (${github:-none}) [X-041]"
 fi
 # harden runs the step egress too (step 2 of X-041), but never under VELEXIS_ROOT: read from provision-vm.sh, with the
 # step node before harden, since corepack fetches pnpm from the npm registry that the list leaves out.

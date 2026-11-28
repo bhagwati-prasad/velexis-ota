@@ -59,9 +59,13 @@ import { AppError } from "@velexis/errors";
 import type { Job, Queue } from "bullmq";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
-import { ConnectionResolver } from "../../../src/amadeus/connection-resolver";
-import { AMADEUS_LIMITS, DEFAULT_AMADEUS_LIMITS, type AmadeusLimits } from "../../../src/amadeus/limits";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
+import { ConnectionResolver } from "../../../src/supply/adapters/amadeus/connection-resolver";
+import {
+  AMADEUS_LIMITS,
+  DEFAULT_AMADEUS_LIMITS,
+  type AmadeusLimits,
+} from "../../../src/supply/adapters/amadeus/limits";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { readCreatedOrder } from "../../../src/bookings/order-recorder";
 import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";

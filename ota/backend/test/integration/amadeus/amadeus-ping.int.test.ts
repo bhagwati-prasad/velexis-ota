@@ -19,8 +19,8 @@ import {
 import { createTestDatabase, useRedis, type TestDatabase, type TestRedis } from "@velexis/testing";
 import { startAmadeusStub, TOKEN_OPERATION, type AmadeusStub } from "@velexis/testing/amadeus";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { AMADEUS_PING_OPERATION } from "../../../src/amadeus/amadeus-ping.command";
-import { tokenAad } from "../../../src/amadeus/token-provider";
+import { AMADEUS_PING_OPERATION } from "../../../src/supply/adapters/amadeus/amadeus-ping.command";
+import { tokenAad } from "../../../src/supply/adapters/amadeus/token-provider";
 import { runCli } from "../../../src/cli";
 import { newId } from "../../../src/common/ids";
 import { redisKeys } from "../../../src/common/redis/redis.keys";

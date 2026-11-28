@@ -3,7 +3,7 @@
 // ticketing, the cancellations, the changes, the console's actions and raw reads). The booking sync's use of it against
 // PostgreSQL, Redis and two Amadeus stubs is test/integration/amadeus/own-credentials.int.test.ts.
 import { describe, expect, it } from "vitest";
-import { newId } from "../common/ids";
+import { newId } from "../../../common/ids";
 import { bookingOrderOffice, checkCallContext, orderOfficeContext } from "./call-context";
 
 const OWNER = "NCE1A0955";

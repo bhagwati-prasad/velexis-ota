@@ -1,7 +1,7 @@
 // Logging goes through the injected pino logger and configuration through @velexis/config (conventions §1, §7). The
 // root ESLint config enforces both with `no-console` and `n/no-process-env`; these tests prove the two rules are active
 // for this package and that no file of it breaks or switches off either. They also prove that `fetch` and the HTTP
-// clients are refused outside src/amadeus/ (OADR-0001 point 1, OBE-018).
+// clients are refused outside src/supply/adapters/amadeus/ (OADR-0001 point 1, OBE-018).
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -141,7 +141,7 @@ describe("lint rules of the OTA backend", () => {
       files
         .filter((file) => !linted.has(file))
         .map((file) => relative(APP_DIR, file))
-        .filter((file) => !file.startsWith("src/amadeus/generated/")),
+        .filter((file) => !file.startsWith("src/supply/adapters/amadeus/generated/")),
     ).toEqual([]);
 
     const problems = results.flatMap((result) =>
@@ -152,6 +152,17 @@ describe("lint rules of the OTA backend", () => {
     expect(problems).toEqual([]);
   });
 
+  it("[OBE-111] skips the generated Amadeus types in their folder since OBE-111", () => {
+    // The root config's ignore entry follows the folder: a stale entry would lint the generated files, and the test
+    // above would not see it, because it leaves that folder out.
+    const generated = files
+      .map((file) => relative(APP_DIR, file))
+      .filter((file) => file.startsWith("src/supply/adapters/amadeus/generated/"));
+
+    expect(generated).toEqual(expect.arrayContaining(["src/supply/adapters/amadeus/generated/index.ts"]));
+    expect(generated.filter((file) => linted.has(join(APP_DIR, file)))).toEqual([]);
+  });
+
   it("never switches the two rules off with a disable comment", () => {
     const offenders = packageFiles().filter((file) => DISABLE_COMMENT.test(readFileSync(file, "utf8")));
 
@@ -159,9 +170,9 @@ describe("lint rules of the OTA backend", () => {
   });
 });
 
-// Only src/amadeus/ talks to Amadeus (OADR-0001 point 1, OBE-018): the root config forbids `fetch` and the HTTP clients
-// in the rest of the package's production code. `pnpm lint` checks the files; these probes prove the rules are on
-// where they must be and off where the client lives.
+// Only src/supply/adapters/amadeus/ talks to Amadeus (OADR-0001 point 1, OBE-018): the root config forbids `fetch` and
+// the HTTP clients in the rest of the package's production code. `pnpm lint` checks the files; these probes prove the
+// rules are on where they must be and off where the client lives.
 describe("the Amadeus-only HTTP rules of the OTA backend [OBE-018]", () => {
   const AMADEUS_RULES = [
     "no-restricted-globals",
@@ -198,7 +209,7 @@ describe("the Amadeus-only HTTP rules of the OTA backend [OBE-018]", () => {
     await eslint.calculateConfigForFile(join(APP_DIR, "src/main.ts"));
   }, 60_000);
 
-  it("refuses fetch, globalThis.fetch and HTTP client imports outside src/amadeus/, and allows an HTTP server", async () => {
+  it("refuses fetch, globalThis.fetch and HTTP client imports outside src/supply/adapters/amadeus/, and allows an HTTP server", async () => {
     // Lines 4 and 5: the default and namespace imports of node:http(s), which reach `request` without naming it.
     const expected = [
       "2 no-restricted-imports",
@@ -213,8 +224,8 @@ describe("the Amadeus-only HTTP rules of the OTA backend [OBE-018]", () => {
     expect(await problems("src/common/http/lint-probe.ts")).toEqual(expected);
   });
 
-  it("allows them in src/amadeus/ and in unit tests", async () => {
-    expect(await problems("src/amadeus/lint-probe.ts")).toEqual([]);
+  it("allows them in src/supply/adapters/amadeus/ and in unit tests", async () => {
+    expect(await problems("src/supply/adapters/amadeus/lint-probe.ts")).toEqual([]);
     expect(await problems("src/bookings/lint-probe.test.ts")).toEqual([]);
   });
 

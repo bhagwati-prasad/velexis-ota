@@ -14,7 +14,7 @@
 //   logs               the processes' pino logger (`createLogger`, REDACT_PATHS), with the property's redaction anchor
 //                      (itself, or the nearest ancestor the list names: `card`, `documents`, …) at the top level of a
 //                      log line and one level down, the depths log lines carry objects at
-//   supplier_requests  `supplierRequestBody`, the request and response columns (amadeus/supplier-requests.repository.ts)
+//   supplier_requests  `supplierRequestBody`, the request and response columns (supply/supplier-requests.repository.ts)
 //   staff_actions      `staffActionRow`, the `before` and `after` columns (console/staff-actions.writer.ts)
 //   idempotency_keys   `plainCopyOf`, the plain `response_body` copy, and the answer is then kept encrypted
 //                      (common/http/idempotency.service.ts)
@@ -35,7 +35,7 @@ import { createLogger, REDACT_PATHS, redactPayload } from "@velexis/logger";
 import type Stripe from "stripe";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { supplierRequestBody } from "../../src/amadeus/supplier-requests.repository";
+import { supplierRequestBody } from "../../src/supply/supplier-requests.repository";
 import { plainCopyOf } from "../../src/common/http/idempotency.service";
 import { APP_DIR } from "../../src/config";
 import { staffActionRow } from "../../src/console/staff-actions.writer";
@@ -456,7 +456,7 @@ describe("redaction of every sensitive property", () => {
  * with. A new writer fails the test until its redaction is reviewed and it is listed here.
  */
 const WRITERS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  supplier_requests: { "src/amadeus/supplier-requests.repository.ts": "supplierRequestBody(" },
+  supplier_requests: { "src/supply/supplier-requests.repository.ts": "supplierRequestBody(" },
   staff_actions: {
     "src/console/staff-actions.writer.ts": "staffActionRow(",
     "src/identity/staff/staff-auth.service.ts": "staffActionRow(",

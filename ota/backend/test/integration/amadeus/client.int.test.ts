@@ -33,14 +33,17 @@ import {
   AmadeusClient,
   type QuoteAirOffersReply,
   type UpsellAirOffersRequest,
-} from "../../../src/amadeus/amadeus.client";
-import { AmadeusModule } from "../../../src/amadeus/amadeus.module";
-import type { AmadeusCallContext } from "../../../src/amadeus/call-context";
-import { ConnectionResolver } from "../../../src/amadeus/connection-resolver";
-import { DEFAULT_AMADEUS_LIMITS, type AmadeusLimits } from "../../../src/amadeus/limits";
-import { AmadeusRateLimitedError, AmadeusRateLimiter } from "../../../src/amadeus/rate-limiter";
-import { SupplierRequestsRepository } from "../../../src/amadeus/supplier-requests.repository";
-import { AMADEUS_FETCH, TokenProvider } from "../../../src/amadeus/token-provider";
+} from "../../../src/supply/adapters/amadeus/amadeus.client";
+import { AmadeusModule } from "../../../src/supply/adapters/amadeus/amadeus.module";
+import type { AmadeusCallContext } from "../../../src/supply/adapters/amadeus/call-context";
+import { ConnectionResolver } from "../../../src/supply/adapters/amadeus/connection-resolver";
+import { DEFAULT_AMADEUS_LIMITS, type AmadeusLimits } from "../../../src/supply/adapters/amadeus/limits";
+import {
+  AmadeusRateLimitedError,
+  AmadeusRateLimiter,
+} from "../../../src/supply/adapters/amadeus/rate-limiter";
+import { SupplierRequestsRepository } from "../../../src/supply/supplier-requests.repository";
+import { AMADEUS_FETCH, TokenProvider } from "../../../src/supply/adapters/amadeus/token-provider";
 import { PublicRoute } from "../../../src/common/auth/caller.guard";
 import { Clock } from "../../../src/common/clock";
 import { IdGenerator, newId } from "../../../src/common/ids";
@@ -787,7 +790,8 @@ describe("the buckets", () => {
 
 // OBE-102 (OADR-0001 point 6, revision of 2026-11-12): a background call takes a token only while each bucket keeps
 // its reserve for the interactive calls (half of each burst: 10 of the credential set's 20, 5 of the tenant's 10). The
-// figures are those of the script's port in src/amadeus/rate-limiter.test.ts, here from the script itself in Redis.
+// figures are those of the script's port in src/supply/adapters/amadeus/rate-limiter.test.ts, here from the script
+// itself in Redis.
 describe("the reserve of the interactive calls [OBE-102 AC1]", () => {
   /** The `tokens` field of a bucket's hash, as the script wrote it (null for a bucket never taken from). */
   const tokensOf = async (key: string): Promise<number | null> => {

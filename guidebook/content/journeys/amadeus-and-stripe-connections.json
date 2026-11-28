@@ -45,9 +45,9 @@
       "expect": "One `amadeus:token:<credId>:test` key (encrypted value) with a TTL a minute shorter than the token's lifetime, shared by the demo OTA and yours (same Velexis credentials). Rate-limit keys `rl:amadeus:cred:…` and `rl:amadeus:ten:<tenantId>:test` with a TTL of about 2 s.",
       "data": "`SELECT operation, http_status, duration_ms, office_id FROM tenant_<key>.supplier_requests ORDER BY created_at DESC LIMIT 5;` shows the token-backed calls with your office.",
       "code": [
-        "ota/backend/src/amadeus/token-provider.ts",
-        "ota/backend/src/amadeus/rate-limiter.ts",
-        "ota/backend/src/amadeus/limits.ts"
+        "ota/backend/src/supply/adapters/amadeus/token-provider.ts",
+        "ota/backend/src/supply/adapters/amadeus/rate-limiter.ts",
+        "ota/backend/src/supply/adapters/amadeus/limits.ts"
       ]
     },
     {

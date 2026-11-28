@@ -46,11 +46,12 @@ const otaNeverImportsPlatform = {
 };
 
 /**
- * Only ota/backend/src/amadeus/ talks to Amadeus (OADR-0001 point 1, OBE-018): elsewhere in the OTA backend's code
- * there is no `fetch` and no HTTP client to reach it with. Business modules call AmadeusClient.
+ * Only ota/backend/src/supply/adapters/amadeus/ talks to Amadeus (OADR-0001 point 1, OBE-018; the folder since
+ * OBE-111): elsewhere in the OTA backend's code there is no `fetch` and no HTTP client to reach it with. Business
+ * modules call AmadeusClient. The boundary between business code and the adapters is X-060's.
  */
 const AMADEUS_ONLY =
-  "Only src/amadeus/ talks to Amadeus (OADR-0001 point 1): call AmadeusClient instead of fetch or an HTTP client.";
+  "Only src/supply/adapters/amadeus/ talks to Amadeus (OADR-0001 point 1): call AmadeusClient instead of fetch or an HTTP client.";
 // `default` too: `import https from "node:https"` would otherwise reach `https.request` past the named imports.
 const HTTP_CLIENT_EXPORTS = ["default", "request", "get", "Agent", "ClientRequest", "globalAgent"];
 
@@ -80,7 +81,7 @@ export default tseslint.config(
       "**/next-env.d.ts",
       "**/src/generated/**",
       // The Amadeus types of OADR-0001 point 2 (scripts/amadeus-types.mjs), generated and committed like the above.
-      "ota/backend/src/amadeus/generated/**",
+      "ota/backend/src/supply/adapters/amadeus/generated/**",
       "release/**",
       ".local/**",
       // Reference material is never linted or edited (decisions.md §3).
@@ -174,9 +175,10 @@ export default tseslint.config(
     rules: restrict([otaNeverImportsPlatform]),
   },
   {
-    // The OTA backend's production code outside src/amadeus/ (unit tests may call the API they test over HTTP).
+    // The OTA backend's production code outside src/supply/adapters/amadeus/ (unit tests may call the API they test
+    // over HTTP).
     files: ["ota/backend/src/**/*.ts"],
-    ignores: ["ota/backend/src/amadeus/**", "**/*.test.ts"],
+    ignores: ["ota/backend/src/supply/adapters/amadeus/**", "**/*.test.ts"],
     rules: {
       "no-restricted-globals": [
         "error",

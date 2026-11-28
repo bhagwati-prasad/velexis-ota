@@ -46,7 +46,10 @@ import {
 } from "@velexis/testing";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { AMADEUS_OFFICIAL_BASE_URLS, ConnectionResolver } from "../../../src/amadeus/connection-resolver";
+import {
+  AMADEUS_OFFICIAL_BASE_URLS,
+  ConnectionResolver,
+} from "../../../src/supply/adapters/amadeus/connection-resolver";
 import { loadOpenApiDocument } from "../../../src/common/http/openapi-validation.interceptor";
 import { PENDING_OPERATIONS } from "../../../src/common/http/pending-operations";
 import { newId } from "../../../src/common/ids";

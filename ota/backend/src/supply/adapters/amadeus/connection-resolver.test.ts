@@ -6,17 +6,17 @@
 import type { ConfigService } from "@nestjs/config";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
-import { newId } from "../common/ids";
-import { redisKeys } from "../common/redis/redis.keys";
-import type { ApiConfig } from "../config";
-import type { CacheParser, PlatformCache } from "../tenancy/platform-cache";
+import { newId } from "../../../common/ids";
+import { redisKeys } from "../../../common/redis/redis.keys";
+import type { ApiConfig } from "../../../config";
+import type { CacheParser, PlatformCache } from "../../../tenancy/platform-cache";
 import type {
   AmadeusEnvironment,
   PlatformAmadeusAccount,
   PlatformAmadeusAccountOffice,
   PlatformAmadeusConnection,
   PlatformReadRepository,
-} from "../tenancy/platform-read.repository";
+} from "../../../tenancy/platform-read.repository";
 import {
   AMADEUS_OFFICIAL_BASE_URLS,
   AmadeusConnectionUnusableError,

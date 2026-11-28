@@ -27,7 +27,7 @@
 //
 // The context holds ids, never a body, a token or personal data, so it may be logged as it is.
 import { REQUEST_ID_PATTERN } from "@velexis/logger";
-import type { AmadeusEnvironment } from "../tenancy/platform-read.repository";
+import type { AmadeusEnvironment } from "../../../tenancy/platform-read.repository";
 import { AMADEUS_OFFICE_ID } from "./connection-resolver";
 
 /** Whether a person waits for a call (`interactive`) or a job that can wait makes it (`background`); see the header. */

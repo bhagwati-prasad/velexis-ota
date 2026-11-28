@@ -19,7 +19,7 @@ import { Module } from "@nestjs/common";
 import { DiscoveryModule } from "@nestjs/core";
 import { CustomerErasureProcessor } from "../account/erasure.processor";
 import { CustomerErasureRepository, CustomerErasureService } from "../account/erasure.service";
-import { AmadeusWorkerModule } from "../amadeus/amadeus.module";
+import { AmadeusWorkerModule } from "../supply/adapters/amadeus/amadeus.module";
 import { CheckoutExpiryProcessor } from "../checkout/checkout-expiry.processor";
 import { QueuesModule } from "../common/queues/queues.module";
 import { QueuePollerProcessor } from "../console/queue-poller.processor";

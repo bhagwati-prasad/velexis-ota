@@ -7,7 +7,7 @@
 import { AppError, toErrorEnvelope } from "@velexis/errors";
 import { describe, expect, it } from "vitest";
 import { buildCreatedOrderBody } from "../../test/builders/bookings";
-import { mapAmadeusError, type AmadeusCallError } from "../amadeus/error-mapper";
+import { mapAmadeusError, type AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import type { IdempotencyResponse } from "../common/http/idempotency.service";
 import {
   pendingBookingOf,

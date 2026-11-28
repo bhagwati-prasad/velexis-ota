@@ -47,7 +47,7 @@ import { startAmadeusStub, stubScenario, type AmadeusStub } from "@velexis/testi
 import type { Job, Queue } from "bullmq";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { RECONCILE_SCAN_JOB, type ReconcileJobResult } from "../../../src/bookings/reconcile.processor";
 import { RECONCILE_JOB, reconcileJobId } from "../../../src/bookings/reconcile.service";
 import { BOOKING_TOKEN_PATTERN } from "../../../src/common/auth/booking-access.guard";

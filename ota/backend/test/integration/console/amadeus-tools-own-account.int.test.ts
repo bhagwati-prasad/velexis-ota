@@ -43,7 +43,10 @@ import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import type { Job, Queue } from "bullmq";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AmadeusConnectionUnusableError, ConnectionResolver } from "../../../src/amadeus/connection-resolver";
+import {
+  AmadeusConnectionUnusableError,
+  ConnectionResolver,
+} from "../../../src/supply/adapters/amadeus/connection-resolver";
 import { newId } from "../../../src/common/ids";
 import { OTA_QUEUE } from "../../../src/common/queues/queue-names";
 import { redisKeys } from "../../../src/common/redis/redis.keys";

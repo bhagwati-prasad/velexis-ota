@@ -8,9 +8,9 @@ import { AppError } from "@velexis/errors";
 import type { Redis } from "ioredis";
 import type { PinoLogger } from "nestjs-pino";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { testKeyProvider } from "../../test/helpers/api-env";
-import { newId } from "../common/ids";
-import { redisKeys } from "../common/redis/redis.keys";
+import { testKeyProvider } from "../../../../test/helpers/api-env";
+import { newId } from "../../../common/ids";
+import { redisKeys } from "../../../common/redis/redis.keys";
 import type { ResolvedAmadeusConnection } from "./connection-resolver";
 import {
   AmadeusCredentialsRefusedError,

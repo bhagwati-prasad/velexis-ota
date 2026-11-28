@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
-import type { AmadeusClient } from "../amadeus/amadeus.client";
+import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import { APP_DIR } from "../config";
 import { priceOffer } from "../pricing/pricing-engine";
 import type { FeeLine, FeeRule } from "../pricing/pricing.types";

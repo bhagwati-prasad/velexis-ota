@@ -8,7 +8,7 @@
 // module); the payment steps (PaymentsModule, OBE-038) read a checkout through the exported `CheckoutService`, with its
 // access rules and progress. API only; the worker never imports it.
 import { Module } from "@nestjs/common";
-import { AmadeusModule } from "../amadeus/amadeus.module";
+import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";
 import { RequestContext } from "../common/http/request-context";
 import { IdentityModule } from "../identity/identity.module";

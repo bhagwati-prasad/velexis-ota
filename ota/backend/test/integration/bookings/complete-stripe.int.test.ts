@@ -62,8 +62,8 @@ import type { TenantTransaction } from "../../../src/tenancy/tenant-tx";
 import { buildStripeConfirmation } from "../../builders/bookings";
 import { buildContactInput, buildTravelerInput, dateFromToday } from "../../builders/checkouts";
 import { newApiKey, testApiCredentials, testKeyProvider } from "../../helpers/api-env";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
-import { mapAmadeusError } from "../../../src/amadeus/error-mapper";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
+import { mapAmadeusError } from "../../../src/supply/adapters/amadeus/error-mapper";
 import { startFakeStripe, stripeEndpointModule, type FakeStripe } from "../../helpers/fake-stripe";
 import {
   probeLockOrder,

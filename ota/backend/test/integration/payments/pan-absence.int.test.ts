@@ -76,7 +76,7 @@ import { startAmadeusStub, stubScenario, type AmadeusStub } from "@velexis/testi
 import type { Job, Queue } from "bullmq";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { createApiLogger } from "../../../src/app.module";
 import { RECONCILE_SCAN_JOB, type ReconcileJobResult } from "../../../src/bookings/reconcile.processor";
 import { reconcileJobId } from "../../../src/bookings/reconcile.service";

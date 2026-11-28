@@ -15,12 +15,12 @@
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { LocalFileKeyProvider, type KeyProvider } from "@velexis/crypto";
-import type { ApiConfig } from "../config";
-import { TenancyModule } from "../tenancy/tenancy.module";
+import type { ApiConfig } from "../../../config";
+import { TenancyModule } from "../../../tenancy/tenancy.module";
 import { AmadeusClient } from "./amadeus.client";
 import { ConnectionResolver } from "./connection-resolver";
 import { AmadeusRateLimiter } from "./rate-limiter";
-import { SupplierRequestsRepository } from "./supplier-requests.repository";
+import { SupplierRequestsRepository } from "../../supplier-requests.repository";
 import { AMADEUS_FETCH, KEY_PROVIDER, TokenProvider, type AmadeusFetch } from "./token-provider";
 
 /** The KEKs of MASTER_KEY_DIR, MASTER_KEY_CURRENT wrapping new data keys (ADR-0010, ADR-0026). */

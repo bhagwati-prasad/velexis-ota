@@ -8,10 +8,14 @@ import { AppError, isAppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
 import { buildCreatedOrderBody } from "../../test/builders/bookings";
-import type { AmadeusCallOptions, AmadeusClient, AmadeusResponse } from "../amadeus/amadeus.client";
-import { AmadeusOfficeNotAllowedError } from "../amadeus/amadeus.client";
-import type { ConnectionResolver } from "../amadeus/connection-resolver";
-import { mapAmadeusError } from "../amadeus/error-mapper";
+import type {
+  AmadeusCallOptions,
+  AmadeusClient,
+  AmadeusResponse,
+} from "../supply/adapters/amadeus/amadeus.client";
+import { AmadeusOfficeNotAllowedError } from "../supply/adapters/amadeus/amadeus.client";
+import type { ConnectionResolver } from "../supply/adapters/amadeus/connection-resolver";
+import { mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
 import { Clock } from "../common/clock";
 import type { IdGenerator } from "../common/ids";
 import type { RequestTenant, TenantContext } from "../tenancy/tenant-context";

@@ -42,8 +42,12 @@ import { createTestDatabase, FakeClock, useRedis, type TestDatabase, type TestRe
 import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import type { Job, Queue } from "bullmq";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AmadeusClient } from "../../../src/amadeus/amadeus.client";
-import { AMADEUS_LIMITS, DEFAULT_AMADEUS_LIMITS, type AmadeusLimits } from "../../../src/amadeus/limits";
+import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
+import {
+  AMADEUS_LIMITS,
+  DEFAULT_AMADEUS_LIMITS,
+  type AmadeusLimits,
+} from "../../../src/supply/adapters/amadeus/limits";
 import { REFRESH_THROTTLE_MS } from "../../../src/bookings/allowed-actions";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import {
