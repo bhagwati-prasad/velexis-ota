@@ -83,7 +83,7 @@ bookings/
   - guards resolve the caller (key, edge, service credential, customer, staff or portal token) and check `x-scope`;
   - services check resource ownership (a customer's own booking) and staff permissions (`bookings:issue`).
 - **Idempotency:** state-changing POSTs that call Amadeus or Stripe require `Idempotency-Key`. A shared interceptor stores and replays responses (`idempotency_keys` in the tenant, Redis for 24 h on the platform).
-- **External calls** (Amadeus, Stripe, SMTP) happen only in infrastructure modules (`amadeus/`, `payments/` gateways, `notifications/`). Long external calls are never made while a database transaction is open, except the order-creation step that must be atomic with its record, as the contract describes.
+- **External calls** (Amadeus, Stripe, SMTP) happen only in infrastructure modules (`amadeus/`, `payments/` gateways, `notifications/`). 2026-11-28 (OBE-111): the Amadeus client's module is now `ota/backend/src/supply/adapters/amadeus/`, the Amadeus adapter's folder. Long external calls are never made while a database transaction is open, except the order-creation step that must be atomic with its record, as the contract describes.
 - **Jobs:** processors live in the context that owns the work (`bookings/booking-sync.processor.ts`). Payloads are ids only ([ADR-0009](adr/0009-background-jobs-bullmq.md)). Processors are idempotent.
 - **Time and randomness:** inject `Clock` and the id generator, so tests are deterministic.
 

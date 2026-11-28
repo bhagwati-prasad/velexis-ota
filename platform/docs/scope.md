@@ -124,11 +124,13 @@ Each feature has an id used by the plans and by test names. "AC" lines are what 
 **PF-11 Provisioning progress.** AC1: The setup page shows the job steps and becomes "live" when the tenant is `active`, normally within one minute. AC2: A failed tenant shows "setup failed" with a retry button for owners; the retry creates a new job. AC3: The test API keys issued during provisioning are revealed once, within 24 hours.
 
 **PF-12 Onboarding checklist.** Computed, never stored: account verified, MFA on, OTA active, first API key created or revealed, storefront opened, Amadeus test office active, team member invited, (M5) plan chosen, custom domain verified, own Stripe or payout account set, live requested. AC1: Each item links to the page that completes it.
+- *Note (2026-11-28, PBE-086; [PADR-0020](adr/0020-supplier-registry-switches-and-suppliers-page.md) items 14 and 15).* The item "Amadeus test office active" is now `supply_test`, "Test flight supply active": at least one supply source of the OTA sells in `test` ([PADR-0018](adr/0018-onboarding-checklist-computation.md), note of 2026-11-28). The label's words are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
 
 **PF-13 OTA profile.** AC1: Owners and admins edit name, legal name, support e-mail, country and time zone; the key and currency are read-only after creation (branding and currencies of the storefront are OTA admin settings).
 
 **PF-14 Live switch (M5).** AC1: "Go live" requires an active live Amadeus connection, an active live payment connection, a plan with `limits.liveMode = true`, a subscription `trialing` or `active` on Stripe, and owner MFA step-up; otherwise `422 LIVE_PRECONDITIONS_UNMET` lists what is missing. AC2: Success sets `tenants.storefront_environment = 'live'` and publishes a cache invalidation; the hosted storefront serves live within 60 seconds.
 - *Note (2026-11-03, lead decision (2c), FIX-W40-PLATFORM).* AC1's subscription is also met by a **manual** subscription (`billing_provider = 'manual'`, set by a platform admin, [`flows/subscription-billing.md`](flows/subscription-billing.md)) whose status is `active`. A manual trial (`trialing` on a manual subscription) still counts as missing: `details.missing` names `subscription`.
+- *Note (2026-11-28, PBE-086; [PADR-0020](adr/0020-supplier-registry-switches-and-suppliers-page.md) items 14 and 15).* AC1's "active live Amadeus connection" is now the precondition `supply_live`: at least one supply source of the OTA sells in `live`, of any supplier and credential source; `details.missing` names `supply_live`, no longer `amadeus_live`.
 
 ### 3.3 Team and console
 

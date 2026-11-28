@@ -2384,8 +2384,8 @@ The supplier ingestion engine with its adapters (Amadeus, PKFare), the platform 
 - **Note (2026-11-26):** Question (44d) was answered on 2026-11-26: "Yes." (ADR-0030 item 30; PADR-0020 item 19). An OTA's own PKFare account moves after the launch, so "no `pkfare` kind of `credential_submissions`" now rests on the owner's decision and needs no acceptance by the go of the wave.
 - **Note (2026-11-27, merged):** done in wave 71 (feat(platform-backend): add the supplier registry and tie connections and Velexis Amadeus accounts to supply sources [PBE-078]): platform migration `0005_add_supplier_registry.sql`, which the shared development database now holds. The `ssr_` prefix of step 1 was accepted with the owner's go for wave 71 (the lead's ruling S9). `amadeus_accounts` also gained the account's supply source, as PBE-080 step 5 and X-075 need. The previous release's `switchToTenant` keeps a row's source, so between the migration and the restart its switch to own credentials fails (data-model §4.11); it needs `FEATURE_OWN_AMADEUS`, which stays off at launch. The follow-ups of the review are the dated notes of this day on PBE-080 and X-075.
 
-### PBE-079 · Add `supplier_accounts` and `supplier_wallet_readings` with column grants for the OTA role
-- **Status:** todo
+### PBE-079 · Add `supplier_accounts` and `supplier_wallet_readings` with column grants for the OTA role ✅
+- **Status:** done (branch claude/intelligent-bardeen-90hhu7)
 - **Component:** platform-backend
 - **Milestone:** M7
 - **Depends on:** PBE-078
@@ -2412,6 +2412,7 @@ The supplier ingestion engine with its adapters (Amadeus, PKFare), the platform 
   - The account's supply source is a composite foreign key on source, supplier, environment and a `credential_source` fixed to `velexis` by a CHECK, against `supply_sources_connection_uq`, so the gap that PBE-080's note of 2026-11-27 ("after PBE-078's review") names for accounts (a source checked for its environment only) does not open here.
   - `supplier_wallet_readings.outcome` takes PBE-083's three outcomes (the balance with its currency, rejected, unavailable; PBE-083 step 4). WalletBalance answers the wallet's currency, status and six balances (PKF-059, stated); which one Ticketing debits is assumed (PKF-060; money path; the facts file's Q25). A reading stores the balance PBE-083 reads (proposed: the available balance), and the column's comment says that PKF-060 is assumed.
   - The host stays a column per environment with no fixed value: PKFare gives the production address after testing (PKF-002, stated) and its value is assumed (PKF-003); the official-host rule stays PBE-084's (its step 5).
+- **Note (2026-11-28, merged):** done in wave 72 (feat(platform-backend): add supplier_accounts and supplier_wallet_readings with column grants for the OTA role [PBE-079]): platform migration `0006_add_supplier_accounts.sql`. The `sac_` prefix of step 2 and the wallet's currency column were accepted with the owner's go for wave 72 (the lead's rulings S9 and S14), and so was PADR-0020 item 13. `secrets:rewrap` now goes through nine platform tables, `supplier_accounts` the ninth; the integrator brought the header comment of `rewrap.command.ts` and the master-key rotation runbook from eight to nine. `platform/backend/test/builders` has no supplier-account builder yet: OBE-159 and X-075 add shared row helpers.
 
 ### PBE-080 · Generate supply ids and add `adminRotateSupplyId` and `adminResolveSupplyId`
 - **Status:** todo
@@ -2555,8 +2556,8 @@ The supplier ingestion engine with its adapters (Amadeus, PKFare), the platform 
 - **Note (2026-11-25):** Without `setSupplierSelection` (PBE-104, milestone M8): an OTA has Velexis supply only at launch. The row's second part, "the Amadeus-named portal operations answer only for an own connection", is step 1 of PFE-032: it must merge with the page that replaces today's Amadeus page. The plan names no neutral operation for the live access request; `requestLiveAmadeus` stays the call. PBE-078 is added as a producer: the page reads its registry tables. PBE-086 is added as a producer (the lead's ruling S17): step 2 derives the state with its function, so the page and the onboarding checklist never disagree. Rests on ADR-0030, question (44d): the lead recommends that an OTA's own PKFare account moves after the launch (milestone M8), so this task builds no PKFare entry and no selection. The wave proposal names it; the owner's go for the wave accepts it.
 - **Note (2026-11-26):** Question (44d) was answered on 2026-11-26: "Yes." (ADR-0030 item 30; PADR-0020 item 19). An OTA's own PKFare account moves after the launch, so this task builds no PKFare entry and no selection, on the owner's decision.
 
-### PBE-086 · Rename the onboarding item and the go-live precondition to `supply_test` and `supply_live`
-- **Status:** todo
+### PBE-086 · Rename the onboarding item and the go-live precondition to `supply_test` and `supply_live` ✅
+- **Status:** done (branch claude/intelligent-bardeen-90hhu7)
 - **Component:** platform-backend
 - **Milestone:** M7
 - **Depends on:** PBE-078
@@ -2577,6 +2578,7 @@ The supplier ingestion engine with its adapters (Amadeus, PKFare), the platform 
 - **Verify:** `pnpm contracts:lint && pnpm contracts:generate && git diff --exit-code packages/api-types/src/generated && pnpm --filter @velexis/platform-backend test && pnpm --filter @velexis/platform-backend test:int provisioning && pnpm --filter @velexis/platform-frontend test && pnpm --filter @velexis/e2e test && E2E_WITH_OTA=1 pnpm test:e2e -- --project=portal specs/portal-go-live.e2e.ts && node --test guidebook/tools/guidebook.test.mjs`
 - **Note (2026-11-25):** Files of the portal and of the end-to-end helpers: the rename is breaking (PADR-0020 item 14, proposed), so its clients change in the same pull request, and Verify runs their tests. The guidebook cites both ids; plan-lint cannot list `guidebook/` in Files, so step 4 names the update and Verify runs the guidebook's test. This task owns the waiting note of ADR-0030 on ADR-0012, because it changes the go-live check. It also owns the one function "a supply source sells in an environment" (the lead's ruling S17), which PBE-085 uses, so the checklist and the Suppliers page never disagree.
 - **Note (2026-11-28, rows without a supply source):** No PKFare fact names this task. PADR-0020 items 14 and 15, which this block names, are accepted with the owner's go for wave 72 under ADR-0030 item 26, so item 14 is the approval of the breaking rename that PADR-0016 asks for. Until PBE-080 and X-075 give every account and connection its source (PBE-106 makes it NOT NULL in M8), a row written after migration `0005` by a writer that does not set the source has `supply_source_id` NULL. No writer sets `amadeus_accounts.supply_source_id` before PBE-080 (its note and X-075's of 2026-11-27), so the accounts of a fresh database (CI, end-to-end, a new development database) and their `velexis` connections (the repository copies the account's source) have none, and the tests' inline inserts set none. Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it: the function of step 2 counts a connection without a source as a source without a stop (a left join on `supply_sources`), and its integration tests cover such a row; with an inner join every OTA of a fresh database would lose `supply_test` at the merge, against step 2's "no OTA's checklist changes at the merge". The comment at `ota/backend/test/integration/tenancy/live-environment.int.test.ts:8` names PBE-061's `amadeus_live` precondition; it is outside Files and stays as history. The end-to-end run holds `/home/user/wt/e2e.lock`; OBE-111, merged after this task, rebuilds the guidebook bundle again.
+- **Note (2026-11-28, merged):** done in wave 72 (feat(platform-api): rename the onboarding item and go-live precondition to supply_test and supply_live [PBE-086]): the breaking rename that the owner's go for wave 72 accepted (PADR-0020 item 14, the approval that PADR-0016 item 1 asks for), with PADR-0020 item 15. The integrator updated the go-live checklist in `platform/frontend/README.md` to what the portal shows now, and added dated notes under scope PF-12 and PF-14 AC1, which still name the Amadeus item and precondition.
 
 ### PFE-032 · Build the portal's Suppliers page with the Velexis section and the live access request
 - **Status:** todo
@@ -2722,8 +2724,8 @@ The supplier ingestion engine with its adapters (Amadeus, PKFare), the platform 
   - No key and no signature is rendered. No test is deleted or weakened.
 - **Verify:** `pnpm --filter @velexis/platform-admin test`
 
-### PBE-105 · Add `adminUpdateAmadeusConnection`: staff set the ticketing defaults and queues of a Velexis connection
-- **Status:** todo
+### PBE-105 · Add `adminUpdateAmadeusConnection`: staff set the ticketing defaults and queues of a Velexis connection ✅
+- **Status:** done (branch claude/intelligent-bardeen-90hhu7)
 - **Component:** platform-backend
 - **Milestone:** M7
 - **Depends on:** PBE-078
@@ -2744,6 +2746,7 @@ The supplier ingestion engine with its adapters (Amadeus, PKFare), the platform 
   - No test is deleted or weakened.
 - **Verify:** `pnpm contracts:lint && pnpm contracts:generate && git diff --exit-code packages/api-types/src/generated && pnpm --filter @velexis/platform-backend test && pnpm --filter @velexis/platform-backend test:int admin connections common/invalidation-coverage security/auth-matrix`
 - **Note (2026-11-25):** Found in the review of 2026-11-25: no admin form or operation edits these settings; `adminGetTenant`, `adminSetConnectionStatus` and `adminAssignAmadeusOffice` only answer them. PFE-032 depends on this task (the lead's ruling S10), so an OTA on Velexis supply never loses them without a staff replacement. PBE-078 is the dependency: the change finds the `velexis` row by its credential source. The office defaults stay those of the office assignment (`completeVelexis`). PAD-025 is the form. The lead's ruling S16 accepts the proposals of steps 2 to 4 as written.
+- **Note (2026-11-28, merged):** done in wave 72 (feat(platform-backend): add adminUpdateAmadeusConnection for the staff settings of a Velexis connection [PBE-105]). The owner's go for wave 72 accepted A25 and this block's design (the lead's rulings S10 and S16). The integrator named the route in `platform/backend/README.md` ("Amadeus connection settings"); the guidebook's operation counts were fixed in 4fbd1974.
 
 ### PAD-025 · Add the form for the ticketing defaults and monitored queues of a Velexis connection to the tenant page
 - **Status:** todo

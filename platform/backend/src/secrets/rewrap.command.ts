@@ -7,7 +7,7 @@
 //   sudo velexis-run platform node dist/cli.js secrets:rewrap              # every platform ciphertext column set
 //   sudo velexis-run platform node dist/cli.js secrets:rewrap --dry-run    # the counts and what would move; no write
 //
-// For each ciphertext column set of rewrap.repository.ts (the eight tables of platform-operations.md §8's query),
+// For each ciphertext column set of rewrap.repository.ts (the nine tables of platform-operations.md §8's query),
 // `rewrapBatch` of @velexis/crypto pages through the rows not under the current KEK (`--batch-size`, 500 by default, at
 // most 10 000), checks each value against the associated data its writer sealed it with
 // (`platform.<table>.<column>:<row id>`), re-wraps its data key (the data is not re-encrypted) and writes the row with

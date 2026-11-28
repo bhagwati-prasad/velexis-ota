@@ -15,7 +15,7 @@ It is a human procedure on the VM. AI agents never run it ([`AGENTS.md`](../../.
 
   | Command | Run as | Covers |
   |---|---|---|
-  | platform backend `secrets:rewrap` | `sudo velexis-run platform node dist/cli.js secrets:rewrap [--dry-run] [--batch-size <n>]` | The platform ciphertext columns, eight tables (PBE-072): the MFA secrets of `accounts`, the Velexis Amadeus accounts, the OTAs' own Amadeus and Stripe credentials (`supplier_connections`, `payment_provider_connections`, `credential_submissions`), the payout details (`tenant_payout_accounts`), the e-mail outbox's secret links and the provisioning reveal (`provisioning_jobs`) |
+  | platform backend `secrets:rewrap` | `sudo velexis-run platform node dist/cli.js secrets:rewrap [--dry-run] [--batch-size <n>]` | The platform ciphertext columns, nine tables (PBE-072; PBE-079 added the ninth): the MFA secrets of `accounts`, the Velexis Amadeus accounts, the OTAs' own Amadeus and Stripe credentials (`supplier_connections`, `payment_provider_connections`, `credential_submissions`), the payout details (`tenant_payout_accounts`), the e-mail outbox's secret links, the provisioning reveal (`provisioning_jobs`) and Velexis's supplier accounts (`supplier_accounts`) |
   | OTA backend `secrets:rewrap` | `sudo velexis-run ota node dist/cli.js secrets:rewrap [--tenant <key> \| --all] [--dry-run] [--batch-size <n>]` | The ciphertext columns of every tenant schema (`--all`, the default: every `tenant_<key>` schema, whatever the OTA's status; `--tenant` one): the travellers' documents and discount cards of checkouts, bookings and saved travellers, the notifications' secret payloads and the idempotent replays |
   | (none) | | The Redis cache of Amadeus access tokens `amadeus:token:*` is flushed instead (step 6) |
 
@@ -36,10 +36,10 @@ It is a human procedure on the VM. AI agents never run it ([`AGENTS.md`](../../.
   The platform command (PBE-072, built on 2026-11-11) prints one line per platform table, then a total and a verdict, for example:
 
   ```text
-  secrets:rewrap: current KEK local:v2 (loaded: local:v1, local:v2); 8 platform table(s).
+  secrets:rewrap: current KEK local:v2 (loaded: local:v1, local:v2); 9 platform table(s).
   secrets:rewrap: platform.accounts: rewrapped 3, skipped 0, failed 0; remainingByKekId before {"local:v1":3} after {}
   …
-  secrets:rewrap: total of 8 table(s): rewrapped 9, skipped 0, failed 0; remainingByKekId before {"local:v1":9} after {}
+  secrets:rewrap: total of 9 table(s): rewrapped 9, skipped 0, failed 0; remainingByKekId before {"local:v1":9} after {}
   secrets:rewrap: nothing is left under an old KEK: every value is under local:v2.
   ```
 
@@ -107,7 +107,7 @@ Do the steps in this order. Each one is safe to repeat.
    sudo velexis-run ota node dist/cli.js secrets:rewrap | tee ~/rewrap-ota-$(date -u +%F).txt
    ```
 
-   The platform command goes through its eight tables one after the other and goes on past a table that stops: that table's line says `stopped (<error class and code>)`, and the next run continues with what is left. It changes only the ciphertexts and the key id of the rows it moves (not `version`, not `updated_at`), and publishes no cache invalidation (the caches expire, step 8).
+   The platform command goes through its nine tables one after the other and goes on past a table that stops: that table's line says `stopped (<error class and code>)`, and the next run continues with what is left. It changes only the ciphertexts and the key id of the rows it moves (not `version`, not `updated_at`), and publishes no cache invalidation (the caches expire, step 8).
 
    The OTA command walks every tenant schema, one table after the other, and goes on past a table that stops: that table's line says `stopped (<error class and code>)`, and the next run continues with what is left. `--tenant <key>` re-runs one OTA's schema only.
 
@@ -134,7 +134,7 @@ Do the steps in this order. Each one is safe to repeat.
    sudo velexis-run ota node dist/cli.js secrets:rewrap; echo "exit $?"
    ```
 
-   The platform command must print `rewrapped 0, skipped 0, failed 0; remainingByKekId before {} after {}` for each of its eight tables, end with `nothing is left under an old KEK: every value is under local:v2.`, and exit `0`.
+   The platform command must print `rewrapped 0, skipped 0, failed 0; remainingByKekId before {} after {}` for each of its nine tables, end with `nothing is left under an old KEK: every value is under local:v2.`, and exit `0`.
 
    The OTA command must print `rewrapped 0, skipped 0, failed 0; remainingByKekId before {} after {}` for every tenant schema and table, end with `nothing is left under an old KEK: every value is under local:v2.`, and exit `0`.
 

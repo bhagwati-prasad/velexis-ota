@@ -98,7 +98,7 @@ Other spec-first additions planned for the MVP:
 - **Vendor extensions** `x-milestone` (route-parity allow-list), `x-permission` (console scope guard) and `x-sdk-exclude` (plain URLs such as images and downloads), documented in `info.description` by OBE-009 (done), which also gives each of the 96 original operations its `x-milestone` and adds `NOT_IMPLEMENTED` (501) to the catalogue.
 - **Console settings** (markup and fee rules, storefront settings, templates; 17 operations) and the new `StaffPermission` values by OBE-058 (done); **console payments** (4 operations), the health endpoints and the two M5 webhooks by OBE-090 (done); **content pages and storefront assets** (8 console and 3 public operations, `ASSET_INVALID`) by OBE-091 (done); the file download `downloadFile` (`x-sdk-exclude`) by OBE-054 (done); the billing notice of the console session by OBE-076 (M5, done).
 
-After the M4 spec tasks the document has 135 operations, 128 of them with an `x-sdk-method` ([`api-changes-console-and-internal.md`](../../docs/api-changes-console-and-internal.md) §6); OBE-099 (M6, lead decision (15l) of 2026-11-11) adds the 136th, `consoleCloseBookingReview` (129 with an `x-sdk-method`, §8 there).
+After the M4 spec tasks the document has 135 operations, 128 of them with an `x-sdk-method` ([`api-changes-console-and-internal.md`](../../docs/api-changes-console-and-internal.md) §6); OBE-099 (M6, lead decision (15l) of 2026-11-11) adds the 136th, `consoleCloseBookingReview` (129 with an `x-sdk-method`, §8 there). 2026-11-28: OBE-196 (M7) adds the 137th, `redeemSupportHandoff` of the tag `Support`, with no `x-sdk-method` (still 129; §9 there).
 
 ## 6. Change log
 

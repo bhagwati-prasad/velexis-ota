@@ -1503,8 +1503,8 @@ The supplier ingestion engine with its adapters (Amadeus, PKFare), the platform 
 - **Note:** Workflow file: the owner approves this change with the wave. 2026-11-27: approved with the owner's go for wave 71.
 - **Note (2026-11-27, merged):** done in wave 71 (test: run the Amadeus tool tests on OTAs with their own Amadeus connection [X-055]), with the one line of `.github/workflows/e2e.yml` approved by the owner's go. `dev:seed` now prints four keys: the second test OTA `demoown` (`tenant_demoown`, "Demo Own Amadeus Travel") has its own console automation key, which the nightly smoke step passes as `SDK_SMOKE_OWN_CONSOLE_KEY`. Known limit: for the end-to-end OTA, the acceptance proof checks the stored row (`tenant`, `active`), not `ConnectionResolver.resolve()`. Until OBE-106 lands, the demo OTA's console key can also make the raw reads, so the smoke test cannot tell the two keys apart; OBE-106 step 6 adds the refusal case (its dated note of this day). The comment above the smoke step in `e2e.yml` still says three keys; it changes only with a workflow change that the owner approves.
 
-### X-056 · Add the recording tool `pkfare:record` with allow-list scrubbing for PKFare sandbox answers
-- **Status:** todo
+### X-056 · Add the recording tool `pkfare:record` with allow-list scrubbing for PKFare sandbox answers ✅
+- **Status:** done (branch claude/intelligent-bardeen-90hhu7)
 - **Component:** foundation
 - **Milestone:** M7
 - **Depends on:** OBE-107
@@ -1530,6 +1530,7 @@ The supplier ingestion engine with its adapters (Amadeus, PKFare), the platform 
   - ModifyOrderStatus is one of the operations, on the sandbox host only: in the sandbox it moves a flight order that is "Paid, to be issued" to ISSED (PKF-104, stated; the facts file names X-057 and X-064 for it, and OBE-107's note of 2026-11-27 names this task). So X-057, whose Files do not include `record.ts`, can record OrderDetail in that state. Its path is the one on the page that PKF-104 cites (`API Docs/API Reference/Air ticket booking APIs/ModifyOrderStatus.md:12`).
   - A push cannot be recorded: TicketIssuanceNotify is PKFare's POST to a URL of ours (PKF-075, stated), and how a push is registered and tested is assumed (PKF-083). The recorder has no listener; X-057 then marks "notifications" missing with that reason (its step 3).
   - No sample value of `docs/pkfare/` is used in code, tests or fixtures, the Signature V2 page's own test values included (`Docs/Guides/Signature V2.md:133`) (the facts file's rule 5; whether the pages' samples are live is PKF-108, assumed). The tests use made-up ids, keys and secrets; the V2 test pins the string to sign as a literal written from the page's layout (`Docs/Guides/Signature V2.md:79-98`), so that it checks the layout and not only `node:crypto`'s HMAC.
+- **Note (2026-11-28, merged):** done in wave 72 (feat(tools): add the pkfare:record recorder with allow-list scrubbing [X-056]). The recorder's runbook subsection, "Recording PKFare fixtures from the sandbox", sits under §5 "Amadeus stub" of the local development runbook, so the later anchors keep their numbers: the implementer's placement, Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
 
 ### X-057 · Record the PKFare fixture set with its manifest and test it for unscrubbed values
 - **Status:** todo
