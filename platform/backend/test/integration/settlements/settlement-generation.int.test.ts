@@ -811,8 +811,11 @@ describe("FIX-W36-PLATFORM: carried-forward balances alone, and categories the g
         reportingCategory: "other_adjustment",
       }),
     ]);
-    // Its type and id only: no amount, source, charge or metadata of the transaction.
-    expect(JSON.stringify(warnings)).not.toMatch(/4321|43\.21|ch_A1|pay_A1|velexis_tenant_id/);
+    // Its type and id only: no amount, source, charge or metadata of the transaction. The logger's own timestamp is
+    // left out of the search: it is no field of the transaction, and a time such as 16:04:43.218Z holds "43.21".
+    expect(JSON.stringify(warnings.map((line) => ({ ...line, time: undefined })))).not.toMatch(
+      /4321|43\.21|ch_A1|pay_A1|velexis_tenant_id/,
+    );
     const eur = await octoberOf(a.id, "EUR");
     expect(
       (await linesOf(eur["id"]))
