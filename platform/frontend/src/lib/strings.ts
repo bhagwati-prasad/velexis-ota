@@ -2550,7 +2550,7 @@ export const BILLING_STRINGS = Object.freeze({
 
 /** The preconditions of going live, as `details.missing` of `goLive`'s `422 LIVE_PRECONDITIONS_UNMET` names them. */
 type LivePreconditionId =
-  "amadeus_live" | "payments_live" | "payout_account" | "plan_live_mode" | "subscription" | "mfa";
+  "supply_live" | "payments_live" | "payout_account" | "plan_live_mode" | "subscription" | "mfa";
 
 /** The words of one precondition: what it asks for, and the link to the page that completes it. */
 interface LivePreconditionStrings {
@@ -2571,10 +2571,13 @@ export const GO_LIVE_STRINGS = Object.freeze({
   checklistIntro:
     "Velexis checks every one of these when you select “Go live”. While one is missing nothing changes, and this list shows what to complete. Each one links to the page where you do it.",
   preconditions: Object.freeze<Record<LivePreconditionId, LivePreconditionStrings>>({
-    amadeus_live: Object.freeze({
-      title: "An active live Amadeus connection",
-      text: "Velexis has assigned your live Amadeus office, or your own live Amadeus credentials are verified.",
-      link: "Go to Amadeus",
+    // Names no supplier (PADR-0020 items 3 and 14): at least one supply source sells in live (PBE-086). The words are
+    // Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change
+    // it.
+    supply_live: Object.freeze({
+      title: "Live flight supply",
+      text: "At least one flight supply source can sell to your live storefront: Velexis has set up live supply for your OTA, or your own live supplier account is verified.",
+      link: "Go to flight supply",
     }),
     payments_live: Object.freeze({
       title: "Live payments",

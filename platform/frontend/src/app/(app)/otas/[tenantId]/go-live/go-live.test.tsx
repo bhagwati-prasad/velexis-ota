@@ -543,7 +543,7 @@ describe("/otas/[tenantId]/go-live: the checklist and the switch", () => {
     routes({
       [`POST ${GO_LIVE_PATH}`]: goLiveAnswers(
         () => apiError("REAUTH_REQUIRED", 401),
-        () => unmet(["amadeus_live", "payout_account", "subscription"]),
+        () => unmet(["supply_live", "payout_account", "subscription"]),
       ),
     });
     await openGoLive();
@@ -557,16 +557,16 @@ describe("/otas/[tenantId]/go-live: the checklist and the switch", () => {
       expect(within(itemOf(precondition)).getByText(STRINGS.preconditions[precondition].title)).toBeTruthy();
     }
     expect(linksOfChecklist()).toEqual({
-      amadeus_live: `/otas/${TENANT_ID}/amadeus`,
+      supply_live: `/otas/${TENANT_ID}/amadeus`,
       payments_live: `/otas/${TENANT_ID}/payments`,
       payout_account: `/otas/${TENANT_ID}/payments/payout-account`,
       plan_live_mode: `/otas/${TENANT_ID}/billing`,
       subscription: `/otas/${TENANT_ID}/billing`,
       mfa: "/account/security",
     });
-    // Before the first try only what is certain: no live Amadeus connection yet, and the owner's MFA is on.
+    // Before the first try only what is certain: no live supplier connection yet, and the owner's MFA is on.
     expect(statesInWords()).toEqual({
-      amadeus_live: STRINGS.states.missing,
+      supply_live: STRINGS.states.missing,
       payments_live: STRINGS.states.unchecked,
       payout_account: STRINGS.states.unchecked,
       plan_live_mode: STRINGS.states.unchecked,
@@ -587,7 +587,7 @@ describe("/otas/[tenantId]/go-live: the checklist and the switch", () => {
     );
     // The API's answer decides all six: the missing ones are listed, still with their links; the others are done.
     expect(statesInWords()).toEqual({
-      amadeus_live: STRINGS.states.missing,
+      supply_live: STRINGS.states.missing,
       payments_live: STRINGS.states.met,
       payout_account: STRINGS.states.missing,
       plan_live_mode: STRINGS.states.met,
@@ -619,7 +619,7 @@ describe("/otas/[tenantId]/go-live: the checklist and the switch", () => {
     });
     await openGoLive();
     // A live connection exists (requested), so nothing is known to be missing before the first try.
-    expect(statesInWords()["amadeus_live"]).toBe(STRINGS.states.unchecked);
+    expect(statesInWords()["supply_live"]).toBe(STRINGS.states.unchecked);
 
     goLiveAndConfirm();
     await screen.findByText(STRINGS.unmet(1), {}, ACTION_WAIT);
@@ -810,7 +810,7 @@ describe("/otas/[tenantId]/go-live: who sees what", () => {
     expect(button.hasAttribute("disabled")).toBe(true);
     // Without the onboarding checklist only the account's MFA is known.
     expect(statesInWords()).toEqual({
-      amadeus_live: STRINGS.states.unchecked,
+      supply_live: STRINGS.states.unchecked,
       payments_live: STRINGS.states.unchecked,
       payout_account: STRINGS.states.unchecked,
       plan_live_mode: STRINGS.states.unchecked,
@@ -845,9 +845,25 @@ describe("the preconditions", () => {
     expect([...positions].sort((left, right) => left - right)).toEqual(positions);
   });
 
+  it("[PBE-086 AC3] name no supplier in the title, text or link of supply_live", () => {
+    // PADR-0020 items 3 and 14: an OTA on Velexis supply never reads the name of Velexis's supplier. The link keeps
+    // its target until the Suppliers page (PFE-032).
+    const words = STRINGS.preconditions.supply_live;
+    expect(words).toEqual({
+      title: "Live flight supply",
+      text: expect.any(String),
+      link: "Go to flight supply",
+    });
+    for (const text of [words.title, words.text, words.link]) {
+      expect(text).not.toMatch(/amadeus|pkfare/i);
+    }
+    expect(preconditionHref(TENANT_ID, "supply_live")).toBe(`/otas/${TENANT_ID}/amadeus`);
+    expect(Object.keys(STRINGS.preconditions)).not.toContain("amadeus_live");
+  });
+
   it("start from what is certain and take every answer's decision", () => {
     expect(initialStates({ mfaEnabled: true, onboarding: undefined })).toEqual({
-      amadeus_live: "unchecked",
+      supply_live: "unchecked",
       payments_live: "unchecked",
       payout_account: "unchecked",
       plan_live_mode: "unchecked",
@@ -856,21 +872,21 @@ describe("the preconditions", () => {
     });
     // Done onboarding items that differ from their precondition decide nothing.
     const fromOnboarding = initialStates({ mfaEnabled: true, onboarding: onboarding(false).items });
-    expect(fromOnboarding.amadeus_live).toBe("missing");
+    expect(fromOnboarding.supply_live).toBe("missing");
     expect(fromOnboarding.subscription).toBe("unchecked");
     expect(fromOnboarding.payments_live).toBe("unchecked");
 
     const answer = checkedFromMissing(["mfa"]);
     expect(answer.otherMissing).toBe(false);
     expect(statesAfterAnswer(fromOnboarding, answer.checked)).toEqual({
-      amadeus_live: "met",
+      supply_live: "met",
       payments_live: "met",
       payout_account: "met",
       plan_live_mode: "met",
       subscription: "met",
       mfa: "missing",
     });
-    expect(statesAfterAnswer(fromOnboarding, { mfa: "missing" }).amadeus_live).toBe("missing");
+    expect(statesAfterAnswer(fromOnboarding, { mfa: "missing" }).supply_live).toBe("missing");
     // An answer without a list (or with nothing the portal knows) must not look as if everything were met: without a
     // list it decides nothing, and with only unknown values it says that something else is missing.
     expect(checkedFromMissing(undefined)).toEqual({ checked: {}, otherMissing: true });

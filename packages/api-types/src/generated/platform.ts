@@ -589,7 +589,9 @@ export interface paths {
         };
         /**
          * Get the onboarding checklist of an OTA
-         * @description The checklist of PADR-0018, computed on every call from platform tables and never stored; reading it writes nothing. The items come in this order: `email_verified`, `mfa_enabled`, `ota_active`, `api_key`, `storefront_open`, `amadeus_test`, `team_invited` (M1), then `plan_chosen`, `custom_domain`, `payments_ready`, `live_requested` (M5), each M5 item only while its milestone switch is on. The account items are computed for the caller. Every item has a link (`href`): a portal path, or the storefront URL for `storefront_open`. Any member may read it.
+         * @description The checklist of PADR-0018, computed on every call from platform tables and never stored; reading it writes nothing. The items come in this order: `email_verified`, `mfa_enabled`, `ota_active`, `api_key`, `storefront_open`, `supply_test`, `team_invited` (M1), then `plan_chosen`, `custom_domain`, `payments_ready`, `live_requested` (M5), each M5 item only while its milestone switch is on. The account items are computed for the caller. Every item has a link (`href`): a portal path, or the storefront URL for `storefront_open`. Any member may read it.
+         *
+         *     **`supply_test`** (since 2026-11-28, PBE-086: the one breaking rename of PADR-0020 item 14, in the change log of platform/backend/openapi/README.md §8): done when at least one supply source of the OTA sells in `test` (PADR-0020 item 15): one of its `test` supplier connections, of any supplier and credential source, is `active` and switched on for the OTA, its supplier is switched on in `test`, and its supply source has no stop; a connection that has no supply source yet counts as a source without a stop (PBE-086's note of 2026-11-28). Its label, "Test flight supply active", names no supplier. The reading of a connection without a source and the words of the label are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
          */
         get: operations["getOnboarding"];
         put?: never;
@@ -619,11 +621,13 @@ export interface paths {
          * Switch the OTA's storefront to live
          * @description Owners only (M5), with a TOTP step-up within the last 15 minutes (`401 REAUTH_REQUIRED`, or `403 MFA_REQUIRED` without MFA) and `FEATURE_LIVE_SWITCH` on (`403 FEATURE_DISABLED`, `details.feature = live_switch`). The body only confirms the switch (`{confirm: true}`). The OTA must be `active` (`409 TENANT_NOT_ACTIVE` with `details.status`).
          *
-         *     **Preconditions** (platform/docs/scope.md PF-14). The service checks every one and answers `422 LIVE_PRECONDITIONS_UNMET` with all the missing ones in `details.missing`, so the portal can show a checklist: `amadeus_live` (an `active` live Amadeus connection), `payments_live` (a live payment mode that can charge: the Velexis Stripe account, a connected account whose charges are enabled, or verified live API keys), `payout_account` (a `verified` payout account, when the payments stay in `velexis` mode), `plan_live_mode` (the plan's `limits.liveMode`), `subscription` (a Stripe subscription that is `trialing` or `active`, or since 2026-11-03 a manual subscription that is `active`: see below) and `mfa` (the account still has MFA on, read again inside the transaction). The live payment mode is the live connection's when the OTA has one (in any of the three modes, for example verified live API keys submitted before going live), otherwise the test connection's that go-live copies (`velexis` or `connect_standard`; test API keys cannot take live payments); it can charge when that connection is `active` (a connection that is `pending`, or `disabled` by a platform admin or by a Stripe deauthorisation, cannot).
+         *     **Preconditions** (platform/docs/scope.md PF-14). The service checks every one and answers `422 LIVE_PRECONDITIONS_UNMET` with all the missing ones in `details.missing`, so the portal can show a checklist: `supply_live` (at least one supply source that sells in `live`: see below), `payments_live` (a live payment mode that can charge: the Velexis Stripe account, a connected account whose charges are enabled, or verified live API keys), `payout_account` (a `verified` payout account, when the payments stay in `velexis` mode), `plan_live_mode` (the plan's `limits.liveMode`), `subscription` (a Stripe subscription that is `trialing` or `active`, or since 2026-11-03 a manual subscription that is `active`: see below) and `mfa` (the account still has MFA on, read again inside the transaction). The live payment mode is the live connection's when the OTA has one (in any of the three modes, for example verified live API keys submitted before going live), otherwise the test connection's that go-live copies (`velexis` or `connect_standard`; test API keys cannot take live payments); it can charge when that connection is `active` (a connection that is `pending`, or `disabled` by a platform admin or by a Stripe deauthorisation, cannot).
          *
          *     **Effect**, in one transaction: `storefront_environment = live`, `live_enabled_at`, `live_enabled_by_account_id` and `version + 1`; without a live payment connection, the live one is created from the test one: in `velexis` mode when the test payment connection is in `velexis` mode, and a `connect_standard` test connection is copied to live (its account, capabilities, status and `connectedAt`: one OAuth serves both); a live connection the OTA has, in any mode, is kept; the audit row `tenant.went_live`. After commit it publishes `tenant` and `connection` invalidations, so the hosted storefront serves live within 60 seconds. An OTA that is live already answers `200` with the tenant unchanged. Live API keys can be created from then on (`createApiKey`).
          *
          *     **Manual subscriptions** (2026-11-03, lead decision (2c), FIX-W40-PLATFORM): the `subscription` precondition is also met by a manual subscription (a platform admin bills the OTA outside Stripe, `billing_provider = manual`) whose status is `active`. A manual trial (`trialing` on a manual subscription) still counts as missing (`subscription` in `details.missing`).
+         *
+         *     **`supply_live`** (since 2026-11-28, PBE-086: the one breaking rename of PADR-0020 item 14, in the change log of platform/backend/openapi/README.md §8): met when at least one supply source of the OTA sells in `live` (PADR-0020 item 15), by the rule of the onboarding item `supply_test` (`getOnboarding`) in the other environment: one of its `live` supplier connections, of any supplier and credential source, is `active` and switched on for the OTA, its supplier is switched on in `live`, and its supply source has no stop; a connection that has no supply source yet counts as a source without a stop (PBE-086's note of 2026-11-28: Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it).
          */
         post: operations["goLive"];
         delete?: never;
@@ -3948,7 +3952,7 @@ export interface components {
              * @description The item (PADR-0018), in this order.
              * @enum {string}
              */
-            id: "email_verified" | "mfa_enabled" | "ota_active" | "api_key" | "storefront_open" | "amadeus_test" | "team_invited" | "plan_chosen" | "custom_domain" | "payments_ready" | "live_requested";
+            id: "email_verified" | "mfa_enabled" | "ota_active" | "api_key" | "storefront_open" | "supply_test" | "team_invited" | "plan_chosen" | "custom_domain" | "payments_ready" | "live_requested";
             /** @description The text the portal shows. */
             label: string;
             done: boolean;
@@ -7645,8 +7649,8 @@ export interface operations {
                      *           "milestone": "M1"
                      *         },
                      *         {
-                     *           "id": "amadeus_test",
-                     *           "label": "Amadeus test office active",
+                     *           "id": "supply_test",
+                     *           "label": "Test flight supply active",
                      *           "done": true,
                      *           "href": "/otas/ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F/amadeus",
                      *           "milestone": "M1"

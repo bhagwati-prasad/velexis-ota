@@ -20,7 +20,12 @@
 //    invalidation (the document's "unchanged").
 // 2. The preconditions of PF-14 AC1, every one checked, the missing ones in `details.missing` of `422
 //    LIVE_PRECONDITIONS_UNMET` in the inventory's order (`missingPreconditions`):
-//    - `amadeus_live`: the live Amadeus connection is `active` (any credential source, GoLiveRepository);
+//    - `supply_live`: at least one supply source of the OTA sells in `live` (PBE-086; PADR-0020 items 14 and 15): an
+//      `active` live connection of any supplier and credential source, switched on for the OTA, of a supplier switched
+//      on in `live`, whose source has no stop (a connection without a source counts as a source without a stop, the
+//      block's note of 2026-11-28: Proposed (lead), made after the owner's go for wave 72 and named in the wave's
+//      report, where the owner may change it; the rule of supply-selling.ts, read by GoLiveRepository, that the
+//      onboarding item `supply_test` applies in `test`);
 //    - `payments_live`: a live payment mode that can charge (`livePaymentPlan`). The test and live payment connections
 //      are locked (`FOR UPDATE`, test first, as the Connect callback locks them). The live connection decides when the
 //      OTA has one, in any of the three modes (verified live API keys submitted before going live, PBE-057, included);
@@ -75,7 +80,7 @@ export type GoLiveRequest = components["schemas"]["GoLiveRequest"];
 
 /** The preconditions of go-live (api-inventory §7, PF-14 AC1), in the order `details.missing` lists them. */
 export const LIVE_PRECONDITIONS = Object.freeze([
-  "amadeus_live",
+  "supply_live",
   "payments_live",
   "payout_account",
   "plan_live_mode",
@@ -131,8 +136,8 @@ export function livePaymentPlan(
 
 /** What the preconditions of go-live are checked against. */
 export interface GoLiveState {
-  /** The live Amadeus connection is `active`. */
-  readonly amadeusLiveActive: boolean;
+  /** At least one supply source of the OTA sells in `live` (GoLiveFacts). */
+  readonly supplyLiveSelling: boolean;
   readonly payment: Pick<LivePaymentPlan, "mode" | "usable">;
   /** The payout account's review status (`pending_review`, `verified`, `rejected`); `undefined` without one. */
   readonly payoutAccountStatus: string | undefined;
@@ -167,7 +172,7 @@ export function subscriptionAllowsGoLive(subscription: LiveCandidateSubscription
 /** The preconditions `state` leaves unmet, in the order of LIVE_PRECONDITIONS; empty when the OTA can go live. */
 export function missingPreconditions(state: GoLiveState): LivePrecondition[] {
   const unmet: Record<LivePrecondition, boolean> = {
-    amadeus_live: !state.amadeusLiveActive,
+    supply_live: !state.supplyLiveSelling,
     payments_live: !state.payment.usable,
     payout_account: state.payment.mode === "velexis" && state.payoutAccountStatus !== "verified",
     plan_live_mode: !planAllowsLiveMode(state.planLimits),

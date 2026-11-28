@@ -2210,7 +2210,7 @@
     "term": "Live preconditions",
     "aliases": ["LIVE_PRECONDITIONS", "LIVE_PRECONDITIONS_UNMET", "details.missing"],
     "category": "product",
-    "definition": "The six requirements of [[go-live]], each listed in `details.missing` of `422 LIVE_PRECONDITIONS_UNMET` when unmet: `amadeus_live` (an active live Amadeus connection), `payments_live` (an active payment connection that can take live payments), `payout_account` (verified, in Velexis mode only), `plan_live_mode` (`limits.liveMode`), `subscription` (a linked Stripe subscription trialing or active, or an active manual one; a manual trial does not count) and `mfa` (the acting owner's). The portal links each missing one to the page that fixes it.",
+    "definition": "The six requirements of [[go-live]], each listed in `details.missing` of `422 LIVE_PRECONDITIONS_UNMET` when unmet: `supply_live` (at least one supply source of the OTA that sells in live: an active live supplier connection switched on for the OTA, of a supplier switched on in live, whose source has no stop; a connection without a supply source counts as one without a stop, PBE-086's note of 2026-11-28: Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it), `payments_live` (an active payment connection that can take live payments), `payout_account` (verified, in Velexis mode only), `plan_live_mode` (`limits.liveMode`), `subscription` (a linked Stripe subscription trialing or active, or an active manual one; a manual trial does not count) and `mfa` (the acting owner's). The portal links each missing one to the page that fixes it.",
     "apps": ["platform-api", "portal"],
     "related": [
       "go-live",
@@ -2223,6 +2223,7 @@
     ],
     "see": [
       "platform/backend/src/provisioning/go-live.service.ts",
+      "platform/backend/src/supplier-connections/supply-selling.ts",
       "platform/frontend/src/app/(app)/otas/[tenantId]/go-live/preconditions.ts"
     ]
   },
@@ -2691,11 +2692,12 @@
     "term": "Onboarding checklist",
     "aliases": ["Get your OTA ready", "getOnboarding"],
     "category": "product",
-    "definition": "The \"Get your OTA ready\" list on the portal's OTA overview, computed by `getOnboarding` on every call and never stored (PADR-0018): `email_verified`, `mfa_enabled`, `ota_active`, `api_key`, `storefront_open`, `amadeus_test` and `team_invited`, plus `plan_chosen`, `custom_domain`, `payments_ready` and `live_requested` while their M5 feature switches are on.",
+    "definition": "The \"Get your OTA ready\" list on the portal's OTA overview, computed by `getOnboarding` on every call and never stored (PADR-0018): `email_verified`, `mfa_enabled`, `ota_active`, `api_key`, `storefront_open`, `supply_test` (\"Test flight supply active\": at least one supply source of the OTA sells in test, by the rule of `supply_live` in the other environment) and `team_invited`, plus `plan_chosen`, `custom_domain`, `payments_ready` and `live_requested` while their M5 feature switches are on.",
     "apps": ["platform-api", "portal"],
     "related": ["go-live", "live-preconditions", "feature-switch", "tenant", "provisioning"],
     "see": [
       "platform/backend/src/provisioning/onboarding.service.ts",
+      "platform/backend/src/supplier-connections/supply-selling.ts",
       "platform/docs/adr/0018-onboarding-checklist-computation.md"
     ],
     "classOf": "Screen"

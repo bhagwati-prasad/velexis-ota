@@ -21,7 +21,7 @@ const connection = (account_mode: string, status = "active"): PaymentConnectionS
 
 /** A state with every precondition met: the live Velexis payments of a verified payout account on a live plan. */
 const READY: GoLiveState = {
-  amadeusLiveActive: true,
+  supplyLiveSelling: true,
   payment: { mode: "velexis", usable: true },
   payoutAccountStatus: "verified",
   planLimits: { staffSeats: 5, apiKeys: 10, customDomains: 1, liveMode: true },
@@ -167,7 +167,7 @@ describe("missingPreconditions", () => {
 
   it("[PBE-061 AC1] names each missing precondition on its own", () => {
     const cases: Array<[Partial<GoLiveState>, string]> = [
-      [{ amadeusLiveActive: false }, "amadeus_live"],
+      [{ supplyLiveSelling: false }, "supply_live"],
       [{ payment: { mode: "api_keys", usable: false } }, "payments_live"],
       [{ payoutAccountStatus: "pending_review" }, "payout_account"],
       [{ planLimits: { staffSeats: 5, apiKeys: 10, customDomains: 1, liveMode: false } }, "plan_live_mode"],
@@ -182,7 +182,7 @@ describe("missingPreconditions", () => {
   it("[PBE-061 AC1] lists every missing precondition at once, in the inventory's order", () => {
     expect(
       missingPreconditions({
-        amadeusLiveActive: false,
+        supplyLiveSelling: false,
         payment: { mode: "velexis", usable: false },
         payoutAccountStatus: undefined,
         planLimits: null,
@@ -191,7 +191,7 @@ describe("missingPreconditions", () => {
       }),
     ).toEqual([...LIVE_PRECONDITIONS]);
     expect(LIVE_PRECONDITIONS).toEqual([
-      "amadeus_live",
+      "supply_live",
       "payments_live",
       "payout_account",
       "plan_live_mode",

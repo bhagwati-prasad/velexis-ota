@@ -49,7 +49,7 @@
       "actor": "Owner",
       "screen": "Overview",
       "body": "**Go to the OTA dashboard**.",
-      "expect": "\"Get your OTA ready\" checklist: Verify your e-mail, Turn on two-factor sign-in, OTA set up, Get your API keys, Open your storefront, Amadeus test office active Done; Invite your team To do (M5 items appear only with their switches)."
+      "expect": "\"Get your OTA ready\" checklist: Verify your e-mail, Turn on two-factor sign-in, OTA set up, Get your API keys, Open your storefront, Test flight supply active Done; Invite your team To do (M5 items appear only with their switches)."
     }
   ]
 }

@@ -8,7 +8,7 @@
       "id": "test",
       "label": "Test mode: checklist",
       "kind": "initial",
-      "detail": "Two-factor from `getMe`; live Amadeus missing when `live_requested` is not done; the rest \"Checked when you go live\"."
+      "detail": "Two-factor from `getMe`; Live flight supply (`supply_live`) missing when `live_requested` is not done; the rest \"Checked when you go live\"."
     },
     {
       "id": "confirm",

@@ -14,6 +14,11 @@
 // - `plan_chosen` (`planChosen`) is done for a Stripe subscription that is `trialing` or `active`, and for a manual one
 //   that is `active` (a platform admin's plan, as go-live counts it); a manual trial is not a chosen plan (PADR-0018,
 //   note of 2026-11-04, lead decision (2a), FIX-W41-PLATFORM).
+// - `supply_test` (PBE-086, named by the one breaking rename of PADR-0020 item 14) is done when at least one supply
+//   source of the OTA sells in `test` (PADR-0020 item 15; PADR-0018, note of 2026-11-28), by the rule of
+//   supply-selling.ts that go-live's `supply_live` applies in `live`; a connection without a supply source counts as a
+//   source without a stop (the block's note of 2026-11-28: Proposed (lead), made after the owner's go for wave 72 and
+//   named in the wave's report, where the owner may change it). Its label names no supplier.
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { components } from "@velexis/api-types/platform";
@@ -127,11 +132,14 @@ export const ONBOARDING_ITEMS: readonly OnboardingItemRule[] = Object.freeze([
     href: (_tenantId, facts) => `https://${facts.primaryHost}/`,
   }),
   rule({
-    id: "amadeus_test",
-    label: "Amadeus test office active",
+    id: "supply_test",
+    // Names no supplier (PADR-0020 items 3 and 14). The words are Proposed (lead), made after the owner's go for wave
+    // 72 and named in the wave's report, where the owner may change it. The link keeps its target until the Suppliers
+    // page (PFE-032).
+    label: "Test flight supply active",
     milestone: "M1",
     switches: [],
-    done: (facts) => facts.amadeusTestActive,
+    done: (facts) => facts.supplyTestSelling,
     href: otaPage("amadeus"),
   }),
   rule({
@@ -174,7 +182,7 @@ export const ONBOARDING_ITEMS: readonly OnboardingItemRule[] = Object.freeze([
     label: "Go live",
     milestone: "M5",
     switches: ["live_switch"],
-    done: (facts) => facts.amadeusLiveExists || facts.storefrontEnvironment === "live",
+    done: (facts) => facts.liveConnectionExists || facts.storefrontEnvironment === "live",
     href: otaPage("go-live"),
   }),
 ]);

@@ -84,7 +84,7 @@
       "title": "The go-live page lists what is missing",
       "url": "http://localhost:3000/otas/ten_…/go-live",
       "actions": "Open **Go live**. Press **Go live**, confirm *Switch your storefront to live?* with **Go live**, then the step-up (**Confirm it is you**, a TOTP code) if your last code is older than 15 minutes.",
-      "expect": "\"What going live needs\" lists six items with links: live Amadeus, live payments, payout account, plan with live mode, subscription, two-factor sign-in (Done from your account; the others *Checked when you go live* until tried). Going live with items missing shows *Your OTA cannot go live yet* and \"N requirements are missing, so nothing has changed\", marking exactly `details.missing` of `422 LIVE_PRECONDITIONS_UNMET` as *Missing*; nothing changes.",
+      "expect": "\"What going live needs\" lists six items with links: live flight supply, live payments, payout account, plan with live mode, subscription, two-factor sign-in (Done from your account; the others *Checked when you go live* until tried). Going live with items missing shows *Your OTA cannot go live yet* and \"N requirements are missing, so nothing has changed\", marking exactly `details.missing` of `422 LIVE_PRECONDITIONS_UNMET` as *Missing*; nothing changes.",
       "code": [
         "platform/frontend/src/app/(app)/otas/[tenantId]/go-live/page.tsx",
         "platform/backend/src/provisioning/go-live.service.ts"

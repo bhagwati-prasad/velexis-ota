@@ -221,7 +221,7 @@ The platform's milestone switches are `false` in `.env.example`. To test a featu
 
 | Switch | Unlocks | Also needs |
 |---|---|---|
-| `FEATURE_LIVE_SWITCH` | Go-live page and `goLive` | A plan with live mode, an active subscription, a live Amadeus office, live payments, payout account, MFA |
+| `FEATURE_LIVE_SWITCH` | Go-live page and `goLive` | A plan with live mode, an active subscription, live flight supply (a live Amadeus office), live payments, payout account, MFA |
 | `FEATURE_CUSTOM_DOMAINS` | Domains page "Add a custom domain", the DNS verification schedules | `STOREFRONT_IPV4` (set in `.env.example`); a plan with `limits.customDomains` above 0 (the seeded `early_access` has 0) |
 | `FEATURE_SETTLEMENTS` | Payout account, settlements | `STRIPE_SECRET_KEY` (a test-mode value) |
 | `FEATURE_STRIPE_BILLING` | Stripe Checkout at create-OTA, Customer Portal, invoices | Real test `STRIPE_SECRET_KEY`, the billing webhook secret, the Stripe CLI |

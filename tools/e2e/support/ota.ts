@@ -2112,7 +2112,7 @@ export function livePlanCodeOf(key: string): string {
 
 /** The go-live preconditions that `meetLivePreconditions` meets (the admin API and the fixtures), as goLive names them. */
 export const FIXTURE_PRECONDITIONS = Object.freeze([
-  "amadeus_live",
+  "supply_live",
   "payout_account",
   "plan_live_mode",
   "subscription",
@@ -2207,10 +2207,14 @@ export async function activateLivePlan(
  *   subscription     the OTA's manual trial moved to that plan as `active` (`adminUpdateManualSubscription`, paid
  *                    outside Stripe): Stripe Billing is off in the stack, and goLive takes an active manual
  *                    subscription (FIX-W40-PLATFORM);
- *   amadeus_live     a fixture: the OTA's own live Amadeus connection as the platform worker leaves verified own
+ *   supply_live      a fixture: the OTA's own live Amadeus connection as the platform worker leaves verified own
  *                    credentials (PBE-053's apply): `credential_source = 'tenant'`, `active`, the stack's Amadeus stub
  *                    as its host, a made-up client id and a random client secret sealed with the stack's KEK
- *                    (`sealedClientSecret`), `liveOfficeId` as its only, default, queuing and owner office;
+ *                    (`sealedClientSecret`), `liveOfficeId` as its only, default, queuing and owner office; it has no
+ *                    supply source, which goLive counts as a source without a stop (PBE-086's note of 2026-11-28:
+ *                    Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where
+ *                    the owner may change it), and Amadeus is switched on in `live` (migration 0005), so it is a live
+ *                    source that sells (PBE-086);
  *   payout_account   a fixture: not needed once the OTA's test payment connection is `connect_standard` with a
  *                    connected account, as the platform's Connect callback leaves it (`active`, charges and payouts
  *                    enabled): goLive copies it to live, and only `velexis` payments need a verified payout account

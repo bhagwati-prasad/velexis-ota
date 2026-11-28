@@ -2308,10 +2308,20 @@ paths:
       description: >-
         The checklist of PADR-0018, computed on every call from platform tables and never stored; reading it writes
         nothing. The items come in this order: `email_verified`, `mfa_enabled`, `ota_active`, `api_key`,
-        `storefront_open`, `amadeus_test`, `team_invited` (M1), then `plan_chosen`, `custom_domain`, `payments_ready`,
+        `storefront_open`, `supply_test`, `team_invited` (M1), then `plan_chosen`, `custom_domain`, `payments_ready`,
         `live_requested` (M5), each M5 item only while its milestone switch is on. The account items are computed for
         the caller. Every item has a link (`href`): a portal path, or the storefront URL for `storefront_open`. Any
         member may read it.
+
+
+        **`supply_test`** (since 2026-11-28, PBE-086: the one breaking rename of PADR-0020 item 14, in the change log
+        of platform/backend/openapi/README.md §8): done when at least one supply source of the OTA sells in `test`
+        (PADR-0020 item 15): one of its `test` supplier connections, of any supplier and credential source, is
+        `active` and switched on for the OTA, its supplier is switched on in `test`, and its supply source has no
+        stop; a connection that has no supply source yet counts as a source without a stop (PBE-086's note of
+        2026-11-28). Its label, "Test flight supply active", names no supplier. The reading of a connection without a
+        source and the words of the label are Proposed (lead), made after the owner's go for wave 72 and named in the
+        wave's report, where the owner may change it.
       tags:
         - Tenants
       security:
@@ -2335,6 +2345,8 @@ paths:
         - api_keys
         - tenant_domains
         - supplier_connections
+        - supplier_environments
+        - supply_sources
         - payment_provider_connections
         - tenant_payout_accounts
         - subscriptions
@@ -2375,8 +2387,8 @@ paths:
                     done: true
                     href: https://acme.ota.example.com/
                     milestone: M1
-                  - id: amadeus_test
-                    label: Amadeus test office active
+                  - id: supply_test
+                    label: Test flight supply active
                     done: true
                     href: /otas/ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F/amadeus
                     milestone: M1
@@ -2412,12 +2424,12 @@ paths:
 
         **Preconditions** (platform/docs/scope.md PF-14). The service checks every one and answers `422
         LIVE_PRECONDITIONS_UNMET` with all the missing ones in `details.missing`, so the portal can show a checklist:
-        `amadeus_live` (an `active` live Amadeus connection), `payments_live` (a live payment mode that can charge: the
-        Velexis Stripe account, a connected account whose charges are enabled, or verified live API keys),
-        `payout_account` (a `verified` payout account, when the payments stay in `velexis` mode), `plan_live_mode`
-        (the plan's `limits.liveMode`), `subscription` (a Stripe subscription that is `trialing` or `active`, or since
-        2026-11-03 a manual subscription that is `active`: see below) and `mfa` (the account still has MFA on, read
-        again inside the transaction). The live payment mode is the live
+        `supply_live` (at least one supply source that sells in `live`: see below), `payments_live` (a live payment
+        mode that can charge: the Velexis Stripe account, a connected account whose charges are enabled, or verified
+        live API keys), `payout_account` (a `verified` payout account, when the payments stay in `velexis` mode),
+        `plan_live_mode` (the plan's `limits.liveMode`), `subscription` (a Stripe subscription that is `trialing` or
+        `active`, or since 2026-11-03 a manual subscription that is `active`: see below) and `mfa` (the account still
+        has MFA on, read again inside the transaction). The live payment mode is the live
         connection's when the OTA has one (in any of the three modes, for example verified live API keys submitted
         before going live), otherwise the test connection's that go-live copies (`velexis` or `connect_standard`; test
         API keys cannot take live payments); it can charge when that connection is `active` (a connection that is
@@ -2437,6 +2449,16 @@ paths:
         is also met by a manual subscription (a platform admin bills the OTA outside Stripe, `billing_provider =
         manual`) whose status is `active`. A manual trial (`trialing` on a manual subscription) still counts as
         missing (`subscription` in `details.missing`).
+
+
+        **`supply_live`** (since 2026-11-28, PBE-086: the one breaking rename of PADR-0020 item 14, in the change log
+        of platform/backend/openapi/README.md §8): met when at least one supply source of the OTA sells in `live`
+        (PADR-0020 item 15), by the rule of the onboarding item `supply_test` (`getOnboarding`) in the other
+        environment: one of its `live` supplier connections, of any supplier and credential source, is `active` and
+        switched on for the OTA, its supplier is switched on in `live`, and its supply source has no stop; a
+        connection that has no supply source yet counts as a source without a stop (PBE-086's note of 2026-11-28:
+        Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may
+        change it).
       tags:
         - Tenants
       security:
@@ -2465,6 +2487,8 @@ paths:
         - plans
         - subscriptions
         - supplier_connections
+        - supplier_environments
+        - supply_sources
         - payment_provider_connections
         - tenant_payout_accounts
         - tenant_domains
@@ -14905,7 +14929,7 @@ components:
           requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
           details:
             missing:
-              - amadeus_live
+              - supply_live
               - payout_account
     DOMAIN_INVALID:
       summary: DOMAIN_INVALID
@@ -16349,7 +16373,7 @@ components:
             - ota_active
             - api_key
             - storefront_open
-            - amadeus_test
+            - supply_test
             - team_invited
             - plan_chosen
             - custom_domain

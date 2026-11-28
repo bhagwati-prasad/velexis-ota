@@ -10,7 +10,7 @@
       "screen": "Go live",
       "url": "http://localhost:3000/otas/<tenantId>/go-live",
       "body": "\"What going live needs\": six items with links.",
-      "expect": "Two-factor sign-in Done (or Missing), live Amadeus Missing until requested, others \"Checked when you go live\"."
+      "expect": "Two-factor sign-in Done (or Missing), Live flight supply (`supply_live`) Missing until a live supplier connection is requested, others \"Checked when you go live\"."
     },
     {
       "title": "Try the switch",
@@ -21,7 +21,7 @@
     {
       "title": "Meet the preconditions",
       "actor": "Owner + platform admin",
-      "body": "Live Amadeus office assigned, live payments (Velexis + verified payout account, or Connect), plan with `liveMode`, current subscription (Stripe trialing/active or manual `active`), MFA on.",
+      "body": "Live flight supply (a live supply source that sells: today a live Amadeus office assigned by staff, or own live credentials verified), live payments (Velexis + verified payout account, or Connect), plan with `liveMode`, current subscription (Stripe trialing/active or manual `active`), MFA on.",
       "expect": "Each link leads to the page that completes it."
     },
     {

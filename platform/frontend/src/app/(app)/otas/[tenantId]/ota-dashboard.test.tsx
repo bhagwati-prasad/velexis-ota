@@ -191,8 +191,8 @@ function onboardingItems(): OnboardingItem[] {
       milestone: "M1",
     },
     {
-      id: "amadeus_test",
-      label: "Amadeus test office active",
+      id: "supply_test",
+      label: "Test flight supply active",
       done: false,
       href: `/otas/${TENANT_ID}/amadeus`,
       milestone: "M1",

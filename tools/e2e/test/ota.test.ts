@@ -1127,7 +1127,7 @@ describe("the live journey's names and rules (OFE-022)", () => {
     expect(newPlatformId("sc")).toMatch(/^sc_0[0-9A-HJKMNP-TV-Z]{25}$/);
     // The preconditions the fixtures meet, as goLive names them, in its order.
     expect([...FIXTURE_PRECONDITIONS]).toEqual([
-      "amadeus_live",
+      "supply_live",
       "payout_account",
       "plan_live_mode",
       "subscription",

@@ -100,8 +100,8 @@ platform inserts the tenant (`provisioning`) and a [[provisioning-job]] and asks
 connection in Velexis mode, issues `pk_test_`/`sk_test_` keys and sets the tenant `active`. The storefront at
 `acme.ota.example.com` works at once in the **test** [[storefront-environment]]. The owner tunes markups and branding in
 the OTA admin, travellers book (Stripe or the [[airline-card]]), the worker issues tickets and e-mails documents, staff
-manage bookings in the console. When the preconditions are met (live Amadeus office, live payments, a plan with live
-mode, an active subscription, MFA), the owner presses [[go-live]].
+manage bookings in the console. When the preconditions are met (live flight supply, such as a live Amadeus office;
+live payments; a plan with live mode; an active subscription; MFA), the owner presses [[go-live]].
 
 ## How to read this guide
 

@@ -3,16 +3,20 @@
 // (GoLiveService opens it after it locked the tenant's row; conventions §2: repositories never open transactions).
 // Kysely, schema-qualified tables (ADR-0005).
 //
-// The facts come from `plans`, `accounts`, `subscriptions` and `supplier_connections` (the `x-platform-tables` of the
-// operation), only read, and read here in one statement rather than through each owner's repository, as the
-// onboarding checklist does (onboarding.repository.ts): the preconditions are one consistent read. The payment
-// connections and the payout account, which go-live locks (the connections it may copy, the account it relies on),
-// are read through PaymentConnectionsRepository. Every sub-query is bound to the OTA or its owner, so another OTA's
-// rows never count. Nothing secret is selected: no ciphertext, no TOTP secret. The subscription is read as it is
-// (provider, status, whether Stripe has it) and judged by GoLiveService's `subscriptionAllowsGoLive`, so the rule of
-// the `subscription` precondition is tested without a database (FIX-W40-PLATFORM, lead decision (2c) of 2026-11-03).
+// The facts come from `plans`, `accounts`, `subscriptions`, `supplier_connections`, `supplier_environments` and
+// `supply_sources` (the `x-platform-tables` of the operation), only read, and read here in one statement rather than
+// through each owner's repository, as the onboarding checklist does (onboarding.repository.ts): the preconditions are
+// one consistent read. The payment connections and the payout account, which go-live locks (the connections it may
+// copy, the account it relies on), are read through PaymentConnectionsRepository. Every sub-query is bound to the OTA
+// or its owner, so another OTA's rows never count. Nothing secret is selected: no ciphertext, no TOTP secret. The
+// subscription is read as it is (provider, status, whether Stripe has it) and judged by GoLiveService's
+// `subscriptionAllowsGoLive`, so the rule of the `subscription` precondition is tested without a database
+// (FIX-W40-PLATFORM, lead decision (2c) of 2026-11-03).
+// `supply_live` asks whether a supply source of the OTA sells in `live`, by the one rule of supply-selling.ts (PBE-086;
+// PADR-0020 item 15), which the onboarding item `supply_test` applies in `test`.
 import { Injectable } from "@nestjs/common";
 import type { PlatformTransaction } from "../audit/audit.repository";
+import { supplySells } from "../supplier-connections/supply-selling";
 
 /**
  * The subscription statuses go-live looks at: a Stripe subscription that is `trialing` or `active` lets an OTA go live
@@ -42,8 +46,12 @@ export interface GoLiveFacts {
    * `null` without one. `subscriptionAllowsGoLive` decides whether it lets the OTA go live.
    */
   readonly subscription: LiveCandidateSubscription | null;
-  /** The OTA's `live` Amadeus connection is `active` (any credential source). */
-  readonly amadeusLiveActive: boolean;
+  /**
+   * At least one supply source of the OTA sells in `live` (`supplySells`, supply-selling.ts): an `active` `live`
+   * connection of any supplier and credential source, switched on for the OTA, of a supplier switched on in `live`,
+   * whose source has no stop.
+   */
+  readonly supplyLiveSelling: boolean;
 }
 
 @Injectable()
@@ -91,17 +99,7 @@ export class GoLiveRepository {
           .orderBy("s.id")
           .limit(1)
           .as("subscription_linked"),
-        eb
-          .exists(
-            eb
-              .selectFrom("platform.supplier_connections as c")
-              .select("c.id")
-              .where("c.tenant_id", "=", tenantId)
-              .where("c.provider", "=", "amadeus")
-              .where("c.environment", "=", "live")
-              .where("c.status", "=", "active"),
-          )
-          .as("amadeus_live_active"),
+        supplySells(trx, tenantId, "live").as("supply_live_selling"),
       ])
       .executeTakeFirstOrThrow();
     return {
@@ -115,7 +113,7 @@ export class GoLiveRepository {
               status: row.subscription_status,
               linked: row.subscription_linked === true,
             },
-      amadeusLiveActive: Boolean(row.amadeus_live_active),
+      supplyLiveSelling: Boolean(row.supply_live_selling),
     };
   }
 }

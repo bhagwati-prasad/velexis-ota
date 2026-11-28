@@ -124,7 +124,7 @@
       "title": "See the onboarding checklist and the welcome e-mail",
       "url": "http://localhost:3000/otas/ten_…",
       "actions": "Press **Go to the OTA dashboard**. Look at the region **Get your OTA ready**. Check Mailpit.",
-      "expect": "Items: Verify your e-mail *Done*, Turn on two-factor sign-in *Done*, OTA set up *Done*, Get your API keys *Done*, Open your storefront *Done*, Amadeus test office active *Done*, Invite your team *To do* (a link to `/otas/ten_…/team`); the progress line reads \"6 of 7 done\". Mailpit: \"`<OTA name>` is ready on Velexis\".",
+      "expect": "Items: Verify your e-mail *Done*, Turn on two-factor sign-in *Done*, OTA set up *Done*, Get your API keys *Done*, Open your storefront *Done*, Test flight supply active *Done*, Invite your team *To do* (a link to `/otas/ten_…/team`); the progress line reads \"6 of 7 done\". Mailpit: \"`<OTA name>` is ready on Velexis\".",
       "code": [
         "platform/frontend/src/app/(app)/otas/[tenantId]/page.tsx",
         "platform/backend/src/provisioning/onboarding.service.ts",

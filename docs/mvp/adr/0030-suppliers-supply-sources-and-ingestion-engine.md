@@ -57,6 +57,8 @@ The owner's answers of 2026-11-25 (items 19 to 25) bring more dated notes of tha
 
 The owner's answers of 2026-11-26 (items 27 to 30) bring dated notes of that date. [ADR-0025](0025-roadmap-scheduling-and-tracking.md) item 3 rests on item 30: an OTA's own PKFare account also comes after the launch. ADR-0025 items 4 and 5 rest on item 28: PKFare stays off in production until it is certified, and, as the lead reads it, X-073 is a named launch exception. OADR-0019 (its item 16, for item 29), OADR-0020 (dated notes on its item 10 and question 3, for items 27 and 30) and PADR-0020 (its items 18 and 19, for items 27 and 30) record their own parts of these answers. PADR-0021 records counsel's answer of the same day, as relayed by the owner (its question 1, question 4 below).
 
+A dated note of 2026-11-28 points here: [ADR-0012](0012-amadeus-account-model.md) Lifecycle item 2 (item 3; PADR-0020 items 14 and 15, plan A11): go-live asks for any supply source that sells in `live` (PBE-086). PADR-0020 lists the component records' notes of the same date.
+
 ## Notes that wait for a decision
 
 These would rest on a proposal or an open question. Nobody writes them before the owner decides.
@@ -66,7 +68,6 @@ These would rest on a proposal or an open question. Nobody writes them before th
 - [ADR-0004](0004-postgresql-schema-per-tenant.md) and `conventions.md` §1: the id format (item 15). 2026-11-27: item 15 is accepted (its dated note); PBE-080 writes these notes (its Note of 2026-11-25).
 - [ADR-0006](0006-contract-first-openapi.md): the new meanings of item 17. 2026-11-27: item 17 is accepted (its dated note); OBE-153 writes this note (its step 8).
 - [ADR-0011](0011-payments-stripe-and-airline-card.md): capture before the ticketing request; Stripe only for other suppliers (A6).
-- [ADR-0012](0012-amadeus-account-model.md) Lifecycle item 2: go-live with any active supply source (A11).
 - [ADR-0015](0015-testing-strategy.md): a PKFare fake (plan 4.15).
 - OADR-0016: the SDK notes. 2026-11-25: decided by item 24; the task SDK-020 writes the note.
 

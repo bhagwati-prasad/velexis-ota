@@ -1,16 +1,19 @@
 // getOnboarding (PBE-024; PADR-0018, scope PF-12, api-inventory §7) through the HTTP pipeline (createTestApp) on this
 // file's database clone: every item of the checklist flips to done when the rows of its rule say so, with its link,
 // and only the OTA's own rows that the rule names count; the M5 items appear with their switches only; the account
-// items are the caller's; any member reads it, and the read is one read-only transaction that writes nothing. OTAs, accounts and the other rows are written with the builders
-// (or `insertRow` for tables without one); tokens come from the application's TokenService. Every answer is checked
-// against the platform document.
+// items are the caller's; any member reads it, and the read is one read-only transaction that writes nothing.
+// `supply_test` (PBE-086; PADR-0020 items 14 and 15) is checked at each level of plan §4.4 that the platform holds:
+// the connection's status and per-tenant switch, the supplier's global switch, the source's stop, a connection without
+// a supply source, and a Velexis source shared by two OTAs. A test that turns a global switch off sets it back.
+// OTAs, accounts and the other rows are written with the builders (or `insertRow` for tables without one); tokens come
+// from the application's TokenService. Every answer is checked against the platform document.
 //
 // The milestone switches are a stand-in this file turns on and off (as plans.int.test.ts does), so one application
 // shows both milestones.
 import { expectResponseToMatch } from "@velexis/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TokenService } from "../../../src/auth/token.service";
-import { PLATFORM_POOL, type PlatformPool } from "../../../src/common/database";
+import { PLATFORM_DB, PLATFORM_POOL, type PlatformDb, type PlatformPool } from "../../../src/common/database";
 import {
   FEATURE_VARIABLES,
   FeatureSwitches,
@@ -24,8 +27,10 @@ import type {
   OnboardingItem,
   OnboardingItemId,
 } from "../../../src/provisioning/onboarding.service";
+import { supplySells, type SellingScope } from "../../../src/supplier-connections/supply-selling";
 import {
   insertAccount,
+  insertAmadeusAccount,
   insertPaymentConnection,
   insertRow,
   insertSubscription,
@@ -34,6 +39,7 @@ import {
   PLACEHOLDER_CIPHERTEXT,
   PLACEHOLDER_KEK_ID,
   testId,
+  velexisSource,
 } from "../../builders/platform-rows";
 import { insertMember, insertMembership, insertOta, TEST_BASE_DOMAIN } from "../../builders/tenants";
 import { createTestApp, type TestApp } from "../../support/app";
@@ -48,7 +54,7 @@ const M1_ITEMS: readonly OnboardingItemId[] = [
   "ota_active",
   "api_key",
   "storefront_open",
-  "amadeus_test",
+  "supply_test",
   "team_invited",
 ];
 const M5_ITEMS: readonly OnboardingItemId[] = [
@@ -354,20 +360,22 @@ describe("getOnboarding: one rule per item", () => {
     expect(custom).toEqual({ ...after, href: `https://travel.${key}.example/` });
   });
 
-  it("[PBE-024 AC1] amadeus_test flips to done when the test supplier connection becomes active", async () => {
+  it("[PBE-024 AC1] supply_test flips to done when the test supplier connection becomes active", async () => {
+    // PBE-086 renamed the item (PADR-0020 item 14) and gave it a label that names no supplier; the rule of a
+    // connection that becomes active is unchanged (the other levels: "getOnboarding: supply_test" below).
     const { tenantId, owner } = await activeOta();
     const connection = await insertSupplierConnection(pool, { id: tenantId });
-    // A live connection, even an active one, is not the test office.
+    // A live connection, even an active one, is not a source that sells in test.
     await insertSupplierConnection(pool, { id: tenantId }, { environment: "live", status: "active" });
 
-    const before = await item(owner, tenantId, "amadeus_test");
+    const before = await item(owner, tenantId, "supply_test");
     await update("UPDATE platform.supplier_connections SET status = 'active' WHERE id = $1", [connection.id]);
-    const after = await done(owner, tenantId, "amadeus_test");
+    const after = await done(owner, tenantId, "supply_test");
 
     expect(connection.status).toBe("pending_verification");
     expect(before).toEqual({
-      id: "amadeus_test",
-      label: "Amadeus test office active",
+      id: "supply_test",
+      label: "Test flight supply active",
       done: false,
       href: `/otas/${tenantId}/amadeus`,
       milestone: "M1",
@@ -705,6 +713,308 @@ describe("getOnboarding: one rule per item", () => {
       `https://${subject.key}.${TEST_BASE_DOMAIN}/`,
     );
     expect(velexisModeItems.find((entry) => entry.id === "payments_ready")?.done).toBe(false);
+  });
+});
+
+// ---- supply_test: a supply source that sells in test (PBE-086) ------------------------------------------------------
+
+/** A supply source of `supplier` in `environment`: the OTA's own (`tenantId`), or one of Velexis's (`null`). */
+async function supplySource(
+  tenantId: string | null,
+  environment: "test" | "live",
+  supplier = "amadeus",
+): Promise<string> {
+  const row = await insertRow(pool, "supply_sources", {
+    id: testId("ssr", nextRow()),
+    supplier_id: supplier,
+    environment,
+    credential_source: tenantId === null ? "velexis" : "tenant",
+    tenant_id: tenantId,
+  });
+  return row.id;
+}
+
+/** Sets the stop of the source `sourceId` (`staff` names the platform admin `byAccountId`), or lifts it (`null`). */
+async function setStop(
+  sourceId: string,
+  stop: "staff" | "wallet_watch" | "balance_refusal" | null,
+  byAccountId: string | null = null,
+): Promise<void> {
+  await update(
+    "UPDATE platform.supply_sources SET sales_stop = $2::text, " +
+      "sales_stop_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END, " +
+      "sales_stop_reason = CASE WHEN $2::text IS NULL THEN NULL ELSE 'A stop set by an integration test.' END, " +
+      "sales_stop_by_account_id = $3, updated_at = now() WHERE id = $1",
+    [sourceId, stop, byAccountId],
+  );
+}
+
+/** Runs `body` with the global switch of `supplier` in `environment` set to `on`, then sets it back as it was. */
+async function withGlobalSwitch(
+  supplier: string,
+  environment: "test" | "live",
+  on: boolean,
+  body: () => Promise<void>,
+): Promise<void> {
+  const { rows } = await pool.query<{ sales_enabled: boolean }>(
+    "SELECT sales_enabled FROM platform.supplier_environments WHERE supplier_id = $1 AND environment = $2",
+    [supplier, environment],
+  );
+  const [stored] = rows;
+  if (stored === undefined) {
+    throw new Error(`no global switch of ${supplier} in ${environment}`);
+  }
+  const set = (value: boolean) =>
+    update(
+      "UPDATE platform.supplier_environments SET sales_enabled = $3, updated_at = now() " +
+        "WHERE supplier_id = $1 AND environment = $2",
+      [supplier, environment, value],
+    );
+  await set(on);
+  try {
+    await body();
+  } finally {
+    await set(stored.sales_enabled);
+  }
+}
+
+describe("getOnboarding: supply_test, a supply source that sells in test", () => {
+  it("[PBE-086 AC1] answers supply_test and never amadeus_test, with a label that names no supplier", async () => {
+    allSwitchesOn();
+    const { tenantId, owner } = await activeOta();
+    await insertSupplierConnection(pool, { id: tenantId }, { status: "active" });
+
+    const res = await t.http.get(onboardingUrl(tenantId)).set(await bearer(owner));
+
+    expect(res.status).toBe(200);
+    expectResponseToMatch("getOnboarding", res, { document: "platform" });
+    const items = (res.body as OnboardingChecklist).items;
+    expect(items.map((entry) => entry.id)).toContain("supply_test");
+    expect(JSON.stringify(res.body)).not.toContain("amadeus_test");
+    const supply = items.find((entry) => entry.id === "supply_test");
+    expect(supply).toEqual({
+      id: "supply_test",
+      label: "Test flight supply active",
+      done: true,
+      href: `/otas/${tenantId}/amadeus`,
+      milestone: "M1",
+    });
+    expect(supply?.label).not.toMatch(/amadeus|pkfare/i);
+  });
+
+  it("[PBE-086 AC2] counts a connection without a supply source as a source without a stop", async () => {
+    // The block's note of 2026-11-28 (Proposed (lead), made after the owner's go for wave 72 and named in the wave's
+    // report, where the owner may change it): a row written after migration 0005 by a writer that sets no source
+    // (every row of a fresh database until PBE-080 and X-075, and this builder's) keeps the checklist as it was at the
+    // merge.
+    const { tenantId, owner } = await activeOta();
+    const connection = await insertSupplierConnection(pool, { id: tenantId }, { status: "active" });
+
+    expect(connection.supply_source_id).toBeNull();
+    expect(await done(owner, tenantId, "supply_test")).toBe(true);
+
+    // Without a source the other levels still count: the OTA's switch, and the supplier's global switch.
+    await update("UPDATE platform.supplier_connections SET sales_enabled = false WHERE id = $1", [
+      connection.id,
+    ]);
+    expect(await done(owner, tenantId, "supply_test")).toBe(false);
+    await update("UPDATE platform.supplier_connections SET sales_enabled = true WHERE id = $1", [
+      connection.id,
+    ]);
+    await withGlobalSwitch("amadeus", "test", false, async () => {
+      expect(await done(owner, tenantId, "supply_test")).toBe(false);
+    });
+    expect(await done(owner, tenantId, "supply_test")).toBe(true);
+  });
+
+  it("[PBE-086 AC2] is open while the OTA's only test source is switched off for it, and done once it is on", async () => {
+    const { tenantId, owner } = await activeOta();
+    const source = await supplySource(tenantId, "test");
+    const connection = await insertSupplierConnection(
+      pool,
+      { id: tenantId },
+      { status: "active", supply_source_id: source },
+    );
+
+    const selling = await done(owner, tenantId, "supply_test");
+    await update("UPDATE platform.supplier_connections SET sales_enabled = false WHERE id = $1", [
+      connection.id,
+    ]);
+    const switchedOff = await done(owner, tenantId, "supply_test");
+    await update("UPDATE platform.supplier_connections SET sales_enabled = true WHERE id = $1", [
+      connection.id,
+    ]);
+    const switchedOn = await done(owner, tenantId, "supply_test");
+    // `disabled`, the emergency stop that serves nothing, is no selling source either.
+    await update("UPDATE platform.supplier_connections SET status = 'disabled' WHERE id = $1", [
+      connection.id,
+    ]);
+    const disabled = await done(owner, tenantId, "supply_test");
+
+    expect([selling, switchedOff, switchedOn, disabled]).toEqual([true, false, true, false]);
+  });
+
+  it("[PBE-086 AC2] is open while the supplier is switched off in test, the OTA's own account included", async () => {
+    const { tenantId, owner } = await activeOta();
+    const source = await supplySource(tenantId, "test");
+    await insertSupplierConnection(pool, { id: tenantId }, { status: "active", supply_source_id: source });
+
+    const selling = await done(owner, tenantId, "supply_test");
+    let globalOff = true;
+    await withGlobalSwitch("amadeus", "test", false, async () => {
+      globalOff = await done(owner, tenantId, "supply_test");
+    });
+    // The switch of the other environment does not touch the test source.
+    let liveOff = false;
+    await withGlobalSwitch("amadeus", "live", false, async () => {
+      liveOff = await done(owner, tenantId, "supply_test");
+    });
+
+    expect([selling, globalOff, liveOff]).toEqual([true, false, true]);
+    expect(await done(owner, tenantId, "supply_test")).toBe(true);
+  });
+
+  it("[PBE-086 AC2] is open while the OTA's only test source is stopped, by staff or the wallet watch, and done once the stop is lifted", async () => {
+    const { tenantId, owner } = await activeOta();
+    const source = await supplySource(tenantId, "test");
+    await insertSupplierConnection(pool, { id: tenantId }, { status: "active", supply_source_id: source });
+    const staff = await insertAccount(pool);
+
+    const states: Array<[string, boolean]> = [["selling", await done(owner, tenantId, "supply_test")]];
+    for (const stop of ["staff", "wallet_watch", "balance_refusal"] as const) {
+      await setStop(source, stop, stop === "staff" ? staff.id : null);
+      states.push([stop, await done(owner, tenantId, "supply_test")]);
+      await setStop(source, null);
+      states.push(["lifted", await done(owner, tenantId, "supply_test")]);
+    }
+
+    expect(states).toEqual([
+      ["selling", true],
+      ["staff", false],
+      ["lifted", true],
+      ["wallet_watch", false],
+      ["lifted", true],
+      ["balance_refusal", false],
+      ["lifted", true],
+    ]);
+  });
+
+  it("[PBE-086 AC2] counts the Velexis rows of a fresh database, which have no supply source, and stops a Velexis source for every OTA that it supplies", async () => {
+    // One Velexis Amadeus account in `test` (one per environment), shared by two OTAs. First as a fresh database has
+    // it: no writer sets the account's source before PBE-080, and its `velexis` connections copy the account's source,
+    // so neither has one (the block's note of 2026-11-28; Proposed (lead), made after the owner's go for wave 72 and
+    // named in the wave's report, where the owner may change it). Then the account and its connections get their
+    // source, as PBE-080 and X-075 will write it, and the source's stop covers both OTAs.
+    const account = await insertAmadeusAccount(pool, { environment: "test" });
+    const first = await activeOta();
+    const second = await activeOta();
+    for (const ota of [first, second]) {
+      await insertSupplierConnection(
+        pool,
+        { id: ota.tenantId },
+        { ...velexisSource(account), status: "active" },
+      );
+    }
+    const both = async (): Promise<boolean[]> => [
+      await done(first.owner, first.tenantId, "supply_test"),
+      await done(second.owner, second.tenantId, "supply_test"),
+    ];
+
+    expect(account.supply_source_id).toBeNull();
+    const withoutSource = await both();
+    const source = await supplySource(null, "test");
+    await update("UPDATE platform.amadeus_accounts SET supply_source_id = $2 WHERE id = $1", [
+      account.id,
+      source,
+    ]);
+    const { rowCount } = await pool.query(
+      "UPDATE platform.supplier_connections SET supply_source_id = $2 WHERE amadeus_account_id = $1",
+      [account.id, source],
+    );
+    expect(rowCount).toBe(2);
+    const selling = await both();
+    await setStop(source, "wallet_watch");
+    const stopped = await both();
+    await setStop(source, null);
+    const lifted = await both();
+
+    expect([withoutSource, selling, stopped, lifted]).toEqual([
+      [true, true],
+      [true, true],
+      [false, false],
+      [true, true],
+    ]);
+    // The rule narrowed to the Velexis rows, as the Suppliers page's Velexis section reads it (PBE-085): the OTA's
+    // Velexis source sells, and it has no own source.
+    const db = t.app.get<PlatformDb>(PLATFORM_DB);
+    const sells = async (scope: SellingScope): Promise<boolean> => {
+      const row = await db
+        .selectNoFrom(supplySells(db, first.tenantId, "test", scope).as("selling"))
+        .executeTakeFirstOrThrow();
+      return row.selling;
+    };
+    expect([
+      await sells({}),
+      await sells({ credentialSource: "velexis" }),
+      await sells({ credentialSource: "tenant" }),
+    ]).toEqual([true, true, false]);
+  });
+
+  it("[PBE-086 AC2] is done with one selling source among several, and counts a supplier only where it is switched on", async () => {
+    // PKFare starts switched off in both environments (migration 0005): a Velexis PKFare source in test does not sell
+    // until staff switch the supplier on.
+    const { tenantId, owner } = await activeOta();
+    const pkfare = await supplySource(null, "test", "pkfare");
+    await insertSupplierConnection(
+      pool,
+      { id: tenantId },
+      {
+        provider: "pkfare",
+        credential_source: "velexis",
+        base_url: null,
+        client_id: null,
+        client_secret_ciphertext: null,
+        encryption_key_id: null,
+        office_ids: [],
+        default_office_id: null,
+        status: "active",
+        supply_source_id: pkfare,
+      },
+    );
+
+    const pkfareOnly = await done(owner, tenantId, "supply_test");
+    let pkfareOn = false;
+    await withGlobalSwitch("pkfare", "test", true, async () => {
+      pkfareOn = await done(owner, tenantId, "supply_test");
+    });
+    // An own Amadeus test source beside it sells, so the item is done although PKFare is off again.
+    const amadeus = await supplySource(tenantId, "test");
+    await insertSupplierConnection(pool, { id: tenantId }, { status: "active", supply_source_id: amadeus });
+    const oneOfTwo = await done(owner, tenantId, "supply_test");
+    await setStop(amadeus, "wallet_watch");
+    const noneSells = await done(owner, tenantId, "supply_test");
+
+    expect([pkfareOnly, pkfareOn, oneOfTwo, noneSells]).toEqual([false, true, true, false]);
+  });
+
+  it("[PBE-086 AC2] counts only the OTA's own connections, never another OTA's selling source", async () => {
+    const neighbour = await activeOta();
+    await insertSupplierConnection(
+      pool,
+      { id: neighbour.tenantId },
+      { status: "active", supply_source_id: await supplySource(neighbour.tenantId, "test") },
+    );
+    const subject = await activeOta();
+    const stopped = await supplySource(subject.tenantId, "test");
+    await insertSupplierConnection(
+      pool,
+      { id: subject.tenantId },
+      { status: "active", supply_source_id: stopped },
+    );
+    await setStop(stopped, "wallet_watch");
+
+    expect(await done(neighbour.owner, neighbour.tenantId, "supply_test")).toBe(true);
+    expect(await done(subject.owner, subject.tenantId, "supply_test")).toBe(false);
   });
 });
 

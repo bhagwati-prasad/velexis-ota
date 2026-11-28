@@ -3353,7 +3353,7 @@ describe("the M5 portal slice: go-live, domains, own credentials, payments, sett
       ...(/`details\.missing`:([^)]*)\)/u.exec(errors)?.[1] ?? "").matchAll(/`([a-z_]+)`/gu),
     ].map(([, name = ""]) => name);
     expect(missing).toEqual([
-      "amadeus_live",
+      "supply_live",
       "payments_live",
       "payout_account",
       "plan_live_mode",

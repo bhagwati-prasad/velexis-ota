@@ -14,7 +14,7 @@
       "title": "Go live",
       "actor": "Owner",
       "body": "`POST /v1/tenants/{tenantId}/go-live {confirm: true}`.",
-      "expect": "All met: `storefront_environment = 'live'`, live payment connection created from the test one, audit `tenant.went_live`. Missing: `422 LIVE_PRECONDITIONS_UNMET` with `details.missing` among amadeus_live, payments_live, payout_account, plan_live_mode, subscription, mfa."
+      "expect": "All met: `storefront_environment = 'live'`, live payment connection created from the test one, audit `tenant.went_live`. Missing: `422 LIVE_PRECONDITIONS_UNMET` with `details.missing` among supply_live (no supply source of the OTA sells in live), payments_live, payout_account, plan_live_mode, subscription, mfa."
     },
     {
       "title": "After",

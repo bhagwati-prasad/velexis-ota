@@ -2,9 +2,9 @@
 // `/otas/[tenantId]/go-live`, the platform document's `goLive`), project `portal`:
 //
 //   the owner of an active OTA in test mode opens the go-live page: the six preconditions, each with its state in words
-//   and a link to the page that completes it (no live Amadeus connection yet: missing; two-factor sign-in: done) →
+//   and a link to the page that completes it (no live flight supply yet: missing; two-factor sign-in: done) →
 //   "Go live", confirmed, asks for a step-up; with the code the switch is tried and refused: the page names exactly what
-//   is missing (a live Amadeus connection, a verified payout account, a plan with live mode, a current subscription),
+//   is missing (live flight supply, a verified payout account, a plan with live mode, a current subscription),
 //   and the OTA stays in test mode → the preconditions the stack cannot reach are met as fixtures → "Go live" again:
 //   the OTA is live, the page shows the live storefront and that the switch takes effect within 60 seconds → the
 //   hosted storefront's configuration follows (live) within those 60 seconds → the API keys page has its live tab
@@ -19,8 +19,9 @@
 // reach for real: a plan with live mode and the OTA's manual subscription made `active` through the platform admin API
 // (`adminCreatePlan`, `adminUpdateManualSubscription`) as a platform admin of the journey's own (`newHarnessAdmin`,
 // made in `beforeAll`), and, as velexis_migrator fixtures because no API reaches them, the OTA's own live Amadeus
-// connection on the stack's stub (its client secret sealed with the stack's KEK) and the test payment connection as
-// Stripe Connect leaves it (so no payout account is needed). goLive, MFA and the step-up are real.
+// connection on the stack's stub (its client secret sealed with the stack's KEK; a live source that sells, which meets
+// `supply_live`, PBE-086) and the test payment connection as Stripe Connect leaves it (so no payout account is
+// needed). goLive, MFA and the step-up are real.
 //
 // Every page and dialog the journey visits passes axe once its title is in place. The steps are tests in order on one
 // browser context made in `beforeAll` (`mode: "serial"`).
@@ -76,13 +77,14 @@ async function expectAccessible(target: Page, title: string): Promise<void> {
 
 /** A precondition of goLive, as `details.missing` and the page's `data-precondition` name it. */
 type Precondition =
-  "amadeus_live" | "payments_live" | "payout_account" | "plan_live_mode" | "subscription" | "mfa";
+  "supply_live" | "payments_live" | "payout_account" | "plan_live_mode" | "subscription" | "mfa";
 
 /** What the go-live page shows for each precondition: its title, and the link to the page that completes it. */
 const PRECONDITIONS: Readonly<
   Record<Precondition, { readonly title: string; readonly link: string; readonly path: string }>
 > = {
-  amadeus_live: { title: "An active live Amadeus connection", link: "Go to Amadeus", path: "/amadeus" },
+  // Names no supplier (PBE-086; PADR-0020 items 3 and 14); the link keeps its target until PFE-032.
+  supply_live: { title: "Live flight supply", link: "Go to flight supply", path: "/amadeus" },
   payments_live: { title: "Live payments", link: "Go to payments", path: "/payments" },
   payout_account: {
     title: "A verified payout account",
@@ -169,9 +171,9 @@ test("the go-live page lists the preconditions with links to the pages that comp
   await page.goto(goLivePath);
   await expect(page.getByRole("heading", { level: 1, name: "Go live" })).toBeVisible();
   // Before the first try the page knows for sure only what the account and the onboarding checklist say: no live
-  // Amadeus connection exists, and the owner has two-factor sign-in on. The API checks the rest when the owner tries.
+  // supplier connection exists, and the owner has two-factor sign-in on. The API checks the rest when the owner tries.
   await expectChecklist({
-    amadeus_live: "Missing",
+    supply_live: "Missing",
     payments_live: "Checked when you go live",
     payout_account: "Checked when you go live",
     plan_live_mode: "Checked when you go live",
@@ -203,7 +205,7 @@ test("Go live asks for a step-up, then names exactly the missing preconditions, 
   );
   await expect(summary).toBeFocused();
   await expectChecklist({
-    amadeus_live: "Missing",
+    supply_live: "Missing",
     payments_live: "Done",
     payout_account: "Missing",
     plan_live_mode: "Missing",
@@ -224,8 +226,8 @@ test("once the preconditions are met, Go live switches the OTA to live and shows
   await meetLivePreconditions(owned, uniqueLiveOfficeId(), admin);
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Go live" })).toBeVisible();
-  // The live Amadeus connection exists now, so the page no longer marks it missing before the try.
-  await expect(checklist().locator('[data-precondition="amadeus_live"] [data-state-label]')).toHaveText(
+  // The OTA's live supplier connection exists now, so the page no longer marks supply_live missing before the try.
+  await expect(checklist().locator('[data-precondition="supply_live"] [data-state-label]')).toHaveText(
     "Checked when you go live",
   );
   await expectAccessible(page, "Go live");

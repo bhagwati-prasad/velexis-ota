@@ -17,7 +17,7 @@ export type LivePrecondition = keyof typeof GO_LIVE_STRINGS.preconditions;
 
 /** The preconditions in the order of the platform document (and of `details.missing`). */
 export const LIVE_PRECONDITIONS = Object.freeze([
-  "amadeus_live",
+  "supply_live",
   "payments_live",
   "payout_account",
   "plan_live_mode",
@@ -37,13 +37,14 @@ export function isLivePrecondition(value: unknown): value is LivePrecondition {
 }
 
 /**
- * The page that completes a precondition: the Amadeus page (a live office, or the OTA's own live credentials), the
- * payments page (the live payment mode), the payout account, billing (the plan and the subscription), and the
- * account's security page (two-factor sign-in, which is the account's, not the OTA's).
+ * The page that completes a precondition: the page of the OTA's flight supply for `supply_live` (today the route
+ * `/amadeus`, where the owner asks for live access or brings its own live credentials; PFE-032 moves it to the Suppliers
+ * page), the payments page (the live payment mode), the payout account, billing (the plan and the subscription), and
+ * the account's security page (two-factor sign-in, which is the account's, not the OTA's).
  */
 export function preconditionHref(tenantId: string, precondition: LivePrecondition): string {
   switch (precondition) {
-    case "amadeus_live":
+    case "supply_live":
       return otaPath(tenantId, "/amadeus");
     case "payments_live":
       return otaPath(tenantId, "/payments");
@@ -73,15 +74,15 @@ export interface KnownFacts {
 
 /**
  * The checklist before the first try, from what is certain only: `mfa` from the account (exactly what `goLive` reads
- * again), and `amadeus_live` missing when the onboarding item `live_requested` is not done, because that means the OTA
- * has no live Amadeus connection at all (PADR-0018: done once one exists in any status, or the OTA is live). Every
- * other onboarding item differs from its precondition (`payments_ready` reads the test connection, `plan_chosen` no
- * subscription id), so the rest wait for the API's answer.
+ * again), and `supply_live` missing when the onboarding item `live_requested` is not done, because that means the OTA
+ * has no live supplier connection at all, so no supply source can sell in `live` (PADR-0018: done once one exists in
+ * any status, or the OTA is live). Every other onboarding item differs from its precondition (`payments_ready` reads
+ * the test connection, `plan_chosen` no subscription id), so the rest wait for the API's answer.
  */
 export function initialStates(facts: KnownFacts): PreconditionStates {
   const liveRequested = facts.onboarding?.find((item) => item.id === "live_requested");
   return {
-    amadeus_live: liveRequested !== undefined && !liveRequested.done ? "missing" : "unchecked",
+    supply_live: liveRequested !== undefined && !liveRequested.done ? "missing" : "unchecked",
     payments_live: "unchecked",
     payout_account: "unchecked",
     plan_live_mode: "unchecked",

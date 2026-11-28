@@ -6,7 +6,9 @@
 // `connection` invalidations after the commit), an OTA that is live already, two go-lives at once, the refusals
 // before the service (switch, step-up, role, membership, body) and of the service (tenant status), and the live API
 // keys that go-live opens: behind the live switch, for a live OTA only, and a live secret key behind a recent step-up.
-// Every answer is checked against the platform document.
+// `supply_live` (PBE-086; PADR-0020 items 14 and 15) is checked at each level of plan §4.4 that the platform holds, a
+// connection without a supply source and a source of another supplier included; a test that turns a global switch off
+// sets it back. Every answer is checked against the platform document.
 //
 // The milestone switches are a stand-in for FeatureSwitches whose `live_switch` a test can turn off, as
 // live-office.int.test.ts does. Accounts, OTAs, plans, subscriptions, connections and payout accounts are written with
@@ -33,6 +35,7 @@ import {
 import { GoLiveService } from "../../../src/provisioning/go-live.service";
 import {
   insertAccount,
+  insertAmadeusAccount,
   insertPaymentConnection,
   insertPlan,
   insertRow,
@@ -41,9 +44,11 @@ import {
   PLACEHOLDER_KEK_ID,
   SEEDED_PLAN_CODE,
   testId,
+  velexisSource,
   type PaymentConnectionRow,
   type PlatformRow,
   type SubscriptionRow,
+  type SupplierConnectionRow,
 } from "../../builders/platform-rows";
 import { insertMember, insertOta, type InsertedOta } from "../../builders/tenants";
 import { createTestApp, type TestApp } from "../../support/app";
@@ -98,6 +103,8 @@ interface ReadyOptions {
   readonly subscription?: Partial<SubscriptionRow> | null;
   /** The live Amadeus connection's status; `active` by default, `null` for none. */
   readonly amadeusLive?: string | null;
+  /** More columns of that live connection (its per-tenant switch, its supply source); none by default. */
+  readonly liveConnection?: Partial<SupplierConnectionRow>;
   /** The test payment connection; `velexis`, `active` by default, `null` for none. */
   readonly testPayment?: Partial<PaymentConnectionRow> | null;
   /** A live payment connection; none by default. */
@@ -118,6 +125,8 @@ const switches = new TestSwitches();
 const watched = new Set<string>();
 const events: InvalidationEvent[] = [];
 let stripeSubscriptions = 0;
+/** Sequence numbers of the supply sources this file writes. */
+let liveSources = 0;
 
 beforeAll(async () => {
   // The database clone, the Nest module graph and the Ajv validators of the document are the expensive part;
@@ -192,6 +201,7 @@ async function readyOta(options: ReadyOptions = {}): Promise<GoLiveOta> {
       environment: "live",
       base_url: "https://travel.api.amadeus.com",
       status: options.amadeusLive ?? "active",
+      ...options.liveConnection,
     });
   }
   if (options.testPayment !== null) {
@@ -214,6 +224,68 @@ async function readyOta(options: ReadyOptions = {}): Promise<GoLiveOta> {
     });
   }
   return { ...inserted, owner, admin, agent };
+}
+
+/**
+ * A ready OTA (`readyOta`) whose live connection sells through a supply source of the OTA's own Amadeus account: the
+ * source is written once the tenant exists, then the connection points at it.
+ */
+async function readyOtaWithLiveSource(): Promise<GoLiveOta & { readonly liveSourceId: string }> {
+  const ota = await readyOta();
+  liveSources += 1;
+  const source = await insertRow(pool, "supply_sources", {
+    id: testId("ssr", liveSources),
+    supplier_id: "amadeus",
+    environment: "live",
+    credential_source: "tenant",
+    tenant_id: ota.tenant.id,
+  });
+  const { rowCount } = await pool.query(
+    "UPDATE platform.supplier_connections SET supply_source_id = $2 WHERE tenant_id = $1 AND environment = 'live'",
+    [ota.tenant.id, source.id],
+  );
+  expect(rowCount).toBe(1);
+  return { ...ota, liveSourceId: source.id };
+}
+
+/** Sets the stop of the source `sourceId` (`staff` names the platform admin `byAccountId`), or lifts it (`null`). */
+async function stopSource(
+  sourceId: string,
+  stop: "staff" | "wallet_watch" | null,
+  byAccountId: string | null = null,
+): Promise<void> {
+  const { rowCount } = await pool.query(
+    "UPDATE platform.supply_sources SET sales_stop = $2::text, " +
+      "sales_stop_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END, " +
+      "sales_stop_reason = CASE WHEN $2::text IS NULL THEN NULL ELSE 'A stop set by an integration test.' END, " +
+      "sales_stop_by_account_id = $3, updated_at = now() WHERE id = $1",
+    [sourceId, stop, byAccountId],
+  );
+  expect(rowCount).toBe(1);
+}
+
+/** Runs `body` with the global switch of `supplier` in `live` set to `on`, then sets it back as it was. */
+async function withGlobalLiveSwitch(supplier: string, on: boolean, body: () => Promise<void>): Promise<void> {
+  const { rows } = await pool.query<{ sales_enabled: boolean }>(
+    "SELECT sales_enabled FROM platform.supplier_environments WHERE supplier_id = $1 AND environment = 'live'",
+    [supplier],
+  );
+  const [stored] = rows;
+  if (stored === undefined) {
+    throw new Error(`no global switch of ${supplier} in live`);
+  }
+  const set = (value: boolean) =>
+    pool.query(
+      "UPDATE platform.supplier_environments SET sales_enabled = $2, updated_at = now() " +
+        "WHERE supplier_id = $1 AND environment = 'live'",
+      [supplier, value],
+    );
+  await set(on);
+  try {
+    await body();
+  } finally {
+    await set(stored.sales_enabled);
+  }
 }
 
 /** The columns of a live payment connection in `api_keys` mode (verified live keys, PBE-057). */
@@ -338,7 +410,7 @@ describe("goLive: the preconditions", () => {
 
     expect([res.status, errorOf(res).code]).toEqual([422, "LIVE_PRECONDITIONS_UNMET"]);
     expect(errorOf(res).details).toEqual({
-      missing: ["amadeus_live", "payments_live", "payout_account", "plan_live_mode", "subscription"],
+      missing: ["supply_live", "payments_live", "payout_account", "plan_live_mode", "subscription"],
     });
     const tenant = await storedTenant(ota.tenant.id);
     expect([tenant.storefront_environment, tenant.live_enabled_at, tenant.version]).toEqual([
@@ -353,7 +425,7 @@ describe("goLive: the preconditions", () => {
 
   it("[PBE-061 AC1] names each missing precondition on its own", async () => {
     const cases: Array<[ReadyOptions, string]> = [
-      [{ amadeusLive: "pending_verification" }, "amadeus_live"],
+      [{ amadeusLive: "pending_verification" }, "supply_live"],
       // Test API keys cannot take live payments, and there are no live keys.
       [{ testPayment: liveApiKeysAsTest(1) }, "payments_live"],
       // A connected account whose charges are not enabled yet.
@@ -456,6 +528,129 @@ describe("goLive: the preconditions", () => {
     expect(switched.status, JSON.stringify(switched.body)).toBe(200);
     expect((await storedTenant(ota.tenant.id)).storefront_environment).toBe("live");
     expect(await auditOf(ota.tenant.id, "tenant.went_live")).toHaveLength(1);
+  });
+
+  it("[PBE-086 AC1] names supply_live, never amadeus_live, in details.missing", async () => {
+    const ota = await readyOta({ amadeusLive: null });
+
+    const res = await goLive(ota);
+
+    expect([res.status, errorOf(res).code, errorOf(res).details]).toEqual([
+      422,
+      "LIVE_PRECONDITIONS_UNMET",
+      { missing: ["supply_live"] },
+    ]);
+    expect(JSON.stringify(res.body)).not.toContain("amadeus_live");
+  });
+
+  it("[PBE-086 AC2] names supply_live while the OTA's only live source does not sell, by each level, and changes nothing", async () => {
+    // The levels of plan §4.4 that the platform holds (PADR-0020 items 9 and 15), each alone on a ready OTA whose
+    // only live source is the OTA's own Amadeus account: the connection's per-tenant switch, its status `disabled`
+    // (the emergency stop), the source's stop, and the supplier's global switch in `live`.
+    const cases: Array<[string, () => Promise<GoLiveOta>]> = [
+      ["switched off for the OTA", () => readyOta({ liveConnection: { sales_enabled: false } })],
+      ["disabled", () => readyOta({ amadeusLive: "disabled" })],
+      [
+        "stopped by the wallet watch",
+        async () => {
+          const ota = await readyOtaWithLiveSource();
+          await stopSource(ota.liveSourceId, "wallet_watch");
+          return ota;
+        },
+      ],
+      [
+        "stopped by staff",
+        async () => {
+          const ota = await readyOtaWithLiveSource();
+          await stopSource(ota.liveSourceId, "staff", ota.admin.id);
+          return ota;
+        },
+      ],
+    ];
+    for (const [level, arrange] of cases) {
+      const ota = await arrange();
+
+      const res = await goLive(ota);
+
+      expect([level, res.status, errorOf(res).details]).toEqual([level, 422, { missing: ["supply_live"] }]);
+      expect([level, (await storedTenant(ota.tenant.id)).storefront_environment]).toEqual([level, "test"]);
+    }
+
+    const globallyOff = await readyOtaWithLiveSource();
+    await withGlobalLiveSwitch("amadeus", false, async () => {
+      const res = await goLive(globallyOff);
+      expect([res.status, errorOf(res).details]).toEqual([422, { missing: ["supply_live"] }]);
+    });
+    expect((await storedTenant(globallyOff.tenant.id)).storefront_environment).toBe("test");
+    expect(await settledEventsOf(globallyOff.tenant.id)).toEqual([]);
+  });
+
+  it("[PBE-086 AC2] goes live with a live source that sells: one without a stop, and a connection without a supply source", async () => {
+    // A connection without a supply source counts as a source without a stop (the block's note of 2026-11-28; Proposed
+    // (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it): the
+    // rows of a fresh database until PBE-080 and X-075, and of this file's builder. That is the OTA's own connection
+    // here, and the `velexis` connection on Velexis's live Amadeus account (one per environment), which no writer gives
+    // a source before PBE-080, as a live office assignment leaves it.
+    const withoutSource = await readyOta();
+    const liveAccount = await insertAmadeusAccount(pool, { environment: "live" });
+    const onVelexisAccount = await readyOta({ liveConnection: velexisSource(liveAccount) });
+    const { rows } = await pool.query<{ credential_source: string; supply_source_id: string | null }>(
+      "SELECT credential_source, supply_source_id FROM platform.supplier_connections " +
+        "WHERE tenant_id = ANY($1) AND environment = 'live' ORDER BY credential_source",
+      [[withoutSource.tenant.id, onVelexisAccount.tenant.id]],
+    );
+    expect([liveAccount.supply_source_id, rows]).toEqual([
+      null,
+      [
+        { credential_source: "tenant", supply_source_id: null },
+        { credential_source: "velexis", supply_source_id: null },
+      ],
+    ]);
+    const withSource = await readyOtaWithLiveSource();
+    // A stop that was lifted leaves the source selling.
+    await stopSource(withSource.liveSourceId, "wallet_watch");
+    await stopSource(withSource.liveSourceId, null);
+
+    for (const ota of [withoutSource, onVelexisAccount, withSource]) {
+      const res = await goLive(ota);
+      expect([ota.tenant.id, res.status]).toEqual([ota.tenant.id, 200]);
+      expect((await storedTenant(ota.tenant.id)).storefront_environment).toBe("live");
+    }
+  });
+
+  it("[PBE-086 AC2] counts a live source of any supplier only while its supplier is switched on in live", async () => {
+    // PKFare starts switched off in both environments (migration 0005): an OTA whose only live source is a Velexis
+    // PKFare source misses supply_live until staff switch PKFare on in live.
+    liveSources += 1;
+    const pkfare = await insertRow(pool, "supply_sources", {
+      id: testId("ssr", liveSources),
+      supplier_id: "pkfare",
+      environment: "live",
+      credential_source: "velexis",
+      tenant_id: null,
+    });
+    const ota = await readyOta({
+      liveConnection: {
+        provider: "pkfare",
+        credential_source: "velexis",
+        base_url: null,
+        client_id: null,
+        client_secret_ciphertext: null,
+        encryption_key_id: null,
+        office_ids: [],
+        default_office_id: null,
+        supply_source_id: pkfare.id,
+      },
+    });
+
+    const refused = await goLive(ota);
+    expect([refused.status, errorOf(refused).details]).toEqual([422, { missing: ["supply_live"] }]);
+
+    await withGlobalLiveSwitch("pkfare", true, async () => {
+      const switched = await goLive(ota);
+      expect(switched.status, JSON.stringify(switched.body)).toBe(200);
+    });
+    expect((await storedTenant(ota.tenant.id)).storefront_environment).toBe("live");
   });
 
   it("[PBE-061 AC1] names mfa when the owner's MFA is off by the time the transaction reads it", async () => {

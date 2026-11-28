@@ -3,13 +3,15 @@
 // conventions §2: repositories never open transactions). Kysely, schema-qualified tables (ADR-0005).
 //
 // The facts come from `tenants`, `accounts`, `tenant_domains`, `provisioning_jobs`, `api_keys`, `supplier_connections`,
-// `tenant_invitations`, `tenant_memberships`, `subscriptions`, `payment_provider_connections` and
-// `tenant_payout_accounts` (the `x-platform-tables` of the operation). They are only read, and read here in one
-// statement rather than through each owner's repository: the checklist must be one consistent read, and the owner of
-// the payout accounts (SettlementsModule, M5) does not exist yet. Every sub-query is bound to the OTA, so another OTA's
-// rows never count.
+// `supplier_environments`, `supply_sources`, `tenant_invitations`, `tenant_memberships`, `subscriptions`,
+// `payment_provider_connections` and `tenant_payout_accounts` (the `x-platform-tables` of the operation). They are only
+// read, and read here in one statement rather than through each owner's repository: the checklist must be one
+// consistent read, and the owner of the payout accounts (SettlementsModule, M5) does not exist yet. Every sub-query is
+// bound to the OTA, so another OTA's rows never count. `supply_test` asks whether a supply source of the OTA sells in
+// `test`, by the one rule of supply-selling.ts (PBE-086; PADR-0020 item 15), which go-live and the Suppliers page use too.
 import { Injectable } from "@nestjs/common";
 import type { PlatformTransaction } from "../audit/audit.repository";
+import { supplySells } from "../supplier-connections/supply-selling";
 
 /**
  * The subscription statuses `plan_chosen` looks at: a Stripe subscription that is `trialing` or `active`, or a manual
@@ -44,8 +46,11 @@ export interface OnboardingRecord {
   readonly initialKeysRevealed: boolean;
   /** An `api_keys` row of the OTA (in any state) has `created_by_account_id`: a person created or rolled a key. */
   readonly apiKeyCreatedByAccount: boolean;
-  /** The `test` supplier connection is `active`. */
-  readonly amadeusTestActive: boolean;
+  /**
+   * At least one supply source of the OTA sells in `test` (`supplySells`, supply-selling.ts): an `active` `test`
+   * connection, switched on for the OTA, of a supplier switched on in `test`, whose source has no stop.
+   */
+  readonly supplyTestSelling: boolean;
   /** The OTA has a `tenant_invitations` row that is not `revoked` (pending, accepted or expired). */
   readonly invitationNotRevoked: boolean;
   /** The number of `active` memberships of the OTA. */
@@ -61,8 +66,8 @@ export interface OnboardingRecord {
   readonly testPaymentConnection: { readonly accountMode: string; readonly status: string } | null;
   /** The OTA's `tenant_payout_accounts` row is `verified`. */
   readonly payoutAccountVerified: boolean;
-  /** The OTA has a `live` supplier connection, in any status. */
-  readonly amadeusLiveExists: boolean;
+  /** The OTA has a `live` supplier connection, in any status (`live_requested`). */
+  readonly liveConnectionExists: boolean;
 }
 
 @Injectable()
@@ -120,16 +125,7 @@ export class OnboardingRepository {
               .where("k.created_by_account_id", "is not", null),
           )
           .as("api_key_created_by_account"),
-        eb
-          .exists(
-            eb
-              .selectFrom("platform.supplier_connections as s")
-              .select("s.id")
-              .where("s.tenant_id", "=", tenantId)
-              .where("s.environment", "=", "test")
-              .where("s.status", "=", "active"),
-          )
-          .as("amadeus_test_active"),
+        supplySells(trx, tenantId, "test").as("supply_test_selling"),
         eb
           .exists(
             eb
@@ -138,7 +134,7 @@ export class OnboardingRepository {
               .where("s.tenant_id", "=", tenantId)
               .where("s.environment", "=", "live"),
           )
-          .as("amadeus_live_exists"),
+          .as("live_connection_exists"),
         eb
           .exists(
             eb
@@ -205,7 +201,7 @@ export class OnboardingRepository {
       storefrontEnvironment: row.storefront_environment,
       initialKeysRevealed: Boolean(row.initial_keys_revealed),
       apiKeyCreatedByAccount: Boolean(row.api_key_created_by_account),
-      amadeusTestActive: Boolean(row.amadeus_test_active),
+      supplyTestSelling: Boolean(row.supply_test_selling),
       invitationNotRevoked: Boolean(row.invitation_not_revoked),
       activeMembers: Number(row.active_members ?? 0),
       currentSubscription:
@@ -218,7 +214,7 @@ export class OnboardingRepository {
           ? null
           : { accountMode: row.test_payment_mode, status: row.test_payment_status },
       payoutAccountVerified: Boolean(row.payout_account_verified),
-      amadeusLiveExists: Boolean(row.amadeus_live_exists),
+      liveConnectionExists: Boolean(row.live_connection_exists),
     };
   }
 }

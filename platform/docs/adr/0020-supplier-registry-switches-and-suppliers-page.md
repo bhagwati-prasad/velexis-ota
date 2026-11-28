@@ -38,12 +38,12 @@ The platform allows one provider today, `amadeus` (`platform/backend/migrations/
 
 Dated notes of 2026-11-25 point here: [PADR-0015](0015-milestone-feature-switches.md) item 6 (item 1) and its Follow-ups (item 16), [PADR-0012](0012-amadeus-office-pool.md) item 4 and PADR-0010's Context (items 2 and 4). The platform [launch checklist](../runbooks/launch-checklist.md) keeps `FEATURE_OWN_AMADEUS` off at launch (§7, switch 3; item 16).
 
+Dated notes of 2026-11-28 point here (PBE-086): [PADR-0018](0018-onboarding-checklist-computation.md), the item `supply_test` (items 14 and 15), and [PADR-0016](0016-contract-rollout-per-milestone-and-route-parity.md) item 1, its approval of the breaking rename (item 14).
+
 ## Notes that wait for a decision
 
 They would rest on proposals; nobody writes them yet.
 
-- PADR-0018, the row `amadeus_test`: items 14 and 15.
-- PADR-0016: its approval of item 14.
 - PADR-0010 items 1, 4 and 5, and PADR-0012 item 4: items 11 and 12.
 
 ## Consequences

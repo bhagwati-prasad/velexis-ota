@@ -34,7 +34,7 @@ const M1_ITEMS: readonly OnboardingItemId[] = [
   "ota_active",
   "api_key",
   "storefront_open",
-  "amadeus_test",
+  "supply_test",
   "team_invited",
 ];
 const M5_ITEMS: readonly OnboardingItemId[] = [
@@ -53,14 +53,14 @@ const NOTHING_DONE: OnboardingFacts = Object.freeze({
   primaryHost: "acme.ota.example.com",
   initialKeysRevealed: false,
   apiKeyCreatedByAccount: false,
-  amadeusTestActive: false,
+  supplyTestSelling: false,
   invitationNotRevoked: false,
   activeMembers: 1,
   currentSubscription: null,
   customDomainVerified: false,
   testPaymentConnection: null,
   payoutAccountVerified: false,
-  amadeusLiveExists: false,
+  liveConnectionExists: false,
 });
 
 const allOn = (): boolean => true;
@@ -111,12 +111,15 @@ const ITEM_CASES: readonly ItemCase[] = [
   {
     id: "storefront_open",
     becomesDone: [{ change: { tenantStatus: "active" }, alsoDone: ["ota_active"] }],
-    staysOpen: [{ tenantStatus: "suspended" }, { storefrontEnvironment: "live", amadeusLiveExists: false }],
+    staysOpen: [
+      { tenantStatus: "suspended" },
+      { storefrontEnvironment: "live", liveConnectionExists: false },
+    ],
   },
   {
-    id: "amadeus_test",
-    becomesDone: [{ change: { amadeusTestActive: true } }],
-    staysOpen: [{ amadeusLiveExists: true }],
+    id: "supply_test",
+    becomesDone: [{ change: { supplyTestSelling: true } }],
+    staysOpen: [{ liveConnectionExists: true }],
   },
   {
     id: "team_invited",
@@ -173,8 +176,8 @@ const ITEM_CASES: readonly ItemCase[] = [
   },
   {
     id: "live_requested",
-    becomesDone: [{ change: { amadeusLiveExists: true } }, { change: { storefrontEnvironment: "live" } }],
-    staysOpen: [{ amadeusTestActive: true }],
+    becomesDone: [{ change: { liveConnectionExists: true } }, { change: { storefrontEnvironment: "live" } }],
+    staysOpen: [{ supplyTestSelling: true }],
   },
 ];
 
@@ -227,7 +230,7 @@ describe("onboardingChecklist", () => {
       ["ota_active", `/otas/${TENANT}/setup`],
       ["api_key", `/otas/${TENANT}/api-keys`],
       ["storefront_open", "https://acme.ota.example.com/"],
-      ["amadeus_test", `/otas/${TENANT}/amadeus`],
+      ["supply_test", `/otas/${TENANT}/amadeus`],
       ["team_invited", `/otas/${TENANT}/team`],
       ["plan_chosen", `/otas/${TENANT}/billing`],
       ["custom_domain", `/otas/${TENANT}/domains`],
@@ -255,13 +258,21 @@ describe("onboardingChecklist", () => {
       ["ota_active", "OTA set up", "M1"],
       ["api_key", "Get your API keys", "M1"],
       ["storefront_open", "Open your storefront", "M1"],
-      ["amadeus_test", "Amadeus test office active", "M1"],
+      ["supply_test", "Test flight supply active", "M1"],
       ["team_invited", "Invite your team", "M1"],
       ["plan_chosen", "Choose a plan", "M5"],
       ["custom_domain", "Connect your domain", "M5"],
       ["payments_ready", "Set up payouts or your own Stripe", "M5"],
       ["live_requested", "Go live", "M5"],
     ]);
+  });
+
+  it("[PBE-086 AC3] names no supplier in the label of supply_test", () => {
+    // PADR-0020 items 3 and 14: an OTA on Velexis supply never reads the name of Velexis's supplier.
+    const { items } = onboardingChecklist(TENANT, NOTHING_DONE, allOn);
+    const supply = items.find((item) => item.id === "supply_test");
+    expect(supply?.label).toBe("Test flight supply active");
+    expect(supply?.label).not.toMatch(/amadeus|pkfare/i);
   });
 
   it("[PBE-024 AC2] lists only the seven M1 items with every switch off, and all eleven with every switch on", () => {
@@ -309,8 +320,8 @@ const FACTS_ROW: FactsRow = {
   test_payment_status: "active",
   initial_keys_revealed: false,
   api_key_created_by_account: true,
-  amadeus_test_active: true,
-  amadeus_live_exists: false,
+  supply_test_selling: true,
+  live_connection_exists: false,
   invitation_not_revoked: false,
   active_members: "3",
   subscription_provider: null,
@@ -377,6 +388,8 @@ describe("OnboardingService.get", () => {
       "provisioning_jobs",
       "api_keys",
       "supplier_connections",
+      "supplier_environments",
+      "supply_sources",
       "tenant_invitations",
       "tenant_memberships",
       "subscriptions",
@@ -384,6 +397,23 @@ describe("OnboardingService.get", () => {
     ]) {
       expect(statements[1], table).toContain(`"platform"."${table}"`);
     }
+  });
+
+  it("[PBE-086 AC2] asks supply_test of the selling rule: a connection without a supply source counts as one without a stop", async () => {
+    // The rule of supply-selling.ts (the block's note of 2026-11-28; Proposed (lead), made after the owner's go for
+    // wave 72 and named in the wave's report, where the owner may change it): the supply source is LEFT JOINed, so a
+    // connection whose `supply_source_id` is NULL is not dropped; the integration test runs it on PostgreSQL rows.
+    const { onboarding, statements } = service([FACTS_ROW]);
+
+    await onboarding.get(MEMBERSHIP);
+
+    const [, select = ""] = statements;
+    expect(select).toMatch(/left join "platform"\."supply_sources" as "ss"/);
+    expect(select).toMatch(/inner join "platform"\."supplier_environments" as "se"/);
+    expect(select).toContain('"ss"."sales_stop" is null');
+    expect(select).toContain('"se"."sales_enabled" = $');
+    expect(select).toContain('"sc"."sales_enabled" = $');
+    expect(select).toContain('"sc"."status" = $');
   });
 
   it("maps the row to the checklist: the sub-domain when there is no primary domain, counts from strings", async () => {
@@ -397,7 +427,7 @@ describe("OnboardingService.get", () => {
       ["ota_active", true, `/otas/${TENANT}/setup`],
       ["api_key", true, `/otas/${TENANT}/api-keys`],
       ["storefront_open", true, "https://acme.ota.example.com/"],
-      ["amadeus_test", true, `/otas/${TENANT}/amadeus`],
+      ["supply_test", true, `/otas/${TENANT}/amadeus`],
       ["team_invited", true, `/otas/${TENANT}/team`],
       ["payments_ready", true, `/otas/${TENANT}/payments`],
     ]);
