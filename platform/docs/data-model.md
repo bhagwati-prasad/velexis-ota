@@ -12,7 +12,7 @@ Related: [`architecture.md`](architecture.md), [`api-inventory.md`](api-inventor
 | Column descriptions | [`dictionary.json`](../../docs/velexis-sdk/db/dictionary.json) |
 | Baseline ER diagrams | [`er/er-platform.mmd`](../../docs/velexis-sdk/db/er/er-platform.mmd), [`er/er-reference.mmd`](../../docs/velexis-sdk/db/er/er-reference.mmd), [`er/er-overview.mmd`](../../docs/velexis-sdk/db/er/er-overview.mmd) |
 | Design (provisioning, runner, routing, security) | [`db/README.md`](../../docs/velexis-sdk/db/README.md) §3, §4, §5, §8 |
-| Platform migrations | `platform/backend/migrations/platform/0001_baseline.sql`, `0002_add_mvp_platform_deltas.sql`, and the deltas found during implementation: `0003_add_billing_customer_attempts.sql`, `0004_add_plan_price_warnings.sql`, `0005_add_supplier_registry.sql` (§4.10, §4.11) |
+| Platform migrations | `platform/backend/migrations/platform/0001_baseline.sql`, `0002_add_mvp_platform_deltas.sql`, and the deltas found during implementation: `0003_add_billing_customer_attempts.sql`, `0004_add_plan_price_warnings.sql`, `0005_add_supplier_registry.sql`, `0006_add_supplier_accounts.sql` (§4.10, §4.11, §4.12) |
 | Reference migrations | `platform/backend/migrations/reference/0001_baseline.sql` (no delta in the MVP) |
 | Reference data files and loader | `tools/reference-data/data/*.csv` (`@velexis/reference-data`), loaded by `pnpm db:seed:reference` with the `velexis_platform_app` role; the backend's `ref:load` script is only a shortcut for it ([ADR-0024](../../docs/mvp/adr/0024-reference-data-sources-and-loader.md)) |
 
@@ -47,6 +47,8 @@ Related: [`architecture.md`](architecture.md), [`api-inventory.md`](api-inventor
 | `supplier_environments` | **new** (`0005`) | supplier-connections | ✓ (listed columns, §4.11) | M7 (seeded by `0005`) |
 | `supply_sources` | **new** (`0005`) | supplier-connections | ✓ (listed columns, §4.11) | M7 (`0005` for the rows of its day) |
 | `supply_source_ids` | **new** (`0005`) | supplier-connections | ✓ (listed columns, §4.11) | M7 (`0005` for the rows of its day) |
+| `supplier_accounts` | **new** (`0006`) | supplier-connections | ✓ (listed columns, §4.12) | M7 (PBE-084) |
+| `supplier_wallet_readings` | **new** (`0006`) | supplier-connections | | M7 (PBE-087) |
 | `payment_provider_connections` | baseline + `0002` | payment-connections | ✓ | M1 |
 | `credential_submissions` | **new** | supplier-connections, payment-connections | | M5 |
 | `settlements` | **new** | settlements | | M5 |
@@ -75,6 +77,9 @@ erDiagram
   supply_sources ||--o{ supply_source_ids : "every supply id (0005)"
   supply_sources ||--o{ supplier_connections : "supply source (0005)"
   supply_sources ||--o| amadeus_accounts : "the account's source (0005)"
+  supply_sources ||--o| supplier_accounts : "the account's source (0006)"
+  suppliers ||--o{ supplier_accounts : "Velexis's account per environment (0006)"
+  supplier_accounts ||--o{ supplier_wallet_readings : "balance reads (0006)"
   tenants ||--o{ supply_sources : "own account (0005)"
   tenants ||--o{ amadeus_offices : "assigned_tenant_id"
   tenants ||--o{ payment_provider_connections : "per environment"
@@ -182,6 +187,7 @@ Deltas found during implementation, one numbered migration each ([`conventions.m
 | `0003_add_billing_customer_attempts` (FIX-W29-PLATFORM) | New `billing_customer_attempts` (`tenant_id` primary key and foreign key, `attempt` from 1, `updated_at`), DML for `velexis_platform_app`, nothing for the OTA role | Stripe replays a stored 5xx for the same idempotency key for 24 hours, so the Customer creation of a tenant's Checkout moves to the key `customer:<tenantId>:<attempt>` after a failure that spent `customer:<tenantId>` (no row is attempt 0), and the next attempt first looks for a Customer the failed one made. It cannot live in `billing_customers`, whose rows exist only once a Customer does ([PADR-0002](adr/0002-stripe-billing-integration.md) item 3, revision of 2026-10-24). |
 | `0004_add_plan_price_warnings` (FIX-W42-PLATFORM) | New column `plans.price_warnings` (`jsonb NOT NULL DEFAULT '[]'`, CHECK `plans_price_warnings_ck`: a JSON array) with its comment; no grant (the table-level privileges on `plans` cover it: the platform role writes it, the OTA role may read it with the rest of `plans`), no backfill | The warnings of a plan's last comparison with its linked Stripe prices (`AdminPlan.priceWarnings`, `[{field, expected, actual}]`), written by `adminUpdatePlan` and `adminCheckPlanPrices` under the plan's row lock and read by every admin read of a plan. PBE-048 read them back from the comparison's audit row, which a retention purge of `platform_audit_log` would take with it ([PADR-0006](adr/0006-platform-admin-access-and-audit.md), Audit items 3 and 4); the audit rows keep recording each comparison (lead decision (4c) of 2026-11-04, second set; [PADR-0002](adr/0002-stripe-billing-integration.md) item 2). A plan compared before the column shows its warnings again after its next comparison. |
 | `0005_add_supplier_registry` (PBE-078) | New `suppliers`, `supplier_environments`, `supply_sources` and `supply_source_ids` (§4.11); `supplier_connections` gains `supply_source_id` (nullable) and `sales_enabled` (NOT NULL, default `true`), `provider` a foreign key to `suppliers` in place of its CHECK (its `DEFAULT 'amadeus'` stays), the unique key `supplier_connections_env_source_uq` (tenant, provider, environment, credential source) in place of `supplier_connections_env_uq`, and `supplier_connections_source_ck` rewritten for the other suppliers (`NOT VALID`, then validated); `amadeus_accounts` gains `supply_source_id`; the backfill of the rows of its day; DML on the four tables for `velexis_platform_app`, column grants for `velexis_ota_app` | The owner's decisions on suppliers as adapters, switches globally and per tenant, Velexis supply beside an OTA's own accounts, and an opaque id with a history table ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) items 1 to 3 and 11). The registry is [PADR-0020](adr/0020-supplier-registry-switches-and-suppliers-page.md) items 7 to 9 and ADR-0030 items 14 and 15: Proposed (lead); accepted with the owner's go for wave 71 on 2026-11-27 (ADR-0030 item 26). The new connection columns are nullable or have a default, so the previous release and today's test inserts keep writing; PBE-106 makes the source NOT NULL and drops the default of `provider` in a later release. |
+| `0006_add_supplier_accounts` (PBE-079) | New `supplier_accounts` and `supplier_wallet_readings` (§4.12), with their CHECKs, the composite foreign key of an account on its supply source and one account per supplier and environment; DML on both for `velexis_platform_app`, a column grant on `supplier_accounts` for `velexis_ota_app`, nothing on the readings; no existing table changes and no row is written | Velexis's own account with each supplier other than Amadeus, and the wallet watch's readings ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) item 5; [PADR-0020](adr/0020-supplier-registry-switches-and-suppliers-page.md) items 6, 7 and 13; multi-supplier plan §4.6). PBE-084 writes the accounts and PBE-087 the readings; the OTA backend reads an account through OBE-146. |
 
 ### 4.11 The supply registry (`0005`)
 
@@ -216,6 +222,32 @@ What the OTA role reads (the reads of OBE-146), column by column, so a column ad
 
 The new columns of `supplier_connections` and `amadeus_accounts` fall under the table-level `SELECT` the OTA role has on both tables. It writes none of the four tables.
 
+### 4.12 Velexis's supplier accounts and the wallet readings (`0006`)
+
+`supplier_accounts` holds Velexis's own account with a supplier other than Amadeus, one per supplier and environment: the main account, whose wallet serves every OTA that Velexis supplies (multi-supplier plan §4.6). `amadeus_accounts` stays for Amadeus. Sub-buyers are not modelled while PKF-063 of the [PKFare facts](../../ota/docs/suppliers/pkfare-facts.md) is assumed. `supplier_wallet_readings` holds one row per balance read of an account's wallet. PBE-084 writes the accounts (create, change, verify), PBE-087 the readings (the wallet watch), and the OTA backend reads an account through OBE-146.
+
+| Table | Columns | Rules |
+|---|---|---|
+| `supplier_accounts` | `id` (`sac_` + ULID), `supplier_id`, `environment`, `credential_source` (always `velexis`), `host`, `partner_id`, `partner_key_ciphertext`, `signature_key_id`, `signature_secret_ciphertext`, `encryption_key_id`, `status` (as `amadeus_accounts.status`), `last_verified_at`, `last_error`, `wallet_currency`, `wallet_floor`, `wallet_warning_level` (`numeric(12,2)`, in the wallet's currency), `supply_source_id`, `version`, `created_at`, `updated_at` | `supplier_accounts_supplier_env_uq`: one account per supplier and environment. `supplier_accounts_not_amadeus_ck`: never `amadeus`. `supplier_accounts_supply_source_fk` (source, supplier, environment, credential source) on `supply_sources_connection_uq`, with `supplier_accounts_credential_source_ck` fixing the credential source to `velexis`: an account sells through a Velexis source of its own supplier and environment, never an OTA's own source, and no source has two accounts (`supplier_accounts_supply_source_uq`). The host is `https://…`, or the loopback fake in development (`supplier_accounts_host_ck`), with no fixed value per environment: PKFare gives the production address after testing (PKF-002) and its value is assumed (PKF-003); PBE-084 adds the official-host rule in production. The currency is three capital letters; the floor and the warning level are 0 or more. |
+| `supplier_wallet_readings` | `id` (`swr_` + ULID), `supplier_account_id`, `read_at`, `outcome` (`balance`, `rejected`, `unavailable`: the three outcomes of PBE-083's gateway), `balance` (`numeric(12,2)`), `currency`, `created_at` | `supplier_wallet_readings_balance_ck`: a `balance` reading has its amount and its currency, a `rejected` or `unavailable` one neither. No column holds a request or answer body, a key or a signature. A balance may be negative. An account with readings is not deleted (`ON DELETE RESTRICT`): it is disabled. Index (`supplier_account_id`, `read_at DESC`) for an account's last readings. |
+
+The credentials (the PKFare facts: PKF-004, PKF-005, PKF-007, PKF-010):
+
+- The partner key signs the legacy `sign`, the MD5 of the partner id and the key (PKF-004). A Signature V2 key is a key id, not secret, and a Base64 secret (PKF-010); the secret keys the HMAC-SHA256 of `X-PK-Signature` (PKF-005).
+- Which one an adapter signs with depends on the mode of Velexis's Partner ID, which is assumed (PKF-007), so the row holds either or both. The key and the V2 pair are nullable; `supplier_accounts_signature_pair_ck` keeps the V2 key id and its secret both set or both empty, and `supplier_accounts_credential_ck` requires the key, the pair or both. One stored pair is enough: a new V2 key replaces it within the old key's retirement period (PKF-010). Which credential an adapter signs with is OBE-159's and PBE-083's once PKF-007 is known.
+- Both secrets are envelope ciphertexts under the row's one `encryption_key_id` (§5), so `secrets:rewrap` moves them together (`REWRAP_SOURCES`, [platform-operations.md](runbooks/platform-operations.md) §8).
+- The wallet's currency is not secret and no balance, floor or warning level. Staff never type it: PBE-084 sets it from the balance answer when it verifies the account.
+- A reading stores the balance PBE-083 reads. WalletBalance answers the wallet's currency, status and six balances (PKF-059); which one ticketing debits is assumed (PKF-060). Proposed: the available balance; the column's comment says that PKF-060 is assumed.
+
+What the OTA role reads, column by column as on `accounts`, so a column added later is not readable until a grant names it ([ADR-0004](../../docs/mvp/adr/0004-postgresql-schema-per-tenant.md), dated note of 2026-11-28):
+
+| Table | `velexis_ota_app` may read | It may not read |
+|---|---|---|
+| `supplier_accounts` | `id`, `supplier_id`, `environment`, `host`, `partner_id`, `partner_key_ciphertext`, `signature_key_id`, `signature_secret_ciphertext`, `encryption_key_id`, `status`, `wallet_currency`, `supply_source_id`: what an adapter needs to sign a request, which account serves a source and its status, and the wallet's currency, in which OBE-165 prices the expected debit and OBE-177 counts the daily limit | the floor and the warning level (`wallet_floor`, `wallet_warning_level`), the verification's details (`last_verified_at`, `last_error`), `credential_source`, `version`, `created_at`, `updated_at` |
+| `supplier_wallet_readings` | nothing | every column: a balance is never readable by the OTA backend |
+
+It writes neither table. The records: [PADR-0020](adr/0020-supplier-registry-switches-and-suppliers-page.md) item 13, the id prefix `sac_` (the lead's ruling S9) and the currency column (the lead's ruling S14) are Proposed (lead); accepted with the owner's go for wave 72 on 2026-11-28 (ADR-0030 item 26). The Signature V2 pair, the one main account per supplier and environment, the composite foreign key with `credential_source` fixed to `velexis`, the readings' three outcomes and the host column are Proposed (lead) in PBE-079's note of 2026-11-28, made after the owner's go for wave 72 and named in the wave's report, where the owner may change them; a change after the merge is a later migration (conventions §9). The readings' id prefix `swr_` is Proposed (lead) in PBE-079's pull request.
+
 ## 5. Encrypted columns and their associated data
 
 Every ciphertext uses the envelope of ADR-0010 with associated data `"platform.<table>.<column>:<row id>"`.
@@ -230,8 +262,11 @@ Every ciphertext uses the envelope of ADR-0010 with associated data `"platform.<
 | `tenant_payout_accounts.bank_details_ciphertext` | IBAN or account and routing numbers | Platform API (admin reveal, audited) |
 | `provisioning_jobs.reveal_ciphertext` | Raw test keys for one reveal | Platform API (reveal), then erased |
 | `email_outbox.secret_payload_ciphertext` | Links with tokens | Platform worker (render), then erased |
+| `supplier_accounts.partner_key_ciphertext`, `signature_secret_ciphertext` | Velexis's partner key and Signature V2 secret with a supplier other than Amadeus (§4.12) | Platform worker (verify, wallet watch: PBE-084, PBE-087), OTA backend (signing: OBE-159) |
 
 When a secret moves from a submission to a connection, the worker decrypts it and encrypts it again with the connection's associated data, because a ciphertext copied between rows does not decrypt ([ADR-0010](../../docs/mvp/adr/0010-secrets-envelope-encryption.md)).
+
+2026-11-28 (PBE-079): `velexis_ota_app` reads the two ciphertexts of `supplier_accounts` and their `encryption_key_id` by a column grant of `0006`, as it reads `amadeus_accounts.client_secret_ciphertext`, because the OTA backend signs each supplier request with the decrypted key in memory (multi-supplier plan §9.4). It never reads the floor, the warning level or a balance (§4.12).
 
 ## 6. Status values used by the platform
 
@@ -249,6 +284,8 @@ A value marked **reserved** is one the column's CHECK constraint allows (and, wh
 | `payment_provider_connections.status` | `pending` (Connect account cannot charge yet), `active`, `disabled` (deauthorised or switched off by an admin). Reserved: `error`. |
 | `amadeus_offices.status` | `available`, `assigned`, `releasing`, `retired`. |
 | `supply_sources.sales_stop` | None (the source has no stop). Reserved until PBE-081, PBE-087 and X-066 write them: `staff`, `wallet_watch`, `balance_refusal`. |
+| `supplier_accounts.status` | As `amadeus_accounts.status`. Reserved until PBE-084 writes them: `pending_verification` (created, or credentials changed), `active` (a verification read a balance; a `live` account needs a floor), `invalid_credentials` (the supplier refused the read), `disabled` (by staff). |
+| `supplier_wallet_readings.outcome` | Reserved until PBE-087 writes them: `balance` (the supplier answered a balance, stored with its currency), `rejected` (the credentials or the host were refused, a redirect included), `unavailable` (a time-out, a network or a server error). |
 | `credential_submissions.status` | `pending`, `verifying`, `applied`, `failed`, `superseded`. |
 | `settlements.status` | `draft`, `approved` (to be paid), `paid`, `carried_forward` (net ≤ 0, rolled into the next statement), `void` (drafts only). |
 | `stripe_events.status` | `received`, `processing`, `processed`, `ignored` (no tenant, or a type we do not handle), `failed`. |

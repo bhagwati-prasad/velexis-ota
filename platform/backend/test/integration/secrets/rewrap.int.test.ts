@@ -1,7 +1,8 @@
 // `secrets:rewrap` of dist/cli.js (PBE-072; ADR-0010 "Rotation" item 3, docs/mvp/runbooks/master-key-rotation.md steps
 // 5 and 7, platform/docs/runbooks/platform-operations.md §8) on a @velexis/testing clone, as velexis_platform_app, with
 // values under `local:v1` and `local:v2` in every platform ciphertext column set, each sealed by its writer's own place
-// (the place functions of the modules that write them):
+// (the place functions of the modules that write them; Velexis's supplier accounts of PBE-079 have no writer before
+// PBE-084, so their place is ADR-0010's `platform.<table>.<column>:<row id>`, written out here):
 //
 // - `--dry-run` checks and counts every value and changes nothing;
 // - a run moves every value to the current KEK (`local:v2`), values of one row together, sets the key id of a row that
@@ -139,6 +140,17 @@ async function rewrap(...args: string[]): Promise<CliRun> {
 /** A plaintext nobody else holds, so the leak check can look for it. */
 function plaintextFor(table: string, column: string): string {
   return `plain-${table}-${column}-${randomBytes(12).toString("hex")}`;
+}
+
+/**
+ * The place of a Velexis supplier account's secret (PBE-079): ADR-0010's `platform.supplier_accounts.<column>:<id>`.
+ * Its writer, PBE-084, seals the key and the Signature V2 secret with the same place, or this test fails.
+ */
+function supplierAccountPlace(
+  column: "partner_key_ciphertext" | "signature_secret_ciphertext",
+  accountId: string,
+): CiphertextPlace {
+  return { table: "supplier_accounts", column, rowId: accountId };
 }
 
 /**
@@ -477,6 +489,58 @@ async function arrange(): Promise<void> {
     });
   }
   arranged["provisioning_jobs"] = { v1: 1, v2: 1, empty: 1 };
+
+  // supplier_accounts (PBE-079): one per supplier and environment, each on a Velexis source of its own. Both secrets
+  // share the row's key id: the legacy key and the Signature V2 secret under v1, the key alone under v2, and the V2
+  // pair alone (no legacy key) under v1. A second supplier holds the third account.
+  await insertRow(pool, "suppliers", { id: "duffel", name: "Duffel" });
+  const accountsOfSuppliers = [
+    { supplier: "pkfare", environment: "test", envelope: sealV1, key: true, v2: true },
+    { supplier: "pkfare", environment: "live", envelope: sealV2, key: true, v2: false },
+    { supplier: "duffel", environment: "test", envelope: sealV1, key: false, v2: true },
+  ] as const;
+  for (const [index, account] of accountsOfSuppliers.entries()) {
+    const sourceId = testId("ssr", 900 + index);
+    rowIds.add(sourceId);
+    await insertRow(pool, "supply_sources", {
+      id: sourceId,
+      supplier_id: account.supplier,
+      environment: account.environment,
+      credential_source: "velexis",
+    });
+    const id = testId("sac", 900 + index);
+    const key = account.key
+      ? await seal(
+          account.envelope,
+          "supplier_accounts",
+          id,
+          "partner_key_ciphertext",
+          supplierAccountPlace("partner_key_ciphertext", id),
+        )
+      : undefined;
+    const secret = account.v2
+      ? await seal(
+          account.envelope,
+          "supplier_accounts",
+          id,
+          "signature_secret_ciphertext",
+          supplierAccountPlace("signature_secret_ciphertext", id),
+        )
+      : undefined;
+    await insertRow(pool, "supplier_accounts", {
+      id,
+      supplier_id: account.supplier,
+      environment: account.environment,
+      host: "http://127.0.0.1:4910",
+      partner_id: `partner-${index}`,
+      partner_key_ciphertext: key?.ciphertext ?? null,
+      signature_key_id: secret === undefined ? null : `key-id-${index}`,
+      signature_secret_ciphertext: secret?.ciphertext ?? null,
+      encryption_key_id: (key ?? secret)?.kekId ?? "",
+      supply_source_id: sourceId,
+    });
+  }
+  arranged["supplier_accounts"] = { v1: 2, v2: 1, empty: 0 };
 }
 
 /** The table line a run prints for `table` when every row under an old KEK moves. */
@@ -585,10 +649,10 @@ describe("a dry run, a run and a second run", () => {
     expect(dryRun.code).toBe(EXIT_FAILED);
     const lines = dryRun.stdout.trimEnd().split("\n");
     expect(lines[0]).toBe(
-      "secrets:rewrap: current KEK local:v2 (loaded: local:v1, local:v2); 8 platform table(s); " +
+      "secrets:rewrap: current KEK local:v2 (loaded: local:v1, local:v2); 9 platform table(s); " +
         "dry run: nothing is written.",
     );
-    expect(lines.slice(1, 9)).toEqual(
+    expect(lines.slice(1, 10)).toEqual(
       REWRAP_SOURCES.map((source) => {
         const counts = arranged[source.table] as { v1: number; none?: number };
         const before =
@@ -601,9 +665,9 @@ describe("a dry run, a run and a second run", () => {
         );
       }),
     );
-    expect(lines.slice(9)).toEqual([
-      'secrets:rewrap: total of 8 table(s): dry run: would re-wrap 16, would fail 0; remainingByKekId before {"(none)":1,"local:v1":15}',
-      "secrets:rewrap: dry run: nothing was written; 16 row(s) would move to local:v2 and 0 would fail.",
+    expect(lines.slice(10)).toEqual([
+      'secrets:rewrap: total of 9 table(s): dry run: would re-wrap 18, would fail 0; remainingByKekId before {"(none)":1,"local:v1":17}',
+      "secrets:rewrap: dry run: nothing was written; 18 row(s) would move to local:v2 and 0 would fail.",
     ]);
     expect(afterDryRun).toEqual(initial);
   });
@@ -612,12 +676,12 @@ describe("a dry run, a run and a second run", () => {
     expect(run.code).toBe(EXIT_OK);
     const lines = run.stdout.trimEnd().split("\n");
     expect(lines[0]).toBe(
-      "secrets:rewrap: current KEK local:v2 (loaded: local:v1, local:v2); 8 platform table(s).",
+      "secrets:rewrap: current KEK local:v2 (loaded: local:v1, local:v2); 9 platform table(s).",
     );
-    expect(lines.slice(1, 9)).toEqual(REWRAP_SOURCES.map((source) => movedLine(source.table)));
-    expect(lines.slice(9)).toEqual([
-      "secrets:rewrap: total of 8 table(s): rewrapped 16, skipped 0, failed 0; " +
-        'remainingByKekId before {"(none)":1,"local:v1":15} after {}',
+    expect(lines.slice(1, 10)).toEqual(REWRAP_SOURCES.map((source) => movedLine(source.table)));
+    expect(lines.slice(10)).toEqual([
+      "secrets:rewrap: total of 9 table(s): rewrapped 18, skipped 0, failed 0; " +
+        'remainingByKekId before {"(none)":1,"local:v1":17} after {}',
       "secrets:rewrap: nothing is left under an old KEK: every value is under local:v2.",
     ]);
   });
@@ -663,17 +727,47 @@ describe("a dry run, a run and a second run", () => {
     expect(applied?.["encryption_key_id"]).toBe("local:v1");
   });
 
+  it("moves a Velexis supplier account's key and Signature V2 secret to the current KEK together, and leaves an absent key absent [PBE-079 AC2]", async () => {
+    const before = initial["supplier_accounts"] as Map<string, Record<string, unknown>>;
+    const after = afterRun["supplier_accounts"] as Map<string, Record<string, unknown>>;
+    expect([...after.keys()]).toEqual([testId("sac", 900), testId("sac", 901), testId("sac", 902)]);
+    for (const [id, row] of after) {
+      expect({ id, kek: row["encryption_key_id"] }).toEqual({ id, kek: "local:v2" });
+      for (const column of ["partner_key_ciphertext", "signature_secret_ciphertext"] as const) {
+        const value = values.find(
+          (stored) => stored.table === "supplier_accounts" && stored.rowId === id && stored.column === column,
+        );
+        if (value === undefined) {
+          // The V2-only account has no legacy key, the key-only account no V2 secret: the run writes none.
+          expect({ id, column, value: row[column] }).toEqual({ id, column, value: null });
+          continue;
+        }
+        const stored = (await storedCiphertext(value)) as Buffer;
+        expect(envelopeKekId(stored), `${column}:${id}`).toBe("local:v2");
+        const plaintext = await decryptValue(stored, {
+          aad: associatedData(supplierAccountPlace(column, id)),
+          keys: v2Only,
+        });
+        expect(plaintext.toString("utf8")).toBe(value.plaintext);
+      }
+      // The non-secret V2 key id, the partner id and the row's version stay as they were.
+      for (const column of ["signature_key_id", "partner_id", "version", "updated_at"]) {
+        expect({ id, column, value: row[column] }).toEqual({ id, column, value: before.get(id)?.[column] });
+      }
+    }
+  });
+
   it("a second run moves nothing, reports rewrapped 0 and an empty remainingByKekId, and exits 0 [PBE-072 AC1]", () => {
     expect(second.code).toBe(EXIT_OK);
     const lines = second.stdout.trimEnd().split("\n");
-    expect(lines.slice(1, 9)).toEqual(
+    expect(lines.slice(1, 10)).toEqual(
       REWRAP_SOURCES.map(
         (source) =>
           `secrets:rewrap: platform.${source.table}: rewrapped 0, skipped 0, failed 0; remainingByKekId before {} after {}`,
       ),
     );
-    expect(lines.slice(9)).toEqual([
-      "secrets:rewrap: total of 8 table(s): rewrapped 0, skipped 0, failed 0; remainingByKekId before {} after {}",
+    expect(lines.slice(10)).toEqual([
+      "secrets:rewrap: total of 9 table(s): rewrapped 0, skipped 0, failed 0; remainingByKekId before {} after {}",
       "secrets:rewrap: nothing is left under an old KEK: every value is under local:v2.",
     ]);
     expect(afterSecond).toEqual(afterRun);
@@ -875,7 +969,7 @@ describe("a corrupted and a copied ciphertext", () => {
       'secrets:rewrap: platform.email_outbox: rewrapped 0, skipped 0, failed 1; remainingByKekId before {"local:v1":1} after {"local:v1":1}',
     );
     expect(lines.slice(-2)).toEqual([
-      "secrets:rewrap: total of 8 table(s): rewrapped 3, skipped 0, failed 2; " +
+      "secrets:rewrap: total of 9 table(s): rewrapped 3, skipped 0, failed 2; " +
         'remainingByKekId before {"local:v1":4,"local:v3":1} after {"local:v1":2}',
       "secrets:rewrap: 2 row(s) remain under an old KEK (2 failed, 0 skipped): keep the old key " +
         "(master-key-rotation.md step 5).",
@@ -895,7 +989,7 @@ describe("a corrupted and a copied ciphertext", () => {
   it("show in a dry run as would fail [PBE-072 AC1]", () => {
     expect(dryRun.code).toBe(EXIT_FAILED);
     expect(dryRun.stdout.trimEnd().split("\n").slice(-2)).toEqual([
-      'secrets:rewrap: total of 8 table(s): dry run: would re-wrap 0, would fail 2; remainingByKekId before {"local:v1":2}',
+      'secrets:rewrap: total of 9 table(s): dry run: would re-wrap 0, would fail 2; remainingByKekId before {"local:v1":2}',
       "secrets:rewrap: dry run: nothing was written; 0 row(s) would move to local:v2 and 2 would fail.",
     ]);
   });
@@ -986,7 +1080,7 @@ describe("a table whose writes PostgreSQL refuses, and the run that continues", 
         'remainingByKekId before {"local:v1":2} after {"local:v1":1}',
     );
     expect(lines.slice(-3)).toEqual([
-      "secrets:rewrap: total of 8 table(s): rewrapped 1, skipped 0, failed 2; " +
+      "secrets:rewrap: total of 9 table(s): rewrapped 1, skipped 0, failed 2; " +
         'remainingByKekId before {"local:v1":3} after {"local:v1":2}',
       "secrets:rewrap: 1 table(s) stopped before the end: run the command again.",
       "secrets:rewrap: 2 row(s) remain under an old KEK (2 failed, 0 skipped): keep the old key " +
@@ -1008,7 +1102,7 @@ describe("a table whose writes PostgreSQL refuses, and the run that continues", 
         'remainingByKekId before {"local:v1":1} after {}',
     );
     expect(lines.slice(-2)).toEqual([
-      "secrets:rewrap: total of 8 table(s): rewrapped 1, skipped 0, failed 2; " +
+      "secrets:rewrap: total of 9 table(s): rewrapped 1, skipped 0, failed 2; " +
         'remainingByKekId before {"local:v1":3} after {"local:v1":2}',
       "secrets:rewrap: 2 row(s) remain under an old KEK (2 failed, 0 skipped): keep the old key " +
         "(master-key-rotation.md step 5).",

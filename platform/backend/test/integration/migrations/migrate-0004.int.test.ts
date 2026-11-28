@@ -45,7 +45,7 @@ const PREVIOUS_FILES = [
   "R__ota_read_access.sql",
 ];
 /** The numbered platform migrations after 0004: the real folder holds them, so the upgrade applies them after it. */
-const LATER_IDS = ["0005_add_supplier_registry"] as const;
+const LATER_IDS = ["0005_add_supplier_registry", "0006_add_supplier_accounts"] as const;
 /** The first number of this file's plans (`plan_<n>`), away from the other test files'. */
 const FIRST_PLAN = 9_420;
 const WARNING = { field: "stripePriceIdMonth.currency", expected: "EUR", actual: "USD" };

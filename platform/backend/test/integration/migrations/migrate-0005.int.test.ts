@@ -11,7 +11,8 @@
 //     a live account as the end-to-end harness adds it, the OTA dev:seed's `velexis` test connection of the demo OTA
 //     with its office, a `velexis` live connection waiting for an office, an OTA's own (`tenant`) connection as
 //     `applyOwnLiveCredentials` writes it, and a connection that names no provider, as most OTA integration tests
-//     insert them; then the runner applied to the real folder: only 0005 is applied, in one transaction, every
+//     insert them; then the runner applied to the real folder: 0005 is applied, in one transaction (and after it only
+//     the later files of LATER_IDS, which migrate-0006.int.test.ts and later files test), every
 //     connection then has a source (a `velexis` one its account's, a `tenant` one its own) and is switched on, every
 //     source has one `sup_` id of its own, and the rows keep their other columns, `version` and `updated_at`.
 // packages/db's baselines.int.test.ts proves the grants and denials of velexis_ota_app on the four tables.
@@ -70,6 +71,8 @@ const PREVIOUS_FILES = [
   "0004_add_plan_price_warnings.sql",
   "R__ota_read_access.sql",
 ];
+/** The numbered platform migrations after 0005: the real folder holds them, so the upgrade applies them after it. */
+const LATER_IDS = ["0006_add_supplier_accounts"] as const;
 const SOURCE_ID = /^ssr_[0-9A-HJKMNP-TV-Z]{26}$/;
 const SUPPLY_ID = /^sup_[0-9A-HJKMNP-TV-Z]{16}$/;
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -784,7 +787,7 @@ describe("migration 0005 as an upgrade from 0004 holding the rows of today's see
     }
   });
 
-  it("[PBE-078 AC1] applies only 0005 on top of 0004, in one transaction with its rows", async () => {
+  it("[PBE-078 AC1] applies 0005 on top of 0004 (then only the later files), in one transaction with its rows", async () => {
     expect(previousRun.applied.map((event) => event.id)).toEqual([
       "0001_baseline",
       "0002_add_mvp_platform_deltas",
@@ -793,10 +796,17 @@ describe("migration 0005 as an upgrade from 0004 holding the rows of today's see
       "R__ota_read_access",
     ]);
     expect(before.connections).toHaveLength(5);
-    // The unchanged repeatable grants are not applied again.
+    // 0005 first, then only the later numbered files; the unchanged repeatable grants are not applied again.
     expect(
       upgradeRun.applied.map(({ id, phase, status, transaction }) => ({ id, phase, status, transaction })),
-    ).toEqual([{ id: MIGRATION_ID, phase: "expand", status: "applied", transaction: true }]);
+    ).toEqual(
+      [MIGRATION_ID, ...LATER_IDS].map((id) => ({
+        id,
+        phase: "expand",
+        status: "applied",
+        transaction: true,
+      })),
+    );
     // The sources, their ids and the ledger row were written by one transaction.
     const xids = await rowsOf(
       migrator,

@@ -16,6 +16,8 @@
 //   email_outbox                   secret_payload_ciphertext                      notifications/outbox.service.ts
 //   provisioning_jobs              reveal_ciphertext (key id column               provisioning/post-steps/issue-api-keys.*
 //                                  `reveal_encryption_key_id`)
+//   supplier_accounts              partner_key_ciphertext,                        supplier-connections/ (PBE-084; the
+//                                  signature_secret_ciphertext                    table is PBE-079's)
 //
 // That is the list of platform-operations.md §8's query. A row's ciphertexts share one key id column, so they move
 // together in one update and the column never names a KEK that does not wrap every value of the row. The integration
@@ -74,6 +76,7 @@ export const REWRAP_SOURCES: readonly CiphertextSource[] = Object.freeze([
   source("tenant_payout_accounts", ["bank_details_ciphertext"], { idColumn: "tenant_id" }),
   source("email_outbox", ["secret_payload_ciphertext"]),
   source("provisioning_jobs", ["reveal_ciphertext"], { kekIdColumn: "reveal_encryption_key_id" }),
+  source("supplier_accounts", ["partner_key_ciphertext", "signature_secret_ciphertext"]),
 ]);
 
 /**

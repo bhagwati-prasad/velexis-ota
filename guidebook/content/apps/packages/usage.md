@@ -344,7 +344,7 @@ anything changes, and `pack-release.sh` fails on a missing set folder. Try it:
 ```bug-hunt
 **Encryption.** Every `*_ciphertext` row must have an `encryption_key_id` (`SELECT count(*) FROM
 platform.supplier_connections WHERE client_secret_ciphertext IS NOT NULL AND encryption_key_id IS NULL;` → 0; same for
-`platform.accounts.mfa_secret_ciphertext`, `platform.amadeus_accounts`, `platform.payment_provider_connections`,
+`platform.accounts.mfa_secret_ciphertext`, `platform.amadeus_accounts`, `platform.supplier_accounts` (its key and its Signature V2 secret share one key id), `platform.payment_provider_connections`,
 `platform.credential_submissions`, `platform.provisioning_jobs.reveal_encryption_key_id`, tenant `checkout_travelers`,
 `booking_travelers`, `saved_travelers`, `saved_traveler_documents`, `notifications`). Copying a ciphertext to another
 row must make it undecryptable (AAD). A decryption failure must never say why.

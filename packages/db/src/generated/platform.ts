@@ -992,6 +992,89 @@ export interface PlatformSubscriptions {
   version: Generated<number>;
 }
 
+export interface PlatformSupplierAccounts {
+  /**
+   * Row creation time.
+   */
+  created_at: Generated<Timestamp>;
+  /**
+   * Always velexis: part of the composite FK, so the account's supply source is a Velexis source.
+   */
+  credential_source: Generated<string>;
+  /**
+   * KEK id that wraps the data keys of both secrets.
+   */
+  encryption_key_id: string;
+  /**
+   * test or live.
+   */
+  environment: string;
+  /**
+   * Supplier API host (https), or the loopback fake in development; no fixed value per environment (PKF-002, PKF-003).
+   */
+  host: string;
+  /**
+   * Account id (sac_ + ULID).
+   */
+  id: string;
+  /**
+   * Last verification error (HTTP status and supplier code; no secret, signature or body).
+   */
+  last_error: string | null;
+  /**
+   * Last successful balance read of a verification.
+   */
+  last_verified_at: Timestamp | null;
+  /**
+   * Partner id the supplier issued to Velexis (not secret).
+   */
+  partner_id: string;
+  /**
+   * Envelope-encrypted partner key, which signs the legacy sign (PKF-004); NULL when the account has only a Signature V2 key.
+   */
+  partner_key_ciphertext: Buffer | null;
+  /**
+   * Signature V2 key id (not secret, PKF-010); set together with signature_secret_ciphertext. A new V2 key replaces the pair.
+   */
+  signature_key_id: string | null;
+  /**
+   * Envelope-encrypted Signature V2 secret (PKF-005, PKF-010); set together with signature_key_id.
+   */
+  signature_secret_ciphertext: Buffer | null;
+  /**
+   * Credential health after the last verification, as amadeus_accounts.status.
+   */
+  status: Generated<string>;
+  /**
+   * Supplier of the account (never amadeus: amadeus_accounts holds those); the supply source's supplier (composite FK).
+   */
+  supplier_id: string;
+  /**
+   * The account's supply source: a velexis source of the same supplier and environment (composite FK), one per account.
+   */
+  supply_source_id: string;
+  /**
+   * Last modification time.
+   */
+  updated_at: Generated<Timestamp>;
+  /**
+   * Optimistic-locking counter.
+   */
+  version: Generated<number>;
+  /**
+   * Currency of the wallet, from the balance answer of the last verification (never typed by staff); not secret, and the OTA backend reads it.
+   */
+  wallet_currency: string | null;
+  /**
+   * Balance under which the account's source stops for every OTA, in the wallet's currency; set by the owner.
+   */
+  wallet_floor: Numeric | null;
+  /**
+   * Balance under which staff get a warning, in the wallet's currency; set by the owner.
+   */
+  wallet_warning_level: Numeric | null;
+}
+
 export interface PlatformSupplierConnections {
   /**
    * Shared account used when credential_source = velexis (same environment, composite FK).
@@ -1060,6 +1143,37 @@ export interface PlatformSupplierEnvironments {
    * Optimistic-locking counter.
    */
   version: Generated<number>;
+}
+
+export interface PlatformSupplierWalletReadings {
+  /**
+   * The balance read (outcome balance only), in currency. Proposed: the available balance; which balance ticketing debits is assumed (PKF-060).
+   */
+  balance: Numeric | null;
+  /**
+   * Row creation time.
+   */
+  created_at: Generated<Timestamp>;
+  /**
+   * Currency of the balance (outcome balance only).
+   */
+  currency: string | null;
+  /**
+   * Reading id (swr_ + ULID).
+   */
+  id: string;
+  /**
+   * balance (the supplier answered a balance), rejected (credentials or host refused, a redirect included) or unavailable (time-out, network or server error).
+   */
+  outcome: string;
+  /**
+   * When the balance was read.
+   */
+  read_at: Timestamp;
+  /**
+   * Account whose wallet was read.
+   */
+  supplier_account_id: string;
 }
 
 export interface PlatformSuppliers {
@@ -1374,8 +1488,10 @@ export interface PlatformDatabase {
   "platform.settlements": PlatformSettlements;
   "platform.stripe_events": PlatformStripeEvents;
   "platform.subscriptions": PlatformSubscriptions;
+  "platform.supplier_accounts": PlatformSupplierAccounts;
   "platform.supplier_connections": PlatformSupplierConnections;
   "platform.supplier_environments": PlatformSupplierEnvironments;
+  "platform.supplier_wallet_readings": PlatformSupplierWalletReadings;
   "platform.suppliers": PlatformSuppliers;
   "platform.supply_source_ids": PlatformSupplySourceIds;
   "platform.supply_sources": PlatformSupplySources;

@@ -12,12 +12,15 @@
 //     0003_add_billing_customer_attempts.sql (FIX-W29-PLATFORM), one table the OTA role may not read,
 //     0004_add_plan_price_warnings.sql (FIX-W42-PLATFORM), one column of plans and no table, and
 //     0005_add_supplier_registry.sql (PBE-078), the four tables of the supply registry, of which the OTA role may
-//     read listed columns of three and nothing of suppliers;
+//     read listed columns of three and nothing of suppliers, and 0006_add_supplier_accounts.sql (PBE-079), Velexis's
+//     supplier accounts, of which the OTA role may read listed columns (the wallet's currency included, never the
+//     floor or the warning level), and their wallet readings, of which it may read nothing;
 //   - the tenant set is applied to tenant_alpha through the runner library (readMigrationFiles, recordMigration)
 //     in one provisioning transaction as velexis_provisioner (db README §3; migrateTenantSchema of X-013 replaces
 //     this helper). The tenant folder also holds 0002_add_mvp_tenant_deltas.sql (OBE-008), so its 2 tables are
 //     expected next to the baseline's;
-//   - velexis_platform_app adds a plan, an account, a tenant, and a supply source with a stop and its supply id.
+//   - velexis_platform_app adds a plan, an account, a tenant, a supply source with a stop and its supply id, a
+//     Velexis supplier account on that source with its wallet's currency, floor and warning level, and one reading.
 // The tests compare the privileges of velexis_ota_app and velexis_platform_app with ADR-0004 in the catalog and
 // with real queries, logged in as those roles with the development DSNs of ota/backend/.env.example and
 // platform/backend/.env.example (dummy values that deploy/scripts/dev-setup.sh and the CI bootstrap set).
@@ -118,11 +121,74 @@ const MIGRATION_0005 = {
   } as Record<string, string[]>,
   otaDeniedTables: ["suppliers"],
 };
+/**
+ * Platform migration 0006 (PBE-079): Velexis's supplier accounts and their wallet readings (platform/docs/data-model.md
+ * §4.12). The OTA role reads, column by column as on accounts, what an adapter needs to sign a request, which account
+ * serves a source, its status and the wallet's currency (OBE-146, OBE-165, OBE-177), in table order; never the floor,
+ * the warning level or a verification's details, and nothing of the readings (a balance).
+ */
+const MIGRATION_0006 = {
+  file: "0006_add_supplier_accounts.sql",
+  tables: ["supplier_accounts", "supplier_wallet_readings"],
+  otaReadableColumns: {
+    supplier_accounts: [
+      "id",
+      "supplier_id",
+      "environment",
+      "host",
+      "partner_id",
+      "partner_key_ciphertext",
+      "signature_key_id",
+      "signature_secret_ciphertext",
+      "encryption_key_id",
+      "status",
+      "wallet_currency",
+      "supply_source_id",
+    ],
+  } as Record<string, string[]>,
+  otaDeniedColumns: {
+    supplier_accounts: [
+      "credential_source",
+      "last_verified_at",
+      "last_error",
+      "wallet_floor",
+      "wallet_warning_level",
+      "version",
+      "created_at",
+      "updated_at",
+    ],
+    supplier_wallet_readings: [
+      "id",
+      "supplier_account_id",
+      "read_at",
+      "outcome",
+      "balance",
+      "currency",
+      "created_at",
+    ],
+  } as Record<string, string[]>,
+  otaDeniedTables: ["supplier_wallet_readings"],
+};
 /** The supply source and supply id velexis_platform_app writes in beforeAll: a Velexis PKFare source stopped by staff. */
 const SOURCE = {
   id: "ssr_01J9ZK3V5Q8X2M4N6P7R9S1T5Z",
   supplyId: "sup_7KQ2M9XW3HT6PBNC",
   reason: "Paused for the pilot",
+};
+/**
+ * Velexis's PKFare test account on SOURCE and one reading of its wallet, written in beforeAll. The ciphertexts are
+ * placeholder bytes (no envelope, no secret); the partner and key ids are made up.
+ */
+const SUPPLIER_ACCOUNT = {
+  id: "sac_01J9ZK3V5Q8X2M4N6P7R9S1T6A",
+  host: "http://127.0.0.1:4910",
+  partnerId: "partner-test-1",
+  partnerKey: Buffer.from("placeholder partner key ciphertext", "utf8"),
+  signatureKeyId: "key-id-test-1",
+  signatureSecret: Buffer.from("placeholder signature secret ciphertext", "utf8"),
+  kekId: "local:v1",
+  walletCurrency: "USD",
+  readingId: "swr_01J9ZK3V5Q8X2M4N6P7R9S1T7B",
 };
 /** What tenant migration 0002 (OBE-008, ota/docs/data-model-migration-0002.md) adds after the tenant baseline. */
 const TENANT_MIGRATION_0002 = {
@@ -430,6 +496,29 @@ beforeAll(async () => {
     "INSERT INTO platform.supply_source_ids (supply_id, supply_source_id) VALUES ($1, $2)",
     [SOURCE.supplyId, SOURCE.id],
   );
+  await platformApp.query(
+    "INSERT INTO platform.supplier_accounts (id, supplier_id, environment, host, partner_id, partner_key_ciphertext, " +
+      "signature_key_id, signature_secret_ciphertext, encryption_key_id, status, last_verified_at, last_error, " +
+      "wallet_currency, wallet_floor, wallet_warning_level, supply_source_id) " +
+      "VALUES ($1, 'pkfare', 'test', $2, $3, $4, $5, $6, $7, 'active', now(), 'HTTP 503 on an earlier read', $8, " +
+      "500.00, 2000.00, $9)",
+    [
+      SUPPLIER_ACCOUNT.id,
+      SUPPLIER_ACCOUNT.host,
+      SUPPLIER_ACCOUNT.partnerId,
+      SUPPLIER_ACCOUNT.partnerKey,
+      SUPPLIER_ACCOUNT.signatureKeyId,
+      SUPPLIER_ACCOUNT.signatureSecret,
+      SUPPLIER_ACCOUNT.kekId,
+      SUPPLIER_ACCOUNT.walletCurrency,
+      SOURCE.id,
+    ],
+  );
+  await platformApp.query(
+    "INSERT INTO platform.supplier_wallet_readings (id, supplier_account_id, read_at, outcome, balance, currency) " +
+      "VALUES ($1, $2, now(), 'balance', 1234.56, $3)",
+    [SUPPLIER_ACCOUNT.readingId, SUPPLIER_ACCOUNT.id, SUPPLIER_ACCOUNT.walletCurrency],
+  );
 });
 
 afterAll(async () => {
@@ -489,12 +578,18 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       await readFile(join(REPO, "platform/backend/migrations/platform", MIGRATION_0005.file), "utf8"),
     );
     expect(migration0005Tables).toEqual(MIGRATION_0005.tables);
+    // 0006 (PBE-079) creates Velexis's supplier accounts and their wallet readings.
+    const migration0006Tables = createdTables(
+      await readFile(join(REPO, "platform/backend/migrations/platform", MIGRATION_0006.file), "utf8"),
+    );
+    expect(migration0006Tables).toEqual(MIGRATION_0006.tables);
     expect(await tablesOf("platform")).toEqual(
       [
         ...platformTables,
         ...migrationTables,
         ...migration0003Tables,
         ...migration0005Tables,
+        ...migration0006Tables,
         "schema_migrations",
       ].sort(),
     );
@@ -640,7 +735,8 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
         .map((table) => ({ table, privilege: "SELECT" })),
     );
 
-    // Column by column: the accounts columns of R__ota_read_access.sql and the registry columns that 0005 grants.
+    // Column by column: the accounts columns of R__ota_read_access.sql, the registry columns that 0005 grants and the
+    // supplier account columns that 0006 grants, in table order.
     const columnGrants = await catalog(
       "SELECT c.relname AS table, att.attname AS column, a.privilege_type AS privilege FROM pg_attribute att " +
         "JOIN pg_class c ON c.oid = att.attrelid CROSS JOIN LATERAL aclexplode(att.attacl) a " +
@@ -651,7 +747,10 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       [
         ["accounts", OTA_READABLE_ACCOUNT_COLUMNS] as const,
         ...Object.entries(MIGRATION_0005.otaReadableColumns),
-      ].flatMap(([table, columns]) => columns.map((column) => ({ table, column, privilege: "SELECT" }))),
+        ...Object.entries(MIGRATION_0006.otaReadableColumns),
+      ]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .flatMap(([table, columns]) => columns.map((column) => ({ table, column, privilege: "SELECT" }))),
     );
 
     // No default privileges in platform, no grant to PUBLIC, USAGE only on the schema (bootstrap.sql).
@@ -901,6 +1000,182 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
     }
   });
 
+  it("lets velexis_ota_app read the granted columns of supplier_accounts, the wallet's currency included, with a real row [PBE-079 AC1]", async () => {
+    const { ota } = clients();
+    await expect(
+      ota.query(
+        `SELECT ${MIGRATION_0006.otaReadableColumns["supplier_accounts"]?.join(", ")} FROM platform.supplier_accounts`,
+      ),
+    ).resolves.toMatchObject({
+      rows: [
+        {
+          id: SUPPLIER_ACCOUNT.id,
+          supplier_id: "pkfare",
+          environment: "test",
+          host: SUPPLIER_ACCOUNT.host,
+          partner_id: SUPPLIER_ACCOUNT.partnerId,
+          partner_key_ciphertext: SUPPLIER_ACCOUNT.partnerKey,
+          signature_key_id: SUPPLIER_ACCOUNT.signatureKeyId,
+          signature_secret_ciphertext: SUPPLIER_ACCOUNT.signatureSecret,
+          encryption_key_id: SUPPLIER_ACCOUNT.kekId,
+          status: "active",
+          wallet_currency: SUPPLIER_ACCOUNT.walletCurrency,
+          supply_source_id: SOURCE.id,
+        },
+      ],
+    });
+    // The resolver's read (OBE-146): a supply id to its source and to the Velexis account that serves it, with the
+    // wallet's currency in which OBE-165 prices the expected debit and OBE-177 counts the daily limit.
+    await expect(
+      ota.query(
+        "SELECT a.id, a.host, a.wallet_currency FROM platform.supply_source_ids i " +
+          "JOIN platform.supply_sources s ON s.id = i.supply_source_id " +
+          "JOIN platform.supplier_accounts a ON a.supply_source_id = s.id " +
+          "WHERE i.supply_id = $1 AND i.retired_at IS NULL AND a.status = 'active'",
+        [SOURCE.supplyId],
+      ),
+    ).resolves.toMatchObject({
+      rows: [
+        {
+          id: SUPPLIER_ACCOUNT.id,
+          host: SUPPLIER_ACCOUNT.host,
+          wallet_currency: SUPPLIER_ACCOUNT.walletCurrency,
+        },
+      ],
+    });
+  });
+
+  it("lets velexis_ota_app read exactly the listed columns of supplier_accounts in the catalog, nothing of supplier_wallet_readings, and neither table as a whole [PBE-079 AC1]", async () => {
+    // Every column of both tables is either granted or listed as denied, so a column added later and granted by
+    // mistake, or a grant dropped, fails here.
+    for (const table of MIGRATION_0006.tables) {
+      const columns = await catalog<{ column: string; allowed: boolean }>(
+        "SELECT a.attname AS column, has_column_privilege('velexis_ota_app', a.attrelid, a.attnum, 'SELECT') AS allowed " +
+          "FROM pg_attribute a WHERE a.attrelid = format('platform.%I', $1::text)::regclass AND a.attnum > 0 " +
+          "AND NOT a.attisdropped ORDER BY a.attnum",
+        [table],
+      );
+      expect({ table, allowed: columns.filter((row) => row.allowed).map((row) => row.column) }).toEqual({
+        table,
+        allowed: MIGRATION_0006.otaReadableColumns[table] ?? [],
+      });
+      expect({
+        table,
+        denied: columns
+          .filter((row) => !row.allowed)
+          .map((row) => row.column)
+          .sort(),
+      }).toEqual({ table, denied: [...(MIGRATION_0006.otaDeniedColumns[table] ?? [])].sort() });
+      const [privilege] = await catalog<{ allowed: boolean }>(
+        "SELECT has_table_privilege('velexis_ota_app', format('platform.%I', $1::text), 'SELECT') AS allowed",
+        [table],
+      );
+      expect({ table, allowed: privilege?.allowed }).toEqual({ table, allowed: false });
+    }
+    // The floor, the warning level and a balance are among the denied columns, by name.
+    expect(MIGRATION_0006.otaDeniedColumns["supplier_accounts"]).toEqual(
+      expect.arrayContaining(["wallet_floor", "wallet_warning_level"]),
+    );
+    expect(MIGRATION_0006.otaDeniedColumns["supplier_wallet_readings"]).toEqual(
+      expect.arrayContaining(["balance", "currency"]),
+    );
+  });
+
+  it.each(
+    Object.entries(MIGRATION_0006.otaDeniedColumns).flatMap(([table, columns]) =>
+      columns.map((column) => [table, column] as const),
+    ),
+  )("denies velexis_ota_app platform.%s.%s with permission denied [PBE-079 AC1]", async (table, column) => {
+    const { ota, platformApp } = clients();
+    await expect(ota.query(`SELECT ${column} FROM platform.${table}`)).rejects.toMatchObject(denied(table));
+    await expect(
+      ota.query(`SELECT 1 FROM platform.${table} WHERE ${column} IS NOT NULL`),
+    ).rejects.toMatchObject(denied(table));
+    // The column exists, holds a value, and the platform role reads it: the denial is a privilege, not a typo.
+    await expect(
+      platformApp.query(`SELECT ${column} FROM platform.${table} WHERE ${column} IS NOT NULL`),
+    ).resolves.toMatchObject({ rowCount: 1 });
+  });
+
+  it.each(MIGRATION_0006.tables)(
+    "denies velexis_ota_app SELECT * on platform.%s [PBE-079 AC1]",
+    async (table) => {
+      const { ota, platformApp } = clients();
+      await expect(ota.query(`SELECT * FROM platform.${table}`)).rejects.toMatchObject(denied(table));
+      await expect(platformApp.query(`SELECT * FROM platform.${table}`)).resolves.toMatchObject({
+        rowCount: 1,
+      });
+    },
+  );
+
+  it("denies velexis_ota_app every count and join of supplier_wallet_readings [PBE-079 AC1]", async () => {
+    const { ota } = clients();
+    for (const table of MIGRATION_0006.otaDeniedTables) {
+      await expect(ota.query(`SELECT count(*) FROM platform.${table}`)).rejects.toMatchObject(denied(table));
+    }
+    await expect(
+      ota.query(
+        "SELECT a.id FROM platform.supplier_accounts a WHERE EXISTS " +
+          "(SELECT 1 FROM platform.supplier_wallet_readings r WHERE r.supplier_account_id = a.id)",
+      ),
+    ).rejects.toMatchObject(denied("supplier_wallet_readings"));
+  });
+
+  it("denies velexis_ota_app every write on supplier_accounts and supplier_wallet_readings, as the platform role makes them [PBE-079 AC1]", async () => {
+    const { ota, platformApp } = clients();
+    const writes: ReadonlyArray<readonly [string, string, unknown[]]> = [
+      [
+        "supplier_accounts",
+        "INSERT INTO platform.supplier_accounts (id, supplier_id, environment, host, partner_id, " +
+          "partner_key_ciphertext, encryption_key_id, supply_source_id) " +
+          "VALUES ('sac_01J9ZK3V5Q8X2M4N6P7R9S1T8C', 'pkfare', 'test', 'https://example.invalid', 'partner-x', $1, " +
+          "'local:v1', $2) ON CONFLICT DO NOTHING",
+        [Buffer.from("placeholder", "utf8"), SOURCE.id],
+      ],
+      [
+        "supplier_accounts",
+        "UPDATE platform.supplier_accounts SET wallet_currency = 'EUR' WHERE id = $1",
+        [SUPPLIER_ACCOUNT.id],
+      ],
+      [
+        "supplier_accounts",
+        "UPDATE platform.supplier_accounts SET status = 'disabled', version = version + 1 WHERE id = $1",
+        [SUPPLIER_ACCOUNT.id],
+      ],
+      [
+        "supplier_accounts",
+        "DELETE FROM platform.supplier_accounts WHERE id = 'sac_01J9ZK3V5Q8X2M4N6P7R9S1T8C'",
+        [],
+      ],
+      [
+        "supplier_wallet_readings",
+        "INSERT INTO platform.supplier_wallet_readings (id, supplier_account_id, read_at, outcome) " +
+          "VALUES ('swr_01J9ZK3V5Q8X2M4N6P7R9S1T8D', $1, now(), 'unavailable')",
+        [SUPPLIER_ACCOUNT.id],
+      ],
+      [
+        "supplier_wallet_readings",
+        "UPDATE platform.supplier_wallet_readings SET balance = 0 WHERE id = $1",
+        [SUPPLIER_ACCOUNT.readingId],
+      ],
+      [
+        "supplier_wallet_readings",
+        "DELETE FROM platform.supplier_wallet_readings WHERE id = $1",
+        [SUPPLIER_ACCOUNT.readingId],
+      ],
+    ];
+    for (const [table, text, values] of writes) {
+      await expect(ota.query(text, values)).rejects.toMatchObject(denied(table));
+      // The same statement is valid: the platform role runs it, in a transaction that is rolled back.
+      await platformApp.query("BEGIN");
+      try {
+        await expect(platformApp.query(text, values)).resolves.toBeDefined();
+      } finally {
+        await platformApp.query("ROLLBACK");
+      }
+    }
+  });
+
   it("denies velexis_ota_app UPDATE, and every other write, on every platform table [X-012 AC4]", async () => {
     const { ota, platformApp } = clients();
     // One plain column per table (not generated, not identity), so the statement itself is valid.
@@ -911,9 +1186,14 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
         "AND NOT a.attisdropped AND a.attgenerated = '' AND a.attidentity = '' ORDER BY c.relname, a.attnum",
     );
     expect(targets.map((target) => target.table)).toEqual(await tablesOf("platform"));
-    // 16 baseline tables, the ledger, the 11 tables of migration 0002, the one of 0003 and the four of 0005.
+    // 16 baseline tables, the ledger, the 11 tables of migration 0002, the one of 0003, the four of 0005 and the two
+    // of 0006.
     expect(targets).toHaveLength(
-      17 + MIGRATION_0002.tables.length + MIGRATION_0003.tables.length + MIGRATION_0005.tables.length,
+      17 +
+        MIGRATION_0002.tables.length +
+        MIGRATION_0003.tables.length +
+        MIGRATION_0005.tables.length +
+        MIGRATION_0006.tables.length,
     );
     for (const { table, column } of targets) {
       const update =
@@ -1027,6 +1307,7 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       ["platform", MIGRATION_0003.file, "applied"],
       ["platform", MIGRATION_0004.file, "applied"],
       ["platform", MIGRATION_0005.file, "applied"],
+      ["platform", MIGRATION_0006.file, "applied"],
       ["platform", "R__ota_read_access.sql", "applied"],
       ["reference", "0001_baseline.sql", "applied"],
     ]);

@@ -47,6 +47,7 @@ const LATER_MIGRATIONS = [
     id: "0005_add_supplier_registry",
     tables: ["supplier_environments", "suppliers", "supply_source_ids", "supply_sources"],
   },
+  { id: "0006_add_supplier_accounts", tables: ["supplier_accounts", "supplier_wallet_readings"] },
 ] as const;
 const LATER_IDS = LATER_MIGRATIONS.map((migration) => migration.id);
 const LATER_TABLES: string[] = LATER_MIGRATIONS.flatMap((migration) => migration.tables);

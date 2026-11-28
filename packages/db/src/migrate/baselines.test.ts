@@ -111,6 +111,8 @@ describe("the baseline migrations", () => {
               ["0004_add_plan_price_warnings", "numbered", "expand", false],
               // The supplier registry and the supply sources of the connections and Velexis Amadeus accounts (PBE-078).
               ["0005_add_supplier_registry", "numbered", "expand", false],
+              // Velexis's supplier accounts and their wallet readings (PBE-079).
+              ["0006_add_supplier_accounts", "numbered", "expand", false],
             ]
           : []),
         ...(set === "tenant"

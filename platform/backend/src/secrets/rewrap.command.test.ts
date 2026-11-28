@@ -578,6 +578,8 @@ describe("the sources", () => {
       ["tenant_payout_accounts", "tenant_id", "encryption_key_id", "bank_details_ciphertext"],
       ["email_outbox", "id", "encryption_key_id", "secret_payload_ciphertext"],
       ["provisioning_jobs", "id", "reveal_encryption_key_id", "reveal_ciphertext"],
+      // Velexis's supplier accounts (PBE-079): the legacy key and the Signature V2 secret under one key id.
+      ["supplier_accounts", "id", "encryption_key_id", "partner_key_ciphertext,signature_secret_ciphertext"],
     ]);
     expect(Object.isFrozen(REWRAP_SOURCES)).toBe(true);
   });
@@ -643,18 +645,18 @@ describe("runSecretsRewrap: refusals before any connection", () => {
     expect(await done).toBe(EXIT_FAILED);
     const lines = output.stdout.trimEnd().split("\n");
     expect(lines[0]).toBe(
-      "secrets:rewrap: current KEK local:v2 (loaded: local:v1, local:v2); 8 platform table(s).",
+      "secrets:rewrap: current KEK local:v2 (loaded: local:v1, local:v2); 9 platform table(s).",
     );
-    expect(lines.slice(1, 9)).toEqual(
+    expect(lines.slice(1, 10)).toEqual(
       REWRAP_SOURCES.map(
         (source) =>
           `secrets:rewrap: platform.${source.table}: stopped (Error ECONNREFUSED); run the command again: ` +
           "it continues with what is left",
       ),
     );
-    expect(lines.slice(9)).toEqual([
-      "secrets:rewrap: total of 8 table(s): rewrapped 0, skipped 0, failed 0; remainingByKekId before {} after {}",
-      "secrets:rewrap: 8 table(s) stopped before the end: run the command again.",
+    expect(lines.slice(10)).toEqual([
+      "secrets:rewrap: total of 9 table(s): rewrapped 0, skipped 0, failed 0; remainingByKekId before {} after {}",
+      "secrets:rewrap: 9 table(s) stopped before the end: run the command again.",
       "secrets:rewrap: nothing is left under an old KEK in the tables that ran to the end.",
     ]);
     // The error lines carry the table and the reason, not the connection string.

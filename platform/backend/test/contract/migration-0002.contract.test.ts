@@ -21,6 +21,7 @@ const LATER_FILES = [
   "0003_add_billing_customer_attempts.sql",
   "0004_add_plan_price_warnings.sql",
   "0005_add_supplier_registry.sql",
+  "0006_add_supplier_accounts.sql",
 ] as const;
 /** The three documents, in the order their SQL blocks are concatenated. */
 const DOCUMENTS = [

@@ -65,6 +65,30 @@
       ]
     },
     {
+      "id": "sac",
+      "label": "platform.supplier_accounts",
+      "schema": "platform",
+      "fields": [
+        {
+          "name": "id",
+          "type": "text sac_…",
+          "key": "pk"
+        },
+        {
+          "name": "partner_key_ciphertext",
+          "type": "bytea (nullable)"
+        },
+        {
+          "name": "signature_secret_ciphertext",
+          "type": "bytea (nullable)"
+        },
+        {
+          "name": "encryption_key_id",
+          "type": "text"
+        }
+      ]
+    },
+    {
       "id": "ppc",
       "label": "platform.payment_provider_connections",
       "schema": "platform",
