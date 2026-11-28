@@ -966,7 +966,12 @@ describe("tenant migration 0002 on PostgreSQL", () => {
         phase: "contract",
         status: "applied",
       },
-      { id: PREVIOUS_ID, checksum: await migrationChecksum(PREVIOUS_FILE), phase: "expand", status: "applied" },
+      {
+        id: PREVIOUS_ID,
+        checksum: await migrationChecksum(PREVIOUS_FILE),
+        phase: "expand",
+        status: "applied",
+      },
       { id: LATEST_ID, checksum: await migrationChecksum(LATEST_FILE), phase: "expand", status: "applied" },
     ]);
     expect(ledger[1]?.execution_ms).toEqual(expect.any(Number));
