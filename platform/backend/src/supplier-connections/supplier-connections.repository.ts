@@ -29,8 +29,12 @@
 // `setStatus` is the platform admin's switch of a connection (PBE-030, `adminSetConnectionStatus`).
 // `tenantStatusForShare`, `lockViewForTenant` and `updateSettings` are the portal's settings update (PBE-040,
 // `updateAmadeusConnection`): the tenant's row `FOR SHARE` first, then the connection `FOR UPDATE` without the
-// ciphertext column, as the payment connection's update does. `switchToTenant` and `insertTenant` apply the OTA's own
-// verified credentials (PBE-053, the `amadeus` verifier of `credentials.verify`), under `lockTenantEnvironment`.
+// ciphertext column, as the payment connection's update does. The platform admin's settings of a Velexis connection
+// (PBE-105, `adminUpdateAmadeusConnection`) take the same locks, `lockViewForTenant` with the credential source
+// `velexis`, so the change finds the Velexis row by its source (PBE-078) and never an own connection's;
+// `findViewForTenant` then tells an own connection (`409 CONFLICT`, `own_connection`) from none. `switchToTenant` and
+// `insertTenant` apply the OTA's own verified credentials (PBE-053, the `amadeus` verifier of `credentials.verify`),
+// under `lockTenantEnvironment`.
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types/platform";
 import { sql, type PlatformDatabase, type Selectable } from "@velexis/db";
@@ -243,21 +247,26 @@ export class SupplierConnectionsRepository {
   /**
    * The tenant's Amadeus connection of `environment`, locked for the rest of `trx` (`FOR UPDATE`) as `lockForTenant`
    * locks it, but read without the client secret's ciphertext (the column is never selected): the portal's settings
-   * update (PBE-040) answers from this row when nothing changes.
+   * update (PBE-040) answers from this row when nothing changes. With `credentialSource`, only the row of that source
+   * (the platform admin's settings of a Velexis connection, PBE-105, take the `velexis` row): a row that a concurrent
+   * own-credential apply switches to `tenant` before this lock is granted is not answered.
    */
   async lockViewForTenant(
     trx: PlatformTransaction,
     tenantId: string,
     environment: AmadeusEnvironment,
+    credentialSource?: "velexis" | "tenant",
   ): Promise<SupplierConnectionView | undefined> {
-    return trx
+    let query = trx
       .selectFrom("platform.supplier_connections")
       .select(SUPPLIER_CONNECTION_VIEW_COLUMNS)
       .where("tenant_id", "=", tenantId)
       .where("provider", "=", AMADEUS_PROVIDER)
-      .where("environment", "=", environment)
-      .forUpdate()
-      .executeTakeFirst();
+      .where("environment", "=", environment);
+    if (credentialSource !== undefined) {
+      query = query.where("credential_source", "=", credentialSource);
+    }
+    return query.forUpdate().executeTakeFirst();
   }
 
   /** The tenant's Amadeus connection of `environment`, read on `db`. */

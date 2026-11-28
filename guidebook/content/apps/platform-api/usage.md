@@ -14,7 +14,7 @@ It owns everything that is about OTAs as customers of Velexis, not about travell
 
 | Process | Entry | Port (127.0.0.1) | Does |
 |---|---|---|---|
-| API | `repo:platform/backend/src/main.ts` → `dist/main.js` | 3100 | 144 operations of the OpenAPI document, Stripe webhooks, Caddy's TLS ask, health |
+| API | `repo:platform/backend/src/main.ts` → `dist/main.js` | 3100 | 145 operations of the OpenAPI document, Stripe webhooks, Caddy's TLS ask, health |
 | [[platform-worker]] | `repo:platform/backend/src/worker.ts` → `dist/worker.js` | 3101 (health only) | BullMQ processors, schedules, e-mail sending |
 | CLI | `repo:platform/backend/src/cli.ts` → `dist/cli.js` | — | `dev:seed`, `admin:grant`, `admin:reset-mfa`, `secrets:rewrap`, `tenants:create-demo` |
 
@@ -85,7 +85,7 @@ lives 15 minutes; refresh it with `POST /v1/auth/refresh`. Admin operations need
 
 The API has no screens, so the tour walks every endpoint group of
 `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml` (the source of truth; `app.json` of this app lists
-all 144 operations). Each operation has an [[operation-scope]] (`public`, `portal_unverified`, `portal`,
+all 145 operations). Each operation has an [[operation-scope]] (`public`, `portal_unverified`, `portal`,
 `platform_admin`, `webhook`, `internal`) that decides its guard.
 
 ### Auth (`/v1/auth/**`, public unless noted) — `repo:platform/backend/src/auth/auth.controller.ts`
@@ -182,7 +182,7 @@ connection's [[account-mode]] is `velexis`, `connect_standard` or `api_keys`.
 |---|---|---|
 | Admin auth | `POST /v1/admin/auth/sign-in`, `/mfa/verify`, `/refresh`, `/step-up`, `/sign-out`, `GET /v1/admin/me` | A portal token is refused and vice versa; a non-admin gets the same failure as a wrong password; admin families end after 12 h |
 | Dashboard | `GET /v1/admin/dashboard` | `tenantsByStatus`, `provisioningFailed24h`, `jobsFailedByQueue`, `officePool`, `liveOfficeRequests` (at most 50) and `liveOfficeRequestsMore`; M5 counters `null` while switched off; `503` if Redis is down |
-| Tenants | `GET /v1/admin/tenants`, `GET/PATCH …/{tenantId}`, `POST …/suspend`, `…/resume`, `…/migrate`, `…/connections/{kind}/{environment}/status` | [[suspension]] with reason 5-500 characters (blank → `400`); `billing` refused as suspension reason; migrate queues `tenant.migrate` |
+| Tenants | `GET /v1/admin/tenants`, `GET/PATCH …/{tenantId}`, `POST …/suspend`, `…/resume`, `…/migrate`, `…/connections/{kind}/{environment}/status`, `PATCH …/{tenantId}/amadeus-connections/{environment}` | [[suspension]] with reason 5-500 characters (blank → `400`); `billing` refused as suspension reason; migrate queues `tenant.migrate`; the PATCH sets the ticketing defaults and monitored queues of a `velexis` [[supplier-connection]] (`If-Match`, no reason): an office outside `office_ids` `400`, an OTA's own connection `409 CONFLICT own_connection`, a suspended OTA `409 TENANT_NOT_ACTIVE`; a change writes `amadeus.settings_updated` (`actor_type = platform_admin`) and `vx:invalidate {type: "connection"}` |
 | Provisioning jobs | `GET /v1/admin/provisioning-jobs`, `GET …/{jobId}`, `POST …/retry`, `…/cancel` | Retry only `failed` (new job), cancel only `queued`; no ciphertext ever in answers |
 | Queues | `GET /v1/admin/queues`, `GET …/{queue}/failed`, `POST …/{queue}/jobs/{jobId}/retry` | Both backends' queues listed; retry only platform queues; audit `queue_job.retried` |
 | Billing | `GET/POST /v1/admin/plans`, `PATCH …/{planCode}`, `POST …/check-prices`, `GET /v1/admin/subscriptions`, `GET/PATCH …/{subscriptionId}`, `POST …/resync`, `GET /v1/admin/invoices`, `GET /v1/admin/stripe-events`, `POST …/{eventId}/reprocess` | Price warnings stored in `plans.price_warnings`; [[manual-subscription]] edit (status, plan, trial end, reason); reprocess `failed`/`ignored` events |

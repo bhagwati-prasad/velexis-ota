@@ -2,8 +2,12 @@
 // §B; scope PF-81 and PF-82): the OTA search, the control-plane view of one OTA and the edit of its internal notes and
 // legal name (PBE-029, AdminTenantsService), and the lifecycle actions (PBE-030): suspend and resume
 // (ProvisioningModule's SuspensionService, PADR-0014), migrate (MigrateService) and the switch of a connection
-// (SuspensionService). Every operation is `x-scope: platform_admin`, so AdminAuthGuard checks the admin token and
-// re-reads the account first; the reasons of the **reason** operations were checked by the validation interceptor.
+// (SuspensionService), and since PBE-105 the staff settings of an OTA's Velexis Amadeus connection
+// (`adminUpdateAmadeusConnection`, SupplierConnectionsModule's ConnectionsService: the ticketing defaults and
+// monitored queues, with `If-Match`; the answer is the connection as adminGetTenant shows it,
+// AdminTenantsService.connectionOf, with its version in `ETag`). Every operation is `x-scope: platform_admin`, so
+// AdminAuthGuard checks the admin token and re-reads the account first; the reasons of the **reason** operations were
+// checked by the validation interceptor.
 // Thin: each handler binds its operation, reads the validated request, makes one service call and maps its rows with
 // the admin's mappers (`toAdminTenant`, `toAdminProvisioningJob`) or the portal's masked connection shapes
 // (AdminTenantsService.connectionOf: `toAmadeusConnection` and `toPaymentConnection`, with an `api_keys` connection's
@@ -19,6 +23,12 @@ import { etagOf, versionOfIfMatch } from "../common/http/if-match";
 import { OpenApiOperation, Validated } from "../common/http/openapi-operation.decorator";
 import type { PlatformBackendConfig } from "../config";
 import { MigrateService } from "../provisioning/migrate.service";
+import type { AmadeusEnvironment } from "../supplier-connections/amadeus-accounts.repository";
+import {
+  ConnectionsService,
+  type AdminUpdateAmadeusConnectionRequest,
+} from "../supplier-connections/connections.service";
+import type { AmadeusConnection } from "../supplier-connections/supplier-connections.repository";
 import {
   SuspensionService,
   type ConnectionKind,
@@ -58,6 +68,7 @@ export class AdminTenantsController {
     private readonly tenants: AdminTenantsService,
     private readonly suspensions: SuspensionService,
     private readonly migrations: MigrateService,
+    private readonly connections: ConnectionsService,
     config: ConfigService<PlatformBackendConfig, true>,
   ) {
     this.baseDomain = config.get("STOREFRONT_BASE_DOMAIN", { infer: true });
@@ -163,6 +174,27 @@ export class AdminTenantsController {
       token.sub,
     );
     return this.tenants.connectionOf(tenantId, result);
+  }
+
+  @Patch(":tenantId/amadeus-connections/:environment")
+  @OpenApiOperation("adminUpdateAmadeusConnection")
+  async adminUpdateAmadeusConnection(
+    @AccessToken() token: AccessTokenClaims,
+    @Validated("path") path: RequestParameters,
+    @Validated("header") header: RequestParameters,
+    @Validated("body") body: AdminUpdateAmadeusConnectionRequest,
+    @Res({ passthrough: true }) res: HeaderTarget,
+  ): Promise<AmadeusConnection> {
+    const tenantId = path["tenantId"] as string;
+    const row = await this.connections.updateVelexisSettings(
+      token.sub,
+      tenantId,
+      path["environment"] as AmadeusEnvironment,
+      versionOfIfMatch(header["if-match"] as string),
+      body,
+    );
+    res.setHeader("ETag", etagOf(row.version));
+    return this.tenants.connectionOf(tenantId, { kind: "amadeus", connection: row });
   }
 
   /** The `202` answer of a suspend or resume. */

@@ -1998,6 +1998,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/tenants/{tenantId}/amadeus-connections/{environment}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The OTA (`id` of `adminListTenants`); an unknown id answers `404 NOT_FOUND`.
+                 * @example ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+                 */
+                tenantId: components["parameters"]["AdminTenantId"];
+                /**
+                 * @description The environment of the connection (`environment` of an `amadeusConnections` item of `adminGetTenant`). An environment without an Amadeus connection answers `404 NOT_FOUND`.
+                 * @example test
+                 */
+                environment: components["schemas"]["Environment"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set the ticketing defaults and monitored queues of an OTA's Velexis Amadeus connection
+         * @description Staff set the ticketing defaults of new flight orders and the queues polled into the queue snapshots of an OTA's Velexis Amadeus connection (`credentialSource: velexis`) in one environment (M7, plan A25: for a Velexis source these are staff settings). Each field is optional, but at least one is sent; a field that is sent replaces the stored value (`ticketingDefaults` as a whole object, `{}` to clear it, and `monitoredQueues` as a whole list, `[]` to stop polling). The schemas and limits are those of `updateAmadeusConnection`. The office defaults, the offices themselves (`officeIds`), the status and the account are not changed here: the office defaults stay those of the office assignment (`adminAssignAmadeusOffice`). No reason is asked, as for `adminUpdateAmadeusOffice` (PADR-0006 Access item 5).
+         *
+         *     **Rules.** The `officeId` of each `ticketingDefaults.automatedProcess` entry and of each monitored queue must be one of the connection's `officeIds` (ADR-0012, office isolation); another office answers `400 VALIDATION_FAILED` with a field error on that field. An unknown OTA, an OTA being deprovisioned or deleted, and an environment without an Amadeus connection answer `404 NOT_FOUND`. A connection with the OTA's own credentials (`credentialSource: tenant`) answers `409 CONFLICT` with `details.reason = own_connection`: its settings stay the OTA's (`updateAmadeusConnection`). `If-Match` carries the connection's `version`; a stale one answers `412 PRECONDITION_FAILED`. An OTA that is not `active` answers `409 TENANT_NOT_ACTIVE`, because a suspended OTA's connections are read-only (PADR-0014 item 5).
+         *
+         *     A change updates the row with `version + 1`, writes the audit row `amadeus.settings_updated` (`actor_type = platform_admin`, the changed fields before and after) and, after commit, publishes a `connection` invalidation, so the OTA backend applies the new settings within seconds. A body that changes nothing writes, audits and publishes nothing and answers the connection as it is. The answer is the connection as `adminGetTenant` shows it, with its version in `ETag`.
+         */
+        patch: operations["adminUpdateAmadeusConnection"];
+        trace?: never;
+    };
     "/v1/admin/provisioning-jobs": {
         parameters: {
             query?: never;
@@ -4921,6 +4956,12 @@ export interface components {
         };
         /** @description The masked connection after the change, as the portal lists it. */
         AdminConnection: components["schemas"]["AmadeusConnection"] | components["schemas"]["PaymentConnection"];
+        /** @description The staff settings of a Velexis Amadeus connection to change (M7, plan A25); at least one. A field that is sent replaces the stored value. The two fields have the schemas and limits of `UpdateAmadeusConnectionRequest`; the office defaults are not among them (they stay those of the office assignment). Every office id must be one of the connection's `officeIds` (checked by the service, `400 VALIDATION_FAILED` otherwise). */
+        AdminUpdateAmadeusConnectionRequest: {
+            ticketingDefaults?: components["schemas"]["AmadeusTicketingDefaults"];
+            /** @description The queues to poll, replacing the list; `[]` stops polling. Each queue at most once. */
+            monitoredQueues?: components["schemas"]["AmadeusMonitoredQueue"][];
+        };
         /**
          * @description The kind of a tenant job (PADR-0001 item 8): `provision` (the setup), `migrate`, `suspend`, `resume`.
          * @enum {string}
@@ -11228,6 +11269,108 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminUpdateAmadeusConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description The `ETag` of the version being changed; a stale version answers `412 PRECONDITION_FAILED`.
+                 * @example "3"
+                 */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /**
+                 * @description The OTA (`id` of `adminListTenants`); an unknown id answers `404 NOT_FOUND`.
+                 * @example ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+                 */
+                tenantId: components["parameters"]["AdminTenantId"];
+                /**
+                 * @description The environment of the connection (`environment` of an `amadeusConnections` item of `adminGetTenant`). An environment without an Amadeus connection answers `404 NOT_FOUND`.
+                 * @example test
+                 */
+                environment: components["schemas"]["Environment"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUpdateAmadeusConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description The connection with its new settings, and its new version in `ETag`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "sc_01JA2ZB9C3E7G1J5M9Q3S7V1X5",
+                     *       "environment": "test",
+                     *       "credentialSource": "velexis",
+                     *       "status": "active",
+                     *       "officeIds": [
+                     *         "NCE1A0955"
+                     *       ],
+                     *       "defaultOfficeId": "NCE1A0955",
+                     *       "queuingOfficeId": "NCE1A0955",
+                     *       "ownerOfficeId": "NCE1A0955",
+                     *       "clientId": null,
+                     *       "ticketingDefaults": {
+                     *         "ticketingAgreement": {
+                     *           "option": "DELAY_TO_CANCEL",
+                     *           "delay": "2D"
+                     *         },
+                     *         "automatedProcess": [
+                     *           {
+                     *             "code": "IMMEDIATE",
+                     *             "queue": {
+                     *               "number": "8",
+                     *               "category": "0"
+                     *             },
+                     *             "officeId": "NCE1A0955"
+                     *           }
+                     *         ],
+                     *         "issue": false
+                     *       },
+                     *       "monitoredQueues": [
+                     *         {
+                     *           "officeId": "NCE1A0955",
+                     *           "queueId": 8,
+                     *           "category": 0
+                     *         }
+                     *       ],
+                     *       "lastVerifiedAt": "2026-10-14T08:20:15Z",
+                     *       "lastError": null,
+                     *       "pendingSubmission": null,
+                     *       "version": 2
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AmadeusConnection"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminUnauthenticated"];
+            404: components["responses"]["NotFound"];
+            /** @description The connection holds the OTA's own credentials (`details.reason = own_connection`), or the OTA is not active (`details.status`). Possible codes: CONFLICT, TENANT_NOT_ACTIVE. */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };

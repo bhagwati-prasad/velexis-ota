@@ -2729,7 +2729,7 @@
     "term": "Operations index",
     "aliases": ["@velexis/api-types/operations", "otaOperations", "platformOperations"],
     "category": "api",
-    "definition": "A generated, frozen list of every operation of both OpenAPI documents (136 OTA and 144 platform operations) with method, path, `x-sdk-method`, `x-scope`, tags, `x-internal`, `x-milestone`, `x-edge-only` and `x-permission`. The route-parity and SDK-parity tests and the OTA scope guard read it, and contract generation rewrites it.",
+    "definition": "A generated, frozen list of every operation of both OpenAPI documents (136 OTA and 145 platform operations) with method, path, `x-sdk-method`, `x-scope`, tags, `x-internal`, `x-milestone`, `x-edge-only` and `x-permission`. The route-parity and SDK-parity tests and the OTA scope guard read it, and contract generation rewrites it.",
     "apps": ["packages", "platform-api", "ota-api", "sdk"],
     "related": [
       "contracts-generate",
@@ -5081,7 +5081,7 @@
       "credential_source"
     ],
     "category": "travel",
-    "definition": "An OTA's Amadeus connection per environment (`platform.supplier_connections`, `sc_…`): `credential_source` `velexis` (the shared [[velexis-amadeus-account]] through an assigned office) or `tenant` (the OTA's own encrypted credentials), with offices, ticketing defaults, monitored queues and a status (`pending_verification`, `active`, `invalid_credentials`, `disabled`). The OTA API reads it read-only and answers `424 SUPPLIER_NOT_CONFIGURED` without an active one; platform admins can disable or re-enable it with a reason and assign an office to a waiting one.",
+    "definition": "An OTA's Amadeus connection per environment (`platform.supplier_connections`, `sc_…`): `credential_source` `velexis` (the shared [[velexis-amadeus-account]] through an assigned office) or `tenant` (the OTA's own encrypted credentials), with offices, ticketing defaults, monitored queues and a status (`pending_verification`, `active`, `invalid_credentials`, `disabled`). The OTA API reads it read-only and answers `424 SUPPLIER_NOT_CONFIGURED` without an active one; platform admins can disable or re-enable it with a reason, assign an office to a waiting one and, since PBE-105, set the ticketing defaults and monitored queues of a `velexis` one (`adminUpdateAmadeusConnection`; an own connection's stay the OTA's).",
     "apps": ["platform-api", "portal", "platform-admin", "ota-api"],
     "related": [
       "velexis-amadeus-account",

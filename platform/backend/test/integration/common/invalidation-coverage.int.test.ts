@@ -712,6 +712,40 @@ const COVERAGE: readonly CoverageRow[] = [
     },
   },
   {
+    // PBE-105: staff set the ticketing defaults and monitored queues of the OTA's Velexis connection
+    // (flows/amadeus-connection.md §E, plan A25); the OTA backend drops its cached connection.
+    change: "Velexis connection staff settings (ticketing defaults, monitored queues) by a platform admin",
+    operationId: "adminUpdateAmadeusConnection",
+    publishes: ["connection"],
+    async arrange() {
+      const { tenant } = await ota();
+      const connection = await insertSupplierConnection(pool, tenant, {
+        id: ids.new("sc"),
+        ...velexisSource(amadeusAccount),
+        office_ids: ["NCE1A0955", "PAR1A0001"],
+        default_office_id: "NCE1A0955",
+        status: "active",
+      });
+      const headers = await adminHeaders();
+      return {
+        send: () =>
+          t.http
+            .patch(`/v1/admin/tenants/${tenant.id}/amadeus-connections/test`)
+            .set(headers)
+            .set("If-Match", `"${connection.version}"`)
+            .send({
+              ticketingDefaults: {
+                ticketingAgreement: { option: "DELAY_TO_CANCEL", delay: "2D" },
+                issue: false,
+              },
+              monitoredQueues: [{ officeId: "PAR1A0001", queueId: 8, category: 0 }],
+            }),
+        status: 200,
+        events: [{ v: 1, type: "connection", tenantId: tenant.id }],
+      };
+    },
+  },
+  {
     change: "payment connection statement descriptor",
     operationId: "updatePaymentConnection",
     publishes: ["connection"],

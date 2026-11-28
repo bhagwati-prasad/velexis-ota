@@ -1,7 +1,8 @@
 // The Amadeus connection use cases of the portal (platform/docs/api-inventory-resources.md §3, flows/
-// amadeus-connection.md §E; scope PF-53). Who may call them is TenantRoleGuard's (the membership arrives here checked);
-// this service owns the transaction of a change, its audit row and the `connection` invalidation after the commit
-// (architecture §4).
+// amadeus-connection.md §E; scope PF-53), and since PBE-105 the platform admin's settings of a Velexis connection
+// (api-inventory-admin.md §3). Who may call them is TenantRoleGuard's (the membership arrives here checked) and
+// AdminAuthGuard's; this service owns the transaction of a change, its audit row and the `connection` invalidation after
+// the commit (architecture §4).
 //
 // The list of `listAmadeusConnections` (PBE-027) moved to AmadeusCredentialsService.listConnections with PBE-053, which
 // adds each connection's pending credential submission.
@@ -35,10 +36,35 @@
 // The answer is the row without its ciphertext; the controller maps it as the list does (`toAmadeusConnection` with its
 // `pendingSubmission`, AmadeusCredentialsService.connectionOf; never the secret) and sets `ETag`. "Now" is the injected
 // Clock's time.
+//
+// `updateVelexisSettings` (`adminUpdateAmadeusConnection`, PBE-105; platform admins, `If-Match`, no reason as for
+// `adminUpdateAmadeusOffice`, PADR-0006 Access item 5) is the staff change of the lead's ruling S10: for a Velexis
+// source the ticketing defaults and the monitored queues are staff settings (plan A25), so staff replace them on an
+// OTA's `velexis` connection of one environment. The body holds only those two fields, with the schemas of the
+// portal's request (`AdminUpdateAmadeusConnectionRequest`); the office defaults stay those of the office assignment
+// (`completeVelexis`). It keeps the lock order and the rules of `updateSettings`:
+//
+// 1. The tenant's row `FOR SHARE` (gone, or in no status the admin sees, as adminGetTenant: `404 NOT_FOUND`); then its
+//    `velexis` connection of `environment` `FOR UPDATE` without the ciphertext (`lockViewForTenant` with the source,
+//    PBE-078). Without one, a connection of the environment with the OTA's own credentials answers `409 CONFLICT` with
+//    `details.reason = own_connection` (Proposed (lead); accepted with the owner's go for wave 72 on 2026-11-28,
+//    ADR-0030 item 26): its settings stay the OTA's, through `updateAmadeusConnection`. No connection at all: `404`.
+//    Both are answered here, before the checks of item 2, as the connection's `404` is (Proposed (lead), made after
+//    the owner's go for wave 72 and named in the wave's report, where the owner may change it).
+// 2. A stale `If-Match` `412 PRECONDITION_FAILED`, a tenant that is not `active` `409 TENANT_NOT_ACTIVE`, an office of
+//    the body outside the connection's offices `400 VALIDATION_FAILED` at its field (`officeProblems`), in this order.
+// 3. The changed fields (`settingsChanges`) are written with `version + 1` and audited once as
+//    `amadeus.settings_updated` with the actor `platform_admin` (Proposed (lead), accepted as above: the action of the
+//    portal's change, so the admin's audit filter needs no new name); `{type: "connection", tenantId}` follows the
+//    commit. A body that changes nothing writes, audits and publishes nothing.
+//
+// The controller (AdminTenantsController) answers the row through AdminTenantsService.connectionOf, as adminGetTenant
+// shows it, with `ETag`.
 import { isDeepStrictEqual } from "node:util";
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types/platform";
 import { AppError, type FieldError } from "@velexis/errors";
+import type { PlatformTransaction } from "../audit/audit.repository";
 import { AuditService } from "../audit/audit.service";
 import { MEMBER_VISIBLE_TENANT_STATUSES, type TenantMembership } from "../common/auth/tenant-role.guard";
 import { Clock } from "../common/clock";
@@ -52,6 +78,8 @@ import {
 } from "./supplier-connections.repository";
 
 export type UpdateAmadeusConnectionRequest = components["schemas"]["UpdateAmadeusConnectionRequest"];
+export type AdminUpdateAmadeusConnectionRequest =
+  components["schemas"]["AdminUpdateAmadeusConnectionRequest"];
 
 /** The message of a field error for an office outside the connection's offices; it never holds the value. */
 export const NOT_A_CONNECTION_OFFICE = "Must be one of the connection's offices (officeIds).";
@@ -174,28 +202,82 @@ export class ConnectionsService {
       if (tenantStatus !== "active") {
         throw new AppError("TENANT_NOT_ACTIVE", { details: { status: tenantStatus } });
       }
-      const problems = officeProblems(request, current.office_ids);
-      if (problems.length > 0) {
-        throw new AppError("VALIDATION_FAILED", { fieldErrors: problems });
-      }
-      const { columns, before, after } = settingsChanges(current, request);
-      if (Object.keys(columns).length === 0) {
-        return current;
-      }
-      const updated = await this.connections.updateSettings(trx, current.id, columns, this.clock.now());
-      await this.audit.record(trx, {
-        actorType: "account",
-        actorAccountId: accountId,
-        action: "amadeus.settings_updated",
-        targetType: "supplier_connection",
-        targetId: current.id,
-        tenantId,
-        before,
-        after,
-        details: { environment },
-      });
-      this.invalidations.publishAfterCommit(trx, { v: 1, type: "connection", tenantId });
-      return updated;
+      return this.writeChanges(trx, current, request, { actorType: "account", accountId });
     });
+  }
+
+  /**
+   * adminUpdateAmadeusConnection: replaces the ticketing defaults and monitored queues `request` sends on the tenant's
+   * `velexis` Amadeus connection of `environment` when `expectedVersion` is the connection's version, the tenant is
+   * `active` and every office id of the body is one of the connection's offices; `adminAccountId` is the platform
+   * admin's account (see the file header).
+   */
+  async updateVelexisSettings(
+    adminAccountId: string,
+    tenantId: string,
+    environment: AmadeusEnvironment,
+    expectedVersion: number,
+    request: AdminUpdateAmadeusConnectionRequest,
+  ): Promise<SupplierConnectionView> {
+    return runInTransaction(this.db, async (trx) => {
+      const tenantStatus = await this.connections.tenantStatusForShare(trx, tenantId);
+      if (tenantStatus === undefined || !VISIBLE_STATUSES.has(tenantStatus)) {
+        throw new AppError("NOT_FOUND");
+      }
+      const current = await this.connections.lockViewForTenant(trx, tenantId, environment, "velexis");
+      if (current === undefined) {
+        if ((await this.connections.findViewForTenant(tenantId, environment, trx)) !== undefined) {
+          throw new AppError("CONFLICT", { details: { reason: "own_connection" } });
+        }
+        throw new AppError("NOT_FOUND");
+      }
+      if (current.version !== expectedVersion) {
+        throw new AppError("PRECONDITION_FAILED");
+      }
+      if (tenantStatus !== "active") {
+        throw new AppError("TENANT_NOT_ACTIVE", { details: { status: tenantStatus } });
+      }
+      return this.writeChanges(trx, current, request, {
+        actorType: "platform_admin",
+        accountId: adminAccountId,
+      });
+    });
+  }
+
+  /**
+   * The common end of both changes, in `trx` on the locked `current` row: the office check of the body
+   * (`officeProblems`), then the changed fields (`settingsChanges`) written with `version + 1`, one
+   * `amadeus.settings_updated` audit row of `actor` and the `connection` invalidation after the commit; a request that
+   * changes nothing answers `current` and writes, audits and publishes nothing.
+   */
+  private async writeChanges(
+    trx: PlatformTransaction,
+    current: SupplierConnectionView,
+    request: UpdateAmadeusConnectionRequest,
+    actor: { readonly actorType: "account" | "platform_admin"; readonly accountId: string },
+  ): Promise<SupplierConnectionView> {
+    const problems = officeProblems(request, current.office_ids);
+    if (problems.length > 0) {
+      throw new AppError("VALIDATION_FAILED", { fieldErrors: problems });
+    }
+    const { columns, before, after } = settingsChanges(current, request);
+    if (Object.keys(columns).length === 0) {
+      return current;
+    }
+    const tenantId = current.tenant_id;
+    const updated = await this.connections.updateSettings(trx, current.id, columns, this.clock.now());
+    await this.audit.record(trx, {
+      actorType: actor.actorType,
+      actorAccountId: actor.accountId,
+      action: "amadeus.settings_updated",
+      targetType: "supplier_connection",
+      targetId: current.id,
+      tenantId,
+      before,
+      after,
+      details: { environment: current.environment },
+    });
+    this.invalidations.publishAfterCommit(trx, { v: 1, type: "connection", tenantId });
+    return updated;
   }
 }

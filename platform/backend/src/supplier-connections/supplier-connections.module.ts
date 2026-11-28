@@ -9,7 +9,8 @@
 //   Amadeus connection routes (ConnectionsController: `listAmadeusConnections`, PBE-027, and the submission of own
 //   credentials `submitAmadeusCredentials`, PBE-053, over AmadeusCredentialsService, which submits through
 //   CredentialSubmissionsService of CredentialSubmissionsModule; the settings update `updateAmadeusConnection`,
-//   PBE-040, over ConnectionsService).
+//   PBE-040, over ConnectionsService). ConnectionsService is exported too, for the staff settings of a Velexis
+//   connection on AdminTenantsController (`adminUpdateAmadeusConnection`, PBE-105).
 // - Since PBE-054 it also holds the live office (LiveOfficeService): the portal's `requestLiveAmadeus` on
 //   ConnectionsController, and the `amadeus.live_ready` e-mail that AmadeusOfficesService queues when it assigns a live
 //   office (NotificationsModule's OutboxService, as the ops alerts of the request).
@@ -80,7 +81,7 @@ export class SupplierConnectionsModule {
         AmadeusCredentialsService,
         LiveOfficeService,
       ],
-      exports: [AmadeusAccountsService, AmadeusOfficesService],
+      exports: [AmadeusAccountsService, AmadeusOfficesService, ConnectionsService],
     };
   }
 

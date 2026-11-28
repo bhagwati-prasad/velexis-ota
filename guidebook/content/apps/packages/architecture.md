@@ -402,7 +402,7 @@ ADR-0015's levels: unit (`*.test.ts`), integration (`test/integration/**/*.int.t
 Docs that disagree with the code at a68a8cd8 (code wins): `packages/README.md` still says the packages "do not exist
 yet" and shows the `.env.local` order as root-then-app (the code reads the app file first);
 `packages/testing/README.md` lists Vitest 3.2.7 while `package.json` pins 4.1.12; `packages/api-types/README.md`
-still describes a 24-operation platform slice (the index holds 144 platform operations) and the errors/api-types
+still describes a 24-operation platform slice (the index holds 145 platform operations) and the errors/api-types
 READMEs still describe the platform document as future; the reference `tenant.sql` comment says the runner mirrors
 ledgers into `platform.tenant_schema_migrations`, which the runner does not do.
 ```

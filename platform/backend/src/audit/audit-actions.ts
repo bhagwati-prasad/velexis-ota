@@ -83,7 +83,7 @@ export const AUDIT_ACTIONS = Object.freeze([
   "domain.recheck_requested", // adminRecheckDomain
 
   // Amadeus: the OTA's connections (Amadeus flow, PADR-0010) and the Velexis account and office pool (PADR-0012).
-  "amadeus.settings_updated", // updateAmadeusConnection
+  "amadeus.settings_updated", // updateAmadeusConnection, adminUpdateAmadeusConnection (platform_admin)
   "amadeus.live_requested", // requestLiveAmadeus
   "amadeus.credentials_submitted", // submitAmadeusCredentials (never the secret)
   "amadeus.credentials_applied", // credentials.verify job, success (system)

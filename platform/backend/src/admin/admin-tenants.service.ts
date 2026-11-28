@@ -18,7 +18,8 @@
 //   `pendingSubmission`, FIX-W39-PLATFORM), its domains, its last 20 jobs and its last 50 audit rows (newest first). An
 //   unknown id, or a tenant being deprovisioned or deleted (no `TenantStatus`), answers `404 NOT_FOUND`.
 // - adminSetConnectionStatus's answer (`connectionOf`): the switched connection mapped the same way, with its
-//   `pendingSubmission` (FIX-W39-PLATFORM, lead decision (2k) of 2026-11-02).
+//   `pendingSubmission` (FIX-W39-PLATFORM, lead decision (2k) of 2026-11-02). adminUpdateAmadeusConnection (PBE-105)
+//   answers the Velexis connection whose staff settings it changed the same way, always as an `AmadeusConnection`.
 // - adminUpdateTenant (`update`): `notes` (`tenants.metadata.notes`, never shown to the OTA) and `legalName`, `null`
 //   clearing either, in every tenant status, with `If-Match` (`412 PRECONDITION_FAILED`). One transaction locks the row,
 //   writes the change (`version + 1`) and one `tenant.updated` audit row (`actor_type = 'platform_admin'`, the changed
@@ -51,6 +52,8 @@ import type { ConnectionStatusResult } from "../provisioning/suspension.service"
 import {
   SupplierConnectionsRepository,
   toAmadeusConnection,
+  type AmadeusConnection,
+  type SupplierConnectionView,
 } from "../supplier-connections/supplier-connections.repository";
 import { TenantsRepository, type TenantAdminChanges } from "../tenants/tenants.repository";
 import {
@@ -213,8 +216,14 @@ export class AdminTenantsService {
 
   /**
    * adminSetConnectionStatus's answer: the connection SuspensionService switched, as adminGetTenant shows it, with its
-   * `pendingSubmission` read now (see the file header).
+   * `pendingSubmission` read now (see the file header). An Amadeus connection is answered as an `AmadeusConnection`
+   * (adminUpdateAmadeusConnection's answer, PBE-105).
    */
+  connectionOf(
+    tenantId: string,
+    result: { readonly kind: "amadeus"; readonly connection: SupplierConnectionView },
+  ): Promise<AmadeusConnection>;
+  connectionOf(tenantId: string, result: ConnectionStatusResult): Promise<AdminConnection>;
   async connectionOf(tenantId: string, result: ConnectionStatusResult): Promise<AdminConnection> {
     if (result.kind === "amadeus") {
       return toAmadeusConnection(

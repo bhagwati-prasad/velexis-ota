@@ -567,7 +567,7 @@
       "id": "ApiOperation",
       "label": "API operation",
       "parent": "Endpoint",
-      "description": "One operation of an OpenAPI document, named by its `operationId` (platform: 144, OTA: 189).",
+      "description": "One operation of an OpenAPI document, named by its `operationId` (platform: 145, OTA: 189).",
       "examples": ["createTenant", "completeCheckout"]
     },
     {
