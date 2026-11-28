@@ -979,6 +979,12 @@
       "path": "/health/ready",
       "operationId": "healthReady",
       "purpose": "Internal: Readiness of the API process"
+    },
+    {
+      "method": "POST",
+      "path": "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions",
+      "operationId": "redeemSupportHandoff",
+      "purpose": "Support: Redeem a support handoff for one booking"
     }
   ],
   "tags": [

@@ -51,7 +51,7 @@ Every part has its own section in this guide (usage guide + architecture guide).
 | [[app:platform-api]] | `platform/backend` | NestJS API + worker | 3100 (worker health 3101) | Accounts, MFA, tenants, provisioning orchestration, keys, domains, connections, billing, settlements, audit |
 | [[app:portal]] | `platform/frontend` | Next.js 15 (BFF) | 3000 | The OTA owner's site: sign-up, create OTA, set-up, keys, domains, team, billing, go-live, "Open console" |
 | [[app:platform-admin]] | `platform/admin` | Next.js 15 (BFF) | 3001 | Velexis staff's back office |
-| [[app:ota-api]] | `ota/backend` | NestJS API + worker | 4000 (worker health 4001) | The OTA booking API (136-operation OpenAPI contract: 117 implemented, 19 deferred), tenant schemas, Amadeus, Stripe, e-mails, documents |
+| [[app:ota-api]] | `ota/backend` | NestJS API + worker | 4000 (worker health 4001) | The OTA booking API (137-operation OpenAPI contract: 118 implemented, 19 deferred), tenant schemas, Amadeus, Stripe, e-mails, documents |
 | [[app:ota-admin]] | `ota/admin` | Next.js 15 (BFF, SDK on the server) | 3002 | The OTA staff console |
 | [[app:storefront]] | `ota/frontend` | Static HTML + Tailwind + vanilla JS | 5173 (dev), 4173 (preview) | The hosted multi-tenant storefront travellers use |
 | [[app:sdk]] | `ota/sdk` | Vanilla JS library | — | `@velexis/ota-sdk`: one method per API operation; cookie, token and server modes |

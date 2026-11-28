@@ -131,7 +131,7 @@
       "layer": "apis-workers",
       "app": "ota-api",
       "kind": "api",
-      "detail": "`ota/backend` `dist/main.js` on :4000 (`api.ota.example.com` and `/api/*` on storefront hosts): the 136-operation booking contract (117 implemented, 19 deferred with `501`), Amadeus, Stripe, payment webhooks."
+      "detail": "`ota/backend` `dist/main.js` on :4000 (`api.ota.example.com` and `/api/*` on storefront hosts): the 137-operation booking contract (118 implemented, 19 deferred with `501`), Amadeus, Stripe, payment webhooks."
     },
     {
       "id": "ota-worker",

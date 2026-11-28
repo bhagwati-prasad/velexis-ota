@@ -32,7 +32,7 @@ Who calls it:
 
 The contract is `repo:ota/backend/openapi/velexis-ota-booking-api.openapi.yaml`; every operation names its SDK method
 (`x-sdk-method`), the tenant tables it touches (`x-tenant-tables`), the Amadeus calls (`x-amadeus`) and its error codes.
-`app.json` of this app lists all 136 operations.
+`app.json` of this app lists all 137 operations.
 
 ## Before you start
 

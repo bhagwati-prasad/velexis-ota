@@ -67,7 +67,7 @@
       "label": "OTA API dist/main.js :4000",
       "group": "ota",
       "kind": "api",
-      "detail": "117 implemented operations + 19 deferred (`501`). Guards, OpenAPI validation, idempotency, tenantTx."
+      "detail": "118 implemented operations + 19 deferred (`501`). Guards, OpenAPI validation, idempotency, tenantTx."
     },
     {
       "id": "worker",

@@ -13,7 +13,7 @@ summary: How ota/backend is built - processes, NestJS modules, the request pipel
 | API | `repo:ota/backend/src/main.ts` + `repo:ota/backend/src/app.module.ts` → `dist/main.js`, `127.0.0.1:4000` |
 | Worker | `repo:ota/backend/src/worker.ts` + `repo:ota/backend/src/worker.module.ts` → `dist/worker.js`, health on `127.0.0.1:4001` |
 | CLI | `repo:ota/backend/src/cli.ts` → `dist/cli.js` |
-| Contract | `repo:ota/backend/openapi/velexis-ota-booking-api.openapi.yaml` (136 operations: 117 implemented, 19 deferred → `501`) |
+| Contract | `repo:ota/backend/openapi/velexis-ota-booking-api.openapi.yaml` (137 operations: 118 implemented, 19 deferred → `501`) |
 | Data | PostgreSQL 16: one [[tenant-schema]] `tenant_<key>` per OTA (role `velexis_ota_app`), `reference` (read), selected `platform` tables (read, cached); Redis 7 (caches, limits, sessions, BullMQ `vx`) |
 | Units on the VM | `velexis-ota-api.service`, `velexis-ota-worker.service`; env `/etc/velexis/ota-backend.env` (+ `ota-worker.env` with the provisioner DSN, worker only) |
 | Build / test | `pnpm --filter @velexis/ota-backend build`, `test` (unit + contract), `test:int` (PostgreSQL, Redis, Mailpit), `test:xb` (both backends built) |

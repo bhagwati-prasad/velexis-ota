@@ -2729,7 +2729,7 @@
     "term": "Operations index",
     "aliases": ["@velexis/api-types/operations", "otaOperations", "platformOperations"],
     "category": "api",
-    "definition": "A generated, frozen list of every operation of both OpenAPI documents (136 OTA and 145 platform operations) with method, path, `x-sdk-method`, `x-scope`, tags, `x-internal`, `x-milestone`, `x-edge-only` and `x-permission`. The route-parity and SDK-parity tests and the OTA scope guard read it, and contract generation rewrites it.",
+    "definition": "A generated, frozen list of every operation of both OpenAPI documents (137 OTA and 145 platform operations) with method, path, `x-sdk-method`, `x-scope`, tags, `x-internal`, `x-milestone`, `x-edge-only` and `x-permission`. The route-parity and SDK-parity tests and the OTA scope guard read it, and contract generation rewrites it.",
     "apps": ["packages", "platform-api", "ota-api", "sdk"],
     "related": [
       "contracts-generate",
