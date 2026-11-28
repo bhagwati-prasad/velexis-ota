@@ -1,0 +1,64 @@
+{
+  "id": "seq-support-redeem",
+  "type": "sequence",
+  "title": "The support caller redeems a handoff for one booking (OBE-196)",
+  "caption": "redeemSupportHandoff as ota/backend/src/support/support.service.ts and support-sessions.ts run it. The first three steps are planned (PBE-093 writes the handoff, PAD-022 is the platform admin's caller); today only tests write the handoff. The path, the scope value support, the sho_ and sst_ formats, the 15 minutes and the one 401 are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.",
+  "actors": [
+    { "id": "staff", "label": "Velexis staff (reconciliation role)", "kind": "user" },
+    { "id": "padm", "label": "Platform admin server (PAD-022, planned)", "kind": "ui" },
+    { "id": "papi", "label": "Platform API (PBE-093, planned)", "kind": "api" },
+    { "id": "redis", "label": "Redis", "kind": "cache" },
+    { "id": "api", "label": "OTA API (127.0.0.1:4000)", "kind": "api" },
+    { "id": "pg", "label": "tenant_<key>", "kind": "db" }
+  ],
+  "steps": [
+    { "from": "staff", "to": "padm", "label": "Open booking, with a reason", "kind": "call" },
+    { "from": "padm", "to": "papi", "label": "createSupportHandoff (planned)", "kind": "call" },
+    {
+      "from": "papi",
+      "to": "redis",
+      "label": "SET support:handoff:<sha256> {tenantId, environment, bookingId, accountId, reason, …} EX 60 NX",
+      "kind": "call"
+    },
+    {
+      "from": "padm",
+      "to": "api",
+      "label": "POST /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions {handoffToken}",
+      "kind": "call",
+      "note": "X-Api-Key = PLATFORM_ADMIN_SERVICE_KEY on a direct loopback connection, X-Velexis-Environment, the role holder's X-Velexis-End-User-IP and -Agent"
+    },
+    {
+      "from": "api",
+      "to": "api",
+      "label": "Caller guard: support caller; any operation outside the tag Support → 403 SCOPE_NOT_ALLOWED (support_only)",
+      "kind": "self"
+    },
+    { "from": "api", "to": "redis", "label": "GETDEL support:handoff:<sha256>", "kind": "call" },
+    {
+      "from": "api",
+      "to": "redis",
+      "label": "GET staffdeny:acct:<accountId> (cut-off)",
+      "kind": "call",
+      "note": "Unknown, used, expired, another OTA, environment or booking, or issued before the cut-off: one 401 UNAUTHENTICATED, the reason in the log only"
+    },
+    {
+      "from": "api",
+      "to": "pg",
+      "label": "tenantTx: the booking of this environment (else 404)",
+      "kind": "call"
+    },
+    { "from": "api", "to": "redis", "label": "SET support:session:<sha256> … EX 900 NX", "kind": "call" },
+    {
+      "from": "api",
+      "to": "pg",
+      "label": "INSERT staff_actions support.handoff_redeemed, actor platform_staff (acc_…)",
+      "kind": "call"
+    },
+    {
+      "from": "api",
+      "to": "padm",
+      "label": "200 {token sst_…, expiresAt, tenantId, environment, bookingId}, Cache-Control: no-store",
+      "kind": "return"
+    }
+  ]
+}

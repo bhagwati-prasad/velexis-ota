@@ -163,7 +163,9 @@
                 "velexis-amadeus-account",
                 "credential-submission",
                 "submission-polling",
-                "live-office-request"
+                "live-office-request",
+                "supply-source",
+                "supplier-account"
               ]
             },
             {
@@ -738,9 +740,17 @@
             {
               "id": "service-trust",
               "label": "Trust between services",
-              "description": "The shared secrets and headers by which BFF servers, the edge and the OTA admin identify themselves and the end user.",
+              "description": "The shared secrets and headers by which BFF servers, the edge, the OTA admin and (since OBE-196) the platform admin's support caller identify themselves and the end user.",
               "apps": ["portal", "platform-admin", "ota-admin", "platform-api", "ota-api", "deploy"],
-              "terms": ["bff-key", "end-user-headers", "edge-secret", "edge-caller", "service-key"]
+              "terms": [
+                "bff-key",
+                "end-user-headers",
+                "edge-secret",
+                "edge-caller",
+                "service-key",
+                "support-caller",
+                "support-handoff"
+              ]
             }
           ]
         },
@@ -943,9 +953,15 @@
             {
               "id": "amadeus-stub-tools",
               "label": "Amadeus stub",
-              "description": "The local Amadeus double with recorded fixtures, selectable failure scenarios and in-memory orders.",
+              "description": "The local Amadeus double with recorded fixtures, selectable failure scenarios and in-memory orders, and the PKFare sandbox recorder (X-056).",
               "apps": ["packages", "ota-api"],
-              "terms": ["amadeus-stub", "stub-scenario", "stub-orders", "fixture-recording"]
+              "terms": [
+                "amadeus-stub",
+                "stub-scenario",
+                "stub-orders",
+                "fixture-recording",
+                "pkfare-recorder"
+              ]
             }
           ]
         },

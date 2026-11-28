@@ -3,7 +3,7 @@
   "name": "Shared packages and tools",
   "kind": "library",
   "product": "shared",
-  "summary": "The foundation every Velexis app builds on: seven shared TypeScript packages (config, logger, crypto, db, errors, api-types, testing) and the tools around them (Amadeus stub, Playwright e2e harness, reference-data loader, CI checks, plan linter, perf smoke test, dev key script). Half A of this guide covers packages/*, half B covers tools/*.",
+  "summary": "The foundation every Velexis app builds on: seven shared TypeScript packages (config, logger, crypto, db, errors, api-types, testing) and the tools around them (Amadeus stub, PKFare sandbox recorder, Playwright e2e harness, reference-data loader, CI checks, plan linter, perf smoke test, dev key script). Half A of this guide covers packages/*, half B covers tools/*.",
   "audience": [
     "Owner hunting bugs (DB migrations, reference data, error codes, redaction, test harness)",
     "Backend developers (tenantTx, platformDb, envelope encryption, error catalogue)",
@@ -12,7 +12,7 @@
     "Operator on the VM (migrate.js, reference loader, KEK rotation)"
   ],
   "repoPath": "packages",
-  "package": "@velexis/config, @velexis/logger, @velexis/crypto, @velexis/db, @velexis/errors, @velexis/api-types, @velexis/testing; tools: @velexis/amadeus-stub, @velexis/e2e, @velexis/reference-data (+ plain Node folders tools/ci, tools/perf, tools/plan-lint, tools/dev)",
+  "package": "@velexis/config, @velexis/logger, @velexis/crypto, @velexis/db, @velexis/errors, @velexis/api-types, @velexis/testing; tools: @velexis/amadeus-stub, @velexis/pkfare-stub, @velexis/e2e, @velexis/reference-data (+ plain Node folders tools/ci, tools/perf, tools/plan-lint, tools/dev)",
   "stack": [
     "TypeScript 5.6.3, tsc -b to CommonJS + .d.ts, Node.js 24 (.nvmrc)",
     "pnpm workspaces + Turborepo; exact dependency versions",
@@ -79,6 +79,7 @@
     "packages/api-types/README.md",
     "packages/testing/README.md",
     "tools/amadeus-stub/README.md",
+    "tools/pkfare-stub/README.md",
     "tools/e2e/README.md",
     "tools/reference-data/README.md",
     "tools/ci/README.md",
@@ -217,7 +218,7 @@
     "tooling",
     "two-halves: packages/* (half A) and tools/* (half B)",
     "tools app id alias: tools → packages",
-    "dev-only: @velexis/testing, @velexis/amadeus-stub, @velexis/e2e",
+    "dev-only: @velexis/testing, @velexis/amadeus-stub, @velexis/pkfare-stub, @velexis/e2e",
     "tenancy",
     "migrations",
     "encryption",

@@ -77,7 +77,7 @@ Source: `repo:platform/docs/adr/0007-portal-to-ota-admin-sso-token.md`, `repo:ot
 
 ## API keys and callers
 
-The OTA API recognises four kinds of caller (`repo:ota/backend/src/tenancy/caller-resolver.ts`,
+The OTA API recognises five kinds of caller (`repo:ota/backend/src/tenancy/caller-resolver.ts`,
 `repo:ota/docs/adr/0009-caller-and-tenant-resolution.md`):
 
 | Caller | How it proves itself | Tenant comes from |
@@ -85,7 +85,15 @@ The OTA API recognises four kinds of caller (`repo:ota/backend/src/tenancy/calle
 | Hosted storefront (through Caddy or the Vite proxy) | `X-Velexis-Edge: <VELEXIS_EDGE_SECRET>` ([[edge-secret]]) + `X-Velexis-Host` | The host (`host:<hostname>` cache → `platform.tenant_domains`) |
 | SDK user with a key | `X-Api-Key: pk_…` or `sk_…` ([[api-key]]) | The key's tenant (`apikey:<prefix>` cache → `platform.api_keys`) |
 | OTA admin server | `X-Api-Key: <OTA_ADMIN_SERVICE_KEY>` ([[service-key]]), accepted only on a direct loopback connection, plus the staff token | The staff token's tenant |
+| Platform admin server (since OBE-196) | `X-Api-Key: <PLATFORM_ADMIN_SERVICE_KEY>` ([[support-caller]]), accepted only on a direct loopback connection, plus `X-Velexis-Environment` and the role holder's IP and user agent; it reaches the tag `Support` only | The path's `tenantId` (active OTAs only) |
 | Customer in token mode | A publishable key + a bearer customer token | The key |
+
+The support caller is the fifth kind, added by OBE-196 for the reconciliation role of Velexis staff. Its only operation
+today is `redeemSupportHandoff` (`POST /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions`), which
+trades a one-time [[support-handoff]] for a support token of one booking. Nothing calls it yet: the platform API's
+handoff (PBE-093) and the platform admin's Reconciliation area (PAD-022) are still to come. The path, the scope value
+`support`, the token formats and the key format `sk_pad_…` are Proposed (lead), made after the owner's go for wave 72
+and named in the wave's report, where the owner may change it.
 
 Keys: `pk_test_…`/`pk_live_…` (publishable, browser-safe, optional allowed origins) and `sk_test_…`/`sk_live_…`
 (secret, server only) with [[key-scope|scopes]] `storefront` (default; refused on console operations), `console` (needs
@@ -260,9 +268,11 @@ sends (`repo:packages/errors/src/generated/catalogue.ts`, generated from both co
   the initial keys and secret e-mail payloads are encrypted with a data key wrapped by the master key, bound to their
   place (`platform.accounts.mfa_secret_ciphertext:<id>`). They are never logged or put in queue messages.
 - **First-party credentials**: [[edge-secret]] (`VELEXIS_EDGE_SECRET`, Caddy and the Vite proxy → OTA API),
-  [[service-key]] (`OTA_ADMIN_SERVICE_KEY`, OTA admin → OTA API, loopback only), [[bff]] key (`PLATFORM_BFF_KEY`,
-  portal and admin → platform API, to trust the forwarded end-user IP and user agent). Development values are dummies
-  such as `dev_edge_secret_change_me` (development only).
+  [[service-key]] (`OTA_ADMIN_SERVICE_KEY`, OTA admin → OTA API, loopback only), the [[support-caller]]'s key
+  (`PLATFORM_ADMIN_SERVICE_KEY`, platform admin → the OTA API's support interface, loopback only; a different value,
+  or the OTA API refuses to start), [[bff]] key (`PLATFORM_BFF_KEY`, portal and admin → platform API, to trust the
+  forwarded end-user IP and user agent). Development values are dummies such as `dev_edge_secret_change_me`
+  (development only).
 - **[[feature-switch|Feature switches]]** default to `false`: `AIRLINE_CARD_ENABLED` (OTA) and the six `FEATURE_*`
   milestone switches (platform). An operation behind an off switch answers `403 FEATURE_DISABLED`.
 - **Environments**: `APP_ENV` is `development`, `test` (e2e) or `production`; independently every OTA has a `test` and

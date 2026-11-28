@@ -7,12 +7,13 @@ summary: How to run, call and test the OTA booking API and its worker - every en
 ## What it is
 
 The OTA API is the data plane of Velexis (`repo:ota/backend`, package `@velexis/ota-backend`): everything a
-traveller or an OTA's staff does with flights goes through it. It serves three kinds of callers and keeps every OTA's
-data in its own [[tenant-schema]] (`tenant_<key>`), reached only through [[tenant-tx]].
+traveller or an OTA's staff does with flights goes through it. It serves the storefront, third-party keys, the OTA
+admin and, since OBE-196, the platform admin's [[support-caller]] (the table below), and keeps every OTA's data in its
+own [[tenant-schema]] (`tenant_<key>`), reached only through [[tenant-tx]].
 
 | Process | Entry | Port (127.0.0.1) | Does |
 |---|---|---|---|
-| API | `repo:ota/backend/src/main.ts` → `dist/main.js` | 4000 | 117 operations of the OpenAPI contract (+19 deferred that answer `501`), Stripe webhooks, signed file and image downloads, health |
+| API | `repo:ota/backend/src/main.ts` → `dist/main.js` | 4000 | 118 operations of the OpenAPI contract (+19 deferred that answer `501`), Stripe webhooks, signed file and image downloads, health |
 | Worker | `repo:ota/backend/src/worker.ts` → `dist/worker.js` | 4001 (health only) | [[bullmq]] consumers and schedulers: provisioning, Stripe events, payments, booking sync and [[reconciliation]], ticketing, e-mails ([[outbox]]), PDFs, purges, queue polling |
 | CLI | `repo:ota/backend/src/cli.ts` → `dist/cli.js` | — | `dev:seed`, `tenants:report-migrations`, `amadeus:ping`, `secrets:rewrap`, `tenants:scrub-card-copies` |
 
@@ -28,6 +29,7 @@ Who calls it:
 | Third-party site / server | [[publishable-key]] `pk_test_…` (origin allow-list) or [[secret-key]] `sk_…` scoped `storefront` | customer | Same operations with bearer tokens; `X-Velexis-End-User-IP` from servers |
 | [[app:ota-admin]] server | [[service-key]] on a direct loopback connection + staff bearer token + `X-Velexis-Environment` | [[console-scope]] | Every `/v1/console/**` operation |
 | Custom console / automation | `sk_…` scoped `console` + staff token, or `console:automation` + `X-Velexis-Scope: console` | console | Scripts, the SDK's server mode |
+| [[app:platform-admin]] server (since OBE-196; nothing calls it yet, PAD-022 will) | [[support-caller]]: `X-Api-Key` = `PLATFORM_ADMIN_SERVICE_KEY` on a direct loopback connection + `X-Velexis-Environment` + the role holder's `X-Velexis-End-User-IP` and `X-Velexis-End-User-Agent` | support | The tag `Support` only: `redeemSupportHandoff` under `/internal/support/v1/` ([[support-handoff]]); every other operation answers it `403 SCOPE_NOT_ALLOWED` (`support_only`) |
 | Stripe | Webhook signature | webhook | `/webhooks/stripe/**` |
 
 The contract is `repo:ota/backend/openapi/velexis-ota-booking-api.openapi.yaml`; every operation names its SDK method
@@ -198,6 +200,28 @@ seq-search-price
 | `GET /health/live`, `/health/ready` | `200 {"status":"ok"}`; ready `503` when PostgreSQL or Redis is `down`/`timeout`; blocked by Caddy from outside |
 | 19 deferred operations (saved travellers, preferences, data exports, post-booking ancillaries and payments, availability search, console bookings create, raw Amadeus writes, `storefront.resolve`) | `501 NOT_IMPLEMENTED` with `details.milestone` and `details.operationId` ([[deferred-operation]]); the body is not validated and only the caller guard runs (no tenant-guard, staff or permission check: a staff member of any role gets the `501`) |
 
+### Support interface (since OBE-196) — `repo:ota/backend/src/support`
+
+The tag `Support` (`x-scope: support`, `x-internal`, milestone M7, no SDK method) serves only the platform admin's
+[[support-caller]]. No app calls it yet: the platform API's handoff (`createSupportHandoff`, PBE-093) and the
+platform admin's Reconciliation area (PAD-022) are planned. Until then a handoff exists only when you write
+`support:handoff:<sha256 of the token>` into Redis yourself (its value is described in
+`repo:ota/backend/src/support/support-sessions.ts`), as
+`repo:ota/backend/test/integration/support/support-caller-route-fence.int.test.ts` does; call `127.0.0.1:4000` directly
+with the dummy `PLATFORM_ADMIN_SERVICE_KEY` of the root `.env.example` (development only).
+
+| Endpoint | Try | Should happen |
+|---|---|---|
+| `POST /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions` (`redeemSupportHandoff`) | Body `{"handoffToken": "sho_…"}`, `X-Api-Key: <PLATFORM_ADMIN_SERVICE_KEY>`, `X-Velexis-Environment: test`, `X-Velexis-End-User-IP` | `200` with `token` (`sst_…`), `expiresAt` (15 minutes), `tenantId`, `environment`, `bookingId`, `Cache-Control: no-store`; one [[staff-action]] `support.handoff_redeemed` with the actor `platform_staff`. The handoff works once (`GETDEL` of `support:handoff:<sha256>`): an unknown, used or expired one, one of another OTA, environment or booking, or one issued before the account's cut-off all answer the same `401 UNAUTHENTICATED`; a booking the OTA does not have in that environment `404` |
+| The same path with any other caller (a secret key, the OTA admin's service key) | — | `403 SCOPE_NOT_ALLOWED`, `details.reason = support_operation` |
+| Any other operation with the support caller's key, the `501` routes included | `GET /v1/console/bookings` | `403 SCOPE_NOT_ALLOWED`, `details.reason = support_only`; `/health/*` ignore the key |
+| The key through Caddy (`api.ota.example.com` or a storefront's `/api/*`) | — | Caddy answers `404` for `/internal/*` and `/api/internal/*`; a request that still arrives with forwarded headers is not the support caller (`401`, logged `caller.support_key_not_direct` without the value) |
+
+The path, the scope value `support`, the token formats (`sho_` and `sst_` with 43 base64url characters), the key
+`support:session:` and its 15 minutes, the one `401` for every refused handoff and the actor's name "Velexis support"
+are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change
+it.
+
 ### Worker jobs and schedules — `repo:ota/backend/src/jobs/schedulers.ts`, `repo:ota/backend/src/common/queues/queue-names.ts`
 
 | Queue (concurrency) | Jobs | Triggered by |
@@ -323,6 +347,11 @@ A forbidden console call answers `403 FORBIDDEN` with `details.requiredPermissio
 `outcome = denied`. Customer scope never sees net amounts, markups or raw supplier errors; a customer or guest reaching
 another booking gets `404`, never `403`.
 
+Velexis staff with the reconciliation role are not OTA staff: no role of the table applies to them. Since OBE-196 their
+way in is the platform admin's [[support-caller]], which reaches the tag `Support` only, for one booking at a time; each
+of its actions writes a [[staff-action]] with the actor `platform_staff`, which the OTA's console shows as "Velexis
+support" (the platform account as its id, no e-mail, no role).
+
 ## Bug-hunting checklist
 
 ```bug-hunt
@@ -378,6 +407,17 @@ by single spaces or dashes or not, that start with 2 to 6 and pass the Luhn chec
 note is checked with its outcome rules, after the key is claimed. Try `4111 1111 1111 1111` as a note: `400`, and
 `SELECT summary FROM tenant_<key>.booking_events WHERE type = 'staff.note' ORDER BY created_at DESC LIMIT 1;` shows no
 such row.
+```
+
+```bug-hunt
+**The support caller's fence (OBE-196).** With `X-Api-Key: <PLATFORM_ADMIN_SERVICE_KEY>` on `127.0.0.1:4000`, every
+operation outside the tag `Support` must answer `403 SCOPE_NOT_ALLOWED` (`support_only`), a deferred `501` route too;
+with any other credential, `redeemSupportHandoff` must answer `support_operation`. The same key with an
+`X-Forwarded-For` header must be refused as an unknown key (`401`) and logged once as `caller.support_key_not_direct`,
+never with the value. The API must refuse to start when `PLATFORM_ADMIN_SERVICE_KEY` equals `OTA_ADMIN_SERVICE_KEY`.
+A redeemed handoff must leave exactly one `staff_actions` row:
+`SELECT action, actor_type, actor_id, account_id, staff_id, outcome FROM tenant_demo.staff_actions WHERE actor_type = 'platform_staff';`
+→ `support.handoff_redeemed`, `platform_staff`, the same `acc_…` twice, `staff_id` NULL, `succeeded`.
 ```
 
 ```bug-hunt

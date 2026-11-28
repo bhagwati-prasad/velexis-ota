@@ -43,7 +43,7 @@ Modules are layered; a module imports only lower layers, and cross-module use ca
 | 1 | `MembershipsModule` (`src/memberships/`) | `tenant_memberships`, `tenant_invitations` | Members, role matrix, invitations, console token |
 | 1 | `ApiKeysModule` (`src/api-keys/`) | `api_keys` | Generate, create, roll, revoke, usage flush |
 | 1 | `DomainsModule` (`src/domains/`) | `tenant_domains` | Sub-domain, custom domains, DNS checks, TLS probe, [[on-demand-tls]] ask |
-| 1 | `SupplierConnectionsModule` (`src/supplier-connections/`) | `amadeus_accounts`, `amadeus_offices`, `supplier_connections` | [[velexis-amadeus-account]], [[office-pool]], tenant connections, verification |
+| 1 | `SupplierConnectionsModule` (`src/supplier-connections/`) | `amadeus_accounts`, `amadeus_offices`, `supplier_connections` | [[velexis-amadeus-account]], [[office-pool]], tenant connections, verification, the staff settings of a Velexis connection (PBE-105); `supply-selling.ts` (PBE-086) holds the rule "a [[supply-source]] of the OTA sells" (connection, `supplier_environments`, `supply_sources`) that the onboarding and go-live repositories put in their queries |
 | 1 | `PaymentConnectionsModule` (`src/payment-connections/`) | `payment_provider_connections` | Velexis mode, [[stripe-connect-standard]], API-key mode, Connect events |
 | 1 | `BillingModule` (`src/billing/`) | `plans`, `billing_customers`, `billing_customer_attempts`, `subscriptions`, `invoices` | Plans, Stripe Billing gateway, Checkout, Customer Portal |
 | 1 | `SettlementsModule` (`src/settlements/`) | `settlements`, `settlement_lines`, `tenant_payout_accounts` | Statement generation, review, payout accounts |
@@ -63,21 +63,30 @@ platform-er
 
 - **Schemas.** This app owns and migrates `platform` (`repo:platform/backend/migrations/platform`: `0001_baseline.sql`,
   `0002_add_mvp_platform_deltas.sql`, `0003_add_billing_customer_attempts.sql`, `0004_add_plan_price_warnings.sql`,
-  repeatable `R__ota_read_access.sql`) and the structure of `reference` (`repo:platform/backend/migrations/reference`;
+  `0005_add_supplier_registry.sql` (PBE-078: `suppliers`, `supplier_environments`, [[supply-source|`supply_sources`]],
+  `supply_source_ids`, the connections' sources and switches), `0006_add_supplier_accounts.sql` (PBE-079: Velexis's
+  [[supplier-account|`supplier_accounts`]] and `supplier_wallet_readings`), repeatable `R__ota_read_access.sql`; the
+  next free number is `0007`) and the structure of `reference` (`repo:platform/backend/migrations/reference`;
   data loaded by `pnpm db:seed:reference`). It reads `reference.currencies`, `countries`, `time_zones`. It has **no**
   privilege on tenant schemas - `tenantTx` belongs to the OTA backend. Generated Kysely types:
   `repo:packages/db/src/generated/platform.ts` (`pnpm db:codegen`).
 - **OTA read access.** `velexis_ota_app` may `SELECT` `tenants`, `tenant_domains`, `api_keys`,
   `api_key_tenant_grants`, `tenant_memberships`, `plans`, `supplier_connections`, `payment_provider_connections`,
-  `amadeus_accounts`, `amadeus_offices` and ten columns of `accounts`; nothing else (billing, settlements, sessions,
-  tokens, outbox, events, submissions stay private).
-- **Conventions.** Ids are `<prefix>_<ULID>` (`acc_`, `ten_`, `job_`, `key_`, `eml_`, `stl_`…,
-  `repo:platform/backend/src/common/ids.ts`); statuses are `text` + `CHECK` lists; money is `numeric(12,2)` +
+  `amadeus_accounts`, `amadeus_offices` and ten columns of `accounts`; and, column by column, three tables of the
+  supply registry (`supplier_environments`, `supply_sources`, `supply_source_ids`; nothing of `suppliers`, `0005`) and
+  the twelve columns of `supplier_accounts` an adapter needs, with the wallet's currency (never the floor, the warning
+  level or a balance, and nothing of `supplier_wallet_readings`, `0006`); nothing else (billing, settlements,
+  sessions, tokens, outbox, events, submissions stay private). The OTA backend reads none of the registry and account
+  columns yet (OBE-146).
+- **Conventions.** Ids are `<prefix>_<ULID>` (`acc_`, `ten_`, `job_`, `key_`, `eml_`, `stl_`, `ssr_`, `sac_`, `swr_`…,
+  `repo:platform/backend/src/common/ids.ts`; `swr_` is Proposed (lead), made after the owner's go for wave 72 and
+  named in the wave's report, where the owner may change it); statuses are `text` + `CHECK` lists; money is `numeric(12,2)` +
   `char(3)` currency, computed with decimal.js; mutable aggregates carry `version` (PATCH takes `If-Match`); every
   state change writes its audit row **in the same transaction** and publishes invalidations and enqueues jobs
   **after** the commit (`runInTransaction` of `repo:platform/backend/src/common/redis/invalidation.publisher.ts`).
 - **Secrets at rest.** [[envelope-encryption]] with associated data `platform.<table>.<column>:<row id>`: MFA secrets,
-  Amadeus client secrets, Stripe keys, bank details, e-mail secret links, the one-time key reveal.
+  Amadeus client secrets, the partner key and Signature V2 secret of a [[supplier-account]] (one key id for both, so
+  `secrets:rewrap` moves them together), Stripe keys, bank details, e-mail secret links, the one-time key reveal.
 
 Queues ([[bullmq]] prefix `vx`, defaults 5 attempts, exponential backoff from 30 s, failed kept 30 days, completed 1 day;
 `repo:platform/backend/src/common/queues/queue-names.ts`):

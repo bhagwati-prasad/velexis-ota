@@ -46,6 +46,15 @@
       "term": "service-key"
     },
     {
+      "id": "platformadmin",
+      "label": "Platform admin (Next.js, :3001; support caller, planned)",
+      "group": "callers",
+      "kind": "ui",
+      "app": "platform-admin",
+      "detail": "Since OBE-196 the OTA API has a support interface for this server: `PLATFORM_ADMIN_SERVICE_KEY` on loopback, `X-Velexis-Environment` and the role holder's IP/agent headers, the tag `Support` only (`redeemSupportHandoff` under `/internal/support/v1/`). The platform admin does not call it yet (PAD-022).",
+      "term": "support-caller"
+    },
+    {
       "id": "stripe",
       "label": "Stripe",
       "group": "ext",
@@ -135,6 +144,7 @@
     { "from": "thirdparty", "to": "caddy", "label": "api.ota.example.com, X-Api-Key", "kind": "sync" },
     { "from": "caddy", "to": "api", "label": "127.0.0.1:4000", "kind": "sync" },
     { "from": "otaadmin", "to": "api", "label": "loopback, service key + staff token", "kind": "sync" },
+    { "from": "platformadmin", "to": "api", "label": "loopback, support key (planned)", "kind": "sync" },
     { "from": "stripe", "to": "caddy", "label": "webhooks", "kind": "async" },
     { "from": "api", "to": "pg", "label": "tenantTx / platform reads", "kind": "data" },
     { "from": "worker", "to": "pg", "label": "tenantTx, provisioner DDL", "kind": "data" },

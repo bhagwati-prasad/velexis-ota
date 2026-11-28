@@ -171,6 +171,10 @@ Restarting the stub forgets every order it created: bookings made before the res
 issue and cancel with a supplier "not found". That is the stub, not a bug; re-book after a stub restart.
 ```
 
+PKFare has no stub yet. `repo:tools/pkfare-stub` holds only the [[pkfare-recorder]] `pnpm pkfare:record` (X-056),
+which records fixtures from PKFare's sandbox with your own sandbox credentials; running the stack never needs it, and
+X-058 adds the fake server.
+
 ## Mailpit
 
 Every app sends to `SMTP_URL=smtp://127.0.0.1:1025`; nothing leaves your machine. Open <http://localhost:8025> to see

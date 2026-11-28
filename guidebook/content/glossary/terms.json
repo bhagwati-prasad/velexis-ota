@@ -351,7 +351,8 @@
       "fixture-recording",
       "demo-ota",
       "supplier-timeout",
-      "e2e-stack"
+      "e2e-stack",
+      "pkfare-recorder"
     ],
     "see": [
       "tools/amadeus-stub/README.md",
@@ -1546,7 +1547,7 @@
     "term": "End-user headers",
     "aliases": ["X-Velexis-End-User-Agent", "X-Velexis-End-User-IP", "endUser"],
     "category": "security",
-    "definition": "`X-Velexis-End-User-IP` and `X-Velexis-End-User-Agent` (at most 512 characters), which a server-side caller adds to every API call so rate limits, lockouts and audit rows name the visitor rather than the server. The portal and platform admin take the IP from the right-most `X-Forwarded-For` entry Caddy wrote (`127.0.0.1` locally) and must send the [[bff-key]] with them (PADR-0019); the OTA admin forwards them through the SDK's `endUser` option, and the OTA API trusts them only from its service caller.",
+    "definition": "`X-Velexis-End-User-IP` and `X-Velexis-End-User-Agent` (at most 512 characters), which a server-side caller adds to every API call so rate limits, lockouts and audit rows name the visitor rather than the server. The portal and platform admin take the IP from the right-most `X-Forwarded-For` entry Caddy wrote (`127.0.0.1` locally) and must send the [[bff-key]] with them (PADR-0019); the OTA admin forwards them through the SDK's `endUser` option, and the OTA API trusts them only from its service caller and, since OBE-196, from the platform admin's [[support-caller]] (the role holder's).",
     "apps": ["portal", "platform-admin", "platform-api", "ota-admin", "ota-api", "sdk"],
     "related": [
       "bff",
@@ -1555,7 +1556,8 @@
       "staff-action",
       "service-key",
       "server-mode",
-      "request-options"
+      "request-options",
+      "support-caller"
     ],
     "see": [
       "platform/frontend/src/lib/end-user.ts",
@@ -1588,7 +1590,7 @@
       "secrets:rewrap"
     ],
     "category": "security",
-    "definition": "How Velexis stores secrets (Amadeus and Stripe credentials, MFA secrets, payout details, one-time key reveals, traveller documents): each value is encrypted with AES-256-GCM under a fresh 32-byte data key bound to its [[associated-data]], and the data key is wrapped by the current [[kek]] (the master key of `MASTER_KEY_DIR`). The stored `bytea` holds version, KEK id, wrapped data key, IV, tag and ciphertext, `encryption_key_id` repeats the KEK id, and the `secrets:rewrap` CLI command moves data keys to a new master key.",
+    "definition": "How Velexis stores secrets (Amadeus and Stripe credentials, the keys of Velexis's [[supplier-account]]s, MFA secrets, payout details, one-time key reveals, traveller documents): each value is encrypted with AES-256-GCM under a fresh 32-byte data key bound to its [[associated-data]], and the data key is wrapped by the current [[kek]] (the master key of `MASTER_KEY_DIR`). The stored `bytea` holds version, KEK id, wrapped data key, IV, tag and ciphertext, `encryption_key_id` repeats the KEK id, and the `secrets:rewrap` CLI command moves data keys to a new master key.",
     "apps": ["packages", "platform-api", "ota-api"],
     "related": [
       "associated-data",
@@ -1597,7 +1599,8 @@
       "kek-rotation",
       "credential-submission",
       "payout-account",
-      "mfa"
+      "mfa",
+      "supplier-account"
     ],
     "see": [
       "packages/crypto/src/envelope.ts",
@@ -1823,7 +1826,7 @@
     "category": "engineering",
     "definition": "The Amadeus stub's developer-only `record` command: it captures one response from the Amadeus Enterprise test environment with the developer's own credentials, scrubs personal data, scans the result (`scanForPersonalData`) and writes it as a stub fixture. It refuses to run when `CI` is set or in production.",
     "apps": ["packages"],
-    "related": ["amadeus-stub", "stub-scenario", "amadeus-enterprise"],
+    "related": ["amadeus-stub", "stub-scenario", "amadeus-enterprise", "pkfare-recorder"],
     "see": ["tools/amadeus-stub/src/record.ts", "tools/amadeus-stub/src/scrub.ts"],
     "classOf": "DesignPattern"
   },
@@ -1849,16 +1852,17 @@
   {
     "id": "flight-search",
     "term": "Flight search",
-    "aliases": ["flight_searches", "srch_"],
+    "aliases": ["flight_searches", "srch_", "flight_search_sources"],
     "category": "travel",
-    "definition": "One Amadeus Flight Offers Search stored in `tenant_<key>.flight_searches` (id `srch_…`) with its criteria, status (`pending`, `completed` or `failed`) and expiry; its offers are then filtered and sorted in SQL without calling Amadeus again. Identical requests within 30 s share one search, and the storefront keeps `search=srch_…` in the address so a reload never searches again.",
+    "definition": "One Amadeus Flight Offers Search stored in `tenant_<key>.flight_searches` (id `srch_…`) with its criteria, status (`pending`, `completed` or `failed`) and expiry; its offers are then filtered and sorted in SQL without calling Amadeus again. Since tenant migration `0007` (OBE-113) the table `flight_search_sources` holds one row per search and supply source (`fss_…`: outcome `ok`, `empty`, `failed`, `timed_out` or `skipped`, the offers received, kept and dropped, the duration); no service writes it yet (OBE-115 step 5 will). Identical requests within 30 s share one search, and the storefront keeps `search=srch_…` in the address so a reload never searches again.",
     "apps": ["ota-api", "storefront", "sdk"],
     "related": [
       "flight-offer",
       "priced-offer",
       "offers-per-search",
       "amadeus-enterprise",
-      "rate-limit-bucket"
+      "rate-limit-bucket",
+      "supply-source"
     ],
     "see": ["ota/backend/src/shopping/searches.service.ts", "ota/docs/flows/search-and-price.md"],
     "classOf": "FlightSearch"
@@ -2219,7 +2223,8 @@
       "manual-subscription",
       "plan",
       "mfa",
-      "payment-connection"
+      "payment-connection",
+      "supply-source"
     ],
     "see": [
       "platform/backend/src/provisioning/go-live.service.ts",
@@ -2694,7 +2699,7 @@
     "category": "product",
     "definition": "The \"Get your OTA ready\" list on the portal's OTA overview, computed by `getOnboarding` on every call and never stored (PADR-0018): `email_verified`, `mfa_enabled`, `ota_active`, `api_key`, `storefront_open`, `supply_test` (\"Test flight supply active\": at least one supply source of the OTA sells in test, by the rule of `supply_live` in the other environment) and `team_invited`, plus `plan_chosen`, `custom_domain`, `payments_ready` and `live_requested` while their M5 feature switches are on.",
     "apps": ["platform-api", "portal"],
-    "related": ["go-live", "live-preconditions", "feature-switch", "tenant", "provisioning"],
+    "related": ["go-live", "live-preconditions", "feature-switch", "tenant", "provisioning", "supply-source"],
     "see": [
       "platform/backend/src/provisioning/onboarding.service.ts",
       "platform/backend/src/supplier-connections/supply-selling.ts",
@@ -2718,9 +2723,17 @@
     "term": "Operation scope",
     "aliases": ["x-scope"],
     "category": "api",
-    "definition": "The `x-scope` extension of every OpenAPI operation, which decides who may call it and so which authentication guard runs: on the platform `public`, `portal_unverified`, `portal`, `platform_admin`, `webhook` or `internal`; in the OTA API `customer`, `console` or `both`. The platform's auth-matrix integration test and the [[operations-index]] check every operation against it.",
+    "definition": "The `x-scope` extension of every OpenAPI operation, which decides who may call it and so which authentication guard runs: on the platform `public`, `portal_unverified`, `portal`, `platform_admin`, `webhook` or `internal`; in the OTA API `customer`, `console`, `both` or `internal` (the Stripe webhooks and the health checks), and since OBE-196 `support` (the tag `Support`, which only the [[support-caller]] reaches; the value is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it). The platform's auth-matrix integration test and the [[operations-index]] check every operation against it.",
     "apps": ["platform-api", "ota-api", "packages"],
-    "related": ["operations-index", "route-parity", "key-scope", "console-scope", "step-up", "mandatory-mfa"],
+    "related": [
+      "operations-index",
+      "route-parity",
+      "key-scope",
+      "console-scope",
+      "step-up",
+      "mandatory-mfa",
+      "support-caller"
+    ],
     "see": ["platform/backend/openapi/README.md", "packages/api-types/src/generated/operations.ts"],
     "classOf": "Permission"
   },
@@ -3059,6 +3072,21 @@
     "see": ["ota/frontend/scripts/check-budgets.mjs", "ota/docs/storefront-accessibility.md"]
   },
   {
+    "id": "pkfare-recorder",
+    "term": "PKFare recorder",
+    "aliases": ["pkfare:record", "@velexis/pkfare-stub", "tools/pkfare-stub", "PKFARE_RECORD_*"],
+    "category": "engineering",
+    "definition": "The developer-only `pnpm pkfare:record <operation>` of `tools/pkfare-stub` (X-056): it sends one signed request to PKFare's sandbox with a person's own sandbox credentials (`PKFARE_RECORD_*`, in `.env.local` only), with synthetic travellers in place of the request's, scrubs the answer by an allow-list per operation and writes it as a fixture after searching it for every credential, signature, document number and card number. It refuses to run when `CI` is set, in production and off the sandbox host; X-057 records the fixture set with it and X-058 adds the fake server.",
+    "apps": ["packages"],
+    "related": ["fixture-recording", "amadeus-stub"],
+    "see": [
+      "tools/pkfare-stub/README.md",
+      "tools/pkfare-stub/src/record.ts",
+      "tools/pkfare-stub/src/scrub.ts"
+    ],
+    "classOf": "Tool"
+  },
+  {
     "id": "plan",
     "term": "Plan",
     "aliases": ["platform.plans", "pricing plan", "early_access", "plans.limits"],
@@ -3349,9 +3377,17 @@
     "term": "Prefixed id",
     "aliases": ["ULID", "bkg_", "chk_", "ten_", "acc_"],
     "category": "data",
-    "definition": "Every application id is a 2–4 letter type prefix plus a CSPRNG ULID: `ten_`, `acc_`, `stf_`, `ivt_`, `key_`, `job_` on the platform; `srch_`, `off_`, `prc_`, `chk_`, `pay_`, `bkg_`, `cus_` in the tenant schemas, each checked by a `CHECK` constraint. Some OTA ids (searches, offers, priced offers, checkouts, payments) also serve as capability ids for guests.",
+    "definition": "Every application id is a 2–4 letter type prefix plus a CSPRNG ULID: `ten_`, `acc_`, `stf_`, `ivt_`, `key_`, `job_`, `ssr_` (a [[supply-source]]), `sac_` and `swr_` (a [[supplier-account]] and its wallet readings; `swr_` is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it) on the platform; `srch_`, `fss_` (a search's row per supply source, OBE-113; Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it), `off_`, `prc_`, `chk_`, `pay_`, `bkg_`, `cus_` in the tenant schemas, each checked by a `CHECK` constraint. Some OTA ids (searches, offers, priced offers, checkouts, payments) also serve as capability ids for guests.",
     "apps": ["platform-api", "ota-api", "packages"],
-    "related": ["booking-reference", "guest-token", "priced-offer", "checkout", "tenant"],
+    "related": [
+      "booking-reference",
+      "guest-token",
+      "priced-offer",
+      "checkout",
+      "tenant",
+      "supply-source",
+      "supplier-account"
+    ],
     "see": ["platform/backend/src/common/ids.ts", "ota/backend/src/common/ids.ts"],
     "classOf": "DesignPattern"
   },
@@ -4300,7 +4336,7 @@
     "term": "Service key",
     "aliases": ["OTA_ADMIN_SERVICE_KEY", "service caller"],
     "category": "security",
-    "definition": "`OTA_ADMIN_SERVICE_KEY`, the OTA admin server's own `sk_…` credential, sent as `X-Api-Key` through the SDK's `secretKey`. The OTA API treats it as the service caller only on a direct loopback connection without `X-Forwarded-For` or `X-Forwarded-Host`, only on console operations, and only with a staff token of the tenant (except `console.auth.signIn`), the required [[x-velexis-environment]] and the end user's forwarded IP and user agent.",
+    "definition": "`OTA_ADMIN_SERVICE_KEY`, the OTA admin server's own `sk_…` credential, sent as `X-Api-Key` through the SDK's `secretKey`. The OTA API treats it as the service caller only on a direct loopback connection without `X-Forwarded-For` or `X-Forwarded-Host`, only on console operations, and only with a staff token of the tenant (except `console.auth.signIn`), the required [[x-velexis-environment]] and the end user's forwarded IP and user agent. The platform admin's key of the [[support-caller]] (`PLATFORM_ADMIN_SERVICE_KEY`) follows the same rules with a different value.",
     "apps": ["ota-admin", "ota-api", "sdk", "deploy"],
     "related": [
       "server-mode",
@@ -4309,7 +4345,8 @@
       "x-velexis-environment",
       "end-user-headers",
       "bff",
-      "console-scope"
+      "console-scope",
+      "support-caller"
     ],
     "see": [
       "ota/backend/src/tenancy/caller-resolver.ts",
@@ -4572,7 +4609,7 @@
     "term": "Staff action",
     "aliases": ["console audit", "console audit row", "staff_actions"],
     "category": "data",
-    "definition": "The console's audit row in `tenant_<key>.staff_actions`, written by the OTA API for every state-changing console call, every refused one and every [[audited-read]]: actor and role, target, reason, redacted before/after, outcome (`succeeded`, `failed` or `denied`), [[request-id]], IP and user agent. It answers who did what in an OTA's console. Since OBE-196 the support interface of Velexis staff's reconciliation role writes rows too, with the actor `platform_staff` (the Velexis platform account, shown as Velexis support), so the OTA sees what Velexis support did on its bookings.",
+    "definition": "The console's audit row in `tenant_<key>.staff_actions`, written by the OTA API for every state-changing console call, every refused one and every [[audited-read]]: actor and role, target, reason, redacted before/after, outcome (`succeeded`, `failed` or `denied`), [[request-id]], IP and user agent. It answers who did what in an OTA's console. Since OBE-196 the support interface of Velexis staff's reconciliation role writes rows too, with the actor `platform_staff` (the Velexis platform account, shown as Velexis support), so the OTA sees what Velexis support did on its bookings; tenant migration `0008` lets the actor CHECKs take it ([[support-handoff]]).",
     "apps": ["ota-api", "ota-admin"],
     "related": [
       "audited-read",
@@ -4581,7 +4618,9 @@
       "staff-permission",
       "staff-role",
       "console-scope",
-      "redact-payload"
+      "redact-payload",
+      "support-handoff",
+      "support-caller"
     ],
     "see": ["ota/backend/src/console/staff-actions.writer.ts"],
     "classOf": "LogRecord"
@@ -5074,6 +5113,32 @@
     "classOf": "Subscription"
   },
   {
+    "id": "supplier-account",
+    "term": "Supplier account",
+    "aliases": [
+      "platform.supplier_accounts",
+      "supplier_accounts",
+      "sac_",
+      "supplier_wallet_readings",
+      "swr_",
+      "wallet reading"
+    ],
+    "category": "travel",
+    "definition": "Velexis's own account with a supplier other than Amadeus, one per supplier and environment (`platform.supplier_accounts`, `sac_…`, platform migration `0006`, PBE-079): host, partner id, the partner key and a Signature V2 key id and secret (envelope ciphertexts under one key id), status, the wallet's currency, floor and warning level, and the Velexis [[supply-source]] it sells through. Each balance read of its wallet is a row of `platform.supplier_wallet_readings` (`swr_…`; outcome `balance`, `rejected` or `unavailable`). The OTA role reads the columns an adapter needs and the wallet's currency, never the floor, the warning level or a balance; no use case writes either table yet (PBE-084, PBE-087), and the platform's `secrets:rewrap` already moves the account's two secrets together. The two tables (PADR-0020 item 13), the `sac_` prefix (the lead's ruling S9) and the currency column (S14) are Proposed (lead); accepted with the owner's go for wave 72 on 2026-11-28 (ADR-0030 item 26). The `swr_` prefix, the Signature V2 pair, one main account per supplier and environment, the link to a Velexis supply source only, the readings' three outcomes and the host column are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.",
+    "apps": ["platform-api", "ota-api", "packages"],
+    "related": [
+      "supply-source",
+      "velexis-amadeus-account",
+      "envelope-encryption",
+      "supplier-connection",
+      "kek-rotation"
+    ],
+    "see": [
+      "platform/backend/migrations/platform/0006_add_supplier_accounts.sql",
+      "platform/docs/data-model.md"
+    ]
+  },
+  {
     "id": "supplier-connection",
     "term": "Supplier connection",
     "aliases": [
@@ -5093,7 +5158,9 @@
       "credential-submission",
       "live-office-request",
       "live-preconditions",
-      "storefront-environment"
+      "storefront-environment",
+      "supply-source",
+      "supplier-account"
     ],
     "see": [
       "platform/backend/src/supplier-connections/connections.service.ts",
@@ -5155,6 +5222,89 @@
       "ota/docs/architecture-booking.md"
     ],
     "classOf": "ErrorType"
+  },
+  {
+    "id": "supply-source",
+    "term": "Supply source",
+    "aliases": [
+      "platform.supply_sources",
+      "supply_sources",
+      "ssr_",
+      "supply id",
+      "sup_",
+      "supply_source_ids",
+      "supplier_environments",
+      "suppliers"
+    ],
+    "category": "travel",
+    "definition": "One supplier used through one account: a Velexis account, which serves every OTA Velexis supplies, or an OTA's own (`platform.supply_sources`, `ssr_…`, platform migration `0005`, PBE-078). It sells only when the supplier's switch in that environment (`supplier_environments.sales_enabled`), the OTA's connection (its `sales_enabled` and status `active`) and the source itself (no `sales_stop`) all allow it; an OTA sees it only through its opaque supply id (`supply_source_ids`, `sup_…`). Since PBE-086 the onboarding item `supply_test` and the go-live precondition `supply_live` ask whether a source of the OTA sells in that environment.",
+    "apps": ["platform-api", "portal", "ota-api"],
+    "related": [
+      "supplier-connection",
+      "supplier-account",
+      "live-preconditions",
+      "onboarding-checklist",
+      "velexis-amadeus-account"
+    ],
+    "see": [
+      "platform/backend/migrations/platform/0005_add_supplier_registry.sql",
+      "platform/backend/src/supplier-connections/supply-selling.ts",
+      "platform/docs/data-model.md"
+    ]
+  },
+  {
+    "id": "support-caller",
+    "term": "Support caller",
+    "aliases": [
+      "PLATFORM_ADMIN_SERVICE_KEY",
+      "support interface",
+      "x-scope: support",
+      "tag Support",
+      "sk_pad_"
+    ],
+    "category": "security",
+    "definition": "The fifth kind of OTA API caller (OBE-196): the platform admin's server with `PLATFORM_ADMIN_SERVICE_KEY` in `X-Api-Key`, accepted only on a direct loopback connection without `X-Forwarded-For` or `X-Forwarded-Host`, like the [[service-key]], whose value it must not share (the API refuses to start). It reaches the tag `Support` alone (`x-scope: support`, paths under `/internal/support/v1/`), with `X-Velexis-Environment` and the role holder's [[end-user-headers]]: the caller guard refuses it every other route with `403 SCOPE_NOT_ALLOWED` (`support_only`) and the scope guard refuses every other caller the tag (`support_operation`). No app calls it yet (PAD-022). The path, the scope value, the key format `sk_pad_` + 48 hex characters and the refusal to start are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.",
+    "apps": ["ota-api", "platform-admin", "deploy"],
+    "related": [
+      "service-key",
+      "support-handoff",
+      "end-user-headers",
+      "x-velexis-environment",
+      "operation-scope",
+      "staff-action",
+      "edge-caller"
+    ],
+    "see": [
+      "ota/backend/src/tenancy/caller-resolver.ts",
+      "ota/backend/src/common/auth/caller.guard.ts",
+      "ota/backend/src/common/auth/scope.guard.ts",
+      "ota/docs/adr/0009-caller-and-tenant-resolution.md"
+    ],
+    "classOf": "CallerType"
+  },
+  {
+    "id": "support-handoff",
+    "term": "Support handoff",
+    "aliases": [
+      "redeemSupportHandoff",
+      "support token",
+      "sho_",
+      "sst_",
+      "support:handoff",
+      "support:session",
+      "platform_staff",
+      "Velexis support"
+    ],
+    "category": "security",
+    "definition": "The one-time grant through which a holder of Velexis staff's reconciliation role opens one booking of an OTA (PADR-0021): the platform stores `support:handoff:<sha256>` for 60 seconds (`createSupportHandoff`, PBE-093, still to come) and the [[support-caller]] redeems it with `redeemSupportHandoff`, which takes it with `GETDEL`, checks its OTA, environment, booking and the account's [[staff-deny-cut-off]], and answers a support token `sst_…` kept as `support:session:<sha256>` for 15 minutes. Every refused handoff answers the same `401 UNAUTHENTICATED` (a booking the OTA does not have in that environment answers `404`), and a redeem writes the [[staff-action]] `support.handoff_redeemed` with the actor `platform_staff` (the platform account, no e-mail, no role), shown to the OTA as \"Velexis support\". The handoff key is the lead's ruling S17 (Proposed (lead); accepted with the owner's go for wave 72 on 2026-11-28, ADR-0030 item 26); the `sho_` and `sst_` formats, the key `support:session:`, the 15 minutes, the one `401` and the actor's name and form are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.",
+    "apps": ["ota-api", "platform-api", "platform-admin", "ota-admin"],
+    "related": ["support-caller", "staff-action", "staff-deny-cut-off", "portal-token", "reconciliation"],
+    "see": [
+      "ota/backend/src/support/support-sessions.ts",
+      "ota/backend/src/support/support.service.ts",
+      "platform/docs/adr/0021-reconciliation-role-ledger-and-cases.md"
+    ],
+    "classOf": "OneTimeToken"
   },
   {
     "id": "suspension",
@@ -5827,7 +5977,7 @@
     "term": "X-Velexis-Environment",
     "aliases": ["environment option", "environment"],
     "category": "api",
-    "definition": "The request header (`test` or `live`) that picks the environment of a console call made with the OTA admin's [[service-key]]: required there (`400 VALIDATION_FAILED` when missing or invalid, and the permission guard checks that the role may open live), and refused with `400` from any other secret key, whose environment is the key's own. The SDK's `environment` option adds it to console operations.",
+    "definition": "The request header (`test` or `live`) that picks the environment of a console call made with the OTA admin's [[service-key]]: required there (`400 VALIDATION_FAILED` when missing or invalid, and the permission guard checks that the role may open live), and refused with `400` from any other secret key, whose environment is the key's own. The [[support-caller]] must send it too (OBE-196). The SDK's `environment` option adds it to console operations.",
     "apps": ["ota-admin", "ota-api", "sdk"],
     "related": [
       "service-key",
@@ -5835,7 +5985,8 @@
       "environment-switch",
       "console-scope",
       "server-mode",
-      "staff-role"
+      "staff-role",
+      "support-caller"
     ],
     "see": ["ota/backend/src/common/auth/tenant.guard.ts", "ota/sdk/src/internal/session.js"],
     "classOf": "HttpHeader"

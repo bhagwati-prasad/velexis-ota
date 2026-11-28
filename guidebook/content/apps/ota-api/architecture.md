@@ -35,7 +35,7 @@ components
 | `account` | Profile, deletion; [[customer-erasure]] job | `customers` and children | API; erasure in worker |
 | `storefront` | `storefront.get`, published pages, public images | `storefront_settings`, `storefront_pages`, `storefront_assets` | API |
 | `reference` | Airports, airlines, countries, currencies | `reference.*` | API |
-| `shopping` | Search, results/facets, offers, upsell, priced offers, ancillaries, fare rules, purge | `flight_searches`, `flight_offers`, `offer_upsells`, `priced_offers` | API (+ purge in worker) |
+| `shopping` | Search, results/facets, offers, upsell, priced offers, ancillaries, fare rules, purge | `flight_searches`, `flight_search_sources` (0007), `flight_offers`, `offer_upsells`, `priced_offers` | API (+ purge in worker) |
 | `pricing` | Markup and fee engine, card fees | `markup_rules`, `fee_rules` | both |
 | `checkout` | Checkout aggregate, expiry job | `checkouts`, `checkout_*` | both |
 | `payments` | [[payment-gateway]] (Stripe in three [[account-mode]]s, airline card), webhooks, Stripe events, capture/void/refund jobs, authorisation watch | `payments`, `payment_events`, `refunds` | both |
@@ -43,7 +43,8 @@ components
 | `documents` | Itinerary and e-ticket receipt PDFs, [[signed-url]] downloads | `booking_documents` | both |
 | `notifications` | [[outbox]], templates, renderer, SMTP mailer, [[staff-alert]] recipients | `notifications`, `notification_templates` | both (send: worker) |
 | `supply/adapters/amadeus` | The only Amadeus caller (the folder `src/amadeus` until OBE-111): connection resolver, token provider, [[rate-limit-bucket]]s, timeouts, error mapper; each call writes a [[supplier-request]] row through the common call log `supply/supplier-requests.repository.ts` | `supplier_requests` | both |
-| `console` | Console bookings, [[pnr-import]], queues, customers, supplier log, [[raw-amadeus]], payments; [[staff-action]] writer; review closure; [[queue-poller]] | `staff_actions`, `queue_snapshots` | API (+ poller in worker) |
+| `console` | Console bookings, [[pnr-import]], queues, customers, supplier log, [[raw-amadeus]], payments; the Amadeus tools gate (`amadeus-tools.guard.ts`, OBE-106); [[staff-action]] writer; review closure; [[queue-poller]] | `staff_actions`, `queue_snapshots` | API (+ poller in worker) |
+| `support` | The support interface of the platform admin's [[support-caller]] (OBE-196, the tag `Support`): `redeemSupportHandoff` takes a one-time [[support-handoff]] from Redis and opens a support token; no app calls it yet (PAD-022) | `staff_actions` (actor `platform_staff`) | API |
 | `settings` | Markup and fee rules, storefront settings, pages, assets, templates | settings tables | API |
 | `provisioning` | [[ota-tenant-ops]] consumer, seeds, [[platform-tenant-events]] producer | whole schema (DDL as `velexis_provisioner`) | worker |
 | `jobs` | Schedulers, per-tenant [[fan-out]], retention | many | worker |
@@ -77,7 +78,10 @@ er-customers-settings-ops
   ([[vx-invalidate]]). The OTA role cannot write them; only the development `dev:seed` writes them, as migrator.
 - **Migrations** `repo:ota/backend/migrations/tenant`: `0001_baseline` (byte copy of the reference DDL), `0002` MVP
   deltas (airline card, pricing mode, reconciliation columns, settings columns, assets, pages), `0003` sync claim,
-  `0004` card fee lines, `0005` cancellation claim + calling-code CHECKs. Each schema keeps its own
+  `0004` card fee lines, `0005` cancellation claim + calling-code CHECKs, `0006` reserved for OBE-105 (M6; on an
+  existing schema it applies after `0007` and the later files), `0007` the supply source of offers and priced offers
+  and the table `flight_search_sources` (OBE-113), `0008` the `staff_actions` actor `platform_staff` of the support
+  interface (OBE-196: both actor CHECKs replaced, added `NOT VALID` and then validated). Each schema keeps its own
   `schema_migrations`; the platform mirrors it from `tenant.provisioned` / `tenant.migrated`.
 - **Ids** are [[prefixed-id]]s with a CSPRNG ULID (`bkg_`, `chk_`, `pay_`, …); `srch_`, `off_`, `prc_`, `chk_`, `pay_`
   are capability ids for guests. **Money** is `numeric(12,2)` + `char(3)`, computed with decimal.js
@@ -90,7 +94,10 @@ er-customers-settings-ops
   `apikey:*`, `member:*`, `conn:*` (60 s); `amadeus:token:<credId>:<env>`, `amadeus:tokenlock:*`,
   `amadeus:badcred:*`, `rl:amadeus:cred|ten:*`; `t:…:sf:<locale>`, `t:…:pages:<locale>` (5 min); `t:…:search:<sha256>`
   (30 s); `t:…:cxq:<bookingId>` (10 min); `t:…:ac:chk:*`, `ac:declines`, `ac:suspended`; `t:…:authfail:*`;
-  `t:…:cust:<id>`; `staffsess:*`, `staffdeny:*`, `ptk:*`, `apikey:used:*`; `rl:ota_*` (throttler).
+  `t:…:cust:<id>`; `staffsess:*`, `staffdeny:*`, `ptk:*`, `apikey:used:*`; `support:handoff:<sha256>` (60 s, taken
+  with `GETDEL`) and `support:session:<sha256>` (15 min) of the support interface (OBE-196; the key
+  `support:session:` and its 15 minutes are Proposed (lead), made after the owner's go for wave 72 and named in the
+  wave's report, where the owner may change it); `rl:ota_*` (throttler).
 - **Queues** (`repo:ota/backend/src/common/queues/queue-names.ts`, prefix `vx`, 5 attempts with exponential backoff
   from 30 s, failed jobs kept 30 days, completed 1 day / 1 hour for `ota-maintenance`): `ota-tenant-ops`,
   `platform-tenant-events` (produced), `ota-stripe-events`, `ota-payments`, `ota-bookings`, `ota-ticketing`,
@@ -143,6 +150,13 @@ Console sign-in and a staff action (`repo:ota/backend/src/identity/staff/staff-a
 
 ```diagram
 seq-console-sso-issue
+```
+
+The support interface (OBE-196, `repo:ota/backend/src/support/support.service.ts`): the platform admin's
+[[support-caller]] trades a one-time [[support-handoff]] for a support token of one booking. Nothing calls it yet:
+
+```diagram
+seq-support-redeem
 ```
 
 Stripe webhooks (`repo:ota/backend/src/payments/webhooks/webhook-receiver.service.ts`):
@@ -248,8 +262,11 @@ platform-api/tenant-states
 
 - **Callers** (`repo:ota/backend/src/tenancy/caller-resolver.ts`, `repo:ota/backend/src/common/auth`): the
   [[edge-secret]] and the [[service-key]] are compared in constant time before any lookup; the service key is accepted
-  only on a direct loopback connection without `X-Forwarded-For`; a request with both an edge header and an API key
-  is refused; [[publishable-key]]s answer CORS only for their allowed origins, except their `403 ORIGIN_NOT_ALLOWED`,
+  only on a direct loopback connection without `X-Forwarded-For`; the platform admin's `PLATFORM_ADMIN_SERVICE_KEY`
+  ([[support-caller]], OBE-196) the same way, and it opens the tag `Support` and nothing else
+  (`403 SCOPE_NOT_ALLOWED`, `support_only`, from the caller guard, before any other guard), while the scope guard
+  refuses every other caller the tag (`support_operation`); a request with both an edge header and an API key is
+  refused; [[publishable-key]]s answer CORS only for their allowed origins, except their `403 ORIGIN_NOT_ALLOWED`,
   which is opened to the refused origin so that a browser page can read it (`allowCorsRefusal` in
   `repo:ota/backend/src/common/http/cors.ts`; an unknown, revoked or expired key's `401` stays closed); [[key-scope]]s
   decide customer vs console scope.
@@ -301,6 +318,7 @@ The API and the worker validate separate schemas. Template: `repo:ota/backend/.e
 | `MASTER_KEY_DIR`, `MASTER_KEY_CURRENT` | both | Envelope encryption keys (`local:v<N>`) |
 | `API_KEY_PEPPER_FILE`, `JWT_PRIVATE_KEY_FILE`, `JWT_PREVIOUS_PUBLIC_KEY_FILE`, `DOCUMENT_URL_KEY_FILE` | API | Key HMAC pepper, Ed25519 signing key (+ previous public key during rotation), signed-URL key; files mode 0400/0600 |
 | `VELEXIS_EDGE_SECRET`, `OTA_ADMIN_SERVICE_KEY` | API | Storefront edge credential (same as Caddy), OTA admin service key |
+| `PLATFORM_ADMIN_SERVICE_KEY` | API | The platform admin's key of the support interface ([[support-caller]], OBE-196): the rules of `OTA_ADMIN_SERVICE_KEY`, a different value (the API refuses to start on equal keys; that refusal and the key form `sk_pad_` are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it), the same value as `platform-admin.env` |
 | `PUBLIC_OTA_API_URL`, `PUBLIC_OTA_ADMIN_URL`, `STOREFRONT_BASE_DOMAIN` | API / worker | Absolute URLs, staff alert links, `<key>.<base>` hosts |
 | `SMTP_URL`, `MAIL_FROM`, `OPS_ALERT_EMAIL` | worker (ops: both) | E-mail sending and the last-resort alert address |
 | `STRIPE_SECRET_KEY_TEST\|LIVE`, `STRIPE_PUBLISHABLE_KEY_TEST\|LIVE` | both | Velexis Stripe account per environment (empty: no card method) |

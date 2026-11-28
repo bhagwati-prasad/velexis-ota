@@ -64,7 +64,12 @@
       "label": "Caller type",
       "parent": "Role",
       "description": "A kind of program calling the OTA API, recognised by `tenancy/` before any tenant lookup (ota/docs/architecture.md §3.1).",
-      "examples": ["Storefront edge", "Publishable key", "OTA admin service key"]
+      "examples": [
+        "Storefront edge",
+        "Publishable key",
+        "OTA admin service key",
+        "Platform admin support caller"
+      ]
     },
     {
       "id": "DatabaseRole",
@@ -567,7 +572,7 @@
       "id": "ApiOperation",
       "label": "API operation",
       "parent": "Endpoint",
-      "description": "One operation of an OpenAPI document, named by its `operationId` (platform: 145, OTA: 189).",
+      "description": "One operation of an OpenAPI document, named by its `operationId` (platform: 145, OTA: 137).",
       "examples": ["createTenant", "completeCheckout"]
     },
     {
@@ -724,7 +729,7 @@
       "id": "ServiceKey",
       "label": "Service key",
       "parent": "ApiKey",
-      "description": "The OTA admin's first-party console credential (`OTA_ADMIN_SERVICE_KEY`), accepted on direct loopback calls only."
+      "description": "A first-party server's own key, accepted on direct loopback calls only: the OTA admin's console credential (`OTA_ADMIN_SERVICE_KEY`) and, since OBE-196, the platform admin's key of the support interface (`PLATFORM_ADMIN_SERVICE_KEY`)."
     },
     {
       "id": "Token",
@@ -2771,6 +2776,13 @@
       "class": "TenantTable",
       "app": "ota-api",
       "term": "flight-offer"
+    },
+    {
+      "id": "table-tenant-flight-search-sources",
+      "label": "tenant_<key>.flight_search_sources",
+      "class": "TenantTable",
+      "app": "ota-api",
+      "term": "flight-search"
     },
     {
       "id": "table-tenant-priced-offers",
@@ -5575,6 +5587,83 @@
       "label": "Signed Stripe event (webhook)",
       "class": "Event",
       "term": "signed-stripe-event"
+    },
+    {
+      "id": "caller-support",
+      "label": "Platform admin server (support caller, loopback; OBE-196)",
+      "class": "CallerType",
+      "app": "ota-api",
+      "term": "support-caller"
+    },
+    {
+      "id": "key-platform-admin-service",
+      "label": "PLATFORM_ADMIN_SERVICE_KEY",
+      "class": "ServiceKey",
+      "app": "platform-admin",
+      "term": "support-caller"
+    },
+    {
+      "id": "eg-ota-support",
+      "label": "OTA API: Support",
+      "class": "EndpointGroup",
+      "app": "ota-api",
+      "term": "support-caller"
+    },
+    {
+      "id": "tok-support-handoff",
+      "label": "Support handoff sho_... (60 s, single use; PBE-093 issues it)",
+      "class": "OneTimeToken",
+      "app": "platform-api",
+      "term": "support-handoff"
+    },
+    {
+      "id": "tok-support-session",
+      "label": "Support token sst_... (15 min, one booking)",
+      "class": "Token",
+      "app": "ota-api",
+      "term": "support-handoff"
+    },
+    {
+      "id": "rk-support-handoff",
+      "label": "support:handoff:<sha256> (60 s, GETDEL)",
+      "class": "RedisKeyFamily",
+      "app": "ota-api",
+      "term": "support-handoff"
+    },
+    {
+      "id": "rk-support-session",
+      "label": "support:session:<sha256> (15 min)",
+      "class": "RedisKeyFamily",
+      "app": "ota-api",
+      "term": "support-handoff"
+    },
+    {
+      "id": "table-platform-supply-sources",
+      "label": "platform.supply_sources",
+      "class": "PlatformTable",
+      "app": "platform-api",
+      "term": "supply-source"
+    },
+    {
+      "id": "table-platform-supplier-accounts",
+      "label": "platform.supplier_accounts",
+      "class": "PlatformTable",
+      "app": "platform-api",
+      "term": "supplier-account"
+    },
+    {
+      "id": "table-platform-supplier-wallet-readings",
+      "label": "platform.supplier_wallet_readings",
+      "class": "PlatformTable",
+      "app": "platform-api",
+      "term": "supplier-account"
+    },
+    {
+      "id": "tool-pkfare-stub",
+      "label": "PKFare recorder @velexis/pkfare-stub (pnpm pkfare:record)",
+      "class": "Tool",
+      "app": "packages",
+      "term": "pkfare-recorder"
     }
   ],
   "assertions": [
@@ -16702,6 +16791,161 @@
       "subject": "wf-e2e",
       "property": "integratesWith",
       "object": "svc-github"
+    },
+    {
+      "subject": "app-ota-api",
+      "property": "acceptsCaller",
+      "object": "caller-support"
+    },
+    {
+      "subject": "app-ota-api",
+      "property": "exposesGroup",
+      "object": "eg-ota-support"
+    },
+    {
+      "subject": "eg-ota-support",
+      "property": "allowedFor",
+      "object": "caller-support"
+    },
+    {
+      "subject": "eg-ota-support",
+      "property": "definedIn",
+      "object": "contract-ota-openapi"
+    },
+    {
+      "subject": "eg-ota-support",
+      "property": "touchesTable",
+      "object": "table-tenant-staff-actions"
+    },
+    {
+      "subject": "eg-ota-support",
+      "property": "reads",
+      "object": "rk-support-handoff"
+    },
+    {
+      "subject": "eg-ota-support",
+      "property": "writes",
+      "object": "rk-support-session"
+    },
+    {
+      "subject": "key-platform-admin-service",
+      "property": "carriedIn",
+      "object": "hdr-x-api-key"
+    },
+    {
+      "subject": "key-platform-admin-service",
+      "property": "issuedBy",
+      "object": "app-deploy"
+    },
+    {
+      "subject": "ops-provision-vm",
+      "property": "provides",
+      "object": "key-platform-admin-service"
+    },
+    {
+      "subject": "tok-support-handoff",
+      "property": "storedIn",
+      "object": "rk-support-handoff"
+    },
+    {
+      "subject": "tok-support-session",
+      "property": "storedIn",
+      "object": "rk-support-session"
+    },
+    {
+      "subject": "tok-support-session",
+      "property": "issuedBy",
+      "object": "app-ota-api"
+    },
+    {
+      "subject": "rk-support-handoff",
+      "property": "containedIn",
+      "object": "redis-server"
+    },
+    {
+      "subject": "rk-support-session",
+      "property": "containedIn",
+      "object": "redis-server"
+    },
+    {
+      "subject": "table-platform-supply-sources",
+      "property": "containedIn",
+      "object": "schema-platform"
+    },
+    {
+      "subject": "table-platform-supplier-accounts",
+      "property": "containedIn",
+      "object": "schema-platform"
+    },
+    {
+      "subject": "table-platform-supplier-wallet-readings",
+      "property": "containedIn",
+      "object": "schema-platform"
+    },
+    {
+      "subject": "table-platform-supplier-accounts",
+      "property": "referencesTable",
+      "object": "table-platform-supply-sources"
+    },
+    {
+      "subject": "table-platform-supplier-wallet-readings",
+      "property": "referencesTable",
+      "object": "table-platform-supplier-accounts"
+    },
+    {
+      "subject": "table-platform-supplier-connections",
+      "property": "referencesTable",
+      "object": "table-platform-supply-sources"
+    },
+    {
+      "subject": "table-platform-amadeus-accounts",
+      "property": "referencesTable",
+      "object": "table-platform-supply-sources"
+    },
+    {
+      "subject": "app-platform-api",
+      "property": "owns",
+      "object": "table-platform-supply-sources"
+    },
+    {
+      "subject": "app-platform-api",
+      "property": "owns",
+      "object": "table-platform-supplier-accounts"
+    },
+    {
+      "subject": "app-platform-api",
+      "property": "owns",
+      "object": "table-platform-supplier-wallet-readings"
+    },
+    {
+      "subject": "kek-local-v1",
+      "property": "encryptsDataIn",
+      "object": "table-platform-supplier-accounts"
+    },
+    {
+      "subject": "app-packages",
+      "property": "provides",
+      "object": "tool-pkfare-stub"
+    },
+    {
+      "subject": "tool-pkfare-stub",
+      "property": "importsLibrary",
+      "object": "pkg-config"
+    },
+    {
+      "subject": "tool-pkfare-stub",
+      "property": "importsLibrary",
+      "object": "pkg-logger"
+    },
+    {
+      "subject": "table-tenant-flight-search-sources",
+      "property": "containedIn",
+      "object": "schema-tenant"
+    },
+    {
+      "subject": "table-tenant-flight-search-sources",
+      "property": "referencesTable",
+      "object": "table-tenant-flight-searches"
     }
   ]
 }

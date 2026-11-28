@@ -14,7 +14,8 @@ Two halves, one guide:
   ([[tenant-tx]], [[platform-db]]) and migrations ([[migration-runner]]), one error model ([[error-catalogue]],
   [[app-error]], [[error-envelope]]), the API contract types ([[operations-index]], [[job-envelope]]) and test support
   ([[test-template-database]]).
-- **Half B — tools (`repo:tools`).** The [[amadeus-stub]] (a fake Amadeus on port 4900), the Playwright
+- **Half B — tools (`repo:tools`).** The [[amadeus-stub]] (a fake Amadeus on port 4900), the [[pkfare-recorder]]
+  (`pnpm pkfare:record`, PKFare's sandbox, X-056), the Playwright
   [[e2e-stack]], the [[reference-data-snapshot]] and its [[reference-loader]], CI's own checks
   ([[check-package-json]], [[check-no-hardcoded-hosts]], [[repository-guards]], [[pci-refs-checker]]),
   [[plan-lint]], the [[platform-smoke]] performance test and [[dev-keys]].
@@ -37,6 +38,7 @@ neighbours
 | `@velexis/api-types` | `repo:packages/api-types` | Types generated from both OpenAPI documents, operations index, queue messages | Inside every app (types erased) |
 | `@velexis/testing` | `repo:packages/testing` | Test databases, Redis, clock, builders, response check, Mailpit, stub, Stripe | Never (devDependency only) |
 | `@velexis/amadeus-stub` | `repo:tools/amadeus-stub` | Amadeus OAuth + 12 operations from fixtures, scenarios | Never (refuses production) |
+| `@velexis/pkfare-stub` | `repo:tools/pkfare-stub` | The PKFare sandbox recorder `pnpm pkfare:record` (X-056); X-058 adds the fake server | Never (refuses CI and production) |
 | `@velexis/e2e` | `repo:tools/e2e` | Playwright journeys against the built stack | Never |
 | `@velexis/reference-data` | `repo:tools/reference-data` | Vendored airports/airlines/… CSVs + loader | Loader runs at deploy |
 | `tools/ci`, `tools/plan-lint` | `repo:tools/ci`, `repo:tools/plan-lint` | CI checks, plan validation and progress | Never |
@@ -189,6 +191,24 @@ Every route of the stub, what to try and what should happen (fixtures under `rep
 flow-drive-stub
 ```
 
+#### PKFare recorder (`pnpm pkfare:record`)
+
+The [[pkfare-recorder]] (`repo:tools/pkfare-stub/README.md`, X-056) records one answer of PKFare's sandbox as a
+fixture. No fixture is committed yet (X-057 records the set) and no fake server exists yet (X-058); the tests need no
+credentials and no network beyond the loopback.
+
+| What to try | Command | What should happen |
+|---|---|---|
+| The tests | `pnpm --filter @velexis/pkfare-stub test` | The recorder against a server of the test on `127.0.0.1`, with made-up ids and keys; no real call |
+| Without credentials | `pnpm pkfare:record WalletBalance` | Exit 1, naming every missing `PKFARE_RECORD_*` variable and never a value |
+| In CI | `CI=1 pnpm pkfare:record WalletBalance` | Refused at once (also when `APP_ENV` or `NODE_ENV` is `production`) |
+| Another host | `PKFARE_RECORD_BASE_URL` anything but `https://api.pkfare.com` | Refused before any request |
+| A request file inside the repository, or one with an `authentication` object | `--request ./x.json` | Refused: the credentials come from the environment only, and the request file stays outside the repository |
+
+`PKFARE_RECORD_SIGNATURE` (`legacy` or `v2`) has no default, because the signature mode of Velexis's Partner ID is not
+known (PKF-007 of `repo:ota/docs/suppliers/pkfare-facts.md`). Sandbox credentials only, in your git-ignored
+`.env.local`: the host check stops a wrong host, not production credentials.
+
 #### Playwright end-to-end harness (`pnpm test:e2e`)
 
 | [[playwright-project]] | Specs | Base URL | Needs |
@@ -279,6 +299,21 @@ flow-run-e2e
 flow-record-fixture
 ```
 
+#### … record a PKFare fixture
+
+1. Put your own PKFare **sandbox** credentials in the git-ignored `.env.local` (root or `tools/pkfare-stub`):
+   `PKFARE_RECORD_SIGNATURE`, `PKFARE_RECORD_PARTNER_ID`, `PKFARE_RECORD_BASE_URL=https://api.pkfare.com`, and
+   `PKFARE_RECORD_KEY` (legacy) or `PKFARE_RECORD_KEY_ID` + `PKFARE_RECORD_SECRET` (v2). Never on a command line,
+   never in a committed file.
+2. Write the request body, without its `authentication` object, to a JSON file outside the repository.
+3. Run `pnpm pkfare:record <operation> --request <file> [--scenario <name>] [--set <n>]`, for example
+   `pnpm pkfare:record Shopping --request ~/pkfare/shopping.json`.
+4. Expect the operation, the host, the mode, the status, PKFare's error code, the duration, the counts of kept and
+   scrubbed values and the file `tools/pkfare-stub/fixtures/<folder>/<scenario>.json`, and never a credential, a
+   signature, a header or a body. A credential, a signature, a document number or a card number found in the answer
+   stops it (exit 1, nothing written) and names where, never the value.
+5. Read the file before you commit it (X-057 lists and scans the set).
+
 #### … fix or refresh reference data
 
 ```diagram
@@ -324,10 +359,10 @@ Note the OTA backend's own `tenantTx` wrapper uses a 15 s statement timeout, not
 
 ```bug-hunt
 **Migrations and ledgers.** Compare files and ledgers:
-`SELECT id, status, checksum FROM platform.schema_migrations ORDER BY id;` (expect 0001–0004 and
+`SELECT id, status, checksum FROM platform.schema_migrations ORDER BY id;` (expect 0001–0006 and
 `R__ota_read_access`), `SELECT id FROM reference.schema_migrations;` (0001_baseline),
-`SELECT id, status FROM tenant_demo.schema_migrations ORDER BY id;` (0001–0005). Every tenant schema should be at the
-same last id. A `status` other than `applied`, or an exit code `2` (checksum mismatch: someone edited a merged file),
+`SELECT id, status FROM tenant_demo.schema_migrations ORDER BY id;` (0001–0005, 0007 and 0008; 0006 is reserved for
+OBE-105). Every tenant schema should be at the same last id. A `status` other than `applied`, or an exit code `2` (checksum mismatch: someone edited a merged file),
 is a finding. `platform.tenant_schema_migrations` is written by the platform worker from events, not by the runner:
 if it lags behind the tenant ledgers, check the `platform-tenant-events` queue.
 ```

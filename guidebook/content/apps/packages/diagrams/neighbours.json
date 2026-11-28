@@ -147,6 +147,14 @@
       "detail": "Amadeus OAuth + 12 operations, validated against `docs/amadeus-api/`, scenarios by header."
     },
     {
+      "id": "pkfarestub",
+      "label": "@velexis/pkfare-stub (pnpm pkfare:record)",
+      "group": "devonly",
+      "kind": "external",
+      "term": "pkfare-recorder",
+      "detail": "The PKFare sandbox recorder (X-056): one signed request with a person's own sandbox credentials, allow-list scrubbing, never in CI. X-058 adds the fake server."
+    },
+    {
       "id": "refdata",
       "label": "@velexis/reference-data",
       "group": "tools",
@@ -325,6 +333,18 @@
       "to": "stub",
       "label": "starts dist/cli.js",
       "kind": "async"
+    },
+    {
+      "from": "pkfarestub",
+      "to": "config",
+      "label": "defineConfig, .env.local",
+      "kind": "sync"
+    },
+    {
+      "from": "pkfarestub",
+      "to": "logger",
+      "label": "holdsCardNumber",
+      "kind": "sync"
     },
     {
       "from": "e2e",

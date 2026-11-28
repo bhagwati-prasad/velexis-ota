@@ -23,7 +23,7 @@
       "label": "tenancy",
       "group": "edge",
       "kind": "lib",
-      "detail": "`src/tenancy`: caller and tenant resolution (edge, `pk_`/`sk_` keys, service key), read-only platform repository + 60 s Redis caches, `vx:invalidate` subscriber, `TenantContext`, `tenantTx`.",
+      "detail": "`src/tenancy`: caller and tenant resolution (edge, `pk_`/`sk_` keys, service key and, since OBE-196, the platform admin's support key), read-only platform repository + 60 s Redis caches, `vx:invalidate` subscriber, `TenantContext`, `tenantTx`.",
       "term": "tenant-tx"
     },
     {
@@ -117,7 +117,15 @@
       "label": "console",
       "group": "console",
       "kind": "api",
-      "detail": "`src/console`: console bookings, PNR lookup/import, queues, customers, supplier log, raw Amadeus reads, payments; `staff_actions` writer; review closure; queue poller."
+      "detail": "`src/console`: console bookings, PNR lookup/import, queues, customers, supplier log, raw Amadeus reads, payments; the Amadeus tools gate (OBE-106: `403 FEATURE_DISABLED` without an Amadeus connection of the OTA's own); `staff_actions` writer; review closure; queue poller."
+    },
+    {
+      "id": "support",
+      "label": "support",
+      "group": "console",
+      "kind": "api",
+      "term": "support-caller",
+      "detail": "`src/support` (OBE-196): the tag `Support`, served only to the platform admin's support caller; `redeemSupportHandoff` takes a one-time handoff from Redis (`GETDEL`), opens a 15-minute support token and writes a `staff_actions` row with the actor `platform_staff`. Nothing calls it yet (PAD-022)."
     },
     {
       "id": "settings",
@@ -173,6 +181,8 @@
     { "from": "jobs", "to": "shopping", "label": "purge", "kind": "async" },
     { "from": "jobs", "to": "notifications", "label": "sweep", "kind": "async" },
     { "from": "jobs", "to": "console", "label": "queue poller", "kind": "async" },
+    { "from": "support", "to": "console", "label": "staff_actions writer", "kind": "sync" },
+    { "from": "support", "to": "tenancy", "label": "tenantTx", "kind": "sync" },
     { "from": "jobs", "to": "account", "label": "erasure", "kind": "async" },
     { "from": "provisioning", "to": "tenancy", "label": "", "kind": "sync" },
     { "from": "amadeus", "to": "tenancy", "label": "connections", "kind": "sync" },

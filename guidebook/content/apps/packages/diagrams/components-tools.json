@@ -2,11 +2,15 @@
   "id": "components-tools",
   "type": "component",
   "title": "Inside the tools (tools/*)",
-  "caption": "Workspace packages: amadeus-stub, e2e, reference-data. Plain Node folders without package.json: ci, perf, plan-lint, dev.",
+  "caption": "Workspace packages: amadeus-stub, pkfare-stub (the PKFare recorder, X-056), e2e, reference-data. Plain Node folders without package.json: ci, perf, plan-lint, dev.",
   "groups": [
     {
       "id": "stub",
       "label": "tools/amadeus-stub"
+    },
+    {
+      "id": "pkfare",
+      "label": "tools/pkfare-stub"
     },
     {
       "id": "e2e",
@@ -85,6 +89,21 @@
       "group": "stub",
       "kind": "db",
       "detail": "JSON fixtures per API and scenario."
+    },
+    {
+      "id": "pkrecord",
+      "label": "record.ts / scrub.ts (pnpm pkfare:record)",
+      "group": "pkfare",
+      "kind": "lib",
+      "term": "pkfare-recorder",
+      "detail": "Manual recording from PKFare's sandbox with a person's own sandbox credentials (`PKFARE_RECORD_*`), legacy or Signature V2; synthetic travellers, allow-list scrubbing and a search for every credential, signature, document and card number before writing; refuses CI, production and any other host."
+    },
+    {
+      "id": "pkfixtures",
+      "label": "fixtures/",
+      "group": "pkfare",
+      "kind": "db",
+      "detail": "`fixtures/<folder>/<scenario>.json`; no fixture is committed yet (X-057 records the set; X-058 adds the fake server)."
     },
     {
       "id": "pwcfg",
@@ -217,6 +236,13 @@
       "detail": "Only `record` calls it, by hand."
     },
     {
+      "id": "pkfare",
+      "label": "PKFare sandbox (api.pkfare.com)",
+      "group": "ext",
+      "kind": "external",
+      "detail": "Only `pkfare:record` calls it, by hand: one POST, no retry, no redirect, within 60 s."
+    },
+    {
       "id": "optd",
       "label": "OpenTravelData + Unicode CLDR",
       "group": "ext",
@@ -277,6 +303,18 @@
     {
       "from": "record",
       "to": "fixtures",
+      "label": "writes scrubbed",
+      "kind": "data"
+    },
+    {
+      "from": "pkrecord",
+      "to": "pkfare",
+      "label": "manual, signed",
+      "kind": "sync"
+    },
+    {
+      "from": "pkrecord",
+      "to": "pkfixtures",
       "label": "writes scrubbed",
       "kind": "data"
     },

@@ -2,7 +2,7 @@
   "id": "platform-er",
   "type": "er",
   "title": "The platform schema",
-  "caption": "Tables of schema `platform` (migrations 0001-0004 under platform/backend/migrations/platform). Only the key and status columns are shown; see packages/db/src/generated/platform.ts for every column. The OTA role reads tenants, tenant_domains, api_keys, api_key_tenant_grants, tenant_memberships, plans, supplier_connections, payment_provider_connections, amadeus_accounts, amadeus_offices and some columns of accounts.",
+  "caption": "Tables of schema `platform` (migrations 0001-0006 under platform/backend/migrations/platform). Only the key and status columns are shown; see packages/db/src/generated/platform.ts for every column. The OTA role reads tenants, tenant_domains, api_keys, api_key_tenant_grants, tenant_memberships, plans, supplier_connections, payment_provider_connections, amadeus_accounts, amadeus_offices and some columns of accounts, and since 0005 and 0006 listed columns of supplier_environments, supply_sources, supply_source_ids and supplier_accounts (never suppliers or supplier_wallet_readings).",
   "entities": [
     {
       "id": "accounts",
@@ -773,6 +773,11 @@
           "type": "bytea"
         },
         {
+          "name": "supply_source_id",
+          "type": "text (0005)",
+          "key": "uk"
+        },
+        {
           "name": "status",
           "type": "pending_verification|active|invalid_credentials|disabled"
         },
@@ -857,12 +862,208 @@
           "type": "bytea"
         },
         {
+          "name": "provider",
+          "type": "text (0005: FK suppliers)",
+          "key": "fk"
+        },
+        {
+          "name": "supply_source_id",
+          "type": "text (0005)",
+          "key": "fk"
+        },
+        {
+          "name": "sales_enabled",
+          "type": "boolean (0005, per-tenant switch)"
+        },
+        {
           "name": "status",
           "type": "pending_verification|active|invalid_credentials|disabled"
         },
         {
           "name": "version",
           "type": "int"
+        }
+      ]
+    },
+    {
+      "id": "suppliers",
+      "label": "platform.suppliers",
+      "schema": "platform",
+      "fields": [
+        {
+          "name": "id",
+          "type": "text amadeus|pkfare",
+          "key": "pk"
+        },
+        {
+          "name": "name",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "supplier_environments",
+      "label": "platform.supplier_environments",
+      "schema": "platform",
+      "fields": [
+        {
+          "name": "supplier_id",
+          "type": "text",
+          "key": "pk"
+        },
+        {
+          "name": "environment",
+          "type": "test|live",
+          "key": "pk"
+        },
+        {
+          "name": "sales_enabled",
+          "type": "boolean (global switch)"
+        },
+        {
+          "name": "version",
+          "type": "int"
+        }
+      ]
+    },
+    {
+      "id": "supply_sources",
+      "label": "platform.supply_sources",
+      "schema": "platform",
+      "fields": [
+        {
+          "name": "id",
+          "type": "text ssr_…",
+          "key": "pk"
+        },
+        {
+          "name": "supplier_id",
+          "type": "text",
+          "key": "fk"
+        },
+        {
+          "name": "environment",
+          "type": "test|live"
+        },
+        {
+          "name": "credential_source",
+          "type": "velexis|tenant"
+        },
+        {
+          "name": "tenant_id",
+          "type": "text (own sources)",
+          "key": "fk"
+        },
+        {
+          "name": "sales_stop",
+          "type": "staff|wallet_watch|balance_refusal"
+        },
+        {
+          "name": "version",
+          "type": "int"
+        }
+      ]
+    },
+    {
+      "id": "supply_source_ids",
+      "label": "platform.supply_source_ids",
+      "schema": "platform",
+      "fields": [
+        {
+          "name": "supply_id",
+          "type": "text sup_… (16 random)",
+          "key": "pk"
+        },
+        {
+          "name": "supply_source_id",
+          "type": "text",
+          "key": "fk"
+        },
+        {
+          "name": "retired_at",
+          "type": "timestamptz (NULL = current)"
+        }
+      ]
+    },
+    {
+      "id": "supplier_accounts",
+      "label": "platform.supplier_accounts",
+      "schema": "platform",
+      "fields": [
+        {
+          "name": "id",
+          "type": "text sac_…",
+          "key": "pk"
+        },
+        {
+          "name": "supplier_id",
+          "type": "text (never amadeus)"
+        },
+        {
+          "name": "environment",
+          "type": "test|live"
+        },
+        {
+          "name": "host",
+          "type": "text"
+        },
+        {
+          "name": "partner_id",
+          "type": "text"
+        },
+        {
+          "name": "partner_key_ciphertext",
+          "type": "bytea"
+        },
+        {
+          "name": "signature_key_id / signature_secret_ciphertext",
+          "type": "text / bytea"
+        },
+        {
+          "name": "status",
+          "type": "pending_verification|active|invalid_credentials|disabled"
+        },
+        {
+          "name": "wallet_currency / wallet_floor / wallet_warning_level",
+          "type": "char(3) / numeric(12,2)"
+        },
+        {
+          "name": "supply_source_id",
+          "type": "text",
+          "key": "uk"
+        },
+        {
+          "name": "version",
+          "type": "int"
+        }
+      ]
+    },
+    {
+      "id": "supplier_wallet_readings",
+      "label": "platform.supplier_wallet_readings",
+      "schema": "platform",
+      "fields": [
+        {
+          "name": "id",
+          "type": "text swr_…",
+          "key": "pk"
+        },
+        {
+          "name": "supplier_account_id",
+          "type": "text",
+          "key": "fk"
+        },
+        {
+          "name": "read_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "outcome",
+          "type": "balance|rejected|unavailable"
+        },
+        {
+          "name": "balance / currency",
+          "type": "numeric(12,2) / char(3) (balance only)"
         }
       ]
     },
@@ -1295,6 +1496,54 @@
       "from": "amadeus_accounts",
       "to": "supplier_connections",
       "label": "velexis source",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "suppliers",
+      "to": "supplier_environments",
+      "label": "switch per environment",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "suppliers",
+      "to": "supply_sources",
+      "label": "supplier_id",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "supply_sources",
+      "to": "supply_source_ids",
+      "label": "every supply id, one current",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "supply_sources",
+      "to": "supplier_connections",
+      "label": "supply_source_id (0005)",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "supply_sources",
+      "to": "amadeus_accounts",
+      "label": "the account's source",
+      "cardinality": "1-1"
+    },
+    {
+      "from": "supply_sources",
+      "to": "supplier_accounts",
+      "label": "the account's velexis source (0006)",
+      "cardinality": "1-1"
+    },
+    {
+      "from": "supplier_accounts",
+      "to": "supplier_wallet_readings",
+      "label": "balance reads (RESTRICT)",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "tenants",
+      "to": "supply_sources",
+      "label": "own sources (CASCADE)",
       "cardinality": "1-n"
     },
     {

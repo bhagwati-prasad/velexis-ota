@@ -137,7 +137,7 @@ each shown only with the permission and when `consoleActions` allow it.
 | Tickets and documents | — | Ticket numbers per traveller and segment |
 | Payments | As finance, then as viewer | Each payment from `console.payments.get` (card brand + last 4 only, never holder or expiry); Capture/Refund buttons per permission |
 | Timeline and notes | **Add a note** (1-2,000 characters): an internal one, then one with "Visible to the customer in their booking's timeline" ticked; press **Add note** | "Note added."; `staff.note` booking event (`visible_to_customer` false by default), `booking.note` staff action holding the note id, never its text. The text itself is stored in `booking_events.summary` and `data` |
-| Staff actions | — | Last 20 `staff_actions` of this booking |
+| Staff actions | — | Last 20 `staff_actions` of this booking; since OBE-196 a row of Velexis staff's support interface (actor `platform_staff`) shows the actor as "Velexis support", with no e-mail and no role |
 | `bkg_garbage`, a live booking while in TEST | Open by URL | "Booking not found" inside the shell, naming the environment; no API call for a malformed id |
 
 Booking actions (`repo:ota/admin/src/app/(console)/bookings/[bookingId]/actions.ts`):

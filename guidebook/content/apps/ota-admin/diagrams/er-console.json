@@ -2,7 +2,7 @@
   "id": "er-console",
   "type": "er",
   "title": "Tenant tables behind bookings, payments, queues and the audit",
-  "caption": "Schema tenant_<key>, written only by the OTA API through tenantTx. The admin owns none of them. Columns from ota/backend/migrations/tenant/0001-0005 (selection). Redis keys of the staff session on the right.",
+  "caption": "Schema tenant_<key>, written only by the OTA API through tenantTx. The admin owns none of them. Columns from ota/backend/migrations/tenant/0001-0005, 0007 and 0008 (selection). Redis keys of the staff session on the right.",
   "entities": [
     {
       "id": "bookings",
@@ -103,7 +103,10 @@
       "schema": "tenant",
       "fields": [
         { "name": "id", "type": "text sact_…", "key": "pk" },
-        { "name": "actor_type / staff_id / staff_role", "type": "staff|api_key|system / stf_… / role" },
+        {
+          "name": "actor_type / staff_id / staff_role",
+          "type": "staff|api_key|system|platform_staff (0008, shown as Velexis support) / stf_… / role"
+        },
         {
           "name": "action",
           "type": "booking.issue, booking.cancel, pnr.lookup, settings.storefront.update…"

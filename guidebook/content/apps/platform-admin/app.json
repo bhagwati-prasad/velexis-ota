@@ -46,7 +46,7 @@
     },
     {
       "app": "ota-api",
-      "how": "Indirect only: suspend/resume/migrate jobs reach the OTA worker through ota-tenant-ops; OTA queues are shown read-only"
+      "how": "Indirect only: suspend/resume/migrate jobs reach the OTA worker through ota-tenant-ops; OTA queues are shown read-only. Since OBE-196 the OTA API has a support interface for this server (PLATFORM_ADMIN_SERVICE_KEY on loopback, the tag Support only), which it does not call yet (PAD-022)"
     }
   ],
   "data": [

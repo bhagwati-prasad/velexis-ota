@@ -161,7 +161,10 @@
       "schema": "tenant",
       "fields": [
         { "name": "id (sact_)", "type": "text", "key": "pk" },
-        { "name": "actor_type / actor_id / staff_id", "type": "staff|api_key|system" },
+        {
+          "name": "actor_type / actor_id / staff_id / account_id",
+          "type": "staff|api_key|system|platform_staff (0008)"
+        },
         { "name": "staff_role", "type": "owner…viewer" },
         { "name": "action", "type": "booking.cancel, staff.sign_in, …" },
         { "name": "target_type / target_id / booking_id", "type": "text" },

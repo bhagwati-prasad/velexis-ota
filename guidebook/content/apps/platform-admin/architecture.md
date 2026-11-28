@@ -243,6 +243,7 @@ account-states
 | `PUBLIC_PLATFORM_ADMIN_URL` | The console's own origin: redirects, sign-out Origin check |
 | `PUBLIC_PORTAL_URL` | Portal origin for the MFA and password links |
 | `SENTRY_DSN` | Validated only (`https:` URL or empty); no client sends errors until M6, so it stays empty |
+| `PLATFORM_ADMIN_SERVICE_KEY` | Since OBE-196 in the VM template `repo:deploy/env/platform-admin.env.example` (the same value as `ota-backend.env`) and in the root `.env.example` (a dummy development value, not in `platform/admin/.env.example`): the key of the OTA API's support interface ([[support-caller]]). The console does not read it yet; the Reconciliation area (PAD-022) will, server side, on loopback |
 
 The M5 [[feature-switch]]es live in the platform API (`FEATURE_STRIPE_BILLING`, `FEATURE_OWN_STRIPE`,
 `FEATURE_SETTLEMENTS`, `FEATURE_CUSTOM_DOMAINS`, …); the console only reads them from `adminGetMe`.

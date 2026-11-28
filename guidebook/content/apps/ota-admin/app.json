@@ -3,7 +3,7 @@
   "name": "OTA admin",
   "kind": "frontend",
   "product": "ota",
-  "summary": "The back office of one OTA (Next.js 15, 127.0.0.1:3002), reached only by SSO from the portal: staff work bookings, import PNRs, read queues, quote fares, capture and refund payments, read customers and change markups, fees, storefront settings, pages and e-mail templates through the OTA API's console operations, called server side with the service key and the staff token.",
+  "summary": "The back office of one OTA (Next.js 15, 127.0.0.1:3002), reached only by SSO from the portal: staff work bookings, import PNRs, read queues, quote fares (these Amadeus tools only with the OTA's own Amadeus connection since OBE-106), capture and refund payments, read customers and change markups, fees, storefront settings, pages and e-mail templates through the OTA API's console operations, called server side with the service key and the staff token.",
   "audience": [
     "OTA staff: owner, admin, agent, finance, viewer",
     "Velexis support and developers (bug hunting, supplier log)"
@@ -151,7 +151,7 @@
     {
       "route": "/",
       "title": "Dashboard",
-      "purpose": "Needs-attention counts, authorised payments, last queue read, latest bookings",
+      "purpose": "Needs-attention counts, authorised payments, last queue read (own Amadeus connection only since OBE-106), latest bookings",
       "code": "ota/admin/src/app/(console)/page.tsx"
     },
     {
@@ -169,25 +169,25 @@
     {
       "route": "/pnr",
       "title": "PNR lookup",
-      "purpose": "Lookup by record locator, import, Advanced raw reads",
+      "purpose": "Lookup by record locator, import, Advanced raw reads (import and Advanced only with an Amadeus connection of the OTA's own since OBE-106)",
       "code": "ota/admin/src/app/(console)/pnr/page.tsx"
     },
     {
       "route": "/queues",
       "title": "Queues",
-      "purpose": "The newest read of each office, queue and category (listSnapshots latest=true); open a queue",
+      "purpose": "The newest read of each office, queue and category (listSnapshots latest=true); open a queue (only with an Amadeus connection of the OTA's own since OBE-106)",
       "code": "ota/admin/src/app/(console)/queues/page.tsx"
     },
     {
       "route": "/queues/[queueId]",
       "title": "Queue",
-      "purpose": "Stored read, Read now from Amadeus (?read=1), PNRs with booking or Import",
+      "purpose": "Stored read, Read now from Amadeus (?read=1), PNRs with booking or Import (only with an Amadeus connection of the OTA's own since OBE-106)",
       "code": "ota/admin/src/app/(console)/queues/[queueId]/page.tsx"
     },
     {
       "route": "/shopping",
       "title": "Shopping on behalf",
-      "purpose": "Raw offers, seat availability, branded fares, confirm price (net, read-only, sent once)",
+      "purpose": "Raw offers, seat availability, branded fares, confirm price (net, read-only, sent once; only with an Amadeus connection of the OTA's own since OBE-106)",
       "code": "ota/admin/src/app/(console)/shopping/page.tsx"
     },
     {

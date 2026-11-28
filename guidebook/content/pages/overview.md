@@ -36,7 +36,7 @@ services under systemd), and natively on a developer machine for local work. Hos
 |---|---|---|
 | **OTA owner** and their team (portal users) | Sign-up, create an OTA, billing, API keys, domains, Amadeus and Stripe connections, team, "Open console" | [[app:portal]] |
 | **Velexis staff** ([[app:platform-admin]] users, MFA mandatory) | Tenants, plans, subscriptions, the shared Amadeus account and its office pool, settlements, provisioning jobs, queues, audit | [[app:platform-admin]] |
-| **OTA staff** (portal accounts with a [[membership]] and a [[staff-role]]) | Bookings console, PNR import, queues, payments, customers, markups and fees, storefront settings, templates | [[app:ota-admin]], reached by [[sso]] from the portal |
+| **OTA staff** (portal accounts with a [[membership]] and a [[staff-role]]) | Bookings console, PNR import, queues, payments, customers, markups and fees, storefront settings, templates (PNR import, queues and shopping only with an Amadeus connection of the OTA's own, OBE-106) | [[app:ota-admin]], reached by [[sso]] from the portal |
 | **Traveller** (guest or signed-in [[customer]]) | Search, price, book, pay, my bookings, guest lookup, change contacts, cancel | [[app:storefront]] |
 | **Third-party developer** | Their own storefront or automation | [[app:sdk]] + the OTA API with `pk_`/`sk_` keys |
 | **External systems** | Amadeus Enterprise (flights), Stripe (billing and payments), SMTP (e-mail), Let's Encrypt (certificates), public DNS (custom domains) | Backends only |
