@@ -22,6 +22,7 @@ import {
   isStripePlaceholder,
   loadApiConfig,
   loadWorkerConfig,
+  SERVICE_KEYS_EQUAL,
   STRIPE_PLACEHOLDER_SUFFIX,
   workerConfigSchema,
   type ApiConfig,
@@ -51,6 +52,7 @@ const API_ONLY = testApiVariables();
 const API_ONLY_NAMES = [
   "VELEXIS_EDGE_SECRET",
   "OTA_ADMIN_SERVICE_KEY",
+  "PLATFORM_ADMIN_SERVICE_KEY",
   "API_KEY_PEPPER_FILE",
   "JWT_PRIVATE_KEY_FILE",
   "JWT_PREVIOUS_PUBLIC_KEY_FILE",
@@ -91,7 +93,11 @@ const GENERATED_SECRET = "0123456789abcdef".repeat(3);
  * `OTA_ADMIN_SERVICE_KEY=sk_svc_$(gen_secret)`), a bare secret for every other one.
  */
 const generatedValue = (placeholder: string): string =>
-  placeholder === "@@OTA_ADMIN_SERVICE_KEY@@" ? `sk_svc_${GENERATED_SECRET}` : GENERATED_SECRET;
+  placeholder === "@@OTA_ADMIN_SERVICE_KEY@@"
+    ? `sk_svc_${GENERATED_SECRET}`
+    : placeholder === "@@PLATFORM_ADMIN_SERVICE_KEY@@"
+      ? `sk_pad_${GENERATED_SECRET}`
+      : GENERATED_SECRET;
 
 /** A deploy/env template with its `@@NAME@@` placeholders replaced, as provision-vm.sh does with generated values. */
 function renderedTemplate(name: string): Record<string, string> {
@@ -152,6 +158,8 @@ describe("the privileged DSNs", () => {
       "MASTER_KEY_DIR",
       "OPS_ALERT_EMAIL",
       "OTA_ADMIN_SERVICE_KEY",
+      // OBE-196: the platform admin's service key of the support caller.
+      "PLATFORM_ADMIN_SERVICE_KEY",
       "PORT",
       "PUBLIC_OTA_API_URL",
       "REDIS_URL",
@@ -332,6 +340,7 @@ describe("the caller credentials of the API (OBE-011)", () => {
       "MASTER_KEY_CURRENT",
       "MASTER_KEY_DIR",
       "OTA_ADMIN_SERVICE_KEY",
+      "PLATFORM_ADMIN_SERVICE_KEY",
       "PUBLIC_OTA_API_URL",
       "STOREFRONT_BASE_DOMAIN",
       "VELEXIS_EDGE_SECRET",
@@ -363,6 +372,38 @@ describe("the caller credentials of the API (OBE-011)", () => {
       expect(error.message).not.toContain(value);
     }
     expect(loadApiConfig(API_ENV).OTA_ADMIN_SERVICE_KEY).toBe(testApiCredentials().serviceKey);
+  });
+
+  it("[OBE-196] require PLATFORM_ADMIN_SERVICE_KEY with the service key's rules, never printing a refused value", () => {
+    const withoutKey = Object.fromEntries(
+      Object.entries(API_ENV).filter(([name]) => name !== "PLATFORM_ADMIN_SERVICE_KEY"),
+    );
+    expect(configErrorOf(() => loadApiConfig(withoutKey)).problems).toEqual([
+      { variable: "PLATFORM_ADMIN_SERVICE_KEY", reason: "is required but missing" },
+    ]);
+    for (const value of [
+      "",
+      "@@PLATFORM_ADMIN_SERVICE_KEY@@",
+      "sk_short",
+      "pk_test_not_a_service_key_at_all",
+      "sk_with space_x",
+    ]) {
+      const error = configErrorOf(() => loadApiConfig({ ...API_ENV, PLATFORM_ADMIN_SERVICE_KEY: value }));
+
+      expect(error.problems.map((problem) => problem.variable)).toEqual(["PLATFORM_ADMIN_SERVICE_KEY"]);
+      if (value !== "") {
+        expect(error.message).not.toContain(value);
+      }
+    }
+    expect(loadApiConfig(API_ENV).PLATFORM_ADMIN_SERVICE_KEY).toBe(testApiCredentials().supportKey);
+  });
+
+  it("[OBE-196] refuse a PLATFORM_ADMIN_SERVICE_KEY equal to OTA_ADMIN_SERVICE_KEY without printing it", () => {
+    const same = testApiCredentials().serviceKey;
+    const error = configErrorOf(() => loadApiConfig({ ...API_ENV, PLATFORM_ADMIN_SERVICE_KEY: same }));
+
+    expect(error.problems).toEqual([{ variable: "PLATFORM_ADMIN_SERVICE_KEY", reason: SERVICE_KEYS_EQUAL }]);
+    expect(error.message).not.toContain(same);
   });
 
   it("refuse a pepper file that others may read, that is shorter than 32 bytes or that is missing", () => {

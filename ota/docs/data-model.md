@@ -196,6 +196,15 @@ erDiagram
 | `OffersRepository.searchOfferIds` (`upsellFlightOfferIds`) | `flight_offers.amadeus_offer_id` | internal error |
 | `OffersRepository.reusableUpsell` | `offer_upsells.amadeus_request` | never matches (`NULL = …` is not true): the upsell is called again |
 
+### 3.11 The delta of `0008`: the actor `platform_staff` of `staff_actions`
+
+Tenant migration `0008_allow_platform_staff_actor.sql` (OBE-196, phase `expand`; [PADR-0021](../../platform/docs/adr/0021-reconciliation-role-ledger-and-cases.md) items 2, 4 and 5). The number follows OBE-113's `0007`; `0006` is reserved for OBE-105, and the runner orders the files by number and needs no unbroken sequence. No table and no column: two CHECKs of `staff_actions` are replaced, each added `NOT VALID`, the old one dropped and the new one validated in the schema's one transaction ([conventions §9](../../docs/mvp/conventions.md#9-database-migrations)).
+
+- `staff_actions.actor_type` takes `platform_staff` beside `staff`, `api_key` and `system`: a holder of the reconciliation role of Velexis staff acting on a booking through the support interface (the tag `Support`, [`api-changes-console-and-internal.md`](api-changes-console-and-internal.md) §9). The inline CHECK `staff_actions_actor_type_check` of the baseline becomes the named `staff_actions_actor_type_ck`.
+- `staff_actions_actor_ck` gains the branch of that actor: `actor_id` is the platform account (`acc_…`) by value and equals `account_id`, both `NOT NULL` (a CHECK passes on NULL, so the branch names them); `staff_id` and `staff_role` are `NULL`, because the role holder is no member of the OTA. The four branches of before are unchanged.
+- The console shows the row among the booking's staff actions (`ConsoleActor.type` `platform_staff`, the name `Velexis support`, the account's id; that name and form are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it). The first writer is `redeemSupportHandoff` (`support.handoff_redeemed`, with the handoff's reason); the support reads of OBE-197 write theirs.
+- The Kysely types keep their shapes: `actor_type` is `text`. `pnpm db:codegen` adds only the comments of `actor_type` and `actor_id` (the `COMMENT ON` lines of `0008`) to `packages/db/src/generated/tenant.ts`. Tests: [`../backend/test/integration/migrations/tenant-0008.int.test.ts`](../backend/test/integration/migrations/tenant-0008.int.test.ts).
+
 ## 4. Encrypted columns
 
 Envelope encryption of [ADR-0010](../../docs/mvp/adr/0010-secrets-envelope-encryption.md), associated data `"tenant_<key>.<table>.<column>:<row id>"`, so a ciphertext copied to another row or tenant does not decrypt.

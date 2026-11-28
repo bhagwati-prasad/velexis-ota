@@ -39,6 +39,13 @@
 // tenant's token it must be. The actor of a service request starts as `system` until the staff guard sets the staff
 // member.
 //
+// The platform admin's support caller (OBE-196) on a Support operation (`x-scope: support`; anything else is the caller
+// guard's refusal): its OTA is the path's `tenantId` (active only: `403 TENANT_SUSPENDED`; an OTA the platform does not
+// have, `401 UNAUTHENTICATED`, as for the service caller), its environment `X-Velexis-Environment` (required); a path
+// value that is no tenant id leaves the request without a tenant, and its validation answers `400`. The support token
+// or the handoff of the use case must name the same OTA, environment and booking. Every other caller is resolved on a
+// Support operation as on any operation, and the scope guard then refuses it.
+//
 // `X-Velexis-Environment` is refused (`400 VALIDATION_FAILED`) from a secret key on a console operation: its
 // environment is the key's (the document's VelexisEnvironment); the edge and publishable keys get the scope guard's
 // refusal there.
@@ -54,7 +61,7 @@ import { CallerContext, type Caller } from "../../tenancy/caller-resolver";
 import { TenantContext, type ContextActor, type TenantEnvironment } from "../../tenancy/tenant-context";
 import { TenantResolver, type ResolvedTenant } from "../../tenancy/tenant-resolver";
 import { OPENAPI_OPERATION } from "../http/openapi-operation.decorator";
-import { scopedOperation } from "./scope.guard";
+import { scopedOperation, SUPPORT_SCOPE } from "./scope.guard";
 
 /** `X-Velexis-Environment`, lower case as Node gives header names. */
 export const ENVIRONMENT_HEADER = "x-velexis-environment";
@@ -72,6 +79,9 @@ function initialActor(caller: Exclude<Caller, { type: "anonymous" }>): ContextAc
     case "edge":
       return { type: "guest", id: null };
     case "service":
+    case "support":
+      // The support caller's actor is the role holder's platform account, which each Support use case names itself
+      // in its `staff_actions` row (actor `platform_staff`, OBE-196).
       return { type: "system", id: null };
     case "key":
       return { type: "api_key", id: caller.keyId };
@@ -86,6 +96,18 @@ function bodyString(req: Request, property: string): string | undefined {
   const body: unknown = req.body;
   const value = isObject(body) ? body[property] : undefined;
   return typeof value === "string" ? value : undefined;
+}
+
+/** A tenant id (`ten_` and a ULID), as the Support operations' path parameter `tenantId` takes it. */
+const TENANT_ID = /^ten_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/**
+ * The tenant of a Support call (OBE-196): its path's `tenantId` when it is a tenant id, else `undefined` (the request
+ * validation refuses it). The support token or the handoff must name the same tenant; the use case checks that.
+ */
+export function supportTenantIdOf(params: Request["params"] | undefined): string | undefined {
+  const value: unknown = params?.["tenantId"];
+  return typeof value === "string" && TENANT_ID.test(value) ? value : undefined;
 }
 
 /** `X-Velexis-Environment` of a service request; `400 VALIDATION_FAILED` when it is missing or not `test`/`live`. */
@@ -138,9 +160,22 @@ export class TenantGuard implements CanActivate {
       return true;
     }
     const req = context.switchToHttp().getRequest<Request>();
-    const consoleOperation = scopedOperation(operationId).scope === "console";
+    const operationScope = scopedOperation(operationId).scope;
+    const consoleOperation = operationScope === "console";
     let resolved: ResolvedTenant;
-    if (caller.type === "service") {
+    if (caller.type === "support") {
+      if (operationScope !== SUPPORT_SCOPE) {
+        // The caller guard refuses the support caller here already; the scope guard would too.
+        return true;
+      }
+      const environment = serviceEnvironmentOf(req.headers);
+      const tenantId = supportTenantIdOf(req.params);
+      if (tenantId === undefined) {
+        // Not a tenant id: the request validation answers 400 at /path/tenantId, and nothing reads tenant data.
+        return true;
+      }
+      resolved = await this.resolver.resolveService(caller, tenantId, environment);
+    } else if (caller.type === "service") {
       if (!consoleOperation) {
         // The scope guard refuses the service caller anything but console operations.
         return true;

@@ -129,6 +129,14 @@ export type StaffActionActor =
       readonly accountId: string | null;
     }
   | { readonly type: "api_key"; readonly keyId: string }
+  | {
+      /**
+       * A holder of the reconciliation role of Velexis staff, through the support interface (OBE-196, PADR-0021 items
+       * 2 and 5): `actor_id = account_id = acc_…`, the platform account by value; no staff id, e-mail or role.
+       */
+      readonly type: "platform_staff";
+      readonly accountId: string;
+    }
   | { readonly type: "system" };
 
 /** One console action as a use case or the pipeline reports it. */
@@ -204,6 +212,15 @@ function actorColumns(
         actor_id: actor.keyId,
         staff_id: null,
         account_id: null,
+        staff_email: null,
+        staff_role: null,
+      };
+    case "platform_staff":
+      return {
+        actor_type: "platform_staff",
+        actor_id: actor.accountId,
+        staff_id: null,
+        account_id: actor.accountId,
         staff_email: null,
         staff_role: null,
       };

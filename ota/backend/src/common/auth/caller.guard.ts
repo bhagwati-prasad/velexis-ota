@@ -21,12 +21,20 @@
 // request (`400 INVALID_REQUEST`). What the service caller may call (console operations only, with a staff token and
 // `X-Velexis-Environment`) is the tenant, scope, staff and permission guards' business.
 //
+// The support caller (OBE-196, OADR-0009 rule 1.2b): `X-Api-Key` equal to PLATFORM_ADMIN_SERVICE_KEY on a direct
+// loopback connection, as the service branch. It reaches the operations of the tag Support only (`x-scope: support`):
+// on a route of any other operation, its 501 route included, this guard refuses it at once with
+// `403 SCOPE_NOT_ALLOWED` (`details.reason = support_only`), before any other guard; the health endpoints, which bind no
+// operation and need no credential, check its key and ignore it, as every credential's. The scope guard refuses every
+// other caller the Support operations (`support_operation`).
+//
 // The guard also decides the request's end user (`RequestContext.endUser`, OADR-0009 point 8), the IP address and user
 // agent that the rate limits, staff sessions and the console audit (`staff_actions`) use:
 //
 //   service     `X-Velexis-End-User-IP` (required: missing or not an IPv4 or IPv6 address → `400 VALIDATION_FAILED`
 //               at `/header/X-Velexis-End-User-IP`) and `X-Velexis-End-User-Agent` (cut to 512 characters): the
 //               staff member's, which the OTA admin forwards (the right-most X-Forwarded-For entry Caddy gave it)
+//   support     the same rule: the role holder's, which the platform admin forwards (OBE-196)
 //   secret key  a valid `X-Velexis-End-User-IP` (an invalid one is ignored, as the contract says) and a non-empty
 //               `X-Velexis-End-User-Agent`, else the connection's
 //   others      the connection's address (Express' `req.ip`: Caddy's client address) and `User-Agent`; the forwarding
@@ -48,10 +56,14 @@ import {
 import { Reflector } from "@nestjs/core";
 import { AppError } from "@velexis/errors";
 import type { Request, Response } from "express";
+import type { OtaOperationId } from "@velexis/api-types/operations";
 import { CallerContext, CallerResolver, type Caller, type RouteAccess } from "../../tenancy/caller-resolver";
 import { allowCorsAnswer, allowCorsRefusal } from "../http/cors";
+import { PENDING_OPERATION } from "../http/not-implemented.controller";
+import { OPENAPI_OPERATION } from "../http/openapi-operation.decorator";
 import { endUserIp, END_USER_IP_HEADER, type AddressedRequest } from "../http/rate-limits";
 import { RequestContext, type EndUser } from "../http/request-context";
+import { scopedOperation, SUPPORT_SCOPE, supportOnlyRefusal } from "./scope.guard";
 
 /** Metadata key of the route access decorators on a handler or a controller. */
 export const ROUTE_ACCESS = "velexis:route-access";
@@ -94,7 +106,7 @@ export function cutUserAgent(value: string): string | null {
  * service request without a valid `X-Velexis-End-User-IP`; the value is never echoed.
  */
 export function endUserOf(request: AddressedRequest, caller: Caller): EndUser {
-  if (caller.type === "service") {
+  if (caller.type === "service" || caller.type === "support") {
     const ip = headerText(request, END_USER_IP_HEADER);
     if (isIP(ip) === 0) {
       throw new AppError("VALIDATION_FAILED", {
@@ -102,7 +114,10 @@ export function endUserOf(request: AddressedRequest, caller: Caller): EndUser {
           {
             path: "/header/X-Velexis-End-User-IP",
             code: ip === "" ? "required" : "format",
-            message: "X-Velexis-End-User-IP must be the staff member's IPv4 or IPv6 address",
+            message:
+              caller.type === "service"
+                ? "X-Velexis-End-User-IP must be the staff member's IPv4 or IPv6 address"
+                : "X-Velexis-End-User-IP must be the role holder's IPv4 or IPv6 address",
           },
         ],
       });
@@ -150,9 +165,24 @@ export class CallerGuard implements CanActivate {
       allowCorsRefusal(res, error, req.headers.origin);
       throw error;
     }
+    if (caller.type === "support" && !this.isSupportRoute(context)) {
+      // OBE-196: the platform admin's key opens the tag Support and nothing else (see the file header).
+      throw supportOnlyRefusal();
+    }
     this.callers.set(caller);
     allowCorsAnswer(res, caller, req.headers.origin);
     this.context.setEndUser(endUserOf(req, caller));
     return true;
+  }
+
+  /**
+   * Whether the route of `context` may serve the support caller: the route of a Support operation (served or pending),
+   * or a route that binds no operation (the health endpoints, which ignore a valid credential).
+   */
+  private isSupportRoute(context: ExecutionContext): boolean {
+    const operationId =
+      this.reflector.get<OtaOperationId | undefined>(OPENAPI_OPERATION, context.getHandler()) ??
+      this.reflector.get<OtaOperationId | undefined>(PENDING_OPERATION, context.getHandler());
+    return operationId === undefined || scopedOperation(operationId).scope === SUPPORT_SCOPE;
   }
 }

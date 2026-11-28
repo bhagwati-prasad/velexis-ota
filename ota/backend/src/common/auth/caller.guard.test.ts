@@ -13,6 +13,7 @@ import { freePort } from "../../../test/helpers/ports";
 import { createTestApp, type TestApp } from "../../../test/support/create-test-app";
 import {
   CallerContext,
+  CallerResolver,
   isDirectLocalRequest,
   isLoopbackAddress,
   type Caller,
@@ -304,6 +305,104 @@ describe("API keys (rule 1.3)", () => {
 
     expect([res.status, res.body.error.code]).toEqual([503, "SERVICE_UNAVAILABLE"]);
     expectResponseToMatch("createFlightSearch", res);
+  });
+});
+
+describe("the platform admin's support key (rule 1.2b, OBE-196)", () => {
+  /** The platform admin's server: its key on a direct connection, the role holder's address and user agent. */
+  const supportHeaders = (extra: Readonly<Record<string, string>> = {}): Record<string, string> => ({
+    "X-Api-Key": testApiCredentials().supportKey,
+    "X-Velexis-End-User-IP": "198.51.100.40",
+    "X-Velexis-End-User-Agent": "Mozilla/5.0 (support caller test)",
+    "X-Velexis-Environment": "test",
+    ...extra,
+  });
+
+  it("is the support caller on a direct loopback connection, compared before any lookup [OBE-196 AC1]", async () => {
+    const database = spyOnDatabase();
+
+    const res = await request(api.server).get("/__callers/authenticated").set(supportHeaders());
+
+    expect([res.status, res.body]).toEqual([200, { caller: { type: "support", id: "support" } }]);
+    expect(database.apiKeyByPrefix).not.toHaveBeenCalled();
+    expect(api.sink.text()).not.toContain(testApiCredentials().supportKey);
+  });
+
+  it("is refused 403 SCOPE_NOT_ALLOWED (support_only) on the route of any other operation, the 501 ones included, before anything is read [OBE-196 AC1]", async () => {
+    const database = spyOnDatabase();
+
+    const bound = await request(api.server).patch(PAYMENT_PROBE).set(supportHeaders()).send(PAYMENT_UPDATE);
+    const document = await request(api.server).get(SEARCH_LOCATIONS).set(supportHeaders());
+    // A pending operation (pending-operations.ts): its 501 route skips every guard but this one.
+    const pending = await request(api.server).get("/v1/account/preferences").set(supportHeaders());
+
+    for (const res of [bound, document, pending]) {
+      expect([res.status, res.body.error.code, res.body.error.details]).toEqual([
+        403,
+        "SCOPE_NOT_ALLOWED",
+        { reason: "support_only" },
+      ]);
+    }
+    expectResponseToMatch("searchLocations", document);
+    for (const spy of Object.values(database)) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+  });
+
+  it("through a proxy or from another host is no support caller: 401 and a security event without the value [OBE-196 AC2]", async () => {
+    const database = spyOnDatabase();
+    database.apiKeyByPrefix.mockResolvedValue(null);
+
+    const answers = [
+      await request(api.server)
+        .get("/__callers/authenticated")
+        .set(supportHeaders({ "X-Forwarded-For": "203.0.113.50" })),
+      await request(api.server)
+        .get("/__callers/authenticated")
+        .set(supportHeaders({ "X-Forwarded-Host": "api.ota.example.com" })),
+    ];
+
+    for (const res of answers) {
+      expect([res.status, res.body.error.code]).toEqual([401, "INVALID_API_KEY"]);
+    }
+    const events = api.sink
+      .records()
+      .filter((line) => line["securityEvent"] === "caller.support_key_not_direct");
+    expect(events.length).toBeGreaterThanOrEqual(2);
+    expect(events.every((line) => line["reason"] === "forwarded")).toBe(true);
+    // From another host, without any forwarding header: the socket peer is not the loopback (supertest always is).
+    const resolver = api.app.get(CallerResolver);
+    const headers = { "x-api-key": testApiCredentials().supportKey };
+    for (const remoteAddress of ["192.0.2.10", "2001:db8::10", undefined]) {
+      await expect(resolver.resolve({ headers, remoteAddress }, "authenticated")).rejects.toMatchObject({
+        code: "INVALID_API_KEY",
+      });
+    }
+    const remote = api.sink
+      .records()
+      .filter(
+        (line) =>
+          line["securityEvent"] === "caller.support_key_not_direct" && line["reason"] === "not_loopback",
+      );
+    expect(remote.length).toBeGreaterThanOrEqual(3);
+    expect(api.sink.text()).not.toContain(testApiCredentials().supportKey);
+  });
+
+  it("needs a valid X-Velexis-End-User-IP: 400 VALIDATION_FAILED without it, the value never echoed [OBE-196]", async () => {
+    const { "X-Velexis-End-User-IP": _ip, ...withoutIp } = supportHeaders();
+
+    const missing = await request(api.server).get("/__callers/authenticated").set(withoutIp);
+    const malformed = await request(api.server)
+      .get("/__callers/authenticated")
+      .set(supportHeaders({ "X-Velexis-End-User-IP": "203.0.113.999" }));
+
+    for (const res of [missing, malformed]) {
+      expect([res.status, res.body.error.code]).toEqual([400, "VALIDATION_FAILED"]);
+      expect(res.body.error.fieldErrors).toEqual([
+        expect.objectContaining({ path: "/header/X-Velexis-End-User-IP" }),
+      ]);
+    }
+    expect(JSON.stringify(malformed.body)).not.toContain("203.0.113.999");
   });
 });
 

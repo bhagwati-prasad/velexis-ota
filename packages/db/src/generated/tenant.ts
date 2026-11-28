@@ -1046,7 +1046,13 @@ export interface SchemaMigrations {
 export interface StaffActions {
   account_id: string | null;
   action: string;
+  /**
+   * stf_ (= staff_id), key_ (platform.api_keys) or, for platform_staff, acc_ (= account_id, platform.accounts) id by value; NULL for system and unidentified sign-in attempts.
+   */
   actor_id: string | null;
+  /**
+   * Who acted (ConsoleActor.type): staff, api_key, system, or platform_staff (a holder of the reconciliation role of Velexis staff, through the support interface; OBE-196).
+   */
   actor_type: Generated<string>;
   after: Json | null;
   before: Json | null;

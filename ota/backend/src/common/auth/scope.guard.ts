@@ -4,6 +4,11 @@
 // @velexis/api-types/operations) and compares them with the caller the caller guard classified (OBE-011):
 //
 //   x-edge-only and not the edge caller                          → 403 SCOPE_NOT_ALLOWED (reason edge_only)
+//   `x-scope: support` (the tag Support, OBE-196) and any caller but the platform admin's support caller
+//                                                                → 403 SCOPE_NOT_ALLOWED (support_operation); the
+//     support caller runs in support scope there (neither customer nor console scope: its own token checks)
+//   the support caller on any other operation                    → 403 SCOPE_NOT_ALLOWED (support_only); the caller
+//     guard refuses it there already, on the 501 routes too (caller.guard.ts), this is the second line
 //   the OTA admin's service caller (OBE-060, OADR-0011 point 4): a `console` operation runs in console scope (its
 //     staff token and the role's permission are the staff and permission guards' business); any other operation
 //                                                                → 403 SCOPE_NOT_ALLOWED (service_console_only)
@@ -52,8 +57,17 @@ import { CallerContext, type Caller } from "../../tenancy/caller-resolver";
 import { OPENAPI_OPERATION } from "../http/openapi-operation.decorator";
 import { RequestContext } from "../http/request-context";
 
-/** The scope a request runs in: customer (selling amounts, ownership checks) or console (OTA staff and automation). */
-export type RequestScope = "customer" | "console";
+/**
+ * The scope a request runs in: customer (selling amounts, ownership checks), console (OTA staff and automation) or
+ * support (the platform admin's support caller on the tag Support, OBE-196).
+ */
+export type RequestScope = "customer" | "console" | "support";
+
+/**
+ * The `x-scope` of the operations of the tag Support, which only the support caller reaches (OBE-196). The value
+ * `support` is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
+ */
+export const SUPPORT_SCOPE = "support";
 
 /** `X-Velexis-Scope` (OfferDataScope of the document), lower case as Node gives header names. */
 export const SCOPE_HEADER = "x-velexis-scope";
@@ -68,6 +82,8 @@ export type ScopeRefusal =
   | "console_scope_requested"
   | "storefront_key"
   | "service_console_only"
+  | "support_operation"
+  | "support_only"
   | "no_scope";
 
 /** What the guard needs of an operation of the index. */
@@ -95,8 +111,15 @@ const MESSAGES: Readonly<Record<ScopeRefusal, string>> = {
   console_scope_requested: "Console scope is not available to this caller on this operation.",
   storefront_key: "A secret key scoped storefront cannot call console operations.",
   service_console_only: "The OTA admin's service key may call console operations only.",
+  support_operation: "This operation is for the Velexis support interface only.",
+  support_only: "The platform admin's service key may call the support operations only.",
   no_scope: "This operation cannot be called.",
 };
+
+/** The refusal of the support caller on an operation outside the tag Support (the caller guard's too). */
+export function supportOnlyRefusal(): AppError {
+  return refused("support_only");
+}
 
 function refused(reason: ScopeRefusal): AppError {
   return new AppError("SCOPE_NOT_ALLOWED", { message: MESSAGES[reason], details: { reason } });
@@ -128,6 +151,16 @@ export function requestScope(
     throw refused("edge_only");
   }
   const scope = operation.scope;
+  if (scope === SUPPORT_SCOPE || caller.type === "support") {
+    // OBE-196: the tag Support and the support caller belong to each other alone, whatever X-Velexis-Scope says.
+    if (caller.type !== "support") {
+      throw refused("support_operation");
+    }
+    if (scope !== SUPPORT_SCOPE) {
+      throw refused("support_only");
+    }
+    return "support";
+  }
   if (scope !== "customer" && scope !== "both" && scope !== "console") {
     // Every operation of the OTA document has an x-scope today; a credential never reaches one without it.
     throw refused("no_scope");

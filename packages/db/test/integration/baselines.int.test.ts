@@ -220,6 +220,14 @@ const TENANT_MIGRATION_0007 = {
   file: "0007_add_offer_source_columns.sql",
   tables: ["flight_search_sources"],
 };
+/**
+ * Tenant migration 0008 (OBE-196): the actor `platform_staff` of `staff_actions`, two CHECKs replaced, no table. 0006
+ * is reserved for OBE-105 and 0007 is OBE-113's; the runner orders the files by number and needs no unbroken sequence.
+ */
+const TENANT_MIGRATION_0008 = {
+  id: "0008_allow_platform_staff_actor",
+  file: "0008_allow_platform_staff_actor.sql",
+};
 /** ADR-0004: the only platform.accounts columns velexis_ota_app may read, in table order. */
 const OTA_READABLE_ACCOUNT_COLUMNS = [
   "id",
@@ -688,6 +696,12 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       {
         id: TENANT_MIGRATION_0007.id,
         checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0007.file)),
+        phase: "expand",
+        status: "applied",
+      },
+      {
+        id: TENANT_MIGRATION_0008.id,
+        checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0008.file)),
         phase: "expand",
         status: "applied",
       },

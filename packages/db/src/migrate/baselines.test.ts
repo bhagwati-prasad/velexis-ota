@@ -127,6 +127,9 @@ describe("the baseline migrations", () => {
               // The source columns of offers and priced offers and the table flight_search_sources (OBE-113); 0006 is
               // reserved for OBE-105.
               ["0007_add_offer_source_columns", "numbered", "expand", false],
+              // The staff_actions actor platform_staff of the support interface (OBE-196). 0006 is reserved for OBE-105
+              // and 0007 is OBE-113's; the runner orders the files by number and needs no unbroken sequence.
+              ["0008_allow_platform_staff_actor", "numbered", "expand", false],
             ]
           : []),
       ]);

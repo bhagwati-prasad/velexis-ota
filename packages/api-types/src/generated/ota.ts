@@ -3270,6 +3270,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Redeem a support handoff for one booking
+         * @description Exchanges the one-time **support handoff** that the platform issued to a holder of the reconciliation role for one booking (createSupportHandoff of the platform API, PBE-093) for a **support token** bound to the OTA, the environment and the booking of the path and of `X-Velexis-Environment`. Callers: the platform admin's server only, with its first-party service key on a direct loopback connection (security `platformAdminServiceKey`); any other credential answers `403 SCOPE_NOT_ALLOWED` (`details.reason = support_operation`), and the key sent through Caddy is an unknown key (`401 INVALID_API_KEY`).
+         *
+         *     **The handoff.** The platform stores it in Redis for 60 seconds under `support:handoff:<SHA-256 hex of the token>` with the OTA, the environment, the booking, the role holder's platform account, the reason and the platform's request id. This operation takes it with `GETDEL`, so it works once whatever the outcome. An unknown, used, expired or unreadable handoff, a handoff of another OTA, environment or booking, and a handoff issued at or before the account's cut-off `staffdeny:acct:<accountId>` (the platform's sign out everywhere, a password change or reset, an MFA reset or a disabled account) answer `401 UNAUTHENTICATED`, one answer for every reason. A booking that this OTA does not have in that environment answers `404 NOT_FOUND`.
+         *
+         *     **The answer.** A support token (`sst_` and 43 base64url characters), kept only as its SHA-256 in Redis (`support:session:<SHA-256 hex>`) for 15 minutes, bound to the OTA, the environment, the booking and the account: every later support call names the three again and is refused unless they are the token's, and a token created at or before the account's cut-off `staffdeny:acct:<accountId>` is refused. The redeem writes one `staff_actions` row (`action = support.handoff_redeemed`, the actor `platform_staff` with the platform account's id, the booking, the handoff's reason, the role holder's IP and user agent; never a key or a token), which the OTA sees among the booking's staff actions. No Amadeus call; no platform table is written.
+         */
+        post: operations["redeemSupportHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -11260,11 +11284,11 @@ export interface components {
         /** @description Who did something. */
         ConsoleActor: {
             /**
-             * @description Actor kind.
+             * @description Actor kind. `platform_staff`: a holder of the reconciliation role of Velexis staff, through the support interface (OBE-196); its `name` is `Velexis support`.
              * @enum {string}
              */
-            type: "staff" | "api_key" | "system" | "customer" | "guest" | "supplier";
-            /** @description stf_ / key_ / cus_ id. */
+            type: "staff" | "api_key" | "system" | "customer" | "guest" | "supplier" | "platform_staff";
+            /** @description stf_ / key_ / cus_ id; the Velexis platform account (`acc_…`) of `platform_staff`. */
             id: string | null;
             /** @description Display name. */
             name: string | null;
@@ -11272,6 +11296,30 @@ export interface components {
             email?: string | null;
             /** @description Staff role at the time. */
             role?: components["schemas"]["StaffRole"] | null;
+        };
+        /** @description The one-time support handoff that the platform issued for one booking (redeemSupportHandoff). */
+        SupportHandoffRedemptionRequest: {
+            /** @description `sho_` and 43 base64url characters (256 random bits), as createSupportHandoff answers it. Never logged or stored: only its SHA-256 names the Redis key. */
+            handoffToken: string;
+        };
+        /** @description A support token bound to one OTA, environment and booking (redeemSupportHandoff). */
+        SupportSession: {
+            /** @description The support token (`sst_` and 43 base64url characters); kept only on the platform admin's server, never in a browser. */
+            token: string;
+            /**
+             * Format: date-time
+             * @description When the token ends (15 minutes after the redeem).
+             */
+            expiresAt: string;
+            /** @description The OTA the token is bound to. */
+            tenantId: string;
+            /**
+             * @description The environment the token is bound to.
+             * @enum {string}
+             */
+            environment: "test" | "live";
+            /** @description The booking the token is bound to. */
+            bookingId: string;
         };
         /** @description An internal note (booking_events type staff.note). */
         ConsoleBookingNote: {
@@ -16034,6 +16082,16 @@ export interface components {
         CsrfToken: string;
         /** @description Environment of a console call made with the OTA admin's first-party service key, `test` or `live`. Required with the service key (missing: `400 VALIDATION_FAILED`) and refused with any other credential, whose environment is the key's. `live` needs an OTA that is live and a role other than `viewer`, otherwise `403 ENVIRONMENT_NOT_ALLOWED`; ConsoleStaffSession.environments lists the environments the staff member may open. */
         VelexisEnvironment: "test" | "live";
+        /** @description The OTA (`ten_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+        SupportTenantId: string;
+        /** @description The booking (`bkg_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+        SupportBookingId: string;
+        /** @description Environment of the support call, `test` or `live`. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+        SupportEnvironment: "test" | "live";
+        /** @description IP address (IPv4 or IPv6) of the holder of the reconciliation role, which the platform admin's server forwards (the right-most `X-Forwarded-For` entry Caddy gave it), as the OTA admin does for its staff (OADR-0009 point 8). Recorded in `staff_actions`; a missing or malformed value answers `400 VALIDATION_FAILED`. */
+        SupportEndUserIp: string;
+        /** @description User agent of the holder of the reconciliation role (longer values are truncated to 512 characters), recorded in `staff_actions`. */
+        SupportEndUserAgent: string;
         /** @description Keep offers whose itinerary with the most stops has this many stops (0 = non-stop, 1, 2 = two or more). Several values are comma-separated and ORed, e.g. `stops=0,1`. */
         FilterStops: (0 | 1 | 2)[];
         /** @description Keep offers whose marketing carriers are all in this list (IATA codes), comma-separated, e.g. `carriers=AF,KL`. */
@@ -27620,6 +27678,65 @@ export interface operations {
                     "application/json": components["schemas"]["HealthReadiness"] | components["schemas"]["ErrorResponse"];
                 };
             };
+        };
+    };
+    redeemSupportHandoff: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Environment of the support call, `test` or `live`. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                "X-Velexis-Environment": components["parameters"]["SupportEnvironment"];
+                /** @description IP address (IPv4 or IPv6) of the holder of the reconciliation role, which the platform admin's server forwards (the right-most `X-Forwarded-For` entry Caddy gave it), as the OTA admin does for its staff (OADR-0009 point 8). Recorded in `staff_actions`; a missing or malformed value answers `400 VALIDATION_FAILED`. */
+                "X-Velexis-End-User-IP": components["parameters"]["SupportEndUserIp"];
+                /** @description User agent of the holder of the reconciliation role (longer values are truncated to 512 characters), recorded in `staff_actions`. */
+                "X-Velexis-End-User-Agent": components["parameters"]["SupportEndUserAgent"];
+            };
+            path: {
+                /** @description The OTA (`ten_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                tenantId: components["parameters"]["SupportTenantId"];
+                /** @description The booking (`bkg_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                bookingId: components["parameters"]["SupportBookingId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "handoffToken": "sho_RXhhbXBsZUhhbmRvZmZUb2tlbk9ubHlGb3JUaGVDb25"
+                 *     }
+                 */
+                "application/json": components["schemas"]["SupportHandoffRedemptionRequest"];
+            };
+        };
+        responses: {
+            /** @description Support token for the booking. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    /** @description `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "token": "sst_RXhhbXBsZVN1cHBvcnRUb2tlbk9ubHlGb3JUaGVDb25",
+                     *       "expiresAt": "2026-11-28T10:15:00Z",
+                     *       "tenantId": "ten_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+                     *       "environment": "test",
+                     *       "bookingId": "bkg_01JA2Z9W5K7Q3M8N4P6R2T0V1X"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SupportSession"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
 }

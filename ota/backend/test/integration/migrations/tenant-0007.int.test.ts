@@ -388,10 +388,10 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
     it("[OBE-113 AC1] applies 0007 to an empty schema, phase expand: the new columns, the nullable Amadeus columns and flight_search_sources, each with its comment", async () => {
       const result = await provisioned;
       expect(result.created).toBe(true);
-      expect(result.applied.map((file) => [file.id, file.phase, file.status]).at(-1)).toEqual([
-        MIGRATION_ID,
-        "expand",
-        "applied",
+      // The release's folder also holds 0008 (OBE-196), which follows 0007.
+      expect(result.applied.map((file) => [file.id, file.phase, file.status]).slice(-2)).toEqual([
+        [MIGRATION_ID, "expand", "applied"],
+        ["0008_allow_platform_staff_actor", "expand", "applied"],
       ]);
       expect(await ledgerIds(schema)).toContain(MIGRATION_ID);
 
@@ -502,7 +502,7 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
       expect(fanOut.report?.failed).toEqual([]);
       expect(
         fanOut.report?.applied.find((entry) => entry.schema === schema)?.files.map((file) => file.id),
-      ).toEqual([MIGRATION_ID]);
+      ).toEqual([MIGRATION_ID, "0008_allow_platform_staff_actor"]); // 0008 (OBE-196) follows 0007 in the release
       // No table was rewritten, and no row either: each keeps its file node and its xmin, and only gains the new
       // columns, the source of an Amadeus row (DEFAULT 'amadeus') and no supply id or reference.
       expect(await fileNodes(schema)).toEqual(nodesBefore);

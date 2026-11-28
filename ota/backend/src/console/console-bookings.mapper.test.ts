@@ -11,6 +11,10 @@
 // canCloseReview (OBE-099): console.bookings.closeReview is offered for a booking in Reconciliation review only, a
 // `pending` booking with `reconcile_outcome = manual_review`, to the staff who hold `bookings:cancel`; every other
 // booking answers `not_in_review`, and a caller without the permission `no_permission` first.
+//
+// The staff actions of a booking (`toConsoleStaffAction`, OBE-196): a row of the support interface (actor
+// `platform_staff`) shows the role holder's platform account under the name of Velexis support, with no e-mail and no
+// role, so the OTA sees who of Velexis acted (PADR-0021 item 4).
 import { describe, expect, it } from "vitest";
 import { CANCEL_CUTOFF_MS } from "../bookings/allowed-actions";
 import { localDayOf, type ModeTicket } from "../bookings/cancellation-mode";
@@ -18,6 +22,8 @@ import {
   consoleActionsOf,
   consoleCancellationModeOf,
   reviewClosureRefusalOf,
+  toConsoleStaffAction,
+  VELEXIS_SUPPORT_NAME,
   type ConsoleActionsInput,
   type ConsoleCancellationModeInput,
 } from "./console-bookings.mapper";
@@ -294,5 +300,78 @@ describe("consoleActionsOf: canCloseReview (OBE-099)", () => {
     );
     expect(writer.reasons["canCloseReview"]).toBe("no_permission");
     expect(writer.canAddNote).toBe(true);
+  });
+});
+
+describe("toConsoleStaffAction (OBE-196)", () => {
+  const row = {
+    id: "sact_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+    actorType: "platform_staff",
+    actorId: "acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+    staffEmail: null,
+    staffRole: null,
+    action: "support.handoff_redeemed",
+    targetType: "booking",
+    targetId: "bkg_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+    bookingId: "bkg_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+    reason: "Supplier asks about the refund of this order",
+    outcome: "succeeded",
+    requestId: "req_1",
+    createdAt: now,
+  };
+
+  it("shows the support interface's actor as Velexis support with the platform account's id [OBE-196 AC4]", () => {
+    expect(VELEXIS_SUPPORT_NAME).toBe("Velexis support");
+    expect(toConsoleStaffAction(row)).toEqual({
+      id: row.id,
+      action: "support.handoff_redeemed",
+      targetType: "booking",
+      targetId: row.targetId,
+      bookingId: row.bookingId,
+      reason: row.reason,
+      outcome: "succeeded",
+      actor: { type: "platform_staff", id: row.actorId, name: "Velexis support", email: null, role: null },
+      requestId: "req_1",
+      createdAt: now.toISOString(),
+    });
+    // A stray e-mail or role in the row never reaches the OTA for this actor.
+    expect(toConsoleStaffAction({ ...row, staffEmail: "x@example.com", staffRole: "owner" }).actor).toEqual({
+      type: "platform_staff",
+      id: row.actorId,
+      name: "Velexis support",
+      email: null,
+      role: null,
+    });
+  });
+
+  it("keeps the staff, key and system actors as before", () => {
+    const staff = toConsoleStaffAction({
+      ...row,
+      actorType: "staff",
+      actorId: "stf_1",
+      staffEmail: "a@example.com",
+      staffRole: "agent",
+    });
+    expect(staff.actor).toEqual({
+      type: "staff",
+      id: "stf_1",
+      name: null,
+      email: "a@example.com",
+      role: "agent",
+    });
+    expect(toConsoleStaffAction({ ...row, actorType: "api_key", actorId: "key_1" }).actor).toEqual({
+      type: "api_key",
+      id: "key_1",
+      name: null,
+      email: null,
+      role: null,
+    });
+    expect(toConsoleStaffAction({ ...row, actorType: "system", actorId: null }).actor).toEqual({
+      type: "system",
+      id: null,
+      name: "Velexis",
+      email: null,
+      role: null,
+    });
   });
 });

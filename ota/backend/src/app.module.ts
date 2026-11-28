@@ -41,6 +41,7 @@ import { ReferenceModule } from "./reference/reference.module";
 import { SettingsModule } from "./settings/settings.module";
 import { ShoppingModule } from "./shopping/shopping.module";
 import { StorefrontModule } from "./storefront/storefront.module";
+import { SupportModule } from "./support/support.module";
 import { KeyUsageInterceptor, KeyUsageRecorder } from "./tenancy/key-usage";
 import { TenancyModule } from "./tenancy/tenancy.module";
 
@@ -119,6 +120,9 @@ export class AppModule implements NestModule {
         CheckoutModule,
         PaymentsModule,
         SettingsModule,
+        // The support interface of the reconciliation role (OBE-196): the tag Support, which only the platform
+        // admin's support caller reaches (OADR-0009 rule 1.2b).
+        SupportModule,
       ],
       // Global guards run in this order (architecture §3 steps 4–10): who is calling (OADR-0009 point 1), for which
       // tenant (points 2 and 3), whether the caller may call the operation and in which scope, the signed-in customer

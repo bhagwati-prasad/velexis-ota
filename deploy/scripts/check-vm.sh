@@ -979,6 +979,7 @@ group_envfiles() {
   if [ "$n" = 0 ]; then fail "env templates found in $TEMPLATES"; return; fi
   same_value VELEXIS_EDGE_SECRET caddy.env ota-backend.env
   same_value OTA_ADMIN_SERVICE_KEY ota-backend.env ota-admin.env
+  same_value PLATFORM_ADMIN_SERVICE_KEY ota-backend.env platform-admin.env
 }
 
 # ---- firewall: the outbound allow-list (task X-041, PCI DSS 11.5.1.1; part of the group firewall) -------------------

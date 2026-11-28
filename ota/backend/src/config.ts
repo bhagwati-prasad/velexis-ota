@@ -341,6 +341,13 @@ export const apiConfigSchema = {
   // service caller, which may call console operations only, with a staff token. The same value is in ota-admin.env;
   // never logged (the logger redacts X-Api-Key).
   OTA_ADMIN_SERVICE_KEY: env.string({ pattern: SERVICE_KEY_PATTERN }),
+  // The platform admin's first-party service key (OBE-196; OADR-0009 rule 1.2 and its dated note of 2026-11-28,
+  // PADR-0021 item 5): `X-Api-Key` equal to it (constant time) on a direct loopback connection without X-Forwarded-For or
+  // X-Forwarded-Host is the support caller, which reaches the operations of the tag `Support` only. The rules of
+  // OTA_ADMIN_SERVICE_KEY, and a different value (`serviceKeyProblems`): one key never opens both doors. The same value
+  // is in platform-admin.env; never logged (the logger redacts X-Api-Key). The refusal to start on equal keys is
+  // Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
+  PLATFORM_ADMIN_SERVICE_KEY: env.string({ pattern: SERVICE_KEY_PATTERN }),
   // The HMAC pepper of API key hashes (PADR-0005 item 3): an identical copy of the platform's file in the OTA zone's
   // key folder (ADR-0026). Checked at start-up (mode 0400 or 0600, at least 32 bytes after base64 decoding); the
   // configuration holds the path, and the tenancy module reads the key once.
@@ -445,6 +452,37 @@ function publicOtaApiUrlProblems(source: EnvSource | undefined): ConfigProblem[]
     : [];
 }
 
+/** The reason of a PLATFORM_ADMIN_SERVICE_KEY equal to OTA_ADMIN_SERVICE_KEY; it never holds the value. */
+export const SERVICE_KEYS_EQUAL =
+  "must differ from OTA_ADMIN_SERVICE_KEY: each first-party server has its own key";
+
+/**
+ * The rule between the two first-party service keys that a schema entry cannot express (OBE-196): the platform admin's
+ * key differs from the OTA admin's, so the OTA admin's key is never the support caller and the platform admin's never
+ * the service caller. Keys that are invalid on their own are reported by the schema, not here; the reason never holds
+ * a value.
+ */
+function serviceKeyProblems(source: EnvSource | undefined): ConfigProblem[] {
+  let keys;
+  try {
+    keys = defineConfig(
+      {
+        OTA_ADMIN_SERVICE_KEY: apiConfigSchema.OTA_ADMIN_SERVICE_KEY,
+        PLATFORM_ADMIN_SERVICE_KEY: apiConfigSchema.PLATFORM_ADMIN_SERVICE_KEY,
+      },
+      source,
+    );
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      return [];
+    }
+    throw error;
+  }
+  return keys.PLATFORM_ADMIN_SERVICE_KEY === keys.OTA_ADMIN_SERVICE_KEY
+    ? [{ variable: "PLATFORM_ADMIN_SERVICE_KEY", reason: SERVICE_KEYS_EQUAL }]
+    : [];
+}
+
 /**
  * The JWT_PREVIOUS_PUBLIC_KEY_FILE rules that a schema entry cannot express (FIX-W48-OTA, lead decision (15f) of
  * 2026-11-11, as the platform backend's rule of FIX-W48-PLATFORM): the file holds one Ed25519 public key and no private
@@ -529,13 +567,15 @@ function load<S extends typeof apiConfigSchema | typeof workerConfigSchema>(
 }
 
 /**
- * The API's configuration (see `load`), with the production rule of PUBLIC_OTA_API_URL (`publicOtaApiUrlProblems`) and
- * the rules of the previous signing key of a rotation (`jwtPreviousKeyProblems`).
+ * The API's configuration (see `load`), with the production rule of PUBLIC_OTA_API_URL (`publicOtaApiUrlProblems`),
+ * the rules of the previous signing key of a rotation (`jwtPreviousKeyProblems`) and the two different service keys
+ * (`serviceKeyProblems`, OBE-196).
  */
 export function loadApiConfig(source?: EnvSource): ApiConfig {
   return load(apiConfigSchema, source, (checked) => [
     ...publicOtaApiUrlProblems(checked),
     ...jwtPreviousKeyProblems(checked),
+    ...serviceKeyProblems(checked),
   ]);
 }
 

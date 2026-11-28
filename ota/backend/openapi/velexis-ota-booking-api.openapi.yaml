@@ -74,6 +74,17 @@ info:
     through Caddy.
 
 
+    **Velexis support (the platform admin's service key).** The platform admin's server calls the operations of the tag
+    `Support` (`x-scope: support`, `x-internal: true`, no SDK method) for the reconciliation role of Velexis staff, with
+    its own first-party key in `X-Api-Key` (`PLATFORM_ADMIN_SERVICE_KEY`, security scheme `platformAdminServiceKey`),
+    `X-Velexis-Environment` and the role holder's `X-Velexis-End-User-IP` and `X-Velexis-End-User-Agent`. The key is
+    accepted only on a direct loopback connection that did not come through Caddy, and only on the `Support`
+    operations: on any other operation it answers `403 SCOPE_NOT_ALLOWED` (`details.reason = support_only`; the two
+    health endpoints, which take no credential, answer it as they answer none), and every other credential answers `403
+    SCOPE_NOT_ALLOWED` (`details.reason = support_operation`) on a `Support` operation.
+    Their paths lie under `/internal/`, which Caddy answers with `404` on every public host.
+
+
     **Supplier fidelity.** Amadeus payloads are exposed in `amadeus` fields typed with the `Amadeus*` schemas converted
     from the Amadeus specifications. In customer scope supplier prices are replaced by the OTA's selling prices; console
     scope sees net prices and markups. An `amadeus` member of an answer can be missing where the schema does not
@@ -94,7 +105,8 @@ info:
 
 
     **Traceability.** `x-sdk-method` names the SDK method, `x-amadeus` the Amadeus operations called, `x-tenant-tables`
-    the tenant-schema tables touched, `x-scope` who may call it.
+    the tenant-schema tables touched, `x-scope` who may call it (`customer`, `console`, `both`, `internal`, and `support`
+    for the platform admin's service key alone).
 
 
     **Generic refusals.** The guards run before an operation's own code, in this order: the caller's credential, the
@@ -380,6 +392,16 @@ tags:
       (an OTA's own account), both served from M5. No API key, customer or staff token: each receiver checks the
       signature with its endpoint's own secret and finds the OTA by the endpoint's own rule, and healthReady answers
       without a credential on a direct loopback connection only.
+  - name: Support
+    description: >-
+      The support interface of the reconciliation role of Velexis staff (PADR-0021 items 2, 4 and 5; OBE-196): called
+      only by the platform admin's server, with the platform admin's first-party service key on a direct loopback
+      connection (`x-scope: support`, `x-internal: true`, no SDK method), under `/internal/support/`, which Caddy never
+      serves publicly. A role holder opens one booking at a time: the platform issues a one-time handoff for it
+      (createSupportHandoff, PBE-093) and redeemSupportHandoff exchanges it for a support token bound to the OTA, the
+      environment and the booking. Every call is audited in the OTA's `staff_actions` with the actor `platform_staff`,
+      which the OTA sees in its audit list. No other caller reaches these operations, and the support key reaches no
+      other operation.
 x-tagGroups:
   - name: Storefront & identity
     tags:
@@ -413,6 +435,9 @@ x-tagGroups:
   - name: Internal
     tags:
       - Internal
+  - name: Support
+    tags:
+      - Support
 paths:
   /v1/storefront:
     get:
@@ -21498,6 +21523,106 @@ paths:
                       message: Velexis is temporarily unavailable.
                       status: 503
                       requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+  /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions:
+    post:
+      operationId: redeemSupportHandoff
+      summary: Redeem a support handoff for one booking
+      description: >-
+        Exchanges the one-time **support handoff** that the platform issued to a holder of the reconciliation role for
+        one booking (createSupportHandoff of the platform API, PBE-093) for a **support token** bound to the OTA, the
+        environment and the booking of the path and of `X-Velexis-Environment`. Callers: the platform admin's server
+        only, with its first-party service key on a direct loopback connection (security `platformAdminServiceKey`);
+        any other credential answers `403 SCOPE_NOT_ALLOWED` (`details.reason = support_operation`), and the key sent
+        through Caddy is an unknown key (`401 INVALID_API_KEY`).
+
+
+        **The handoff.** The platform stores it in Redis for 60 seconds under `support:handoff:<SHA-256 hex of the
+        token>` with the OTA, the environment, the booking, the role holder's platform account, the reason and the
+        platform's request id. This operation takes it with `GETDEL`, so it works once whatever the outcome. An
+        unknown, used, expired or unreadable handoff, a handoff of another OTA, environment or booking, and a handoff
+        issued at or before the account's cut-off `staffdeny:acct:<accountId>` (the platform's sign out everywhere, a
+        password change or reset, an MFA reset or a disabled account) answer `401 UNAUTHENTICATED`, one answer for every
+        reason. A booking that this OTA does not have in that environment answers `404 NOT_FOUND`.
+
+
+        **The answer.** A support token (`sst_` and 43 base64url characters), kept only as its SHA-256 in Redis
+        (`support:session:<SHA-256 hex>`) for 15 minutes, bound to the OTA, the environment, the booking and the
+        account: every later support call names the three again and is refused unless they are the token's, and a
+        token created at or before the account's cut-off `staffdeny:acct:<accountId>` is refused. The redeem writes one
+        `staff_actions` row (`action = support.handoff_redeemed`, the actor `platform_staff` with the platform account's
+        id, the booking, the handoff's reason, the role holder's IP and user agent; never a key or a token), which the
+        OTA sees among the booking's staff actions. No Amadeus call; no platform table is written.
+      tags:
+        - Support
+      security:
+        - platformAdminServiceKey: []
+      x-internal: true
+      x-amadeus: []
+      x-tenant-tables:
+        - bookings
+        - staff_actions
+      x-platform-tables:
+        - tenants
+      x-error-codes:
+        - VALIDATION_FAILED
+        - INVALID_REQUEST
+        - INVALID_API_KEY
+        - UNAUTHENTICATED
+        - SCOPE_NOT_ALLOWED
+        - ORIGIN_NOT_ALLOWED
+        - HOST_NOT_ALLOWED
+        - TENANT_SUSPENDED
+        - NOT_FOUND
+        - INTERNAL_ERROR
+        - SERVICE_UNAVAILABLE
+      x-scope: support
+      x-milestone: M7
+      parameters:
+        - $ref: '#/components/parameters/SupportTenantId'
+        - $ref: '#/components/parameters/SupportBookingId'
+        - $ref: '#/components/parameters/SupportEnvironment'
+        - $ref: '#/components/parameters/SupportEndUserIp'
+        - $ref: '#/components/parameters/SupportEndUserAgent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportHandoffRedemptionRequest'
+            example:
+              handoffToken: sho_RXhhbXBsZUhhbmRvZmZUb2tlbk9ubHlGb3JUaGVDb25
+      responses:
+        '200':
+          description: Support token for the booking.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            Cache-Control:
+              description: '`no-store`.'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportSession'
+              example:
+                token: sst_RXhhbXBsZVN1cHBvcnRUb2tlbk9ubHlGb3JUaGVDb25
+                expiresAt: '2026-11-28T10:15:00Z'
+                tenantId: ten_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                environment: test
+                bookingId: bkg_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     apiKey:
@@ -21560,6 +21685,19 @@ components:
         Guest booking tokens in an httpOnly cookie (edge mode only): up to 5 `bkg_<id>.<token>` entries separated by
         `~`, newest first; the API uses the entry of the requested booking. Set by checkout.complete for guests and by
         bookings.lookup.
+    platformAdminServiceKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      x-internal: true
+      description: >-
+        The platform admin's first-party service key (`PLATFORM_ADMIN_SERVICE_KEY`; OBE-196, PADR-0021 item 5): the
+        `Support` operations only, on a direct loopback connection that did not come through Caddy (no
+        `X-Forwarded-For` or `X-Forwarded-Host`), with `X-Velexis-Environment` and the role holder's
+        `X-Velexis-End-User-IP` and `X-Velexis-End-User-Agent`. Never sent by a browser or an SDK user. Sent through
+        Caddy it is an unknown key (`401 INVALID_API_KEY`), or meets the edge header on a storefront's `/api/*` (`400
+        INVALID_REQUEST`); on any other operation it answers `403 SCOPE_NOT_ALLOWED` (`details.reason =
+        support_only`).
   headers:
     X-Request-Id:
       description: Request identifier; quote it to support.
@@ -21735,6 +21873,63 @@ components:
         enum:
           - test
           - live
+    SupportTenantId:
+      name: tenantId
+      in: path
+      required: true
+      description: >-
+        The OTA (`ten_…`) of the support call. The support token or the handoff must have been issued for it, else `401
+        UNAUTHENTICATED`.
+      schema:
+        type: string
+        pattern: ^ten_[0-9A-HJKMNP-TV-Z]{26}$
+    SupportBookingId:
+      name: bookingId
+      in: path
+      required: true
+      description: >-
+        The booking (`bkg_…`) of the support call. The support token or the handoff must have been issued for it, else
+        `401 UNAUTHENTICATED`.
+      schema:
+        type: string
+        pattern: ^bkg_[0-9A-HJKMNP-TV-Z]{26}$
+    SupportEnvironment:
+      name: X-Velexis-Environment
+      in: header
+      required: true
+      description: >-
+        Environment of the support call, `test` or `live`. The support token or the handoff must have been issued for
+        it, else `401 UNAUTHENTICATED`.
+      schema:
+        type: string
+        enum:
+          - test
+          - live
+    SupportEndUserIp:
+      name: X-Velexis-End-User-IP
+      in: header
+      required: true
+      description: >-
+        IP address (IPv4 or IPv6) of the holder of the reconciliation role, which the platform admin's server forwards
+        (the right-most `X-Forwarded-For` entry Caddy gave it), as the OTA admin does for its staff (OADR-0009 point 8).
+        Recorded in `staff_actions`; a missing or malformed value answers `400 VALIDATION_FAILED`.
+      schema:
+        type: string
+        maxLength: 45
+        examples:
+          - 203.0.113.24
+    SupportEndUserAgent:
+      name: X-Velexis-End-User-Agent
+      in: header
+      required: true
+      description: >-
+        User agent of the holder of the reconciliation role (longer values are truncated to 512 characters), recorded in
+        `staff_actions`.
+      schema:
+        type: string
+        maxLength: 512
+        examples:
+          - Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 Safari/17.6
     FilterStops:
       name: stops
       in: query
@@ -41406,12 +41601,15 @@ components:
             - customer
             - guest
             - supplier
-          description: Actor kind.
+            - platform_staff
+          description: >-
+            Actor kind. `platform_staff`: a holder of the reconciliation role of Velexis staff, through the support
+            interface (OBE-196); its `name` is `Velexis support`.
         id:
           type:
             - string
             - 'null'
-          description: stf_ / key_ / cus_ id.
+          description: stf_ / key_ / cus_ id; the Velexis platform account (`acc_…`) of `platform_staff`.
         name:
           type:
             - string
@@ -41427,6 +41625,54 @@ components:
             - $ref: '#/components/schemas/StaffRole'
             - type: 'null'
           description: Staff role at the time.
+    SupportHandoffRedemptionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - handoffToken
+      description: The one-time support handoff that the platform issued for one booking (redeemSupportHandoff).
+      properties:
+        handoffToken:
+          type: string
+          pattern: ^sho_[A-Za-z0-9_-]{43}$
+          description: >-
+            `sho_` and 43 base64url characters (256 random bits), as createSupportHandoff answers it. Never logged or
+            stored: only its SHA-256 names the Redis key.
+    SupportSession:
+      type: object
+      additionalProperties: false
+      required:
+        - token
+        - expiresAt
+        - tenantId
+        - environment
+        - bookingId
+      description: A support token bound to one OTA, environment and booking (redeemSupportHandoff).
+      properties:
+        token:
+          type: string
+          pattern: ^sst_[A-Za-z0-9_-]{43}$
+          description: >-
+            The support token (`sst_` and 43 base64url characters); kept only on the platform admin's server, never
+            in a browser.
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the token ends (15 minutes after the redeem).
+        tenantId:
+          type: string
+          pattern: ^ten_[0-9A-HJKMNP-TV-Z]{26}$
+          description: The OTA the token is bound to.
+        environment:
+          type: string
+          enum:
+            - test
+            - live
+          description: The environment the token is bound to.
+        bookingId:
+          type: string
+          pattern: ^bkg_[0-9A-HJKMNP-TV-Z]{26}$
+          description: The booking the token is bound to.
     ConsoleBookingNote:
       type: object
       required:

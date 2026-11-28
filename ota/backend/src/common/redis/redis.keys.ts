@@ -97,6 +97,13 @@ export const STAFF_FAMILY_LIFETIME_SECONDS = 12 * HOUR;
 export const STAFF_DENY_TTL_SECONDS = 30 * DAY;
 /** The one-time portal token of the staff SSO (PADR-0007). */
 export const PORTAL_TOKEN_TTL_SECONDS = MINUTE;
+/** The one-time support handoff of the reconciliation role (PBE-093 writes it, OBE-196 takes it with `GETDEL`). */
+export const SUPPORT_HANDOFF_TTL_SECONDS = MINUTE;
+/**
+ * A support token (OBE-196): one booking, one role holder, a quarter of an hour (the 15 minutes and the key
+ * `support:session:` are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it).
+ */
+export const SUPPORT_SESSION_TTL_SECONDS = 15 * MINUTE;
 /** Last use of an API key, flushed by the platform worker every 5 minutes. */
 export const API_KEY_USED_TTL_SECONDS = DAY;
 
@@ -400,6 +407,23 @@ export const redisKeys = Object.freeze({
   portalToken: builder("shared", "ptk:<sha256>", (tokenSha256: string) => ({
     segments: ["ptk", part("portalToken", "tokenSha256", "sha256", tokenSha256)],
     ttlSeconds: PORTAL_TOKEN_TTL_SECONDS,
+  })),
+  /**
+   * `support:handoff:<sha256(token)>`: the platform's one-time handoff of one booking to a holder of the reconciliation
+   * role (PBE-093 writes it with `SET … EX 60 NX`; OBE-196 takes it with `GETDEL`; the key is the lead's ruling S17,
+   * accepted with the owner's go for wave 72). Shared with the platform's builder, which gives the same key.
+   */
+  supportHandoff: builder("shared", "support:handoff:<sha256>", (tokenSha256: string) => ({
+    segments: ["support", "handoff", part("supportHandoff", "tokenSha256", "sha256", tokenSha256)],
+    ttlSeconds: SUPPORT_HANDOFF_TTL_SECONDS,
+  })),
+  /**
+   * `support:session:<sha256(token)>`: a support token that a redeemed handoff opened (OBE-196), bound to one tenant,
+   * environment and booking; written and read by the OTA backend only.
+   */
+  supportSession: builder("shared", "support:session:<sha256>", (tokenSha256: string) => ({
+    segments: ["support", "session", part("supportSession", "tokenSha256", "sha256", tokenSha256)],
+    ttlSeconds: SUPPORT_SESSION_TTL_SECONDS,
   })),
   /** `apikey:used:<keyId>`: `{at, ip}` of a key's last use, flushed by the platform worker. */
   apiKeyUsed: builder("shared", "apikey:used:<keyId>", (keyId: string) => ({

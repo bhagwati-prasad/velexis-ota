@@ -42,6 +42,12 @@
 //   edgeSuspended   the storefront edge on the sub-domain of tenant delta, which is suspended (`delta.<base>`):
 //                   `403 TENANT_SUSPENDED` wherever the tenant guard resolves an OTA (FIX-W47-OTA)
 //   keySuspended    a secret key of delta: `403 TENANT_SUSPENDED` on the same operations (FIX-W47-OTA)
+//   support         the platform admin's service key (the support caller, OBE-196) on a direct loopback connection,
+//                   with X-Velexis-End-User-IP and X-Velexis-Environment: the operations of the tag Support only
+//                   (`x-scope: support`); every other operation answers `403 SCOPE_NOT_ALLOWED` (`support_only`) from
+//                   the caller guard, its 501 routes included, and the health endpoints answer it as no credential
+//   supportViaApi   the same key with Caddy's X-Forwarded-For and X-Forwarded-Host: never the support caller (`401
+//                   INVALID_API_KEY`)
 //
 // The requests reach no use case: every path parameter is a placeholder no schema takes (`~`) and every body `[]`, so
 // an allowed call ends in the request validation (`400 VALIDATION_FAILED`), or `200` for a read without a path
@@ -129,6 +135,8 @@ const COLUMNS = [
   "staffInactive",
   "edgeSuspended",
   "keySuspended",
+  "support",
+  "supportViaApi",
 ] as const;
 type Column = (typeof COLUMNS)[number];
 
@@ -323,6 +331,21 @@ function expectedAnswer(operation: Operation, column: Column): Expected {
   if (column === "serviceNoIp") {
     return expect_(VALIDATION, "the service key without X-Velexis-End-User-IP");
   }
+  // The platform admin's key (OBE-196): through Caddy an unknown key; on a direct connection the support caller, which
+  // the caller guard lets reach the tag Support only, on every route, the 501 ones included (caller.guard.ts).
+  if (column === "supportViaApi") {
+    return expect_(INVALID_API_KEY, "support key through Caddy is an unknown key");
+  }
+  if (column === "support") {
+    if (isHealth(operation)) {
+      return expect_(OK, "health: the support key changes nothing");
+    }
+    return operation.scope === "support"
+      ? expect_(allowedAnswer(operation), "the support caller on a Support operation")
+      : expect_(SCOPE_NOT_ALLOWED, "the support caller reaches the tag Support only", {
+          reason: "support_only",
+        });
+  }
   // A pending operation: the caller guard runs, nothing else (the 501 routes skip tenant, scope and validation).
   if (isPending(operation)) {
     if (column === "none") {
@@ -366,7 +389,43 @@ function expectedAnswer(operation: Operation, column: Column): Expected {
   if (operation.scope === "console") {
     return expectedConsole(operation, column);
   }
+  if (operation.scope === "support") {
+    return expectedSupport(operation, column);
+  }
   return expectedCustomer(operation, column);
+}
+
+/** The operations of the tag Support (`x-scope: support`, OBE-196): the platform admin's support caller only. */
+function expectedSupport(operation: Operation, column: Column): Expected {
+  switch (column) {
+    case "edge":
+    case "pk":
+    case "skStorefront":
+    case "skConsole":
+    case "service":
+      return expect_(SCOPE_NOT_ALLOWED, "no caller but the support caller reaches a Support operation", {
+        reason: "support_operation",
+      });
+    case "wrongTenant":
+      return expect_(ORIGIN_NOT_ALLOWED, "beta's publishable key from alpha's storefront origin");
+    case "right":
+      return expect_(allowedAnswer(operation), "the platform admin's key on a direct connection");
+    case "none":
+    case "permOnly":
+    case "permMissing":
+    case "serviceViaApi":
+    case "serviceViaEdge":
+    case "pkOtherOrigin":
+    case "serviceNoIp":
+    case "edgeUnknownHost":
+    case "staffInactive":
+    case "edgeSuspended":
+    case "keySuspended":
+    case "support":
+    case "supportViaApi":
+      // Decided before (expectedAnswer) or not a column of a Support operation (columnsOf).
+      throw new Error(`${operation.operationId}: no ${column} column on a Support operation`);
+  }
 }
 
 /** The public routes (`security: []`): files and images, webhooks, health. */
@@ -454,6 +513,8 @@ function expectedCustomer(operation: Operation, column: Column): Expected {
     case "staffInactive":
     case "edgeSuspended":
     case "keySuspended":
+    case "support":
+    case "supportViaApi":
       // Decided before (expectedAnswer) or not a column of a customer operation (columnsOf).
       throw new Error(`${operation.operationId}: no ${column} column on a customer operation`);
   }
@@ -523,6 +584,8 @@ function expectedConsole(operation: Operation, column: Column): Expected {
     case "staffInactive":
     case "edgeSuspended":
     case "keySuspended":
+    case "support":
+    case "supportViaApi":
       // Decided before (expectedAnswer).
       throw new Error(`${operation.operationId}: no ${column} column on a console operation`);
   }
@@ -899,6 +962,14 @@ const serviceHeaders = (bearer?: string): Record<string, string> => ({
   ...(bearer === undefined ? {} : { Authorization: `Bearer ${bearer}` }),
 });
 
+/** The platform admin's server (OBE-196): its key on the loopback, the role holder's address, the test environment. */
+const supportHeaders = (): Record<string, string> => ({
+  "X-Api-Key": testApiCredentials().supportKey,
+  "X-Velexis-End-User-IP": newIp(),
+  "X-Velexis-End-User-Agent": "Mozilla/5.0 (auth matrix, support)",
+  "X-Velexis-Environment": "test",
+});
+
 /** What the request of `operation` sends for `column`: headers, and a body other than `[]` when it needs one. */
 function credentialOf(
   operation: Operation,
@@ -953,9 +1024,22 @@ function credentialOf(
       return { headers: skHeaders(delta.sk) };
     case "staffInactive":
       return staffInactiveOf(operation);
+    case "support":
+      return { headers: supportHeaders() };
+    case "supportViaApi":
+      return {
+        headers: {
+          ...supportHeaders(),
+          "X-Forwarded-For": newIp(),
+          "X-Forwarded-Host": `api.${TEST_STOREFRONT_BASE_DOMAIN}`,
+        },
+      };
     case "right":
       if (isOpen(operation)) {
         return { headers: {} };
+      }
+      if (operation.scope === "support") {
+        return { headers: supportHeaders() };
       }
       return console
         ? { headers: serviceHeaders(alpha.staffAccess) }
@@ -1211,7 +1295,7 @@ describe("the coverage of the matrix", () => {
       // Every operation has a scope the table knows, and every cell an expectation.
       expect([
         operation.operationId,
-        ["customer", "both", "console", "internal"].includes(String(operation.scope)),
+        ["customer", "both", "console", "internal", "support"].includes(String(operation.scope)),
       ]).toEqual([operation.operationId, true]);
     }
     // Every console operation with a permission was called with both permission keys.
@@ -1308,9 +1392,33 @@ describe("the authentication matrix", () => {
     for (const code of ["INVALID_REQUEST", "INVALID_API_KEY", "ORIGIN_NOT_ALLOWED", "VALIDATION_FAILED"]) {
       expect([code, answering(code).sort()]).toEqual([code, everyOperation]);
     }
-    expect(answering("SCOPE_NOT_ALLOWED").sort()).toEqual(
+    // The scope guard's refusals: the cells of every column but the support caller's, whose refusal is the caller
+    // guard's and is met on the pending routes too (OBE-196, below).
+    const scopeGuardRefusals = [
+      ...new Set(
+        checked
+          .filter(({ column, res }) => column !== "support" && answerOf(res)[1] === "SCOPE_NOT_ALLOWED")
+          .map(({ operation }) => operation.operationId),
+      ),
+    ];
+    expect(scopeGuardRefusals.sort()).toEqual(
       otaOperations
         .filter((operation) => !isHealth(operation) && !isPending(operation))
+        .map((operation) => operation.operationId)
+        .sort(),
+    );
+    // The support caller's fence (OBE-196): every operation but the health endpoints and the tag Support's.
+    expect(
+      [
+        ...new Set(
+          checked
+            .filter(({ column, res }) => column === "support" && answerOf(res)[1] === "SCOPE_NOT_ALLOWED")
+            .map(({ operation }) => operation.operationId),
+        ),
+      ].sort(),
+    ).toEqual(
+      otaOperations
+        .filter((operation) => !isHealth(operation) && operation.scope !== "support")
         .map((operation) => operation.operationId)
         .sort(),
     );
@@ -1435,5 +1543,16 @@ describe("the authentication matrix", () => {
     expect(events).toHaveLength(viaApi.length);
     expect(events.every((line) => line["reason"] === "forwarded")).toBe(true);
     expect(api.sink.text()).not.toContain(testApiCredentials().serviceKey);
+  });
+
+  it("[OBE-196 AC2] refuses the support key that came through Caddy on every operation and logs it as a security event without its value", () => {
+    const events = api.sink
+      .records()
+      .filter((line) => line["securityEvent"] === "caller.support_key_not_direct");
+    const viaApi = cells.filter((cell) => cell.column === "supportViaApi");
+    expect(viaApi).toHaveLength(otaOperations.length);
+    expect(events).toHaveLength(viaApi.length);
+    expect(events.every((line) => line["reason"] === "forwarded")).toBe(true);
+    expect(api.sink.text()).not.toContain(testApiCredentials().supportKey);
   });
 });

@@ -13,6 +13,12 @@
 //       X-Forwarded-For and X-Forwarded-Host on every request it proxies, or from another host) is not the service: it
 //       is logged as a security event (`securityEvent: caller.service_key_not_direct`, never the value) and falls
 //       through to rule 1.3, which knows no such key (401 INVALID_API_KEY)
+//   1.2b X-Api-Key equals PLATFORM_ADMIN_SERVICE_KEY on a direct loopback connection → support (OBE-196; the dated
+//       note of 2026-11-28 under OADR-0009): the platform admin's server for the reconciliation role, compared in
+//       constant time, before any lookup, as rule 1.2. The same key any other way is logged as a security event
+//       (`securityEvent: caller.support_key_not_direct`, never the value) and falls through to rule 1.3 (401). The
+//       support caller reaches the operations of the tag `Support` only (`x-scope: support`): the caller guard refuses
+//       it every other operation and the scope guard every other caller those operations (common/auth)
 //   1.3 X-Api-Key with a pk_ or sk_ prefix               → key (ApiKeyVerifier)
 //   1.4 a route marked public or webhook                 → anonymous (the route verifies what it serves)
 //   5   anything else                                    → 401 INVALID_API_KEY
@@ -84,8 +90,18 @@ export interface ServiceCaller {
   readonly id: "service";
 }
 
+/**
+ * The platform admin's server (OBE-196, OADR-0009 rule 1.2b): the platform admin's service key on a direct loopback
+ * connection. It may call the operations of the tag `Support` only (`x-scope: support`), with
+ * `X-Velexis-Environment` and the role holder's `X-Velexis-End-User-IP` and `X-Velexis-End-User-Agent`.
+ */
+export interface SupportCaller {
+  readonly type: "support";
+  readonly id: "support";
+}
+
 /** The caller of a request. */
-export type Caller = EdgeCaller | ServiceCaller | KeyCaller | AnonymousCaller;
+export type Caller = EdgeCaller | ServiceCaller | SupportCaller | KeyCaller | AnonymousCaller;
 
 /** What classification reads from a request. */
 export interface CallerRequest {
@@ -97,6 +113,7 @@ export interface CallerRequest {
 
 const ANONYMOUS: AnonymousCaller = Object.freeze({ type: "anonymous", id: "anonymous" });
 const SERVICE: ServiceCaller = Object.freeze({ type: "service", id: "service" });
+const SUPPORT: SupportCaller = Object.freeze({ type: "support", id: "support" });
 
 /** A header's value; Node joins repeated headers of these names into one string. */
 function header(request: CallerRequest, name: string): string | undefined {
@@ -130,6 +147,7 @@ export function isDirectLocalRequest(request: CallerRequest): boolean {
 export class CallerResolver {
   private readonly edgeSecret: string;
   private readonly serviceKey: string;
+  private readonly supportKey: string;
 
   constructor(
     config: ConfigService<ApiConfig, true>,
@@ -138,12 +156,13 @@ export class CallerResolver {
   ) {
     this.edgeSecret = config.get("VELEXIS_EDGE_SECRET", { infer: true });
     this.serviceKey = config.get("OTA_ADMIN_SERVICE_KEY", { infer: true });
+    this.supportKey = config.get("PLATFORM_ADMIN_SERVICE_KEY", { infer: true });
     logger.setContext(CallerResolver.name);
   }
 
   /**
-   * Classifies a request reaching a route with `access`. Resolves to its caller (the edge, the OTA admin's service, a
-   * key, or anonymous); throws `AppError`
+   * Classifies a request reaching a route with `access`. Resolves to its caller (the edge, the OTA admin's service, the
+   * platform admin's support caller, a key, or anonymous); throws `AppError`
    * `INVALID_REQUEST` (400), `INVALID_API_KEY` (401), or what the key verifier throws (`ORIGIN_NOT_ALLOWED`,
    * `SERVICE_UNAVAILABLE`).
    */
@@ -172,6 +191,19 @@ export class CallerResolver {
             reason: isLoopbackAddress(request.remoteAddress) ? "forwarded" : "not_loopback",
           },
           "caller.service_key_refused",
+        );
+      }
+      if (timingSafeEqualStr(apiKey, this.supportKey)) {
+        if (isDirectLocalRequest(request)) {
+          return SUPPORT;
+        }
+        // Rule 1.2b, as 1.2: the support key that did not come straight from a local process. Never the value.
+        this.logger.warn(
+          {
+            securityEvent: "caller.support_key_not_direct",
+            reason: isLoopbackAddress(request.remoteAddress) ? "forwarded" : "not_loopback",
+          },
+          "caller.support_key_refused",
         );
       }
       if (apiKey.startsWith("pk_") || apiKey.startsWith("sk_")) {

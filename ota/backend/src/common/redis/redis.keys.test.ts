@@ -49,6 +49,8 @@ const SAMPLES: Readonly<Record<RedisKeyBuilderName, readonly unknown[]>> = {
   staffDenyTenant: [TENANT_ID],
   staffDenyMember: [STAFF_ID],
   portalToken: [HASH],
+  supportHandoff: [HASH],
+  supportSession: [HASH],
   apiKeyUsed: [KEY_ID],
   throttle: ["signin", HASH, 60],
   sf: [TENANT_ID, "test", "en-GB"],
@@ -86,6 +88,9 @@ const EXPECTED: Readonly<Record<RedisKeyBuilderName, Omit<RedisKey, "key"> & { r
   staffDenyTenant: { key: `staffdeny:tenant:${TENANT_ID}`, ttlSeconds: 30 * 86400, kind: "shared" },
   staffDenyMember: { key: `staffdeny:member:${STAFF_ID}`, ttlSeconds: 12 * 3600, kind: "shared" },
   portalToken: { key: `ptk:${HASH}`, ttlSeconds: 60, kind: "shared" },
+  // OBE-196 (the lead's ruling S17): the platform's builder of PBE-093 gives the same handoff key.
+  supportHandoff: { key: `support:handoff:${HASH}`, ttlSeconds: 60, kind: "shared" },
+  supportSession: { key: `support:session:${HASH}`, ttlSeconds: 900, kind: "shared" },
   apiKeyUsed: { key: `apikey:used:${KEY_ID}`, ttlSeconds: 86400, kind: "shared" },
   throttle: { key: `rl:signin:${HASH}`, ttlSeconds: 60, kind: "shared" },
   sf: { key: `t:${TENANT_ID}:test:sf:en-GB`, ttlSeconds: 300, kind: "tenant" },

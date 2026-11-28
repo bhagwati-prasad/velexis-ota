@@ -570,6 +570,15 @@ same "without client edge headers, X-Velexis-Edge is still the edge secret [X-02
 # slip past the matcher either.
 STOREFRONT_PRIVATE=(/api/internal/x /api/health/ready /api/health/ready/ /api/health/details
   /api//internal/x /API/Internal/x /api/internal%2Fx /api/health/live/../ready)
+# OBE-196: the support interface of the OTA API (the tag Support, the platform admin's key only) lies under
+# /internal/support/v1/; it is never served publicly, on the API host (step 6) or a storefront's /api/*.
+SUPPORT_PATH=/internal/support/v1/tenants/ten_01JA2Z9W5K7Q3M8N4P6R2T0V1X/bookings/bkg_01JA2Z9W5K7Q3M8N4P6R2T0V1X/sessions
+for path in "/api$SUPPORT_PATH" "/api/internal/support/v1/x"; do
+  fetch "$TENANT" "$path" -X POST -H "X-Api-Key: sk_smoke_support_key_dummy_value" -H "Content-Type: application/json" \
+    --data '{"handoffToken":"x"}'
+  same "POST $path answers 404 [OBE-196 AC2]" "$STATUS" 404
+  same "POST $path never reaches the OTA API [OBE-196 AC2]" "$(json port)" ""
+done
 # X-039: the storefront's /api/* meets a blocking WAF first, which refuses a path with a dot segment as a path traversal
 # (CRS 930100, 403) before Caddy's 404; either way the request never reaches the API.
 private_status() { case "$1" in *..*) echo 403 ;; *) echo 404 ;; esac; }
@@ -794,6 +803,11 @@ for api in "api.$STOREFRONT 4000" "api.$PLATFORM 3100"; do
     same "$path answers $want [X-022 AC1]" "$STATUS" "$want"
     same "$path never reaches the upstream [X-022 AC1]" "$(json port)" ""
   done
+  # OBE-196: the OTA API's support interface, with a key and a body as the platform admin's server sends them.
+  fetch "$host" "$SUPPORT_PATH" -X POST -H "X-Api-Key: sk_smoke_support_key_dummy_value" \
+    -H "Content-Type: application/json" --data '{"handoffToken":"x"}'
+  same "POST $SUPPORT_PATH answers 404 on $host [OBE-196 AC2]" "$STATUS" 404
+  same "POST $SUPPORT_PATH never reaches the upstream on $host [OBE-196 AC2]" "$(json port)" ""
   fetch "$host" /health/live -H "X-Velexis-Edge: $FORGED_EDGE" -H "X-Velexis-Host: $TENANT"
   same "/health/live reaches the upstream on $port [X-022 AC1]" "$(json port) $(json url)" "$port /health/live"
   same "a client's X-Velexis-Edge is removed [X-022 AC1]" "$(json headers.x-velexis-edge)" ""

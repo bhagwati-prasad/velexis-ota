@@ -49,7 +49,7 @@ import { isTenantSchema } from "@velexis/db";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
 import type { ApiConfig } from "../config";
-import type { EdgeCaller, KeyCaller, ServiceCaller } from "./caller-resolver";
+import type { EdgeCaller, KeyCaller, ServiceCaller, SupportCaller } from "./caller-resolver";
 import { PlatformCache } from "./platform-cache";
 import { STOREFRONT_HOST_PATTERN } from "./platform-read.repository";
 import type { PlatformTenant } from "./platform-read.types";
@@ -93,7 +93,7 @@ export class TenantResolver {
    * `503 SERVICE_UNAVAILABLE` when PostgreSQL cannot be read on a cache miss.
    */
   async resolveService(
-    _caller: ServiceCaller,
+    _caller: ServiceCaller | SupportCaller,
     tenantId: string,
     environment: TenantEnvironment,
   ): Promise<ResolvedTenant> {

@@ -139,8 +139,9 @@ describe("createTestDatabase", () => {
     // (FIX-W29-PLATFORM), the plans' price warnings of 0004 (FIX-W42-PLATFORM), the supplier registry of 0005
     // (PBE-078) and Velexis's supplier accounts of 0006 (PBE-079), and the tenant schemas those of
     // theirs (OBE-008) and the booking sync's claim column of 0003 (FIX-W27-SYNC), the card fee's lines of 0004
-    // (FIX-W28-CANCEL), the cancellation's claim column and calling-code CHECKs of 0005 (FIX-W31-OTA) and the source
-    // columns of the offers and the table flight_search_sources of 0007 (OBE-113; 0006 is reserved for OBE-105).
+    // (FIX-W28-CANCEL), the cancellation's claim column and calling-code CHECKs of 0005 (FIX-W31-OTA), the source
+    // columns of the offers and the table flight_search_sources of 0007 (OBE-113; 0006 is reserved for OBE-105) and the
+    // staff_actions actor platform_staff of 0008 (OBE-196).
     const ledgers: Record<string, string[]> = {
       platform: [
         "0001_baseline",
@@ -159,6 +160,7 @@ describe("createTestDatabase", () => {
         "0004_add_payment_card_fee_lines",
         "0005_add_cancellation_claim_tighten_calling_codes",
         "0007_add_offer_source_columns",
+        "0008_allow_platform_staff_actor",
       ],
       tenant_beta: [
         "0001_baseline",
@@ -167,6 +169,7 @@ describe("createTestDatabase", () => {
         "0004_add_payment_card_fee_lines",
         "0005_add_cancellation_claim_tighten_calling_codes",
         "0007_add_offer_source_columns",
+        "0008_allow_platform_staff_actor",
       ],
     };
     for (const [schema, ids] of Object.entries(ledgers)) {

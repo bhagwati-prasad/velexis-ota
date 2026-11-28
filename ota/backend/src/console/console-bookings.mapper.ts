@@ -522,10 +522,38 @@ export function toConsoleNote(row: ConsoleEventRow, bookingId: string): ConsoleB
 
 const STAFF_ROLES: ReadonlySet<string> = new Set(["owner", "admin", "agent", "finance", "viewer"]);
 
+/**
+ * The name of the `platform_staff` actor in the console (OBE-196). The name and the actor's form (the platform account
+ * as its id, no e-mail and no role) are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
+ */
+export const VELEXIS_SUPPORT_NAME = "Velexis support";
+
 /** A staff action of the booking (no before or after). */
 export function toConsoleStaffAction(row: ConsoleStaffActionRow): ConsoleStaffAction {
   const type: ConsoleActor["type"] =
-    row.actorType === "api_key" ? "api_key" : row.actorType === "system" ? "system" : "staff";
+    row.actorType === "api_key"
+      ? "api_key"
+      : row.actorType === "system"
+        ? "system"
+        : row.actorType === "platform_staff"
+          ? "platform_staff"
+          : "staff";
+  if (type === "platform_staff") {
+    // OBE-196: the support interface's actions, which the OTA sees among the booking's staff actions (PADR-0021
+    // item 4): the role holder's platform account by its id, under the name of Velexis support.
+    return {
+      id: row.id,
+      action: row.action,
+      targetType: row.targetType,
+      targetId: row.targetId,
+      bookingId: row.bookingId,
+      reason: row.reason,
+      outcome: row.outcome as ConsoleStaffAction["outcome"],
+      actor: { type, id: row.actorId, name: VELEXIS_SUPPORT_NAME, email: null, role: null },
+      requestId: row.requestId,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
   return {
     id: row.id,
     action: row.action,

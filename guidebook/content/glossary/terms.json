@@ -4567,7 +4567,7 @@
     "term": "Staff action",
     "aliases": ["console audit", "console audit row", "staff_actions"],
     "category": "data",
-    "definition": "The console's audit row in `tenant_<key>.staff_actions`, written by the OTA API for every state-changing console call, every refused one and every [[audited-read]]: actor and role, target, reason, redacted before/after, outcome (`succeeded`, `failed` or `denied`), [[request-id]], IP and user agent. It answers who did what in an OTA's console.",
+    "definition": "The console's audit row in `tenant_<key>.staff_actions`, written by the OTA API for every state-changing console call, every refused one and every [[audited-read]]: actor and role, target, reason, redacted before/after, outcome (`succeeded`, `failed` or `denied`), [[request-id]], IP and user agent. It answers who did what in an OTA's console. Since OBE-196 the support interface of Velexis staff's reconciliation role writes rows too, with the actor `platform_staff` (the Velexis platform account, shown as Velexis support), so the OTA sees what Velexis support did on its bookings.",
     "apps": ["ota-api", "ota-admin"],
     "related": [
       "audited-read",

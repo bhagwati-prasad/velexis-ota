@@ -35,9 +35,10 @@ A dated note of 2026-11-25 under PADR-0006 item 8 points here. It rests on item 
 
 They would rest on proposals; nobody writes them yet.
 
+2026-11-28: OBE-196 wrote the notes under OADR-0009 (rule 1.2b) and OADR-0011 (point 8), item 5 being accepted with the owner's go for wave 72 (ADR-0030 item 26), and took their line out of this list.
+
 - PADR-0006, the follow-up on admin sub-roles: item 4 (A37).
 - ADR-0003 (the front-end rule; items 2 and 5) and ADR-0009 item 3: item 5.
-- OADR-0009 and OADR-0011: the caller kind and the staff actor of the support interface (item 5).
 
 ## Consequences
 

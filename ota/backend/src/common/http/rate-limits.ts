@@ -84,7 +84,7 @@ const HOUR = 60 * MINUTE;
 export type RateLimitTracker = "ip" | "email" | "tenant" | "principal" | "reference";
 
 /** The callers a limit can count: the caller guard's types, with keys told apart by kind. */
-export type RateLimitedCaller = "edge" | "service" | "publishable" | "secret" | "anonymous";
+export type RateLimitedCaller = "edge" | "service" | "support" | "publishable" | "secret" | "anonymous";
 
 /** One limit of the table of architecture §8. */
 export interface RateLimit {

@@ -14,6 +14,7 @@ import {
   requestScope,
   ScopeGuard,
   scopedOperation,
+  SUPPORT_SCOPE,
   type RequestScope,
   type ScopedCaller,
   type ScopedOperation,
@@ -32,6 +33,10 @@ const STOREFRONT_SECRET = key("secret", ["storefront"]);
 const CONSOLE_SECRET = key("secret", ["console"]);
 const AUTOMATION_READER = key("secret", ["console:automation", "bookings:read", "queues:read"]);
 const AUTOMATION_QUEUES = key("secret", ["console:automation", "queues:read"]);
+/** The OTA admin's service caller (OBE-060). */
+const SERVICE_CALLER: ScopedCaller = { type: "service", id: "service" };
+/** The platform admin's support caller (OBE-196). */
+const SUPPORT_CALLER: ScopedCaller = { type: "support", id: "support" };
 
 /** The outcome of `requestScope`: the scope, or the code, status and details of the refusal. */
 function outcome(
@@ -87,7 +92,10 @@ describe("the operations index", () => {
   // The guard leaves their anonymous caller alone, and an internal operation's scope refuses every credential. The
   // health handlers bind no operation, so on /health/* the guard lets every request through and a credential meets
   // the caller guard alone.
-  it("gives every x-internal operation the scope internal, which no credential reaches [OBE-039]", () => {
+  // OBE-196 (ruling T: the expected answer changes by design): the tag Support is x-internal too, with a scope of its
+  // own, `support`, which only the platform admin's support caller reaches ("the support caller" below); every other
+  // credential meets `support_operation` there instead of `no_scope`.
+  it("gives every x-internal operation the scope internal, which no credential reaches, or the tag Support's scope support [OBE-039] [OBE-196]", () => {
     const internal = otaOperations.filter((operation) => operation.internal);
 
     expect(internal.map((operation) => [operation.operationId, operation.scope])).toEqual([
@@ -96,13 +104,26 @@ describe("the operations index", () => {
       ["receiveStripeConnectionWebhook", "internal"],
       ["healthLive", "internal"],
       ["healthReady", "internal"],
+      ["redeemSupportHandoff", "support"],
     ]);
-    for (const { operationId } of internal) {
+    for (const { operationId, scope } of internal) {
+      const reason = scope === SUPPORT_SCOPE ? "support_operation" : "no_scope";
       for (const caller of [EDGE, PUBLISHABLE, SECRET, AUTOMATION_READER]) {
         expect(() => requestScope(scopedOperation(operationId), caller, undefined)).toThrow(
-          expect.objectContaining({ code: "SCOPE_NOT_ALLOWED", details: { reason: "no_scope" } }),
+          expect.objectContaining({ code: "SCOPE_NOT_ALLOWED", details: { reason } }),
         );
       }
+    }
+  });
+
+  it("gives the tag Support, and only it, the scope support: x-internal, no SDK method, M7 [OBE-196]", () => {
+    const support = otaOperations.filter((operation) => operation.tags.includes("Support"));
+
+    expect(support.length).toBeGreaterThan(0);
+    expect(otaOperations.filter((operation) => operation.scope === SUPPORT_SCOPE)).toEqual(support);
+    for (const operation of support) {
+      expect(operation).toMatchObject({ internal: true, sdkMethod: null, milestone: "M7", permission: null });
+      expect(operation.tags).toEqual(["Support"]);
     }
   });
 });
@@ -217,6 +238,55 @@ describe("the OTA admin's service caller (OBE-060)", () => {
       expect(outcome(operationId, SERVICE, "console")).toEqual(scopeRefused("service_console_only"));
     }
     expect(outcome("completeCheckoutWithAirlineCard", SERVICE)).toEqual(scopeRefused("edge_only"));
+  });
+});
+
+describe("the platform admin's support caller and the tag Support (OBE-196)", () => {
+  const SUPPORT_OPERATIONS = otaOperations.filter((operation) => operation.scope === SUPPORT_SCOPE);
+  const OTHER_OPERATIONS = otaOperations.filter((operation) => operation.scope !== SUPPORT_SCOPE);
+
+  it("runs every Support operation in support scope, whatever X-Velexis-Scope asks for [OBE-196 AC1]", () => {
+    expect(SUPPORT_OPERATIONS.map(({ operationId }) => operationId)).toContain("redeemSupportHandoff");
+    for (const { operationId } of SUPPORT_OPERATIONS) {
+      for (const requested of [undefined, "customer", "console", "support", "nonsense"]) {
+        expect(outcome(operationId, SUPPORT_CALLER, requested)).toBe("support");
+      }
+    }
+  });
+
+  it("refuses the support caller every other operation of the document with support_only [OBE-196 AC1]", () => {
+    expect(OTHER_OPERATIONS).toHaveLength(otaOperations.length - SUPPORT_OPERATIONS.length);
+    for (const { operationId, edgeOnly } of OTHER_OPERATIONS) {
+      for (const requested of [undefined, "console"]) {
+        // x-edge-only comes first, as for every caller that is not the edge.
+        expect(outcome(operationId, SUPPORT_CALLER, requested)).toEqual(
+          scopeRefused(edgeOnly ? "edge_only" : "support_only"),
+        );
+      }
+    }
+  });
+
+  it("refuses every other caller a Support operation with support_operation, with or without a staff token [OBE-196 AC1]", () => {
+    const callers = [
+      EDGE,
+      PUBLISHABLE,
+      SECRET,
+      STOREFRONT_SECRET,
+      CONSOLE_SECRET,
+      AUTOMATION_READER,
+      AUTOMATION_QUEUES,
+      SERVICE_CALLER,
+    ];
+    for (const { operationId } of SUPPORT_OPERATIONS) {
+      for (const caller of callers) {
+        for (const requested of [undefined, "console", "support"]) {
+          expect(outcome(operationId, caller, requested)).toEqual(scopeRefused("support_operation"));
+          expect(() =>
+            requestScope(scopedOperation(operationId), caller, requested, { staffToken: true }),
+          ).toThrow(expect.objectContaining({ details: { reason: "support_operation" } }));
+        }
+      }
+    }
   });
 });
 

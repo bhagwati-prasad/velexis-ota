@@ -146,7 +146,7 @@ RUNNER_REASON=""                         # the factor the new SSH settings would
 SSH_SOURCE=""                            # the client address of the SSH login behind this run (ssh_source_address)
 LOG_FILE=""                              # $LOGS/provision.log once the folder exists
 # The generated values: names in .provision-secrets and @@NAME@@ placeholders in deploy/env and deploy/redis.
-SECRET_NAMES="MIGRATOR_DB_PASSWORD PROVISIONER_DB_PASSWORD PLATFORM_DB_PASSWORD OTA_DB_PASSWORD REDIS_PASSWORD EDGE_SECRET OTA_ADMIN_SERVICE_KEY PLATFORM_BFF_KEY"
+SECRET_NAMES="MIGRATOR_DB_PASSWORD PROVISIONER_DB_PASSWORD PLATFORM_DB_PASSWORD OTA_DB_PASSWORD REDIS_PASSWORD EDGE_SECRET OTA_ADMIN_SERVICE_KEY PLATFORM_ADMIN_SERVICE_KEY PLATFORM_BFF_KEY"
 
 # One system user per trust zone (ADR-0026). An API and its worker share their zone's user.
 PLATFORM_USER=velexis-platform             # velexis-platform-api, velexis-platform-worker; keys/platform
@@ -1265,6 +1265,9 @@ load_or_create_secrets() {
     grep -q "^${name}=" "$SECRETS_FILE" || echo "${name}=$(gen_secret)" >> "$SECRETS_FILE"
   done
   grep -q '^OTA_ADMIN_SERVICE_KEY=' "$SECRETS_FILE" || echo "OTA_ADMIN_SERVICE_KEY=sk_svc_$(gen_secret)" >> "$SECRETS_FILE"
+  # The platform admin's key of the OTA API's support interface (OBE-196): its own value, never the OTA admin's. The
+  # form sk_pad_ is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
+  grep -q '^PLATFORM_ADMIN_SERVICE_KEY=' "$SECRETS_FILE" || echo "PLATFORM_ADMIN_SERVICE_KEY=sk_pad_$(gen_secret)" >> "$SECRETS_FILE"
   # Shared by the platform API, the portal and the platform admin; at least 32 random bytes (PADR-0019).
   grep -q '^PLATFORM_BFF_KEY=' "$SECRETS_FILE" || echo "PLATFORM_BFF_KEY=$(openssl rand -hex 32)" >> "$SECRETS_FILE"
   umask 022

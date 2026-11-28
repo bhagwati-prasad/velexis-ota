@@ -265,8 +265,14 @@ export class CustomerGuard implements CanActivate {
         "CustomerGuard ran without a caller in the request context; CallerGuard must run first",
       );
     }
-    // The OTA admin's service caller reaches console operations only (scope guard, OBE-060): never a customer token.
-    if (caller.type === "anonymous" || caller.type === "service" || this.context.isConsoleScope()) {
+    // The OTA admin's service caller reaches console operations only (scope guard, OBE-060), the platform admin's
+    // support caller the Support operations only (OBE-196): never a customer token.
+    if (
+      caller.type === "anonymous" ||
+      caller.type === "service" ||
+      caller.type === "support" ||
+      this.context.isConsoleScope()
+    ) {
       return true;
     }
     const requirement = this.requirementOf(operationId, caller.type);

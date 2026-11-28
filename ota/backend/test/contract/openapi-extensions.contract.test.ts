@@ -1625,11 +1625,16 @@ type AddedGroup =
   | "public pages"
   | "public asset, file download"
   | "health, webhooks"
-  | "console booking review closure";
+  | "console booking review closure"
+  | "support interface";
 
 /** The group of §6's table an added operation belongs to, by its `x-sdk-method` (or the extension that replaces it). */
 function addedGroup(spec: Json): AddedGroup | "unknown" {
   const method = spec["x-sdk-method"];
+  // OBE-196: the tag Support of the platform admin's support caller (x-internal, x-scope support, no SDK method).
+  if (Array.isArray(spec["tags"]) && spec["tags"].includes("Support")) {
+    return spec["x-internal"] === true && method === undefined ? "support interface" : "unknown";
+  }
   if (typeof method !== "string") {
     if (spec["x-sdk-exclude"] === true) {
       return "public asset, file download";
@@ -1650,15 +1655,17 @@ function addedGroup(spec: Json): AddedGroup | "unknown" {
 }
 
 describe("the M4 totals (api-changes-console-and-internal §6)", () => {
-  it("[OBE-075 AC2] [OBE-099] counts 136 operations, 129 of them with an x-sdk-method: the 96 of the design and the 40 the MVP adds", () => {
+  // OBE-196 (ruling T: the expected totals change by design): redeemSupportHandoff, the first operation of the tag
+  // Support (§9), is the 137th, served with its handler and without an SDK method.
+  it("[OBE-075 AC2] [OBE-099] [OBE-196] counts 137 operations, 129 of them with an x-sdk-method: the 96 of the design and the 41 the MVP and M7 add", () => {
     const hasSdkMethod = ({ spec }: Operation): boolean => typeof spec["x-sdk-method"] === "string";
     const original = new Set(frozenOperations.map(({ operationId }) => operationId));
     const added = workingOperations.filter(({ operationId }) => !original.has(operationId));
 
-    // 135 at the M4 exit; OBE-099 (M6) adds console.bookings.closeReview.
-    expect(workingOperations).toHaveLength(136);
+    // 135 at the M4 exit; OBE-099 (M6) adds console.bookings.closeReview, OBE-196 (M7) redeemSupportHandoff.
+    expect(workingOperations).toHaveLength(137);
     expect(workingOperations.filter(hasSdkMethod)).toHaveLength(129);
-    // 96 + 40 operations, 96 + 33 SDK methods: every original operation is still there with its SDK method.
+    // 96 + 41 operations, 96 + 33 SDK methods: every original operation is still there with its SDK method.
     expect(frozenOperations.filter(hasSdkMethod)).toHaveLength(96);
     for (const { operationId, spec } of frozenOperations) {
       expect([operationId, operation(operationId).spec["x-sdk-method"]]).toEqual([
@@ -1666,12 +1673,13 @@ describe("the M4 totals (api-changes-console-and-internal §6)", () => {
         spec["x-sdk-method"],
       ]);
     }
-    expect(added).toHaveLength(40);
+    expect(added).toHaveLength(41);
     expect(added.filter(hasSdkMethod)).toHaveLength(33);
     // Each SDK method names one operation (the SDK's parity check maps one method to one operation).
     const methods = workingOperations.filter(hasSdkMethod).map(({ spec }) => String(spec["x-sdk-method"]));
     expect(new Set(methods).size).toBe(129);
-    // The seven without one: the two public plain URLs (x-sdk-exclude) and the five internal endpoints (x-internal).
+    // The eight without one: the two public plain URLs (x-sdk-exclude), the five internal endpoints and the support
+    // interface's redeem (x-internal).
     const withoutMethod = workingOperations.filter((op) => !hasSdkMethod(op));
     expect(
       withoutMethod
@@ -1689,14 +1697,15 @@ describe("the M4 totals (api-changes-console-and-internal §6)", () => {
         ["receiveStripeVelexisWebhook", "x-internal"],
         ["receiveStripeConnectWebhook", "x-internal"],
         ["receiveStripeConnectionWebhook", "x-internal"],
+        ["redeemSupportHandoff", "x-internal"],
       ].sort(),
     );
     // The operations index that route parity and the SDK's checks read has the same totals.
-    expect(otaOperations).toHaveLength(136);
+    expect(otaOperations).toHaveLength(137);
     expect(otaOperations.filter(({ sdkMethod }) => sdkMethod !== null)).toHaveLength(129);
   });
 
-  it("[OBE-075 AC2] [OBE-099] groups the 40 added operations as §6's table does, by milestone, and keeps 19 operations deferred", () => {
+  it("[OBE-075 AC2] [OBE-099] [OBE-196] groups the 41 added operations as §6's table does, by milestone, and keeps 19 operations deferred", () => {
     const original = new Set(frozenOperations.map(({ operationId }) => operationId));
     const added = workingOperations.filter(({ operationId }) => !original.has(operationId));
     const groups: Record<string, number> = {};
@@ -1718,11 +1727,12 @@ describe("the M4 totals (api-changes-console-and-internal §6)", () => {
       "public asset, file download": 2,
       "health, webhooks": 5,
       "console booking review closure": 1,
+      "support interface": 1,
     });
     // M3: the airline card, the Velexis webhook and the file download; M4: the 25 settings operations, the 4 console
     // payments and the 3 public ones; M0: health; M5: the two webhooks OBE-090 documented ahead of their handler; M6:
-    // OBE-099's review closure.
-    expect(milestones).toEqual({ M0: 2, M3: 3, M4: 32, M5: 2, M6: 1 });
+    // OBE-099's review closure; M7: OBE-196's support redeem.
+    expect(milestones).toEqual({ M0: 2, M3: 3, M4: 32, M5: 2, M6: 1, M7: 1 });
     const deferred = workingOperations.filter(({ spec }) => spec["x-milestone"] === "deferred");
     expect(deferred).toHaveLength(19);
     // Every deferred operation is one of the design's: the MVP adds none.
@@ -2214,5 +2224,114 @@ describe("the frozen original", () => {
     expect(sha256).toBe(FROZEN_DOCUMENT_SHA256);
     expect(frozenOperations.filter(({ spec }) => "x-milestone" in spec)).toEqual([]);
     expect(objectAt(frozen, "components", "securitySchemes")["storefrontEdge"]).toBeUndefined();
+  });
+});
+
+// ---- OBE-196: the support interface of the reconciliation role (api-changes-console-and-internal §9) -------------
+
+const SUPPORT_REDEEM = "redeemSupportHandoff";
+
+describe("redeemSupportHandoff and the tag Support (api-changes-console-and-internal §9)", () => {
+  it("[OBE-196] documents POST /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions: tag Support, x-internal, x-scope support, x-milestone M7, no SDK method, the platform admin's key only", () => {
+    const op = operation(SUPPORT_REDEEM);
+    expect([op.method, op.path]).toEqual([
+      "post",
+      "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions",
+    ]);
+    // Under /internal/, which Caddy answers with 404 on every public host (api_common, the storefront's /api/internal/*).
+    expect(op.path.startsWith("/internal/")).toBe(true);
+    expect(op.spec["tags"]).toEqual(["Support"]);
+    expect(op.spec["x-internal"]).toBe(true);
+    expect(op.spec["x-scope"]).toBe("support");
+    expect(op.spec["x-milestone"]).toBe("M7");
+    expect(op.spec).not.toHaveProperty("x-sdk-method");
+    expect(op.spec).not.toHaveProperty("x-sdk-exclude");
+    expect(op.spec).not.toHaveProperty("x-edge-only");
+    expect(op.spec).not.toHaveProperty("x-permission");
+    expect(op.spec["security"]).toEqual([{ platformAdminServiceKey: [] }]);
+    expect(op.spec["x-tenant-tables"]).toEqual(["bookings", "staff_actions"]);
+    expect(parameterRefsOf(op).sort()).toEqual(
+      [
+        "SupportBookingId",
+        "SupportEndUserAgent",
+        "SupportEndUserIp",
+        "SupportEnvironment",
+        "SupportTenantId",
+      ].sort(),
+    );
+    expect(Object.keys(objectAt(op.spec, "responses")).sort()).toEqual(
+      ["200", "400", "401", "403", "404", "500", "503"].sort(),
+    );
+    expect(objectAt(op.spec, "responses", "200", "headers")).toHaveProperty("Cache-Control");
+    const scheme = objectAt(working, "components", "securitySchemes", "platformAdminServiceKey");
+    expect(scheme).toMatchObject({ type: "apiKey", in: "header", name: "X-Api-Key", "x-internal": true });
+    // The tag and its group, and no other operation in the tag: the support caller's fence is the tag (scope guard).
+    expect((working["tags"] as Json[]).map((tag) => tag["name"])).toContain("Support");
+    expect((working["x-tagGroups"] as Json[]).find((group) => group["name"] === "Support")?.["tags"]).toEqual(
+      ["Support"],
+    );
+    const tagged = workingOperations.filter(({ spec }) => (spec["tags"] as string[]).includes("Support"));
+    const scoped = workingOperations.filter(({ spec }) => spec["x-scope"] === "support");
+    expect(scoped.map(({ operationId }) => operationId)).toEqual(
+      tagged.map(({ operationId }) => operationId),
+    );
+    for (const { spec } of tagged) {
+      expect([spec["x-internal"], spec["x-milestone"], spec["x-sdk-method"]]).toEqual([
+        true,
+        "M7",
+        undefined,
+      ]);
+      expect(spec["security"]).toEqual([{ platformAdminServiceKey: [] }]);
+    }
+    const indexed = otaOperations.find((entry) => entry.operationId === SUPPORT_REDEEM);
+    expect(indexed).toEqual({
+      operationId: SUPPORT_REDEEM,
+      method: "post",
+      path: "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions",
+      sdkMethod: null,
+      scope: "support",
+      tags: ["Support"],
+      internal: true,
+      milestone: "M7",
+      edgeOnly: false,
+      permission: null,
+    } satisfies ApiOperation<string>);
+  });
+
+  it("[OBE-196] takes the handoff token and answers a support token bound to the OTA, the environment and the booking", () => {
+    const token = `sst_${"A".repeat(43)}`;
+    const answer = {
+      token,
+      expiresAt: "2026-11-28T10:15:00Z",
+      tenantId: "ten_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+      environment: "live",
+      bookingId: "bkg_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+    };
+    expect(checker.check(SUPPORT_REDEEM, { status: 200, body: answer })).toEqual([]);
+    expect(
+      checker.check(SUPPORT_REDEEM, { status: 200, body: { ...answer, token: "sst_short" } }),
+    ).not.toEqual([]);
+    expect(
+      checker.check(SUPPORT_REDEEM, { status: 200, body: { ...answer, accountId: "acc_x" } }),
+    ).not.toEqual([]);
+    const request = objectAt(working, "components", "schemas", "SupportHandoffRedemptionRequest");
+    expect(request["required"]).toEqual(["handoffToken"]);
+    expect(request["additionalProperties"]).toBe(false);
+    expect(objectAt(request, "properties", "handoffToken")["pattern"]).toBe("^sho_[A-Za-z0-9_-]{43}$");
+    // Refusals of a handoff use codes of the catalogue: one 401 for every reason, 404 for a booking the OTA lacks.
+    const codes = operation(SUPPORT_REDEEM).spec["x-error-codes"] as string[];
+    expect(codes).toEqual(expect.arrayContaining(["UNAUTHENTICATED", "SCOPE_NOT_ALLOWED", "NOT_FOUND"]));
+    for (const code of codes) {
+      expect(OTA_ERROR_CODES).toContain(code);
+    }
+  });
+
+  it("[OBE-196] adds platform_staff to ConsoleActor.type, the actor of the support interface's staff_actions rows", () => {
+    const type = objectAt(working, "components", "schemas", "ConsoleActor", "properties", "type");
+    expect(type["enum"]).toEqual(expect.arrayContaining(["staff", "api_key", "system", "platform_staff"]));
+    const frozenType = objectAt(frozen, "components", "schemas", "ConsoleActor", "properties", "type");
+    // Additive: every value of the design stays.
+    expect(type["enum"]).toEqual(expect.arrayContaining(frozenType["enum"] as string[]));
+    expect(frozenType["enum"]).not.toContain("platform_staff");
   });
 });
