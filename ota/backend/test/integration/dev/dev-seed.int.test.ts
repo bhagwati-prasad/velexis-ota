@@ -49,15 +49,16 @@ import { unreachableRedisUrl } from "../../helpers/ports";
 
 /**
  * The last file of migrations/tenant: the version tenant_demo reaches (OBE-008, FIX-W27-SYNC, FIX-W28-CANCEL,
- * FIX-W31-OTA).
+ * FIX-W31-OTA, OBE-113; 0006 is reserved for OBE-105).
  */
-const SCHEMA_VERSION = "0005_add_cancellation_claim_tighten_calling_codes";
+const SCHEMA_VERSION = "0007_add_offer_source_columns";
 /** Every file of migrations/tenant, as a schema's ledger lists them. */
 const LEDGER = [
   "0001_baseline",
   "0002_add_mvp_tenant_deltas",
   "0003_add_booking_sync_claim",
   "0004_add_payment_card_fee_lines",
+  "0005_add_cancellation_claim_tighten_calling_codes",
   SCHEMA_VERSION,
 ];
 /** The platform dev:seed's test offices (PBE-034). */

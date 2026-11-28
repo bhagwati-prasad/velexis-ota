@@ -4,9 +4,17 @@
 // written into the stored pricing snapshot once. Like every tenant repository it takes the `tenantTx` transaction
 // first, never opens one and never names a tenant schema. Amounts are read as text (`numeric::text`) and the
 // `date` column through `to_char`, never as JavaScript numbers or local-time dates.
+//
+// Since OBE-113 (tenant migration 0007) a priced offer names the supply source that priced it: `insert` takes the
+// source as an argument of its own and writes `supplier` and `supply_id` from it (offers.repository.ts
+// `sourceColumns`). `amadeus_request` is nullable since 0007; a CHECK keeps it on every Amadeus row.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase } from "@velexis/db";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
+import { sourceColumns, type SupplySourceRef } from "./offers.repository";
+
+/** A `priced_offers` row as a writer gives it: every column but the source's, which `insert` writes. */
+export type PricedOfferInsert = Omit<Insertable<TenantDatabase["priced_offers"]>, "supplier" | "supply_id">;
 
 /** What a pricing reads of `storefront_settings`. */
 export interface PricingSettingsRow {
@@ -51,9 +59,15 @@ export class PricedOffersRepository {
       .executeTakeFirst();
   }
 
-  /** Inserts a priced offer (its offers exist: `offer_id` references the first of them). */
-  async insert(trx: TenantTransaction, row: Insertable<TenantDatabase["priced_offers"]>): Promise<void> {
-    await trx.insertInto("priced_offers").values(row).execute();
+  /**
+   * Inserts a priced offer with the source that priced it (its offers exist: `offer_id` references the first of
+   * them).
+   */
+  async insert(trx: TenantTransaction, source: SupplySourceRef, row: PricedOfferInsert): Promise<void> {
+    await trx
+      .insertInto("priced_offers")
+      .values({ ...row, ...sourceColumns(source) })
+      .execute();
   }
 
   /** The priced offer with the search of its offers, or `undefined` for an unknown id. */

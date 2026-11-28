@@ -13,10 +13,11 @@
 //     velexis_ota_app writes the two new tables through the default privileges of provisioning (the file has no
 //     GRANT; test/contract/migration-0002.contract.test.ts checks the file).
 // Since FIX-W27-SYNC the release holds tenant migration 0003 (`bookings.sync_claimed_at`, `bookings.sync_changes`)
-// after 0002, since FIX-W28-CANCEL 0004 (`payments.card_fee_lines`) and since FIX-W31-OTA 0005
-// (`bookings.cancellation_claimed_at` and the calling-code CHECKs of one to three digits): provisioning and the deploy
-// fan-out apply them all, so the tests above expect the release's files (0002 to 0005), and one test each checks the
-// changes of 0003, of 0004 and of 0005 themselves.
+// after 0002, since FIX-W28-CANCEL 0004 (`payments.card_fee_lines`), since FIX-W31-OTA 0005
+// (`bookings.cancellation_claimed_at` and the calling-code CHECKs of one to three digits) and since OBE-113 0007 (the
+// source columns of the offers and the table `flight_search_sources`; 0006 is reserved for OBE-105): provisioning and
+// the deploy fan-out apply them all, so the tests above expect the release's files (0002 to 0005 and 0007), and one
+// test each checks the changes of 0003, of 0004 and of 0005 themselves; tenant-0007.int.test.ts checks those of 0007.
 // The file runs on its own clone of the @velexis/testing template. Tenant rows are written and read as
 // velexis_ota_app through tenantTx, the application's path; the catalogue is read as velexis_migrator, a member of
 // the schemas' owner (test code may name a schema, application code never). Every test uses schemas of its own.
@@ -58,12 +59,17 @@ import { PlatformReadRepository } from "../../../src/tenancy/platform-read.repos
 
 const MIGRATION_ID = "0002_add_mvp_tenant_deltas";
 const MIGRATION_FILE = `${MIGRATION_ID}.sql`;
-/** The release's files after 0002 (FIX-W27-SYNC, FIX-W28-CANCEL, FIX-W31-OTA): a schema at version N has them too. */
+/**
+ * The release's files after 0002 (FIX-W27-SYNC, FIX-W28-CANCEL, FIX-W31-OTA, OBE-113): a schema at version N has them
+ * too.
+ */
 const SYNC_CLAIM_ID = "0003_add_booking_sync_claim";
 const SYNC_CLAIM_FILE = `${SYNC_CLAIM_ID}.sql`;
 const CARD_FEE_LINES_ID = "0004_add_payment_card_fee_lines";
 const CARD_FEE_LINES_FILE = `${CARD_FEE_LINES_ID}.sql`;
-const LATEST_ID = "0005_add_cancellation_claim_tighten_calling_codes";
+const CANCELLATION_CLAIM_ID = "0005_add_cancellation_claim_tighten_calling_codes";
+const CANCELLATION_CLAIM_FILE = `${CANCELLATION_CLAIM_ID}.sql`;
+const LATEST_ID = "0007_add_offer_source_columns";
 const LATEST_FILE = `${LATEST_ID}.sql`;
 const GENERATED_TYPES = join(APP_DIR, "..", "..", "packages", "db", "src", "generated", "tenant.ts");
 /** The privileges of velexis_ota_app on every tenant table: exactly DML (OADR-0007 item 3). */
@@ -516,13 +522,17 @@ describe("tenant migration 0002 on PostgreSQL", () => {
         [MIGRATION_ID, "expand", true, "applied"],
         [SYNC_CLAIM_ID, "expand", true, "applied"],
         [CARD_FEE_LINES_ID, "expand", true, "applied"],
-        [LATEST_ID, "contract", true, "applied"],
+        [CANCELLATION_CLAIM_ID, "contract", true, "applied"],
+        [LATEST_ID, "expand", true, "applied"],
       ]);
       // Every ledger row comes from the one provisioning transaction.
       expect(new Set((await ledgerOf(schema)).map((row) => row.xid)).size).toBe(1);
       const tables = await tablesOf(schema);
-      expect(tables).toHaveLength(44);
-      expect(tables).toEqual(expect.arrayContaining(["storefront_assets", "storefront_pages"]));
+      // The baseline's 42, the 2 of 0002 and the one of 0007 (OBE-113).
+      expect(tables).toHaveLength(45);
+      expect(tables).toEqual(
+        expect.arrayContaining(["storefront_assets", "storefront_pages", "flight_search_sources"]),
+      );
 
       // The catalogue matches the committed types of `pnpm db:codegen`: the same tables and columns, the same
       // nullability and the same defaults (CI also regenerates them and fails on a diff).
@@ -544,6 +554,10 @@ describe("tenant migration 0002 on PostgreSQL", () => {
       expect(actual["payments.card_fee_lines"]).toEqual({ nullable: false, hasDefault: true });
       // 0005 (FIX-W31-OTA).
       expect(actual["bookings.cancellation_claimed_at"]).toEqual({ nullable: true, hasDefault: false });
+      // 0007 (OBE-113).
+      expect(actual["flight_offers.supplier"]).toEqual({ nullable: false, hasDefault: true });
+      expect(actual["flight_offers.amadeus_offer_id"]).toEqual({ nullable: true, hasDefault: false });
+      expect(actual["priced_offers.supply_id"]).toEqual({ nullable: true, hasDefault: false });
     });
   });
 
@@ -586,6 +600,7 @@ describe("tenant migration 0002 on PostgreSQL", () => {
         [MIGRATION_ID, "applied"],
         [SYNC_CLAIM_ID, "applied"],
         [CARD_FEE_LINES_ID, "applied"],
+        [CANCELLATION_CLAIM_ID, "applied"],
         [LATEST_ID, "applied"],
       ]);
 
@@ -909,6 +924,7 @@ describe("tenant migration 0002 on PostgreSQL", () => {
       [MIGRATION_ID, await migrationChecksum()],
       [SYNC_CLAIM_ID, await migrationChecksum(SYNC_CLAIM_FILE)],
       [CARD_FEE_LINES_ID, await migrationChecksum(CARD_FEE_LINES_FILE)],
+      [CANCELLATION_CLAIM_ID, await migrationChecksum(CANCELLATION_CLAIM_FILE)],
       [LATEST_ID, await migrationChecksum(LATEST_FILE)],
     ]);
     const ledger = await ledgerOf(schema);
@@ -932,7 +948,13 @@ describe("tenant migration 0002 on PostgreSQL", () => {
         phase: "expand",
         status: "applied",
       },
-      { id: LATEST_ID, checksum: await migrationChecksum(LATEST_FILE), phase: "contract", status: "applied" },
+      {
+        id: CANCELLATION_CLAIM_ID,
+        checksum: await migrationChecksum(CANCELLATION_CLAIM_FILE),
+        phase: "contract",
+        status: "applied",
+      },
+      { id: LATEST_ID, checksum: await migrationChecksum(LATEST_FILE), phase: "expand", status: "applied" },
     ]);
     expect(ledger[1]?.execution_ms).toEqual(expect.any(Number));
     // The ledger row and the two tables of 0002 were written by one transaction, a later one than the baseline's.
@@ -949,7 +971,7 @@ describe("tenant migration 0002 on PostgreSQL", () => {
       dir: TENANT_MIGRATIONS_DIR,
       url: db.urlFor("migrator"),
     });
-    expect(again).toMatchObject({ applied: [], upToDate: 5 });
+    expect(again).toMatchObject({ applied: [], upToDate: 6 });
   });
 
   it("provisions a new tenant with 0002 in its ledger; velexis_ota_app writes storefront_assets and storefront_pages through the default privileges [OBE-008 AC2]", async () => {
@@ -968,7 +990,8 @@ describe("tenant migration 0002 on PostgreSQL", () => {
       [MIGRATION_ID, "expand"],
       [SYNC_CLAIM_ID, "expand"],
       [CARD_FEE_LINES_ID, "expand"],
-      [LATEST_ID, "contract"],
+      [CANCELLATION_CLAIM_ID, "contract"],
+      [LATEST_ID, "expand"],
     ]);
     const ledger = await ledgerOf(schema);
     expect(ledger.map(({ id, checksum }) => [id, checksum]).find(([id]) => id === MIGRATION_ID)).toEqual([
@@ -1262,7 +1285,10 @@ describe("tenant migration 0005 on PostgreSQL (FIX-W31-OTA)", () => {
     return rows;
   }
 
-  /** The release's 0005 on `schema`, as `migrate.js tenant` and the deploy fan-out run it (velexis_migrator). */
+  /**
+   * The release's 0005, and the files after it (0007 of OBE-113), on `schema`, as `migrate.js tenant` and the deploy
+   * fan-out run it (velexis_migrator).
+   */
   const migrateTo0005 = (schema: string) =>
     migrateTenantSchema({ schema, dir: TENANT_MIGRATIONS_DIR, url: db.urlFor("migrator") });
 
@@ -1279,8 +1305,10 @@ describe("tenant migration 0005 on PostgreSQL (FIX-W31-OTA)", () => {
 
     const result = await migrateTo0005(schema);
 
+    // The release's folder also holds 0007 (OBE-113), which follows 0005.
     expect(result.applied.map((file) => [file.id, file.phase, file.status])).toEqual([
-      [LATEST_ID, "contract", "applied"],
+      [CANCELLATION_CLAIM_ID, "contract", "applied"],
+      [LATEST_ID, "expand", "applied"],
     ]);
     expect(await phoneCodes(schema)).toEqual(before);
     for (const table of ["customers", "saved_travelers"] as const) {
@@ -1358,7 +1386,7 @@ describe("tenant migration 0005 on PostgreSQL (FIX-W31-OTA)", () => {
 
     expect(refused).toBeInstanceOf(TenantMigrationFailedError);
     const failed = refused as TenantMigrationFailedError;
-    expect(failed.file).toBe(LATEST_FILE);
+    expect(failed.file).toBe(CANCELLATION_CLAIM_FILE);
     expect(failed.failure.message).toBe(
       "customers.phone_country_code: 2 row(s) hold a calling code of more than three digits; correct them, then run the migration again",
     );
@@ -1409,7 +1437,7 @@ describe("tenant migration 0005 on PostgreSQL (FIX-W31-OTA)", () => {
         .execute(),
     );
     const applied = await migrateTo0005(schema);
-    expect(applied.applied.map((file) => file.id)).toEqual([LATEST_ID]);
+    expect(applied.applied.map((file) => file.id)).toEqual([CANCELLATION_CLAIM_ID, LATEST_ID]);
     expect(
       (
         await tenantTx(app, schema, (trx) =>

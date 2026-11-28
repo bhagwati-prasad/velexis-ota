@@ -211,6 +211,15 @@ const TENANT_MIGRATION_0005 = {
   id: "0005_add_cancellation_claim_tighten_calling_codes",
   file: "0005_add_cancellation_claim_tighten_calling_codes.sql",
 };
+/**
+ * Tenant migration 0007 (OBE-113; 0006 is reserved for OBE-105): the source columns of `flight_offers` and
+ * `priced_offers`, and the table `flight_search_sources`.
+ */
+const TENANT_MIGRATION_0007 = {
+  id: "0007_add_offer_source_columns",
+  file: "0007_add_offer_source_columns.sql",
+  tables: ["flight_search_sources"],
+};
 /** ADR-0004: the only platform.accounts columns velexis_ota_app may read, in table order. */
 const OTA_READABLE_ACCOUNT_COLUMNS = [
   "id",
@@ -632,7 +641,14 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       await readFile(join(TENANT_DIR, TENANT_MIGRATION_0002.file), "utf8"),
     );
     expect(migrationTables).toEqual(TENANT_MIGRATION_0002.tables);
-    expect(await tablesOf(TENANT)).toEqual([...tenantTables, ...migrationTables].sort());
+    // 0007 (OBE-113) creates one more.
+    const migration0007Tables = createdTables(
+      await readFile(join(TENANT_DIR, TENANT_MIGRATION_0007.file), "utf8"),
+    );
+    expect(migration0007Tables).toEqual(TENANT_MIGRATION_0007.tables);
+    expect(await tablesOf(TENANT)).toEqual(
+      [...tenantTables, ...migrationTables, ...migration0007Tables].sort(),
+    );
 
     expect(
       await catalog(
@@ -667,6 +683,12 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
         id: TENANT_MIGRATION_0005.id,
         checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0005.file)),
         phase: "contract",
+        status: "applied",
+      },
+      {
+        id: TENANT_MIGRATION_0007.id,
+        checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0007.file)),
+        phase: "expand",
         status: "applied",
       },
     ]);

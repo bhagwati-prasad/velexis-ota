@@ -4,10 +4,61 @@
 // upsell reads. Like every tenant repository it takes the `tenantTx` transaction first, never opens one and never
 // names a tenant schema; `reference.currencies` is named with its schema (the transaction's search_path is
 // `tenant_<key>, reference`). Amounts are read as text (`numeric::text`), never as JavaScript numbers.
+//
+// Since OBE-113 (tenant migration 0007) a stored offer and a priced offer name their supply source: `supplier` and
+// `supply_id`. The insert helpers of the shopping repositories take the source as an argument of its own and write
+// both columns from it, so no offer or priced offer is inserted without one (`sourceColumns`). `amadeus_offer_id` is
+// nullable since 0007, as another supplier's offer has none; a CHECK keeps it on every Amadeus row. The readers here
+// still serve Amadeus offers only: an offer without it is an internal error (`withAmadeusOfferId`) until OBE-160
+// serves the offers of another supplier.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase } from "@velexis/db";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import type { StoredOffer } from "./offers.mapper";
+
+/**
+ * The supply source a stored row names (ADR-0030 item 14): its supplier, the adapter's name that the row's `supplier`
+ * holds (no list of suppliers is checked), and its supply id (`sup_…`), which the writers set from OBE-147 on.
+ */
+export interface SupplySourceRef {
+  readonly supplier: string;
+  readonly supplyId: string | null;
+}
+
+/** Today's one source of the shopping services: Amadeus through the tenant's connection, with no supply id yet. */
+export const AMADEUS_SOURCE: SupplySourceRef = Object.freeze({ supplier: "amadeus", supplyId: null });
+
+/** The source columns of a row, written by the insert helpers only; a source without a supplier is refused. */
+export function sourceColumns(source: SupplySourceRef): { supplier: string; supply_id: string | null } {
+  if (source.supplier.length === 0) {
+    throw new Error("a stored offer or priced offer needs the supplier of its source");
+  }
+  return { supplier: source.supplier, supply_id: source.supplyId };
+}
+
+/** A `flight_offers` row as a writer gives it: every column but the source's, which the insert helper writes. */
+export type OfferInsert = Omit<Insertable<TenantDatabase["flight_offers"]>, "supplier" | "supply_id">;
+
+/**
+ * The Amadeus offer id of a stored offer that a reader of Amadeus offers needs. A CHECK keeps it on every Amadeus row,
+ * so a row without it is another supplier's, which these readers do not serve yet (OBE-160): an internal error.
+ */
+export function requiredAmadeusOfferId(row: {
+  readonly id: string;
+  readonly amadeusOfferId: string | null;
+}): string {
+  if (row.amadeusOfferId === null) {
+    throw new Error(`the stored offer ${row.id} has no Amadeus offer id`);
+  }
+  return row.amadeusOfferId;
+}
+
+/** A row read with `amadeus_offer_id`, with the id required (`requiredAmadeusOfferId`). */
+function withAmadeusOfferId<Row extends { readonly id: string; readonly amadeusOfferId: string | null }>(
+  row: Row,
+): Row & { readonly amadeusOfferId: string } {
+  return { ...row, amadeusOfferId: requiredAmadeusOfferId(row) };
+}
 
 /** A `flight_offers` row with what its answers need of its search and upsell. */
 export interface OfferRow extends StoredOffer {
@@ -77,22 +128,27 @@ export class OffersRepository {
     if (ids.length === 0) {
       return [];
     }
-    return await this.offers(trx)
+    const rows = await this.offers(trx)
       .where("o.id", "in", [...ids])
       .execute();
+    return rows.map(withAmadeusOfferId);
   }
 
   /** The upsold offers of an upsell, in the order of the Amadeus answer. */
   async upsellOffers(trx: TenantTransaction, upsellId: string): Promise<OfferRow[]> {
-    return await this.offers(trx)
+    const rows = await this.offers(trx)
       .where("o.upsell_id", "=", upsellId)
       .where("o.origin", "=", "upsell")
       .orderBy("o.position")
       .orderBy("o.id")
       .execute();
+    return rows.map(withAmadeusOfferId);
   }
 
-  /** Amadeus offer id → `off_…` of the offers a search returned (an offer's `upsellFlightOfferIds`). */
+  /**
+   * Amadeus offer id → `off_…` of the offers a search returned (an offer's `upsellFlightOfferIds`); an offer without
+   * an Amadeus offer id is an internal error (`requiredAmadeusOfferId`).
+   */
   async searchOfferIds(trx: TenantTransaction, searchId: string): Promise<Map<string, string>> {
     const rows = await trx
       .selectFrom("flight_offers")
@@ -100,7 +156,7 @@ export class OffersRepository {
       .where("search_id", "=", searchId)
       .where("origin", "=", "search")
       .execute();
-    return new Map(rows.map((row) => [row.amadeusOfferId, row.id]));
+    return new Map(rows.map((row) => [requiredAmadeusOfferId(row), row.id]));
   }
 
   /** `storefront_settings.features` (the upsell switch); `undefined` without a settings row. */
@@ -121,7 +177,8 @@ export class OffersRepository {
 
   /**
    * The latest upsell of `baseOfferId` that sent exactly `amadeusRequest` (jsonb equality: the same offers and
-   * payments) and has not expired at `now`: an identical request answers it again without calling Amadeus.
+   * payments) and has not expired at `now`: an identical request answers it again without calling Amadeus. An upsell
+   * without an Amadeus request (nullable since 0007) never matches: `NULL = …` is not true.
    */
   async reusableUpsell(
     trx: TenantTransaction,
@@ -159,17 +216,19 @@ export class OffersRepository {
     await trx.insertInto("offer_upsells").values(row).execute();
   }
 
-  /** Inserts the upsold offers of an upsell in one multi-row statement. */
+  /** Inserts the upsold offers of an upsell in one multi-row statement, each with the source they came from. */
   async insertOffers(
     trx: TenantTransaction,
-    rows: ReadonlyArray<Insertable<TenantDatabase["flight_offers"]>>,
+    source: SupplySourceRef,
+    rows: readonly OfferInsert[],
   ): Promise<void> {
     if (rows.length === 0) {
       return;
     }
+    const columns = sourceColumns(source);
     await trx
       .insertInto("flight_offers")
-      .values([...rows])
+      .values(rows.map((row) => ({ ...row, ...columns })))
       .execute();
   }
 

@@ -124,6 +124,9 @@ describe("the baseline migrations", () => {
               ["0004_add_payment_card_fee_lines", "numbered", "expand", false],
               // The cancellation's claim column and the calling-code CHECKs of one to three digits (FIX-W31-OTA).
               ["0005_add_cancellation_claim_tighten_calling_codes", "numbered", "contract", false],
+              // The source columns of offers and priced offers and the table flight_search_sources (OBE-113); 0006 is
+              // reserved for OBE-105.
+              ["0007_add_offer_source_columns", "numbered", "expand", false],
             ]
           : []),
       ]);

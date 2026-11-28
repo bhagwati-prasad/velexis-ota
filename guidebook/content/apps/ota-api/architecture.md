@@ -63,8 +63,9 @@ er-shopping-booking
 er-customers-settings-ops
 ```
 
-- **Tenancy.** Every OTA has a schema `tenant_<key>` with the same 44 tables (42 of the baseline + `storefront_assets`
-  and `storefront_pages` of `0002`), created by the OTA worker on `tenant.provision`. Tenant data is read and written
+- **Tenancy.** Every OTA has a schema `tenant_<key>` with the same 45 tables (42 of the baseline + `storefront_assets`
+  and `storefront_pages` of `0002` + `flight_search_sources` of `0007`), created by the OTA worker on
+  `tenant.provision`. Tenant data is read and written
   only through [[tenant-tx]] (`repo:ota/backend/src/tenancy/tenant-tx.ts`): one transaction that first runs
   `set_config('search_path', '<schema>, reference', true)` and a 15 s `statement_timeout`; the schema name comes from
   the cached tenant row and is checked against `^tenant_[a-z][a-z0-9_]{1,39}$`. SQL never names a tenant schema.

@@ -328,6 +328,7 @@ async function searchFor(
       .selectFrom("flight_offers")
       .select(["id", "amadeus_offer_id"])
       .where("search_id", "=", searchId)
+      .$narrowType<{ amadeus_offer_id: string }>()
       .execute(),
   );
   return { searchId, offers: new Map(rows.map((row) => [row.amadeus_offer_id, row.id])) };

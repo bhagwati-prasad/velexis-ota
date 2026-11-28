@@ -8,11 +8,24 @@
 // semantics of facets.ts `matchesFilters`; keyset pagination continues after the sort keys and the id of the last row
 // of the previous page. `timestamp` and `date` columns are read as text (`to_char`), never through node-pg's local-time
 // Date parsing.
+//
+// Since OBE-113 (tenant migration 0007) `insertOffers` takes the supply source of the offers and writes it on every
+// row (offers.repository.ts `sourceColumns`), and `insertSearchSources` writes the `flight_search_sources` rows of a
+// search: how each source answered it. `flight_searches.amadeus_request` and `flight_offers.amadeus_offer_id` are
+// nullable since 0007; `searchById` answers the request as stored, and `offerSummaries` needs the Amadeus offer id of
+// every offer (an offer without one is an internal error until OBE-160).
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase, type Transaction } from "@velexis/db";
+import type { SearchOutcome } from "../supply/interface";
 import type { FacetRow, ResultFilters, ResultSort, SortKeyValue, TimeWindow } from "./facets";
 import { windowsByItinerary } from "./facets";
 import type { StoredOffer } from "./offers.mapper";
+import {
+  requiredAmadeusOfferId,
+  sourceColumns,
+  type OfferInsert,
+  type SupplySourceRef,
+} from "./offers.repository";
 
 /** The open tenant transaction of the request (`TenantTx.run`). */
 type TenantTransaction = Transaction<TenantDatabase>;
@@ -34,6 +47,7 @@ export interface SearchRow {
   readonly channel: string;
   readonly customerId: string | null;
   readonly criteria: unknown;
+  /** The Amadeus request the search sent; `null` for a search that sent none (nullable since 0007). */
   readonly amadeusRequest: unknown;
   readonly currency: string | null;
   readonly status: string;
@@ -74,6 +88,24 @@ export interface ListedOffer extends StoredOffer {
 /** A facet row with the Amadeus offer id (for upsellOfferIds). */
 export interface SearchOfferSummary extends FacetRow {
   readonly amadeusOfferId: string;
+}
+
+/** How one supply source answered a search: a `flight_search_sources` row (OBE-113). */
+export interface SearchSourceRecord {
+  /** `fss_…`. */
+  readonly id: string;
+  readonly source: SupplySourceRef;
+  readonly outcome: SearchOutcome;
+  /** Why the source was not called: set exactly when `outcome` is `skipped` (a CHECK refuses anything else). */
+  readonly skipReason: string | null;
+  /** Offers in the source's answer, unreadable ones included. */
+  readonly offersReceived: number;
+  /** Offers of the source that the search stored. */
+  readonly offersKept: number;
+  /** Offers of the source that the search did not store. */
+  readonly offersDropped: number;
+  /** How long the source took; `null` when it was not called. */
+  readonly durationMs: number | null;
 }
 
 export interface AirportRow {
@@ -366,17 +398,48 @@ export class SearchesRepository {
       .execute();
   }
 
-  /** Inserts the offers of a search in one multi-row statement (at most 250). */
+  /** Inserts the offers of a search in one multi-row statement (at most 250), each with the source it came from. */
   async insertOffers(
     trx: TenantTransaction,
-    rows: ReadonlyArray<Insertable<TenantDatabase["flight_offers"]>>,
+    source: SupplySourceRef,
+    rows: readonly OfferInsert[],
   ): Promise<void> {
     if (rows.length === 0) {
       return;
     }
+    const columns = sourceColumns(source);
     await trx
       .insertInto("flight_offers")
-      .values([...rows])
+      .values(rows.map((row) => ({ ...row, ...columns })))
+      .execute();
+  }
+
+  /** Inserts how each supply source answered the search `searchId`, one `flight_search_sources` row per source. */
+  async insertSearchSources(
+    trx: TenantTransaction,
+    searchId: string,
+    records: readonly SearchSourceRecord[],
+    at: Date,
+  ): Promise<void> {
+    if (records.length === 0) {
+      return;
+    }
+    await trx
+      .insertInto("flight_search_sources")
+      .values(
+        records.map((record) => ({
+          id: record.id,
+          search_id: searchId,
+          ...sourceColumns(record.source),
+          outcome: record.outcome,
+          skip_reason: record.skipReason,
+          offers_received: record.offersReceived,
+          offers_kept: record.offersKept,
+          offers_dropped: record.offersDropped,
+          duration_ms: record.durationMs,
+          created_at: at,
+        })),
+      )
       .execute();
   }
 
@@ -479,7 +542,10 @@ export class SearchesRepository {
     }));
   }
 
-  /** The summary columns of every offer of a search (facets, upsell ids), without payloads. */
+  /**
+   * The summary columns of every offer of a search (facets, upsell ids), without payloads. An offer without an Amadeus
+   * offer id is an internal error (offers.repository.ts `requiredAmadeusOfferId`).
+   */
   async offerSummaries(trx: TenantTransaction, searchId: string): Promise<SearchOfferSummary[]> {
     const rows = await trx
       .selectFrom("flight_offers")
@@ -503,7 +569,11 @@ export class SearchesRepository {
       .where("origin", "=", "search")
       .orderBy("id")
       .execute();
-    return rows.map((row) => ({ ...row, totalDurationMinutes: row.totalDurationMinutes ?? 0 }));
+    return rows.map((row) => ({
+      ...row,
+      amadeusOfferId: requiredAmadeusOfferId(row),
+      totalDurationMinutes: row.totalDurationMinutes ?? 0,
+    }));
   }
 
   /**

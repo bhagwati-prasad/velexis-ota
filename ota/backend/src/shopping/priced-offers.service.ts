@@ -77,7 +77,7 @@ import {
   type OfferScope,
   type ParsedOffer,
 } from "./offers.mapper";
-import { OffersRepository, type OfferRow } from "./offers.repository";
+import { AMADEUS_SOURCE, OffersRepository, type OfferRow } from "./offers.repository";
 import { OffersService, offerDictionaries, parsedOfferOf, toOfferResponse } from "./offers.service";
 import {
   ancillaryCatalogueOf,
@@ -459,7 +459,7 @@ export class PricedOffersService {
       loads: {},
     };
     const oldPrice = new Money(resultsTotal).plus(outcome.fees.feeTotal);
-    await this.repository.insert(trx, {
+    await this.repository.insert(trx, AMADEUS_SOURCE, {
       id,
       environment: tenant.environment,
       offer_id: (prepared.offers[0] as OfferRow).id,
@@ -874,7 +874,7 @@ export class PricedOffersService {
       loads: {},
       extras: { extras: input.extras, feeLines: extraFeeLines },
     };
-    await this.repository.insert(trx, {
+    await this.repository.insert(trx, AMADEUS_SOURCE, {
       id,
       environment: tenant.environment,
       offer_id: base.offerId,

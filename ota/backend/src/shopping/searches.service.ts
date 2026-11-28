@@ -17,8 +17,9 @@
 //      error mapping). A failed call marks the row `failed` with the public error code and the error is answered;
 //   4. one transaction prices every offer with the engine (step `search`: markup only), drops offers over the SIMPLE
 //      `maxPrice` per traveller (selling) and offers that cannot be read or priced, keeps at most 250, computes the
-//      best scores, facets and highlights, inserts the `flight_offers` rows and completes the search
-//      (`expires_at = now + offer_ttl_minutes`). When it fails the row is marked `failed` too: none stays `pending`;
+//      best scores, facets and highlights, inserts the `flight_offers` rows with their source (Amadeus, OBE-113) and
+//      completes the search (`expires_at = now + offer_ttl_minutes`). When it fails the row is marked `failed` too:
+//      none stays `pending`;
 //   5. the answer is the search with the first page (resultOptions: limit, sort, view) read back like listResults.
 //
 // Reads: a search is readable in the request's environment only; a search bound to a customer only by that customer
@@ -90,6 +91,7 @@ import {
   type OfferView,
   type ParsedOffer,
 } from "./offers.mapper";
+import { AMADEUS_SOURCE } from "./offers.repository";
 import {
   SearchesRepository,
   sortKeysOf,
@@ -634,6 +636,7 @@ export class SearchesService {
       const amadeusIds = new Map(rows.map((row) => [row.parsed.amadeusId, row.id]));
       await this.repository.insertOffers(
         trx,
+        AMADEUS_SOURCE,
         rows.map((row) => ({
           id: row.id,
           environment: tenant.environment,
@@ -904,7 +907,7 @@ export class SearchesService {
   ): Promise<FlightSearch> {
     const now = this.clock.now();
     const request = row.criteria as FlightSearchCreateRequest;
-    const amadeus = row.amadeusRequest as AmadeusSearchRequest;
+    const amadeus = amadeusRequestOf(row);
     const summary = searchSummaryOf(request);
     const currency = row.currency ?? "";
     const minorUnits = await this.minorUnits(trx, currency);
@@ -1157,6 +1160,18 @@ interface StoredCandidate {
 
 function addMinutes(at: Date, minutes: number): Date {
   return new Date(at.getTime() + minutes * 60_000);
+}
+
+/**
+ * The Amadeus request of a search, which the criteria echo reads (`searchCriteriaOf`). Every search of this release
+ * sent one; `flight_searches.amadeus_request` is nullable since tenant migration 0007 (OBE-113), and a search without
+ * one is an internal error until OBE-160 answers it.
+ */
+export function amadeusRequestOf(row: Pick<SearchRow, "id" | "amadeusRequest">): AmadeusSearchRequest {
+  if (row.amadeusRequest === null || row.amadeusRequest === undefined) {
+    throw new Error(`the search ${row.id} has no Amadeus request`);
+  }
+  return row.amadeusRequest as AmadeusSearchRequest;
 }
 
 function facetRowOf(row: StoredCandidate): FacetRow {

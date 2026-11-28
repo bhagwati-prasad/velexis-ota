@@ -2,7 +2,7 @@
   "id": "er-shop-and-book",
   "type": "er",
   "title": "Tables behind search, checkout and booking",
-  "caption": "What the storefront's calls read and write in the OTA's `tenant_<key>` schema (`ota/backend/migrations/tenant/0001_baseline.sql` + `0002`-`0005`). The storefront never touches the database itself: every row here is written by the OTA API through `tenantTx`. Key columns only.",
+  "caption": "What the storefront's calls read and write in the OTA's `tenant_<key>` schema (`ota/backend/migrations/tenant/0001_baseline.sql` + `0002`-`0005` and `0007`). The storefront never touches the database itself: every row here is written by the OTA API through `tenantTx`. Key columns only.",
   "entities": [
     {
       "id": "storefront_settings",
@@ -198,6 +198,10 @@
           "type": "search|upsell"
         },
         {
+          "name": "supplier / supply_id",
+          "type": "text"
+        },
+        {
           "name": "net_total / markup_amount / selling_total",
           "type": "numeric(12,2)"
         },
@@ -238,6 +242,10 @@
           "name": "parent_priced_offer_id",
           "type": "text",
           "key": "fk"
+        },
+        {
+          "name": "supplier / supply_id",
+          "type": "text"
         },
         {
           "name": "booking_requirements",

@@ -49,7 +49,7 @@ import {
   type OfferScope,
   type ParsedOffer,
 } from "./offers.mapper";
-import { OffersRepository, type OfferRow, type UpsellRow } from "./offers.repository";
+import { AMADEUS_SOURCE, OffersRepository, type OfferRow, type UpsellRow } from "./offers.repository";
 import { OffersService, offerDictionaries, parsedOfferOf, toOfferResponse } from "./offers.service";
 import {
   addOfferCodes,
@@ -716,6 +716,7 @@ export class UpsellService {
     });
     await this.repository.insertOffers(
       trx,
+      AMADEUS_SOURCE,
       candidates.map((row) => ({
         id: row.id,
         environment: tenant.environment,

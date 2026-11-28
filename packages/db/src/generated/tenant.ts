@@ -599,7 +599,10 @@ export interface FeeRules {
 }
 
 export interface FlightOffers {
-  amadeus_offer_id: string;
+  /**
+   * Amadeus flight-offer id within its response, e.g. "1"; required for an Amadeus offer (flight_offers_amadeus_offer_id_ck), NULL for another supplier's.
+   */
+  amadeus_offer_id: string | null;
   best_score: Numeric | null;
   bookable_seats: number | null;
   branded_fares: Generated<string[]>;
@@ -632,15 +635,77 @@ export interface FlightOffers {
   search_id: string | null;
   selling_total: Numeric;
   source: Generated<string>;
+  /**
+   * Supplier of the supply source the offer came from (the adapter's name); no CHECK lists the suppliers. The default amadeus serves the inserts of the release before the column; every writer since names it.
+   */
+  supplier: Generated<string>;
+  /**
+   * The supplier's own reference of the offer, opaque and kept whole (no length limit, no pattern); NULL for an Amadeus offer, whose id is amadeus_offer_id.
+   */
+  supplier_offer_ref: string | null;
+  /**
+   * Supply id (sup_) of the source the offer came from, by value; NULL until the writers set it and a batched job fills the old rows.
+   */
+  supply_id: string | null;
   total_duration_minutes: number | null;
   updated_at: Generated<Timestamp>;
   upsell_id: string | null;
   validating_carrier: string | null;
 }
 
+export interface FlightSearchSources {
+  /**
+   * Row creation time.
+   */
+  created_at: Generated<Timestamp>;
+  /**
+   * How long the source took to answer, in milliseconds; NULL when it was not called.
+   */
+  duration_ms: number | null;
+  /**
+   * Search source id (fss_ + ULID).
+   */
+  id: string;
+  /**
+   * Offers of the source that the search did not store (unreadable, a duplicate, removed by a hook or over the limit).
+   */
+  offers_dropped: Generated<number>;
+  /**
+   * Offers of the source that the search stored.
+   */
+  offers_kept: Generated<number>;
+  /**
+   * Offers in the source's answer, unreadable ones included.
+   */
+  offers_received: Generated<number>;
+  /**
+   * The source's Search outcome: ok, empty, failed, timed_out or skipped (multi-supplier plan §4.1).
+   */
+  outcome: string;
+  /**
+   * The search (srch_) the source was asked for; the row goes with it.
+   */
+  search_id: string;
+  /**
+   * Why the source was not called; set exactly when the outcome is skipped (a capability limit, a switch, or a rule with its id and version).
+   */
+  skip_reason: string | null;
+  /**
+   * Supplier of the source (the adapter's name); no CHECK lists the suppliers.
+   */
+  supplier: string;
+  /**
+   * Supply id (sup_) of the source, by value; nullable, NULL on the rows written before their writer sets it.
+   */
+  supply_id: string | null;
+}
+
 export interface FlightSearches {
   adults: Generated<number>;
-  amadeus_request: Json;
+  /**
+   * Exact Amadeus query or body sent (GetFlightOffersQuery or availability query); NULL for a search that sent none.
+   */
+  amadeus_request: Json | null;
   availability_data: Json | null;
   cabin: string | null;
   channel: Generated<string>;
@@ -762,7 +827,10 @@ export interface Notifications {
 }
 
 export interface OfferUpsells {
-  amadeus_request: Json;
+  /**
+   * Verbatim Amadeus upselling request (flightOffers, payments); NULL for an upsell that sent none.
+   */
+  amadeus_request: Json | null;
   base_offer_id: string;
   created_at: Generated<Timestamp>;
   dictionaries: Json | null;
@@ -837,7 +905,10 @@ export interface Payments {
 }
 
 export interface PricedOffers {
-  amadeus_request: Json;
+  /**
+   * Amadeus pricing request body (travellers redacted, payments brand and BIN only); required for an Amadeus priced offer (priced_offers_amadeus_request_ck), NULL for another supplier's.
+   */
+  amadeus_request: Json | null;
   booking_requirements: Json | null;
   created_at: Generated<Timestamp>;
   currency: string;
@@ -860,6 +931,18 @@ export interface PricedOffers {
   price_changed: Generated<boolean>;
   response: Json;
   selling_total: Numeric;
+  /**
+   * Supplier of the supply source that priced the offers (the adapter's name); no CHECK lists the suppliers. The default amadeus serves the inserts of the release before the column; every writer since names it.
+   */
+  supplier: Generated<string>;
+  /**
+   * The supplier's own reference of the priced offer, opaque and kept whole (no length limit, no pattern); NULL for an Amadeus priced offer.
+   */
+  supplier_offer_ref: string | null;
+  /**
+   * Supply id (sup_) of the source that priced the offers, by value; NULL until the writers set it and a batched job fills the old rows.
+   */
+  supply_id: string | null;
   taxes_total: Generated<Numeric>;
   updated_at: Generated<Timestamp>;
 }
@@ -1267,6 +1350,7 @@ export interface TenantTables {
   customers: Customers;
   fee_rules: FeeRules;
   flight_offers: FlightOffers;
+  flight_search_sources: FlightSearchSources;
   flight_searches: FlightSearches;
   idempotency_keys: IdempotencyKeys;
   markup_rules: MarkupRules;

@@ -1832,7 +1832,7 @@
     "term": "Flight offer",
     "aliases": ["flight_offers", "off_"],
     "category": "travel",
-    "definition": "One itinerary-and-fare option of a [[flight-search]] or an upsell, stored in `tenant_<key>.flight_offers` (id `off_…`, `origin` `search`, `upsell` or `raw`) with the verbatim Amadeus payload, `net_total`, `markup_amount`, `selling_total` and summary columns for filters. Customer scope, and so the storefront, only ever sees the selling amounts.",
+    "definition": "One itinerary-and-fare option of a [[flight-search]] or an upsell, stored in `tenant_<key>.flight_offers` (id `off_…`, `origin` `search`, `upsell` or `raw`) with the verbatim Amadeus payload, `net_total`, `markup_amount`, `selling_total` and summary columns for filters. It names the supply source it came from (`supplier`, `amadeus` today, and `supply_id`, not written yet; tenant migration `0007`). Customer scope, and so the storefront, only ever sees the selling amounts.",
     "apps": ["ota-api", "storefront", "sdk"],
     "related": [
       "flight-search",
@@ -3379,7 +3379,7 @@
     "term": "Priced offer",
     "aliases": ["priced_offers", "prc_"],
     "category": "travel",
-    "definition": "The confirmed price of chosen offers from Amadeus Flight Offers Price (`priced_offers`, `prc_` id): totals, taxes, fees, `price_changed`, [[booking-requirements]], bags, card fees and fare rules, with selling = net + markup + fees. It expires at `min(now + offer_ttl_minutes, end of the earliest lastTicketingDate)` (`410 OFFER_EXPIRED` after that); the price page and the [[checkout]] start from it, and extras create a child priced offer.",
+    "definition": "The confirmed price of chosen offers from Amadeus Flight Offers Price (`priced_offers`, `prc_` id): totals, taxes, fees, `price_changed`, [[booking-requirements]], bags, card fees and fare rules, with selling = net + markup + fees. It expires at `min(now + offer_ttl_minutes, end of the earliest lastTicketingDate)` (`410 OFFER_EXPIRED` after that); the price page and the [[checkout]] start from it, and extras create a child priced offer. Like a [[flight-offer]] it names the supply source that priced it (`supplier`, `supply_id`).",
     "apps": ["ota-api", "storefront", "sdk"],
     "related": [
       "flight-offer",
@@ -5298,7 +5298,7 @@
     "term": "Tenant schema",
     "aliases": ["tenant_<key>"],
     "category": "tenancy",
-    "definition": "The PostgreSQL schema `tenant_<key>` that holds one OTA's data: 44 tables (bookings, payments, customers, settings, outbox, audit rows and more), named to match `^tenant_[a-z][a-z0-9_]{1,39}$`. The OTA worker creates it as `velexis_provisioner` on `tenant.provision`, the same migrations from `ota/backend/migrations/tenant` run in every one, and only the OTA backend reaches it, as `velexis_ota_app` (DML through default privileges) inside [[tenant-tx]]; the platform never touches it.",
+    "definition": "The PostgreSQL schema `tenant_<key>` that holds one OTA's data: 45 tables (bookings, payments, customers, settings, outbox, audit rows and more), named to match `^tenant_[a-z][a-z0-9_]{1,39}$`. The OTA worker creates it as `velexis_provisioner` on `tenant.provision`, the same migrations from `ota/backend/migrations/tenant` run in every one, and only the OTA backend reaches it, as `velexis_ota_app` (DML through default privileges) inside [[tenant-tx]]; the platform never touches it.",
     "apps": ["ota-api", "ota-admin", "storefront", "packages", "deploy"],
     "related": [
       "tenant-tx",

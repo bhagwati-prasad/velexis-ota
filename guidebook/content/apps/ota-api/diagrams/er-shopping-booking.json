@@ -2,7 +2,7 @@
   "id": "er-shopping-booking",
   "type": "er",
   "title": "Tenant schema: search → checkout → booking → money",
-  "caption": "The core of every tenant_<key> schema (ota/backend/migrations/tenant/0001_baseline.sql + 0002-0005). Searches and offers are purged when they expire unless a checkout still references a priced offer (RESTRICT); bookings, payments, refunds and events are kept. Only key columns are shown.",
+  "caption": "The core of every tenant_<key> schema (ota/backend/migrations/tenant/0001_baseline.sql + 0002-0005 and 0007). Searches and offers are purged when they expire unless a checkout still references a priced offer (RESTRICT); bookings, payments, refunds and events are kept. Only key columns are shown.",
   "entities": [
     {
       "id": "flight_searches",
@@ -28,12 +28,27 @@
         { "name": "search_id", "type": "text", "key": "fk" },
         { "name": "upsell_id", "type": "text", "key": "fk" },
         { "name": "origin", "type": "search|upsell" },
+        { "name": "supplier / supply_id", "type": "text (0007)" },
         { "name": "payload", "type": "jsonb (Amadeus offer)" },
         { "name": "net_total", "type": "numeric(12,2)" },
         { "name": "markup_amount", "type": "numeric(12,2)" },
         { "name": "selling_total", "type": "numeric(12,2)" },
         { "name": "markup_rule_id", "type": "text", "key": "fk" },
         { "name": "expires_at", "type": "timestamptz" }
+      ]
+    },
+    {
+      "id": "flight_search_sources",
+      "label": "flight_search_sources",
+      "schema": "tenant",
+      "fields": [
+        { "name": "id (fss_)", "type": "text", "key": "pk" },
+        { "name": "search_id", "type": "text", "key": "fk" },
+        { "name": "supplier / supply_id", "type": "text" },
+        { "name": "outcome", "type": "ok|empty|failed|timed_out|skipped" },
+        { "name": "skip_reason", "type": "text (when skipped)" },
+        { "name": "offers_received / offers_kept / offers_dropped", "type": "int" },
+        { "name": "duration_ms", "type": "int" }
       ]
     },
     {
@@ -56,6 +71,7 @@
         { "name": "id (prc_)", "type": "text", "key": "pk" },
         { "name": "offer_id", "type": "text", "key": "fk" },
         { "name": "parent_priced_offer_id", "type": "text", "key": "fk" },
+        { "name": "supplier / supply_id", "type": "text (0007)" },
         { "name": "response", "type": "jsonb (Flight Offers Price)" },
         { "name": "price_changed", "type": "bool" },
         { "name": "net_total / markup_amount / fee_amount", "type": "numeric" },
@@ -236,6 +252,12 @@
     {
       "from": "flight_searches",
       "to": "flight_offers",
+      "label": "search_id (CASCADE)",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "flight_searches",
+      "to": "flight_search_sources",
       "label": "search_id (CASCADE)",
       "cardinality": "1-n"
     },
