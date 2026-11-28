@@ -17,6 +17,7 @@ import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it } from "vitest";
 import { testApiCredentials } from "../../../test/helpers/api-env";
 import type { Clock } from "../../common/clock";
+import type { AmadeusTools, SupplierTool } from "../../console/amadeus-tools.guard";
 import { hashMaterialOf, type IdempotentInput } from "../../common/http/idempotency.service";
 import { IdGenerator } from "../../common/ids";
 import type { ApiConfig, SharedConfig } from "../../config";
@@ -398,6 +399,13 @@ describe("permissions and environments", () => {
       toConsoleTenant(tenantRow({ key: "beta_travel" }), "UTC", "test", null, "stage.example.net")
         .storefrontUrl,
     ).toBe("https://beta_travel.stage.example.net");
+  });
+
+  it("[OBE-106 AC1] answers supplierTools as the Amadeus tools' rule gave them, [] by default", () => {
+    expect(toConsoleTenant(tenantRow(), "UTC", "test", null, "ota.example.com").supplierTools).toEqual([]);
+    expect(
+      toConsoleTenant(tenantRow(), "UTC", "test", null, "ota.example.com", null, ["amadeus"]).supplierTools,
+    ).toEqual(["amadeus"]);
   });
 
   it("answers the verified primary custom domain as the storefront origin, in both environments (OBE-080)", () => {
@@ -860,6 +868,8 @@ interface ServiceHarness {
   readonly tenant: { value: PlatformTenant | null };
   readonly audit: { failing: boolean };
   readonly lines: Array<{ msg: string; fields: unknown }>;
+  /** What the Amadeus tools' rule answers (OBE-106): its tools, or an error it throws; and whom it was asked about. */
+  readonly tools: { answer: readonly SupplierTool[] | Error; asked: Array<[string, string]> };
 }
 
 function serviceHarness(): ServiceHarness {
@@ -900,6 +910,15 @@ function serviceHarness(): ServiceHarness {
     storefrontDomains: () => Promise.resolve([]),
   } as unknown as PlatformReadRepository;
   const { logger, lines } = recordingLogger();
+  const tools: ServiceHarness["tools"] = { answer: [], asked: [] };
+  const amadeusTools = {
+    supplierTools: (tenantId: string, environment: string) => {
+      tools.asked.push([tenantId, environment]);
+      return tools.answer instanceof Error
+        ? Promise.reject(tools.answer)
+        : Promise.resolve([...tools.answer]);
+    },
+  } as unknown as AmadeusTools;
   const service = new StaffAuthService(
     sessions as unknown as StaffSessions,
     staffTokensAt(clock),
@@ -911,8 +930,9 @@ function serviceHarness(): ServiceHarness {
     clock as unknown as Clock,
     { get: () => "ota.example.com" } as unknown as ConfigService<SharedConfig, true>,
     logger,
+    amadeusTools,
   );
-  return { service, sessions, rows, tenant, audit, lines };
+  return { service, sessions, rows, tenant, audit, lines, tools };
 }
 
 const grantFor = (overrides: Partial<PortalTokenGrant> = {}): PortalTokenGrant => ({
@@ -1344,5 +1364,41 @@ describe("the billing notice (OBE-082)", () => {
       later.tenant.billingNotice,
       cleared.tenant.billingNotice,
     ]).toEqual(["past_due", "past_due", "past_due", "trial_ending", null]);
+  });
+});
+
+describe("ConsoleTenant.supplierTools (OBE-106)", () => {
+  it("[OBE-106 AC1] answers the Amadeus tools' rule for the tenant and the request's environment in the sign-in (the refresh answers through the same code)", async () => {
+    const { service, sessions, tools } = serviceHarness();
+    sessions.grant = grantFor();
+    sessions.freshMemberValue = member();
+
+    tools.answer = ["amadeus"];
+    const open = await service.signIn(signInInput());
+    tools.answer = [];
+    sessions.grant = grantFor();
+    const closed = await service.signIn(signInInput());
+
+    expect([open.tenant.supplierTools, closed.tenant.supplierTools]).toEqual([["amadeus"], []]);
+    expect(tools.asked).toEqual([
+      [TENANT_ID, "test"],
+      [TENANT_ID, "test"],
+    ]);
+  });
+
+  it("[OBE-106 AC1] answers it in console.auth.me, and fails the answer when the rule cannot be read", async () => {
+    const { service, tools } = serviceHarness();
+    tools.answer = ["amadeus"];
+    expect((await service.me({ family: family(), member: member() })).tenant.supplierTools).toEqual([
+      "amadeus",
+    ]);
+    const unavailable = new Error("platform tables unreachable");
+    tools.answer = unavailable;
+
+    await expect(service.me({ family: family(), member: member() })).rejects.toBe(unavailable);
+    expect(tools.asked).toEqual([
+      [TENANT_ID, "test"],
+      [TENANT_ID, "test"],
+    ]);
   });
 });

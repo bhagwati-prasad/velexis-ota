@@ -154,7 +154,7 @@ seq-search-price
 | Endpoint | Try | Should happen |
 |---|---|---|
 | `POST /v1/console/auth/sign-in` | `grantType: password`; a used [[portal-token]]; a live OTA without MFA | `403 FEATURE_DISABLED` (`passwordGrant`); `401 PORTAL_TOKEN_INVALID`; `403 MFA_REQUIRED`; success writes `staff_actions` `staff.sign_in` and `staffsess:<familyId>` ([[staff-session]]) |
-| `POST /v1/console/auth/refresh`, `/sign-out` (`scope: all`), `GET /v1/console/auth/me` | Role changed in the portal, then refresh | `401 REFRESH_TOKEN_INVALID` (sign in again); `scope: all` writes `staffdeny:member:<staffId>` ([[staff-deny-cut-off]]); `me` lists permissions, environments, `storefrontUrl`, `billingNotice` |
+| `POST /v1/console/auth/refresh`, `/sign-out` (`scope: all`), `GET /v1/console/auth/me` | Role changed in the portal, then refresh | `401 REFRESH_TOKEN_INVALID` (sign in again); `scope: all` writes `staffdeny:member:<staffId>` ([[staff-deny-cut-off]]); `me` lists permissions, environments, `storefrontUrl`, `billingNotice` and, since OBE-106, `tenant.supplierTools` (`["amadeus"]` with an active Amadeus connection of the OTA's own, else `[]`; the sign-in and the refresh answer it too) |
 
 ### Console bookings — `repo:ota/backend/src/console/console-bookings.controller.ts`
 
@@ -167,16 +167,16 @@ seq-search-price
 | `POST …/cancellation` | `bookings:cancel` | Release/void only; refund `none`/`full`/`amount`; a waiting customer request → `409` (`pending`) |
 | `POST …/review-closure` | `bookings:cancel` | Closes a [[reconcile-outcome]] `manual_review`: order found (record locator must carry the [[velexis-remark]]) or not booked |
 | `POST …/resync`, `POST …/notes` | `bookings:write` | Flight Order Management GET (`429` within 10 s of the last refresh); note = `booking_events` row `staff.note`, staff-only unless `visibleToCustomer`; a text that holds a card number is refused (`400 VALIDATION_FAILED`, `card_data` at `/text`). Finance cannot add notes (`403`): the permission is `bookings:write`, as the contract's description says |
-| `GET /v1/console/bookings/by-record-locator`, `POST …/imports`, `GET …/{id}/amadeus-order` | `bookings:read` / `bookings:write` | [[pnr-import]] with [[office-isolation]] (`403 OFFICE_NOT_ALLOWED`, `409 ORDER_ALREADY_IMPORTED`); verbatim order (audited `order.retrieve`) |
+| `GET /v1/console/bookings/by-record-locator`, `POST …/imports`, `GET …/{id}/amadeus-order` | `bookings:read` / `bookings:write` | [[pnr-import]] with [[office-isolation]] (`403 OFFICE_NOT_ALLOWED`, `409 ORDER_ALREADY_IMPORTED`); verbatim order (audited `order.retrieve`); since OBE-106 the import answers `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of its own, before validation and before its `Idempotency-Key` is stored; the lookup and the order read do not (OBE-149, OBE-152) |
 
 ### Console queues, customers, supplier log, raw Amadeus — `repo:ota/backend/src/console`
 
 | Endpoint | Permission | Should happen |
 |---|---|---|
-| `GET /v1/console/queues/{queueId}`, `GET /v1/console/queue-snapshots` | `queues:read` | Queue List of the tenant's office, stored as a [[queue-snapshot]], each PNR linked to its booking or shown as orphan; the [[queue-poller]] adds snapshots every 15 min; `latest=true` lists only the newest snapshot of each office, queue and category |
+| `GET /v1/console/queues/{queueId}`, `GET /v1/console/queue-snapshots` | `queues:read` | Queue List of the tenant's office, stored as a [[queue-snapshot]], each PNR linked to its booking or shown as orphan; the [[queue-poller]] adds snapshots every 15 min; `latest=true` lists only the newest snapshot of each office, queue and category; both `403 FEATURE_DISABLED` without an active Amadeus connection of the OTA's own (OBE-106) |
 | `GET /v1/console/customers`, `/{customerId}` | `customers:read` | Search by e-mail/name prefix; the detail is an audited read (`customer.view`) |
 | `GET /v1/console/supplier-requests` | `supplier_requests:read` | The [[supplier-request]] log (redacted bodies with `includeBodies`) |
-| `/v1/console/amadeus/**` (8 read operations) | `amadeus:read` | [[raw-amadeus]] answers with net prices; foreign offices `403 OFFICE_NOT_ALLOWED`; each call audited `amadeus.<operationId>`; the four raw writes are deferred (`501`) |
+| `/v1/console/amadeus/**` (8 read operations) | `amadeus:read` | [[raw-amadeus]] answers with net prices; foreign offices `403 OFFICE_NOT_ALLOWED`; each call audited `amadeus.<operationId>`; the four raw writes are deferred (`501`); since OBE-106 all twelve answer `403 FEATURE_DISABLED` (`details.feature = console.rawAmadeus`) to an OTA without an active Amadeus connection of its own (the demo OTA): the eight reads after the permission check, with a `denied` staff action, and the four writes before their `501` to a console credential, without one; `console.auth.me`'s `tenant.supplierTools` is `["amadeus"]` only with one (`demoown`) |
 
 ### Console payments and settings — `repo:ota/backend/src/console/console-payments.controller.ts`, `repo:ota/backend/src/settings`
 

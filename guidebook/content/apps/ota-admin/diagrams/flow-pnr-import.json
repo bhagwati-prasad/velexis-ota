@@ -2,7 +2,7 @@
   "id": "flow-pnr-import",
   "type": "flow",
   "title": "Look up and import a PNR",
-  "caption": "Mirrors tools/e2e/specs/ota-admin/pnr-import.e2e.ts. Locally, an order of your office comes from the Amadeus stub or from a booking made on your storefront.",
+  "caption": "Mirrors tools/e2e/specs/ota-admin/pnr-import.e2e.ts. Locally, an order of your office comes from the Amadeus stub or from a booking made on your storefront. Since OBE-106 the import and the Advanced panel need an active Amadeus connection of the OTA's own, as the e2e test's OTA has; an OTA on the Velexis account, such as the demo OTA, still looks up but gets \"This feature is not enabled for this OTA.\" (`403 FEATURE_DISABLED`) there.",
   "steps": [
     {
       "title": "Look up",

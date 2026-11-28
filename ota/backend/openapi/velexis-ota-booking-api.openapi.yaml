@@ -364,8 +364,10 @@ tags:
       Amadeus request/response structures (Amadeus* schemas) so that every Amadeus parameter and body field is reachable
       from the console. Calls run with the OTA's own Amadeus connection (environment of the API key); responses are net
       supplier data (no markup) and are never shown to customers. Each call writes supplier_requests (redacted) and
-      staff_actions. An OTA without an Amadeus connection of its own can be refused any of these operations with
-      `403 FEATURE_DISABLED`, which each of them lists.
+      staff_actions. An OTA without an active Amadeus connection of its own in the request's environment (its own
+      credentials, not the Velexis account) is refused every one of these operations with `403 FEATURE_DISABLED`
+      (`details.feature = "console.rawAmadeus"`), the four deferred writes before their `501`; with one, they answer as
+      described.
   - name: Console payments
     description: >-
       The OTA's payments (`payments`, `payment_events`, `refunds`) of the request's environment: the list and the
@@ -14107,6 +14109,13 @@ paths:
         **Idempotency.** Required; retries return the stored `201`. Permission `bookings:write`.
 
 
+        **Amadeus tools.** An OTA without an active Amadeus connection of its own in the request's environment is
+        refused this operation with `403 FEATURE_DISABLED` (`details.feature = "console.rawAmadeus"`), after the
+        permission check and before the request is validated, as every console.amadeus.* operation (see
+        console.amadeus.searchFlightOffers): nothing is sent to Amadeus, and no `Idempotency-Key` is stored;
+        `ConsoleTenant.supplierTools` lists `amadeus` exactly when it is open.
+
+
         **Key-only calls.** Without a staff token the secret key must carry the `console:automation` scope and this
         operation's permission in `platform.api_keys.scopes` — otherwise `403 SCOPE_NOT_ALLOWED`
         (`details.requiredScope`) or `403 FORBIDDEN` (`details.requiredPermission`); such calls are audited as the API
@@ -14156,6 +14165,7 @@ paths:
         - ORIGIN_NOT_ALLOWED
         - TENANT_SUSPENDED
         - HOST_NOT_ALLOWED
+        - FEATURE_DISABLED
         - STAFF_MEMBERSHIP_INACTIVE
         - ENVIRONMENT_NOT_ALLOWED
         - OFFICE_NOT_ALLOWED
@@ -14390,6 +14400,13 @@ paths:
         "no-store"`.
 
 
+        **Amadeus tools.** An OTA without an active Amadeus connection of its own in the request's environment is
+        refused this operation with `403 FEATURE_DISABLED` (`details.feature = "console.rawAmadeus"`), after the
+        permission check and before the request is validated, as every console.amadeus.* operation (see
+        console.amadeus.searchFlightOffers): nothing is sent to Amadeus, and a `cursor` call is refused too;
+        `ConsoleTenant.supplierTools` lists `amadeus` exactly when it is open.
+
+
         **Key-only calls.** Without a staff token the secret key must carry the `console:automation` scope and this
         operation's permission in `platform.api_keys.scopes` — otherwise `403 SCOPE_NOT_ALLOWED`
         (`details.requiredScope`) or `403 FORBIDDEN` (`details.requiredPermission`); such calls are audited as the API
@@ -14423,6 +14440,7 @@ paths:
         - ORIGIN_NOT_ALLOWED
         - TENANT_SUSPENDED
         - HOST_NOT_ALLOWED
+        - FEATURE_DISABLED
         - STAFF_MEMBERSHIP_INACTIVE
         - ENVIRONMENT_NOT_ALLOWED
         - OFFICE_NOT_ALLOWED
@@ -14569,6 +14587,14 @@ paths:
         (FIX-W70-CONSOLE, known issue KI-022).
 
 
+        **Amadeus tools.** An OTA without an active Amadeus connection of its own in the request's environment is
+        refused this operation with `403 FEATURE_DISABLED` (`details.feature = "console.rawAmadeus"`), after the
+        permission check and before the request is validated, as every console.amadeus.* operation (see
+        console.amadeus.searchFlightOffers). The queue poller keeps storing the snapshots of the monitored queues
+        whatever the connection, and this operation lists none of them to such an OTA. `ConsoleTenant.supplierTools`
+        lists `amadeus` exactly when it is open.
+
+
         **Key-only calls.** Without a staff token the secret key must carry the `console:automation` scope and this
         operation's permission in `platform.api_keys.scopes` — otherwise `403 SCOPE_NOT_ALLOWED`
         (`details.requiredScope`) or `403 FORBIDDEN` (`details.requiredPermission`); such calls are audited as the API
@@ -14596,6 +14622,7 @@ paths:
         - ORIGIN_NOT_ALLOWED
         - TENANT_SUSPENDED
         - HOST_NOT_ALLOWED
+        - FEATURE_DISABLED
         - STAFF_MEMBERSHIP_INACTIVE
         - ENVIRONMENT_NOT_ALLOWED
         - RATE_LIMITED
@@ -15289,8 +15316,20 @@ paths:
         flights.price (`amadeusFlightOffers`, console scope → `prc_…`) and book it with console.bookings.create (markup,
         tables, notifications), or stay raw with console.amadeus.quoteAirOffers then console.amadeus.createFlightOrders.
         Permission `amadeus:read`. Rate limit: the console's, 600 requests per minute per staff session or key.
-        An OTA without an Amadeus connection of its own can be refused with `403 FEATURE_DISABLED`, which every
-        console.amadeus.* operation lists.
+
+
+        **Amadeus tools.** An OTA without an active Amadeus connection of its own in the request's environment (one
+        that Velexis supplies through its own account, one without a connection, and one whose own connection is not
+        `active`) is refused every console.amadeus.* operation with `403 FEATURE_DISABLED` (`details.feature =
+        "console.rawAmadeus"`): after the permission check, before the request is validated, and before anything is
+        sent to Amadeus. The four deferred writes (createFlightOrders, issueFlightOrder, patchFlightOrder,
+        cancelFlightOrder) answer it before their `501 NOT_IMPLEMENTED`, to a caller with a console credential (the OTA
+        admin's service key with a staff token, or a secret key with a staff token or the `console:automation` scope);
+        any other caller keeps the `501`. The same refusal covers console.queues.list, console.queues.listSnapshots and
+        console.bookings.import, so 15 operations in all. With an active connection of its own (its own credentials),
+        the OTA's calls answer as described, and `ConsoleTenant.supplierTools` (console.auth.signIn, refresh and me)
+        lists `amadeus` exactly then. When the platform tables cannot be read, the answer stays `503
+        SERVICE_UNAVAILABLE`.
 
 
         **Idempotent by design**: a search has no side effect at Amadeus; retries are safe without `Idempotency-Key`.
@@ -40781,6 +40820,24 @@ components:
             content page as `<storefrontUrl>/p/<slug>`. Answered by console.auth.signIn, refresh and me (lead decision
             (2f) of 2026-10-30, third batch, FIX-W36-OTA); optional, so an answer an `Idempotency-Key` replays from
             before the field validates (it has none).
+        supplierTools:
+          type: array
+          readOnly: true
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - amadeus
+          description: >-
+            The supplier tools the console may use in its environment (OBE-106; ADR-0030 item 21): `["amadeus"]` while
+            the OTA has an active Amadeus connection of its own in this environment (its own credentials, not the
+            Velexis account), else `[]`. With `amadeus` the 15 Amadeus tool operations (the 12 console.amadeus.*,
+            console.queues.list, console.queues.listSnapshots and console.bookings.import) answer as described;
+            without it they answer `403 FEATURE_DISABLED` (`details.feature = "console.rawAmadeus"`), so a console
+            can hide their screens. Decided by the same rule as that refusal, read on every answer. Answered by
+            console.auth.signIn, refresh and me; optional, as `storefrontUrl` is, so an answer an `Idempotency-Key`
+            replays from before the field validates (it has none). A response enumeration: a later release may add
+            values (see Enumerations).
         supplier:
           type: object
           required:

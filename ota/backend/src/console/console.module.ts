@@ -38,7 +38,12 @@
 // with AmadeusModule's client and ConnectionResolver, records it with BookingsModule's OrderRecorder, reads the
 // checkout with CheckoutRepository and TravelerDocuments and the reconciliation's rows with ReconcileRepository (plain
 // providers without state, provided here again with the checkout's key provider), checks the known orders with
-// PnrImportRepository and queues the capture or the void on `ota-payments` (QueuesModule).
+// PnrImportRepository and queues the capture or the void on `ota-payments` (QueuesModule). Since OBE-106: the gate of
+// the 15 Amadeus tool operations (amadeus-tools.guard.ts): AmadeusTools decides with AmadeusModule's ConnectionResolver
+// whether the OTA has an active Amadeus connection of its own, and reads the staff token of a deferred raw write's
+// request with IdentityModule's StaffTokens (the only reason this module imports IdentityModule); it is exported, as
+// the module is global, so that AmadeusToolsGuard also runs on HttpModule's 501 routes and the staff sessions answer
+// `ConsoleTenant.supplierTools` by the same rule (identity/staff/staff-auth.service.ts).
 import { Global, Module } from "@nestjs/common";
 import { AmadeusModule } from "../amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";
@@ -54,6 +59,8 @@ import { TicketingRepository } from "../bookings/ticketing.service";
 import { ReconcileRepository } from "../bookings/reconcile.service";
 import { CheckoutRepository } from "../checkout/checkout.repository";
 import { checkoutKeyProvider, TravelerDocuments } from "../checkout/traveler-documents";
+import { IdentityModule } from "../identity/identity.module";
+import { AmadeusTools } from "./amadeus-tools.guard";
 import {
   ConsoleBookingActionsService,
   ConsoleCancelBookingIdempotencyHooks,
@@ -86,6 +93,8 @@ import { SupplierLogRepository } from "./supplier-log.repository";
     PaymentGatewayModule,
     QueuesModule,
     PricingModule,
+    // StaffTokens, for the Amadeus tools' gate on the deferred raw writes (OBE-106).
+    IdentityModule,
   ],
   controllers: [
     ConsoleBookingsController,
@@ -127,7 +136,9 @@ import { SupplierLogRepository } from "./supplier-log.repository";
     CheckoutRepository,
     checkoutKeyProvider,
     TravelerDocuments,
+    // The Amadeus tools' gate and `ConsoleTenant.supplierTools` (OBE-106).
+    AmadeusTools,
   ],
-  exports: [StaffActionsWriter, StaffRefusalAudit],
+  exports: [StaffActionsWriter, StaffRefusalAudit, AmadeusTools],
 })
 export class ConsoleModule {}

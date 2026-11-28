@@ -2,7 +2,7 @@
   "id": "seq-pnr-import",
   "type": "sequence",
   "title": "PNR lookup and import",
-  "caption": "ota/admin/src/app/(console)/pnr/page.tsx and actions.ts → ota/backend/src/console/pnr-import.service.ts. Office isolation: only orders whose owner (or queuing) office is one of the OTA's offices.",
+  "caption": "ota/admin/src/app/(console)/pnr/page.tsx and actions.ts → ota/backend/src/console/pnr-import.service.ts. Office isolation: only orders whose owner (or queuing) office is one of the OTA's offices. Since OBE-106 the import answers `403 FEATURE_DISABLED` before validation unless the OTA has an active Amadeus connection of its own; the lookup does not.",
   "actors": [
     { "id": "staff", "label": "Staff", "kind": "user" },
     { "id": "page", "label": "/pnr (RSC)", "kind": "ui" },

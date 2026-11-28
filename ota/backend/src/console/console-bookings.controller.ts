@@ -23,7 +23,10 @@
 // `Idempotency-Key`) over PnrImportService (pnr-import.service.ts). The lookup is an audited read (`pnr.lookup`,
 // OADR-0011 point 8): it opts in with `@AuditedRead`, and its use case writes the row with the record locator as its
 // target. The import answers `201` with the console booking, `Location` and `ETag`; the idempotency interceptor stores
-// it for the key's replays.
+// it for the key's replays. Since OBE-106 the import is one of the 15 Amadeus tool operations: AmadeusToolsGuard
+// (amadeus-tools.guard.ts) refuses it with `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of
+// its own, after the global guards and before validation and the idempotency interceptor. The lookup is not one of
+// them (phase G closes it, OBE-149).
 //
 // Since OBE-099: console.bookings.closeReview (`bookings:cancel`, `If-Match` and `Idempotency-Key`) over
 // ReviewClosureService (review-closure.service.ts): it closes a booking in Reconciliation review with the order the
@@ -33,7 +36,7 @@
 // Nest registers a controller's routes in the order of its methods, and Express tries them in that order: the literal
 // `GET by-record-locator` must be declared before `GET :bookingId`, or the get handler answers it (the route-parity
 // test reads the router's order and fails then).
-import { Controller, Get, HttpCode, Patch, Post, Res } from "@nestjs/common";
+import { Controller, Get, HttpCode, Patch, Post, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import { bookingEtagOf } from "../bookings/bookings.mapper";
 import { retryAfterOf } from "../bookings/cancellation.service";
@@ -42,6 +45,7 @@ import {
   OpenApiOperation,
   type ValidatedInput,
 } from "../common/http/openapi-operation.decorator";
+import { AmadeusToolsGuard } from "./amadeus-tools.guard";
 import {
   ConsoleBookingActionsService,
   type ConsoleBookingNote,
@@ -112,6 +116,7 @@ export class ConsoleBookingsController {
 
   @Post("imports")
   @OpenApiOperation("consoleImportBooking")
+  @UseGuards(AmadeusToolsGuard)
   async import(
     @OpenApiInput() input: ValidatedInput<"consoleImportBooking">,
     @Res({ passthrough: true }) res: Response,

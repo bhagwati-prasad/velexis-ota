@@ -19,8 +19,11 @@
 // made with the console key of dev:seed's second test OTA (`demoown`, its test connection its own credentials on the
 // stub; the same scopes; SDK_SMOKE_OWN_CONSOLE_KEY, X-055), alone: getFlightOffers and getQueue, which only custom
 // consoles call, against the stub through that OTA's own office, and getFlightOrder, which the OTA admin's /pnr
-// Advanced panel calls too (implementation plan §7), of an order the stub does not have (404). The member and its
-// account are deleted afterwards.
+// Advanced panel calls too (implementation plan §7), of an order the stub does not have (404). Since OBE-106 the API
+// refuses the tools to every other OTA (`403 FEATURE_DISABLED`, `details.feature = "console.rawAmadeus"`), and the demo
+// OTA's test connection is on the Velexis account, so the demo OTA's console key alone, with the same `amadeus:read`,
+// is refused getFlightOffers (ruling T: a new refusal case; the reads above stay on the second OTA's key). The member
+// and its account are deleted afterwards.
 //
 // Every call is made once in the set-up hook (each request sent once, with a short timeout); the tests read what each
 // call gave. Assertions never print a key, a token or a password.
@@ -137,6 +140,17 @@ beforeAll(async () => {
   );
   outcomes["console.amadeus.getFlightOrder"] = await settle(() =>
     ownAmadeus.console.amadeus.getFlightOrder({ flightOrderId: UNKNOWN_FLIGHT_ORDER_ID }),
+  );
+  // The same read with the demo OTA's console key alone: its OTA is on the Velexis account, so the API refuses the
+  // Amadeus tools (OBE-106), whatever the key's permissions.
+  outcomes["console.amadeus.getFlightOffers (demo console key)"] = await settle(() =>
+    automation.console.amadeus.getFlightOffers({
+      originLocationCode: "PAR",
+      destinationLocationCode: "NYC",
+      departureDate: daysAhead(30),
+      adults: 1,
+      max: 1,
+    }),
   );
   // Least privilege: a key-only call of the demo OTA's console key outside the key's permissions.
   outcomes["console.bookings.list (console key alone)"] = await settle(() =>
@@ -265,6 +279,16 @@ describe("server mode: the console with dev:seed's console automation key and a 
     const error = refusalOf(outcomes["console.amadeus.getFlightOrder"]);
     expect(error).toBeInstanceOf(NotFoundError);
     expect([error.status, error.code]).toEqual([404, "NOT_FOUND"]);
+  });
+
+  it("refuses the demo OTA's console key the Amadeus tools: its OTA has no Amadeus connection of its own [OBE-106 AC3]", () => {
+    const error = refusalOf(outcomes["console.amadeus.getFlightOffers (demo console key)"]);
+    expect(error).toBeInstanceOf(PermissionError);
+    expect([error.status, error.code, error.details?.feature]).toEqual([
+      403,
+      "FEATURE_DISABLED",
+      "console.rawAmadeus",
+    ]);
   });
 
   it("refuses the console key alone an operation outside its permissions (least privilege) [FIX-W37-OTA AC5]", () => {

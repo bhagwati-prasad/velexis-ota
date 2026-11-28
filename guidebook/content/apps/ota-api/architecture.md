@@ -101,7 +101,7 @@ er-customers-settings-ops
 
 ## Key flows
 
-The request pipeline every call passes: Express middleware, then all guards in order (caller, tenant, scope, customer, staff, CSRF, rate limit, permission), then the OpenAPI validation and idempotency interceptors around the controller. The 501 routes of deferred operations bind no operation, so the tenant, scope, customer, staff, CSRF and permission guards let them through (only the caller guard applies):
+The request pipeline every call passes: Express middleware, then all guards in order (caller, tenant, scope, customer, staff, CSRF, rate limit, permission), then the OpenAPI validation and idempotency interceptors around the controller. The 501 routes of deferred operations bind no operation, so the tenant, scope, customer, staff, CSRF and permission guards let them through (only the caller guard applies). Since OBE-106 the 15 Amadeus tool operations add one guard after these, `AmadeusToolsGuard` (`repo:ota/backend/src/console/amadeus-tools.guard.ts`): `403 FEATURE_DISABLED` before validation unless the OTA has an active Amadeus connection of its own; on the 501 routes of the four deferred raw writes it runs too, for a console credential only:
 
 ```diagram
 seq-request-pipeline

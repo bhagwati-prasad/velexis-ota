@@ -5,13 +5,19 @@
 // (OADR-0011 points 3 to 6), and the validation interceptor checked the parameters against the OTA document. Every
 // answer is `Cache-Control: private, no-store`. Neither read opts in to the audit (`@AuditedRead`): a queue is a list,
 // not one person's data (OADR-0011 point 8 as decided on 2026-10-21).
-import { Controller, Get, Res } from "@nestjs/common";
+//
+// Both are Amadeus tool operations (OBE-106; ADR-0030 item 21): AmadeusToolsGuard (amadeus-tools.guard.ts) refuses
+// them with `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of its own, after the global guards
+// and before validation, so a stored snapshot is listed to such an OTA neither. The queue poller (queue-poller.processor.ts,
+// a worker job) keeps storing the snapshots of the monitored queues of every OTA.
+import { Controller, Get, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import {
   OpenApiInput,
   OpenApiOperation,
   type ValidatedInput,
 } from "../common/http/openapi-operation.decorator";
+import { AmadeusToolsGuard } from "./amadeus-tools.guard";
 import {
   CONSOLE_QUEUE_CACHE_CONTROL,
   QueuesService,
@@ -20,6 +26,7 @@ import {
 } from "./queues.service";
 
 @Controller("v1/console")
+@UseGuards(AmadeusToolsGuard)
 export class QueuesController {
   constructor(private readonly queues: QueuesService) {}
 

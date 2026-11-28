@@ -3276,7 +3276,7 @@
     "term": "PNR import",
     "aliases": ["PNR lookup", "console.bookings.import", "booking.import"],
     "category": "travel",
-    "definition": "Staff look up an Amadeus order made outside Velexis by [[record-locator]] in the OTA admin and import it as a booking (`channel = import`, ticketing `manual_review`, no payment, priced by markup rules, at net or at an override), audited as `booking.import`. Orders of offices that are not the OTA's are refused by [[office-isolation]].",
+    "definition": "Staff look up an Amadeus order made outside Velexis by [[record-locator]] in the OTA admin and import it as a booking (`channel = import`, ticketing `manual_review`, no payment, priced by markup rules, at net or at an override), audited as `booking.import`. Orders of offices that are not the OTA's are refused by [[office-isolation]]. Since OBE-106 the import is refused with `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of its own; the lookup still answers.",
     "apps": ["ota-admin", "ota-api"],
     "related": [
       "record-locator",
@@ -3570,7 +3570,7 @@
     "term": "Raw Amadeus",
     "aliases": ["/v1/console/amadeus", "console Amadeus operations"],
     "category": "api",
-    "definition": "Console read operations under `/v1/console/amadeus` that pass a request through to Amadeus as is (flight search, availability, upsell, price, order GET, by reference, Queue List) and return net prices, subject to [[office-isolation]]; raw writes are deferred after the MVP.",
+    "definition": "Console read operations under `/v1/console/amadeus` that pass a request through to Amadeus as is (flight search, availability, upsell, price, order GET, by reference, Queue List) and return net prices, subject to [[office-isolation]]; raw writes are deferred after the MVP. Since OBE-106 they, the queue reads and [[pnr-import]] are refused with `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of its own (the writes before their `501`).",
     "apps": ["ota-api", "ota-admin"],
     "related": ["console-scope", "office-isolation", "pnr-import", "net-price", "supplier-request"],
     "see": ["ota/backend/src/console/raw-amadeus.service.ts"],
@@ -4415,7 +4415,7 @@
     "term": "Shopping on behalf",
     "aliases": ["/shopping", "Shopping"],
     "category": "product",
-    "definition": "The OTA admin's `/shopping` page for staff on the phone with a customer: raw, read-only Amadeus flight offers, availability, branded fares and price confirmation at net prices, each raw read audited by the API. Nothing is stored or booked; booking on behalf of a customer is deferred.",
+    "definition": "The OTA admin's `/shopping` page for staff on the phone with a customer: raw, read-only Amadeus flight offers, availability, branded fares and price confirmation at net prices, each raw read audited by the API. Nothing is stored or booked; booking on behalf of a customer is deferred. Since OBE-106 only an OTA with an active Amadeus connection of its own may use it (`403 FEATURE_DISABLED` otherwise).",
     "apps": ["ota-admin", "ota-api"],
     "related": [
       "audited-read",

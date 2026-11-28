@@ -10,9 +10,15 @@
 // names that route's operation, which also catches a handler of another module that shadows one, and reads the
 // router's order to fail when a route of any module is registered after a route that answers its requests (a pending
 // `{bookingId}` route before an implemented `by-record-locator` handler of a module imported after HttpModule).
-import { Controller, RequestMapping, RequestMethod, SetMetadata, type Type } from "@nestjs/common";
+//
+// The four deferred raw Amadeus writes (consoleAmadeusCreateFlightOrders, …IssueFlightOrder, …PatchFlightOrder,
+// …CancelFlightOrder) are Amadeus tool operations (OBE-106; ADR-0030 item 21): their handlers carry AmadeusToolsGuard
+// (console/amadeus-tools.guard.ts), which answers `403 FEATURE_DISABLED` before the `501` to a caller with a console
+// credential whose OTA has no active Amadeus connection of its own. Any other request keeps the `501`.
+import { Controller, RequestMapping, RequestMethod, SetMetadata, UseGuards, type Type } from "@nestjs/common";
 import { otaOperations, type HttpMethod, type OtaOperationId } from "@velexis/api-types/operations";
 import { AppError } from "@velexis/errors";
+import { AMADEUS_TOOL_OPERATIONS, AmadeusToolsGuard } from "../../console/amadeus-tools.guard";
 import { PENDING_OPERATIONS, type PendingTask } from "./pending-operations";
 
 /** Metadata key on each handler of the controller: the pending operation it answers for. */
@@ -106,6 +112,10 @@ export function createNotImplementedController(routes: readonly PendingRoute[]):
     const descriptor = Object.getOwnPropertyDescriptor(prototype, route.operationId) as PropertyDescriptor;
     RequestMapping({ path: toRoutePath(route.path), method })(prototype, route.operationId, descriptor);
     SetMetadata(PENDING_OPERATION, route.operationId)(prototype, route.operationId, descriptor);
+    if (AMADEUS_TOOL_OPERATIONS.includes(route.operationId)) {
+      // The Amadeus tools' gate before the 501 (see the file header).
+      UseGuards(AmadeusToolsGuard)(prototype, route.operationId, descriptor);
+    }
   }
   Controller()(NotImplementedController);
   return NotImplementedController;

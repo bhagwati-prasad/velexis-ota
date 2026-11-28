@@ -12,13 +12,19 @@
 // The four raw writes (createFlightOrders, issueFlightOrder, patchFlightOrder, cancelFlightOrder) are not here: they
 // stay `deferred` in pending-operations.ts and answer `501 NOT_IMPLEMENTED`. The by-reference route is declared before
 // the `{flightOrderId}` one: Express tries routes in registration order, and `by-reference` matches the id's pattern.
-import { Controller, Get, HttpCode, Post, Res } from "@nestjs/common";
+//
+// Since OBE-106 (ADR-0030 item 21) all eight are Amadeus tool operations: AmadeusToolsGuard (amadeus-tools.guard.ts),
+// on the controller, refuses them with `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of its
+// own, after the global guards and before validation, so nothing reaches Amadeus; the four writes answer it before their
+// `501` (not-implemented.controller.ts).
+import { Controller, Get, HttpCode, Post, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import {
   OpenApiInput,
   OpenApiOperation,
   type ValidatedInput,
 } from "../common/http/openapi-operation.decorator";
+import { AmadeusToolsGuard } from "./amadeus-tools.guard";
 import {
   RAW_AMADEUS_CACHE_CONTROL,
   RawAmadeusService,
@@ -41,6 +47,7 @@ function bodyOf<B>(operationId: string, body: B | undefined): B {
 }
 
 @Controller("v1/console/amadeus")
+@UseGuards(AmadeusToolsGuard)
 export class RawAmadeusController {
   constructor(private readonly raw: RawAmadeusService) {}
 

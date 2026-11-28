@@ -31,7 +31,7 @@ Amadeus Enterprise is the only supplier today, and business code calls its clien
 
 ## Revisions to other records
 
-One dated note of 2026-11-25 points here: [OADR-0001](0001-amadeus-client-design.md), point 1. Its trigger "a second supplier is added" is met (items 1, 3).
+One dated note of 2026-11-25 points here: [OADR-0001](0001-amadeus-client-design.md), point 1. Its trigger "a second supplier is added" is met (items 1, 3). 2026-11-28 (OBE-106): a second dated note points here, under [OADR-0011](0011-console-access-staff-sessions-and-environments.md) point 7: the Amadeus-only tools of item 10 (the raw operations, the queues and PNR import) answer `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of its own ([ADR-0030](../../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) item 21). Its line has left the list below.
 
 ## Notes that wait for a decision
 
@@ -40,7 +40,6 @@ They would rest on proposals or open questions; nobody writes them yet.
 - [OADR-0001](0001-amadeus-client-design.md) point 4 and the client's folder: items 7 and 8.
 - [OADR-0002](0002-offer-and-priced-offer-caching.md) points 2 and 4, and [OADR-0003](0003-booking-orchestration-and-supplier-timeout-recovery.md): items 8 and 9.
 - [OADR-0005](0005-markup-and-fee-engine.md) point 2: items 12 and 13, question 1.
-- [OADR-0011](0011-console-access-staff-sessions-and-environments.md) point 7: item 10 and ADR-0030.
 
 ## Consequences
 

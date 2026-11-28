@@ -2,7 +2,7 @@
   "id": "flow-shopping",
   "type": "flow",
   "title": "Quote a fare for a caller",
-  "caption": "shopping/actions.ts. amadeus:read (owner, admin, agent). Read-only, net prices, every call sent once (maxRetries 0), each an audited amadeus.<operation> staff action.",
+  "caption": "shopping/actions.ts. amadeus:read (owner, admin, agent). Read-only, net prices, every call sent once (maxRetries 0), each an audited amadeus.<operation> staff action. Since OBE-106 only for an OTA with an active Amadeus connection of its own; an OTA on the Velexis account, such as the demo OTA, gets \"This feature is not enabled for this OTA.\" (`403 FEATURE_DISABLED`) on every search.",
   "steps": [
     {
       "title": "Open shopping",

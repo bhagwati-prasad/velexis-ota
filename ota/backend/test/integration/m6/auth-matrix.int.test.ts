@@ -69,6 +69,13 @@
 // active); the matrix checks that each of the three codes is answered on exactly the operations that list it, the
 // pending ones aside (they answer `501`).
 //
+// Since OBE-106 the 15 Amadeus tool operations (the 12 console.amadeus.*, console.queues.list, .listSnapshots and
+// console.bookings.import) answer `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of its own, the
+// four deferred writes before their `501` to a console credential (console/amadeus-tools.guard.ts). Alpha's test
+// connection is therefore its own credentials, as X-055 left the tool suites (test/helpers/amadeus-connection.ts), so the
+// matrix's answers stay the guards' ones; amadeus-tools-own-account.int.test.ts proves the refusal. No request reaches
+// Amadeus, so its host is a loopback address nobody serves.
+//
 // Every request has an end-user IP address of its own (X-Forwarded-For through "Caddy", X-Velexis-End-User-IP for the
 // key servers and the service caller), so no per-IP limit of architecture §8 ever answers 429 here. All requests run in
 // `beforeAll` hooks with budgets of their own; the tests read what they answered. Keys, tokens and names are made up per
@@ -108,7 +115,9 @@ import {
   newCsrfToken,
   TEST_STOREFRONT_BASE_DOMAIN,
   testApiCredentials,
+  testKeyProvider,
 } from "../../helpers/api-env";
+import { setAmadeusConnection } from "../../helpers/amadeus-connection";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
@@ -1196,6 +1205,20 @@ beforeAll(async () => {
     tenant.skConsole = await issueKey(tenant, "sk", ["console"]);
   }
   await insertSuspendedTenant();
+  // Alpha on its own active Amadeus test connection (OBE-106; see the file header).
+  await setAmadeusConnection(
+    { migrator, publisher: redis.client, keys: await testKeyProvider() },
+    {
+      tenantId: alpha.id,
+      source: "tenant",
+      officeIds: [`MAT1A${randomBytes(2).toString("hex").toUpperCase()}`],
+      own: {
+        baseUrl: "http://127.0.0.1:9",
+        clientId: `matrix-${randomBytes(4).toString("hex")}`,
+        clientSecret: randomBytes(24).toString("base64url"),
+      },
+    },
+  );
   const permissions = [
     ...new Set(otaOperations.filter(isGuardedConsole).map((operation) => String(operation.permission))),
   ];

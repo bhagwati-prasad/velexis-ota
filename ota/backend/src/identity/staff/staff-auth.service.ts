@@ -50,6 +50,13 @@
 // `https://<key>.<STOREFRONT_BASE_DOMAIN>`, the same in test and live (lead decision (1d) of 2026-10-31). The OTA admin
 // links published content pages with it.
 //
+// It also carries `supplierTools` (OBE-106; ADR-0030 item 21): `["amadeus"]` while the OTA has an active Amadeus
+// connection of its own in the console's environment, else `[]`, decided by `AmadeusTools.supplierTools`
+// (console/amadeus-tools.guard.ts), the same rule as the gate that refuses the 15 Amadeus tool operations with
+// `403 FEATURE_DISABLED`, so the answer always agrees with the gate. Read on every answer, through the same cached
+// connection row (`conn:amadeus:<tenantId>:<env>`) as `supplier`; a `503` of the platform tables fails the answer, as
+// the connection's own read does.
+//
 // Permissions follow the role matrix of scope §1.3 (`ROLE_PERMISSIONS`); `environments` is `["test"]`, or
 // `["test", "live"]` for a live tenant (`storefront_environment = live`) and a role other than `viewer` (point 5).
 //
@@ -69,6 +76,7 @@ import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { parseAmadeusConnection, AMADEUS_OFFICE_ID } from "../../amadeus/connection-resolver";
+import { AmadeusTools, type SupplierTool } from "../../console/amadeus-tools.guard";
 import { assertRoleEnvironment, environmentsOf, permissionsOf } from "../../common/auth/roles";
 import { Clock } from "../../common/clock";
 import {
@@ -157,9 +165,9 @@ export function toStaffMember(member: PlatformStaffMember): StaffMember {
 
 /**
  * The contract's `ConsoleTenant`: the tenant in the request's environment, with its Amadeus connection of that
- * environment (offices only, never credentials; `connected` when the connection is `active`) and its storefront origin:
+ * environment (offices only, never credentials; `connected` when the connection is `active`), its storefront origin:
  * `https://<primaryHost>` (storefront-host.ts `primaryStorefrontHost`), else its sub-domain on `storefrontBaseDomain`
- * (STOREFRONT_BASE_DOMAIN; see the file header).
+ * (STOREFRONT_BASE_DOMAIN; see the file header), and `supplierTools` as `AmadeusTools.supplierTools` answered it.
  */
 export function toConsoleTenant(
   tenant: PlatformTenant,
@@ -168,6 +176,7 @@ export function toConsoleTenant(
   connection: PlatformAmadeusConnection | null,
   storefrontBaseDomain: string,
   primaryHost: string | null = null,
+  supplierTools: readonly SupplierTool[] = [],
 ): ConsoleTenant {
   return {
     id: tenant.id,
@@ -179,6 +188,8 @@ export function toConsoleTenant(
     defaultLocale: tenant.defaultLocale,
     timeZone,
     storefrontUrl: storefrontOrigins(tenant.key, storefrontBaseDomain, primaryHost).primary,
+    // The Amadeus tools' rule (OBE-106; see the file header).
+    supplierTools: [...supplierTools],
     supplier: {
       connected: connection?.status === "active",
       officeIds: (connection?.officeIds ?? []).filter((office) => AMADEUS_OFFICE_ID.test(office)),
@@ -253,6 +264,7 @@ export class StaffAuthService {
     private readonly clock: Clock,
     config: ConfigService<SharedConfig, true>,
     @InjectPinoLogger(StaffAuthService.name) private readonly logger: PinoLogger,
+    private readonly tools: AmadeusTools,
   ) {
     this.storefrontBaseDomain = config.get("STOREFRONT_BASE_DOMAIN", { infer: true });
   }
@@ -421,6 +433,7 @@ export class StaffAuthService {
         await this.connection(tenantId),
         this.storefrontBaseDomain,
         await primaryStorefrontHost(this.platform, tenant, this.logger),
+        await this.tools.supplierTools(tenantId, environment),
       ),
       permissions: permissionsOf(member.role),
       session: {
@@ -506,6 +519,7 @@ export class StaffAuthService {
         await this.connection(tenant.id),
         this.storefrontBaseDomain,
         await primaryStorefrontHost(this.platform, tenant, this.logger),
+        await this.tools.supplierTools(tenant.id, environment),
       ),
       permissions: permissionsOf(family.role),
       environments: environmentsOf(family.role, tenant.storefrontEnvironment),

@@ -31,8 +31,9 @@
 //    secret is never printed), its own office DEV_OWN_AMADEUS_TENANT.officeId (no office of the Velexis pool), and an
 //    `sk_test_…` console automation key with the demo console key's scopes (DEV_SEED_KEY_SCOPES.console), each only
 //    when it is missing. The Amadeus tools (the 12 `console.amadeus.*` operations, two queue operations and PNR import)
-//    are for an OTA with its own active Amadeus connection, so the SDK's server-mode smoke test makes its raw Amadeus
-//    reads with this key (SDK_SMOKE_OWN_CONSOLE_KEY). FEATURE_OWN_AMADEUS stays off: dev:seed writes the applied state,
+//    are for an OTA with its own active Amadeus connection, and since OBE-106 the API refuses them to every other OTA
+//    (`403 FEATURE_DISABLED`), the demo OTA included, so the SDK's server-mode smoke test makes its raw Amadeus reads
+//    with this key (SDK_SMOKE_OWN_CONSOLE_KEY). FEATURE_OWN_AMADEUS stays off: dev:seed writes the applied state,
 //    as it writes the demo OTA's.
 //
 // Then it provisions `tenant_demo` and `tenant_demoown` with `ProvisioningService.provisionTenant`, the worker's real
@@ -159,7 +160,11 @@ export const DEV_SEED_OWN_KEY_LABEL = "Own Amadeus console automation test key";
  * server-mode.smoke.test.js), least privilege: `console:automation` and only the permissions of the console calls that
  * test makes with the key alone (the permission guard checks those against the key's scopes; scope.guard.ts):
  *
- *   amadeus:read   console.amadeus.getFlightOffers, console.amadeus.getQueue and console.amadeus.getFlightOrder
+ *   amadeus:read   console.amadeus.getFlightOffers, console.amadeus.getQueue and console.amadeus.getFlightOrder,
+ *                  which the test makes with the second OTA's key (step 6, the same scopes): since OBE-106 the API
+ *                  refuses the Amadeus tools to an OTA without an active Amadeus connection of its own
+ *                  (`403 FEATURE_DISABLED`), and the demo OTA's connection is on the Velexis account, so the demo
+ *                  key's getFlightOffers proves that refusal; the permission guard checks `amadeus:read` first
  *
  * Its other console calls carry the staff token it signs in (console.auth.signIn with a test portal token, as the
  * scope guard lets any secret key not scoped `storefront` do): console.auth.me and console.auth.signOut need the
@@ -175,8 +180,8 @@ export const DEV_SEED_KEY_SCOPES = Object.freeze({
   console: Object.freeze(["console:automation", "amadeus:read"]),
 } as const);
 // The second OTA's console key (step 6) has the console key's scopes. Since X-055 the smoke test makes the three raw
-// Amadeus reads above with that key, against that OTA's own connection; OBE-106 rewrites the comment above when the
-// demo OTA's key is refused them.
+// Amadeus reads above with that key, against that OTA's own connection; since OBE-106 the demo OTA's key is refused
+// them (`403 FEATURE_DISABLED`), which the test proves on getFlightOffers.
 
 /** The variables dev:seed reads (README §3; root and app `.env.local` locally). */
 export const DEV_SEED_CONFIG_SCHEMA = {

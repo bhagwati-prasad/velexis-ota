@@ -48,7 +48,7 @@
     {
       "title": "Get bookings to work on",
       "actor": "You",
-      "body": "Set `STOREFRONT_DEV_HOST=<key>.ota.example.com` in `ota/frontend/.env.local`, restart the storefront and book on `http://localhost:5173`; or import a PNR of your office at `/pnr`.",
+      "body": "Set `STOREFRONT_DEV_HOST=<key>.ota.example.com` in `ota/frontend/.env.local`, restart the storefront and book on `http://localhost:5173`. Importing a PNR of your office at `/pnr` needs an active Amadeus connection of the OTA's own since OBE-106, so an OTA made through the portal, on the Velexis account, cannot.",
       "expect": "The bookings appear in `/bookings` and `SELECT reference, status FROM tenant_<key>.bookings;`."
     }
   ]

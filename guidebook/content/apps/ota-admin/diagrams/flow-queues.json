@@ -2,7 +2,7 @@
   "id": "flow-queues",
   "type": "flow",
   "title": "Read an office queue",
-  "caption": "queues/page.tsx and queues/[queueId]/page.tsx. queues:read (owner, admin, agent). Monitored queues are set in the portal and polled every 15 min by the OTA worker.",
+  "caption": "queues/page.tsx and queues/[queueId]/page.tsx. queues:read (owner, admin, agent). Monitored queues are set in the portal and polled every 15 min by the OTA worker. Since OBE-106 only for an OTA with an active Amadeus connection of its own (the second test OTA `demoown`); an OTA on the Velexis account, such as the demo OTA, gets \"This feature is not enabled for this OTA.\" (`403 FEATURE_DISABLED`) on both pages, while the poller keeps storing its snapshots.",
   "steps": [
     {
       "title": "List",
