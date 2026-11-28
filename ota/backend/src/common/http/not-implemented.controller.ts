@@ -19,10 +19,10 @@ import { Controller, RequestMapping, RequestMethod, SetMetadata, UseGuards, type
 import { otaOperations, type HttpMethod, type OtaOperationId } from "@velexis/api-types/operations";
 import { AppError } from "@velexis/errors";
 import { AMADEUS_TOOL_OPERATIONS, AmadeusToolsGuard } from "../../console/amadeus-tools.guard";
-import { PENDING_OPERATIONS, type PendingTask } from "./pending-operations";
+import { PENDING_OPERATION, PENDING_OPERATIONS, type PendingTask } from "./pending-operations";
 
-/** Metadata key on each handler of the controller: the pending operation it answers for. */
-export const PENDING_OPERATION = "velexis:pending-operation";
+/** Metadata key on each handler of the controller: the pending operation it answers for (pending-operations.ts). */
+export { PENDING_OPERATION };
 
 /** Nest's request methods; Nest has no TRACE, which no operation uses. */
 const REQUEST_METHODS: Readonly<Partial<Record<HttpMethod, RequestMethod>>> = {

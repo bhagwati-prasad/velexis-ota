@@ -11,6 +11,15 @@
 // the `deferred` ones.
 import type { OtaOperationId } from "@velexis/api-types/operations";
 
+/**
+ * Metadata key on each handler of the pending-operations controller (not-implemented.controller.ts): the pending
+ * operation it answers for. It lives in this module, which imports no other module of the app, so the caller guard can
+ * read it without importing the controller: the controller imports the Amadeus tools gate (OBE-106), whose staff
+ * actions writer imports the caller guard, and an import of the controller from the caller guard (OBE-196) closed that
+ * circle.
+ */
+export const PENDING_OPERATION = "velexis:pending-operation";
+
 /** The plan task that implements an operation (`OBE-016`), or `"deferred"` for an operation outside the MVP. */
 export type PendingTask = `OBE-${number}` | "deferred";
 

@@ -59,7 +59,7 @@ import type { Request, Response } from "express";
 import type { OtaOperationId } from "@velexis/api-types/operations";
 import { CallerContext, CallerResolver, type Caller, type RouteAccess } from "../../tenancy/caller-resolver";
 import { allowCorsAnswer, allowCorsRefusal } from "../http/cors";
-import { PENDING_OPERATION } from "../http/not-implemented.controller";
+import { PENDING_OPERATION } from "../http/pending-operations";
 import { OPENAPI_OPERATION } from "../http/openapi-operation.decorator";
 import { endUserIp, END_USER_IP_HEADER, type AddressedRequest } from "../http/rate-limits";
 import { RequestContext, type EndUser } from "../http/request-context";
