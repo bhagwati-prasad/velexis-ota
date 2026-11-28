@@ -28,6 +28,7 @@
     "db:seed:reference": "pnpm --filter @velexis/reference-data run load",
     "dev:keys": "node tools/dev/dev-keys.mjs",
     "stub:amadeus": "pnpm --filter @velexis/amadeus-stub run start",
+    "pkfare:record": "pnpm --filter @velexis/pkfare-stub run record",
     "plan:lint": "node tools/plan-lint/plan-lint.mjs",
     "clean": "turbo run clean"
   },

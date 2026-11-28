@@ -32,6 +32,7 @@ Dependency direction: `db → config, logger`; `errors → api-types` (types onl
 | Tool | Kind | Entry point | Commands |
 |---|---|---|---|
 | `@velexis/amadeus-stub` | workspace package, Node `http` server | `repo:tools/amadeus-stub/src/cli.ts` (`dist/cli.js`), `createStubServer` | `pnpm stub:amadeus` (port 4900), `record`, `test` |
+| `@velexis/pkfare-stub` | workspace package, the recorder of PKFare's sandbox (X-056; X-058 adds a fake server) | `repo:tools/pkfare-stub/src/cli.ts` (`dist/cli.js`), `repo:tools/pkfare-stub/src/record.ts` | `pnpm pkfare:record <operation>`, `test` |
 | `@velexis/e2e` | workspace package, Playwright 1.65.1 | `repo:tools/e2e/playwright.config.ts`, `repo:tools/e2e/support/stack.ts` | `pnpm test:e2e -- …`, `pnpm --filter @velexis/e2e test` |
 | `@velexis/reference-data` | workspace package + plain scripts | `repo:tools/reference-data/src/cli/load.ts`, `repo:tools/reference-data/scripts/fetch.mjs` | `pnpm db:seed:reference`, `check`, `fetch`, `validate`, `test:int` |
 | `tools/ci` | plain Node, no package.json | `repo:tools/ci/check-package-json.mjs`, `repo:tools/ci/check-no-hardcoded-hosts.mjs`, `repo:tools/ci/check-pci-refs.mjs`, `repo:tools/ci/fix-pci-refs.mjs` | `node --test tools/ci/*.test.mjs` |
@@ -282,6 +283,7 @@ e2e-run-states
 | `STUB_PORT` | stub CLI | default 4900 |
 | `AMADEUS_STUB_CLIENT_ID`, `AMADEUS_STUB_CLIENT_SECRET` | stub CLI | Optional, both or neither (listed, commented out, in the root `.env.example`): the only client credentials the token endpoint accepts (otherwise any non-empty pair); one alone exits 2 |
 | `AMADEUS_RECORD_CLIENT_ID`, `AMADEUS_RECORD_CLIENT_SECRET`, `AMADEUS_RECORD_BASE_URL` | `record` | Developer's own test credentials; never committed |
+| `PKFARE_RECORD_SIGNATURE`, `PKFARE_RECORD_PARTNER_ID`, `PKFARE_RECORD_BASE_URL`, `PKFARE_RECORD_KEY`, `PKFARE_RECORD_KEY_ID`, `PKFARE_RECORD_SECRET` | `pkfare:record` | A person's PKFare sandbox credentials; never committed, never in CI. The mode (`legacy` or `v2`) has no default; the base URL must be the sandbox host `https://api.pkfare.com` |
 | `E2E_WITH_OTA`, `E2E_REDIS_DB`, `E2E_STRIPE`, `E2E_STRIPE_BILLING`, `E2E_STRIPE_CLI`, `E2E_CHROMIUM_EXECUTABLE`, `E2E_RESULTS_SUBDIR` | e2e harness | Which stack parts run, where results go |
 | `E2E_DATABASE_NAME` | e2e test workers | Set by the global setup (`velexis_e2e_<run>`), never by hand: the workers read the stack's database from it |
 | `STRIPE_SECRET_KEY`, `STRIPE_BILLING_WEBHOOK_SECRET`, `STRIPE_SECRET_KEY_TEST`, `STRIPE_PUBLISHABLE_KEY_TEST` | e2e with `E2E_STRIPE=1` | Test mode only |
@@ -305,6 +307,7 @@ Values of secrets live in `.env.local` (dev, git-ignored) or `/etc/velexis/<app>
 | `repo:packages/api-types/src/api-types.test.ts`, `src/jobs/jobs.test.ts` | Generated files up to date; job and invalidation schemas closed | `pnpm --filter @velexis/api-types test` |
 | `repo:packages/testing/test/integration/test-database.int.test.ts` (+ parallel file) | Clones isolated in parallel, `drop()` with open connections | `pnpm --filter @velexis/testing test:int` |
 | `repo:tools/amadeus-stub/test/server.test.ts`, `orders.test.ts`, `shopping.test.ts`, `fixtures-scan.test.ts` | Routes, OAuth, validation, scenarios, orders, no personal data in fixtures | `pnpm --filter @velexis/amadeus-stub test` |
+| `repo:tools/pkfare-stub/test/record.test.ts`, `scrub.test.ts` | The PKFare recorder refuses in CI, without a credential and off the sandbox host; both signatures; synthetic travellers; allow-list scrubbing; no credential or signature in anything it prints or writes | `pnpm --filter @velexis/pkfare-stub test` |
 | `repo:tools/reference-data/test/integration/load.int.test.ts` | Loader idempotent, codes moving between rows, never deletes | `pnpm --filter @velexis/reference-data test:int` |
 | `repo:tools/e2e/test/stack.test.ts` and siblings | The harness itself (settings, env of each app, ports, guards) | `pnpm --filter @velexis/e2e test` |
 | `repo:tools/ci/ci-workflow.test.mjs` and siblings | Workflow layout, pins, PCI refs, Node major (they read the workflows with `repo:tools/ci/workflow-reader.mjs`, no YAML package) | `node --test tools/ci/*.test.mjs` |
@@ -360,6 +363,7 @@ ADR-0015's levels: unit (`*.test.ts`), integration (`test/integration/**/*.int.t
 | Stub request validation | `repo:tools/amadeus-stub/src/validate.ts` |
 | Stub fixtures | `repo:tools/amadeus-stub/fixtures` (+ `repo:tools/amadeus-stub/fixtures/README.md`) |
 | Recording and scrubbing | `repo:tools/amadeus-stub/src/record.ts`, `repo:tools/amadeus-stub/src/scrub.ts` |
+| PKFare recording: operations, versions, signatures, travellers / allow-lists | `repo:tools/pkfare-stub/src/record.ts` / `repo:tools/pkfare-stub/src/scrub.ts` |
 | e2e stack (ports, env of each app, seeds) | `repo:tools/e2e/support/stack.ts` |
 | e2e projects | `repo:tools/e2e/playwright.config.ts` |
 | e2e arrangements (platform rows) / OTA helpers | `repo:tools/e2e/support/seed.ts`, `repo:tools/e2e/support/ota.ts`, `repo:tools/e2e/support/fixtures.ts` |

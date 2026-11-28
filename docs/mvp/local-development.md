@@ -128,6 +128,24 @@ To start over: `sudo -u postgres dropdb --force velexis` (macOS: `dropdb --force
   The request file holds `{ "query"?, "pathParams"?, "body"? }`, with synthetic travellers. The command validates it against the specification, gets a token, sends it, scrubs the response (names, dates of birth, document and ticket numbers, e-mail addresses to `@example.com`, phone numbers to reserved test ranges, postal addresses, record locators, card data), scans the result and writes `tools/amadeus-stub/fixtures/<folder>/<scenario>.json`. It never prints the secret, the token or a body, and writes nothing when the scan still finds personal data. Details: [`tools/amadeus-stub/README.md`](../../tools/amadeus-stub/README.md#record-a-fixture-from-the-amadeus-test-environment).
 - **The fixture scan** (`tools/amadeus-stub/test/fixtures-scan.test.ts`, part of `pnpm test`) fails on any personal data left in a committed fixture: an e-mail address outside `example.com`, a run of 13 to 19 digits that does not start with the synthetic prefix `000`, a passport-like document number, a phone number outside the reserved test ranges, or a name that is not in the synthetic name lists ([`fixtures/README.md`](../../tools/amadeus-stub/fixtures/README.md)).
 
+### Recording PKFare fixtures from the sandbox
+
+[`tools/pkfare-stub`](../../tools/pkfare-stub/README.md) (task X-056) records one answer of PKFare's sandbox as a scrubbed fixture with `pnpm pkfare:record <operation>`. It is a person's manual step with sandbox credentials only (plan §8; the runs of X-057 and OBE-108), and it is **never** run in CI: it refuses to start when `CI` is set (or `APP_ENV`/`NODE_ENV` is `production`). X-058 adds the PKFare fake server to the same package.
+
+```bash
+# In the git-ignored .env.local, or exported by your shell (from your password manager); never in a committed file.
+PKFARE_RECORD_SIGNATURE=legacy          # or v2; no default, because the mode of our Partner ID is not known (PKF-007)
+PKFARE_RECORD_PARTNER_ID=...
+PKFARE_RECORD_KEY=...                   # legacy only
+# PKFARE_RECORD_KEY_ID=... and PKFARE_RECORD_SECRET=... (Base64) for v2 instead
+PKFARE_RECORD_BASE_URL=https://api.pkfare.com   # the sandbox host (PKF-001); the only host it accepts
+
+pnpm pkfare:record Shopping --request ~/pkfare/shopping.json
+pnpm pkfare:record Ticketing --request ~/pkfare/ticketing.json --scenario balance-not-enough
+```
+
+The request file holds the body without its `authentication` object and stays outside the repository. The recorder overwrites every traveller's name, birthday and document and the contact with its own synthetic set, signs the request (the legacy `sign` in the body, or the six `X-PK-*` headers of Signature V2), sends it once, scrubs the answer by the operation's allow-list, searches the file for the credentials, the signature sent, the document numbers sent and card numbers, and writes `tools/pkfare-stub/fixtures/<folder>/<scenario>.json` with the status and the response time. It never prints a credential, a signature or a body, and writes nothing on a refusal or a hit. The host check stops a wrong host, not production credentials, so use sandbox credentials only. Details, the operations and their versions: [`tools/pkfare-stub/README.md`](../../tools/pkfare-stub/README.md#record-a-fixture-from-pkfares-sandbox).
+
 ## 6. Stripe with the Stripe CLI (from M3)
 
 ```bash
