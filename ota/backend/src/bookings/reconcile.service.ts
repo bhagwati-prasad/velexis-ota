@@ -103,6 +103,7 @@ import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import type { AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
 import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
+import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
 import {
   CheckoutRepository,
   type CheckoutContactRow,
@@ -1043,7 +1044,8 @@ export async function recordFoundOrder(
     schema: input.schema,
     tenantKey: input.tenantKey,
     booking,
-    order: input.order,
+    // The neutral order of the Amadeus order found, redacted by the adapter's step (OBE-127).
+    order: neutralOrderOf(input.order),
     travelers: found.travelers,
     contacts: found.contacts,
     remarks: found.remarks,

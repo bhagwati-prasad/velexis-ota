@@ -48,6 +48,7 @@ import type { Job, Queue } from "bullmq";
 import type { PinoLogger } from "nestjs-pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
+import { neutralOrderOf } from "../../../src/supply/adapters/amadeus/order-reader";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { BookingUpdatedEmails } from "../../../src/bookings/booking-updated-emails";
 import { BookingsRepository } from "../../../src/bookings/bookings.repository";
@@ -383,7 +384,8 @@ async function recordOrder(booking: FlowBooking, order: CreatedOrder): Promise<v
       schema: `tenant_${booking.key}` as TenantSchema,
       tenantKey: booking.key,
       booking: row,
-      order,
+      // The record step takes the neutral order since OBE-127: the adapter's step makes it of the Amadeus order.
+      order: neutralOrderOf(order),
       travelers: rows.travelers.map((traveler) => ({ row: traveler, documents: [], discounts: [] })),
       contacts: rows.contacts,
       remarks: [],

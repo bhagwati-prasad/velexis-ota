@@ -7,6 +7,8 @@
 // `{ supplier, data, flightOffers, warnings }`, so its readers read back what it answered and refuse another
 // supplier's data. Delays run on the global timers (vi.useFakeTimers drives them) and end early when the call's signal
 // aborts: the engine's deadline. An aborted Search answers `timed_out` and an aborted Price `unavailable`.
+// `fakeOrder` builds an order of the fake source as its adapter would read it for the record step (OBE-127): the
+// neutral order, without a record locator, with an explicit pay-by instant and a snapshot of its own, already redacted.
 //
 // Search and Price answers are used in order, one per call; a call with none left gets the default: `empty` for
 // Search and `priced` (every offer confirmed as asked) for Price. `prepare` stays pure: it answers what
@@ -23,6 +25,7 @@ import { ACTION_OUTCOMES } from "../../src/supply/interface";
 import type {
   NeutralConfirmedOffer,
   NeutralOffer,
+  NeutralOrder,
   NeutralPricingReply,
   OutcomeOf,
   PriceCall,
@@ -507,6 +510,33 @@ export function fakeCallContext(overrides: Partial<SupplyCallContext> = {}): Sup
     operation: "flights.search",
     requestId: "req_fake",
     signal: new AbortController().signal,
+    ...overrides,
+  };
+}
+
+let orderCount = 0;
+
+/**
+ * A neutral order of the fake source for the record step (OBE-127): the offers of `offers` (one `fakeOffer` by
+ * default) and their travellers, no record locator, no ticket, the pay-by instant `2027-02-26T12:00:00Z` and a snapshot
+ * of the fake's own (`{ supplier, order }`), with none of the optional members. `overrides` replace whole members;
+ * the reference is `fake-order-<n>` unless given.
+ */
+export function fakeOrder(overrides: Partial<NeutralOrder> = {}): NeutralOrder {
+  orderCount += 1;
+  const supplierOrderRef = overrides.supplierOrderRef ?? `fake-order-${orderCount}`;
+  const offers = overrides.offers ?? [fakeOffer()];
+  return {
+    supplierOrderRef,
+    recordLocator: null,
+    offers,
+    travelerIds: [
+      ...new Set(offers.flatMap((offer) => offer.travelerPricings.map((pricing) => pricing.travelerId))),
+    ],
+    tickets: [],
+    payBy: { kind: "instant", at: "2027-02-26T12:00:00Z" },
+    snapshot: { supplier: FAKE_SUPPLIER, order: supplierOrderRef },
+    warnings: [],
     ...overrides,
   };
 }

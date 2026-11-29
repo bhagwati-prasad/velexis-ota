@@ -145,6 +145,7 @@ import {
   type ResolvedAmadeusConnection,
 } from "../supply/adapters/amadeus/connection-resolver";
 import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
+import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
 import {
   buildServicesRequest,
   extraNets,
@@ -1361,7 +1362,8 @@ export class BookingOrchestrator {
           schema: tenant.schemaName,
           tenantKey: tenant.key,
           booking: current,
-          order,
+          // The neutral order, redacted by the adapter's step (OBE-127).
+          order: neutralOrderOf(order),
           travelers: prepared.travelers,
           contacts: prepared.children.contacts,
           remarks: prepared.children.remarks,

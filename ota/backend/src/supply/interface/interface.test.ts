@@ -150,7 +150,15 @@ function reExports(source: ts.SourceFile): string[] {
 
 describe("src/supply/interface", () => {
   it("has the files of the interface", () => {
-    expect(shippedFiles()).toEqual(["adapter.ts", "capabilities.ts", "index.ts", "offers.ts", "outcomes.ts"]);
+    // OBE-127 adds the neutral order (orders.ts); the list grows by design (ruling T).
+    expect(shippedFiles()).toEqual([
+      "adapter.ts",
+      "capabilities.ts",
+      "index.ts",
+      "offers.ts",
+      "orders.ts",
+      "outcomes.ts",
+    ]);
   });
 
   it.each(shippedFiles())("%s holds types and constants only", (name) => {

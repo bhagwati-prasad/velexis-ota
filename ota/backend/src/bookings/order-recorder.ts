@@ -1,30 +1,42 @@
 // The record step of the booking orchestration and the booking as an answer (OBE-042; ota/docs/architecture-booking.md
 // §1 step 3, OADR-0008 point 3, db README §8, the contract's checkout.complete step 6 and its Booking schema).
 //
-// `readCreatedOrder` reads the Flight Create Orders answer leniently: the order id, the associated records (the first
-// is the main record locator), the offers (parsed as the shopping module parses them), the tickets, the ticketing
-// agreement, the automated processes and the forms of payment. An answer without an id or a record locator cannot be
-// recorded: the orchestration treats it like a lost answer (the order may exist).
+// `OrderRecorder.record` takes the neutral order of src/supply/interface/orders.ts (OBE-127; multi-supplier plan §4.2
+// and §4.9 step 5, plan key E3-04): the supplier's order reference, the record locator if there is one, the offers,
+// travellers and tickets, an explicit pay-by time, the snapshot already redacted and the warnings, and what only some
+// suppliers give as optional members. It reads no supplier field and redacts nothing: the adapter does both. For an
+// Amadeus order the adapter's step `neutralOrderOf` (supply/adapters/amadeus/order-reader.ts) reads the Flight Create
+// Orders answer that `readCreatedOrder` read and redacts it as this step did before OBE-127, so an Amadeus booking's
+// rows, events and e-mail stay as they were (test/integration/supply/order-recorder.int.test.ts). `readCreatedOrder`,
+// `ticketsOf`, `deadlineLocalOf` and their types moved into that file; this file re-exports them until OBE-141.
 //
-// `OrderRecorder.record`, inside the caller's T2 transaction (the booking locked, still `pending`):
-//   - `booking_associated_records`, `booking_segments` (local times as Amadeus gives them, instants through the
-//     airports' time zones, the lead traveller's cabin, class, fare basis, branded fare and bags), `booking_travelers`
-//     (documents and discount cards sealed again for the booking row, associated data
-//     `tenant_<key>.booking_travelers.<column>:<btr_…>`; only the main document's type, last 4, expiry and countries
-//     stay readable), `booking_contacts`, `booking_remarks` (the special requests, visible to the customer, and the
-//     `VELEXIS <reference>` back-office remark, never), `booking_tickets` when the order came back issued;
-//   - the booking: `confirmed`, `ticketed` (every traveller has an e-ticket) or `partially_ticketed`, the Amadeus order
-//     id, record locator, offices, `last_ticketing_date` (the earliest of the offers) and `ticketing_deadline_at` (its
-//     start in the OTA's time zone, or the ticketing agreement's date when earlier, OADR-0008 point 3), the ticketing
-//     agreement, automated processes and forms of payment, the forms of identification with their numbers cut to the
-//     last 4 characters (`form_of_identifications`, OBE-062's maskedIdentifications, since FIX-W27-SYNC), `order_snapshot`
-//     (the order after the shared redactor: document, discount card and certificate numbers masked, card data
+// The record step, inside the caller's T2 transaction (the booking locked, still `pending`):
+//   - `booking_associated_records` (the order's associated records, when its supplier gives them), `booking_segments`
+//     (local times as the supplier gives them, instants through the airports' time zones, the lead traveller's cabin,
+//     class, fare basis, branded fare and bags), `booking_travelers` (documents and discount cards sealed again for
+//     the booking row, associated data `tenant_<key>.booking_travelers.<column>:<btr_…>`; only the main document's
+//     type, last 4, expiry and countries stay readable), `booking_contacts`, `booking_remarks` (the special requests,
+//     visible to the customer, and the `VELEXIS <reference>` back-office remark, never), `booking_tickets` when the
+//     order came back issued (their details as the adapter redacted them);
+//   - the booking: `confirmed`, `ticketed` (every traveller has an e-ticket) or `partially_ticketed`, the supplier's
+//     order reference in `supplier_order_ref` (an Amadeus booking's also in `amadeus_order_id`, OBE-125), the record
+//     locator or none, the offices when the order gives them, `last_ticketing_date` (the earliest of the offers) and
+//     `ticketing_deadline_at` (the pay-by time: a local date-time read in the OTA's time zone, or an instant; for an
+//     Amadeus order the start of `lastTicketingDate`, or the ticketing agreement's date when earlier, OADR-0008 point
+//     3), the ticketing agreement, automated processes and forms of payment, the forms of identification with their
+//     numbers cut to the last 4 characters (`form_of_identifications`, since FIX-W27-SYNC), `order_snapshot` (the
+//     snapshot as the adapter redacted it: document, discount card and certificate numbers masked, card data
 //     removed), `last_synced_at`;
 //   - `ticketing_status`: `issued` / `partially_issued` with tickets; without them `failed` when the order was asked
 //     to issue (the ticketing job retries from 5 minutes later, OBE-044), `manual_review` for that policy, else
 //     `pending` (capture, then Flight Order Issue);
 //   - the outbox `booking.confirmed` to the primary contact (dedupe key `booking.confirmed:<bkg_…>`), and
 //     `booking_events` (`booking.created`, and `booking.ticketed` or `booking.ticketing_failed`).
+// Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change
+// it: the summary `Booking <reference> confirmed.` of the `booking.created` event of an order without a record
+// locator, the refusal of a pay-by time of neither form (an instant without its offset, a local date-time with one, a
+// value that does not read: an internal error with the messages of `payByInstant`), and the write of
+// `amadeus_order_id` for a booking whose supplier is `amadeus` only.
 //
 // `OrderRecorder.event` is the one way the bookings module writes a booking event, so it is where the booking documents
 // are asked for (OBE-053, documents/documents.processor.ts): `booking.created` (the itinerary, and the e-ticket receipts
@@ -64,12 +76,11 @@ import { storefrontUrl } from "../notifications/renderer";
 import { InvalidNotificationError, OutboxService } from "../notifications/outbox.service";
 import { Money } from "../pricing/pricing.types";
 import type { ParsedOffer } from "../shopping/offers.mapper";
-import { warningsOf } from "../shopping/priced-offers.mapper";
-import { AMADEUS_SUPPLIER, amadeusOfferReader } from "../supply/readers";
+import type { CreatedOrder, OrderTicket } from "../supply/adapters/amadeus/order-reader";
+import type { NeutralOrder, NeutralOrderTicket } from "../supply/interface";
 import { TenantContext, type ContextActor } from "../tenancy/tenant-context";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import { velexisRemarkText } from "./booking-reference";
-import { maskedIdentifications } from "./identifications";
 import {
   BookingsRepository,
   type BookingChildren,
@@ -82,7 +93,7 @@ import {
   VELEXIS_REMARK_SUBTYPE,
   type TicketingPolicy,
 } from "./order-request.builder";
-import { amadeusOrderColumns } from "./supplier-order";
+import { AMADEUS_SUPPLIER, amadeusOrderColumns } from "./supplier-order";
 
 type Schemas = components["schemas"];
 export type Booking = Schemas["Booking"];
@@ -103,10 +114,6 @@ type JsonObject = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const records = (value: unknown): JsonObject[] => (Array.isArray(value) ? value.filter(isRecord) : []);
-const strings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-const text = (value: unknown): string | undefined =>
-  typeof value === "string" && value !== "" ? value : undefined;
 
 /** How long after a failed issuance the ticketing job tries again first (OADR-0008 point 4). */
 export const FIRST_TICKETING_RETRY_MS = 5 * 60_000;
@@ -123,150 +130,28 @@ const E_TICKET_TYPE = "ETICKET";
 /** A BCP 47 locale as the outbox accepts it. */
 const LOCALE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$/;
 
+/**
+ * The two forms of a neutral order's pay-by time (supply/interface/orders.ts `NeutralPayBy`): an instant names its
+ * offset (`Z` or `±HH:MM`), so it never depends on the process's time zone; a local date-time names none, so
+ * PostgreSQL never drops an offset from it in silence.
+ */
+const PAY_BY_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const PAY_BY_LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
+
 // ---- The created order ---------------------------------------------------------------------------------------------
 
-/** An Amadeus AirTravelDocument of an order. */
-export interface OrderTicket {
-  readonly documentType: string;
-  readonly documentNumber: string;
-  readonly documentStatus: string;
-  readonly travelerId: string | null;
-  readonly segmentIds: readonly string[];
-  readonly raw: JsonObject;
-}
-
-/** An `associatedRecords` entry. */
-export interface OrderRecord {
-  readonly reference: string;
-  readonly originSystemCode: string;
-  readonly creationDate: string | null;
-  readonly flightOfferId: string | null;
-}
-
-/** A Flight Create Orders (or Flight Order Issue) answer, read for the record step. */
-export interface CreatedOrder {
-  /** `data.id`. */
-  readonly id: string;
-  readonly records: readonly OrderRecord[];
-  readonly queuingOfficeId: string | null;
-  readonly ownerOfficeId: string | null;
-  readonly offers: readonly ParsedOffer[];
-  readonly travelerIds: readonly string[];
-  readonly tickets: readonly OrderTicket[];
-  readonly ticketingAgreement: JsonObject | null;
-  readonly automatedProcess: readonly JsonObject[];
-  readonly formOfPayments: readonly JsonObject[];
-  /** `data` as answered (the snapshot is written after the shared redactor). */
-  readonly data: JsonObject;
-  readonly dictionaries: unknown;
-  readonly warnings: readonly Warning[];
-}
-
-const DOCUMENT_TYPES = ["ETICKET", "PTICKET", "EMD", "MCO"] as const;
-const DOCUMENT_STATUSES = ["ISSUED", "REFUNDED", "VOID", "ORIGINAL", "EXCHANGED"] as const;
-const DOCUMENT_NUMBER = /^[0-9]{3}-?[0-9]{6,13}$/;
-
-/** The travel documents of an order's `data` (`tickets[]`), each with a valid type and number. */
-export function ticketsOf(data: JsonObject): OrderTicket[] {
-  return records(data["tickets"]).flatMap((raw) => {
-    const documentType = text(raw["documentType"]);
-    const documentNumber = text(raw["documentNumber"]);
-    if (
-      documentType === undefined ||
-      documentNumber === undefined ||
-      !(DOCUMENT_TYPES as readonly string[]).includes(documentType) ||
-      !DOCUMENT_NUMBER.test(documentNumber)
-    ) {
-      return [];
-    }
-    const status = text(raw["documentStatus"]);
-    return [
-      {
-        documentType,
-        documentNumber,
-        documentStatus:
-          status !== undefined && (DOCUMENT_STATUSES as readonly string[]).includes(status)
-            ? status
-            : "ISSUED",
-        travelerId: text(raw["travelerId"]) ?? null,
-        segmentIds: strings(raw["segmentIds"]),
-        raw: { ...raw },
-      },
-    ];
-  });
-}
-
-/**
- * The order of a Flight Create Orders or Flight Order Issue answer, or `undefined` when it cannot be recorded (no id,
- * no record locator of the stored form, an offer that cannot be read). `supplier` is the supplier of the answer, as
- * the caller knows it: the Amadeus offer reader reads the offers behind its guard, and another supplier's answer is
- * an internal error (OBE-118). The callers pass `amadeus` until bookings carry their source (OBE-125); a caller that
- * names none reads an Amadeus answer (the Amadeus tools, the sync, the tests). Proposed (lead), made after the owner's
- * go for wave 73 and named in the wave's report, where the owner may change it: `amadeus` as the default.
- */
-export function readCreatedOrder(
-  body: unknown,
-  supplier: string = AMADEUS_SUPPLIER,
-): CreatedOrder | undefined {
-  const reader = amadeusOfferReader(supplier);
-  const data = isRecord(body) && isRecord(body["data"]) ? body["data"] : undefined;
-  const id = data === undefined ? undefined : text(data["id"]);
-  if (data === undefined || id === undefined) {
-    return undefined;
-  }
-  const orderRecords: OrderRecord[] = records(data["associatedRecords"]).flatMap((raw) => {
-    const reference = text(raw["reference"]);
-    const originSystemCode = text(raw["originSystemCode"]);
-    return reference === undefined || originSystemCode === undefined
-      ? []
-      : [
-          {
-            reference,
-            originSystemCode,
-            creationDate: text(raw["creationDate"]) ?? null,
-            flightOfferId: text(raw["flightOfferId"]) ?? null,
-          },
-        ];
-  });
-  const main = orderRecords[0];
-  if (main === undefined || !/^[A-Z0-9]{5,8}$/.test(main.reference)) {
-    return undefined;
-  }
-  const offers: ParsedOffer[] = [];
-  for (const raw of records(data["flightOffers"])) {
-    const parsed = reader.readOffer(raw);
-    if (parsed === undefined) {
-      return undefined;
-    }
-    offers.push(parsed);
-  }
-  if (offers.length === 0) {
-    return undefined;
-  }
-  const travelerIds = records(data["travelers"]).flatMap((traveler) => strings([traveler["id"]]));
-  return {
-    id,
-    records: orderRecords,
-    queuingOfficeId: text(data["queuingOfficeId"]) ?? null,
-    ownerOfficeId: text(data["ownerOfficeId"]) ?? null,
-    offers,
-    travelerIds:
-      travelerIds.length > 0
-        ? travelerIds
-        : [
-            ...new Set(
-              offers.flatMap((offer) => offer.travelerPricings.map((pricing) => pricing.travelerId)),
-            ),
-          ],
-    tickets: ticketsOf(data),
-    ticketingAgreement: isRecord(data["ticketingAgreement"]) ? { ...data["ticketingAgreement"] } : null,
-    automatedProcess: records(data["automatedProcess"]),
-    formOfPayments: records(data["formOfPayments"]),
-    data,
-    dictionaries: isRecord(body) ? body["dictionaries"] : undefined,
-    warnings: warningsOf(isRecord(body) ? body["warnings"] : undefined),
-  };
-}
+// `readCreatedOrder`, `ticketsOf`, `deadlineLocalOf` and the types `CreatedOrder`, `OrderTicket` and `OrderRecord` live
+// in the Amadeus adapter since OBE-127 (supply/adapters/amadeus/order-reader.ts). This file re-exports them for their
+// callers (test files and the business files that read an Amadeus answer) until OBE-141 removes the re-export: an
+// adapter import, so this file is on X-060's list (eslint.config.mjs `ADAPTER_IMPORT_LIST`; the lead's ruling S16).
+export {
+  deadlineLocalOf,
+  readCreatedOrder,
+  ticketsOf,
+  type CreatedOrder,
+  type OrderRecord,
+  type OrderTicket,
+} from "../supply/adapters/amadeus/order-reader";
 
 // ---- Ticketing -----------------------------------------------------------------------------------------------------
 
@@ -276,7 +161,7 @@ export type TicketCoverage = "full" | "partial" | "none";
 /** The coverage of `tickets` (e-tickets with a traveller) over the order's travellers. */
 export function ticketCoverage(
   travelerIds: readonly string[],
-  tickets: readonly OrderTicket[],
+  tickets: ReadonlyArray<Pick<NeutralOrderTicket, "documentType" | "documentStatus" | "travelerId">>,
 ): TicketCoverage {
   const ticketed = new Set(
     tickets
@@ -314,31 +199,6 @@ export function ticketingStateOf(
 /** The earliest `lastTicketingDate` of the offers (`YYYY-MM-DD`), or `null`. */
 export function lastTicketingDateOf(offers: readonly ParsedOffer[]): string | null {
   return offers.flatMap((offer) => offer.lastTicketingDate ?? []).sort()[0] ?? null;
-}
-
-/**
- * The local date-time of the ticketing deadline (OADR-0008 point 3): the start of `lastTicketingDate`, or the order's
- * `ticketingAgreement.dateTime` when it is earlier (a date is read at 00:00); `null` when neither is known. The caller
- * reads it in the OTA's time zone.
- */
-export function deadlineLocalOf(
-  lastTicketingDate: string | null,
-  agreement: JsonObject | null,
-): string | null {
-  const local = (value: unknown): string | undefined => {
-    if (typeof value !== "string") {
-      return undefined;
-    }
-    const match = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::(\d{2}))?)?/.exec(value);
-    if (match?.[1] === undefined) {
-      return undefined;
-    }
-    return `${match[1]}T${match[2] ?? "00:00"}:${match[3] ?? "00"}`;
-  };
-  const candidates = [local(lastTicketingDate), local(agreement?.["dateTime"])].filter(
-    (value): value is string => value !== undefined,
-  );
-  return candidates.sort()[0] ?? null;
 }
 
 // ---- Segments ------------------------------------------------------------------------------------------------------
@@ -542,7 +402,8 @@ export interface RecordOrderInput {
   readonly tenantKey: string;
   /** The booking, locked by the caller, still `pending`. */
   readonly booking: BookingRow;
-  readonly order: CreatedOrder;
+  /** The order as its adapter read and redacted it (OBE-127; an Amadeus order through `neutralOrderOf`). */
+  readonly order: NeutralOrder;
   readonly travelers: readonly CheckoutTravelerView[];
   readonly contacts: readonly CheckoutContactRow[];
   readonly remarks: readonly CheckoutRemarkRow[];
@@ -611,13 +472,9 @@ export class OrderRecorder {
     const coverage = ticketCoverage(order.travelerIds, order.tickets);
     const state = ticketingStateOf(coverage, { issueRequested: input.issueRequested, policy: input.policy });
     const lastTicketingDate = lastTicketingDateOf(order.offers);
-    const deadlineLocal = deadlineLocalOf(lastTicketingDate, order.ticketingAgreement);
-    const [deadline] =
-      deadlineLocal === null
-        ? [undefined]
-        : await this.repository.instants(trx, [{ local: deadlineLocal, zone: input.settings.timeZone }]);
+    const deadline = await this.payByInstant(trx, order, input.settings);
     await this.repository.insertChildren(trx, {
-      associatedRecords: order.records.map((record, index) => ({
+      associatedRecords: (order.associatedRecords ?? []).map((record, index) => ({
         id: this.ids.newId("bar"),
         booking_id: booking.id,
         reference: record.reference,
@@ -670,23 +527,28 @@ export class OrderRecorder {
           updated_at: now,
         },
       ],
-      tickets: this.ticketRows(booking.id, order, travelerRowIds, now),
+      tickets: this.ticketRowsOf(booking.id, order.tickets, order.offers, travelerRowIds, now),
     });
     const first = segments[0];
     const last = segments.at(-1);
     await this.repository.updateBooking(trx, booking.id, {
       status: state.status,
-      // The Flight Order id in amadeus_order_id and supplier_order_ref (OBE-125, supplier-order.ts).
-      ...amadeusOrderColumns(order.id),
-      record_locator: order.records[0]?.reference ?? null,
-      origin_system_code: order.records[0]?.originSystemCode ?? null,
+      // The supplier's order reference in supplier_order_ref; an Amadeus booking's Flight Order id also in
+      // amadeus_order_id, as before (OBE-125, supplier-order.ts; the reads of that column go with OBE-215).
+      ...(booking.supplier === AMADEUS_SUPPLIER
+        ? amadeusOrderColumns(order.supplierOrderRef)
+        : { supplier_order_ref: order.supplierOrderRef }),
+      record_locator: order.recordLocator?.reference ?? null,
+      origin_system_code: order.recordLocator?.originSystemCode ?? null,
       queuing_office_id: order.queuingOfficeId ?? booking.queuingOfficeId,
       owner_office_id: order.ownerOfficeId ?? booking.ownerOfficeId,
       last_ticketing_date: lastTicketingDate,
-      ticketing_deadline_at: deadline ?? null,
+      ticketing_deadline_at: deadline,
       ticketing_agreement:
-        order.ticketingAgreement === null ? null : JSON.stringify(order.ticketingAgreement),
-      automated_process: JSON.stringify(order.automatedProcess),
+        order.ticketingAgreement === null || order.ticketingAgreement === undefined
+          ? null
+          : JSON.stringify(order.ticketingAgreement),
+      automated_process: JSON.stringify(order.automatedProcess ?? []),
       issued_at: coverage === "none" ? null : now,
       ticketing_status: state.ticketingStatus,
       ...(input.issueRequested
@@ -704,10 +566,11 @@ export class OrderRecorder {
           }
         : {}),
       validating_carrier: order.offers[0]?.validatingAirlineCodes[0] ?? booking.validatingCarrier,
-      form_of_payments: JSON.stringify(redactPayload(order.formOfPayments)),
-      // The forms of identification, numbers cut to their last 4 (FIX-W27-SYNC: console.bookings.get shows them).
-      form_of_identifications: JSON.stringify(maskedIdentifications(order.data["formOfIdentifications"])),
-      order_snapshot: JSON.stringify(redactPayload(order.data)),
+      // The adapter redacted the forms of payment and the snapshot, and cut the forms of identification's numbers to
+      // their last 4 (FIX-W27-SYNC: console.bookings.get shows them): they are stored as given (OBE-127).
+      form_of_payments: JSON.stringify(order.formsOfPayment ?? []),
+      form_of_identifications: JSON.stringify(order.formsOfIdentification ?? []),
+      order_snapshot: JSON.stringify(order.snapshot),
       order_dictionaries: order.dictionaries === undefined ? null : JSON.stringify(order.dictionaries),
       ...(first === undefined || last === undefined
         ? {}
@@ -728,13 +591,17 @@ export class OrderRecorder {
     // transaction.
     await this.confirmationEmail(trx, input, segments, travelers);
     const actor = eventActorOf(input.actor);
+    const recordLocator = order.recordLocator?.reference ?? null;
     await this.event(trx, booking.id, {
       type: "booking.created",
       actor,
       statusFrom: "pending",
       statusTo: state.status,
-      summary: `Booking ${booking.reference} confirmed by the airline (record locator ${order.records[0]?.reference ?? ""}).`,
-      data: { recordLocator: order.records[0]?.reference ?? null, issueRequested: input.issueRequested },
+      summary:
+        recordLocator === null
+          ? `Booking ${booking.reference} confirmed.`
+          : `Booking ${booking.reference} confirmed by the airline (record locator ${recordLocator}).`,
+      data: { recordLocator, issueRequested: input.issueRequested },
       visibleToCustomer: true,
       supplierRequestId: input.supplierRequestId,
       requestId: input.requestId,
@@ -775,14 +642,34 @@ export class OrderRecorder {
     };
   }
 
-  /** Records the tickets of a Flight Order Issue answer on a booking (T4 of the orchestration). */
+  /**
+   * Records the tickets of a Flight Order Issue answer on a booking (T4 of the orchestration), each ticket's details
+   * through the shared redactor. The record step's neutral tickets come redacted (`ticketRowsOf`).
+   */
   ticketRows(
     bookingId: string,
     order: Pick<CreatedOrder, "tickets" | "offers">,
     travelerRowIds: ReadonlyMap<string, string>,
     now: Date,
   ): Insertable<Db["booking_tickets"]>[] {
-    return order.tickets.map((ticket) => ({
+    return this.ticketRowsOf(
+      bookingId,
+      order.tickets.map((ticket: OrderTicket) => ({ ...ticket, details: redactPayload(ticket.raw) })),
+      order.offers,
+      travelerRowIds,
+      now,
+    );
+  }
+
+  /** The ticket rows of tickets whose details are already redacted, stored as given. */
+  private ticketRowsOf(
+    bookingId: string,
+    tickets: ReadonlyArray<Omit<NeutralOrderTicket, "details"> & { readonly details: unknown }>,
+    offers: readonly ParsedOffer[],
+    travelerRowIds: ReadonlyMap<string, string>,
+    now: Date,
+  ): Insertable<Db["booking_tickets"]>[] {
+    return tickets.map((ticket) => ({
       id: this.ids.newId("tkt"),
       booking_id: bookingId,
       booking_traveler_id:
@@ -792,9 +679,9 @@ export class OrderRecorder {
       document_number: ticket.documentNumber,
       status: ticket.documentStatus,
       segment_ids: [...ticket.segmentIds],
-      validating_carrier: order.offers[0]?.validatingAirlineCodes[0] ?? null,
+      validating_carrier: offers[0]?.validatingAirlineCodes[0] ?? null,
       issued_at: now,
-      details: JSON.stringify(redactPayload(ticket.raw)),
+      details: JSON.stringify(ticket.details),
       created_at: now,
       updated_at: now,
     }));
@@ -912,6 +799,34 @@ export class OrderRecorder {
       }
       this.logger.error({ bookingId, err: error }, "bookings.ticketed_email_invalid");
     }
+  }
+
+  /**
+   * `ticketing_deadline_at` of the order's pay-by time (OBE-127): a local date-time read in the OTA's time zone
+   * (OADR-0008 point 3 for an Amadeus order), or an instant as given; `null` without one. A pay-by time of neither
+   * form (`PAY_BY_INSTANT`, `PAY_BY_LOCAL`) is an internal error, before any write.
+   */
+  private async payByInstant(
+    trx: TenantTransaction,
+    order: Pick<NeutralOrder, "payBy">,
+    settings: Pick<BookingSettingsRow, "timeZone">,
+  ): Promise<Date | null> {
+    const { payBy } = order;
+    if (payBy === null) {
+      return null;
+    }
+    if (payBy.kind === "instant") {
+      const at = new Date(payBy.at);
+      if (!PAY_BY_INSTANT.test(payBy.at) || Number.isNaN(at.getTime())) {
+        throw new Error("the order's pay-by time is not an instant");
+      }
+      return at;
+    }
+    if (!PAY_BY_LOCAL.test(payBy.at)) {
+      throw new Error("the order's pay-by time is not a local date-time");
+    }
+    const [at] = await this.repository.instants(trx, [{ local: payBy.at, zone: settings.timeZone }]);
+    return at ?? null;
   }
 
   /** The segment rows of the order, with their instants read in the airports' time zones (UTC when unknown). */
@@ -1059,7 +974,7 @@ export class OrderRecorder {
       data: {
         booking: {
           reference: booking.reference,
-          recordLocator: input.order.records[0]?.reference ?? "",
+          recordLocator: input.order.recordLocator?.reference ?? "",
           url: `${storefrontUrl(input.tenantKey, this.baseDomain)}/booking.html?id=${booking.id}`,
           total: { amount: booking.totalAmount, currency: booking.currency },
           contact: { firstName: primary?.firstName ?? "", lastName: primary?.lastName ?? "" },

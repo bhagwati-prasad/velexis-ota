@@ -1,8 +1,8 @@
 // The supplier interface (OBE-110; multi-supplier plan §4.1 and §4.2; ADR-0030 items 1, 12 and 13; OADR-0019 items 1
-// and 6, items 8 and 9 proposed): the adapter interface, the capability declaration, the outcome set of every action
-// and the neutral offer types. Types and constants only: no I/O, no Nest provider, no supplier's name
-// (interface.test.ts). The engine (OBE-114), the registry (OBE-112) and the adapters build on it. Test doubles live
-// outside `src` (`test/supply/fake-adapter.ts`), so they never ship (plan §9.1, ADR-0025 item 7).
+// and 6, items 8 and 9 proposed): the adapter interface, the capability declaration, the outcome set of every action,
+// the neutral offer types and the neutral order (OBE-127). Types and constants only: no I/O, no Nest provider, no
+// supplier's name (interface.test.ts). The engine (OBE-114), the registry (OBE-112) and the adapters build on it. Test
+// doubles live outside `src` (`test/supply/fake-adapter.ts`), so they never ship (plan §9.1, ADR-0025 item 7).
 export {
   SEARCH_SKIP_REASONS,
   type PriceCall,
@@ -66,6 +66,14 @@ export type {
   OfferContentType,
   TravellerType,
 } from "./offers";
+export type {
+  NeutralAssociatedRecord,
+  NeutralOrder,
+  NeutralOrderTicket,
+  NeutralOrderWarning,
+  NeutralPayBy,
+  NeutralRecordLocator,
+} from "./orders";
 export {
   ACTION_OUTCOMES,
   CANCEL_OR_RELEASE_OUTCOMES,
