@@ -105,6 +105,7 @@ const OFFER_COLUMNS = [
   "o.position as position",
   "o.upsell_id as upsellId",
   "u.base_offer_id as baseOfferId",
+  "o.supplier as supplier",
   "o.source as source",
   "o.payload as payload",
   "o.markup_rule_id as markupRuleId",

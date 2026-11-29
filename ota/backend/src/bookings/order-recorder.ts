@@ -63,8 +63,9 @@ import { DocumentRequests } from "../documents/documents.processor";
 import { storefrontUrl } from "../notifications/renderer";
 import { InvalidNotificationError, OutboxService } from "../notifications/outbox.service";
 import { Money } from "../pricing/pricing.types";
-import { parseOffer, type ParsedOffer } from "../shopping/offers.mapper";
+import type { ParsedOffer } from "../shopping/offers.mapper";
 import { warningsOf } from "../shopping/priced-offers.mapper";
+import { AMADEUS_SUPPLIER, amadeusOfferReader } from "../supply/readers";
 import { TenantContext, type ContextActor } from "../tenancy/tenant-context";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import { velexisRemarkText } from "./booking-reference";
@@ -196,9 +197,17 @@ export function ticketsOf(data: JsonObject): OrderTicket[] {
 
 /**
  * The order of a Flight Create Orders or Flight Order Issue answer, or `undefined` when it cannot be recorded (no id,
- * no record locator of the stored form, an offer that cannot be read).
+ * no record locator of the stored form, an offer that cannot be read). `supplier` is the supplier of the answer, as
+ * the caller knows it: the Amadeus offer reader reads the offers behind its guard, and another supplier's answer is
+ * an internal error (OBE-118). The callers pass `amadeus` until bookings carry their source (OBE-125); a caller that
+ * names none reads an Amadeus answer (the Amadeus tools, the sync, the tests). Proposed (lead), made after the owner's
+ * go for wave 73 and named in the wave's report, where the owner may change it: `amadeus` as the default.
  */
-export function readCreatedOrder(body: unknown): CreatedOrder | undefined {
+export function readCreatedOrder(
+  body: unknown,
+  supplier: string = AMADEUS_SUPPLIER,
+): CreatedOrder | undefined {
+  const reader = amadeusOfferReader(supplier);
   const data = isRecord(body) && isRecord(body["data"]) ? body["data"] : undefined;
   const id = data === undefined ? undefined : text(data["id"]);
   if (data === undefined || id === undefined) {
@@ -224,7 +233,7 @@ export function readCreatedOrder(body: unknown): CreatedOrder | undefined {
   }
   const offers: ParsedOffer[] = [];
   for (const raw of records(data["flightOffers"])) {
-    const parsed = parseOffer(raw);
+    const parsed = reader.readOffer(raw);
     if (parsed === undefined) {
       return undefined;
     }
@@ -384,7 +393,7 @@ export function segmentPlansOf(offers: readonly ParsedOffer[]): SegmentPlan[] {
         const lead = details[0]?.detail;
         const bags = lead?.checkedBags ?? null;
         plans.push({
-          amadeusFlightOfferId: offer.amadeusId,
+          amadeusFlightOfferId: offer.supplierOfferRef,
           amadeusSegmentId: segmentId,
           itineraryIndex: index,
           segmentIndex,

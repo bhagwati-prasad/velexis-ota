@@ -74,7 +74,6 @@ import {
   MAX_OFFERS_PER_SEARCH,
   netTotalOf,
   offerColumns,
-  parseOffer,
   parseSearchDefaults,
   pricingInputOf,
   requestedCurrencyOf,
@@ -91,7 +90,8 @@ import {
   type OfferView,
   type ParsedOffer,
 } from "./offers.mapper";
-import { AMADEUS_SOURCE } from "./offers.repository";
+import { amadeusOfferReader, readStoredOffer } from "../supply/readers";
+import { AMADEUS_SOURCE, type SupplySourceRef } from "./offers.repository";
 import {
   SearchesRepository,
   sortKeysOf,
@@ -499,7 +499,7 @@ export class SearchesService {
       throw error;
     }
     try {
-      await this.complete(tenant, searchId, prepared, reply);
+      await this.complete(tenant, searchId, prepared, reply, AMADEUS_SOURCE);
     } catch (error) {
       // The offers could not be priced or stored (their transaction rolled back): the search must not stay `pending`.
       await this.fail(searchId, error, reply.call.durationMs, "search.store_failed");
@@ -517,13 +517,19 @@ export class SearchesService {
     this.logger.warn({ searchId, errorCode: code, durationMs }, event);
   }
 
-  /** Prices and stores the offers of an Amadeus answer and completes the search, in one transaction. */
+  /**
+   * Prices and stores the offers of an Amadeus answer under `source`, the source that answered, and completes the
+   * search, in one transaction. The Amadeus reader reads the answer behind its guard: the answer of a source of
+   * another supplier is an internal error, never read as Amadeus data (OBE-118).
+   */
   private async complete(
     tenant: RequestTenant,
     searchId: string,
     prepared: PreparedSearch,
     reply: AmadeusResponse<unknown>,
+    source: SupplySourceRef,
   ): Promise<void> {
+    const reader = amadeusOfferReader(source.supplier);
     const body = isRecord(reply.body) ? reply.body : {};
     const amadeusDictionary = amadeusDictionaries(body["dictionaries"]);
     const cityOf = (code: string): string | null => amadeusDictionary.locations[code]?.cityCode ?? null;
@@ -536,12 +542,16 @@ export class SearchesService {
     }> = [];
     let unreadable = 0;
     data.forEach((payload, position) => {
-      const parsed = parseOffer(payload);
-      if (parsed === undefined || seen.has(parsed.amadeusId) || parsed.price.currency !== prepared.currency) {
+      const parsed = reader.readOffer(payload);
+      if (
+        parsed === undefined ||
+        seen.has(parsed.supplierOfferRef) ||
+        parsed.price.currency !== prepared.currency
+      ) {
         unreadable += 1;
         return;
       }
-      seen.add(parsed.amadeusId);
+      seen.add(parsed.supplierOfferRef);
       offers.push({ payload, parsed, position });
     });
     const now = this.clock.now();
@@ -633,16 +643,16 @@ export class SearchesService {
         facetRows.map((row) => ({ ...row, bestScore: scores.get(row.id) ?? "1" })),
         money,
       );
-      const amadeusIds = new Map(rows.map((row) => [row.parsed.amadeusId, row.id]));
+      const amadeusIds = new Map(rows.map((row) => [row.parsed.supplierOfferRef, row.id]));
       await this.repository.insertOffers(
         trx,
-        AMADEUS_SOURCE,
+        source,
         rows.map((row) => ({
           id: row.id,
           environment: tenant.environment,
           origin: "search",
           search_id: searchId,
-          amadeus_offer_id: row.parsed.amadeusId,
+          amadeus_offer_id: row.parsed.supplierOfferRef,
           source: row.parsed.source,
           position: row.position,
           payload: JSON.stringify(row.payload),
@@ -858,10 +868,11 @@ export class SearchesService {
             id: last.id,
           })
         : null;
-    // Each payload of the page is parsed once here for its codes and its upsell offers (OBE-092).
+    // Each payload of the page is parsed once here for its codes and its upsell offers (OBE-092), by the reader of the
+    // row's supplier: a supplier without a reader is an internal error (OBE-118).
     let upsells = false;
     for (const row of rows) {
-      const parsed = parseOffer(row.payload);
+      const parsed = readStoredOffer(row);
       if (parsed !== undefined) {
         addOfferCodes(codes, parsed);
         upsells ||= parsed.upsellFlightOfferIds.length > 0;

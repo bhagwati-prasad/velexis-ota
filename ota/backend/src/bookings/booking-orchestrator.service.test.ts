@@ -11,13 +11,17 @@ import {
   buildCreatedOrderBody,
   buildOrderRequestInput,
 } from "../../test/builders/bookings";
+import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
 import { AmadeusCallError, mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
 import { SensitiveCard } from "../payments/airline-card/sensitive-card";
 import { parseOffer, type ParsedOffer } from "../shopping/offers.mapper";
+import type { CheckoutPricedOffer } from "../shopping/priced-offers.service";
+import { AMADEUS_SUPPLIER } from "../supply/readers";
 import {
   airlineCardDeclined,
   airlineCardOrderBody,
   CAPTURE_RETRY_DELAY_MS,
+  confirmedOffersOf,
   createFailureKind,
   isAirlineCard,
   notSentAnswer,
@@ -166,7 +170,7 @@ describe("the created order", () => {
       warnings: [{ code: 9112, title: "TICKETING" }],
     });
     expect(order?.id).toBe((body["data"] as { id: string }).id);
-    expect(order?.offers.map((offer) => offer.amadeusId)).toEqual(["2"]);
+    expect(order?.offers.map((offer) => offer.supplierOfferRef)).toEqual(["2"]);
   });
 
   it("is unreadable without an id, a record locator of the stored form or readable offers", () => {
@@ -181,6 +185,14 @@ describe("the created order", () => {
     for (const body of [withoutId, badLocator, badOffer, noOffer, {}, null, "text"]) {
       expect(readCreatedOrder(body)).toBeUndefined();
     }
+  });
+
+  it("reads an Amadeus answer for its caller's Amadeus supplier, and refuses the fake supplier's [OBE-118 AC1]", () => {
+    const body = buildCreatedOrderBody({ recordLocator: "AB12CD" });
+    expect(readCreatedOrder(body, AMADEUS_SUPPLIER)?.records[0]?.reference).toBe("AB12CD");
+    expect(() => readCreatedOrder(body, FAKE_SUPPLIER)).toThrow(
+      'the data of the supplier "fake" is not read as Amadeus data',
+    );
   });
 
   it("keeps only travel documents with a known type and a ticket number", () => {
@@ -202,6 +214,38 @@ describe("the created order", () => {
       ["ETICKET", "000-0000000001", "ISSUED", "1"],
       ["EMD", "0001234567890", "VOID", null],
     ]);
+  });
+});
+
+describe("the confirmed offers of a priced offer", () => {
+  /** A stored priced offer of `supplier`: the recorded pricing answer with a pricing snapshot of its one offer. */
+  function pricedOf(supplier: string): CheckoutPricedOffer {
+    const answer = amadeusFixtureBody("flight-offers-price");
+    const [offer] = (answer["data"] as { flightOffers: Array<{ id: string }> }).flightOffers;
+    const response = {
+      ...answer,
+      velexis: {
+        version: 1,
+        searchId: "srch_01JA4C8Q0D5N7R2T6V9X3Z1B4F",
+        resultsTotal: "100.00",
+        minorUnits: 2,
+        offers: [{ offerId: "off_01JA4C8Q2H6K9M3P5S8U1W4Y7A", amadeusOfferId: offer?.id }],
+        feeLines: [],
+        optionIds: {},
+        loads: {},
+      },
+    };
+    return { row: { supplier, response } } as unknown as CheckoutPricedOffer;
+  }
+
+  it("reads them through the reader of the priced offer's supplier, and refuses the fake supplier [OBE-118 AC1]", () => {
+    expect(confirmedOffersOf(pricedOf("amadeus")).map((entry) => entry.parsed.supplierOfferRef)).toEqual([
+      "2",
+    ]);
+    // The fake's priced offer holds an Amadeus answer that the Amadeus reader would read: only the dispatch refuses it.
+    expect(() => confirmedOffersOf(pricedOf(FAKE_SUPPLIER))).toThrow(
+      'no offer reader reads the supplier "fake"',
+    );
   });
 });
 

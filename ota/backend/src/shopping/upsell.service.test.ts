@@ -1,12 +1,16 @@
 // Unit tests of the pure parts of flights.upsell (OBE-022; upsell.service.ts): the Amadeus request, the one-way
 // combinations rebuilt from the flights, the feature keys of amenities and the fare-family comparison.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
+import type { RequestTenant } from "../tenancy/tenant-context";
 import { parseOffer, type FlightOffer, type ParsedOffer } from "./offers.mapper";
+import type { OfferRow } from "./offers.repository";
 import {
   buildUpsellRequest,
   featureKeyOf,
   oneWayUpselledCombinations,
   upsellComparison,
+  UpsellService,
   type ComparisonOffer,
 } from "./upsell.service";
 
@@ -278,5 +282,54 @@ describe("upsellComparison", () => {
       "not_offered",
       "included",
     ]);
+  });
+});
+
+describe("the offers of an upsell answer", () => {
+  /** The private step under test, as the service holds it. */
+  interface Store {
+    store(
+      trx: unknown,
+      tenant: RequestTenant,
+      prepared: unknown,
+      reply: unknown,
+      scope: string,
+      language: unknown,
+    ): Promise<unknown>;
+  }
+
+  /** Step 3 of an upsell of a base offer of `supplier`; the rules' read fails, so nothing is stored. */
+  function store(supplier: string): Promise<unknown> {
+    const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const rules = { loadActiveRules: vi.fn(() => Promise.reject(new Error("the rules"))) };
+    const service = new UpsellService(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      rules as never,
+      {} as never,
+      { now: () => new Date("2027-01-01T10:00:00.000Z") } as never,
+      {} as never,
+      logger as never,
+    ) as unknown as Store;
+    const base = { id: "off_01JA4C8Q2H6K9M3P5S8U1W4Y7A", supplier, currency: "EUR" } as unknown as OfferRow;
+    return service.store(
+      {},
+      { environment: "test" } as unknown as RequestTenant,
+      { inputs: [base], minorUnits: 2 },
+      { body: { data: [amadeusOffer("1", "IB3436")] }, call: { durationMs: 1 } },
+      "customer",
+      undefined,
+    );
+  }
+
+  it("reads an Amadeus answer only for an Amadeus base offer, and refuses the fake supplier's [OBE-118 AC1]", async () => {
+    // An Amadeus base offer reads the answer and goes on to price its offers.
+    await expect(store("amadeus")).rejects.toThrow("the rules");
+    await expect(store(FAKE_SUPPLIER)).rejects.toThrow(
+      'the data of the supplier "fake" is not read as Amadeus data',
+    );
   });
 });

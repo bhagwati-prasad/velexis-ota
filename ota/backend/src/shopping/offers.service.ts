@@ -18,8 +18,8 @@ import { displayLanguage, ReferenceNames } from "../reference/reference.mapper";
 import { TenantContext } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import type { FlightSearchHighlights } from "./facets";
+import { readStoredOffer } from "../supply/readers";
 import {
-  parseOffer,
   toFlightOffer,
   type DisplayNames,
   type FlightOffer,
@@ -77,7 +77,7 @@ export interface OfferResponseContext {
 
 /**
  * A stored offer as FlightOffer: `toFlightOffer` of the search results, with the upsell fields of an upsell offer
- * (`origin`, `baseOfferId`, `upsellId`). A payload that cannot be read was never stored (parseOffer ran at insert):
+ * (`origin`, `baseOfferId`, `upsellId`). A payload that cannot be read was never stored (its reader ran at insert):
  * it is an internal error, never an answer with net amounts.
  */
 export function toOfferResponse(row: OfferRow, context: OfferResponseContext): FlightOffer {
@@ -102,9 +102,12 @@ export function toOfferResponse(row: OfferRow, context: OfferResponseContext): F
     : offer;
 }
 
-/** A stored offer's parsed payload; a payload that cannot be read was never stored (an internal error). */
+/**
+ * A stored offer's parsed payload, read by the reader of the row's supplier; a supplier without a reader, and a payload
+ * that cannot be read (it was never stored: the reader ran at insert), are internal errors (OBE-118).
+ */
 export function parsedOfferOf(row: OfferRow): ParsedOffer {
-  const parsed = parseOffer(row.payload);
+  const parsed = readStoredOffer(row);
   if (parsed === undefined) {
     throw new Error("a stored offer cannot be read");
   }

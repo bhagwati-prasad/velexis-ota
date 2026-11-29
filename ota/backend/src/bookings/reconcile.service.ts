@@ -134,8 +134,9 @@ import {
 } from "../payments/payments.processor";
 import { PaymentsRepository, type PaymentRow } from "../payments/payments.repository";
 import { Money } from "../pricing/pricing.types";
-import { parseOffer, type ParsedOffer } from "../shopping/offers.mapper";
+import type { ParsedOffer } from "../shopping/offers.mapper";
 import { readPricingReply } from "../shopping/priced-offers.mapper";
+import { AMADEUS_SUPPLIER, amadeusOfferReader } from "../supply/readers";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
 import type { ContextActor } from "../tenancy/tenant-context";
 import { afterCommit, TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
@@ -564,7 +565,8 @@ export function orderOfBooking(reply: unknown, reference: string): CreatedOrder 
   if (order === undefined) {
     return undefined;
   }
-  return readCreatedOrder({ data: order, dictionaries: body["dictionaries"] }) ?? null;
+  // An Amadeus order: Amadeus until bookings carry their source (OBE-125).
+  return readCreatedOrder({ data: order, dictionaries: body["dictionaries"] }, AMADEUS_SUPPLIER) ?? null;
 }
 
 // ---- The repository -------------------------------------------------------------------------------------------------
@@ -791,14 +793,19 @@ export class ReconcileRepository {
     return row !== undefined;
   }
 
-  /** The Amadeus answer stored with a priced offer (`priced_offers.response`), or `undefined`. */
-  async pricedOfferResponse(trx: TenantTransaction, pricedOfferId: string): Promise<unknown> {
-    const row = await trx
+  /**
+   * The answer stored with a priced offer (`priced_offers.response`) and the supplier of its source (OBE-113), whose
+   * reader reads it (OBE-118); `undefined` without the row.
+   */
+  async pricedOfferResponse(
+    trx: TenantTransaction,
+    pricedOfferId: string,
+  ): Promise<{ readonly supplier: string; readonly response: unknown } | undefined> {
+    return await trx
       .selectFrom("priced_offers")
-      .select("response")
+      .select(["supplier", "response"])
       .where("id", "=", pricedOfferId)
       .executeTakeFirst();
-    return row?.response;
   }
 }
 
@@ -1266,17 +1273,25 @@ async function queueNotConfirmedEmail(
   }
 }
 
-/** The Amadeus offers of a priced offer, for the e-mail's flights; none when they cannot be read. */
-async function offersOfPricedOffer(
+/**
+ * The Amadeus offers of a priced offer, for the e-mail's flights; none when they cannot be read. The Amadeus reader
+ * reads them behind its guard, which checks the priced offer's supplier: another supplier's priced offer is an
+ * internal error, never read as Amadeus data (OBE-118).
+ */
+export async function offersOfPricedOffer(
   trx: TenantTransaction,
-  repository: ReconcileRepository,
+  repository: Pick<ReconcileRepository, "pricedOfferResponse">,
   pricedOfferId: string | null,
 ): Promise<ParsedOffer[]> {
   if (pricedOfferId === null) {
     return [];
   }
-  const response = await repository.pricedOfferResponse(trx, pricedOfferId);
-  return readPricingReply(response).flightOffers.flatMap((offer) => parseOffer(offer) ?? []);
+  const priced = await repository.pricedOfferResponse(trx, pricedOfferId);
+  if (priced === undefined) {
+    return [];
+  }
+  const reader = amadeusOfferReader(priced.supplier);
+  return readPricingReply(priced.response).flightOffers.flatMap((offer) => reader.readOffer(offer) ?? []);
 }
 
 // ---- The service ----------------------------------------------------------------------------------------------------

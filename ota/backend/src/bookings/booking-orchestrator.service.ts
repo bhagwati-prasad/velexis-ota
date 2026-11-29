@@ -197,6 +197,7 @@ import { addSafetyNet, safetyNetJob } from "../payments/payments.processor";
 import { stateValues, toPayment } from "../payments/payments.service";
 import { Money, type FeeLine } from "../pricing/pricing.types";
 import { parseOffer, type ParsedOffer } from "../shopping/offers.mapper";
+import { AMADEUS_SUPPLIER, offerReaderOf } from "../supply/readers";
 import {
   confirmedOffersOf as confirmedPricingOffersOf,
   pricingQuery,
@@ -1326,7 +1327,8 @@ export class BookingOrchestrator {
         airline: input.airline,
       });
     }
-    const order = readCreatedOrder(reply.body);
+    // An Amadeus answer: Amadeus until bookings carry their source (OBE-125).
+    const order = readCreatedOrder(reply.body, AMADEUS_SUPPLIER);
     if (order === undefined) {
       // The order exists (a 2xx) but its answer cannot be recorded: it is found again like a lost answer (OBE-043).
       this.logger.error({ bookingId: booking.id }, "bookings.create_order_unreadable");
@@ -2423,7 +2425,7 @@ export class BookingOrchestrator {
     if (started === undefined) {
       return;
     }
-    const offerIds = order.offers.map((offer) => offer.amadeusId);
+    const offerIds = order.offers.map((offer) => offer.supplierOfferRef);
     let issued: CreatedOrder | undefined;
     let failureCode = "TICKETING_FAILED";
     let supplierRequestId: string | null = null;
@@ -2438,7 +2440,7 @@ export class BookingOrchestrator {
         },
       );
       supplierRequestId = reply.call.supplierRequestId;
-      issued = readCreatedOrder(reply.body);
+      issued = readCreatedOrder(reply.body, AMADEUS_SUPPLIER);
       warnings.push(...warningsOf(isRecord(reply.body) ? reply.body["warnings"] : undefined));
     } catch (error) {
       failureCode = error instanceof AppError ? error.code : "INTERNAL_ERROR";
@@ -2832,15 +2834,19 @@ export class CompleteCheckoutIdempotencyHooks implements IdempotencyHooks {
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
-/** The priced offer's confirmed Amadeus offers, verbatim and parsed, in the order of its snapshot. */
+/**
+ * The priced offer's confirmed Amadeus offers, verbatim and parsed, in the order of its snapshot. The reader of the
+ * priced offer's supplier reads them; a supplier without a reader is an internal error (OBE-118).
+ */
 export function confirmedOffersOf(
   priced: CheckoutPricedOffer,
 ): Array<{ readonly payload: unknown; readonly parsed: ParsedOffer }> {
+  const reader = offerReaderOf(priced.row.supplier);
   const snapshot = snapshotOf(priced.row.response);
   const answered = readPricingReply(priced.row.response).flightOffers;
   return snapshot.offers.flatMap((entry) => {
     const payload = answered.find((offer) => isRecord(offer) && offer["id"] === entry.amadeusOfferId);
-    const parsed = payload === undefined ? undefined : parseOffer(payload);
+    const parsed = payload === undefined ? undefined : reader.readOffer(payload);
     return payload === undefined || parsed === undefined ? [] : [{ payload, parsed }];
   });
 }

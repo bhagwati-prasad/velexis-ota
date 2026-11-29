@@ -24,8 +24,9 @@ import { redactPayload } from "@velexis/logger";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import { invalidCursor } from "../reference/reference.mapper";
 import type { CancellationFacts } from "./cancellation-state";
-import { distribute, parseOffer, sellingAmadeusOffer, type ParsedOffer } from "../shopping/offers.mapper";
+import { distribute, sellingAmadeusOffer, type ParsedOffer } from "../shopping/offers.mapper";
 import { fareRuleSummaryOf } from "../shopping/priced-offers.mapper";
+import { AMADEUS_SUPPLIER, amadeusOfferReader } from "../supply/readers";
 import type {
   BookingAncillaryRow,
   BookingDocumentRow,
@@ -319,9 +320,17 @@ function withoutRefundingPreview(fareRules: unknown): unknown {
 
 /**
  * The stored order as customer scope sees it (see the file header), or `null` when there is none or one of its offers
- * cannot be read (its markup could not be folded in).
+ * cannot be read (its markup could not be folded in). `supplier` is the booking's, as the caller knows it: the Amadeus
+ * offer reader reads the offers behind its guard, and another supplier's order is an internal error (OBE-118). A caller
+ * that names none reads an Amadeus order, until bookings carry their source (OBE-125) and OBE-134 reads a snapshot
+ * through the reader of its booking's supplier. Proposed (lead), made after the owner's go for wave 73 and named in
+ * the wave's report, where the owner may change it: `amadeus` as the default.
  */
-export function customerOrderOf(input: CustomerOrderInput): BookingAmadeus | null {
+export function customerOrderOf(
+  input: CustomerOrderInput,
+  supplier: string = AMADEUS_SUPPLIER,
+): BookingAmadeus | null {
+  const reader = amadeusOfferReader(supplier);
   if (!isRecord(input.snapshot)) {
     return null;
   }
@@ -333,7 +342,7 @@ export function customerOrderOf(input: CustomerOrderInput): BookingAmadeus | nul
   }
   const parsed: ParsedOffer[] = [];
   for (const offer of offers) {
-    const reading = parseOffer(offer);
+    const reading = reader.readOffer(offer);
     if (reading === undefined) {
       return null;
     }
@@ -620,8 +629,8 @@ export function fareConditionsOf(
   return fareRuleSummaryOf(
     {
       offers: offers.map((offer) => ({
-        offerId: offer.amadeusId,
-        fareRules: rulesById.get(offer.amadeusId),
+        offerId: offer.supplierOfferRef,
+        fareRules: rulesById.get(offer.supplierOfferRef),
         parsed: offer,
       })),
       detailedFareRules: undefined,
@@ -665,10 +674,17 @@ export function orderRecordsOf(data: unknown): OrderRecord[] {
   });
 }
 
-/** The offers of a stored order snapshot that can be read. */
-export function snapshotOffersOf(snapshot: unknown): ParsedOffer[] {
+/**
+ * The offers of a stored order snapshot that can be read. `supplier` is the booking's, as the caller knows it: the
+ * Amadeus offer reader reads them behind its guard, and another supplier's snapshot is an internal error (OBE-118). A
+ * caller that names none reads an Amadeus snapshot, until bookings carry their source (OBE-125) and OBE-134 reads a
+ * snapshot through the reader of its booking's supplier. Proposed (lead), made after the owner's go for wave 73 and
+ * named in the wave's report, where the owner may change it: `amadeus` as the default.
+ */
+export function snapshotOffersOf(snapshot: unknown, supplier: string = AMADEUS_SUPPLIER): ParsedOffer[] {
+  const reader = amadeusOfferReader(supplier);
   return (isRecord(snapshot) ? records(snapshot["flightOffers"]) : []).flatMap(
-    (offer) => parseOffer(offer) ?? [],
+    (offer) => reader.readOffer(offer) ?? [],
   );
 }
 

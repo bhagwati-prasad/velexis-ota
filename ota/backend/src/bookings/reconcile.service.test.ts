@@ -6,7 +6,8 @@
 // PostgreSQL, Redis, the stub, the fake Stripe API, the API and the worker, is test/integration/bookings/reconcile.
 import { AppError, toErrorEnvelope } from "@velexis/errors";
 import { describe, expect, it } from "vitest";
-import { buildCreatedOrderBody } from "../../test/builders/bookings";
+import { amadeusFixtureBody, buildCreatedOrderBody } from "../../test/builders/bookings";
+import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
 import { mapAmadeusError, type AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import type { IdempotencyResponse } from "../common/http/idempotency.service";
 import {
@@ -22,6 +23,7 @@ import {
   carriesVelexisRemark,
   comparableName,
   listedGap,
+  offersOfPricedOffer,
   orderOfBooking,
   parseReconcileJobData,
   queueCandidates,
@@ -569,5 +571,26 @@ describe("a same-key retry of checkout.complete after 504 SUPPLIER_TIMEOUT", () 
     const failure = reconciledFailure(BOOKING_ID);
     expect(failure.code).toBe("SUPPLIER_ERROR");
     expect(failure.details).toEqual({ bookingId: BOOKING_ID, bookingStatus: "failed" });
+  });
+});
+
+describe("the offers of a booking's priced offer, for the e-mail's flights", () => {
+  /** A repository holding one priced offer of `supplier` with the recorded Amadeus pricing answer. */
+  const repositoryOf = (supplier: string) => ({
+    pricedOfferResponse: () =>
+      Promise.resolve({ supplier, response: amadeusFixtureBody("flight-offers-price") }),
+  });
+
+  it("reads an Amadeus priced offer only, and refuses the fake supplier's [OBE-118 AC1]", async () => {
+    const offers = await offersOfPricedOffer(
+      {} as never,
+      repositoryOf("amadeus"),
+      "pro_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+    );
+    expect(offers.map((offer) => offer.supplierOfferRef)).toEqual(["2"]);
+    await expect(
+      offersOfPricedOffer({} as never, repositoryOf(FAKE_SUPPLIER), "pro_01JA4CE5H8K1M4P7R0T3V6Y9B2"),
+    ).rejects.toThrow('the data of the supplier "fake" is not read as Amadeus data');
+    expect(await offersOfPricedOffer({} as never, repositoryOf(FAKE_SUPPLIER), null)).toEqual([]);
   });
 });

@@ -1,7 +1,9 @@
 // Unit tests of the offer and search mapping (OBE-021; offers.mapper.ts): Amadeus offers read and normalised into the
 // summary columns and the engine's input, stored offers as the API's FlightOffer in customer scope (selling amounts
-// only) and console scope (net and markup), and flights.search bodies as Amadeus requests.
+// only) and console scope (net and markup), and flights.search bodies as Amadeus requests. The tests of the offer
+// reader and its helpers moved with them to the Amadeus adapter's offer-reader.test.ts (OBE-118).
 import { describe, expect, it } from "vitest";
+import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import {
   buildAmadeusSearch,
@@ -9,13 +11,10 @@ import {
   criteriaRequestOf,
   DEFAULT_OFFERS_PER_SEARCH,
   distribute,
-  isoDuration,
-  localDateTime,
   MAX_OFFERS_PER_SEARCH,
   netTotalOf,
   offerColumns,
   offersBoundOf,
-  parseIsoDuration,
   parseOffer,
   parseSearchDefaults,
   pricingInputOf,
@@ -203,6 +202,7 @@ function parsed(payload: unknown = ROUND_TRIP): ParsedOffer {
 const STORED: StoredOffer = Object.freeze({
   id: "off_01JA4C8Q2H6K9M3P5S8U1W4Y7A",
   searchId: "srch_01JA4C8Q0D5N7R2T6V9X3Z1B4F",
+  supplier: "amadeus",
   source: "GDS",
   payload: ROUND_TRIP,
   currency: "EUR",
@@ -247,113 +247,7 @@ function netKeys(value: unknown, path = ""): string[] {
   return [];
 }
 
-describe("times and durations", () => {
-  it("reads ISO 8601 durations in minutes and writes them back", () => {
-    expect(parseIsoDuration("PT5H45M")).toBe(345);
-    expect(parseIsoDuration("PT45M")).toBe(45);
-    expect(parseIsoDuration("P1DT2H")).toBe(1560);
-    expect(parseIsoDuration("PT2H30M59S")).toBe(150);
-    expect(parseIsoDuration("PT")).toBeUndefined();
-    expect(parseIsoDuration("5 hours")).toBeUndefined();
-    expect(isoDuration(390)).toBe("PT6H30M");
-    expect(isoDuration(45)).toBe("PT45M");
-    expect(isoDuration(120)).toBe("PT2H");
-  });
-
-  it("normalises Amadeus local date-times to seconds without fraction or offset", () => {
-    expect(localDateTime("2027-01-15T06:00")).toBe("2027-01-15T06:00:00");
-    expect(localDateTime("2027-01-15T06:00:00.000")).toBe("2027-01-15T06:00:00");
-    expect(localDateTime("15/01/2027")).toBeUndefined();
-  });
-
-  it("refuses local date-times that do not exist (they would break the minutes and timestamp columns)", () => {
-    expect(localDateTime("2027-01-15T24:00:00")).toBeUndefined();
-    expect(localDateTime("2027-01-15T06:60:00")).toBeUndefined();
-    expect(localDateTime("2027-02-30T06:00:00")).toBeUndefined();
-    expect(localDateTime("2028-02-29T23:59:59")).toBe("2028-02-29T23:59:59");
-  });
-});
-
 describe("parseOffer", () => {
-  it("refuses an offer it cannot show or price", () => {
-    const without = (mutate: (copy: Record<string, unknown>) => void): unknown => {
-      const copy = structuredClone(ROUND_TRIP) as unknown as Record<string, unknown>;
-      mutate(copy);
-      return copy;
-    };
-    expect(parseOffer(null)).toBeUndefined();
-    expect(parseOffer(without((copy) => delete copy["id"]))).toBeUndefined();
-    expect(parseOffer(without((copy) => (copy["itineraries"] = [])))).toBeUndefined();
-    expect(parseOffer(without((copy) => (copy["itineraries"] = [{ segments: [] }])))).toBeUndefined();
-    expect(parseOffer(without((copy) => (copy["price"] = { currency: "EUR", total: "1" })))).toBeUndefined();
-    expect(parseOffer(without((copy) => (copy["source"] = "OTHER")))).toBeUndefined();
-    expect(
-      parseOffer(
-        without((copy) => {
-          const [first] = copy["itineraries"] as Array<{ segments: Array<Record<string, unknown>> }>;
-          delete first?.segments[0]?.["carrierCode"];
-        }),
-      ),
-    ).toBeUndefined();
-  });
-
-  it("reads refundability from the fare rules and changeability from a branded-fare amenity", () => {
-    const offer = parsed();
-    expect(offer.refundable).toBe(false);
-    expect(offer.changeable).toBe(true);
-    const plain = structuredClone(ROUND_TRIP) as unknown as Record<string, unknown>;
-    delete plain["fareRules"];
-    expect(parsed(plain).refundable).toBeNull();
-  });
-
-  it("reads an amenity that negates a refund or a change as no, never as yes", () => {
-    const withAmenities = (descriptions: readonly string[]): ParsedOffer => {
-      const copy = structuredClone(ROUND_TRIP) as unknown as {
-        fareRules?: unknown;
-        travelerPricings: Array<{ fareDetailsBySegment: Array<{ amenities?: unknown }> }>;
-      };
-      delete copy.fareRules;
-      const [first] = copy.travelerPricings[0]?.fareDetailsBySegment ?? [];
-      if (first !== undefined) {
-        first.amenities = descriptions.map((description) => ({ description, isChargeable: false }));
-      }
-      return parsed(copy);
-    };
-    expect(withAmenities(["NON REFUNDABLE TICKET", "NON-CHANGEABLE TICKET"])).toMatchObject({
-      refundable: false,
-      changeable: false,
-    });
-    expect(withAmenities(["NO REFUND", "CHANGES NOT PERMITTED"])).toMatchObject({
-      refundable: false,
-      changeable: false,
-    });
-    expect(withAmenities(["REFUNDABLE TICKET", "CHANGEABLE TICKET"])).toMatchObject({
-      refundable: true,
-      changeable: true,
-    });
-    expect(withAmenities(["PRE RESERVED SEAT ASSIGNMENT"])).toMatchObject({
-      refundable: null,
-      changeable: null,
-    });
-  });
-
-  it("refuses an offer with a traveller pricing it cannot read: its net price would stay in `amadeus`", () => {
-    const withPricings = (mutate: (pricings: Array<Record<string, unknown>>) => void): unknown => {
-      const copy = structuredClone(ROUND_TRIP) as unknown as {
-        travelerPricings: Array<Record<string, unknown>>;
-      };
-      mutate(copy.travelerPricings);
-      return copy;
-    };
-    expect(
-      parseOffer(withPricings((pricings) => (pricings[1] = { ...pricings[1], travelerType: "PET" }))),
-    ).toBe(undefined);
-    expect(parseOffer(withPricings((pricings) => delete pricings[1]?.["travelerId"]))).toBeUndefined();
-    expect(parseOffer(withPricings((pricings) => (pricings[1] = { ...pricings[1], travelerId: "1" })))).toBe(
-      undefined,
-    );
-  });
-
   it("leaves a negative bag allowance unknown", () => {
     const copy = structuredClone(ROUND_TRIP) as unknown as {
       travelerPricings: Array<{ fareDetailsBySegment: Array<{ includedCheckedBags?: unknown }> }>;
@@ -637,6 +531,38 @@ describe("toFlightOffer", () => {
   it("marks an offer expired after its expiry, and leaves out one it cannot read", () => {
     expect(toFlightOffer(STORED, context({ now: new Date("2026-10-18T10:30:00Z") }))?.status).toBe("expired");
     expect(toFlightOffer({ ...STORED, payload: { id: "1" } }, context())).toBeUndefined();
+  });
+
+  it("normalises a technical stop's times with the mapper's own reading of local times [OBE-118 AC1]", () => {
+    const payload = structuredClone(ROUND_TRIP) as unknown as {
+      itineraries: Array<{ segments: Array<Record<string, unknown>> }>;
+    };
+    const [first] = payload.itineraries[0]?.segments ?? [];
+    if (first !== undefined) {
+      first["stops"] = [
+        {
+          iataCode: "BRU",
+          duration: "PT45M",
+          arrivalAt: "2027-01-15T22:50",
+          departureAt: "2027-01-15T24:00:00",
+        },
+        // A time of the right form on a day that does not exist, and one with a fraction and an offset.
+        { iataCode: "LUX", arrivalAt: "2027-02-30T06:00:00", departureAt: "2027-01-16T06:10:00.000+01:00" },
+      ];
+    }
+    const segment = toFlightOffer({ ...STORED, payload }, context())?.itineraries[0]?.segments[0];
+    expect(segment?.stops).toEqual([
+      { iataCode: "BRU", duration: "PT45M", arrivalAt: "2027-01-15T22:50:00", departureAt: null },
+      { iataCode: "LUX", duration: null, arrivalAt: null, departureAt: "2027-01-16T06:10:00" },
+    ]);
+  });
+
+  it("reads a row through the reader of its supplier, and refuses a row of the fake supplier [OBE-118 AC1]", () => {
+    expect(toFlightOffer(STORED, context())?.id).toBe(STORED.id);
+    // The fake's row holds an Amadeus payload that the Amadeus reader would read: only the dispatch refuses it.
+    expect(() => toFlightOffer({ ...STORED, supplier: FAKE_SUPPLIER }, context())).toThrow(
+      'no offer reader reads the supplier "fake"',
+    );
   });
 });
 

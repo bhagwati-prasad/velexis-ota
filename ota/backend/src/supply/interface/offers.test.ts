@@ -1,7 +1,9 @@
 // The neutral offer has the members of today's `ParsedOffer` (shopping/offers.mapper.ts), with the supplier offer
-// reference in place of `amadeusId`, and the neutral priced offer builds on it (OBE-110). The mappers keep their types
-// until OBE-118 and OBE-119, so these tests compare the two shapes member for member: `pnpm typecheck` checks the type
-// assertions, and the runtime checks read the stub's recorded offers through today's readers.
+// reference in place of `amadeusId`, and the neutral priced offer builds on it (OBE-110). The mappers kept their types
+// until OBE-118 and OBE-119, so these tests compared the two shapes member for member: `pnpm typecheck` checks the type
+// assertions, and the runtime checks read the stub's recorded offers through today's readers. Since OBE-118
+// `ParsedOffer` is the neutral offer: no member of the two differs any more, and `amadeusId` is `supplierOfferRef`
+// (ruling T: the expected answer changes by design). The priced offer keeps its own types until OBE-119.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, expectTypeOf, it } from "vitest";
@@ -37,21 +39,23 @@ function recorded(path: string): Record<string, unknown> {
   return (JSON.parse(readFileSync(join(FIXTURES, path), "utf8")) as { body: Record<string, unknown> }).body;
 }
 
-/** Today's parsed offer as the neutral offer: the same members, with `amadeusId` as the reference. */
+/** Today's parsed offer as the neutral offer: the same members, with `supplierOfferRef` as the reference. */
 function neutralOf(parsed: ParsedOffer): NeutralOffer {
-  const { amadeusId, ...members } = parsed;
-  return { ...members, supplierOfferRef: amadeusId };
+  const { supplierOfferRef, ...members } = parsed;
+  return { ...members, supplierOfferRef };
 }
 
 describe("the neutral offer", () => {
-  it("replaces exactly one member of today's parsed offer, amadeusId, with the supplier offer reference", () => {
-    expectTypeOf<Exclude<keyof ParsedOffer, keyof NeutralOffer>>().toEqualTypeOf<"amadeusId">();
-    expectTypeOf<Exclude<keyof NeutralOffer, keyof ParsedOffer>>().toEqualTypeOf<"supplierOfferRef">();
-    expectTypeOf<NeutralOffer["supplierOfferRef"]>().toEqualTypeOf<ParsedOffer["amadeusId"]>();
+  it("is today's parsed offer since OBE-118: no member differs, and the reference is the old id [OBE-118 AC1]", () => {
+    expectTypeOf<Exclude<keyof ParsedOffer, keyof NeutralOffer>>().toEqualTypeOf<never>();
+    expectTypeOf<Exclude<keyof NeutralOffer, keyof ParsedOffer>>().toEqualTypeOf<never>();
+    expectTypeOf<NeutralOffer["supplierOfferRef"]>().toEqualTypeOf<ParsedOffer["supplierOfferRef"]>();
   });
 
   it("has every other member of today's parsed offer, with the same type", () => {
-    expectTypeOf<Omit<NeutralOffer, "supplierOfferRef">>().toEqualTypeOf<Omit<ParsedOffer, "amadeusId">>();
+    expectTypeOf<Omit<NeutralOffer, "supplierOfferRef">>().toEqualTypeOf<
+      Omit<ParsedOffer, "supplierOfferRef">
+    >();
   });
 
   it("holds every offer today's parser reads from a recorded search, the reference taking the old id", () => {
@@ -64,7 +68,7 @@ describe("the neutral offer", () => {
       expect(neutral.supplierOfferRef).toBe((payload as { id: string }).id);
       expect(Object.keys(neutral).sort()).toEqual(
         Object.keys(parsed as ParsedOffer)
-          .filter((member) => member !== "amadeusId")
+          .filter((member) => member !== "supplierOfferRef")
           .concat("supplierOfferRef")
           .sort(),
       );
@@ -104,7 +108,7 @@ describe("the neutral priced offer", () => {
     const reply: NeutralPricingReply = readPricingReply(recorded("flight-offers-price/success.json"));
     const requested = reply.flightOffers.map((payload, index) => {
       const parsed = parseOffer(payload) as ParsedOffer;
-      return { id: `off_${index}`, amadeusOfferId: parsed.amadeusId, currency: parsed.price.currency };
+      return { id: `off_${index}`, amadeusOfferId: parsed.supplierOfferRef, currency: parsed.price.currency };
     });
     expect(requested.length).toBeGreaterThan(0);
     const today = confirmedOffersOf(requested, reply.flightOffers, parseOffer);

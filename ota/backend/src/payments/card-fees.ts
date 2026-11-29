@@ -31,13 +31,13 @@ import { RulesRepository } from "../pricing/rules.repository";
 import {
   netTotalOf,
   offerColumns,
-  parseOffer,
   pricingInputOf,
   tripTypeOf,
   type ParsedOffer,
 } from "../shopping/offers.mapper";
 import { readPricingReply, snapshotOf } from "../shopping/priced-offers.mapper";
 import type { CheckoutPricedOffer } from "../shopping/priced-offers.service";
+import { offerReaderOf } from "../supply/readers";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import type { GatewayContext } from "./payment-gateway";
 import { PaymentsRepository } from "./payments.repository";
@@ -276,7 +276,8 @@ export class CardFees {
 
   /**
    * Step 1, in the caller's transaction: the `payment_card` fee lines of the rules for the hint's brand on
-   * `baseAmount`, the Amadeus fee when the priced offer has it, and the request that quotes it otherwise.
+   * `baseAmount`, the Amadeus fee when the priced offer has it, and the request that quotes it otherwise. The reader of
+   * the priced offer's supplier reads its offers; a supplier without a reader is an internal error (OBE-118).
    */
   async prepare(
     trx: TenantTransaction,
@@ -286,11 +287,12 @@ export class CardFees {
     now: Date,
   ): Promise<CardFeePlan> {
     const { row, pricedOffer, minorUnits } = priced;
+    const reader = offerReaderOf(row.supplier);
     const snapshot = snapshotOf(row.response);
     const reply = readPricingReply(row.response);
     const parsed: ParsedOffer[] = [];
     for (const payload of reply.flightOffers) {
-      const offer = parseOffer(payload);
+      const offer = reader.readOffer(payload);
       if (offer === undefined) {
         throw new Error("a stored priced offer has an offer that cannot be read");
       }
@@ -334,7 +336,7 @@ export class CardFees {
       }
       throw error;
     }
-    const amadeusOfferIds = parsed.map((offer) => offer.amadeusId);
+    const amadeusOfferIds = parsed.map((offer) => offer.supplierOfferRef);
     return {
       hint,
       currency: row.currency,
@@ -348,7 +350,7 @@ export class CardFees {
         minorUnits,
       ),
       amadeusOfferIds,
-      grandTotals: new Map(parsed.map((offer) => [offer.amadeusId, offer.price.grandTotal])),
+      grandTotals: new Map(parsed.map((offer) => [offer.supplierOfferRef, offer.price.grandTotal])),
       request: cardFeeRequest(reply.flightOffers, amadeusOfferIds, hint, row.forceClass),
       searchId: row.searchId,
     };

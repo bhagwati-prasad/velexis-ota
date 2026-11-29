@@ -41,7 +41,6 @@ import {
   MAX_OFFERS_PER_SEARCH,
   netTotalOf,
   offerColumns,
-  parseOffer,
   pricingInputOf,
   TRAVEL_CLASSES,
   type FlightOffer,
@@ -49,6 +48,7 @@ import {
   type OfferScope,
   type ParsedOffer,
 } from "./offers.mapper";
+import { amadeusOfferReader } from "../supply/readers";
 import { AMADEUS_SOURCE, OffersRepository, type OfferRow, type UpsellRow } from "./offers.repository";
 import { OffersService, offerDictionaries, parsedOfferOf, toOfferResponse } from "./offers.service";
 import {
@@ -605,7 +605,11 @@ export class UpsellService {
     return { kind: "call", inputs, request, requestJson, minorUnits };
   }
 
-  /** Step 3: prices and stores the upsell offers of the Amadeus answer, and answers from the stored rows. */
+  /**
+   * Step 3: prices and stores the upsell offers of the Amadeus answer, and answers from the stored rows. The Amadeus
+   * reader reads the answer behind its guard, which checks the base offer's supplier: the upsell of another supplier's
+   * offer is an internal error, never read as Amadeus data (OBE-118).
+   */
   private async store(
     trx: TenantTransaction,
     tenant: RequestTenant,
@@ -615,6 +619,7 @@ export class UpsellService {
     language: ReferenceNames,
   ): Promise<UpsellResult> {
     const base = prepared.inputs[0] as OfferRow;
+    const reader = amadeusOfferReader(base.supplier);
     const body = isRecord(reply.body) ? reply.body : {};
     const answerDictionaries = isRecord(body["dictionaries"]) ? body["dictionaries"] : {};
     const dictionaries = mergeDictionaries(
@@ -631,12 +636,16 @@ export class UpsellService {
     }> = [];
     let skipped = 0;
     data.forEach((payload, position) => {
-      const parsed = parseOffer(payload);
-      if (parsed === undefined || seen.has(parsed.amadeusId) || parsed.price.currency !== base.currency) {
+      const parsed = reader.readOffer(payload);
+      if (
+        parsed === undefined ||
+        seen.has(parsed.supplierOfferRef) ||
+        parsed.price.currency !== base.currency
+      ) {
         skipped += 1;
         return;
       }
-      seen.add(parsed.amadeusId);
+      seen.add(parsed.supplierOfferRef);
       readable.push({ payload, parsed, position });
     });
     const now = this.clock.now();
@@ -723,7 +732,7 @@ export class UpsellService {
         origin: "upsell",
         search_id: base.searchId,
         upsell_id: upsell.id,
-        amadeus_offer_id: row.parsed.amadeusId,
+        amadeus_offer_id: row.parsed.supplierOfferRef,
         source: row.parsed.source,
         position: row.position,
         payload: JSON.stringify(row.payload),

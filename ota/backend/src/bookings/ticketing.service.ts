@@ -65,6 +65,7 @@ import { storefrontUrl } from "../notifications/renderer";
 import { StaffRecipients, type StaffAlertInput } from "../notifications/staff-recipients";
 import type { TemplateKey } from "../notifications/templates/registry";
 import { Money } from "../pricing/pricing.types";
+import { AMADEUS_SUPPLIER } from "../supply/readers";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { BookingsRepository, type BookingChildren } from "./bookings.repository";
@@ -599,7 +600,8 @@ export class TicketingService {
       const reply = await this.amadeus.getFlightOrder(context, {
         flightOrderId: booking.amadeusOrderId ?? "",
       });
-      const order = readCreatedOrder(reply.body);
+      // An Amadeus order: Amadeus until bookings carry their source (OBE-125).
+      const order = readCreatedOrder(reply.body, AMADEUS_SUPPLIER);
       if (order === undefined) {
         this.logger.warn({ bookingId: booking.id }, "bookings.ticketing_order_unreadable");
         return { ok: false, code: "SUPPLIER_ERROR", supplierRequestId: reply.call.supplierRequestId };
@@ -621,11 +623,11 @@ export class TicketingService {
     try {
       const reply = await this.amadeus.issueFlightOrder(context, {
         flightOrderId: booking.amadeusOrderId ?? order.id,
-        body: buildIssueRequest(order.offers.map((offer) => offer.amadeusId)) as unknown as Parameters<
+        body: buildIssueRequest(order.offers.map((offer) => offer.supplierOfferRef)) as unknown as Parameters<
           AmadeusClient["issueFlightOrder"]
         >[1]["body"],
       });
-      const issued = readCreatedOrder(reply.body);
+      const issued = readCreatedOrder(reply.body, AMADEUS_SUPPLIER);
       if (issued === undefined) {
         // Amadeus answered 2xx, so the tickets may exist: the next attempt's resync reads them.
         this.logger.warn({ bookingId: booking.id }, "bookings.ticketing_issue_unreadable");

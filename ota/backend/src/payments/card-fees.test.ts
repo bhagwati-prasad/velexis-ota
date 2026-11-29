@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
+import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
+import type { CheckoutPricedOffer } from "../shopping/priced-offers.service";
 import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import { APP_DIR } from "../config";
 import { priceOffer } from "../pricing/pricing-engine";
@@ -382,5 +384,41 @@ describe("the quote", () => {
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(AppError);
     expect((error as AppError).code).toBe("SUPPLIER_ERROR");
+  });
+});
+
+describe("the plan's reading of the priced offer", () => {
+  /** A stored priced offer of `supplier`: the recorded pricing answer with a pricing snapshot of its one offer. */
+  function pricedOf(supplier: string): CheckoutPricedOffer {
+    const response = {
+      ...PRICED.body,
+      velexis: {
+        version: 1,
+        searchId: "srch_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+        resultsTotal: "98.47",
+        minorUnits: 2,
+        offers: [{ offerId: "off_01JA4CE5H8K1M4P7R0T3V6Y9B2", amadeusOfferId: OFFER.supplierOfferRef }],
+        feeLines: [],
+        optionIds: {},
+        loads: {},
+      },
+    };
+    return { row: { supplier, response }, minorUnits: 2, pricedOffer: {} } as unknown as CheckoutPricedOffer;
+  }
+
+  it("reads the offers through the reader of the priced offer's supplier, and refuses the fake supplier [OBE-118 AC1]", async () => {
+    const fees = new CardFees(
+      {} as AmadeusClient,
+      {} as RulesRepository,
+      {
+        airportCountries: vi.fn(() => Promise.reject(new Error("the countries"))),
+      } as unknown as PaymentsRepository,
+    );
+    const prepare = (supplier: string): Promise<unknown> =>
+      fees.prepare({} as never, pricedOf(supplier), { brand: "VISA" }, "98.47", AT);
+    // An Amadeus priced offer reads its offers and goes on to the airports' countries.
+    await expect(prepare("amadeus")).rejects.toThrow("the countries");
+    // The fake's priced offer holds an Amadeus answer that the Amadeus reader would read: only the dispatch refuses it.
+    await expect(prepare(FAKE_SUPPLIER)).rejects.toThrow('no offer reader reads the supplier "fake"');
   });
 });

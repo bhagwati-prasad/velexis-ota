@@ -9,9 +9,9 @@
 //   description of FlightSearchSummary (`searchSummaryOf`).
 //
 // Storage side:
-//   an Amadeus offer → `parseOffer` (a checked, normalised reading of the verbatim payload) → `offerColumns` (the
-//   summary columns of `flight_offers` that filters, sorting, facets and the best score use) and `pricingInputOf`
-//   (the facts the markup and fee engine matches rules against).
+//   an offer → the reader of its supplier (src/supply/readers/, OBE-118: a checked, normalised reading of the verbatim
+//   payload, the neutral offer) → `offerColumns` (the summary columns of `flight_offers` that filters, sorting, facets
+//   and the best score use) and `pricingInputOf` (the facts the markup and fee engine matches rules against).
 //
 // Response side (`toFlightOffer`): the stored row → FlightOffer. The verbatim Amadeus offer holds net amounts:
 //   - customer scope (the edge, publishable keys and secret keys without console scope) gets selling amounts only: the
@@ -28,6 +28,18 @@ import {
   type PricingInput,
   type TripType,
 } from "../pricing/pricing.types";
+import type {
+  NeutralBags,
+  NeutralEndpoint,
+  NeutralFareDetail,
+  NeutralFee,
+  NeutralItinerary,
+  NeutralOffer,
+  NeutralPrice,
+  NeutralSegment,
+  NeutralTravellerPricing,
+} from "../supply/interface";
+import { AMADEUS_SUPPLIER, amadeusOfferReader, readStoredOffer } from "../supply/readers";
 import { tagsOf, type FacetRow, type FlightSearchHighlights } from "./facets";
 
 type Schemas = components["schemas"];
@@ -70,15 +82,6 @@ export const TRAVEL_CLASSES: readonly TravelClass[] = Object.freeze([
   "FIRST",
 ]);
 export const OFFER_SOURCES: readonly OfferSource[] = Object.freeze(["GDS", "LTC", "PYTON", "EAC", "NDC"]);
-const TRAVELER_TYPES: readonly TravelerType[] = Object.freeze([
-  "ADULT",
-  "CHILD",
-  "SENIOR",
-  "YOUNG",
-  "HELD_INFANT",
-  "SEATED_INFANT",
-  "STUDENT",
-]);
 /** Traveller types that count as adults (FlightSearchSummary.travelers, the "per adult" price). */
 const ADULT_TYPES: ReadonlySet<string> = new Set(["ADULT", "SENIOR", "YOUNG", "STUDENT"]);
 const INFANT_TYPES: ReadonlySet<string> = new Set(["HELD_INFANT", "SEATED_INFANT"]);
@@ -146,7 +149,6 @@ const text = (value: unknown): string | undefined =>
 const integer = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isInteger(value) ? value : undefined;
 const flag = (value: unknown): boolean | undefined => (typeof value === "boolean" ? value : undefined);
-const records = (value: unknown): JsonObject[] => (Array.isArray(value) ? value.filter(isRecord) : []);
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item !== "") : [];
 const DECIMAL = /^-?\d+(?:\.\d+)?$/;
@@ -154,7 +156,6 @@ const decimal = (value: unknown): string | undefined =>
   typeof value === "string" && DECIMAL.test(value) ? value : undefined;
 const IATA_LOCATION = /^[A-Z]{3}$/;
 const CARRIER = /^[A-Z0-9]{2}$/;
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const distinctSorted = (values: Iterable<string>): string[] =>
   [...new Set(values)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -162,13 +163,14 @@ const distinctSorted = (values: Iterable<string>): string[] =>
 // ---- Times ---------------------------------------------------------------------------------------------------------
 
 const LOCAL_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?/;
-const ISO_DURATION = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/;
 
 /**
  * An Amadeus local date-time (`2027-01-15T06:00:00`, fractions and offsets dropped) as `YYYY-MM-DDTHH:MM:SS`, or
  * `undefined` when it names no real time (`24:00`, 30 February): the minutes and `timestamp` columns could not hold it.
+ * The stops of a segment keep their supplier's form, so the mapper reads their times with this copy of the Amadeus
+ * offer reader's (`offer-reader.ts` of the adapter's folder).
  */
-export function localDateTime(value: unknown): string | undefined {
+function localDateTime(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
@@ -199,25 +201,8 @@ function dayDifference(from: string, to: string): number {
   );
 }
 
-/** Minutes of an ISO 8601 duration (`PT5H45M`, `P1DT2H`), seconds rounded down; `undefined` when malformed. */
-export function parseIsoDuration(value: unknown): number | undefined {
-  if (typeof value !== "string" || value === "P" || value.endsWith("T")) {
-    return undefined;
-  }
-  const match = ISO_DURATION.exec(value);
-  if (match === null) {
-    return undefined;
-  }
-  const [, days, hours, minutes, seconds] = match;
-  const part = (digits: string | undefined): number =>
-    digits === undefined ? 0 : Number.parseInt(digits, 10);
-  return (
-    part(days) * 1440 + part(hours) * 60 + part(minutes) + Math.floor(Number.parseFloat(seconds ?? "0") / 60)
-  );
-}
-
-/** `PT{h}H{m}M` of a number of minutes. */
-export function isoDuration(minutes: number): string {
+/** `PT{h}H{m}M` of a number of minutes (a layover). */
+function isoDuration(minutes: number): string {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   if (hours === 0) {
@@ -228,363 +213,31 @@ export function isoDuration(minutes: number): string {
 
 // ---- Parsed offers -------------------------------------------------------------------------------------------------
 
-export interface ParsedEndpoint {
-  readonly iataCode: string;
-  readonly terminal: string | null;
-  /** `YYYY-MM-DDTHH:MM:SS`, local time of the airport. */
-  readonly at: string;
-}
+// Since OBE-118 an offer is read by the reader of its supplier (src/supply/readers/; the Amadeus reader is the
+// adapter's `offer-reader.ts`), into the neutral offer of src/supply/interface/. These names stay the mappers' and
+// their callers' names for the neutral types, in which the supplier offer reference (`supplierOfferRef`) replaces
+// `amadeusId`.
 
-export interface ParsedSegment {
-  readonly id: string;
-  readonly departure: ParsedEndpoint;
-  readonly arrival: ParsedEndpoint;
-  readonly carrierCode: string;
-  readonly number: string;
-  readonly operatingCarrier: string | null;
-  readonly aircraft: string | null;
-  readonly duration: string | null;
-  readonly durationMinutes: number | null;
-  readonly numberOfStops: number;
-  readonly stops: readonly JsonObject[];
-  readonly co2Emissions: readonly JsonObject[];
-  readonly blacklistedInEU: boolean | undefined;
-}
-
-export interface ParsedItinerary {
-  readonly duration: string | null;
-  readonly durationMinutes: number;
-  readonly segments: readonly ParsedSegment[];
-}
-
-export interface ParsedBags {
-  readonly quantity: number | null;
-  readonly weight: number | null;
-  readonly weightUnit: string | null;
-}
-
-export interface ParsedFareDetail {
-  readonly segmentId: string;
-  readonly cabin: TravelClass | null;
-  readonly fareBasis: string | null;
-  readonly brandedFare: string | null;
-  readonly brandedFareLabel: string | null;
-  readonly bookingClass: string | null;
-  readonly isAllotment: boolean | undefined;
-  readonly checkedBags: ParsedBags | null;
-  readonly cabinBags: ParsedBags | null;
-  readonly amenities: readonly JsonObject[];
-}
-
-export interface ParsedTravelerPricing {
-  readonly travelerId: string;
-  readonly travelerType: TravelerType;
-  readonly fareOption: string;
-  readonly associatedAdultId: string | null;
-  /** Net traveller total (taxes included), a decimal string; `null` when Amadeus gave none. */
-  readonly total: string | null;
-  readonly base: string | null;
-  readonly taxes: ReadonlyArray<{ readonly code: string; readonly amount: string }>;
-  readonly fareDetails: readonly ParsedFareDetail[];
-}
-
-export interface ParsedFee {
-  readonly type: string;
-  readonly amount: string;
-}
-
-export interface ParsedPrice {
-  readonly currency: string;
-  /** Amadeus `total`: base + taxes + supplier fees (net). */
-  readonly total: string;
-  readonly base: string;
-  /** Amadeus `grandTotal`: `total` + additional services (net); `total` when absent. */
-  readonly grandTotal: string;
-  readonly fees: readonly ParsedFee[];
-}
-
-/** A checked, normalised reading of a verbatim Amadeus flight offer. */
-export interface ParsedOffer {
-  readonly amadeusId: string;
-  readonly source: OfferSource;
-  readonly itineraries: readonly ParsedItinerary[];
-  readonly travelerPricings: readonly ParsedTravelerPricing[];
-  readonly price: ParsedPrice;
-  readonly validatingAirlineCodes: readonly string[];
-  readonly lastTicketingDate: string | null;
-  readonly lastTicketingDateTime: string | null;
-  readonly numberOfBookableSeats: number | null;
-  readonly instantTicketingRequired: boolean;
-  readonly paymentCardRequired: boolean | undefined;
-  readonly oneWay: boolean | undefined;
-  readonly isUpsellOffer: boolean | undefined;
-  readonly upsellFlightOfferIds: readonly string[];
-  /** Known refundability from the fare rules or the branded-fare amenities, `null` when unknown. */
-  readonly refundable: boolean | null;
-  readonly changeable: boolean | null;
-}
-
-function parseEndpoint(value: unknown): ParsedEndpoint | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-  const iataCode = text(value["iataCode"]);
-  const at = localDateTime(value["at"]);
-  if (iataCode === undefined || !IATA_LOCATION.test(iataCode) || at === undefined) {
-    return undefined;
-  }
-  return { iataCode, terminal: text(value["terminal"]) ?? null, at };
-}
-
-function parseSegment(value: JsonObject): ParsedSegment | undefined {
-  const departure = parseEndpoint(value["departure"]);
-  const arrival = parseEndpoint(value["arrival"]);
-  const carrierCode = text(value["carrierCode"]);
-  const number = text(value["number"]);
-  const id = text(value["id"]);
-  if (departure === undefined || arrival === undefined || carrierCode === undefined || number === undefined) {
-    return undefined;
-  }
-  const operating = isRecord(value["operating"]) ? text(value["operating"]["carrierCode"]) : undefined;
-  const aircraft = isRecord(value["aircraft"]) ? text(value["aircraft"]["code"]) : undefined;
-  const duration = text(value["duration"]) ?? null;
-  return {
-    id: id ?? "",
-    departure,
-    arrival,
-    carrierCode,
-    number,
-    operatingCarrier: operating ?? null,
-    aircraft: aircraft ?? null,
-    duration,
-    durationMinutes: parseIsoDuration(duration) ?? null,
-    numberOfStops: integer(value["numberOfStops"]) ?? 0,
-    stops: records(value["stops"]),
-    co2Emissions: records(value["co2Emissions"]),
-    blacklistedInEU: flag(value["blacklistedInEU"]),
-  };
-}
-
-function parseItinerary(value: JsonObject): ParsedItinerary | undefined {
-  const segments: ParsedSegment[] = [];
-  for (const raw of records(value["segments"])) {
-    const segment = parseSegment(raw);
-    if (segment === undefined) {
-      return undefined;
-    }
-    segments.push(segment);
-  }
-  const first = segments[0];
-  const last = segments.at(-1);
-  if (first === undefined || last === undefined) {
-    return undefined;
-  }
-  const duration = text(value["duration"]) ?? null;
-  const fromSegments = segments.every((segment) => segment.durationMinutes !== null)
-    ? segments.reduce((sum, segment) => sum + (segment.durationMinutes ?? 0), 0) +
-      segments.slice(1).reduce((sum, segment, index) => {
-        const previous = segments[index];
-        return previous === undefined
-          ? sum
-          : sum +
-              Math.max(0, localEpochMinutes(segment.departure.at) - localEpochMinutes(previous.arrival.at));
-      }, 0)
-    : Math.max(0, localEpochMinutes(last.arrival.at) - localEpochMinutes(first.departure.at));
-  return { duration, durationMinutes: parseIsoDuration(duration) ?? fromSegments, segments };
-}
-
-function parseBags(value: unknown): ParsedBags | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-  // A negative allowance is no allowance anyone can read (and `min_checked_bags` must be at least 0): unknown.
-  const count = (field: string): number | null => {
-    const read = integer(value[field]);
-    return read === undefined || read < 0 ? null : read;
-  };
-  const quantity = count("quantity");
-  const weight = count("weight");
-  if (quantity === null && weight === null) {
-    return null;
-  }
-  return { quantity, weight, weightUnit: text(value["weightUnit"]) ?? null };
-}
-
-function parseFareDetail(value: JsonObject): ParsedFareDetail | undefined {
-  const segmentId = text(value["segmentId"]);
-  if (segmentId === undefined) {
-    return undefined;
-  }
-  const cabin = value["cabin"];
-  return {
-    segmentId,
-    cabin: oneOf(cabin, TRAVEL_CLASSES) ? cabin : null,
-    fareBasis: text(value["fareBasis"]) ?? null,
-    brandedFare: text(value["brandedFare"]) ?? null,
-    brandedFareLabel: text(value["brandedFareLabel"]) ?? null,
-    bookingClass: text(value["class"]) ?? null,
-    isAllotment: flag(value["isAllotment"]),
-    checkedBags: parseBags(value["includedCheckedBags"]),
-    cabinBags: parseBags(value["includedCabinBags"]),
-    amenities: records(value["amenities"]),
-  };
-}
-
-function parseTravelerPricing(value: JsonObject): ParsedTravelerPricing | undefined {
-  const travelerId = text(value["travelerId"]);
-  const travelerType = value["travelerType"];
-  if (travelerId === undefined || !oneOf(travelerType, TRAVELER_TYPES)) {
-    return undefined;
-  }
-  const price = isRecord(value["price"]) ? value["price"] : {};
-  return {
-    travelerId,
-    travelerType,
-    fareOption: text(value["fareOption"]) ?? "STANDARD",
-    associatedAdultId: text(value["associatedAdultId"]) ?? null,
-    total: decimal(price["total"]) ?? null,
-    base: decimal(price["base"]) ?? null,
-    taxes: records(price["taxes"]).flatMap((tax) => {
-      const code = text(tax["code"]);
-      const amount = decimal(tax["amount"]);
-      return code === undefined || amount === undefined ? [] : [{ code, amount }];
-    }),
-    fareDetails: records(value["fareDetailsBySegment"]).flatMap((detail) => parseFareDetail(detail) ?? []),
-  };
-}
-
-function parsePrice(value: unknown): ParsedPrice | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-  const currency = text(value["currency"]);
-  const total = decimal(value["total"]);
-  const base = decimal(value["base"]);
-  if (currency === undefined || !/^[A-Z]{3}$/.test(currency) || total === undefined || base === undefined) {
-    return undefined;
-  }
-  return {
-    currency,
-    total,
-    base,
-    grandTotal: decimal(value["grandTotal"]) ?? total,
-    fees: records(value["fees"]).flatMap((fee) => {
-      const type = text(fee["type"]);
-      const amount = decimal(fee["amount"]);
-      return type === undefined || amount === undefined ? [] : [{ type, amount }];
-    }),
-  };
-}
-
-/** An amenity naming a refund or a change, and one negating it (`NON REFUNDABLE`, `NO CHANGE`, `REFUND NOT …`). */
-const amenityPatterns = (word: string): { readonly names: RegExp; readonly negates: RegExp } => ({
-  names: new RegExp(word, "i"),
-  negates: new RegExp(`\\b(?:NON|NOT|NO)[\\s-]*${word}|${word}\\w*\\s+NOT\\b`, "i"),
-});
-const REFUND = amenityPatterns("REFUND");
-const CHANGE = amenityPatterns("(?:CHANGE|EXCHANGE|REBOOK)");
+/** The neutral offer: a checked, normalised reading of a supplier's offer. */
+export type ParsedOffer = NeutralOffer;
+export type ParsedEndpoint = NeutralEndpoint;
+export type ParsedSegment = NeutralSegment;
+export type ParsedItinerary = NeutralItinerary;
+export type ParsedBags = NeutralBags;
+export type ParsedFareDetail = NeutralFareDetail;
+export type ParsedTravelerPricing = NeutralTravellerPricing;
+export type ParsedFee = NeutralFee;
+export type ParsedPrice = NeutralPrice;
 
 /**
- * Known refundability and changeability: the fare rules (`fareRules.rules[]`, category REFUND or EXCHANGE, not
- * applicable = no) decide; otherwise a branded-fare amenity naming a refund or a change (included or chargeable)
- * says yes, and one negating it (`NON REFUNDABLE TICKET`) says no; otherwise unknown. Missing amenities never say no.
+ * The Amadeus offer reader, asked through the guard of src/supply/readers/ for the Amadeus supplier. Only the callers
+ * that hand a reader to the priced-offer mapper's `confirmedOffersOf` use it, until OBE-119 dispatches them by the
+ * priced offer's supplier, and the tests that read Amadeus offers. A site that holds a row reads it through the reader
+ * of the row's supplier instead (`readStoredOffer`). Proposed (lead), made after the owner's go for wave 73 and named
+ * in the wave's report, where the owner may change it: that this file keeps exporting `parseOffer` until OBE-119.
  */
-function conditionsOf(
-  offer: JsonObject,
-  pricings: readonly ParsedTravelerPricing[],
-): { refundable: boolean | null; changeable: boolean | null } {
-  const rules = isRecord(offer["fareRules"]) ? records(offer["fareRules"]["rules"]) : [];
-  const fromRules = (categories: readonly string[]): boolean | null => {
-    const matching = rules.filter((rule) => categories.includes(String(rule["category"])));
-    if (matching.length === 0) {
-      return null;
-    }
-    return matching.some((rule) => rule["notApplicable"] !== true);
-  };
-  const descriptions = pricings.flatMap((pricing) =>
-    pricing.fareDetails.flatMap((detail) =>
-      detail.amenities.flatMap((amenity) => text(amenity["description"]) ?? []),
-    ),
-  );
-  const fromAmenities = (pattern: { readonly names: RegExp; readonly negates: RegExp }): boolean | null => {
-    if (
-      descriptions.some(
-        (description) => pattern.names.test(description) && !pattern.negates.test(description),
-      )
-    ) {
-      return true;
-    }
-    return descriptions.some((description) => pattern.negates.test(description)) ? false : null;
-  };
-  return {
-    refundable: fromRules(["REFUND"]) ?? fromAmenities(REFUND),
-    changeable: fromRules(["EXCHANGE", "REBOOK", "REISSUE"]) ?? fromAmenities(CHANGE),
-  };
-}
-
-/**
- * A checked reading of an Amadeus flight offer, or `undefined` when it cannot be shown or priced: no id, an itinerary
- * without segments, a segment without its airports, real local times, carrier or flight number, a price without a
- * currency, total and base, or a traveller pricing without its traveller id and type (or a traveller id twice).
- */
-export function parseOffer(payload: unknown): ParsedOffer | undefined {
-  if (!isRecord(payload)) {
-    return undefined;
-  }
-  const amadeusId = text(payload["id"]);
-  const price = parsePrice(payload["price"]);
-  const rawItineraries = records(payload["itineraries"]);
-  if (amadeusId === undefined || price === undefined || rawItineraries.length === 0) {
-    return undefined;
-  }
-  const itineraries: ParsedItinerary[] = [];
-  for (const raw of rawItineraries) {
-    const itinerary = parseItinerary(raw);
-    if (itinerary === undefined) {
-      return undefined;
-    }
-    itineraries.push(itinerary);
-  }
-  const source = payload["source"] ?? "GDS";
-  if (!oneOf(source, OFFER_SOURCES)) {
-    return undefined;
-  }
-  // Every traveller pricing must be read: customer scope rewrites the prices of the ones it reads (by traveller id),
-  // so one it skipped would keep its net amounts inside `amadeus`.
-  const rawPricings: unknown[] = Array.isArray(payload["travelerPricings"])
-    ? payload["travelerPricings"]
-    : [];
-  const travelerPricings: ParsedTravelerPricing[] = [];
-  for (const raw of rawPricings) {
-    const pricing = isRecord(raw) ? parseTravelerPricing(raw) : undefined;
-    if (pricing === undefined || travelerPricings.some((other) => other.travelerId === pricing.travelerId)) {
-      return undefined;
-    }
-    travelerPricings.push(pricing);
-  }
-  const lastTicketingDate = text(payload["lastTicketingDate"]);
-  const seats = integer(payload["numberOfBookableSeats"]);
-  return {
-    amadeusId,
-    source,
-    itineraries,
-    travelerPricings,
-    price,
-    validatingAirlineCodes: strings(payload["validatingAirlineCodes"]),
-    lastTicketingDate:
-      lastTicketingDate !== undefined && DATE.test(lastTicketingDate.slice(0, 10))
-        ? lastTicketingDate.slice(0, 10)
-        : null,
-    lastTicketingDateTime: localDateTime(payload["lastTicketingDateTime"]) ?? null,
-    numberOfBookableSeats: seats !== undefined && seats >= 1 && seats <= 9 ? seats : null,
-    instantTicketingRequired: payload["instantTicketingRequired"] === true,
-    paymentCardRequired: flag(payload["paymentCardRequired"]),
-    oneWay: flag(payload["oneWay"]),
-    isUpsellOffer: flag(payload["isUpsellOffer"]),
-    upsellFlightOfferIds: strings(payload["upsellFlightOfferIds"]),
-    ...conditionsOf(payload, travelerPricings),
-  };
-}
+export const parseOffer = (payload: unknown): ParsedOffer | undefined =>
+  amadeusOfferReader(AMADEUS_SUPPLIER).readOffer(payload);
 
 // ---- Summary columns -----------------------------------------------------------------------------------------------
 
@@ -677,7 +330,7 @@ export function offerColumns(offer: ParsedOffer, cityOf: (code: string) => strin
   const legs = offer.itineraries.map((itinerary) => {
     const first = itinerary.segments[0];
     const last = itinerary.segments.at(-1);
-    // parseOffer guarantees at least one segment per itinerary.
+    // The offer reader guarantees at least one segment per itinerary.
     return { first: first as ParsedSegment, last: last as ParsedSegment, itinerary };
   });
   const [outbound] = legs;
@@ -927,7 +580,7 @@ export function sellingAmadeusOffer(
   }
   const shares = travelerMarkupShares(offer, markup, minorUnits);
   const pricings = Array.isArray(copy["travelerPricings"]) ? copy["travelerPricings"] : [];
-  // parseOffer keeps the traveller pricings it can read, in order: match them by traveller id.
+  // The offer reader keeps every traveller pricing, in order: match them by traveller id.
   offer.travelerPricings.forEach((parsed, index) => {
     const raw = pricings.find(
       (candidate): candidate is JsonObject =>
@@ -1206,6 +859,8 @@ export function offerSummaryOf(
 export interface StoredOffer {
   readonly id: string;
   readonly searchId: string;
+  /** The supplier of the row's source (OBE-113): its reader reads `payload` (OBE-118). */
+  readonly supplier: string;
   readonly source: string;
   readonly payload: unknown;
   readonly currency: string;
@@ -1231,9 +886,12 @@ export interface OfferMappingContext {
   readonly cityOf: (code: string) => string | null;
 }
 
-/** A stored offer as FlightOffer, or `undefined` when its payload cannot be read (it is then left out). */
+/**
+ * A stored offer as FlightOffer, or `undefined` when its payload cannot be read (it is then left out). The reader of
+ * the row's supplier reads it; a supplier without a reader is an internal error (OBE-118).
+ */
 export function toFlightOffer(row: StoredOffer, context: OfferMappingContext): FlightOffer | undefined {
-  const offer = parseOffer(row.payload);
+  const offer = readStoredOffer(row);
   if (offer === undefined) {
     return undefined;
   }

@@ -6,6 +6,8 @@ import { isAppError } from "@velexis/errors";
 import { describe, expect, it } from "vitest";
 import { buildCreatedOrderBody } from "../../test/builders/bookings";
 import { newDocumentNumber } from "../../test/builders/checkouts";
+import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
+import { AMADEUS_SUPPLIER } from "../supply/readers";
 import type {
   BookingEventRow,
   BookingListRow,
@@ -162,6 +164,27 @@ describe("the Amadeus order in customer scope", () => {
         visibleRemarks: [],
       }),
     ).toBeNull();
+  });
+});
+
+describe("the offers of a stored order, read for their caller's supplier", () => {
+  const snapshot = buildCreatedOrderBody()["data"];
+  const input = { snapshot, dictionaries: null, markupAmount: "0.00", minorUnits: 2, visibleRemarks: [] };
+
+  it("customer scope reads an Amadeus order, and refuses the fake supplier's [OBE-118 AC1]", () => {
+    expect(customerOrderOf(input, AMADEUS_SUPPLIER)).not.toBeNull();
+    expect(() => customerOrderOf(input, FAKE_SUPPLIER)).toThrow(
+      'the data of the supplier "fake" is not read as Amadeus data',
+    );
+  });
+
+  it("the snapshot's offers are read as Amadeus offers, and the fake supplier's are refused [OBE-118 AC1]", () => {
+    expect(snapshotOffersOf(snapshot, AMADEUS_SUPPLIER).map((offer) => offer.supplierOfferRef)).toEqual([
+      "2",
+    ]);
+    expect(() => snapshotOffersOf(snapshot, FAKE_SUPPLIER)).toThrow(
+      'the data of the supplier "fake" is not read as Amadeus data',
+    );
   });
 });
 

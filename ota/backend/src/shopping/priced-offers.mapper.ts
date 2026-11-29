@@ -361,8 +361,9 @@ export interface ConfirmedOffer {
 
 /**
  * The confirmed payload of every requested offer, in the order of the request, or `undefined` when the answer lacks
- * one of them, has one twice, cannot be read (`parse`, offers.mapper.ts `parseOffer`) or prices it in another
- * currency: such an answer cannot be stored as a priced offer.
+ * one of them, has one twice, cannot be read (`parse`: offers.mapper.ts `parseOffer`, the Amadeus offer reader, until
+ * OBE-119 reads a priced offer through the reader of its supplier) or prices it in another currency: such an answer
+ * cannot be stored as a priced offer.
  */
 export function confirmedOffersOf(
   requested: ReadonlyArray<{
