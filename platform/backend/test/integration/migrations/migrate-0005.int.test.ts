@@ -76,6 +76,7 @@ const LATER_IDS = [
   "0006_add_supplier_accounts",
   "0007_add_reconciliation_tables",
   "0008_guard_supply_sources",
+  "0009_add_tenant_supply_daily_limit",
 ] as const;
 const SOURCE_ID = /^ssr_[0-9A-HJKMNP-TV-Z]{26}$/;
 const SUPPLY_ID = /^sup_[0-9A-HJKMNP-TV-Z]{16}$/;

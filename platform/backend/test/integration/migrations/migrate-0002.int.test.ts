@@ -53,6 +53,8 @@ const LATER_MIGRATIONS = [
     tables: ["platform_staff_roles", "supply_case_events", "supply_cases", "supply_ledger"],
   },
   { id: "0008_guard_supply_sources", tables: [] },
+  // A column of tenants, no table (PBE-082).
+  { id: "0009_add_tenant_supply_daily_limit", tables: [] },
 ] as const;
 const LATER_IDS = LATER_MIGRATIONS.map((migration) => migration.id);
 const LATER_TABLES: string[] = LATER_MIGRATIONS.flatMap((migration) => migration.tables);
@@ -458,6 +460,8 @@ describe("migration 0002 as an upgrade from 0001", () => {
         live_enabled_at: null,
         live_enabled_by_account_id: null,
         billing_notice: null,
+        // A later file of the same upgrade (0009, PBE-082): the OTA's daily limit, at its default 0.
+        supply_daily_limit_minor: "0",
       },
     ]);
     const subscriptions = (await platformApp.query("SELECT * FROM platform.subscriptions")).rows;

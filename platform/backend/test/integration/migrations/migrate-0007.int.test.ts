@@ -11,8 +11,8 @@
 //     folder holding the files before 0007 (0001 to 0006 and the repeatable grants), then the rows of today's seeds as
 //     velexis_platform_app (an account, an OTA, a Velexis PKFare source with its supply id); then the runner applied
 //     to the real folder: 0007 is applied, in one transaction (and after it only the later files of LATER_IDS, which
-//     migrate-0008.int.test.ts tests), it writes no row, the rows before it keep every column, and a ledger row then
-//     takes the supply id written before it.
+//     migrate-0008.int.test.ts and migrate-0009.int.test.ts test), it writes no row, the rows before it keep every
+//     column, and a ledger row then takes the supply id written before it.
 // packages/db's baselines.int.test.ts proves that velexis_ota_app has no privilege on the four tables and that
 // velexis_platform_app holds DML from the default privileges, with only SELECT and INSERT on the case events.
 // Databases are created as TEST_DATABASE_ADMIN_URL with the development role passwords of .env.example (TEST_ROLES),
@@ -60,7 +60,7 @@ const PREVIOUS_FILES = [
   "R__ota_read_access.sql",
 ];
 /** The numbered platform migrations after 0007: the real folder holds them, so the upgrade applies them after it. */
-const LATER_IDS = ["0008_guard_supply_sources"] as const;
+const LATER_IDS = ["0008_guard_supply_sources", "0009_add_tenant_supply_daily_limit"] as const;
 /** The four tables of 0007. */
 const TABLES = ["platform_staff_roles", "supply_ledger", "supply_cases", "supply_case_events"] as const;
 /** A booking id of the OTA's schema, as a value (no platform foreign key reaches a tenant schema). */
@@ -820,8 +820,8 @@ describe("migration 0007 as an upgrade from 0006 holding the rows of today's see
       "0006_add_supplier_accounts",
       "R__ota_read_access",
     ]);
-    // 0007 first, then only the later numbered files (LATER_IDS, which migrate-0008.int.test.ts tests); the unchanged
-    // repeatable grants are not applied again.
+    // 0007 first, then only the later numbered files (LATER_IDS, which migrate-0008.int.test.ts and
+    // migrate-0009.int.test.ts test); the unchanged repeatable grants are not applied again.
     expect(
       upgradeRun.applied.map(({ id, phase, status, transaction }) => ({ id, phase, status, transaction })),
     ).toEqual(
@@ -850,7 +850,11 @@ describe("migration 0007 as an upgrade from 0006 holding the rows of today's see
 
   it("[PBE-090 AC1] keeps every row written before it, every column, version and updated_at", async () => {
     expect(before["supply_source_ids"]).toHaveLength(1);
-    expect(await snapshot()).toEqual(before);
+    // A later file of the same upgrade (0009, PBE-082) adds the OTA's daily limit to tenants, at its default 0.
+    expect(await snapshot()).toEqual({
+      ...before,
+      tenants: (before["tenants"] ?? []).map((row) => ({ ...row, supply_daily_limit_minor: "0" })),
+    });
   });
 
   it("[PBE-090 AC1] then takes a ledger row on the supply id written before it, once per supplier order", async () => {

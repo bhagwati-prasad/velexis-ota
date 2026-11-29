@@ -49,6 +49,7 @@ export const AUDIT_ACTIONS = Object.freeze([
   "tenant.migrated", // tenant.migrated event (system)
   "tenant.migration_failed", // tenant.migration_failed event (system)
   "tenant.went_live", // goLive
+  "tenant.supply_daily_limit_changed", // adminSetSupplyDailyLimit (PBE-082)
 
   // Jobs and queues (admin §3).
   "provisioning_job.retried", // retryProvisioning, adminRetryProvisioningJob, billing sync (system, a paid failed OTA)
@@ -103,6 +104,8 @@ export const AUDIT_ACTIONS = Object.freeze([
   // The supply registry (ADR-0030 items 11 and 15, PADR-0020 items 5 and 8).
   "supply_source.supply_id_rotated", // adminRotateSupplyId (the old and the new id)
   "supply_source.supply_id_resolved", // adminResolveSupplyId (sensitive read: the answer names a supplier)
+  // Supply sources (PBE-082; plan §4.4): the per-tenant switch of a source.
+  "supply_source.tenant_state_changed", // adminSetSupplySourceState
 
   // Payments: the OTA's Stripe connection (Stripe payments flow, PADR-0011) and its payout account (PADR-0003).
   "payments.descriptor_updated", // updatePaymentConnection

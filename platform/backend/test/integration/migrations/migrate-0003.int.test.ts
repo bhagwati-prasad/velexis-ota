@@ -45,6 +45,7 @@ const LATER_IDS = [
   "0006_add_supplier_accounts",
   "0007_add_reconciliation_tables",
   "0008_guard_supply_sources",
+  "0009_add_tenant_supply_daily_limit",
 ] as const;
 
 type Pool = ReturnType<typeof createPool>;
@@ -246,7 +247,8 @@ describe("migration 0003 as an upgrade from 0002", () => {
     expect(await columnsOf(migrator)).toHaveLength(3);
     expect(
       (await platformApp.query("SELECT * FROM platform.tenants WHERE id = $1", [tenantBefore["id"]])).rows,
-    ).toEqual([tenantBefore]);
+      // A later file of the same upgrade (0009, PBE-082) adds the OTA's daily limit, at its default 0.
+    ).toEqual([{ ...tenantBefore, supply_daily_limit_minor: "0" }]);
     expect(
       (await platformApp.query("SELECT count(*)::int AS n FROM platform.billing_customer_attempts")).rows,
     ).toEqual([{ n: 0 }]);

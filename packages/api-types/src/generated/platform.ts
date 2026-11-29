@@ -1870,6 +1870,8 @@ export interface paths {
         /**
          * Get the control-plane view of an OTA
          * @description Everything the tenant detail page shows, from platform tables only: the OTA with its internal notes, the active members and the pending invitations, the current subscription (`null` when there is none), the Amadeus and payment connections of each environment, the domains, the last 20 tenant jobs and the last 50 audit rows of the OTA (both newest first). Secrets are never included: the connections are the masked shapes of the portal, and no property holds a secret, a ciphertext, a hash or a token. Admin endpoints never read the tenant schema (PADR-0006 item 8). The `ETag` is the version that `adminUpdateTenant` needs in `If-Match`.
+         *
+         *     Since PBE-082 (M7) the view also answers the OTA's supply sources (`supplySources`): every Velexis source and the OTA's own, each with its supplier, environment, whose account, current supply id, the OTA's per-tenant state and the levels above it (the connection's status, the supplier's global switch, a stop on the source), and whether it sells for the OTA now; and the OTA's daily limit of tickets paid from Velexis's wallet (`supplyDailyLimit`, `0` until staff set one with `adminSetSupplyDailyLimit`). A Velexis source on which the OTA has no connection shows `salesEnabled: false`. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the members, their fields and their order.
          */
         get: operations["adminGetTenant"];
         put?: never;
@@ -2031,6 +2033,69 @@ export interface paths {
          *     A change updates the row with `version + 1`, writes the audit row `amadeus.settings_updated` (`actor_type = platform_admin`, the changed fields before and after) and, after commit, publishes a `connection` invalidation, so the OTA backend applies the new settings within seconds. A body that changes nothing writes, audits and publishes nothing and answers the connection as it is. The answer is the connection as `adminGetTenant` shows it, with its version in `ETag`.
          */
         patch: operations["adminUpdateAmadeusConnection"];
+        trace?: never;
+    };
+    "/v1/admin/tenants/{tenantId}/supply-sources/{supplySourceId}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The OTA (`id` of `adminListTenants`); an unknown id answers `404 NOT_FOUND`.
+                 * @example ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+                 */
+                tenantId: components["parameters"]["AdminTenantId"];
+                /**
+                 * @description The supply source (`ssr_…`: `source.id` of `adminResolveSupplyId`, or `id` of a `supplySources` item of `adminGetTenant`), never a supply id; an unknown id answers `404 NOT_FOUND`.
+                 * @example ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
+                 */
+                supplySourceId: components["parameters"]["SupplySourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch one supply source on or off for one OTA
+         * @description The per-tenant switch of plan §4.4 (M7, PBE-082; ADR-0030 item 2, PADR-0020 items 1 and 9): switches one supply source on (`salesEnabled: true`) or off for one OTA, with a written `reason` of 5–500 characters after trimming that the audit row keeps. Off leaves the source out of the OTA's new searches and refuses its offers at pricing and checkout; the OTA's existing bookings are still ticketed, polled, synced and serviced. The source sells for the OTA only while every level allows it (`sells` of the answer): the supplier's global switch in the environment, this switch, the connection's status and no stop on the source. The status `disabled` of a connection (`adminSetConnectionStatus`) stays the separate emergency stop, and this operation never changes it.
+         *
+         *     The source is one of Velexis's sources, which serve every OTA, or one of the OTA's own; an own source of another OTA answers `404 NOT_FOUND`. The switch is the OTA's connection on the source (`supplier_connections.sales_enabled`). A Velexis source of a supplier other than Amadeus is off for an OTA until staff switch it on, and the first switch creates the OTA's connection on it (`credentialSource: velexis`, `active`). An OTA's Velexis Amadeus connection comes from the office pool (provisioning, the live request and `adminAssignAmadeusOffice`) and keeps selling as it did; switching such a source on without one answers `409 CONFLICT` with `details.reason = no_connection`, and switching a source on while the OTA's connection of that supplier and environment is on another source answers `details.reason = other_source`. A change writes one `supply_source.tenant_state_changed` audit row (`before` and `after` of `salesEnabled`, the reason, the source and its environment) and, after the commit, publishes the `connection` invalidation of the OTA, so the OTA backend reads the switch again. A request for the state the source already has writes and publishes nothing and answers the source as it is; a source on which the OTA has no connection is off for it, so switching it off is such a request. The OTA may be in any status the admin sees.
+         *
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplySourceStateRequest`, the answer `AdminTenantSupplySource` and its fields, the two `details.reason` values, the audit action and its target type `supply_source`, and that a request that changes nothing writes nothing.
+         */
+        post: operations["adminSetSupplySourceState"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/tenants/{tenantId}/supply-daily-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The OTA (`id` of `adminListTenants`); an unknown id answers `404 NOT_FOUND`.
+                 * @example ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+                 */
+                tenantId: components["parameters"]["AdminTenantId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set an OTA's daily limit of tickets paid from Velexis's wallet
+         * @description Sets the OTA's daily limit (M7, PBE-082; ADR-0030 items 23 and 27, PADR-0020 items 17 and 18), with a written `reason` of 5–500 characters after trimming that the audit row keeps. The limit is one value per OTA, an amount in minor units of the currency of Velexis's PKFare wallet (the supplier account's wallet currency, which staff never type), per UTC calendar day: the sum of the expected debits of the OTA's orders whose payment was requested that day. Every OTA starts at `0`, the owner's default: no ticket is paid from the wallet for the OTA until staff set a limit above 0 ("no ticket is paid from the wallet until staff set a limit."). The platform stores the value (`tenants.supply_daily_limit_minor`); the OTA backend reads it with the OTA's cached row and enforces it before the payment capture (OBE-177). A change writes one `tenant.supply_daily_limit_changed` audit row (`before` and `after` of the amount, and the reason) and, after the commit, publishes the `tenant` invalidation of the OTA, so the OTA backend reads the new value. The OTA's `version` does not change: the limit is not part of `AdminTenant`, so a pending `adminUpdateTenant` or owner's profile edit keeps its `If-Match`. A request for the value the OTA already has writes and publishes nothing and answers the value. The OTA may be in any status the admin sees.
+         *
+         *     The unit, the UTC calendar day and what the limit counts (the lead's ruling S8): Proposed (lead); accepted with the owner's go for wave 74 on 2026-11-29 (ADR-0030 item 26). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplyDailyLimitRequest`, the answer `AdminSupplyDailyLimit`, the upper bound of `amount`, the audit action, that the `version` stays and that a request that changes nothing writes nothing.
+         */
+        post: operations["adminSetSupplyDailyLimit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/admin/provisioning-jobs": {
@@ -2656,7 +2721,7 @@ export interface paths {
             header?: never;
             path: {
                 /**
-                 * @description The supply source (`ssr_…`, `source.id` of `adminResolveSupplyId`), never a supply id; an unknown id answers `404 NOT_FOUND`.
+                 * @description The supply source (`ssr_…`: `source.id` of `adminResolveSupplyId`, or `id` of a `supplySources` item of `adminGetTenant`), never a supply id; an unknown id answers `404 NOT_FOUND`.
                  * @example ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
                  */
                 supplySourceId: components["parameters"]["SupplySourceId"];
@@ -4951,7 +5016,7 @@ export interface components {
             /** @description Optimistic-locking version; the `ETag` of adminGetTenant carries it. */
             version: number;
         };
-        /** @description The control-plane view of one OTA. Connections are the masked shapes of the portal; nothing holds a secret, a ciphertext, a hash or a token. */
+        /** @description The control-plane view of one OTA. Connections are the masked shapes of the portal; nothing holds a secret, a ciphertext, a hash or a token. Since PBE-082 (M7) it also holds the OTA's supply sources with their per-tenant state (`supplySources`) and its daily limit of tickets paid from Velexis's wallet (`supplyDailyLimit`, `0` until staff set one). The API always answers both; they are not in `required`, so that a client written before them keeps working (Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it). */
         AdminTenantDetail: {
             tenant: components["schemas"]["AdminTenant"];
             /** @description The active members, oldest first. */
@@ -4967,6 +5032,9 @@ export interface components {
             recentJobs: components["schemas"]["AdminProvisioningJob"][];
             /** @description The last 50 audit rows of the OTA, newest first. */
             recentAudit: components["schemas"]["AuditEntry"][];
+            /** @description The OTA's supply sources (M7, PBE-082): every Velexis source, which serves every OTA, and the OTA's own, ordered by supplier, environment (`test` first), whose account (Velexis's first) and id. */
+            supplySources?: components["schemas"]["AdminTenantSupplySource"][];
+            supplyDailyLimit?: components["schemas"]["AdminSupplyDailyLimit"];
         };
         /** @description The fields to change; at least one. `null` clears the notes or the legal name. */
         UpdateAdminTenantRequest: {
@@ -5503,6 +5571,52 @@ export interface components {
              */
             retiredAt: string | null;
             source: components["schemas"]["AdminSupplySource"];
+        };
+        /** @description One supply source of an OTA as Velexis staff see it (M7, PBE-082; plan §4.4): one of Velexis's sources, which serve every OTA, or one of the OTA's own, with its current supply id, the OTA's per-tenant state and the levels that may stop it. Never a credential, a balance or a stop's reason. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        AdminTenantSupplySource: {
+            id: components["schemas"]["SupplySourceId"];
+            /** @description The supplier (`platform.suppliers.id`), for example `amadeus` or `pkfare`. */
+            supplierId: string;
+            environment: components["schemas"]["Environment"];
+            /**
+             * @description Whose account the source uses; `velexis` serves every OTA, `tenant` is the OTA's own account.
+             * @enum {string}
+             */
+            credentialSource: "velexis" | "tenant";
+            /** @description The source's current supply id; `null` only for a source the registry left without one. */
+            supplyId: components["schemas"]["SupplyId"] | null;
+            /** @description The per-tenant switch (`adminSetSupplySourceState`). `false` for a Velexis source on which the OTA has no connection yet: a Velexis source is off for an OTA until staff switch it on. */
+            salesEnabled: boolean;
+            /** @description The OTA's connection on the source (`sc_…`); `null` when it has none. */
+            connectionId: string | null;
+            /** @description The status of that connection; `disabled` is the emergency stop of `adminSetConnectionStatus`, which serves nothing. `null` without a connection. */
+            connectionStatus: ("pending_verification" | "active" | "invalid_credentials" | "disabled") | null;
+            /** @description The supplier's global switch in the environment (`platform.supplier_environments`). */
+            supplierSalesEnabled: boolean;
+            /** @description Who stopped the source for every OTA: `staff`, `wallet_watch` (the balance fell under the floor) or `balance_refusal` (the supplier refused a ticket for the balance); `null` without a stop. */
+            salesStop: ("staff" | "wallet_watch" | "balance_refusal") | null;
+            /** @description Whether the source sells for the OTA now: an `active` connection switched on, the supplier switched on in the environment and no stop. The OTA's own choice is milestone M8 and allows every source until then. */
+            sells: boolean;
+        };
+        /** @description The per-tenant state to set, with the reason. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        SetSupplySourceStateRequest: {
+            /** @description `true` switches the source on for the OTA, `false` off. */
+            salesEnabled: boolean;
+            reason: components["schemas"]["AdminReason"];
+        };
+        /**
+         * @description An OTA's daily limit: an amount in minor units of the currency of Velexis's PKFare wallet (the supplier account's wallet currency), per UTC calendar day. `0`, the default, pays no ticket from the wallet. At most 9007199254740991, the largest integer a JSON number holds exactly. The upper bound is Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+         * @example 250000
+         */
+        SupplyDailyLimitAmount: number;
+        /** @description The OTA's new daily limit, with the reason. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        SetSupplyDailyLimitRequest: {
+            amount: components["schemas"]["SupplyDailyLimitAmount"];
+            reason: components["schemas"]["AdminReason"];
+        };
+        /** @description An OTA's daily limit of tickets paid from Velexis's wallet (`adminSetSupplyDailyLimit`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        AdminSupplyDailyLimit: {
+            amount: components["schemas"]["SupplyDailyLimitAmount"];
         };
         /**
          * @description Velexis Amadeus account id (`ama_` + ULID).
@@ -6428,7 +6542,7 @@ export interface components {
          */
         AmadeusOfficeRowId: string;
         /**
-         * @description The supply source (`ssr_…`, `source.id` of `adminResolveSupplyId`), never a supply id; an unknown id answers `404 NOT_FOUND`.
+         * @description The supply source (`ssr_…`: `source.id` of `adminResolveSupplyId`, or `id` of a `supplySources` item of `adminGetTenant`), never a supply id; an unknown id answers `404 NOT_FOUND`.
          * @example ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
          */
         SupplySourceId: components["schemas"]["SupplySourceId"];
@@ -11105,7 +11219,38 @@ export interface operations {
                      *           },
                      *           "createdAt": "2026-10-14T09:00:00Z"
                      *         }
-                     *       ]
+                     *       ],
+                     *       "supplySources": [
+                     *         {
+                     *           "id": "ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R",
+                     *           "supplierId": "amadeus",
+                     *           "environment": "test",
+                     *           "credentialSource": "velexis",
+                     *           "supplyId": "sup_7K2M9Q4W8X3T6P1N",
+                     *           "salesEnabled": true,
+                     *           "connectionId": "sc_01JA2ZB9C3E7G1J5M9Q3S7V1X5",
+                     *           "connectionStatus": "active",
+                     *           "supplierSalesEnabled": true,
+                     *           "salesStop": null,
+                     *           "sells": true
+                     *         },
+                     *         {
+                     *           "id": "ssr_01JC9T4M8Q2S6V0X4Z8B2D6F0H",
+                     *           "supplierId": "pkfare",
+                     *           "environment": "test",
+                     *           "credentialSource": "velexis",
+                     *           "supplyId": "sup_3HQ8V1C6ZT9M2K5R",
+                     *           "salesEnabled": false,
+                     *           "connectionId": null,
+                     *           "connectionStatus": null,
+                     *           "supplierSalesEnabled": false,
+                     *           "salesStop": null,
+                     *           "sells": false
+                     *         }
+                     *       ],
+                     *       "supplyDailyLimit": {
+                     *         "amount": 0
+                     *       }
                      *     }
                      */
                     "application/json": components["schemas"]["AdminTenantDetail"];
@@ -11500,6 +11645,125 @@ export interface operations {
                 };
             };
             412: components["responses"]["PreconditionFailed"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminSetSupplySourceState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The OTA (`id` of `adminListTenants`); an unknown id answers `404 NOT_FOUND`.
+                 * @example ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+                 */
+                tenantId: components["parameters"]["AdminTenantId"];
+                /**
+                 * @description The supply source (`ssr_…`: `source.id` of `adminResolveSupplyId`, or `id` of a `supplySources` item of `adminGetTenant`), never a supply id; an unknown id answers `404 NOT_FOUND`.
+                 * @example ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
+                 */
+                supplySourceId: components["parameters"]["SupplySourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "salesEnabled": true,
+                 *       "reason": "First OTA on the test wallet after the pilot sign-off."
+                 *     }
+                 */
+                "application/json": components["schemas"]["SetSupplySourceStateRequest"];
+            };
+        };
+        responses: {
+            /** @description The source as `adminGetTenant` shows it for the OTA, with its new per-tenant state. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R",
+                     *       "supplierId": "pkfare",
+                     *       "environment": "test",
+                     *       "credentialSource": "velexis",
+                     *       "supplyId": "sup_7K2M9Q4W8X3T6P1N",
+                     *       "salesEnabled": true,
+                     *       "connectionId": "sc_01JC9T3A2B4C6D8E0F2G4H6J8K",
+                     *       "connectionStatus": "active",
+                     *       "supplierSalesEnabled": true,
+                     *       "salesStop": null,
+                     *       "sells": true
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminTenantSupplySource"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminUnauthenticated"];
+            404: components["responses"]["NotFound"];
+            /** @description Switching the source on: the OTA has no connection on this Velexis Amadeus source (`details.reason = no_connection`), or its connection of the supplier and environment is on another source (`details.reason = other_source`). Possible codes: CONFLICT. */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminSetSupplyDailyLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The OTA (`id` of `adminListTenants`); an unknown id answers `404 NOT_FOUND`.
+                 * @example ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+                 */
+                tenantId: components["parameters"]["AdminTenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "amount": 250000,
+                 *       "reason": "Pilot limit agreed with the OTA for the first live week."
+                 *     }
+                 */
+                "application/json": components["schemas"]["SetSupplyDailyLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description The OTA's daily limit after the change. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "amount": 250000
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminSupplyDailyLimit"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminUnauthenticated"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -13315,7 +13579,7 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description The supply source (`ssr_…`, `source.id` of `adminResolveSupplyId`), never a supply id; an unknown id answers `404 NOT_FOUND`.
+                 * @description The supply source (`ssr_…`: `source.id` of `adminResolveSupplyId`, or `id` of a `supplySources` item of `adminGetTenant`), never a supply id; an unknown id answers `404 NOT_FOUND`.
                  * @example ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
                  */
                 supplySourceId: components["parameters"]["SupplySourceId"];

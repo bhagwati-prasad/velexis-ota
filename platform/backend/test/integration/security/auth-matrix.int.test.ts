@@ -721,6 +721,34 @@ describe("the auth matrix of the platform API", () => {
     expect([observed["owner"], observed["admin"]]).toEqual(["401 UNAUTHENTICATED", "401 UNAUTHENTICATED"]);
   });
 
+  it.each(["adminSetSupplySourceState", "adminSetSupplyDailyLimit"] as const)(
+    "[PBE-082 AC1] lets only an active platform admin call %s: every other caller is refused with 401",
+    (operationId) => {
+      // The per-tenant switch of a supply source and the OTA's daily limit (api-inventory-admin.md §3): admin
+      // operations with a reason and without a step-up. Written out here rather than taken from expectedAnswer, so the
+      // row cannot pass by a change of the matrix's own rules.
+      const row = ROWS.find((each) => each.operation.operationId === operationId);
+      expect([row?.operation.scope, row?.gate, row?.stepUp]).toEqual([
+        "platform_admin",
+        { kind: "admin" },
+        false,
+      ]);
+      const admins: readonly Caller[] = ["platformAdmin", "platformAdminWithoutStepUp"];
+
+      const observed = Object.fromEntries(
+        CALLERS.map((caller) => [caller, answers.get(operationId)?.get(caller)]),
+      );
+
+      expect(observed).toEqual(
+        Object.fromEntries(
+          CALLERS.map((caller) => [caller, admins.includes(caller) ? "allowed" : "401 UNAUTHENTICATED"]),
+        ),
+      );
+      // The OTA's own owner and admin are portal callers: their tokens never open the admin route.
+      expect([observed["owner"], observed["admin"]]).toEqual(["401 UNAUTHENTICATED", "401 UNAUTHENTICATED"]);
+    },
+  );
+
   it("[PBE-062 AC3] pending-operations.ts is empty: every operation of the document is bound (the M5 exit of PADR-0016)", () => {
     expect(PENDING_OPERATIONS).toEqual([]);
     // A bound route answers its guards; an unbound one would answer Express's 404 without the error envelope.

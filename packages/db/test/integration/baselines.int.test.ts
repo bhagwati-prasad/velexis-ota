@@ -18,7 +18,9 @@
 //     0007_add_reconciliation_tables.sql (PBE-090), the four reconciliation tables, of which the OTA role may read and
 //     write nothing and on whose case events the platform role may only read and insert, and
 //     0008_guard_supply_sources.sql (PBE-080), the guards of the supply registry and no table, after which the platform
-//     role may only read and insert supply ids and set their retired_at;
+//     role may only read and insert supply ids and set their retired_at, and
+//     0009_add_tenant_supply_daily_limit.sql (PBE-082), one column of
+//     tenants and no table, which the OTA role reads under its table-level SELECT on tenants (no grant is added);
 //   - the tenant set is applied to tenant_alpha through the runner library (readMigrationFiles, recordMigration)
 //     in one provisioning transaction as velexis_provisioner (db README §3; migrateTenantSchema of X-013 replaces
 //     this helper). The tenant folder also holds 0002_add_mvp_tenant_deltas.sql (OBE-008), so its 2 tables are
@@ -97,6 +99,15 @@ const MIGRATION_0003 = {
 /** Platform migration 0004 (FIX-W42-PLATFORM): one column of `plans` (`price_warnings`), no table. */
 const MIGRATION_0004 = {
   file: "0004_add_plan_price_warnings.sql",
+};
+/**
+ * Platform migration 0009 (PBE-082): one column of `tenants` (`supply_daily_limit_minor`, an OTA's daily limit of
+ * tickets paid from Velexis's wallet, 0 by default), no table and no grant: the OTA role's table-level SELECT on
+ * `tenants` (R__ota_read_access.sql) covers it, as OBE-177 reads it with the cached tenant row.
+ */
+const MIGRATION_0009 = {
+  file: "0009_add_tenant_supply_daily_limit.sql",
+  column: "supply_daily_limit_minor",
 };
 /**
  * Platform migration 0005 (PBE-078): the four tables of the supply registry (platform/docs/data-model.md §4.11). The
@@ -676,6 +687,12 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       await readFile(join(REPO, "platform/backend/migrations/platform", MIGRATION_0007.file), "utf8"),
     );
     expect(migration0007Tables).toEqual(MIGRATION_0007.tables);
+    // 0009 (PBE-082) adds a column of tenants and no table.
+    expect(
+      createdTables(
+        await readFile(join(REPO, "platform/backend/migrations/platform", MIGRATION_0009.file), "utf8"),
+      ),
+    ).toEqual([]);
     expect(await tablesOf("platform")).toEqual(
       [
         ...platformTables,
@@ -822,6 +839,10 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
     expect(plans).toEqual([{ code: "early_access" }, { code: "starter" }]);
     const { rows: tenants } = await ota.query("SELECT key, schema_name, status FROM platform.tenants");
     expect(tenants).toEqual([{ key: "alpha", schema_name: TENANT, status: "provisioning" }]);
+    // 0009 (PBE-082): the OTA's daily limit, 0 by default, is readable under the table-level SELECT, with no grant of
+    // its own (an int8, which the pg client reads as a string).
+    const { rows: limits } = await ota.query(`SELECT ${MIGRATION_0009.column} FROM platform.tenants`);
+    expect(limits).toEqual([{ [MIGRATION_0009.column]: "0" }]);
 
     const { rows: accounts } = await ota.query(
       `SELECT ${OTA_READABLE_ACCOUNT_COLUMNS.join(", ")} FROM platform.accounts`,
@@ -1684,6 +1705,7 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       ["platform", MIGRATION_0006.file, "applied"],
       ["platform", MIGRATION_0007.file, "applied"],
       ["platform", MIGRATION_0008.file, "applied"],
+      ["platform", MIGRATION_0009.file, "applied"],
       ["platform", "R__ota_read_access.sql", "applied"],
       ["reference", "0001_baseline.sql", "applied"],
     ]);

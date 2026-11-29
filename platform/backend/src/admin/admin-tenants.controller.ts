@@ -5,7 +5,9 @@
 // (SuspensionService), and since PBE-105 the staff settings of an OTA's Velexis Amadeus connection
 // (`adminUpdateAmadeusConnection`, SupplierConnectionsModule's ConnectionsService: the ticketing defaults and
 // monitored queues, with `If-Match`; the answer is the connection as adminGetTenant shows it,
-// AdminTenantsService.connectionOf, with its version in `ETag`). Every operation is `x-scope: platform_admin`, so
+// AdminTenantsService.connectionOf, with its version in `ETag`), and since PBE-082 the per-tenant switch of a supply
+// source and the OTA's daily limit (`adminSetSupplySourceState`, `adminSetSupplyDailyLimit`: SupplierConnectionsModule's
+// TenantSupplyService, each with a reason). Every operation is `x-scope: platform_admin`, so
 // AdminAuthGuard checks the admin token and re-reads the account first; the reasons of the **reason** operations were
 // checked by the validation interceptor.
 // Thin: each handler binds its operation, reads the validated request, makes one service call and maps its rows with
@@ -30,6 +32,11 @@ import {
 } from "../supplier-connections/connections.service";
 import type { AmadeusConnection } from "../supplier-connections/supplier-connections.repository";
 import {
+  TenantSupplyService,
+  type AdminSupplyDailyLimit,
+  type AdminTenantSupplySource,
+} from "../supplier-connections/tenant-supply.service";
+import {
   SuspensionService,
   type ConnectionKind,
   type ConnectionTargetStatus,
@@ -52,6 +59,8 @@ export type MigrateTenantRequest = components["schemas"]["MigrateTenantRequest"]
 export type SetConnectionStatusRequest = components["schemas"]["SetConnectionStatusRequest"];
 export type TenantLifecycleAccepted = components["schemas"]["TenantLifecycleAccepted"];
 export type AdminProvisioningJobResult = components["schemas"]["AdminProvisioningJobResult"];
+export type SetSupplySourceStateRequest = components["schemas"]["SetSupplySourceStateRequest"];
+export type SetSupplyDailyLimitRequest = components["schemas"]["SetSupplyDailyLimitRequest"];
 
 /** The part of the Express response the handlers write. */
 interface HeaderTarget {
@@ -69,6 +78,7 @@ export class AdminTenantsController {
     private readonly suspensions: SuspensionService,
     private readonly migrations: MigrateService,
     private readonly connections: ConnectionsService,
+    private readonly tenantSupply: TenantSupplyService,
     config: ConfigService<PlatformBackendConfig, true>,
   ) {
     this.baseDomain = config.get("STOREFRONT_BASE_DOMAIN", { infer: true });
@@ -195,6 +205,36 @@ export class AdminTenantsController {
     );
     res.setHeader("ETag", etagOf(row.version));
     return this.tenants.connectionOf(tenantId, { kind: "amadeus", connection: row });
+  }
+
+  @Post(":tenantId/supply-sources/:supplySourceId/state")
+  @HttpCode(200)
+  @OpenApiOperation("adminSetSupplySourceState")
+  adminSetSupplySourceState(
+    @AccessToken() token: AccessTokenClaims,
+    @Validated("path") path: RequestParameters,
+    @Validated("body") body: SetSupplySourceStateRequest,
+  ): Promise<AdminTenantSupplySource> {
+    return this.tenantSupply.setSourceState(
+      token.sub,
+      path["tenantId"] as string,
+      path["supplySourceId"] as string,
+      { salesEnabled: body.salesEnabled, reason: body.reason },
+    );
+  }
+
+  @Post(":tenantId/supply-daily-limit")
+  @HttpCode(200)
+  @OpenApiOperation("adminSetSupplyDailyLimit")
+  adminSetSupplyDailyLimit(
+    @AccessToken() token: AccessTokenClaims,
+    @Validated("path") path: RequestParameters,
+    @Validated("body") body: SetSupplyDailyLimitRequest,
+  ): Promise<AdminSupplyDailyLimit> {
+    return this.tenantSupply.setDailyLimit(token.sub, path["tenantId"] as string, {
+      amount: body.amount,
+      reason: body.reason,
+    });
   }
 
   /** The `202` answer of a suspend or resume. */

@@ -585,6 +585,16 @@ describe("adminGetTenant", () => {
       expect(errorOf(missing).code).toBe("NOT_FOUND");
     }
   });
+
+  it("[PBE-082 AC3] answers a new OTA's daily limit 0, and no supply source while the registry holds none", async () => {
+    // This file writes no supply source, and a migrated empty database has none (0005 fills only the rows of its
+    // day), so the platform admin's tenant page shows its empty state. tenant-supply.int.test.ts lists real sources.
+    const { tenant } = await insertOta(pool);
+    const res = await t.http.get(`/v1/admin/tenants/${tenant.id}`).set(await adminHeaders());
+    expect(res.status).toBe(200);
+    expectResponseToMatch("adminGetTenant", res, { document: "platform" });
+    expect(res.body).toMatchObject({ supplySources: [], supplyDailyLimit: { amount: 0 } });
+  });
 });
 
 describe("adminUpdateTenant", () => {

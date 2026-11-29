@@ -702,6 +702,18 @@
       "purpose": "Set the ticketing defaults and monitored queues of an OTA's Velexis Amadeus connection [Admin tenants; platform_admin]"
     },
     {
+      "method": "POST",
+      "path": "/v1/admin/tenants/{tenantId}/supply-sources/{supplySourceId}/state",
+      "operationId": "adminSetSupplySourceState",
+      "purpose": "Switch one supply source on or off for one OTA [Admin tenants; platform_admin]"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/tenants/{tenantId}/supply-daily-limit",
+      "operationId": "adminSetSupplyDailyLimit",
+      "purpose": "Set an OTA's daily limit of tickets paid from Velexis's wallet [Admin tenants; platform_admin]"
+    },
+    {
       "method": "GET",
       "path": "/v1/admin/provisioning-jobs",
       "operationId": "adminListProvisioningJobs",

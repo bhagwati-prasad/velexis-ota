@@ -1700,6 +1700,10 @@ export interface PlatformTenants {
    * Environment of the hosted storefront and edge requests: test until the OTA goes live.
    */
   storefront_environment: Generated<string>;
+  /**
+   * Daily limit of tickets paid from Velexis's wallet for the OTA: minor units of the currency of Velexis's PKFare wallet, per UTC calendar day, counting the expected debits of the orders whose payment was requested that day; 0 (the default) pays no ticket from the wallet; set by adminSetSupplyDailyLimit, enforced by the OTA backend before the capture.
+   */
+  supply_daily_limit_minor: Generated<Int8>;
   support_email: string | null;
   suspended_at: Timestamp | null;
   suspension_reason: string | null;

@@ -11,6 +11,10 @@
 //   CredentialSubmissionsService of CredentialSubmissionsModule; the settings update `updateAmadeusConnection`,
 //   PBE-040, over ConnectionsService). ConnectionsService is exported too, for the staff settings of a Velexis
 //   connection on AdminTenantsController (`adminUpdateAmadeusConnection`, PBE-105).
+// - Since PBE-082 it also holds the per-tenant supply switch and the OTA's daily limit (TenantSupplyService over
+//   TenantSupplyRepository), exported for AdminTenantsController (`adminSetSupplySourceState`,
+//   `adminSetSupplyDailyLimit`) and AdminTenantsService (the sources of `adminGetTenant`). TenantSupplyRepository
+//   writes one column of `tenants`, the daily limit (`supply_daily_limit_minor`, migration 0009).
 // - Since PBE-054 it also holds the live office (LiveOfficeService): the portal's `requestLiveAmadeus` on
 //   ConnectionsController, and the `amadeus.live_ready` e-mail that AmadeusOfficesService queues when it assigns a live
 //   office (NotificationsModule's OutboxService, as the ops alerts of the request).
@@ -45,11 +49,14 @@ import { SupplierConnectionsRepository } from "./supplier-connections.repository
 import { SupplyIdsService } from "./supply-ids.service";
 import { SupplySourcesRepository } from "./supply-sources.repository";
 import { SupplySources } from "./supply-sources.service";
+import { TenantSupplyRepository } from "./tenant-supply.repository";
+import { TenantSupplyService } from "./tenant-supply.service";
 import { VerificationProcessor } from "./verification.processor";
 
 /**
- * The repositories of the module's tables, with the supply registry's sources and ids (PBE-080), and SupplySources,
- * the one writer of a new source and its supply ids, which the API and the worker share.
+ * The repositories of the module's tables, with the supply registry's sources and ids (PBE-080), SupplySources, the
+ * one writer of a new source and its supply ids, which the API and the worker share, and the per-tenant reads and
+ * writes of the supply registry with the OTA's daily limit (TenantSupplyRepository, PBE-082).
  */
 const REPOSITORIES = [
   AmadeusAccountsRepository,
@@ -58,6 +65,7 @@ const REPOSITORIES = [
   SupplySourcesRepository,
   SupplyIdGenerator,
   SupplySources,
+  TenantSupplyRepository,
 ];
 
 /**
@@ -95,8 +103,15 @@ export class SupplierConnectionsModule {
         AmadeusCredentialsService,
         LiveOfficeService,
         SupplyIdsService,
+        TenantSupplyService,
       ],
-      exports: [AmadeusAccountsService, AmadeusOfficesService, ConnectionsService, SupplyIdsService],
+      exports: [
+        AmadeusAccountsService,
+        AmadeusOfficesService,
+        ConnectionsService,
+        SupplyIdsService,
+        TenantSupplyService,
+      ],
     };
   }
 

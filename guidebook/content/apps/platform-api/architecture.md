@@ -70,7 +70,9 @@ platform-er
   [[supply-case|`supply_cases`]] and the append-only `supply_case_events`), `0008_guard_supply_sources.sql` (PBE-080:
   the guards of the supply registry: a `tenant` connection on its own OTA's source, an account on a `velexis` source of
   `amadeus`, a source's owner fixed, and an append-only id history, `ON DELETE RESTRICT`; and the fill of the rows
-  written since `0005`), repeatable `R__ota_read_access.sql`; the next free number is `0009`, PBE-082's) and the structure of `reference`
+  written since `0005`), `0009_add_tenant_supply_daily_limit.sql` (PBE-082: the OTA's daily limit of tickets paid from
+  Velexis's wallet, `tenants.supply_daily_limit_minor`, 0 by default), repeatable `R__ota_read_access.sql`; the next
+  free number is `0010`) and the structure of `reference`
   (`repo:platform/backend/migrations/reference`; data loaded by `pnpm db:seed:reference`). It reads
   `reference.currencies`, `countries`, `time_zones`. It has **no** privilege on tenant schemas - `tenantTx` belongs to
   the OTA backend. Generated Kysely types:

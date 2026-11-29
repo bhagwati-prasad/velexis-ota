@@ -15,7 +15,9 @@
 // - adminGetTenant (`get`): the OTA, its active members (oldest first), its pending invitations (newest first), the
 //   subscription the portal shows (`null` when there is none), its Amadeus and payment connections (`test` before
 //   `live`; as the portal's lists show them: an `api_keys` connection with its webhook URL, PBE-057, and each with its
-//   `pendingSubmission`, FIX-W39-PLATFORM), its domains, its last 20 jobs and its last 50 audit rows (newest first). An
+//   `pendingSubmission`, FIX-W39-PLATFORM), its domains, its last 20 jobs and its last 50 audit rows (newest first),
+//   and since PBE-082 its supply sources with their levels (SupplierConnectionsModule's TenantSupplyService) and its
+//   daily limit of tickets paid from Velexis's wallet (`tenants.supply_daily_limit_minor` of the tenant row). An
 //   unknown id, or a tenant being deprovisioned or deleted (no `TenantStatus`), answers `404 NOT_FOUND`.
 // - adminSetConnectionStatus's answer (`connectionOf`): the switched connection mapped the same way, with its
 //   `pendingSubmission` (FIX-W39-PLATFORM, lead decision (2k) of 2026-11-02). adminUpdateAmadeusConnection (PBE-105)
@@ -55,6 +57,7 @@ import {
   type AmadeusConnection,
   type SupplierConnectionView,
 } from "../supplier-connections/supplier-connections.repository";
+import { TenantSupplyService, toSupplyDailyLimit } from "../supplier-connections/tenant-supply.service";
 import { TenantsRepository, type TenantAdminChanges } from "../tenants/tenants.repository";
 import {
   notesOf,
@@ -141,6 +144,7 @@ export class AdminTenantsService {
     private readonly submissions: CredentialSubmissionsService,
     private readonly domains: DomainsRepository,
     private readonly jobs: ProvisioningJobsRepository,
+    private readonly tenantSupply: TenantSupplyService,
     private readonly audit: AuditService,
     private readonly invalidations: InvalidationPublisher,
     private readonly clock: Clock,
@@ -197,6 +201,7 @@ export class AdminTenantsService {
     const domains = await this.domains.listForTenant(tenantId);
     const jobs = await this.jobs.recentForTenant(tenantId, RECENT_JOBS_LIMIT);
     const auditRows = await this.audit.recentForTenant(this.db, tenantId, RECENT_AUDIT_LIMIT);
+    const supplySources = await this.tenantSupply.sources(tenantId);
     return {
       tenant: toAdminTenant(row, this.baseDomain),
       members: members.map(toMember),
@@ -211,6 +216,8 @@ export class AdminTenantsService {
       domains: domains.map((domain) => toDomain(domain, this.baseDomain, this.storefrontAddresses)),
       recentJobs: jobs.map(toAdminProvisioningJob),
       recentAudit: auditRows.map(toAuditEntry),
+      supplySources,
+      supplyDailyLimit: toSupplyDailyLimit(row.supply_daily_limit_minor),
     };
   }
 

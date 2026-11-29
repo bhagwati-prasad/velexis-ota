@@ -781,6 +781,56 @@ const COVERAGE: readonly CoverageRow[] = [
     },
   },
   {
+    // PBE-082: the per-tenant switch of a supply source. The first switch of a Velexis PKFare source creates the OTA's
+    // connection on it, which the OTA backend reads with the OTA's connections.
+    change: "per-tenant switch of a supply source",
+    operationId: "adminSetSupplySourceState",
+    publishes: ["connection"],
+    async arrange() {
+      const { tenant } = await ota();
+      const sourceId = ids.new("ssr");
+      await insertRow(pool, "supply_sources", {
+        id: sourceId,
+        supplier_id: "pkfare",
+        environment: "test",
+        credential_source: "velexis",
+      });
+      await insertRow(pool, "supply_source_ids", {
+        supply_id: "sup_0000000000082001",
+        supply_source_id: sourceId,
+      });
+      const headers = await adminHeaders();
+      return {
+        send: () =>
+          t.http
+            .post(`/v1/admin/tenants/${tenant.id}/supply-sources/${sourceId}/state`)
+            .set(headers)
+            .send({ salesEnabled: true, reason: REASON }),
+        status: 200,
+        events: [{ v: 1, type: "connection", tenantId: tenant.id }],
+      };
+    },
+  },
+  {
+    // PBE-082: the OTA's daily limit, a column of tenants that the OTA backend reads with the cached tenant row.
+    change: "daily limit of tickets paid from Velexis's wallet",
+    operationId: "adminSetSupplyDailyLimit",
+    publishes: ["tenant"],
+    async arrange() {
+      const { tenant } = await ota();
+      const headers = await adminHeaders();
+      return {
+        send: () =>
+          t.http
+            .post(`/v1/admin/tenants/${tenant.id}/supply-daily-limit`)
+            .set(headers)
+            .send({ amount: 125_000, reason: REASON }),
+        status: 200,
+        events: [{ v: 1, type: "tenant", id: tenant.id }],
+      };
+    },
+  },
+  {
     change: "payment connection statement descriptor",
     operationId: "updatePaymentConnection",
     publishes: ["connection"],

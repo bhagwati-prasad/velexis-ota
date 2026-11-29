@@ -117,6 +117,8 @@ describe("the baseline migrations", () => {
               ["0007_add_reconciliation_tables", "numbered", "expand", false],
               // The guards of the supply registry and the fill of the rows written since 0005 (PBE-080).
               ["0008_guard_supply_sources", "numbered", "expand", false],
+              // An OTA's daily limit of tickets paid from Velexis's wallet, a column of tenants (PBE-082).
+              ["0009_add_tenant_supply_daily_limit", "numbered", "expand", false],
             ]
           : []),
         ...(set === "tenant"

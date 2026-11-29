@@ -2,7 +2,7 @@
   "id": "platform-er",
   "type": "er",
   "title": "The platform schema",
-  "caption": "Tables of schema `platform` (migrations 0001-0008 under platform/backend/migrations/platform). Only the key and status columns are shown; see packages/db/src/generated/platform.ts for every column. The OTA role reads tenants, tenant_domains, api_keys, api_key_tenant_grants, tenant_memberships, plans, supplier_connections, payment_provider_connections, amadeus_accounts, amadeus_offices and some columns of accounts, and since 0005 and 0006 listed columns of supplier_environments, supply_sources, supply_source_ids and supplier_accounts (never suppliers or supplier_wallet_readings, and nothing of the reconciliation tables of 0007).",
+  "caption": "Tables of schema `platform` (migrations 0001-0009 under platform/backend/migrations/platform). Only the key and status columns are shown; see packages/db/src/generated/platform.ts for every column. The OTA role reads tenants, tenant_domains, api_keys, api_key_tenant_grants, tenant_memberships, plans, supplier_connections, payment_provider_connections, amadeus_accounts, amadeus_offices and some columns of accounts, and since 0005 and 0006 listed columns of supplier_environments, supply_sources, supply_source_ids and supplier_accounts (never suppliers or supplier_wallet_readings, and nothing of the reconciliation tables of 0007).",
   "entities": [
     {
       "id": "accounts",
@@ -194,6 +194,10 @@
         {
           "name": "storefront_environment",
           "type": "test|live"
+        },
+        {
+          "name": "supply_daily_limit_minor",
+          "type": "bigint (0009, daily limit, default 0)"
         },
         {
           "name": "live_enabled_at",

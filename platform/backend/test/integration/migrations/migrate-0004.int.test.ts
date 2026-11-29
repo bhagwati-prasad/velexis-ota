@@ -50,6 +50,7 @@ const LATER_IDS = [
   "0006_add_supplier_accounts",
   "0007_add_reconciliation_tables",
   "0008_guard_supply_sources",
+  "0009_add_tenant_supply_daily_limit",
 ] as const;
 /** The first number of this file's plans (`plan_<n>`), away from the other test files'. */
 const FIRST_PLAN = 9_420;

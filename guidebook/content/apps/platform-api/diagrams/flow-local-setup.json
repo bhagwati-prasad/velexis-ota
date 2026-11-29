@@ -20,7 +20,7 @@
       "title": "Migrate and load reference data",
       "actor": "Developer",
       "body": "`pnpm db:migrate` (platform and reference migrations as `velexis_migrator`), then `pnpm db:seed:reference`.",
-      "expect": "`select id, status from platform.schema_migrations order by id;` lists 0001-0007 applied."
+      "expect": "`select id, status from platform.schema_migrations order by id;` lists 0001-0009 applied."
     },
     {
       "title": "Start the Amadeus stub and seed",

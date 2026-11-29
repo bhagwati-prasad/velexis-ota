@@ -396,6 +396,9 @@ const ADMIN_REASON_OPERATIONS: readonly PlatformOperationId[] = [
   "adminResetAccountMfa",
   "adminGrantAdmin",
   "adminRevokeAdmin",
+  // PBE-082: the per-tenant switch of a supply source and the OTA's daily limit (PADR-0020 items 1 and 17).
+  "adminSetSupplySourceState",
+  "adminSetSupplyDailyLimit",
 ];
 const ACCOUNT_ID = "acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X";
 const SETTLEMENT_ID = "stl_01JD9W3Y7A1C5E9G3J7M1Q5S9V";
