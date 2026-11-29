@@ -6,7 +6,8 @@
 //
 // The declaration states what the code does today, one value per row of plan §4.2, with the code behind each value
 // (amadeus.adapter.test.ts pins them). Proposed (lead), made after the owner's go for wave 73 and named in the wave's
-// report, where the owner may change it: the value of each row below.
+// report, where the owner may change it: the value of each row below. 2026-11-29: accepted with the owner's go for wave
+// 74 ("keep the proposals").
 //
 //   Row                       Value             Today's code
 //   searchLimits.maxJourneys  6                 `FlightSearchAdvancedQuery.originDestinations` has `maxItems: 6` in the

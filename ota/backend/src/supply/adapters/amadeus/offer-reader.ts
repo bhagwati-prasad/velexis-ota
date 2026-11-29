@@ -11,6 +11,7 @@
 // look-up of src/supply/readers/ answers it for a row whose supplier is `amadeus`, and the Amadeus-only sites ask the
 // look-up for it behind a guard (OBE-118 steps 2 and 3). Proposed (lead), made after the owner's go for wave 73 and
 // named in the wave's report, where the owner may change it: the file's name and the name `AMADEUS_OFFER_READER`.
+// 2026-11-29: accepted with the owner's go for wave 74 ("keep the proposals").
 import type {
   CabinClass,
   NeutralBags,

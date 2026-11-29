@@ -65,7 +65,8 @@ const otaNeverImportsPlatform = {
  * `no-restricted-imports` repeats the patterns that the earlier blocks set for its files (ADR-0002's, and outside the
  * adapters the HTTP clients); lint-rules.test.ts proves it for each. Proposed (lead), made after the owner's go for
  * wave 73 and named in the wave's report, where the owner may change it: the exception of an adapter's unit tests from
- * rule 2 (X-060 step 1 excepts tests from rule 1 only) and the three rules' messages.
+ * rule 2 (X-060 step 1 excepts tests from rule 1 only) and the three rules' messages. 2026-11-29: accepted with the
+ * owner's go for wave 74 ("keep the proposals").
  */
 const ADAPTERS_ONLY =
   "Only the supplier adapters in src/supply/adapters/ make HTTP calls (OADR-0001 point 1, X-060): no fetch and no HTTP client elsewhere in the OTA backend's code.";
@@ -138,7 +139,8 @@ const importExpressionsOf = (/** @type {string} */ specifier, /** @type {string}
  * `file` is relative to ota/backend; `removedBy` names the task of phase D or E that removes the import. Proposed
  * (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it: the
  * list's name and form, and the three tasks of `src/bookings/booking-orchestrator.service.ts` (no block says which of
- * them takes its last adapter import away, so the import goes once all three have merged).
+ * them takes its last adapter import away, so the import goes once all three have merged). 2026-11-29: accepted with
+ * the owner's go for wave 74 ("keep the proposals").
  * @type {ReadonlyArray<{readonly file: string, readonly removedBy: readonly string[]}>}
  */
 export const ADAPTER_IMPORT_LIST = Object.freeze([

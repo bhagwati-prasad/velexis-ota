@@ -227,7 +227,7 @@ Rules from [`decisions.md`](decisions.md) §5 and [ADR-0003](adr/0003-six-compon
 | `rl:amadeus:cred:<credId>:<env>`, `rl:amadeus:ten:<tenantId>:<env>` | OTA backend | OTA backend | 2 s | Token buckets per credential set and per tenant |
 | `t:<tenantId>:<env>:…` | OTA backend | OTA backend | per use | per use (offer caches and other tenant state; db README §5) |
 
-The five keys of the supply registry (X-061), and the fields of their events `supplier`, `supplier_account` and `supply_source` with the patterns of `supplierId` and `environment` ([platform architecture §6.3](../../platform/docs/architecture.md#63-cache-invalidation-vxinvalidate)), are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it.
+The five keys of the supply registry (X-061), and the fields of their events `supplier`, `supplier_account` and `supply_source` with the patterns of `supplierId` and `environment` ([platform architecture §6.3](../../platform/docs/architecture.md#63-cache-invalidation-vxinvalidate)), are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 74 ("keep the proposals").
 
 ### Schema deltas named by the cross-cutting ADRs
 

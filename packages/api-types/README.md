@@ -226,7 +226,7 @@ The platform publishes `{ v: 1, type, …ids }` on the Redis channel `INVALIDATI
 | `supplier_account` | `id` | `sac_` + ULID |
 | `supply_source` | `id` | `ssr_` + ULID, never a supply id (`sup_`) |
 
-The last three (X-061) are the events of the supply registry; `ssr_` and `sac_` are prefixes of the platform's `PLATFORM_ID_PREFIXES`, which this package does not import, so `FIELDS` names them as it names `ten_`. Their field names, and the patterns of `supplierId` and `environment`, are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it.
+The last three (X-061) are the events of the supply registry; `ssr_` and `sac_` are prefixes of the platform's `PLATFORM_ID_PREFIXES`, which this package does not import, so `FIELDS` names them as it names `ten_`. Their field names, and the patterns of `supplierId` and `environment`, are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 74 ("keep the proposals").
 
 `InvalidationEvent` is the union and narrows on `type`; `INVALIDATION_TYPES` lists the types, `INVALIDATION_EVENT_SCHEMAS` has one closed schema per type, and `INVALIDATION_EVENT_SCHEMA` is the union (`oneOf`) for consumers that compile it themselves.
 

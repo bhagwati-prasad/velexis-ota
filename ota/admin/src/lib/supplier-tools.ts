@@ -20,7 +20,8 @@
 //
 // The API stays the authority: hiding is for clarity, and the five pages and the booking page check again on the
 // server. The words of the state and the place of its link (the dashboard) are Proposed (lead), made after the owner's
-// go for wave 73 and named in the wave's report, where the owner may change it.
+// go for wave 73 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's
+// go for wave 74 ("keep the proposals").
 //
 // Plain data, pure functions and a server-renderable component without state or hooks; its SDK import is a type only.
 import type { ConsoleStaffProfile } from "@velexis/ota-sdk";

@@ -22,7 +22,8 @@
 // events delete them (tenancy/platform-cache.ts), except `supply:id:`, which only its TTL ends: a supply id belongs
 // to one source for ever. Their key texts, the kind `credential` of `supplier:acct:` (`shared` for the other four)
 // and caching no "not found" under any of them are Proposed (lead), made after the owner's go for wave 73 and named
-// in the wave's report, where the owner may change it.
+// in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 74 ("keep the
+// proposals").
 //
 // Builders validate every part they put into a key (ids, environments, host names, hashes), so a key never holds a
 // `:` from user input or a raw secret where a hash belongs. Their errors name the part, never its value.

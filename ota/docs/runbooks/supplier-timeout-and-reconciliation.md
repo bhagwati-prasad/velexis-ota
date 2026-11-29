@@ -30,6 +30,8 @@ Nothing has to be restarted for an Amadeus outage, and no setting is changed dur
 | `/supplier-log` filtered by `outcome` or `httpStatus` | OTA admin | The OTA's Amadeus calls, their status, duration and error codes |
 | Orphans in the booking queue's read | OTA admin, `/queues/50?officeId=<office>&category=0`, "Read now" | PNRs on the queue that no booking of the OTA owns (§4.5) |
 
+*2026-11-29 (OBE-126):* a booking whose `supplier` names no adapter that the supply registry registers is queued by none of the scans. The reconcile scan reports each such booking that is not final: `bookings.unknown_source` at error level in the journal of `velexis-ota-worker` (the booking's id and the stored value only), and the staff alert `staff.manual_review` of kind `unknown_source`, at most once per booking and UTC day, whose text names no supplier and asks the OTA's staff to review the booking and contact Velexis support. Nothing on the booking changes. A failure of the report is logged as `bookings.unknown_source_scan_failed`.
+
 ## 3. First checks
 
 1. **Amadeus or Velexis?** If `/health/ready` of the API and the worker is `200` and the failures are `amadeus.call` warnings, the problem is on Amadeus's side or between. If readiness fails, follow [deployment §16](../../../docs/mvp/deployment-single-vm.md#16-incident-quick-reference) or [README §4](README.md#4-redis-lost-or-restarted-without-its-data) first.

@@ -6,13 +6,16 @@
 // - A site that holds a row dispatches by the row's supplier (`readStoredOffer`, `offerReaderOf`). A supplier
 //   without a reader is an internal error, never read with another reader.
 // - A site that reads an Amadeus answer or order without such a row asks for the Amadeus reader through
-//   `amadeusOfferReader`, a guard that refuses the data of any other supplier with an internal error.
+//   `amadeusOfferReader`, a guard that refuses the data of any other supplier with an internal error. 2026-11-29
+//   (OBE-127): `readCreatedOrder` no longer asks it: it moved into the Amadeus adapter's order reader, whose guard is
+//   written in place there, with the same message.
 //
 // Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change
 // it: this folder's name, the names `AMADEUS_SUPPLIER`, `offerReaderOf`, `readStoredOffer` and `amadeusOfferReader`,
 // both refusals as a plain `Error` (`500 INTERNAL_ERROR` at the edge, its message hidden) with the messages below, and
 // the data each guard checks (the source a search answer is stored under, an upsell's base offer, reconcile's priced
-// offer, and for the order sites their caller's supplier).
+// offer, and for the order sites their caller's supplier). 2026-11-29: accepted with the owner's go for wave 74 ("keep
+// the proposals").
 //
 // OBE-119 adds the priced-offer readers here, and OBE-134 the readers of booking snapshots.
 //

@@ -17,11 +17,14 @@
 // Where a booking's order is sent to Amadeus, the callers send `supplierOrderRefOf`'s reference, which for every booking
 // of this release is the Flight Order id; the shape of this file (the row helpers, the fragment and
 // `amadeusOrderColumns`) and that use are Proposed (lead), made after the owner's go for wave 73 and named in the
-// wave's report, where the owner may change it.
+// wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 74 ("keep the
+// proposals").
 //
 // Outside this file only the four job queries that OBE-126 rewrites still test `amadeus_order_id` for null: the
 // ticketing scan (ticketing.service.ts `dueBookingIds`), the sync scan (booking-sync.service.ts `dueBookingIds`), the
 // undecided cancellations (cancellation-state.ts) and the issuance after a late capture (payments.repository.ts).
+// 2026-11-29 (OBE-126): none does any more. Each of the five job queries selects by `supplier`, and the four that
+// test for an order use `hasSupplierOrderSql`.
 import { sql } from "@velexis/db";
 
 /** The supplier of the bookings that the previous release writes and that hold an order in `amadeus_order_id`. */

@@ -358,7 +358,8 @@ function accountSecret(account: PlatformAmadeusAccount): EncryptedSecret {
  * `connection_not_active`. Every call of the resolver and the supply registry read the row here and nowhere else. A
  * platform that cannot be read rejects with `503 SERVICE_UNAVAILABLE`, as `PlatformCache` does. Proposed (lead), made
  * after the owner's go for wave 73 and named in the wave's report, where the owner may change it: this one read, shared
- * by the resolver and the registry (OBE-112).
+ * by the resolver and the registry (OBE-112). 2026-11-29: accepted with the owner's go for wave 74 ("keep the
+ * proposals").
  */
 export async function readConnectionRow(
   cache: PlatformCache,

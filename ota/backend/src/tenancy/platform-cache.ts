@@ -46,6 +46,7 @@
 // `supply:id:` is never invalidated: a supply id belongs to one source for ever (a rotation adds an id and keeps the
 // old one resolving), so a `supply_source` event deletes only `supply:src:`. The key texts are Proposed (lead), made
 // after the owner's go for wave 73 and named in the wave's report, where the owner may change it (redis.keys.ts).
+// 2026-11-29: accepted with the owner's go for wave 74 ("keep the proposals").
 //
 // A `domain` invalidation also drops the storefront.get entries of the host's tenant, `t:<tenantId>:<env>:sf:*` of
 // both environments (lead decision (2g) of 2026-10-31, second batch, FIX-W38-OTA): they name the tenant's storefront

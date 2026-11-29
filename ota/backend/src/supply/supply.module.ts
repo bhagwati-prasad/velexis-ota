@@ -9,7 +9,8 @@
 // exporting the registry alone. Until phases D and E of the multi-supplier plan move the business modules onto the
 // engine, they keep calling `AmadeusClient` of `AmadeusModule`. Proposed
 // (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it: the
-// module on `TenancyModule.forApi()` only (no worker module yet) and the token `SUPPLIER_ADAPTERS`.
+// module on `TenancyModule.forApi()` only (no worker module yet) and the token `SUPPLIER_ADAPTERS`. 2026-11-29:
+// accepted with the owner's go for wave 74 ("keep the proposals").
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";

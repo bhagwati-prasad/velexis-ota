@@ -157,7 +157,8 @@ function warningsOf(value: unknown): Warning[] {
  * the caller knows it: the Amadeus offer reader reads the offers behind its guard, and another supplier's answer is
  * an internal error (OBE-118). The callers pass `amadeus` until bookings carry their source (OBE-125); a caller that
  * names none reads an Amadeus answer (the Amadeus tools, the sync, the tests). Proposed (lead), made after the owner's
- * go for wave 73 and named in the wave's report, where the owner may change it: `amadeus` as the default.
+ * go for wave 73 and named in the wave's report, where the owner may change it: `amadeus` as the default. 2026-11-29:
+ * accepted with the owner's go for wave 74 ("keep the proposals").
  */
 export function readCreatedOrder(
   body: unknown,

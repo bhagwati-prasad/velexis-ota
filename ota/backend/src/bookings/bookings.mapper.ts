@@ -324,7 +324,8 @@ function withoutRefundingPreview(fareRules: unknown): unknown {
  * offer reader reads the offers behind its guard, and another supplier's order is an internal error (OBE-118). A caller
  * that names none reads an Amadeus order, until bookings carry their source (OBE-125) and OBE-134 reads a snapshot
  * through the reader of its booking's supplier. Proposed (lead), made after the owner's go for wave 73 and named in
- * the wave's report, where the owner may change it: `amadeus` as the default.
+ * the wave's report, where the owner may change it: `amadeus` as the default. 2026-11-29: accepted with the owner's go
+ * for wave 74 ("keep the proposals").
  */
 export function customerOrderOf(
   input: CustomerOrderInput,
@@ -679,7 +680,8 @@ export function orderRecordsOf(data: unknown): OrderRecord[] {
  * Amadeus offer reader reads them behind its guard, and another supplier's snapshot is an internal error (OBE-118). A
  * caller that names none reads an Amadeus snapshot, until bookings carry their source (OBE-125) and OBE-134 reads a
  * snapshot through the reader of its booking's supplier. Proposed (lead), made after the owner's go for wave 73 and
- * named in the wave's report, where the owner may change it: `amadeus` as the default.
+ * named in the wave's report, where the owner may change it: `amadeus` as the default. 2026-11-29: accepted with the
+ * owner's go for wave 74 ("keep the proposals").
  */
 export function snapshotOffersOf(snapshot: unknown, supplier: string = AMADEUS_SUPPLIER): ParsedOffer[] {
   const reader = amadeusOfferReader(supplier);

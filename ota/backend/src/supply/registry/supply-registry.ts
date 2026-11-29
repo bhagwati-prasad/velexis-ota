@@ -23,7 +23,8 @@
 // source's adapter, so an unknown supplier fails there too. Proposed (lead), made after the owner's go for wave 73 and
 // named in the wave's report, where the owner may change it: the typed failure is the error class
 // `UnknownSupplierError` (an internal error, `500 INTERNAL_ERROR` if nothing catches it), and the answer of `sources`
-// is `{ sources, notOn }` with the members below.
+// is `{ sources, notOn }` with the members below. 2026-11-29: accepted with the owner's go for wave 74 ("keep the
+// proposals").
 //
 // `REGISTERED_SUPPLIERS` (OBE-126) names the suppliers whose adapter supply.module.ts registers, as plain data: the
 // reconcile scan of the bookings module reads it (ReconcileRepository.unknownSourceBookings) without the Nest module,

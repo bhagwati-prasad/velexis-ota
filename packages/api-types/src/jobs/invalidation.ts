@@ -75,7 +75,8 @@ export interface PlanInvalidation extends InvalidationBase<"plan"> {
  * A supplier's global state in one environment changed (`platform.supplier_environments`, PBE-081). Key
  * `supplier:<supplierId>:<env>`. The field names, and their patterns (`supplierId` as the CHECK of
  * `platform.suppliers.id`, `environment` `test` or `live`), are Proposed (lead), made after the owner's go for wave
- * 73 and named in the wave's report, where the owner may change it.
+ * 73 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave
+ * 74 ("keep the proposals").
  */
 export interface SupplierInvalidation extends InvalidationBase<"supplier"> {
   /** The supplier's id in `platform.suppliers`, e.g. `pkfare`. */
@@ -87,7 +88,7 @@ export interface SupplierInvalidation extends InvalidationBase<"supplier"> {
 /**
  * A Velexis supplier account changed (`platform.supplier_accounts`, PBE-084). Key `supplier:acct:<id>`. The field
  * name `id` is Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner
- * may change it.
+ * may change it. 2026-11-29: accepted with the owner's go for wave 74 ("keep the proposals").
  */
 export interface SupplierAccountInvalidation extends InvalidationBase<"supplier_account"> {
   /** Supplier account id (`sac_` + ULID). */
@@ -97,7 +98,8 @@ export interface SupplierAccountInvalidation extends InvalidationBase<"supplier_
 /**
  * A supply source's stop or current id changed (`platform.supply_sources`, `supply_source_ids`; PBE-080, PBE-081).
  * Key `supply:src:<id>`. The field name `id` is Proposed (lead), made after the owner's go for wave 73 and named in
- * the wave's report, where the owner may change it.
+ * the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 74 ("keep the
+ * proposals").
  */
 export interface SupplySourceInvalidation extends InvalidationBase<"supply_source"> {
   /** Supply source id (`ssr_` + ULID), never a supply id (`sup_`). */
@@ -174,7 +176,7 @@ const FIELDS = {
   supplierId: {
     // The CHECK `suppliers_id_ck` of platform.suppliers (migration 0005). This pattern and the enum of the
     // environment below are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report,
-    // where the owner may change it.
+    // where the owner may change it. 2026-11-29: accepted with the owner's go for wave 74 ("keep the proposals").
     type: "string",
     pattern: "^[a-z][a-z0-9]{1,31}$",
     description: "Supplier id (platform.suppliers.id), e.g. pkfare.",

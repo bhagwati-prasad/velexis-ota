@@ -260,7 +260,8 @@ interface AdapterImportEntry {
  * none but the two of LATER_ENTRIES. The wave integrator brings the list and this copy to the merged tree when X-060
  * merges (the block's note of 2026-11-28). Proposed (lead), made after the owner's go for wave 73 and named in the
  * wave's report, where the owner may change it: the copy also pins each entry's removers, so an entry whose removers
- * differ from the copy's fails (`listProblems`).
+ * differ from the copy's fails (`listProblems`). 2026-11-29: accepted with the owner's go for wave 74 ("keep the
+ * proposals").
  */
 const LIST_AT_MERGE: readonly AdapterImportEntry[] = [
   { file: "src/bookings/booking-changes.service.ts", removedBy: ["OBE-137"] },
