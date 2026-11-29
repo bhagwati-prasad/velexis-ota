@@ -39,7 +39,7 @@ import type {
   NeutralSegment,
   NeutralTravellerPricing,
 } from "../supply/interface";
-import { AMADEUS_SUPPLIER, amadeusOfferReader, readStoredOffer } from "../supply/readers";
+import { readStoredOffer } from "../supply/readers";
 import { tagsOf, type FacetRow, type FlightSearchHighlights } from "./facets";
 
 type Schemas = components["schemas"];
@@ -229,15 +229,10 @@ export type ParsedTravelerPricing = NeutralTravellerPricing;
 export type ParsedFee = NeutralFee;
 export type ParsedPrice = NeutralPrice;
 
-/**
- * The Amadeus offer reader, asked through the guard of src/supply/readers/ for the Amadeus supplier. Only the callers
- * that hand a reader to the priced-offer mapper's `confirmedOffersOf` use it, until OBE-119 dispatches them by the
- * priced offer's supplier, and the tests that read Amadeus offers. A site that holds a row reads it through the reader
- * of the row's supplier instead (`readStoredOffer`). Proposed (lead), made after the owner's go for wave 73 and named
- * in the wave's report, where the owner may change it: that this file keeps exporting `parseOffer` until OBE-119.
- */
-export const parseOffer = (payload: unknown): ParsedOffer | undefined =>
-  amadeusOfferReader(AMADEUS_SUPPLIER).readOffer(payload);
+// 2026-11-29 (OBE-119): this file no longer exports `parseOffer`, the Amadeus offer reader that OBE-118 kept here for
+// the callers of the priced-offer mapper's `confirmedOffersOf`. They read a priced offer through the priced-offer
+// reader of its supplier (src/supply/readers/ `pricedOfferReaderOf`), and the tests that read Amadeus offers take the
+// adapter's reader (`supply/adapters/amadeus/offer-reader.ts`), which unit tests may import (X-060 step 1).
 
 // ---- Summary columns -----------------------------------------------------------------------------------------------
 

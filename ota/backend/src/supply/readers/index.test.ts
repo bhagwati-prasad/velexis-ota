@@ -1,14 +1,23 @@
 // Unit tests of the look-up of src/supply/readers (OBE-118): a row's supplier picks its offer reader, a supplier
 // without one is an internal error, never read with another reader, and the Amadeus-only guard refuses the data of any
 // other supplier. The fake supplier (test/supply/fake-adapter.ts) has no reader in the look-up. The module is pure:
-// it imports the interface's types and the adapters' pure readers only.
+// it imports the interface's types and the adapters' pure readers only. 2026-11-29 (OBE-119): the priced-offer readers
+// joined the look-up (`pricedOfferReaderOf`), so the module imports the Amadeus priced-offer reader too (ruling T: the
+// expected import list changes by design).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FakeAdapter, FAKE_SUPPLIER } from "../../../test/supply/fake-adapter";
 import { APP_DIR } from "../../config";
 import { AMADEUS_OFFER_READER } from "../adapters/amadeus/offer-reader";
-import { AMADEUS_SUPPLIER, amadeusOfferReader, offerReaderOf, readStoredOffer } from "./index";
+import { AMADEUS_PRICED_OFFER_READER } from "../adapters/amadeus/priced-offer-reader";
+import {
+  AMADEUS_SUPPLIER,
+  amadeusOfferReader,
+  offerReaderOf,
+  pricedOfferReaderOf,
+  readStoredOffer,
+} from "./index";
 
 /** The first offer of the stub's recorded Flight Offers Search answer. */
 const AMADEUS_PAYLOAD = (
@@ -44,6 +53,23 @@ describe("the look-up from a row's supplier to its offer reader", () => {
   });
 });
 
+describe("the look-up from a priced offer's supplier to its priced-offer reader", () => {
+  it("answers the Amadeus priced-offer reader for an Amadeus priced offer [OBE-119 AC1]", () => {
+    expect(pricedOfferReaderOf(AMADEUS_SUPPLIER)).toBe(AMADEUS_PRICED_OFFER_READER);
+    expect(
+      pricedOfferReaderOf("amadeus").readPricingReply({ data: { flightOffers: [AMADEUS_PAYLOAD] } }),
+    ).toEqual(expect.objectContaining({ flightOffers: [AMADEUS_PAYLOAD] }));
+  });
+
+  it("refuses a supplier without a priced-offer reader: never another supplier's reader [OBE-119 AC1]", () => {
+    for (const supplier of [FAKE_SUPPLIER, "pkfare", "", "Amadeus"]) {
+      expect(() => pricedOfferReaderOf(supplier)).toThrow(
+        `no priced-offer reader reads the supplier ${JSON.stringify(supplier)}`,
+      );
+    }
+  });
+});
+
 describe("the guard of the Amadeus-only sites", () => {
   it("answers the Amadeus reader for Amadeus data and refuses any other supplier's [OBE-118 AC1]", () => {
     expect(amadeusOfferReader(AMADEUS_SUPPLIER)).toBe(AMADEUS_OFFER_READER);
@@ -64,6 +90,7 @@ describe("the module", () => {
     ]);
     expect(imports).toEqual([
       ["value", "../adapters/amadeus/offer-reader"],
+      ["value", "../adapters/amadeus/priced-offer-reader"],
       ["type", "../interface"],
     ]);
   });

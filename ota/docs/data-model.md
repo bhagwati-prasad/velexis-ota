@@ -223,6 +223,17 @@ Tenant migration `0008_allow_platform_staff_actor.sql` (OBE-196, phase `expand`;
 
 The Kysely types gain the three columns (`pnpm db:codegen`, with the `COMMENT ON` lines). Tests: [`../backend/test/integration/migrations/tenant-0009.int.test.ts`](../backend/test/integration/migrations/tenant-0009.int.test.ts) and `ota/backend/src/bookings/supplier-order.test.ts`; the writers' unit tests show the claim's supplier (`booking-orchestrator.service.test.ts`), the record step's two order columns (`order-recorder.test.ts`) and the PNR import's source and columns (`pnr-import.service.test.ts`).
 
+### 3.13 The pricing snapshot of `priced_offers.response`: version 2, read and not yet written (OBE-119)
+
+No migration and no column: the pricing snapshot is the `velexis` member of the jsonb `priced_offers.response`, beside the supplier's answer ([OADR-0005](adr/0005-markup-and-fee-engine.md) point 8, dated note of 2026-11-29; [multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) §4.1 and §4.2, plan key E2-12).
+
+| Version | An offer entry (`offers[]`) | The fare-rules load (`loads.fareRules.fareRules`) | Written by |
+|---|---|---|---|
+| 1 | `offerId`, `amadeusOfferId`, `net`, `markup`, `selling`, `markupRuleId`, `markupRuleName`, `markupLines` | keyed by the Amadeus offer id | this release, every priced offer (an Amadeus one) |
+| 2 | the same members, `supplierOfferRef` in place of `amadeusOfferId` | keyed by the supplier offer reference | no release yet: OBE-162 is its first writer, in a later release |
+
+The other members (`searchId`, `customerId`, `channel`, `include`, `fareRules`, `forceClass`, `minorUnits`, `resultsTotal`, `feeLines`, `optionIds`, `loads`, and `extras` of a child priced offer) are the same in both. `priced-offers.mapper.ts` `snapshotOf` reads both versions into one shape keyed by the supplier offer reference: a version 1 snapshot is an Amadeus priced offer's, and its `amadeusOfferId` is the reference (the Amadeus offer id, as `flight_offers.amadeus_offer_id` holds it). A version 2 entry without a text `offerId` and `supplierOfferRef`, and any other version, is refused as an internal error (`500 INTERNAL_ERROR`). The cancellation quote reads only `feeLines` and `extras.feeLines`, which both versions store alike (`cancellation-mode.ts` `keptFeesOf`), without looking at the version, as before. A stored response is never rewritten: the loads of flights.getAncillaries and flights.getFareRules are written into the row's snapshot as it is (`PricedOffersRepository.storeLoad`), so the row keeps its version. The writer, `storedSnapshotOf`, writes version 1 (conventions §9: a row never gets its new reader and its new writer in one release, so a rollback to the release before this one still reads every priced offer). Tests: `ota/backend/src/shopping/priced-offers.mapper.test.ts` and [`../backend/test/integration/supply/pricing-snapshot.int.test.ts`](../backend/test/integration/supply/pricing-snapshot.int.test.ts). The member name `supplierOfferRef` of a version 2 entry, the refusal of a version 2 entry without a text `offerId` and `supplierOfferRef`, and the refusal of an unknown version with the message of a missing snapshot are Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+
 ## 4. Encrypted columns
 
 Envelope encryption of [ADR-0010](../../docs/mvp/adr/0010-secrets-envelope-encryption.md), associated data `"tenant_<key>.<table>.<column>:<row id>"`, so a ciphertext copied to another row or tenant does not decrypt.

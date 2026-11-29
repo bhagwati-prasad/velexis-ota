@@ -135,8 +135,7 @@ import {
 import { PaymentsRepository, type PaymentRow } from "../payments/payments.repository";
 import { Money } from "../pricing/pricing.types";
 import type { ParsedOffer } from "../shopping/offers.mapper";
-import { readPricingReply } from "../shopping/priced-offers.mapper";
-import { AMADEUS_SUPPLIER, amadeusOfferReader } from "../supply/readers";
+import { AMADEUS_SUPPLIER, amadeusOfferReader, pricedOfferReaderOf } from "../supply/readers";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
 import type { ContextActor } from "../tenancy/tenant-context";
 import { afterCommit, TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
@@ -1276,7 +1275,8 @@ async function queueNotConfirmedEmail(
 /**
  * The Amadeus offers of a priced offer, for the e-mail's flights; none when they cannot be read. The Amadeus reader
  * reads them behind its guard, which checks the priced offer's supplier: another supplier's priced offer is an
- * internal error, never read as Amadeus data (OBE-118).
+ * internal error, never read as Amadeus data (OBE-118). The stored answer is read by the priced-offer reader of the
+ * priced offer's supplier (OBE-119).
  */
 export async function offersOfPricedOffer(
   trx: TenantTransaction,
@@ -1291,7 +1291,9 @@ export async function offersOfPricedOffer(
     return [];
   }
   const reader = amadeusOfferReader(priced.supplier);
-  return readPricingReply(priced.response).flightOffers.flatMap((offer) => reader.readOffer(offer) ?? []);
+  return pricedOfferReaderOf(priced.supplier)
+    .readPricingReply(priced.response)
+    .flightOffers.flatMap((offer) => reader.readOffer(offer) ?? []);
 }
 
 // ---- The service ----------------------------------------------------------------------------------------------------

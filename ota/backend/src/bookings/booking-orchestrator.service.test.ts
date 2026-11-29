@@ -4,6 +4,9 @@
 // booking and ticketing status its tickets give for each ticketing policy, the ticketing deadline and the segments
 // recorded. The Amadeus errors are the client's own (error-mapper.ts), the answers the Amadeus stub's synthetic
 // fixtures. The flow itself, with PostgreSQL, Redis, the stub and the fake Stripe API, is test/integration/bookings.
+// 2026-11-29 (OBE-119): a priced offer's answers are read by the priced-offer reader of its supplier, and its offers
+// matched by their supplier offer reference; the look-up of src/supply/readers is spied here, its made-up supplier
+// `other` answered with the Amadeus readers, so a test shows which supplier each read asked for.
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -14,7 +17,8 @@ import {
 import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
 import { AmadeusCallError, mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
 import { SensitiveCard } from "../payments/airline-card/sensitive-card";
-import { parseOffer, type ParsedOffer } from "../shopping/offers.mapper";
+import type { ParsedOffer } from "../shopping/offers.mapper";
+import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
 import type { CheckoutPricedOffer } from "../shopping/priced-offers.service";
 import { AMADEUS_SUPPLIER } from "../supply/readers";
 import {
@@ -35,6 +39,7 @@ import {
 } from "./booking-orchestrator.service";
 import type { RequestTenant } from "../tenancy/tenant-context";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
+import type * as Readers from "../supply/readers";
 import { SNAPSHOT_KEY } from "../shopping/priced-offers.mapper";
 import { buildCreateOrderRequest } from "./order-request.builder";
 import {
@@ -48,6 +53,23 @@ import {
   ticketingStateOf,
   ticketsOf,
 } from "./order-recorder";
+
+/** The look-up's record: the supplier of every priced-offer reader asked for, in order (OBE-119). */
+const lookUp = vi.hoisted(() => ({ asked: [] as string[] }));
+
+vi.mock("../supply/readers", async (importOriginal) => {
+  const actual = await importOriginal<typeof Readers>();
+  // `other`, a supplier without readers, is read with the Amadeus readers; every other supplier as the look-up reads it.
+  const as = (supplier: string): string => (supplier === "other" ? actual.AMADEUS_SUPPLIER : supplier);
+  return {
+    ...actual,
+    pricedOfferReaderOf: (supplier: string) => {
+      lookUp.asked.push(supplier);
+      return actual.pricedOfferReaderOf(as(supplier));
+    },
+    offerReaderOf: (supplier: string) => actual.offerReaderOf(as(supplier)),
+  };
+});
 
 /** The client's error for an Amadeus 4xx with these issue codes (Flight Create Orders). */
 const httpError = (status: number, ...codes: number[]): AppError =>
@@ -250,6 +272,158 @@ describe("the confirmed offers of a priced offer", () => {
     expect(() => confirmedOffersOf(pricedOf(FAKE_SUPPLIER))).toThrow(
       'no offer reader reads the supplier "fake"',
     );
+  });
+
+  it("reads the stored answer with the priced-offer reader of the priced offer's supplier [OBE-119 AC1]", () => {
+    lookUp.asked.length = 0;
+    expect(confirmedOffersOf(pricedOf("other")).map((entry) => entry.parsed.supplierOfferRef)).toEqual(["2"]);
+    expect(lookUp.asked).toEqual(["other"]);
+  });
+
+  it("matches each snapshot entry by the supplier offer reference, in either snapshot version [OBE-119 AC1, AC2]", () => {
+    const priced = pricedOf("amadeus");
+    const response = priced.row.response as Record<string, Record<string, unknown>>;
+    const data = response["data"] as { flightOffers: Array<Record<string, unknown>> };
+    const [offer] = data.flightOffers;
+    // Another answered offer first, and an entry for an offer the answer lacks: left out.
+    const answered = [{ ...offer, id: "9" }, offer];
+    const entries = [
+      { offerId: "off_01JA4C8Q2H6K9M3P5S8U1W4Y7B", supplierOfferRef: "7" },
+      { offerId: "off_01JA4C8Q2H6K9M3P5S8U1W4Y7A", supplierOfferRef: "2" },
+    ];
+    const v2 = {
+      ...priced,
+      row: {
+        ...priced.row,
+        response: {
+          ...response,
+          data: { ...data, flightOffers: answered },
+          velexis: { ...response["velexis"], version: 2, offers: entries },
+        },
+      },
+    } as unknown as CheckoutPricedOffer;
+
+    expect(confirmedOffersOf(v2).map((entry) => entry.payload)).toEqual([offer]);
+    const v1 = {
+      ...v2,
+      row: {
+        ...v2.row,
+        response: {
+          ...(v2.row.response as object),
+          velexis: {
+            ...response["velexis"],
+            offers: entries.map(({ supplierOfferRef, ...entry }) => ({
+              ...entry,
+              amadeusOfferId: supplierOfferRef,
+            })),
+          },
+        },
+      },
+    } as unknown as CheckoutPricedOffer;
+    expect(confirmedOffersOf(v1)).toEqual(confirmedOffersOf(v2));
+  });
+});
+
+describe("the re-price with the checkout's extras (OBE-119)", () => {
+  it("reads the answer and its warnings with the priced-offer reader of the base priced offer's supplier [OBE-119 AC1]", async () => {
+    const answer = amadeusFixtureBody("flight-offers-price");
+    const [offer] = (answer["data"] as { flightOffers: Array<{ id: string }> }).flightOffers;
+    const warnings = [{ code: 37200, title: "PRICE DISCREPANCY", status: 200 }];
+    const base = {
+      row: {
+        id: "prc_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+        supplier: "other",
+        currency: "EUR",
+        forceClass: false,
+        response: {
+          ...answer,
+          [SNAPSHOT_KEY]: {
+            version: 2,
+            searchId: "srch_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+            resultsTotal: "98.47",
+            minorUnits: 2,
+            fareRules: false,
+            offers: [{ offerId: "off_01JA4H1A3C5E7G9J1L3N5Q7S9U", supplierOfferRef: offer?.id }],
+            feeLines: [],
+            optionIds: {},
+            loads: {},
+          },
+        },
+      },
+      owner: null,
+      minorUnits: 2,
+      pricedOffer: {},
+    };
+    const child = {
+      priced: { row: { id: "prc_01JA4H1A3C5E7G9J1L3N5Q7S9V" } },
+      fareChanged: false,
+      extraFeeLines: [],
+    };
+    const storeServicesPricing = vi.fn(() => Promise.resolve(child));
+    const quoteAirOffers = vi.fn(() =>
+      Promise.resolve({ body: { ...answer, warnings }, call: { durationMs: 1 } }),
+    );
+    const unreached = new Proxy(
+      {},
+      {
+        get: (_target, name) => {
+          throw new Error(`not reached in this case: ${String(name)}`);
+        },
+      },
+    ) as never;
+    const orchestrator = new BookingOrchestrator(
+      { run: (work: (trx: unknown) => unknown) => Promise.resolve(work({})) } as never,
+      { requestId: () => "req-1" } as never,
+      unreached, // callers
+      unreached, // requestContext
+      unreached, // customers
+      unreached, // repository
+      unreached, // checkouts
+      unreached, // payments
+      unreached, // checkoutDocuments
+      unreached, // bookingDocuments
+      unreached, // recorder
+      { forCheckout: vi.fn(() => Promise.resolve(base)), storeServicesPricing } as never,
+      { quoteAirOffers } as never,
+      unreached, // connections
+      unreached, // gateway
+      unreached, // staffRecipients
+      unreached, // paymentsQueue
+      unreached, // bookingsQueue
+      unreached, // reconcile
+      unreached, // guestAccess
+      unreached, // clock
+      unreached, // ids
+      { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() } as never,
+      { get: () => "example.test" } as never,
+    );
+    lookUp.asked.length = 0;
+
+    const quote = await (
+      orchestrator as unknown as {
+        repriceWithExtras(
+          tenant: unknown,
+          ctx: unknown,
+          prepared: unknown,
+          claim: unknown,
+          input: unknown,
+          travelers: unknown,
+        ): Promise<{ readonly priced: unknown; readonly warnings: unknown; readonly extras: unknown[] }>;
+      }
+    ).repriceWithExtras(
+      { tenantId: "ten_01JA4H1A3C5E7G9J1L3N5Q7S9U", environment: "test", requestId: "req-1" },
+      {},
+      { checkout: { basePricedOfferId: base.row.id }, children: { ancillaries: [] } },
+      { booking: { id: "bkg_01JA4H1A3C5E7G9J1L3N5Q7S9U" } },
+      {},
+      undefined,
+    );
+
+    expect(quoteAirOffers).toHaveBeenCalledOnce();
+    expect(storeServicesPricing).toHaveBeenCalledOnce();
+    expect(quote).toEqual({ priced: child.priced, warnings, extras: [] });
+    // The base's stored answer (its offers, checkout/ancillaries.service.ts), then the answer of the call.
+    expect(lookUp.asked).toEqual(["other", "other"]);
   });
 });
 

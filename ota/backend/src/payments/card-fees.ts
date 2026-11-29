@@ -35,9 +35,9 @@ import {
   tripTypeOf,
   type ParsedOffer,
 } from "../shopping/offers.mapper";
-import { readPricingReply, snapshotOf } from "../shopping/priced-offers.mapper";
+import { snapshotOf } from "../shopping/priced-offers.mapper";
 import type { CheckoutPricedOffer } from "../shopping/priced-offers.service";
-import { offerReaderOf } from "../supply/readers";
+import { offerReaderOf, pricedOfferReaderOf } from "../supply/readers";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import type { GatewayContext } from "./payment-gateway";
 import { PaymentsRepository } from "./payments.repository";
@@ -90,6 +90,12 @@ export interface CardFeeRequest {
 
 /** Everything a quote needs, prepared in a transaction (`CardFees.prepare`). */
 export interface CardFeePlan {
+  /**
+   * The supplier of the priced offer: its priced-offer reader reads the quote's answer, which prices that priced
+   * offer's offers (OBE-119). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report,
+   * where the owner may change it: this member.
+   */
+  readonly supplier: string;
   readonly hint: CardHint;
   readonly currency: string;
   readonly minorUnits: number;
@@ -277,7 +283,8 @@ export class CardFees {
   /**
    * Step 1, in the caller's transaction: the `payment_card` fee lines of the rules for the hint's brand on
    * `baseAmount`, the Amadeus fee when the priced offer has it, and the request that quotes it otherwise. The reader of
-   * the priced offer's supplier reads its offers; a supplier without a reader is an internal error (OBE-118).
+   * the priced offer's supplier reads its offers; a supplier without a reader is an internal error (OBE-118). Since
+   * OBE-119 its priced-offer reader reads the stored answer too, and the plan names the supplier for the quote's answer.
    */
   async prepare(
     trx: TenantTransaction,
@@ -289,7 +296,7 @@ export class CardFees {
     const { row, pricedOffer, minorUnits } = priced;
     const reader = offerReaderOf(row.supplier);
     const snapshot = snapshotOf(row.response);
-    const reply = readPricingReply(row.response);
+    const reply = pricedOfferReaderOf(row.supplier).readPricingReply(row.response);
     const parsed: ParsedOffer[] = [];
     for (const payload of reply.flightOffers) {
       const offer = reader.readOffer(payload);
@@ -338,6 +345,7 @@ export class CardFees {
     }
     const amadeusOfferIds = parsed.map((offer) => offer.supplierOfferRef);
     return {
+      supplier: row.supplier,
       hint,
       currency: row.currency,
       minorUnits,
@@ -385,7 +393,7 @@ export class CardFees {
         query: plan.request.query,
       },
     );
-    const answer = readPricingReply(reply.body);
+    const answer = pricedOfferReaderOf(plan.supplier).readPricingReply(reply.body);
     const changed = changedFares(plan.grandTotals, answer.flightOffers);
     if (changed.length > 0) {
       throw new AppError("PRICE_CHANGED", {

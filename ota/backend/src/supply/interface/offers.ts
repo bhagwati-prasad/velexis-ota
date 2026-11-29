@@ -7,7 +7,11 @@
 // it: the confirmed offers of a pricing answer, each with its reference and its reading. The mappers keep their own
 // types until OBE-118 and OBE-119 move them onto these; offers.test.ts proves that the shapes match member for member.
 // 2026-11-29: since OBE-118 the offer mapper's `ParsedOffer` is `NeutralOffer`; the priced-offer mapper keeps its own
-// types until OBE-119. Types only. Codes are those of the public contract (`@velexis/api-types`), not a supplier's.
+// types until OBE-119. 2026-11-29 (OBE-119): the priced-offer mapper's `PricingReply` and `ConfirmedOffer` are
+// `NeutralPricingReply` and `NeutralConfirmedOffer`, which the priced-offer reader of a priced offer's supplier
+// answers (src/supply/readers/, each adapter's `priced-offer-reader.ts`), and a confirmed offer is named by its
+// supplier offer reference. Types only. Codes are those of the public contract (`@velexis/api-types`),
+// not a supplier's.
 import type { components } from "@velexis/api-types";
 
 type Schemas = components["schemas"];

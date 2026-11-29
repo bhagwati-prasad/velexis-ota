@@ -110,7 +110,7 @@
       "label": "amadeus",
       "group": "integr",
       "kind": "lib",
-      "detail": "`src/supply/adapters/amadeus`: the only Amadeus caller: connection resolver, token provider, rate limiter, call context, error mapper; the adapter's capability declaration (`amadeus.adapter.ts`, OBE-112) and its offer reader (`offer-reader.ts`, `parseOffer`, OBE-118); its calls go to the `supplier_requests` log through the common call log of `src/supply` (OBE-111)."
+      "detail": "`src/supply/adapters/amadeus`: the only Amadeus caller: connection resolver, token provider, rate limiter, call context, error mapper; the adapter's capability declaration (`amadeus.adapter.ts`, OBE-112) and its offer reader (`offer-reader.ts`, `parseOffer`, OBE-118) and priced-offer reader (`priced-offer-reader.ts`, OBE-119); its calls go to the `supplier_requests` log through the common call log of `src/supply` (OBE-111)."
     },
     {
       "id": "supply",

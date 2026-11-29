@@ -4,8 +4,11 @@
 // may claim a booking, what it decides after its search, its jobs, and how a stored `504` is linked to its booking and
 // replayed. The answers are the Amadeus stub's synthetic fixtures (test/builders/bookings.ts); the flow itself, with
 // PostgreSQL, Redis, the stub, the fake Stripe API, the API and the worker, is test/integration/bookings/reconcile.
+// 2026-11-29 (OBE-119): a priced offer's stored answer is read by the priced-offer reader of its supplier; the look-up
+// of src/supply/readers is spied here, its made-up supplier `other` answered with the Amadeus readers (the Amadeus
+// guard included), so a test shows which supplier the read asked for.
 import { AppError, toErrorEnvelope } from "@velexis/errors";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { amadeusFixtureBody, buildCreatedOrderBody } from "../../test/builders/bookings";
 import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
 import { mapAmadeusError, type AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
@@ -49,6 +52,24 @@ import {
   type ReconcileBookingRow,
   type SearchGap,
 } from "./reconcile.service";
+import type * as Readers from "../supply/readers";
+
+/** The look-up's record: the supplier of every priced-offer reader asked for, in order (OBE-119). */
+const lookUp = vi.hoisted(() => ({ asked: [] as string[] }));
+
+vi.mock("../supply/readers", async (importOriginal) => {
+  const actual = await importOriginal<typeof Readers>();
+  // `other`, a supplier without readers, is read with the Amadeus readers; every other supplier as the look-up reads it.
+  const as = (supplier: string): string => (supplier === "other" ? actual.AMADEUS_SUPPLIER : supplier);
+  return {
+    ...actual,
+    pricedOfferReaderOf: (supplier: string) => {
+      lookUp.asked.push(supplier);
+      return actual.pricedOfferReaderOf(as(supplier));
+    },
+    amadeusOfferReader: (supplier: string) => actual.amadeusOfferReader(as(supplier)),
+  };
+});
 
 const MINUTE = 60_000;
 /** When the booking's Flight Create Orders was sent: 10:00:30 UTC on a day of the past (no calendar date matters). */
@@ -592,5 +613,16 @@ describe("the offers of a booking's priced offer, for the e-mail's flights", () 
       offersOfPricedOffer({} as never, repositoryOf(FAKE_SUPPLIER), "pro_01JA4CE5H8K1M4P7R0T3V6Y9B2"),
     ).rejects.toThrow('the data of the supplier "fake" is not read as Amadeus data');
     expect(await offersOfPricedOffer({} as never, repositoryOf(FAKE_SUPPLIER), null)).toEqual([]);
+  });
+
+  it("reads the stored answer with the priced-offer reader of the priced offer's supplier [OBE-119 AC1]", async () => {
+    lookUp.asked.length = 0;
+    const offers = await offersOfPricedOffer(
+      {} as never,
+      repositoryOf("other"),
+      "pro_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+    );
+    expect(offers.map((offer) => offer.supplierOfferRef)).toEqual(["2"]);
+    expect(lookUp.asked).toEqual(["other"]);
   });
 });

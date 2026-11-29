@@ -15,8 +15,17 @@
 // offer, and for the order sites their caller's supplier).
 //
 // OBE-119 adds the priced-offer readers here, and OBE-134 the readers of booking snapshots.
+//
+// 2026-11-29 (OBE-119): the priced-offer readers joined. A priced offer's answer (`priced_offers.response`, or a fresh
+// pricing answer for a priced offer) is read by the priced-offer reader of the priced offer's supplier
+// (`pricedOfferReaderOf`): the row's `supplier` where the site holds the row, else the supplier that comes with the
+// answer (the priced offer it re-prices, or the offers it prices). None falls back to a default, and a supplier without
+// a reader is an internal error, never read with another reader. Proposed (lead), made after the owner's go for wave 74
+// and named in the wave's report, where the owner may change it: the name `pricedOfferReaderOf` and its refusal as a
+// plain `Error` with the message below.
 import { AMADEUS_OFFER_READER } from "../adapters/amadeus/offer-reader";
-import type { NeutralOffer, StoredOfferReader } from "../interface";
+import { AMADEUS_PRICED_OFFER_READER } from "../adapters/amadeus/priced-offer-reader";
+import type { NeutralOffer, StoredOfferReader, StoredPricedOfferReader } from "../interface";
 
 /** The supplier an Amadeus row names: the default of the rows' `supplier` (OBE-113). */
 export const AMADEUS_SUPPLIER = "amadeus";
@@ -24,6 +33,11 @@ export const AMADEUS_SUPPLIER = "amadeus";
 /** Supplier → the pure reader of its stored offers. */
 const OFFER_READERS: ReadonlyMap<string, StoredOfferReader> = new Map([
   [AMADEUS_SUPPLIER, AMADEUS_OFFER_READER],
+]);
+
+/** Supplier → the pure reader of its priced offers' answers. */
+const PRICED_OFFER_READERS: ReadonlyMap<string, StoredPricedOfferReader> = new Map([
+  [AMADEUS_SUPPLIER, AMADEUS_PRICED_OFFER_READER],
 ]);
 
 /** The offer reader of `supplier`; a supplier without one is an internal error, never read with another reader. */
@@ -56,4 +70,16 @@ export function amadeusOfferReader(supplier: string): StoredOfferReader {
     throw new Error(`the data of the supplier ${JSON.stringify(supplier)} is not read as Amadeus data`);
   }
   return offerReaderOf(AMADEUS_SUPPLIER);
+}
+
+/**
+ * The priced-offer reader of `supplier`, the supplier of the priced offer whose answer a site reads; a supplier without
+ * one is an internal error, never read with another reader.
+ */
+export function pricedOfferReaderOf(supplier: string): StoredPricedOfferReader {
+  const reader = PRICED_OFFER_READERS.get(supplier);
+  if (reader === undefined) {
+    throw new Error(`no priced-offer reader reads the supplier ${JSON.stringify(supplier)}`);
+  }
+  return reader;
 }

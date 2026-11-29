@@ -1,15 +1,19 @@
 // Unit tests of the priced-offer mapping (OBE-023; priced-offers.mapper.ts): the Flight Offers Price request, the
-// reading of its answer, the expiry, the selling price with the booking's fees, the price change, the booking
-// requirements, card fees, the ancillary catalogue, the fare rules and the customer- and console-scope answers.
+// expiry, the selling price with the booking's fees, the price change, the booking requirements, card fees, the
+// ancillary catalogue, the fare rules and the customer- and console-scope answers. The tests of the reading of the
+// answer (`readPricingReply`, `confirmedOffersOf`) moved with it to the Amadeus adapter's priced-offer-reader.test.ts
+// (OBE-119); the answers here are read with that reader, and the offers of a priced offer are named by their supplier
+// offer reference. The pricing snapshot is read in version 1 and version 2 and written in version 1 (OBE-119).
 import { describe, expect, it } from "vitest";
 import { Money, type FeeLine } from "../pricing/pricing.types";
-import { parseOffer, type ParsedOffer } from "./offers.mapper";
+import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
+import { readPricingReply } from "../supply/adapters/amadeus/priced-offer-reader";
+import type { ParsedOffer } from "./offers.mapper";
 import {
   ancillaryCatalogueOf,
   ancillaryOptionKeys,
   bookingRequirementsOf,
   buildPricingRequest,
-  confirmedOffersOf,
   creditCardFeesOf,
   earliestTicketingDate,
   fareRuleSetOf,
@@ -22,15 +26,16 @@ import {
   pricedSellingPrice,
   pricingIncludeOf,
   pricingQuery,
-  readPricingReply,
   snapshotOf,
   SNAPSHOT_KEY,
+  storedSnapshotOf,
   toPricedOffer,
-  warningsOf,
   type ConfirmedOffer,
   type FareRulesSource,
   type PricedOfferPart,
   type PricingSnapshot,
+  type PricingSnapshotV1,
+  type PricingSnapshotV2,
   type StoredPricedOffer,
 } from "./priced-offers.mapper";
 
@@ -104,7 +109,7 @@ function confirmed(
   payload: Record<string, unknown>,
   offerId = "off_01JA4CA1Q8T1W4Z7C0F3J6M9P2",
 ): ConfirmedOffer {
-  return { offerId, amadeusOfferId: String(payload["id"]), payload, parsed: parsed(payload) };
+  return { offerId, supplierOfferRef: String(payload["id"]), payload, parsed: parsed(payload) };
 }
 
 function feeLine(feeType: FeeLine["feeType"], label: string, amount: string): FeeLine {
@@ -218,52 +223,6 @@ describe("the pricing request", () => {
     ]);
     expect(pricingQuery(["bags"], true)).toEqual({ include: ["bags"], forceClass: true });
     expect(pricingQuery([], false)).toEqual({ forceClass: false });
-  });
-});
-
-describe("the pricing answer", () => {
-  it("matches each requested offer with its confirmed payload, or refuses an answer that lacks or changes one", () => {
-    const one = amadeusOffer();
-    const four = amadeusOffer({ id: "4" });
-    const requested = [
-      { id: "off_a", amadeusOfferId: "4", currency: "EUR" },
-      { id: "off_b", amadeusOfferId: "1", currency: "EUR" },
-    ];
-
-    expect(confirmedOffersOf(requested, [one, four], parseOffer)?.map((offer) => offer.offerId)).toEqual([
-      "off_a",
-      "off_b",
-    ]);
-    expect(confirmedOffersOf(requested, [one], parseOffer)).toBeUndefined();
-    expect(confirmedOffersOf(requested, [one, four, four], parseOffer)).toBeUndefined();
-    expect(confirmedOffersOf(requested, [one, { id: "4" }], parseOffer)).toBeUndefined();
-    expect(
-      confirmedOffersOf(
-        requested.slice(0, 1),
-        [amadeusOffer({ id: "4", price: { currency: "USD", total: "1", base: "1" } })],
-        parseOffer,
-      ),
-    ).toBeUndefined();
-  });
-
-  it("reads the answer leniently", () => {
-    expect(readPricingReply(undefined)).toEqual({
-      data: {},
-      flightOffers: [],
-      bookingRequirements: undefined,
-      included: {},
-      dictionaries: undefined,
-      warnings: undefined,
-    });
-    const reply = readPricingReply({
-      data: { type: "flight-offers-pricing", flightOffers: [{ id: "1" }], bookingRequirements: { a: 1 } },
-      included: { bags: {} },
-      warnings: [{ code: 37200, title: "PRICE DISCREPANCY", status: 200 }],
-    });
-    expect(reply.flightOffers).toEqual([{ id: "1" }]);
-    expect(reply.included).toEqual({ bags: {} });
-    expect(warningsOf(reply.warnings)).toEqual([{ code: 37200, title: "PRICE DISCREPANCY" }]);
-    expect(warningsOf([{ detail: "no title" }, "text"])).toEqual([]);
   });
 });
 
@@ -643,6 +602,25 @@ describe("the ancillary catalogue", () => {
     }
   });
 
+  it("names the offer of every kind of option by the confirmed offer's supplier offer reference [OBE-119 AC1]", () => {
+    const catalogue = ancillaryCatalogueOf(source, context);
+    const options = [
+      ...catalogue.checkedBags,
+      ...catalogue.cabinBags,
+      ...catalogue.otherServices,
+      ...catalogue.seats,
+    ];
+
+    // The stored offer "off_seat" is the reference "1" in the answer: each option's Amadeus item names the reference.
+    expect(offers.map((offer) => [offer.offerId, offer.supplierOfferRef])).toEqual([["off_seat", "1"]]);
+    expect(options.map((option) => [option.type, option.offerId, option.amadeus.flightOfferId])).toEqual([
+      ["CHECKED_BAGS", "off_seat", "1"],
+      ["CABIN_BAGS", "off_seat", "1"],
+      ["OTHER_SERVICES", "off_seat", "1"],
+      ["SEATS", "off_seat", "1"],
+    ]);
+  });
+
   it("gives console scope the Amadeus price, and leaves out options without an id", () => {
     const catalogue = ancillaryCatalogueOf(
       { ...source, optionIds: { "bags:1": "anc_0000000000000001" } },
@@ -858,7 +836,8 @@ describe("the fare rules", () => {
 describe("the priced offer answer", () => {
   const payload = amadeusOffer();
   const parts: PricedOfferPart[] = [{ ...confirmed(payload), markup: "30.00" }];
-  const snapshot: PricingSnapshot = {
+  // As this release writes it: version 1, the offer named by its Amadeus offer id.
+  const snapshot: PricingSnapshotV1 = {
     version: 1,
     searchId: "srch_01JA4C8Q0D5N7R2T6V9X3Z1B4F",
     customerId: null,
@@ -1001,5 +980,129 @@ describe("the priced offer answer", () => {
   it("refuses a stored answer without its snapshot", () => {
     expect(() => snapshotOf({ data: {} })).toThrow("no readable pricing snapshot");
     expect(() => snapshotOf({ [SNAPSHOT_KEY]: { ...snapshot, version: 2 } })).toThrow();
+  });
+
+  /** The fixture's snapshot as version 2 stores it: each offer named by its supplier offer reference. */
+  const version2 = (): PricingSnapshotV2 => ({
+    ...snapshot,
+    version: 2,
+    offers: snapshot.offers.map(({ amadeusOfferId, ...entry }) => ({
+      ...entry,
+      supplierOfferRef: amadeusOfferId,
+    })),
+    loads: {
+      fareRules: {
+        loadedAt: "2027-01-09T10:01:00.000Z",
+        fareRules: { "1": {} },
+        detailedFareRules: {},
+        warnings: [],
+      },
+    },
+  });
+
+  it("reads version 1 and version 2 into one shape, keyed by the supplier offer reference [OBE-119 AC2]", () => {
+    const first = snapshotOf(response);
+    const second = snapshotOf({ ...response, [SNAPSHOT_KEY]: version2() });
+
+    expect(first.version).toBe(1);
+    expect(second.version).toBe(2);
+    // A version 1 snapshot is an Amadeus priced offer's: its Amadeus offer id is the reference.
+    expect(first.offers).toEqual([
+      {
+        offerId: parts[0]?.offerId,
+        supplierOfferRef: "1",
+        net: "300.00",
+        markup: "30.00",
+        selling: "330.00",
+        markupRuleId: "mkr_01JA4C8Q0D5N7R2T6V9X3Z1B4F",
+        markupRuleName: "Ten percent",
+        markupLines: [],
+      },
+    ]);
+    expect(second.offers).toEqual(first.offers);
+    expect({ ...first, version: 2, loads: second.loads }).toEqual(second);
+    expect(second.loads.fareRules?.fareRules).toEqual({ "1": {} });
+    // The stored response is read, never rewritten.
+    expect(response[SNAPSHOT_KEY].offers[0]).toEqual(snapshot.offers[0]);
+    expect(response[SNAPSHOT_KEY].version).toBe(1);
+  });
+
+  it("refuses an unknown version, and a version 2 offer not named by its reference [OBE-119 AC2]", () => {
+    for (const version of [0, 3, "1", "2", null, undefined]) {
+      expect(() => snapshotOf({ [SNAPSHOT_KEY]: { ...version2(), version } }), String(version)).toThrow(
+        "a stored priced offer has no readable pricing snapshot",
+      );
+      expect(() => snapshotOf({ [SNAPSHOT_KEY]: { ...snapshot, version } }), String(version)).toThrow(
+        "a stored priced offer has no readable pricing snapshot",
+      );
+    }
+    const [entry] = version2().offers;
+    const withOffer = (offer: unknown): unknown => ({ [SNAPSHOT_KEY]: { ...version2(), offers: [offer] } });
+    expect(() => snapshotOf(withOffer({ ...entry, supplierOfferRef: undefined }))).toThrow("no readable");
+    expect(() => snapshotOf(withOffer({ ...entry, supplierOfferRef: 1 }))).toThrow("no readable");
+    expect(() => snapshotOf(withOffer({ ...entry, offerId: undefined }))).toThrow("no readable");
+    expect(() => snapshotOf(withOffer("1"))).toThrow("no readable");
+    expect(() => snapshotOf({ [SNAPSHOT_KEY]: { ...snapshot, offers: [null] } })).toThrow("no readable");
+    expect(snapshotOf(withOffer(entry)).offers).toEqual([entry]);
+  });
+
+  it("writes version 1, each offer named by its Amadeus offer id, as this release still writes it [OBE-119 AC2]", () => {
+    const { version: _version, ...members } = snapshotOf({ ...response, [SNAPSHOT_KEY]: version2() });
+    const written = storedSnapshotOf({ ...members, loads: {} });
+
+    expect(written).toEqual(snapshot);
+    expect(written.offers[0]).not.toHaveProperty("supplierOfferRef");
+    expect(snapshotOf({ [SNAPSHOT_KEY]: written })).toEqual(snapshotOf(response));
+    // Whatever version it was read from, the snapshot is written in version 1.
+    const read: PricingSnapshot = snapshotOf({ ...response, [SNAPSHOT_KEY]: version2() });
+    expect(storedSnapshotOf(read).version).toBe(1);
+  });
+
+  it("answers a priced offer with a version 2 snapshot as one with version 1: no answer changes [OBE-119 AC3]", () => {
+    const second: StoredPricedOffer = {
+      ...stored,
+      snapshot: snapshotOf({ ...response, [SNAPSHOT_KEY]: version2() }),
+    };
+    for (const scope of ["customer", "console"] as const) {
+      expect(toPricedOffer(second, { ...context, scope }), scope).toEqual(
+        toPricedOffer(stored, { ...context, scope }),
+      );
+    }
+  });
+
+  it("names the 3-D Secure and card fee offers by the priced offer's supplier offer reference [OBE-119 AC1]", () => {
+    const withRequirements: StoredPricedOffer = {
+      ...stored,
+      reply: readPricingReply({
+        ...response,
+        data: {
+          ...response.data,
+          bookingRequirements: {
+            threeDomainSecureRequirements: [
+              { flightOfferIds: ["1", "9"], is3dsAuthenticationRequired: true },
+            ],
+          },
+        },
+        included: {
+          "credit-card-fees": { "1": { brand: "VISA", amount: "1.20", currency: "EUR", flightOfferId: "1" } },
+        },
+      }),
+    };
+    // The part's reference is "1" and its stored offer another id: the answer's "1" is matched by the reference.
+    const answer = toPricedOffer(withRequirements, {
+      ...context,
+      parts: [{ ...(parts[0] as PricedOfferPart), offerId: "off_01JA4CA1Q8T1W4Z7C0F3J6M9P9" }],
+    });
+
+    expect(answer.bookingRequirements.threeDomainSecureRequirements).toEqual([
+      { offerIds: ["off_01JA4CA1Q8T1W4Z7C0F3J6M9P9"], is3dsAuthenticationRequired: true },
+    ]);
+    expect(answer.creditCardFees).toEqual([
+      {
+        brand: "VISA",
+        amount: { amount: "1.20", currency: "EUR" },
+        offerId: "off_01JA4CA1Q8T1W4Z7C0F3J6M9P9",
+      },
+    ]);
   });
 });

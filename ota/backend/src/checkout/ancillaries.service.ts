@@ -56,11 +56,9 @@ import { AMADEUS_ERROR_CODES, AmadeusCallError } from "../supply/adapters/amadeu
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import { Money, type FeeLine, type MoneyValue, type PricingExtra } from "../pricing/pricing.types";
-import { distribute, parseOffer } from "../shopping/offers.mapper";
+import { distribute } from "../shopping/offers.mapper";
 import {
-  confirmedOffersOf,
   pricingQuery,
-  readPricingReply,
   snapshotOf,
   type AmadeusPricingRequest,
   type ConfirmedOffer,
@@ -72,6 +70,7 @@ import {
   PricedOffersService,
   type CheckoutPricedOffer,
 } from "../shopping/priced-offers.service";
+import { pricedOfferReaderOf } from "../supply/readers";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { effectiveStatus, ifMatchSatisfied, type Checkout } from "./checkout.mapper";
@@ -431,7 +430,7 @@ export function travelersOf(travelers: Checkout["travelers"]): AmadeusTraveler[]
  * An extra whose traveller or segment the stored offer lacks is `422 ANCILLARY_NOT_AVAILABLE`.
  */
 export function buildServicesRequest(
-  offers: ReadonlyArray<{ readonly amadeusOfferId: string; readonly payload: unknown }>,
+  offers: ReadonlyArray<{ readonly supplierOfferRef: string; readonly payload: unknown }>,
   extras: readonly ServiceExtra[],
   travelers: readonly AmadeusTraveler[],
   fareRules: boolean,
@@ -445,7 +444,7 @@ export function buildServicesRequest(
     }
   }
   const slotOfDetail = (extra: ServiceExtra, segmentId: string): FareDetailSlot | undefined => {
-    const offerIndex = offers.findIndex((offer) => offer.amadeusOfferId === extra.amadeusOfferId);
+    const offerIndex = offers.findIndex((offer) => offer.supplierOfferRef === extra.amadeusOfferId);
     const payload = payloads[offerIndex];
     const pricings = records(isRecord(payload) ? payload["travelerPricings"] : undefined);
     const pricingIndex = pricings.findIndex((pricing) => pricing["travelerId"] === extra.travelerId);
@@ -604,13 +603,13 @@ export function servicesErrorOf(
  */
 export function extraNets(
   extras: readonly ServiceExtra[],
-  confirmed: ReadonlyArray<{ readonly amadeusOfferId: string; readonly payload: unknown }>,
+  confirmed: ReadonlyArray<{ readonly supplierOfferRef: string; readonly payload: unknown }>,
   minorUnits: number,
 ): string[] {
   const nets: string[] = extras.map(() => "");
   for (const offer of confirmed) {
     const reported = additionalServiceAmounts(offer.payload);
-    const ofOffer = extras.filter((extra) => extra.amadeusOfferId === offer.amadeusOfferId);
+    const ofOffer = extras.filter((extra) => extra.amadeusOfferId === offer.supplierOfferRef);
     for (const [type, amount] of reported) {
       if (amount.gt(0) && !ofOffer.some((extra) => extra.type === type)) {
         throw new AppError("SUPPLIER_ERROR", {
@@ -664,10 +663,10 @@ const MEMBERS_OF: Readonly<Record<AncillaryType, readonly string[]>> = Object.fr
  */
 export function extrasMissingFrom(
   extras: readonly ServiceExtra[],
-  confirmed: ReadonlyArray<{ readonly amadeusOfferId: string; readonly payload: unknown }>,
+  confirmed: ReadonlyArray<{ readonly supplierOfferRef: string; readonly payload: unknown }>,
 ): ServiceExtra[] {
   return extras.filter((extra) => {
-    const payload = confirmed.find((offer) => offer.amadeusOfferId === extra.amadeusOfferId)?.payload;
+    const payload = confirmed.find((offer) => offer.supplierOfferRef === extra.amadeusOfferId)?.payload;
     const pricing = records(isRecord(payload) ? payload["travelerPricings"] : undefined).find(
       (entry) => entry["travelerId"] === extra.travelerId,
     );
@@ -705,7 +704,7 @@ const strings = (value: unknown): string[] | undefined =>
  */
 export function storedExtrasOf(
   rows: readonly CheckoutAncillaryRow[],
-  offers: ReadonlyArray<{ readonly offerId: string; readonly amadeusOfferId: string }>,
+  offers: ReadonlyArray<{ readonly offerId: string; readonly supplierOfferRef: string }>,
 ): ServiceExtra[] | undefined {
   const extras: ServiceExtra[] = [];
   for (const [index, row] of rows.entries()) {
@@ -729,7 +728,7 @@ export function storedExtrasOf(
       index,
       ref: `selection:${index}`,
       type,
-      amadeusOfferId: offer.amadeusOfferId,
+      amadeusOfferId: offer.supplierOfferRef,
       travelerId,
       segmentIds,
       quantity: row.quantity,
@@ -875,17 +874,20 @@ function checkChangeable(
   }
 }
 
-/** A priced offer's confirmed Amadeus offers (net, verbatim), in the order of its offers. */
+/**
+ * A priced offer's confirmed offers (net, verbatim), in the order of its offers, read by the priced-offer reader of its
+ * supplier (OBE-119).
+ */
 export function storedOffersOf(row: PricedOfferRow): ConfirmedOffer[] {
   const snapshot = snapshotOf(row.response);
-  const confirmed = confirmedOffersOf(
+  const reader = pricedOfferReaderOf(row.supplier);
+  const confirmed = reader.confirmedOffers(
     snapshot.offers.map((offer) => ({
       id: offer.offerId,
-      amadeusOfferId: offer.amadeusOfferId,
+      supplierOfferRef: offer.supplierOfferRef,
       currency: row.currency,
     })),
-    readPricingReply(row.response).flightOffers,
-    parseOffer,
+    reader.readPricingReply(row.response),
   );
   if (confirmed === undefined) {
     throw new Error("a stored priced offer cannot be read");
@@ -991,14 +993,15 @@ export class AncillariesService {
     } catch (error) {
       throw servicesErrorOf(error, pointers, extras);
     }
-    const confirmed = confirmedOffersOf(
+    // The answer re-prices the base priced offer's offers: its supplier's priced-offer reader reads it.
+    const reader = pricedOfferReaderOf(base.row.supplier);
+    const confirmed = reader.confirmedOffers(
       stored.map((offer) => ({
         id: offer.offerId,
-        amadeusOfferId: offer.amadeusOfferId,
+        supplierOfferRef: offer.supplierOfferRef,
         currency: base.row.currency,
       })),
-      readPricingReply(reply.body).flightOffers,
-      parseOffer,
+      reader.readPricingReply(reply.body),
     );
     if (confirmed === undefined) {
       throw new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." });

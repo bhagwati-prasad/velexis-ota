@@ -196,15 +196,9 @@ import { PaymentsRepository, type PaymentRow } from "../payments/payments.reposi
 import { addSafetyNet, safetyNetJob } from "../payments/payments.processor";
 import { stateValues, toPayment } from "../payments/payments.service";
 import { Money, type FeeLine } from "../pricing/pricing.types";
-import { parseOffer, type ParsedOffer } from "../shopping/offers.mapper";
-import { AMADEUS_SUPPLIER, offerReaderOf } from "../supply/readers";
-import {
-  confirmedOffersOf as confirmedPricingOffersOf,
-  pricingQuery,
-  readPricingReply,
-  snapshotOf,
-  warningsOf,
-} from "../shopping/priced-offers.mapper";
+import type { ParsedOffer } from "../shopping/offers.mapper";
+import { AMADEUS_SUPPLIER, offerReaderOf, pricedOfferReaderOf } from "../supply/readers";
+import { pricingQuery, snapshotOf, warningsOf } from "../shopping/priced-offers.mapper";
 import {
   PricedOffersService,
   type CheckoutPricedOffer,
@@ -1715,15 +1709,16 @@ export class BookingOrchestrator {
     let child: ServicesPricing;
     let kept: ServiceExtra[];
     let nets: string[];
+    // The answer re-prices the base priced offer's offers: its supplier's priced-offer reader reads it (OBE-119).
+    const reader = pricedOfferReaderOf(base.row.supplier);
     try {
-      const confirmed = confirmedPricingOffersOf(
+      const confirmed = reader.confirmedOffers(
         stored.map((offer) => ({
           id: offer.offerId,
-          amadeusOfferId: offer.amadeusOfferId,
+          supplierOfferRef: offer.supplierOfferRef,
           currency: base.row.currency,
         })),
-        readPricingReply(reply.body).flightOffers,
-        parseOffer,
+        reader.readPricingReply(reply.body),
       );
       if (confirmed === undefined) {
         throw new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." });
@@ -1773,7 +1768,7 @@ export class BookingOrchestrator {
     );
     return {
       priced: child.priced,
-      warnings: readPricingReply(reply.body).warnings,
+      warnings: reader.readPricingReply(reply.body).warnings,
       extras: extras.map((extra) => prices.get(extra.ref)),
     };
   }
@@ -2842,20 +2837,25 @@ export class CompleteCheckoutIdempotencyHooks implements IdempotencyHooks {
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
 /**
- * The priced offer's confirmed Amadeus offers, verbatim and parsed, in the order of its snapshot. The reader of the
- * priced offer's supplier reads them; a supplier without a reader is an internal error (OBE-118).
+ * The priced offer's confirmed offers, verbatim and parsed, in the order of its snapshot. The readers of the priced
+ * offer's supplier read them: its priced-offer reader the stored answer, its offer reader each offer (OBE-118); a
+ * supplier without a reader is an internal error. Each snapshot entry takes the answered offer whose reading has its
+ * supplier offer reference (OBE-119), the first one if two have; an entry without one is left out.
  */
 export function confirmedOffersOf(
   priced: CheckoutPricedOffer,
 ): Array<{ readonly payload: unknown; readonly parsed: ParsedOffer }> {
   const reader = offerReaderOf(priced.row.supplier);
   const snapshot = snapshotOf(priced.row.response);
-  const answered = readPricingReply(priced.row.response).flightOffers;
-  return snapshot.offers.flatMap((entry) => {
-    const payload = answered.find((offer) => isRecord(offer) && offer["id"] === entry.amadeusOfferId);
-    const parsed = payload === undefined ? undefined : reader.readOffer(payload);
-    return payload === undefined || parsed === undefined ? [] : [{ payload, parsed }];
-  });
+  const answered = pricedOfferReaderOf(priced.row.supplier)
+    .readPricingReply(priced.row.response)
+    .flightOffers.flatMap((payload) => {
+      const parsed = reader.readOffer(payload);
+      return parsed === undefined ? [] : [{ payload, parsed }];
+    });
+  return snapshot.offers.flatMap(
+    (entry) => answered.find((offer) => offer.parsed.supplierOfferRef === entry.supplierOfferRef) ?? [],
+  );
 }
 
 /** The confirmed Amadeus offers of a priced offer, verbatim. */

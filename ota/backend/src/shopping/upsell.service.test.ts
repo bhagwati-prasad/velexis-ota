@@ -3,7 +3,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
 import type { RequestTenant } from "../tenancy/tenant-context";
-import { parseOffer, type FlightOffer, type ParsedOffer } from "./offers.mapper";
+import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
+import type { FlightOffer, ParsedOffer } from "./offers.mapper";
 import type { OfferRow } from "./offers.repository";
 import {
   buildUpsellRequest,

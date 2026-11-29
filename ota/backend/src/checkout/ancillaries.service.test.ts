@@ -2,16 +2,29 @@
 // against a catalogue, the Flight Offers Price request with the extras, the extras' nets from Amadeus's
 // `price.additionalServices` or the catalogue, their rows and selling prices with the `ancillary_service` fees, the
 // checkout total, and the API errors of a failed re-pricing. The flights' net of a confirmed offer with extras
-// (priced-offers.service.ts `flightNetOf`) is tested here too, as the re-pricing reads it.
+// (priced-offers.service.ts `flightNetOf`) is tested here too, as the re-pricing reads it. 2026-11-29 (OBE-119): the
+// stored and the fresh answers are read by the priced-offer reader of the priced offer's supplier, and the confirmed
+// offers the request and its reading take are named by their supplier offer reference; the look-up of
+// src/supply/readers is spied here, its made-up supplier `other` answered with the Amadeus readers, so the tests show
+// which supplier each read asked for.
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { amadeusFixtureBody } from "../../test/builders/bookings";
 import { mapAmadeusError, type AmadeusIssue } from "../supply/adapters/amadeus/error-mapper";
 import { priceOffer } from "../pricing/pricing-engine";
 import type { FeeLine, FeeRule, PricingInput } from "../pricing/pricing.types";
-import { parseOffer } from "../shopping/offers.mapper";
-import { additionalServiceAmounts, flightNetOf } from "../shopping/priced-offers.service";
+import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
+import { SNAPSHOT_KEY } from "../shopping/priced-offers.mapper";
+import type { PricedOfferRow } from "../shopping/priced-offers.repository";
 import {
+  additionalServiceAmounts,
+  flightNetOf,
+  type CheckoutPricedOffer,
+} from "../shopping/priced-offers.service";
+import type * as Readers from "../supply/readers";
+import {
+  AncillariesService,
   ancillaryRows,
   buildServicesRequest,
   checkoutTotalOf,
@@ -22,10 +35,27 @@ import {
   selectionOfPointer,
   servicesErrorOf,
   storedExtrasOf,
+  storedOffersOf,
   travelersOf,
   type PlannedExtra,
 } from "./ancillaries.service";
 import type { CheckoutAncillaryRow } from "./checkout.repository";
+
+/** The look-up's record: the supplier of every priced-offer reader asked for, in order (OBE-119). */
+const lookUp = vi.hoisted(() => ({ asked: [] as string[] }));
+
+vi.mock("../supply/readers", async (importOriginal) => {
+  const actual = await importOriginal<typeof Readers>();
+  // `other`, a supplier without readers, is read with the Amadeus readers; every other supplier as the look-up reads it.
+  const as = (supplier: string): string => (supplier === "other" ? actual.AMADEUS_SUPPLIER : supplier);
+  return {
+    ...actual,
+    pricedOfferReaderOf: (supplier: string) => {
+      lookUp.asked.push(supplier);
+      return actual.pricedOfferReaderOf(as(supplier));
+    },
+  };
+});
 
 type Schemas = components["schemas"];
 type AncillaryCatalogue = Schemas["AncillaryCatalogue"];
@@ -236,9 +266,9 @@ describe("planExtras", () => {
 });
 
 /** The stored (base) Amadeus offer "2": one adult on segments 3 and 4, a seat marker left on segment 4. */
-function storedOffer(): { amadeusOfferId: string; payload: Record<string, unknown> } {
+function storedOffer(): { supplierOfferRef: string; payload: Record<string, unknown> } {
   return {
-    amadeusOfferId: "2",
+    supplierOfferRef: "2",
     payload: {
       type: "flight-offer",
       id: "2",
@@ -382,7 +412,7 @@ function confirmedWith(services: Array<{ type: string; amount: string }>, grandT
     ...storedOffer().payload,
     price: { currency: "EUR", total: "98.47", base: "56.00", grandTotal, additionalServices: services },
   };
-  return { amadeusOfferId: "2", payload };
+  return { supplierOfferRef: "2", payload };
 }
 
 describe("extraNets", () => {
@@ -713,7 +743,7 @@ describe("the extras of a checkout at checkout.complete's re-pricing (FIX-W22)",
   }
 
   it("[FIX-W22 AC1] reads the stored extras back as the same additional services, the stored net as their share", () => {
-    const stored = storedExtrasOf(storedRows(), [{ offerId: OFFER, amadeusOfferId: "2" }]);
+    const stored = storedExtrasOf(storedRows(), [{ offerId: OFFER, supplierOfferRef: "2" }]);
 
     expect(stored).toEqual(
       extras.map((extra, index) => ({
@@ -743,12 +773,12 @@ describe("the extras of a checkout at checkout.complete's re-pricing (FIX-W22)",
   });
 
   it("[FIX-W22 AC1] cannot read back an extra without its offer, traveller, segments, service or seat", () => {
-    const offers = [{ offerId: OFFER, amadeusOfferId: "2" }];
+    const offers = [{ offerId: OFFER, supplierOfferRef: "2" }];
     const [bag, service, seat] = storedRows();
     if (bag === undefined || service === undefined || seat === undefined) {
       throw new Error("three rows were written");
     }
-    expect(storedExtrasOf([bag], [{ offerId: "off_other", amadeusOfferId: "9" }])).toBeUndefined();
+    expect(storedExtrasOf([bag], [{ offerId: "off_other", supplierOfferRef: "9" }])).toBeUndefined();
     expect(
       storedExtrasOf([{ ...bag, details: { ...(bag.details as object), travelerId: 1 } }], offers),
     ).toBeUndefined();
@@ -761,7 +791,7 @@ describe("the extras of a checkout at checkout.complete's re-pricing (FIX-W22)",
 
   it("[FIX-W22 AC1] finds the extras an answer no longer carries on one of their segments", () => {
     const { request } = buildServicesRequest([storedOffer()], extras, [], true);
-    const echoed = { amadeusOfferId: "2", payload: request.data.flightOffers[0] };
+    const echoed = { supplierOfferRef: "2", payload: request.data.flightOffers[0] };
     expect(extrasMissingFrom(extras, [echoed])).toEqual([]);
 
     const answered = structuredClone(echoed);
@@ -788,5 +818,81 @@ describe("the extras of a checkout at checkout.complete's re-pricing (FIX-W22)",
     };
     expect(extrasMissingFrom(extras, [answered]).map((extra) => extra.ref)).toEqual(["selection:1"]);
     expect(extrasMissingFrom(extras, [])).toHaveLength(3);
+  });
+});
+
+describe("the reads of the base priced offer's answers (OBE-119)", () => {
+  const answer = amadeusFixtureBody("flight-offers-price");
+  const payload = (answer["data"] as { flightOffers: Array<{ id: string }> }).flightOffers[0];
+  /** The base priced offer of `supplier`: the stub's answer and a version 2 snapshot of its offer. */
+  const baseOf = (supplier: string): PricedOfferRow =>
+    ({
+      id: "prc_01JA4CC3B6E9H2L5N8R1U4X7A0",
+      supplier,
+      currency: "EUR",
+      forceClass: false,
+      searchId: "srch_01JA4CC3B6E9H2L5N8R1U4X7A0",
+      response: {
+        ...answer,
+        [SNAPSHOT_KEY]: {
+          version: 2,
+          searchId: "srch_01JA4CC3B6E9H2L5N8R1U4X7A0",
+          resultsTotal: "98.47",
+          minorUnits: 2,
+          fareRules: false,
+          offers: [{ offerId: OFFER, supplierOfferRef: payload?.id }],
+          feeLines: [],
+          optionIds: {},
+          loads: {},
+        },
+      },
+    }) as unknown as PricedOfferRow;
+
+  it("reads the stored answer with the priced-offer reader of the priced offer's supplier [OBE-119 AC1]", () => {
+    lookUp.asked.length = 0;
+    expect(storedOffersOf(baseOf("other")).map((offer) => [offer.offerId, offer.supplierOfferRef])).toEqual([
+      [OFFER, payload?.id],
+    ]);
+    expect(lookUp.asked).toEqual(["other"]);
+    expect(() => storedOffersOf(baseOf("fake"))).toThrow('no priced-offer reader reads the supplier "fake"');
+  });
+
+  it("reads the answer of the extras' Flight Offers Price by the base priced offer's supplier [OBE-119 AC1]", async () => {
+    lookUp.asked.length = 0;
+    const quoteAirOffers = vi.fn(() => Promise.resolve({ body: answer, call: { durationMs: 1 } }));
+    const service = new AncillariesService(
+      {} as never,
+      { requestId: () => "req-1" } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { quoteAirOffers } as never,
+      {} as never,
+      {} as never,
+      { setContext: vi.fn() } as never,
+    );
+    const base = {
+      row: baseOf("other"),
+      owner: null,
+      minorUnits: 2,
+      pricedOffer: {},
+    } as unknown as CheckoutPricedOffer;
+    const quote = await (
+      service as unknown as {
+        quote(
+          tenant: unknown,
+          base: CheckoutPricedOffer,
+          extras: readonly PlannedExtra[],
+          view: unknown,
+        ): Promise<{
+          readonly nets: readonly string[];
+        }>;
+      }
+    ).quote({ tenantId: "ten_1", environment: "test", requestId: "req-1" }, base, [], { travelers: [] });
+
+    expect(quoteAirOffers).toHaveBeenCalledOnce();
+    expect(quote.nets).toEqual([]);
+    // The base's stored answer (its offers), then the answer of the call.
+    expect(lookUp.asked).toEqual(["other", "other"]);
   });
 });

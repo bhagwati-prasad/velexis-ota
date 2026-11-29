@@ -4,23 +4,27 @@
 // assertions, and the runtime checks read the stub's recorded offers through today's readers. Since OBE-118
 // `ParsedOffer` is the neutral offer: no member of the two differs any more, and `amadeusId` is `supplierOfferRef`
 // (ruling T: the expected answer changes by design). The priced offer keeps its own types until OBE-119.
+// 2026-11-29 (OBE-119): the priced-offer mapper's `ConfirmedOffer` is the neutral confirmed offer, so no member of the
+// two differs any more and `amadeusOfferId` is `supplierOfferRef`, and the Amadeus adapter's priced-offer reader
+// (`confirmedOffersOf`, moved from the mapper) takes the neutral requested offer (ruling T: the expected answers change
+// by design). The mappers no longer export the Amadeus readers, so the recorded answers are read with the adapter's,
+// which a unit test may import (X-060 step 1).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { APP_DIR } from "../../config";
-import {
-  parseOffer,
-  type ParsedOffer,
-  type SearchDefaults as MapperSearchDefaults,
-  type SearchRequestProblem as MapperSearchRequestProblem,
+import type {
+  ParsedOffer,
+  SearchDefaults as MapperSearchDefaults,
+  SearchRequestProblem as MapperSearchRequestProblem,
 } from "../../shopping/offers.mapper";
+import type { ConfirmedOffer, PricingInputOffer, PricingReply } from "../../shopping/priced-offers.mapper";
+import { parseOffer } from "../adapters/amadeus/offer-reader";
 import {
-  confirmedOffersOf,
+  AMADEUS_PRICED_OFFER_READER,
   readPricingReply,
-  type ConfirmedOffer,
-  type PricingInputOffer,
-  type PricingReply,
-} from "../../shopping/priced-offers.mapper";
+  type confirmedOffersOf,
+} from "../adapters/amadeus/priced-offer-reader";
 import type {
   NeutralConfirmedOffer,
   NeutralOffer,
@@ -81,24 +85,16 @@ describe("the neutral priced offer", () => {
     expectTypeOf<NeutralPricingReply>().toEqualTypeOf<PricingReply>();
   });
 
-  it("confirms an offer as today's confirmed offer, with the reference and the neutral offer", () => {
-    expectTypeOf<
-      Exclude<keyof ConfirmedOffer, keyof NeutralConfirmedOffer>
-    >().toEqualTypeOf<"amadeusOfferId">();
-    expectTypeOf<
-      Exclude<keyof NeutralConfirmedOffer, keyof ConfirmedOffer>
-    >().toEqualTypeOf<"supplierOfferRef">();
-    expectTypeOf<Omit<NeutralConfirmedOffer, "supplierOfferRef" | "parsed">>().toEqualTypeOf<
-      Omit<ConfirmedOffer, "amadeusOfferId" | "parsed">
-    >();
+  it("is today's confirmed offer since OBE-119: no member differs, and the reference is the old id [OBE-119 AC1]", () => {
+    expectTypeOf<Exclude<keyof ConfirmedOffer, keyof NeutralConfirmedOffer>>().toEqualTypeOf<never>();
+    expectTypeOf<Exclude<keyof NeutralConfirmedOffer, keyof ConfirmedOffer>>().toEqualTypeOf<never>();
+    expectTypeOf<NeutralConfirmedOffer>().toEqualTypeOf<ConfirmedOffer>();
     expectTypeOf<NeutralConfirmedOffer["parsed"]>().toEqualTypeOf<NeutralOffer>();
     expectTypeOf<NeutralPricedOffer["offers"]>().toEqualTypeOf<readonly NeutralConfirmedOffer[]>();
   });
 
   it("asks for the offers today's reader and pricing request take, with the reference", () => {
-    expectTypeOf<Omit<RequestedOffer, "supplierOfferRef">>().toEqualTypeOf<
-      Omit<Parameters<typeof confirmedOffersOf>[0][number], "amadeusOfferId">
-    >();
+    expectTypeOf<Parameters<typeof confirmedOffersOf>[0][number]>().toEqualTypeOf<RequestedOffer>();
     expectTypeOf<Omit<PriceOffer, "supplierOfferRef" | "currency">>().toEqualTypeOf<
       Omit<PricingInputOffer, "amadeusOfferId">
     >();
@@ -108,21 +104,22 @@ describe("the neutral priced offer", () => {
     const reply: NeutralPricingReply = readPricingReply(recorded("flight-offers-price/success.json"));
     const requested = reply.flightOffers.map((payload, index) => {
       const parsed = parseOffer(payload) as ParsedOffer;
-      return { id: `off_${index}`, amadeusOfferId: parsed.supplierOfferRef, currency: parsed.price.currency };
+      return {
+        id: `off_${index}`,
+        supplierOfferRef: parsed.supplierOfferRef,
+        currency: parsed.price.currency,
+      };
     });
     expect(requested.length).toBeGreaterThan(0);
-    const today = confirmedOffersOf(requested, reply.flightOffers, parseOffer);
+    const today = AMADEUS_PRICED_OFFER_READER.confirmedOffers(requested, reply);
     expect(today).toBeDefined();
-    const offers = (today as ConfirmedOffer[]).map(
-      ({ amadeusOfferId, parsed, ...members }): NeutralConfirmedOffer => ({
-        ...members,
-        supplierOfferRef: amadeusOfferId,
-        parsed: neutralOf(parsed),
-      }),
-    );
+    const offers = (today as ConfirmedOffer[]).map(({ parsed, ...members }): NeutralConfirmedOffer => ({
+      ...members,
+      parsed: neutralOf(parsed),
+    }));
     const priced: NeutralPricedOffer = { offers, reply };
     expect(priced.offers.map((offer) => offer.supplierOfferRef)).toEqual(
-      requested.map((offer) => offer.amadeusOfferId),
+      requested.map((offer) => offer.supplierOfferRef),
     );
     expect(priced.offers.map((offer) => offer.payload)).toEqual(reply.flightOffers);
   });

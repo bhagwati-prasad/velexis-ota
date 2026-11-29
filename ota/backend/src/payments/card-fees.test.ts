@@ -2,6 +2,9 @@
 // priced offer or from a Flight Offers Price answer, the fare check of that answer, the OTA's `payment_card` rules on
 // the engine input of the priced offer's offers, and the request of the quote. The Amadeus offer is the stub's priced
 // Madrid–Paris Orly offer (tools/amadeus-stub/fixtures/flight-offers-price/success.json); no service is called.
+// 2026-11-29 (OBE-119): the stored answer and the quote's answer are read by the priced-offer reader of the priced
+// offer's supplier, which the plan carries for the quote; the look-up of src/supply/readers is spied here, its made-up
+// supplier `other` answered with the Amadeus readers, so the tests show which supplier each read asked for.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AppError } from "@velexis/errors";
@@ -14,7 +17,8 @@ import { priceOffer } from "../pricing/pricing-engine";
 import type { FeeLine, FeeRule } from "../pricing/pricing.types";
 import type { RulesRepository } from "../pricing/rules.repository";
 import { cardFeeLinesFor } from "../checkout/pricing-mode";
-import { parseOffer, type ParsedOffer } from "../shopping/offers.mapper";
+import type { ParsedOffer } from "../shopping/offers.mapper";
+import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
 import {
   CardFees,
   cardFeeRequest,
@@ -27,6 +31,24 @@ import {
   type CardFeePlan,
 } from "./card-fees";
 import type { PaymentsRepository } from "./payments.repository";
+import type * as Readers from "../supply/readers";
+
+/** The look-up's record: the supplier of every priced-offer reader asked for, in order (OBE-119). */
+const lookUp = vi.hoisted(() => ({ asked: [] as string[] }));
+
+vi.mock("../supply/readers", async (importOriginal) => {
+  const actual = await importOriginal<typeof Readers>();
+  // `other`, a supplier without readers, is read with the Amadeus readers; every other supplier as the look-up reads it.
+  const as = (supplier: string): string => (supplier === "other" ? actual.AMADEUS_SUPPLIER : supplier);
+  return {
+    ...actual,
+    pricedOfferReaderOf: (supplier: string) => {
+      lookUp.asked.push(supplier);
+      return actual.pricedOfferReaderOf(as(supplier));
+    },
+    offerReaderOf: (supplier: string) => actual.offerReaderOf(as(supplier)),
+  };
+});
 
 const PRICED = JSON.parse(
   readFileSync(join(APP_DIR, "../../tools/amadeus-stub/fixtures/flight-offers-price/success.json"), "utf8"),
@@ -273,7 +295,8 @@ describe("the card fee a cancellation keeps (FIX-W28-CANCEL)", () => {
 
 describe("the quote", () => {
   const hint = { brand: "VISA", bin: "424242" };
-  const plan = (pricedOfferFee: string | undefined): CardFeePlan => ({
+  const plan = (pricedOfferFee: string | undefined, supplier = "amadeus"): CardFeePlan => ({
+    supplier,
     hint,
     currency: "EUR",
     minorUnits: 2,
@@ -420,5 +443,86 @@ describe("the plan's reading of the priced offer", () => {
     await expect(prepare("amadeus")).rejects.toThrow("the countries");
     // The fake's priced offer holds an Amadeus answer that the Amadeus reader would read: only the dispatch refuses it.
     await expect(prepare(FAKE_SUPPLIER)).rejects.toThrow('no offer reader reads the supplier "fake"');
+  });
+
+  it("reads the stored answer by the priced offer's supplier, and gives the plan that supplier [OBE-119 AC1]", async () => {
+    const fees = new CardFees(
+      {} as AmadeusClient,
+      {
+        loadActiveRules: vi.fn(() => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] })),
+      } as never,
+      { airportCountries: vi.fn(() => Promise.resolve(new Map(Object.entries(COUNTRIES)))) } as never,
+    );
+    const stored = pricedOf("other");
+    const response = stored.row.response as Record<string, Record<string, unknown>>;
+    const priced = {
+      ...stored,
+      row: {
+        ...stored.row,
+        response: { ...response, velexis: { ...response["velexis"], channel: "storefront" } },
+      },
+    };
+    lookUp.asked.length = 0;
+
+    const plan = await fees.prepare(
+      {} as never,
+      {
+        ...priced,
+        pricedOffer: { creditCardFees: [], offerIds: ["off_01JA4CE5H8K1M4P7R0T3V6Y9B2"] },
+      } as never,
+      { brand: "VISA" },
+      "98.47",
+      AT,
+    );
+
+    expect(plan.supplier).toBe("other");
+    expect(plan.amadeusOfferIds).toEqual([OFFER.supplierOfferRef]);
+    expect(lookUp.asked).toEqual(["other"]);
+  });
+});
+
+describe("the quote's reading of its answer (OBE-119)", () => {
+  it("reads it with the priced-offer reader of the plan's supplier, the priced offer's [OBE-119 AC1]", async () => {
+    const answer = {
+      data: { flightOffers: [PAYLOAD] },
+      included: {
+        "credit-card-fees": {
+          "1": { brand: "VISA", amount: "1.20", currency: "EUR", flightOfferId: OFFER.supplierOfferRef },
+        },
+      },
+    };
+    const fees = new CardFees(
+      {
+        quoteAirOffers: vi.fn(() => Promise.resolve({ body: answer, call: {} })),
+      } as unknown as AmadeusClient,
+      {} as RulesRepository,
+      {} as PaymentsRepository,
+    );
+    const plan = (supplier: string): CardFeePlan => ({
+      supplier,
+      hint: { brand: "VISA" },
+      currency: "EUR",
+      minorUnits: 2,
+      feeLines: [],
+      pricedOfferFee: undefined,
+      amadeusOfferIds: [OFFER.supplierOfferRef],
+      grandTotals: new Map([[OFFER.supplierOfferRef, OFFER.price.grandTotal]]),
+      request: cardFeeRequest([PAYLOAD], [OFFER.supplierOfferRef], { brand: "VISA" }, false),
+      searchId: "srch_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+    });
+    const ctx = {
+      tenantId: "ten_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+      environment: "test" as const,
+      requestId: "req-1",
+    };
+    lookUp.asked.length = 0;
+
+    const quote = await fees.quote(ctx, plan("other"), "checkout.updatePayment");
+
+    expect([quote.amadeusFee, quote.source]).toEqual(["1.20", "amadeus"]);
+    expect(lookUp.asked).toEqual(["other"]);
+    await expect(fees.quote(ctx, plan(FAKE_SUPPLIER), "checkout.updatePayment")).rejects.toThrow(
+      'no priced-offer reader reads the supplier "fake"',
+    );
   });
 });

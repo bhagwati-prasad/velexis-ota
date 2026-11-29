@@ -70,7 +70,6 @@ import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import {
   netTotalOf,
   offerColumns,
-  parseOffer,
   pricingInputOf,
   tripTypeOf,
   type FlightOffer,
@@ -83,16 +82,15 @@ import {
   ancillaryCatalogueOf,
   ancillaryOptionKeys,
   buildPricingRequest,
-  confirmedOffersOf,
   earliestTicketingDate,
   fareRuleSetOf,
   keptOptionIds,
   pricedOfferExpiry,
   pricingIncludeOf,
   pricingQuery,
-  readPricingReply,
   snapshotOf,
   SNAPSHOT_KEY,
+  storedSnapshotOf,
   toPricedOffer,
   type AmadeusPricingRequest,
   type AncillaryCatalogue,
@@ -106,8 +104,10 @@ import {
   type PricedOffer,
   type PricedOfferPart,
   type PricingInclude,
+  type PricingReply,
   type PricingRequest,
   type PricingSnapshot,
+  type PricingSnapshotV1,
   type StoredPricedOffer,
 } from "./priced-offers.mapper";
 import { PricedOffersRepository, type PricedOfferRow } from "./priced-offers.repository";
@@ -118,6 +118,7 @@ import {
   SearchesService,
   type AmadeusDictionaries,
 } from "./searches.service";
+import { pricedOfferReaderOf } from "../supply/readers";
 
 /** The input of flights.price. */
 export interface PriceInput {
@@ -185,6 +186,11 @@ const distinct = <T>(values: Iterable<T>): T[] => [...new Set(values)];
 interface PreparedPricing {
   /** The offers in the order of `offerIds`. */
   readonly offers: readonly OfferRow[];
+  /**
+   * The supplier of the priced offer, whose priced-offer reader reads the answer (OBE-119): the offers' supplier for
+   * flights.price, the priced offer's own for a re-price.
+   */
+  readonly supplier: string;
   readonly request: AmadeusPricingRequest;
   readonly include: readonly PricingInclude[];
   readonly forceClass: boolean;
@@ -231,9 +237,10 @@ export interface ServicesPricing {
   readonly extraFeeLines: readonly FeeLine[];
 }
 
-/** The pricing snapshot of a child priced offer: the base's, plus the extras it was priced with and their fees. */
-interface ServicesSnapshot extends PricingSnapshot {
-  readonly extras: { readonly extras: readonly PricingExtra[]; readonly feeLines: readonly FeeLine[] };
+/** The extras a child priced offer was priced with and their fees, stored beside its pricing snapshot's members. */
+interface ServicesExtras {
+  readonly extras: readonly PricingExtra[];
+  readonly feeLines: readonly FeeLine[];
 }
 
 @Injectable()
@@ -394,6 +401,8 @@ export class PricedOffersService {
     }
     return {
       offers,
+      // The offers of one search; OBE-120 refuses offers of mixed sources before the engine prices them.
+      supplier: first.supplier,
       request,
       include: pricingIncludeOf(body, scope === "console" || ancillariesEnabled(settings.features)),
       forceClass: body.forceClass ?? false,
@@ -416,15 +425,15 @@ export class PricedOffersService {
     language: ReferenceNames,
     parentPricedOfferId: string | null = null,
   ): Promise<PricedOffer> {
-    const answer = readPricingReply(reply.body);
-    const confirmed = confirmedOffersOf(
+    const reader = pricedOfferReaderOf(prepared.supplier);
+    const answer = reader.readPricingReply(reply.body);
+    const confirmed = reader.confirmedOffers(
       prepared.offers.map((row) => ({
         id: row.id,
-        amadeusOfferId: row.amadeusOfferId,
+        supplierOfferRef: row.amadeusOfferId,
         currency: row.currency,
       })),
-      answer.flightOffers,
-      parseOffer,
+      answer,
     );
     if (confirmed === undefined) {
       throw new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." });
@@ -441,8 +450,7 @@ export class PricedOffersService {
     const resultsTotal = prepared.offers
       .reduce((total, row) => total.plus(row.sellingTotal), new Money(0))
       .toFixed(prepared.minorUnits);
-    const snapshot: PricingSnapshot = {
-      version: 1,
+    const snapshot = storedSnapshotOf({
       searchId: (prepared.offers[0] as OfferRow).searchId,
       customerId: prepared.customerId,
       channel: prepared.channel,
@@ -457,7 +465,7 @@ export class PricedOffersService {
         ? this.optionIds(answer.included, confirmed, prepared.currency, prepared.minorUnits)
         : {},
       loads: {},
-    };
+    });
     const oldPrice = new Money(resultsTotal).plus(outcome.fees.feeTotal);
     await this.repository.insert(trx, AMADEUS_SOURCE, {
       id,
@@ -553,7 +561,7 @@ export class PricedOffersService {
         });
         return {
           offerId: offer.offerId,
-          amadeusOfferId: offer.amadeusOfferId,
+          supplierOfferRef: offer.supplierOfferRef,
           net: result.net,
           markup: result.markupTotal,
           selling: result.selling,
@@ -660,7 +668,7 @@ export class PricedOffersService {
     });
     return await this.tx.run(async (trx) => {
       const now = this.clock.now();
-      const answer = readPricingReply(reply.body);
+      const answer = pricedOfferReaderOf(first.row.supplier).readPricingReply(reply.body);
       const included: JsonObject = {};
       for (const name of ANCILLARY_INCLUDE) {
         if (answer.included[name] !== undefined) {
@@ -722,7 +730,8 @@ export class PricedOffersService {
     });
     return await this.tx.run(async (trx) => {
       const now = this.clock.now();
-      const answer = readPricingReply(reply.body);
+      const answer = pricedOfferReaderOf(first.row.supplier).readPricingReply(reply.body);
+      // Keyed by the offer's id in the answer: an Amadeus offer's supplier offer reference.
       const fareRules: Record<string, unknown> = {};
       for (const payload of answer.flightOffers) {
         if (isRecord(payload) && typeof payload["id"] === "string" && payload["fareRules"] !== undefined) {
@@ -796,17 +805,18 @@ export class PricedOffersService {
     const priced = await this.pricedParts(trx, base);
     const { snapshot } = priced;
     const units = snapshot.minorUnits;
-    const answer = readPricingReply(input.reply.body);
+    // The answer re-prices the base's offers: the base priced offer's supplier reads it.
+    const reader = pricedOfferReaderOf(base.supplier);
+    const answer = reader.readPricingReply(input.reply.body);
     const unreadable = (): AppError =>
       new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." });
-    const confirmed = confirmedOffersOf(
+    const confirmed = reader.confirmedOffers(
       priced.offerRows.map((row) => ({
         id: row.id,
-        amadeusOfferId: row.amadeusOfferId,
+        supplierOfferRef: row.amadeusOfferId,
         currency: base.currency,
       })),
-      answer.flightOffers,
-      parseOffer,
+      answer,
     );
     if (confirmed === undefined) {
       throw unreadable();
@@ -825,6 +835,7 @@ export class PricedOffersService {
     });
     const prepared: PreparedPricing = {
       offers: priced.offerRows,
+      supplier: base.supplier,
       request: input.request,
       include: input.include,
       forceClass: base.forceClass,
@@ -855,23 +866,24 @@ export class PricedOffersService {
     const lastTicketingDate = earliestTicketingDate(confirmed);
     const bagsOrServices = input.include.includes("bags") || input.include.includes("other-services");
     const earlier = catalogueSourceOf(base, snapshot, priced.reply.included);
-    const childSnapshot: ServicesSnapshot = {
-      version: 1,
-      searchId: snapshot.searchId,
-      customerId: snapshot.customerId,
-      channel: snapshot.channel,
-      include: [...input.include],
-      fareRules: prepared.fareRules,
-      forceClass: base.forceClass,
-      minorUnits: units,
-      resultsTotal: snapshot.resultsTotal,
-      offers,
-      feeLines,
-      // The options the base's catalogue has keep their `anc_` ids.
-      optionIds: bagsOrServices
-        ? this.optionIds(answer.included, confirmed, base.currency, units, earlier)
-        : {},
-      loads: {},
+    const childSnapshot: PricingSnapshotV1 & { readonly extras: ServicesExtras } = {
+      ...storedSnapshotOf({
+        searchId: snapshot.searchId,
+        customerId: snapshot.customerId,
+        channel: snapshot.channel,
+        include: [...input.include],
+        fareRules: prepared.fareRules,
+        forceClass: base.forceClass,
+        minorUnits: units,
+        resultsTotal: snapshot.resultsTotal,
+        offers,
+        feeLines,
+        // The options the base's catalogue has keep their `anc_` ids.
+        optionIds: bagsOrServices
+          ? this.optionIds(answer.included, confirmed, base.currency, units, earlier)
+          : {},
+        loads: {},
+      }),
       extras: { extras: input.extras, feeLines: extraFeeLines },
     };
     await this.repository.insert(trx, AMADEUS_SOURCE, {
@@ -969,6 +981,8 @@ export class PricedOffersService {
       const travelers = input.travelers ?? [];
       const prepared: PreparedPricing = {
         offers: priced.offerRows,
+        // The answer re-prices this priced offer's offers: its own supplier reads it.
+        supplier: row.supplier,
         request: {
           data: {
             type: "flight-offers-pricing",
@@ -1001,6 +1015,8 @@ export class PricedOffersService {
         query: pricingQuery(first.prepared.include, first.prepared.forceClass),
       },
     );
+    // The answer re-prices this priced offer's offers: its supplier's priced-offer reader reads its warnings.
+    const warnings = pricedOfferReaderOf(first.prepared.supplier).readPricingReply(reply.body).warnings;
     return await this.tx.run(async (trx) => {
       const stored = await this.store(trx, tenant, first.prepared, reply, "customer", language, first.row.id);
       const previous = await this.forCheckout(trx, first.row.id, input.acceptLanguage);
@@ -1012,7 +1028,7 @@ export class PricedOffersService {
         { pricedOfferId: current.row.id, parentPricedOfferId: previous.row.id, bookingId: input.bookingId },
         "pricing.repriced",
       );
-      return { previous, current, warnings: readPricingReply(reply.body).warnings };
+      return { previous, current, warnings };
     });
   }
 
@@ -1050,7 +1066,8 @@ export class PricedOffersService {
   /** The stored answer of a priced offer: its offers' rows, the confirmed offers with their markups. */
   private async pricedParts(trx: TenantTransaction, row: PricedOfferRow): Promise<PricedParts> {
     const snapshot = snapshotOf(row.response);
-    const reply = readPricingReply(row.response);
+    const reader = pricedOfferReaderOf(row.supplier);
+    const reply = reader.readPricingReply(row.response);
     const found = new Map(
       (await this.offerRows.offersByIds(trx, row.offerIds)).map((offer) => [offer.id, offer]),
     );
@@ -1061,14 +1078,13 @@ export class PricedOffersService {
       }
       return offer;
     });
-    const confirmed = confirmedOffersOf(
+    const confirmed = reader.confirmedOffers(
       offerRows.map((offer) => ({
         id: offer.id,
-        amadeusOfferId: offer.amadeusOfferId,
+        supplierOfferRef: offer.amadeusOfferId,
         currency: row.currency,
       })),
-      reply.flightOffers,
-      parseOffer,
+      reply,
     );
     if (confirmed === undefined) {
       throw new Error("a stored priced offer cannot be read");
@@ -1224,7 +1240,7 @@ export class PricedOffersService {
 /** A stored priced offer read for an answer. */
 interface PricedParts {
   readonly snapshot: PricingSnapshot;
-  readonly reply: ReturnType<typeof readPricingReply>;
+  readonly reply: PricingReply;
   /** The offers' rows, in the order of `offer_ids`. */
   readonly offerRows: readonly OfferRow[];
   readonly confirmed: readonly ConfirmedOffer[];
@@ -1277,7 +1293,7 @@ function catalogueSourceOf(
       included,
       optionIds: snapshot.optionIds,
       loadedAt: row.createdAt,
-      warnings: readPricingReply(row.response).warnings,
+      warnings: pricedOfferReaderOf(row.supplier).readPricingReply(row.response).warnings,
     };
   }
   const load = snapshot.loads.ancillaries;
@@ -1333,7 +1349,7 @@ function fareRulesFromLoad(parts: readonly PricedOfferPart[], load: FareRulesLoa
   return {
     offers: parts.map((part) => ({
       offerId: part.offerId,
-      fareRules: load.fareRules[part.amadeusOfferId],
+      fareRules: load.fareRules[part.supplierOfferRef],
       parsed: part.parsed,
     })),
     detailedFareRules: load.detailedFareRules,

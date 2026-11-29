@@ -22,6 +22,16 @@
 // (offers.mapper.ts `sellingAmadeusOffer`), and `netPrice`, `markup` and the options' `netPrice` are console scope only.
 // Ancillaries have no markup in the MVP (markup rules have no ancillary scope; their fees are `ancillary_service` fees
 // at checkout.setAncillaries, OADR-0005 point 7), so an option's selling price is the Amadeus price.
+//
+// 2026-11-29 (OBE-119; multi-supplier plan §4.1 and §4.2, plan key E2-12): the answer is read by the priced-offer
+// reader of the priced offer's supplier (src/supply/readers/), and the offers of a priced offer are matched by their
+// supplier offer reference, which for an Amadeus offer is its Amadeus id: no answer changes. The pricing snapshot is
+// read in version 1 and version 2 alike (`snapshotOf`) and still written in version 1 (`storedSnapshotOf`); OBE-162
+// switches the writer to version 2 in a later release (conventions §9). Proposed (lead), made after the owner's go for
+// wave 74 and named in the wave's report, where the owner may change it: the names `storedSnapshotOf`,
+// `PricingSnapshotV1`, `PricingSnapshotV2` and `OfferPricingSnapshotV1`, the member `supplierOfferRef` of a version 2
+// entry, the refusal of a version 2 entry without a text `offerId` and `supplierOfferRef`, and the refusal of an
+// unknown version with the message of a missing snapshot.
 import { isDeepStrictEqual } from "node:util";
 import type { components } from "@velexis/api-types";
 import {
@@ -31,6 +41,7 @@ import {
   type MoneyValue,
   type PricingChannel,
 } from "../pricing/pricing.types";
+import type { NeutralConfirmedOffer, NeutralPricingReply } from "../supply/interface";
 import {
   distribute,
   sellingAmadeusOffer,
@@ -326,81 +337,16 @@ export function pricingQuery(
 
 // ---- The answer ----------------------------------------------------------------------------------------------------
 
-/** A Flight Offers Price answer, read leniently. */
-export interface PricingReply {
-  /** `data` as answered (`type`, `flightOffers`, `bookingRequirements`, …). */
-  readonly data: JsonObject;
-  readonly flightOffers: readonly unknown[];
-  readonly bookingRequirements: unknown;
-  /** `included`, `{}` when absent. */
-  readonly included: JsonObject;
-  readonly dictionaries: unknown;
-  readonly warnings: unknown;
-}
+// Since OBE-119 the answer is read by the priced-offer reader of the priced offer's supplier (src/supply/readers/
+// `pricedOfferReaderOf`; the Amadeus reader is the adapter's `priced-offer-reader.ts`, where `readPricingReply` and
+// `confirmedOffersOf` moved), into the neutral types of src/supply/interface/. These names stay the mapper's and its
+// callers' names for them, in which the supplier offer reference (`supplierOfferRef`) replaces `amadeusOfferId`.
 
-export function readPricingReply(body: unknown): PricingReply {
-  const raw = isRecord(body) ? body : {};
-  const data = isRecord(raw["data"]) ? raw["data"] : {};
-  return {
-    data,
-    flightOffers: Array.isArray(data["flightOffers"]) ? data["flightOffers"] : [],
-    bookingRequirements: data["bookingRequirements"],
-    included: isRecord(raw["included"]) ? raw["included"] : {},
-    dictionaries: raw["dictionaries"],
-    warnings: raw["warnings"],
-  };
-}
+/** A pricing answer, read leniently (`StoredPricedOfferReader.readPricingReply`). */
+export type PricingReply = NeutralPricingReply;
 
-/** An offer as Amadeus confirmed it: the stored offer's ids and the answered (verbatim) payload. */
-export interface ConfirmedOffer {
-  readonly offerId: string;
-  readonly amadeusOfferId: string;
-  readonly payload: unknown;
-  readonly parsed: ParsedOffer;
-}
-
-/**
- * The confirmed payload of every requested offer, in the order of the request, or `undefined` when the answer lacks
- * one of them, has one twice, cannot be read (`parse`: offers.mapper.ts `parseOffer`, the Amadeus offer reader, until
- * OBE-119 reads a priced offer through the reader of its supplier) or prices it in another currency: such an answer
- * cannot be stored as a priced offer.
- */
-export function confirmedOffersOf(
-  requested: ReadonlyArray<{
-    readonly id: string;
-    readonly amadeusOfferId: string;
-    readonly currency: string;
-  }>,
-  flightOffers: readonly unknown[],
-  parse: (payload: unknown) => ParsedOffer | undefined,
-): ConfirmedOffer[] | undefined {
-  const answered = new Map<string, { payload: unknown; parsed: ParsedOffer | undefined }[]>();
-  for (const payload of flightOffers) {
-    const id = isRecord(payload) ? text(payload["id"]) : undefined;
-    if (id !== undefined) {
-      answered.set(id, [...(answered.get(id) ?? []), { payload, parsed: parse(payload) }]);
-    }
-  }
-  const confirmed: ConfirmedOffer[] = [];
-  for (const offer of requested) {
-    const matches = answered.get(offer.amadeusOfferId) ?? [];
-    const [match] = matches;
-    if (
-      matches.length !== 1 ||
-      match?.parsed === undefined ||
-      match.parsed.price.currency !== offer.currency
-    ) {
-      return undefined;
-    }
-    confirmed.push({
-      offerId: offer.id,
-      amadeusOfferId: offer.amadeusOfferId,
-      payload: match.payload,
-      parsed: match.parsed,
-    });
-  }
-  return confirmed;
-}
+/** An offer as its supplier confirmed it: the stored offer's id, its reference and the answered (verbatim) payload. */
+export type ConfirmedOffer = NeutralConfirmedOffer;
 
 /** The earliest of the offers' `lastTicketingDate`s (`YYYY-MM-DD`), `null` when none has one. */
 export function earliestTicketingDate(
@@ -428,11 +374,15 @@ export function pricedOfferExpiry(now: Date, ttlMinutes: number, lastTicketingDa
 /** The key of the pricing snapshot inside `priced_offers.response`, next to the verbatim Amadeus answer. */
 export const SNAPSHOT_KEY = "velexis";
 
-/** How one offer of the priced offer was priced (markup only: the booking's fees are `PricingSnapshot.feeLines`). */
+/**
+ * How one offer of the priced offer was priced (markup only: the booking's fees are `PricingSnapshot.feeLines`), named
+ * by its supplier offer reference: the shape `snapshotOf` reads both versions into, and the entry of version 2.
+ */
 export interface OfferPricingSnapshot {
   readonly offerId: string;
-  readonly amadeusOfferId: string;
-  /** Confirmed Amadeus `grandTotal`, in the currency's minor units. */
+  /** The offer's supplier offer reference: for an Amadeus offer its Amadeus id. */
+  readonly supplierOfferRef: string;
+  /** Confirmed `grandTotal`, in the currency's minor units. */
   readonly net: string;
   readonly markup: string;
   /** `net + markup`. */
@@ -441,6 +391,11 @@ export interface OfferPricingSnapshot {
   readonly markupRuleName: string | null;
   readonly markupLines: readonly MarkupLine[];
 }
+
+/** An offer entry as version 1 stores it: the same members, the offer named by its Amadeus offer id. */
+export type OfferPricingSnapshotV1 = Omit<OfferPricingSnapshot, "supplierOfferRef"> & {
+  readonly amadeusOfferId: string;
+};
 
 /** What flights.getAncillaries loaded later (Flight Offers Price with `include=bags,other-services`). */
 export interface AncillaryLoad {
@@ -455,15 +410,17 @@ export interface AncillaryLoad {
 /** What flights.getFareRules loaded later (Flight Offers Price with `include=detailed-fare-rules`, fareRules). */
 export interface FareRulesLoad {
   readonly loadedAt: string;
-  /** Amadeus offer id → the `fareRules` of that offer in the answer. */
+  /**
+   * Supplier offer reference → the `fareRules` of that offer in the answer. Version 2 names the key so; version 1
+   * named it the Amadeus offer id, which is the reference of an Amadeus offer, so both read alike.
+   */
   readonly fareRules: Readonly<Record<string, unknown>>;
   readonly detailedFareRules: unknown;
   readonly warnings: unknown;
 }
 
-/** The pricing snapshot stored with the verbatim answer (`response.velexis`). */
-export interface PricingSnapshot {
-  readonly version: 1;
+/** The members of the pricing snapshot that both versions store alike. */
+interface PricingSnapshotMembers {
   readonly searchId: string;
   /** The owner: the customer who priced it, else the customer of the search; `null` for a guest. */
   readonly customerId: string | null;
@@ -475,7 +432,6 @@ export interface PricingSnapshot {
   readonly minorUnits: number;
   /** Σ of the offers' selling totals in the results (`flight_offers.selling_total`): what the customer saw. */
   readonly resultsTotal: string;
-  readonly offers: readonly OfferPricingSnapshot[];
   /** The `booking_service` and `ticketing` fees of the priced offer (OADR-0005 point 7). */
   readonly feeLines: readonly FeeLine[];
   /** Option key → `anc_` id of the catalogue embedded at pricing (`ancillaryOptionKeys`). */
@@ -483,31 +439,104 @@ export interface PricingSnapshot {
   readonly loads: { readonly ancillaries?: AncillaryLoad; readonly fareRules?: FareRulesLoad };
 }
 
-/** A stored priced offer's snapshot; a response without a readable one was never written (an internal error). */
+/**
+ * The pricing snapshot as version 1 stores it (`response.velexis`): an Amadeus priced offer's, each offer named by its
+ * Amadeus offer id. This release still writes it (`storedSnapshotOf`).
+ */
+export interface PricingSnapshotV1 extends PricingSnapshotMembers {
+  readonly version: 1;
+  readonly offers: readonly OfferPricingSnapshotV1[];
+}
+
+/**
+ * The pricing snapshot as version 2 stores it: each offer entry and the fare-rules load name an offer by its supplier
+ * offer reference. Read, not written yet: OBE-162 is its first writer, in a release after this reader's.
+ */
+export interface PricingSnapshotV2 extends PricingSnapshotMembers {
+  readonly version: 2;
+  readonly offers: readonly OfferPricingSnapshot[];
+}
+
+/**
+ * A stored priced offer's pricing snapshot, read from either version into one shape keyed by the supplier offer
+ * reference; `version` is the stored one.
+ */
+export interface PricingSnapshot extends PricingSnapshotMembers {
+  readonly version: 1 | 2;
+  readonly offers: readonly OfferPricingSnapshot[];
+}
+
+/**
+ * A stored priced offer's snapshot, version 1 or 2, in one shape: a version 1 snapshot is an Amadeus priced offer's,
+ * and its `amadeusOfferId` is the supplier offer reference; a version 2 entry must name its offer by its reference. A
+ * response without a readable snapshot, or with a snapshot of another version, was never written by a release that
+ * reads it: an internal error. The stored response is never rewritten.
+ */
 export function snapshotOf(response: unknown): PricingSnapshot {
   const raw = isRecord(response) ? response[SNAPSHOT_KEY] : undefined;
   if (
     !isRecord(raw) ||
-    raw["version"] !== 1 ||
+    (raw["version"] !== 1 && raw["version"] !== 2) ||
     typeof raw["searchId"] !== "string" ||
     typeof raw["resultsTotal"] !== "string" ||
     !Number.isInteger(raw["minorUnits"]) ||
     !Array.isArray(raw["offers"]) ||
+    !raw["offers"].every(isRecord) ||
     !Array.isArray(raw["feeLines"]) ||
     !isRecord(raw["optionIds"]) ||
     !isRecord(raw["loads"])
   ) {
     throw new Error("a stored priced offer has no readable pricing snapshot");
   }
-  return raw as unknown as PricingSnapshot;
+  if (raw["version"] === 1) {
+    const stored = raw as unknown as PricingSnapshotV1;
+    return {
+      ...stored,
+      offers: stored.offers.map(({ amadeusOfferId, ...entry }) => ({
+        ...entry,
+        supplierOfferRef: amadeusOfferId,
+      })),
+    };
+  }
+  if (
+    !raw["offers"].every(
+      (entry) => typeof entry["offerId"] === "string" && typeof entry["supplierOfferRef"] === "string",
+    )
+  ) {
+    throw new Error("a stored priced offer has no readable pricing snapshot");
+  }
+  return raw as unknown as PricingSnapshotV2;
+}
+
+/**
+ * The snapshot to store, in the version this release writes: version 1, each offer named by its Amadeus offer id (the
+ * supplier offer reference of an Amadeus offer). A row never gets its new reader and its new writer in one release
+ * (conventions §9): OBE-162 switches this writer to version 2 in a release after the one that reads version 2.
+ */
+export function storedSnapshotOf(snapshot: Omit<PricingSnapshot, "version">): PricingSnapshotV1 {
+  const { offers, ...members } = snapshot;
+  return {
+    ...members,
+    version: 1,
+    offers: offers.map((offer): OfferPricingSnapshotV1 => ({
+      offerId: offer.offerId,
+      amadeusOfferId: offer.supplierOfferRef,
+      net: offer.net,
+      markup: offer.markup,
+      selling: offer.selling,
+      markupRuleId: offer.markupRuleId,
+      markupRuleName: offer.markupRuleName,
+      markupLines: offer.markupLines,
+    })),
+  };
 }
 
 // ---- Prices ------------------------------------------------------------------------------------------------------
 
-/** An offer of the priced offer with its confirmed reading and its markup. */
+/** An offer of the priced offer with its confirmed reading and its markup, named by its supplier offer reference. */
 export interface PricedOfferPart {
   readonly offerId: string;
-  readonly amadeusOfferId: string;
+  readonly supplierOfferRef: string;
   readonly payload: unknown;
   readonly parsed: ParsedOffer;
   readonly markup: string;
@@ -724,12 +753,13 @@ const TRAVELER_FLAGS = [
 
 /**
  * Amadeus `bookingRequirements` as PricingBookingRequirements: the flags it gives (a missing e-mail or mobile flag is
- * `false`), one entry per traveller with an id, and the 3-D Secure requirements with the offers' `off_` ids (Amadeus
- * offer ids the request did not have are left out).
+ * `false`), one entry per traveller with an id, and the 3-D Secure requirements with the offers' `off_` ids. The
+ * answer names an offer by its id, which `offerIdOf` matches against the supplier offer reference of each priced offer
+ * (an Amadeus offer's is its Amadeus id, OBE-119); ids the request did not have are left out.
  */
 export function bookingRequirementsOf(
   raw: unknown,
-  offerIdOf: (amadeusOfferId: string) => string | undefined,
+  offerIdOf: (supplierOfferRef: string) => string | undefined,
 ): BookingRequirements {
   const source = isRecord(raw) ? raw : {};
   const requirements: BookingRequirements = {
@@ -769,10 +799,13 @@ export function bookingRequirementsOf(
   return requirements;
 }
 
-/** Amadeus `included.credit-card-fees` as CreditCardFee (unknown brands, offers or malformed amounts left out). */
+/**
+ * Amadeus `included.credit-card-fees` as CreditCardFee (unknown brands, offers or malformed amounts left out); an
+ * entry's offer is matched by the supplier offer reference (`offerIdOf`, as in `bookingRequirementsOf`).
+ */
 export function creditCardFeesOf(
   included: JsonObject,
-  offerIdOf: (amadeusOfferId: string) => string | undefined,
+  offerIdOf: (supplierOfferRef: string) => string | undefined,
 ): CreditCardFee[] {
   const fees = isRecord(included["credit-card-fees"]) ? included["credit-card-fees"] : {};
   return sortedKeys(fees).flatMap((key) => {
@@ -936,7 +969,7 @@ function includedDrafts(
         price: { amount, currency },
         netPrice: { amount, currency },
         amadeus: {
-          flightOfferId: offer.amadeusOfferId,
+          flightOfferId: offer.supplierOfferRef,
           includedKey: key,
           segmentIds,
           additionalServices,
@@ -978,7 +1011,7 @@ function includedDrafts(
         price: { amount, currency },
         netPrice: { amount, currency },
         amadeus: {
-          flightOfferId: offer.amadeusOfferId,
+          flightOfferId: offer.supplierOfferRef,
           includedKey: key,
           segmentIds,
           additionalServices: { otherServices: [name] },
@@ -1039,7 +1072,7 @@ function seatDrafts(offers: readonly ConfirmedOffer[]): OptionDraft[] {
           price: null,
           netPrice: null,
           amadeus: {
-            flightOfferId: offer.amadeusOfferId,
+            flightOfferId: offer.supplierOfferRef,
             includedKey: null,
             segmentIds: [segment.id],
             additionalServices: { chargeableSeat: {} },
@@ -1476,7 +1509,7 @@ export function pricedOfferAmadeusOf(
           ...reply.data,
           flightOffers: reply.flightOffers.flatMap((payload) => {
             const id = isRecord(payload) ? payload["id"] : undefined;
-            const part = parts.find((candidate) => candidate.amadeusOfferId === id);
+            const part = parts.find((candidate) => candidate.supplierOfferRef === id);
             return part === undefined
               ? []
               : [sellingAmadeusOffer(payload, part.parsed, part.markup, minorUnits)];
@@ -1531,11 +1564,11 @@ export interface PricedOfferContext {
 export function toPricedOffer(stored: StoredPricedOffer, context: PricedOfferContext): PricedOffer {
   const { snapshot, reply, currency } = stored;
   const minorUnits = snapshot.minorUnits;
-  const offerIdOf = (amadeusId: string): string | undefined =>
-    context.parts.find((part) => part.amadeusOfferId === amadeusId)?.offerId;
+  const offerIdOf = (supplierOfferRef: string): string | undefined =>
+    context.parts.find((part) => part.supplierOfferRef === supplierOfferRef)?.offerId;
   const confirmed: ConfirmedOffer[] = context.parts.map((part) => ({
     offerId: part.offerId,
-    amadeusOfferId: part.amadeusOfferId,
+    supplierOfferRef: part.supplierOfferRef,
     payload: part.payload,
     parsed: part.parsed,
   }));

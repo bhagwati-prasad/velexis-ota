@@ -1,10 +1,12 @@
 // Unit tests of the offer and search mapping (OBE-021; offers.mapper.ts): Amadeus offers read and normalised into the
 // summary columns and the engine's input, stored offers as the API's FlightOffer in customer scope (selling amounts
 // only) and console scope (net and markup), and flights.search bodies as Amadeus requests. The tests of the offer
-// reader and its helpers moved with them to the Amadeus adapter's offer-reader.test.ts (OBE-118).
+// reader and its helpers moved with them to the Amadeus adapter's offer-reader.test.ts (OBE-118). 2026-11-29 (OBE-119):
+// the mapper no longer exports `parseOffer`, so the test offers are read with the adapter's own reader.
 import { describe, expect, it } from "vitest";
 import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
+import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
 import {
   buildAmadeusSearch,
   codesOf,
@@ -15,7 +17,6 @@ import {
   netTotalOf,
   offerColumns,
   offersBoundOf,
-  parseOffer,
   parseSearchDefaults,
   pricingInputOf,
   searchCriteriaOf,
