@@ -468,6 +468,8 @@ const BOOKING = {
   environment: "test",
   reference: "VXK7M2Q9",
   status: "confirmed",
+  supplier: "amadeus",
+  supplierOrderRef: null,
   amadeusOrderId: "eJzTd9f",
   ownerOfficeId: "NCE1A0950",
   queuingOfficeId: "NCE1A0950",

@@ -27,6 +27,8 @@ function booking(overrides: Partial<CancellationModeInput> = {}): CancellationMo
   return {
     status: "confirmed",
     ticketingStatus: "pending",
+    supplier: "amadeus",
+    supplierOrderRef: null,
     amadeusOrderId: "eJzTd9f3NjIJdgMADeQCtg",
     lastArrivalAt: at(37 * DAY + 3 * HOUR),
     segments: [

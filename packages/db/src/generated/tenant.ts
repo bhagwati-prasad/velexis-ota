@@ -308,7 +308,19 @@ export interface Bookings {
   record_locator: string | null;
   reference: string;
   status: Generated<string>;
+  /**
+   * Supplier of the supply source the booking was ordered from (the adapter's name); no CHECK lists the suppliers. The default amadeus serves the inserts of the release before the column; every writer since names it.
+   */
+  supplier: Generated<string>;
   supplier_connection_id: string | null;
+  /**
+   * The supplier's own reference of the booking's order, opaque and kept whole (no length limit, no pattern); for an Amadeus booking its Flight Order id, as amadeus_order_id holds it. NULL before the order exists, and on a booking of the release before the column until a batched job fills it.
+   */
+  supplier_order_ref: string | null;
+  /**
+   * Supply id (sup_) of the source the booking was ordered from, by value; NULL until the writers set it and a batched job fills the old rows.
+   */
+  supply_id: string | null;
   /**
    * What the last recorded synchronisation changed ([{path, label, before, after}], JSON pointers into the booking): ConsoleSupplierSync.differences.
    */

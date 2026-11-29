@@ -11,6 +11,8 @@
 // (`bookings.sync_claimed_at`, lead decision (3) of 2026-10-23: the sync's and the refreshes' claim, which was a
 // `booking.sync_requested` event before FIX-W27-SYNC), so an attempt in progress is never doubled and a failed one is
 // tried again half an hour later. A suspended tenant's unpaid bookings are left out by the scan (OADR-0008 point 8).
+import { hasSupplierOrder, type SupplierOrderColumns } from "./supplier-order";
+
 /** How long a synchronisation keeps a booking from being synchronised again (see the file header). */
 export const BOOKING_SYNC_INTERVAL_MS = 6 * 60 * 60_000;
 
@@ -36,10 +38,9 @@ export const isSyncStatus = (status: string): boolean =>
 const awaitsTickets = (status: string): boolean =>
   (AWAITING_TICKETS_STATUSES as readonly string[]).includes(status);
 
-/** What the schedule reads of a booking. */
-export interface SyncScheduleRow {
+/** What the schedule reads of a booking: with the columns of its supplier order (`hasSupplierOrder`). */
+export interface SyncScheduleRow extends SupplierOrderColumns {
   readonly status: string;
-  readonly amadeusOrderId: string | null;
   readonly lastArrivalAt: Date;
   readonly ticketingDeadlineAt: Date | null;
   readonly lastSyncedAt: Date | null;
@@ -73,7 +74,7 @@ export function syncIntervalOf(
  * suspended tenant's unpaid bookings, which this does not know.
  */
 export function nextScheduledSyncOf(row: SyncScheduleRow, now: Date): Date | null {
-  if (!isSyncStatus(row.status) || row.amadeusOrderId === null) {
+  if (!isSyncStatus(row.status) || !hasSupplierOrder(row)) {
     return null;
   }
   const end = row.lastArrivalAt.getTime();

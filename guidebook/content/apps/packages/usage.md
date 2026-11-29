@@ -361,7 +361,7 @@ Note the OTA backend's own `tenantTx` wrapper uses a 15 s statement timeout, not
 **Migrations and ledgers.** Compare files and ledgers:
 `SELECT id, status, checksum FROM platform.schema_migrations ORDER BY id;` (expect 0001–0007 and
 `R__ota_read_access`), `SELECT id FROM reference.schema_migrations;` (0001_baseline),
-`SELECT id, status FROM tenant_demo.schema_migrations ORDER BY id;` (0001–0005, 0007 and 0008; 0006 is reserved for
+`SELECT id, status FROM tenant_demo.schema_migrations ORDER BY id;` (0001–0005 and 0007–0009; 0006 is reserved for
 OBE-105). Every tenant schema should be at the same last id. A `status` other than `applied`, or an exit code `2` (checksum mismatch: someone edited a merged file),
 is a finding. `platform.tenant_schema_migrations` is written by the platform worker from events, not by the runner:
 if it lags behind the tenant ledgers, check the `platform-tenant-events` queue.

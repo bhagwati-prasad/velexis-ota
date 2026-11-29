@@ -166,6 +166,7 @@
         { "name": "status", "type": "pending|confirmed|ticketed|partially_ticketed|cancelled|failed" },
         { "name": "ticketing_status", "type": "pending…manual_review|not_applicable" },
         { "name": "amadeus_order_id / record_locator", "type": "text" },
+        { "name": "supplier / supply_id / supplier_order_ref", "type": "text (0009)" },
         { "name": "reconcile_until / reconcile_outcome", "type": "0002" },
         { "name": "sync_claimed_at / sync_changes", "type": "0003" },
         { "name": "cancellation_claimed_at", "type": "0005" },

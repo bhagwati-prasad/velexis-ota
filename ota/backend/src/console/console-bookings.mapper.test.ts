@@ -38,6 +38,8 @@ function input(overrides: Partial<ConsoleActionsInput> = {}): ConsoleActionsInpu
   return {
     status: "confirmed",
     ticketingStatus: "pending",
+    supplier: "amadeus",
+    supplierOrderRef: null,
     amadeusOrderId: "eJzTd9f3NjIJdgMADeQCtg",
     ticketingDeadlineAt: at(20 * DAY),
     lastArrivalAt: at(37 * DAY + 3 * HOUR),
@@ -127,6 +129,8 @@ describe("consoleCancellationModeOf: the API's clock for a same-day void (FIX-W3
   function modeInput(overrides: Partial<ConsoleCancellationModeInput> = {}): ConsoleCancellationModeInput {
     return {
       status: "confirmed",
+      supplier: "amadeus",
+      supplierOrderRef: null,
       amadeusOrderId: "eJzTd9f3NjIJdgMADeQCtg",
       segments: input().segments,
       ticketingStatus: "pending",

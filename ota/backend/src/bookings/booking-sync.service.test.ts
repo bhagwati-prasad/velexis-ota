@@ -182,6 +182,8 @@ beforeEach(() => {
     id: bookingId,
     environment: "test",
     status: "confirmed",
+    supplier: "amadeus",
+    supplierOrderRef: null,
     amadeusOrderId: ORDER_ID,
     ownerOfficeId: OFFICE,
     queuingOfficeId: null,
@@ -196,11 +198,19 @@ beforeEach(() => {
   updateSynced = vi.fn(() => Promise.resolve());
   // Another writer moved the booking's version since the claim: a recorded read is superseded and the sync reads again.
   lockForRecord = vi.fn(() =>
-    Promise.resolve({ status: "confirmed", amadeusOrderId: ORDER_ID, version: claimRow.version + 1 }),
+    Promise.resolve({
+      status: "confirmed",
+      supplier: "amadeus",
+      supplierOrderRef: null,
+      amadeusOrderId: ORDER_ID,
+      version: claimRow.version + 1,
+    }),
   );
   lockForRefresh = vi.fn(() =>
     Promise.resolve({
       status: "confirmed",
+      supplier: "amadeus",
+      supplierOrderRef: null,
       amadeusOrderId: ORDER_ID,
       ownerOfficeId: OFFICE,
       queuingOfficeId: null,

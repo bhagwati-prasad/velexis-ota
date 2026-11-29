@@ -85,6 +85,7 @@ import { BookingsRepository, type BookingListSort, type BookingTimeframe } from 
 import { cancellationFactsOf, cancellationPendingOf } from "./cancellation-state";
 import { BookingTravelerDocuments, type Booking, type Warning } from "./order-recorder";
 import type { TicketingPolicy } from "./order-request.builder";
+import { supplierOrderColumnsOf } from "./supplier-order";
 
 // The refresh's outcomes, its query and the `ORDER_NOT_FOUND` code moved to booking-sync.service.ts with the refresh
 // (FIX-W27-SYNC); they are still read from here.
@@ -274,7 +275,7 @@ export class CustomerBookingsService {
         allowedActions: allowedActionsOf({
           status: booking.status,
           ticketingStatus: booking.ticketingStatus,
-          amadeusOrderId: booking.amadeusOrderId,
+          ...supplierOrderColumnsOf(booking),
           lastArrivalAt: booking.lastArrivalAt,
           segments: children.segments,
           documentsReady: documents.some((document) => document.status === "ready"),

@@ -132,6 +132,8 @@ describe("the baseline migrations", () => {
               // The staff_actions actor platform_staff of the support interface (OBE-196). 0006 is reserved for OBE-105
               // and 0007 is OBE-113's; the runner orders the files by number and needs no unbroken sequence.
               ["0008_allow_platform_staff_actor", "numbered", "expand", false],
+              // The source columns of bookings (OBE-125): supplier, supply id and the supplier's order reference.
+              ["0009_add_booking_source_columns", "numbered", "expand", false],
             ]
           : []),
       ]);

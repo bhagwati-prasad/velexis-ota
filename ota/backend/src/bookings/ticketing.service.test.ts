@@ -24,6 +24,8 @@ function dueRow(overrides: Partial<TicketingBookingRow> = {}): TicketingBookingR
     reference: "VX7K2Q",
     status: "confirmed",
     customerId: null,
+    supplier: "amadeus",
+    supplierOrderRef: null,
     amadeusOrderId: "eJzTd9cPcjQ",
     recordLocator: "ABC123",
     ownerOfficeId: "NCE1A0950",

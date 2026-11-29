@@ -62,6 +62,7 @@ import type {
   ConsoleSupplierRequestRow,
 } from "./console-bookings.repository";
 import { sortOf } from "./console-bookings.repository";
+import { hasSupplierOrder, type SupplierOrderColumns } from "../bookings/supplier-order";
 
 type Schemas = components["schemas"];
 export type ConsoleBookingSummary = Schemas["ConsoleBookingSummary"];
@@ -175,14 +176,15 @@ export function decodeConsoleCursor(
 // ---- Shared --------------------------------------------------------------------------------------------------------
 
 /** The sync state of a booking that this request did not refresh (see the file header). */
-export function storedConsoleSyncStatusOf(input: {
-  readonly status: string;
-  readonly amadeusOrderId: string | null;
-  readonly lastSyncedAt: Date | null;
-  readonly syncError: string | null;
-  readonly now: Date;
-}): ConsoleBookingSyncStatus {
-  if (input.amadeusOrderId === null || input.status === "pending" || input.status === "failed") {
+export function storedConsoleSyncStatusOf(
+  input: SupplierOrderColumns & {
+    readonly status: string;
+    readonly lastSyncedAt: Date | null;
+    readonly syncError: string | null;
+    readonly now: Date;
+  },
+): ConsoleBookingSyncStatus {
+  if (!hasSupplierOrder(input) || input.status === "pending" || input.status === "failed") {
     return "not_applicable";
   }
   if (input.syncError === ORDER_NOT_FOUND) {
@@ -603,11 +605,10 @@ export function toConsoleSupplierRequest(row: ConsoleSupplierRequestRow): Consol
   };
 }
 
-/** What `consoleActionsOf` weighs. */
-export interface ConsoleActionsInput {
+/** What `consoleActionsOf` weighs: with the columns of the booking's supplier order (`hasSupplierOrder`). */
+export interface ConsoleActionsInput extends SupplierOrderColumns {
   readonly status: string;
   readonly ticketingStatus: string;
-  readonly amadeusOrderId: string | null;
   readonly ticketingDeadlineAt: Date | null;
   readonly lastArrivalAt: Date;
   /** The booking's segments: their departure instants and Amadeus `isFlown` (the departure rule of canCancel). */
@@ -632,7 +633,7 @@ export interface ConsoleActionsInput {
 
 /** Why a booking without an order cannot be acted on at Amadeus, or `undefined` when it has one. */
 function withoutOrderOf(
-  input: Pick<ConsoleActionsInput, "status" | "amadeusOrderId">,
+  input: Pick<ConsoleActionsInput, "status" | keyof SupplierOrderColumns>,
 ): ActionReason | undefined {
   if (input.status === "pending") {
     return "pending";
@@ -640,18 +641,20 @@ function withoutOrderOf(
   if (input.status === "failed") {
     return "failed";
   }
-  return input.amadeusOrderId === null ? "no_amadeus_order" : undefined;
+  return hasSupplierOrder(input) ? undefined : "no_amadeus_order";
 }
 
 /** Why the booking cannot be acted on at Amadeus or changed: no order, or cancelled; `undefined` when it is live. */
-function notLiveOf(input: Pick<ConsoleActionsInput, "status" | "amadeusOrderId">): ActionReason | undefined {
+function notLiveOf(
+  input: Pick<ConsoleActionsInput, "status" | keyof SupplierOrderColumns>,
+): ActionReason | undefined {
   return withoutOrderOf(input) ?? (input.status === "cancelled" ? "cancelled" : undefined);
 }
 
 /** What `staffCancelRefusalOf` weighs. */
 export type StaffCancelInput = Pick<
   ConsoleActionsInput,
-  "status" | "amadeusOrderId" | "segments" | "cancellationPending" | "now"
+  "status" | keyof SupplierOrderColumns | "segments" | "cancellationPending" | "now"
 >;
 
 /**

@@ -23,6 +23,8 @@ function input(overrides: Partial<AllowedActionsInput> = {}): AllowedActionsInpu
   return {
     status: "confirmed",
     ticketingStatus: "pending",
+    supplier: "amadeus",
+    supplierOrderRef: null,
     amadeusOrderId: "eJzTd9f3NjIJdgMADeQCtg",
     lastArrivalAt: at(37 * DAY + 3 * HOUR),
     segments: [
@@ -257,6 +259,8 @@ describe("the one departure rule of a cancellation (FIX-W30-OTA)", () => {
       const mode = cancellationModeOf({
         status: "confirmed",
         ticketingStatus: "pending",
+        supplier: "amadeus",
+        supplierOrderRef: null,
         amadeusOrderId: "eJzTd9f3NjIJdgMADeQCtg",
         lastArrivalAt,
         segments: trip.segments,

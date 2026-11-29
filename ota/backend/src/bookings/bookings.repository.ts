@@ -19,11 +19,21 @@
 // Like every tenant repository it takes the `tenantTx` transaction first, never opens one and never names a tenant
 // schema. Amounts are read as text (`numeric::text`), dates and local date-times through `to_char`, never as
 // JavaScript numbers or local-time dates; jsonb is written as JSON text.
+//
+// Since OBE-125 (tenant migration 0009) a booking names the supply source it was ordered from: `insertBooking` takes
+// the source as an argument of its own and writes `supplier` and `supply_id` from it, so no writer relies on the
+// column's default (the orchestrator's claim passes the priced offer's supplier, the PNR import `amadeus`). The reads
+// of a booking give `supplier` and `supplier_order_ref` with `amadeus_order_id`, the columns of `hasSupplierOrder`
+// (supplier-order.ts).
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase, type Updateable } from "@velexis/db";
+import type { SupplySourceRef } from "../shopping/offers.repository";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 
 type Db = TenantDatabase;
+
+/** A `bookings` row as a writer gives it: every column but the source's, which `insertBooking` writes. */
+export type BookingInsert = Omit<Insertable<Db["bookings"]>, "supplier" | "supply_id">;
 
 /** What the orchestration reads of `storefront_settings`. */
 export interface BookingSettingsRow {
@@ -52,6 +62,10 @@ export interface BookingRow {
   readonly checkoutId: string | null;
   readonly pricedOfferId: string | null;
   readonly status: string;
+  /** `bookings.supplier`: the supplier of the source the booking was ordered from (OBE-125). */
+  readonly supplier: string;
+  /** `bookings.supplier_order_ref`: the supplier's reference of the order (OBE-125; supplier-order.ts). */
+  readonly supplierOrderRef: string | null;
   readonly amadeusOrderId: string | null;
   readonly recordLocator: string | null;
   readonly originSystemCode: string | null;
@@ -401,6 +415,8 @@ export interface BookingDocumentRow {
 /** The booking a refresh claims, locked `FOR UPDATE`. */
 export interface RefreshClaimRow {
   readonly status: string;
+  readonly supplier: string;
+  readonly supplierOrderRef: string | null;
   readonly amadeusOrderId: string | null;
   readonly ownerOfficeId: string | null;
   readonly queuingOfficeId: string | null;
@@ -495,8 +511,31 @@ export class BookingsRepository {
     return await query.executeTakeFirst();
   }
 
-  async insertBooking(trx: TenantTransaction, row: Insertable<Db["bookings"]>): Promise<void> {
-    await trx.insertInto("bookings").values(row).execute();
+  /**
+   * Inserts a booking with the supply source it is ordered from (its supplier, and its supply id once OBE-147 writes
+   * it). A source without a supplier is refused: no booking relies on the column's default.
+   */
+  async insertBooking(trx: TenantTransaction, source: SupplySourceRef, row: BookingInsert): Promise<void> {
+    if (source.supplier.length === 0) {
+      throw new Error("a booking needs the supplier of its source");
+    }
+    await trx
+      .insertInto("bookings")
+      .values({ ...row, supplier: source.supplier, supply_id: source.supplyId })
+      .execute();
+  }
+
+  /**
+   * The supplier of the priced offer `id` (`priced_offers.supplier`, the source that priced it), or `undefined` for an
+   * unknown id: the source the orchestrator's claim orders the booking from.
+   */
+  async pricedOfferSupplier(trx: TenantTransaction, id: string): Promise<string | undefined> {
+    const row = await trx
+      .selectFrom("priced_offers")
+      .select("supplier")
+      .where("id", "=", id)
+      .executeTakeFirst();
+    return row?.supplier;
   }
 
   /** The booking `id`, locked `FOR UPDATE` when `lock`; `undefined` for an unknown id. */
@@ -512,6 +551,8 @@ export class BookingsRepository {
         "checkout_id as checkoutId",
         "priced_offer_id as pricedOfferId",
         "status",
+        "supplier",
+        "supplier_order_ref as supplierOrderRef",
         "amadeus_order_id as amadeusOrderId",
         "record_locator as recordLocator",
         "origin_system_code as originSystemCode",
@@ -1184,6 +1225,8 @@ export class BookingsRepository {
       .selectFrom("bookings as b")
       .select([
         "b.status as status",
+        "b.supplier as supplier",
+        "b.supplier_order_ref as supplierOrderRef",
         "b.amadeus_order_id as amadeusOrderId",
         "b.owner_office_id as ownerOfficeId",
         "b.queuing_office_id as queuingOfficeId",

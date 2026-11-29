@@ -16,9 +16,10 @@
 // after 0002, since FIX-W28-CANCEL 0004 (`payments.card_fee_lines`), since FIX-W31-OTA 0005
 // (`bookings.cancellation_claimed_at` and the calling-code CHECKs of one to three digits) and since OBE-113 0007 (the
 // source columns of the offers and the table `flight_search_sources`; 0006 is reserved for OBE-105): provisioning and
-// the deploy fan-out apply them all, so the tests above expect the release's files (0002 to 0005, 0007 and 0008), and
-// one test each checks the changes of 0003, of 0004 and of 0005 themselves; tenant-0007.int.test.ts checks those of
-// 0007 and tenant-0008.int.test.ts those of 0008 (OBE-196, the staff_actions actor platform_staff).
+// the deploy fan-out apply them all, so the tests above expect the release's files (0002 to 0005, 0007, 0008 and
+// 0009), and one test each checks the changes of 0003, of 0004 and of 0005 themselves; tenant-0007.int.test.ts checks
+// those of 0007, tenant-0008.int.test.ts those of 0008 (OBE-196, the staff_actions actor platform_staff) and
+// tenant-0009.int.test.ts those of 0009 (OBE-125, the source columns of the bookings).
 // The file runs on its own clone of the @velexis/testing template. Tenant rows are written and read as
 // velexis_ota_app through tenantTx, the application's path; the catalogue is read as velexis_migrator, a member of
 // the schemas' owner (test code may name a schema, application code never). Every test uses schemas of its own.
@@ -71,14 +72,17 @@ const CARD_FEE_LINES_FILE = `${CARD_FEE_LINES_ID}.sql`;
 const CANCELLATION_CLAIM_ID = "0005_add_cancellation_claim_tighten_calling_codes";
 const CANCELLATION_CLAIM_FILE = `${CANCELLATION_CLAIM_ID}.sql`;
 /**
- * The release's last file (OBE-196): the staff_actions actor platform_staff. 0006 is reserved for OBE-105 and 0007 is
- * OBE-113's (PREVIOUS_ID); the runner orders the files by number. The tests of 0005 below run the release's folder,
- * so 0007 and then 0008 follow 0005 there too.
+ * The release's last file (OBE-125): the source columns of the bookings. 0006 is reserved for OBE-105, 0007 is
+ * OBE-113's (PREVIOUS_ID) and 0008 OBE-196's (STAFF_ACTOR_ID); the runner orders the files by number. The tests of
+ * 0005 below run the release's folder, so 0007, 0008 and then 0009 follow 0005 there too.
  */
-/** OBE-113's file, the one before the release's last; 0006 is reserved for OBE-105. */
+/** OBE-113's file; 0006 is reserved for OBE-105. */
 const PREVIOUS_ID = "0007_add_offer_source_columns";
 const PREVIOUS_FILE = `${PREVIOUS_ID}.sql`;
-const LATEST_ID = "0008_allow_platform_staff_actor";
+/** OBE-196's file, the one before the release's last: the staff_actions actor platform_staff. */
+const STAFF_ACTOR_ID = "0008_allow_platform_staff_actor";
+const STAFF_ACTOR_FILE = `${STAFF_ACTOR_ID}.sql`;
+const LATEST_ID = "0009_add_booking_source_columns";
 const LATEST_FILE = `${LATEST_ID}.sql`;
 const GENERATED_TYPES = join(APP_DIR, "..", "..", "packages", "db", "src", "generated", "tenant.ts");
 /** The privileges of velexis_ota_app on every tenant table: exactly DML (OADR-0007 item 3). */
@@ -533,6 +537,7 @@ describe("tenant migration 0002 on PostgreSQL", () => {
         [CARD_FEE_LINES_ID, "expand", true, "applied"],
         [CANCELLATION_CLAIM_ID, "contract", true, "applied"],
         [PREVIOUS_ID, "expand", true, "applied"],
+        [STAFF_ACTOR_ID, "expand", true, "applied"],
         [LATEST_ID, "expand", true, "applied"],
       ]);
       // Every ledger row comes from the one provisioning transaction.
@@ -568,6 +573,10 @@ describe("tenant migration 0002 on PostgreSQL", () => {
       expect(actual["flight_offers.supplier"]).toEqual({ nullable: false, hasDefault: true });
       expect(actual["flight_offers.amadeus_offer_id"]).toEqual({ nullable: true, hasDefault: false });
       expect(actual["priced_offers.supply_id"]).toEqual({ nullable: true, hasDefault: false });
+      // 0009 (OBE-125).
+      expect(actual["bookings.supplier"]).toEqual({ nullable: false, hasDefault: true });
+      expect(actual["bookings.supply_id"]).toEqual({ nullable: true, hasDefault: false });
+      expect(actual["bookings.supplier_order_ref"]).toEqual({ nullable: true, hasDefault: false });
     });
   });
 
@@ -612,6 +621,7 @@ describe("tenant migration 0002 on PostgreSQL", () => {
         [CARD_FEE_LINES_ID, "applied"],
         [CANCELLATION_CLAIM_ID, "applied"],
         [PREVIOUS_ID, "applied"],
+        [STAFF_ACTOR_ID, "applied"],
         [LATEST_ID, "applied"],
       ]);
 
@@ -634,6 +644,10 @@ describe("tenant migration 0002 on PostgreSQL", () => {
           sync_changes: [],
           // 0005 (FIX-W31-OTA): no cancellation claimed.
           cancellation_claimed_at: null,
+          // 0009 (OBE-125): an Amadeus booking, with no supply id or supplier order reference yet.
+          supplier: "amadeus",
+          supply_id: null,
+          supplier_order_ref: null,
         })),
       );
       expect(after.storefrontSettings).toEqual(
@@ -937,6 +951,7 @@ describe("tenant migration 0002 on PostgreSQL", () => {
       [CARD_FEE_LINES_ID, await migrationChecksum(CARD_FEE_LINES_FILE)],
       [CANCELLATION_CLAIM_ID, await migrationChecksum(CANCELLATION_CLAIM_FILE)],
       [PREVIOUS_ID, await migrationChecksum(PREVIOUS_FILE)],
+      [STAFF_ACTOR_ID, await migrationChecksum(STAFF_ACTOR_FILE)],
       [LATEST_ID, await migrationChecksum(LATEST_FILE)],
     ]);
     const ledger = await ledgerOf(schema);
@@ -972,6 +987,12 @@ describe("tenant migration 0002 on PostgreSQL", () => {
         phase: "expand",
         status: "applied",
       },
+      {
+        id: STAFF_ACTOR_ID,
+        checksum: await migrationChecksum(STAFF_ACTOR_FILE),
+        phase: "expand",
+        status: "applied",
+      },
       { id: LATEST_ID, checksum: await migrationChecksum(LATEST_FILE), phase: "expand", status: "applied" },
     ]);
     expect(ledger[1]?.execution_ms).toEqual(expect.any(Number));
@@ -989,7 +1010,7 @@ describe("tenant migration 0002 on PostgreSQL", () => {
       dir: TENANT_MIGRATIONS_DIR,
       url: db.urlFor("migrator"),
     });
-    expect(again).toMatchObject({ applied: [], upToDate: 7 });
+    expect(again).toMatchObject({ applied: [], upToDate: 8 });
   });
 
   it("provisions a new tenant with 0002 in its ledger; velexis_ota_app writes storefront_assets and storefront_pages through the default privileges [OBE-008 AC2]", async () => {
@@ -1010,6 +1031,7 @@ describe("tenant migration 0002 on PostgreSQL", () => {
       [CARD_FEE_LINES_ID, "expand"],
       [CANCELLATION_CLAIM_ID, "contract"],
       [PREVIOUS_ID, "expand"],
+      [STAFF_ACTOR_ID, "expand"],
       [LATEST_ID, "expand"],
     ]);
     const ledger = await ledgerOf(schema);
@@ -1305,7 +1327,7 @@ describe("tenant migration 0005 on PostgreSQL (FIX-W31-OTA)", () => {
   }
 
   /**
-   * The release's 0005, and the files after it (0007 of OBE-113), on `schema`, as `migrate.js tenant` and the deploy
+   * The release's 0005, and the files after it (0007 to 0009), on `schema`, as `migrate.js tenant` and the deploy
    * fan-out run it (velexis_migrator).
    */
   const migrateTo0005 = (schema: string) =>
@@ -1324,10 +1346,11 @@ describe("tenant migration 0005 on PostgreSQL (FIX-W31-OTA)", () => {
 
     const result = await migrateTo0005(schema);
 
-    // The release's folder also holds 0007 (OBE-113) and 0008 (OBE-196), which follow 0005.
+    // The release's folder also holds 0007 (OBE-113), 0008 (OBE-196) and 0009 (OBE-125), which follow 0005.
     expect(result.applied.map((file) => [file.id, file.phase, file.status])).toEqual([
       [CANCELLATION_CLAIM_ID, "contract", "applied"],
       [PREVIOUS_ID, "expand", "applied"],
+      [STAFF_ACTOR_ID, "expand", "applied"],
       [LATEST_ID, "expand", "applied"],
     ]);
     expect(await phoneCodes(schema)).toEqual(before);
@@ -1457,7 +1480,12 @@ describe("tenant migration 0005 on PostgreSQL (FIX-W31-OTA)", () => {
         .execute(),
     );
     const applied = await migrateTo0005(schema);
-    expect(applied.applied.map((file) => file.id)).toEqual([CANCELLATION_CLAIM_ID, PREVIOUS_ID, LATEST_ID]);
+    expect(applied.applied.map((file) => file.id)).toEqual([
+      CANCELLATION_CLAIM_ID,
+      PREVIOUS_ID,
+      STAFF_ACTOR_ID,
+      LATEST_ID,
+    ]);
     expect(
       (
         await tenantTx(app, schema, (trx) =>

@@ -49,9 +49,9 @@ import { unreachableRedisUrl } from "../../helpers/ports";
 
 /**
  * The last file of migrations/tenant: the version tenant_demo reaches (OBE-008, FIX-W27-SYNC, FIX-W28-CANCEL,
- * FIX-W31-OTA, OBE-113, OBE-196; 0006 is reserved for OBE-105).
+ * FIX-W31-OTA, OBE-113, OBE-196, OBE-125; 0006 is reserved for OBE-105).
  */
-const SCHEMA_VERSION = "0008_allow_platform_staff_actor";
+const SCHEMA_VERSION = "0009_add_booking_source_columns";
 /** Every file of migrations/tenant, as a schema's ledger lists them. */
 const LEDGER = [
   "0001_baseline",
@@ -60,6 +60,7 @@ const LEDGER = [
   "0004_add_payment_card_fee_lines",
   "0005_add_cancellation_claim_tighten_calling_codes",
   "0007_add_offer_source_columns",
+  "0008_allow_platform_staff_actor",
   SCHEMA_VERSION,
 ];
 /** The platform dev:seed's test offices (PBE-034). */

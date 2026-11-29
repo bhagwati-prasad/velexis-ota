@@ -395,6 +395,8 @@ function bookingRow(values: Partial<BookingRow> = {}): BookingRow {
     pricedOfferId: null,
     status: "confirmed",
     ticketingStatus: "pending",
+    supplier: "amadeus",
+    supplierOrderRef: null,
     amadeusOrderId: "eJzTd9f",
     recordLocator: "ABC123",
     ownerOfficeId: "NCE1A0950",

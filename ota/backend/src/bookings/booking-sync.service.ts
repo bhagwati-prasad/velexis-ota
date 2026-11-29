@@ -140,6 +140,7 @@ import {
   isSyncStatus,
   syncIntervalOf,
 } from "./sync-schedule";
+import { hasSupplierOrder, supplierOrderRefOf, type SupplierOrderColumns } from "./supplier-order";
 
 export {
   BOOKING_SYNC_DEADLINE_INTERVAL_MS,
@@ -215,12 +216,11 @@ const LOCALE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$/;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** What the claim reads of a booking. */
-export interface SyncClaimRow {
+/** What the claim reads of a booking: with the columns of its supplier order (`hasSupplierOrder`). */
+export interface SyncClaimRow extends SupplierOrderColumns {
   readonly id: string;
   readonly environment: string;
   readonly status: string;
-  readonly amadeusOrderId: string | null;
   readonly ownerOfficeId: string | null;
   readonly queuingOfficeId: string | null;
   readonly lastArrivalAt: Date;
@@ -424,6 +424,8 @@ export class BookingSyncRepository {
         "b.id as id",
         "b.environment as environment",
         "b.status as status",
+        "b.supplier as supplier",
+        "b.supplier_order_ref as supplierOrderRef",
         "b.amadeus_order_id as amadeusOrderId",
         "b.owner_office_id as ownerOfficeId",
         "b.queuing_office_id as queuingOfficeId",
@@ -570,7 +572,7 @@ export function syncClaimSkip(
   if (!isSyncStatus(row.status)) {
     return "not_active";
   }
-  if (row.amadeusOrderId === null) {
+  if (!hasSupplierOrder(row)) {
     return "no_order";
   }
   if (row.lastArrivalAt.getTime() <= now.getTime()) {
@@ -759,14 +761,15 @@ export class BookingSyncService {
       if (skip !== undefined) {
         return skip;
       }
-      if ((row.environment !== "test" && row.environment !== "live") || row.amadeusOrderId === null) {
+      const orderId = supplierOrderRefOf(row);
+      if ((row.environment !== "test" && row.environment !== "live") || orderId === null) {
         return "not_claimable";
       }
       await this.bookings.markSyncClaimed(trx, row.id, now);
       return {
         id: row.id,
         environment: row.environment,
-        orderId: row.amadeusOrderId,
+        orderId,
         office: bookingOrderOffice(row),
         version: row.version,
       };
@@ -787,8 +790,9 @@ export class BookingSyncService {
         throw new AppError("NOT_FOUND");
       }
       const now = this.clock.now();
+      const orderId = supplierOrderRefOf(row);
       if (
-        row.amadeusOrderId === null ||
+        orderId === null ||
         row.status === "pending" ||
         row.status === "failed" ||
         row.status === "cancelled"
@@ -811,7 +815,7 @@ export class BookingSyncService {
         claim: {
           id: bookingId,
           environment: request.environment,
-          orderId: row.amadeusOrderId,
+          orderId,
           office: bookingOrderOffice(row),
           version: row.version,
         } satisfies SyncClaim,
@@ -913,7 +917,7 @@ export class BookingSyncService {
     if (!isSyncStatus(current.status)) {
       return { kind: "gone", reason: "not_active" };
     }
-    if (current.amadeusOrderId !== claim.orderId) {
+    if (supplierOrderRefOf(current) !== claim.orderId) {
       return { kind: "gone", reason: "no_order" };
     }
     if (current.version !== claimedVersion) {

@@ -94,6 +94,12 @@ import { BookingsRepository } from "../bookings/bookings.repository";
 import { maskedIdentifications } from "../bookings/identifications";
 import { orderSegmentsOf, type OrderSegment } from "../bookings/order-diff";
 import {
+  amadeusOrderColumns,
+  hasSupplierOrder,
+  supplierOrderColumnsOf,
+  type SupplierOrderColumns,
+} from "../bookings/supplier-order";
+import {
   BookingTravelerDocuments,
   deadlineLocalOf,
   eventActorOf,
@@ -121,6 +127,7 @@ import {
 } from "../pricing/pricing.types";
 import { RulesRepository } from "../pricing/rules.repository";
 import { offerColumns, pricingInputOf, tripTypeOf, type ParsedOffer } from "../shopping/offers.mapper";
+import { AMADEUS_SOURCE } from "../shopping/offers.repository";
 import { warningsOf } from "../shopping/priced-offers.mapper";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
@@ -411,12 +418,11 @@ export function consoleOrderOf(order: JsonObject): JsonObject {
     : { ...order, formOfPayments: redactPayload(order["formOfPayments"]) };
 }
 
-/** A booking of the environment that an order may be attached to. */
-export interface AttachedBooking {
+/** A booking of the environment that an order may be attached to, with the columns of its supplier order. */
+export interface AttachedBooking extends SupplierOrderColumns {
   readonly id: string;
   readonly reference: string;
   readonly status: string;
-  readonly amadeusOrderId: string | null;
   /** The main record locator and the associated records, as `reference|originSystemCode`. */
   readonly records: readonly string[];
 }
@@ -443,9 +449,10 @@ export function attachedBookingOf(
     }),
   );
   return bookings.find(
-    // A booking of another order is never attached to this one, whatever its records say.
+    // A booking of another order is never attached to this one, whatever its records say (hasSupplierOrder: a
+    // booking of another supplier's order has one too).
     (booking) =>
-      (booking.amadeusOrderId === null || booking.amadeusOrderId === id) &&
+      (!hasSupplierOrder(booking) || booking.amadeusOrderId === id) &&
       booking.records.some((key) => keys.has(key)),
   );
 }
@@ -955,6 +962,8 @@ export class PnrImportRepository {
         "b.id",
         "b.reference",
         "b.status",
+        "b.supplier as supplier",
+        "b.supplier_order_ref as supplierOrderRef",
         "b.amadeus_order_id as amadeusOrderId",
         "b.record_locator as recordLocator",
         "b.origin_system_code as originSystemCode",
@@ -998,7 +1007,7 @@ export class PnrImportRepository {
       id: row.id,
       reference: row.reference,
       status: row.status,
-      amadeusOrderId: row.amadeusOrderId,
+      ...supplierOrderColumnsOf(row),
       records: [
         ...(row.recordLocator === null || row.originSystemCode === null
           ? []
@@ -1384,7 +1393,8 @@ export class PnrImportService {
     const staffId = tenant.actor.type === "staff" ? tenant.actor.id : null;
     const validating = order.offers[0]?.validatingAirlineCodes[0];
     const included: JsonObject = { bags: read.included["bags"] ?? {}, bagsLoadedAt: now.toISOString() };
-    await this.bookings.insertBooking(trx, {
+    // An imported order is an Amadeus order (OBE-125): the booking names its supplier, and its order is in both columns.
+    await this.bookings.insertBooking(trx, AMADEUS_SOURCE, {
       id,
       environment: tenant.environment,
       reference,
@@ -1392,7 +1402,7 @@ export class PnrImportService {
       customer_id: claim.customer?.id ?? null,
       created_by_staff_id: staffId,
       status: state.status,
-      amadeus_order_id: order.id,
+      ...amadeusOrderColumns(order.id),
       record_locator: order.records[0]?.reference ?? null,
       origin_system_code: order.records[0]?.originSystemCode ?? null,
       supplier_connection_id: read.connection.connectionId,

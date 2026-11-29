@@ -83,6 +83,7 @@ import {
 import { CustomerBookingsService } from "./customer-bookings.service";
 import { eventActorOf, OrderRecorder, type Booking } from "./order-recorder";
 import { SPECIAL_REQUEST_SUBTYPE, VELEXIS_REMARK_SUBTYPE } from "./order-request.builder";
+import { supplierOrderColumnsOf, supplierOrderRefOf } from "./supplier-order";
 
 type Schemas = components["schemas"];
 export type BookingUpdateRequest = Schemas["BookingUpdateRequest"];
@@ -722,7 +723,7 @@ export class BookingChangesService {
     const allowed = allowedActionsOf({
       status: booking.status,
       ticketingStatus: booking.ticketingStatus,
-      amadeusOrderId: booking.amadeusOrderId,
+      ...supplierOrderColumnsOf(booking),
       lastArrivalAt: booking.lastArrivalAt,
       segments: children.segments,
       // The documents, the storefront switches and the refresh throttle decide other actions only.
@@ -740,7 +741,7 @@ export class BookingChangesService {
         throw notModifiable(action, allowed.reasons[action] ?? "pending");
       }
     }
-    const orderId = booking.amadeusOrderId;
+    const orderId = supplierOrderRefOf(booking);
     if (orderId === null) {
       throw notModifiable(wanted[0] ?? "canModifyContacts", "pending");
     }

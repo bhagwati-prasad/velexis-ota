@@ -5,7 +5,7 @@
 // recorded. The Amadeus errors are the client's own (error-mapper.ts), the answers the Amadeus stub's synthetic
 // fixtures. The flow itself, with PostgreSQL, Redis, the stub and the fake Stripe API, is test/integration/bookings.
 import { AppError } from "@velexis/errors";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   amadeusFixtureBody,
   buildCreatedOrderBody,
@@ -20,6 +20,7 @@ import { AMADEUS_SUPPLIER } from "../supply/readers";
 import {
   airlineCardDeclined,
   airlineCardOrderBody,
+  BookingOrchestrator,
   CAPTURE_RETRY_DELAY_MS,
   confirmedOffersOf,
   createFailureKind,
@@ -32,6 +33,9 @@ import {
   rejectionAnswer,
   sellingPartsOf,
 } from "./booking-orchestrator.service";
+import type { RequestTenant } from "../tenancy/tenant-context";
+import type { TenantTransaction } from "../tenancy/tenant-tx";
+import { SNAPSHOT_KEY } from "../shopping/priced-offers.mapper";
 import { buildCreateOrderRequest } from "./order-request.builder";
 import {
   deadlineLocalOf,
@@ -435,5 +439,177 @@ describe("the Flight Create Orders of an airline-card booking (OBE-051)", () => 
     expect(isAirlineCard({ method: "card" })).toBe(false);
     expect(reconciledFailure("bkg_1", true).message).toContain("reversed by the airline");
     expect(reconciledFailure("bkg_1").message).toContain("your payment was released");
+  });
+});
+
+// ---- The claim's booking (OBE-125) ----------------------------------------------------------------------------------
+
+/** The insert that stops the claim of `claimHarness`: everything after the booking's insert is not reached. */
+class StopAfterInsert extends Error {}
+
+/**
+ * The claim of an airline-card checkout (`claimIn`, T1 of the orchestration) with fakes up to the booking's insert: an
+ * open checkout without a booking, its payment still payable, the stub's priced offer 2 stored by `supplier`.
+ * `insertBooking` records what it is given and stops the claim. `claimIn` is the claim's own transaction step; it is
+ * reached here directly, as the public path first reads and re-prices the whole checkout.
+ */
+function claimHarness(supplier: string) {
+  const NOW = new Date("2026-11-28T10:00:00.000Z");
+  const offer = pricedFlightOfferBody();
+  const response = {
+    data: { type: "flight-offers-pricing", flightOffers: [offer] },
+    [SNAPSHOT_KEY]: {
+      version: 1,
+      searchId: "srch_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+      customerId: null,
+      channel: "storefront",
+      include: [],
+      fareRules: false,
+      forceClass: false,
+      minorUnits: 2,
+      resultsTotal: "98.47",
+      offers: [{ amadeusOfferId: offer["id"] }],
+      feeLines: [],
+      optionIds: {},
+      loads: {},
+    },
+  };
+  const pricedRow = {
+    id: "prc_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    response,
+    lastTicketingDate: null,
+    netTotal: "98.47",
+    markupAmount: "0.00",
+    markupRuleId: null,
+    feeAmount: "0.00",
+  };
+  const checkout = {
+    id: "chk_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    version: 3,
+    status: "payment_pending",
+    expiresAt: new Date(NOW.getTime() + 15 * 60_000),
+    channel: "storefront",
+    customerId: null,
+    currency: "EUR",
+    feesAmount: "0.00",
+    ancillariesAmount: "0.00",
+    totalAmount: "98.47",
+    metadata: {},
+  };
+  const payment = { id: "pay_01JA4H1A3C5E7G9J1L3N5Q7S9U", version: 1, method: "airline_card" };
+  const prepared = {
+    checkout,
+    children: { ancillaries: [], contacts: [] },
+    travelers: [],
+    settings: { timeZone: "Europe/Paris" },
+    policy: "issue_after_payment",
+    priced: { row: pricedRow, owner: null, minorUnits: 2, pricedOffer: { offers: [] } },
+    payment,
+    minorUnits: 2,
+    pricingMode: "net",
+    createdByStaffId: null,
+    locale: "en",
+  };
+  const pricedOfferSupplier = vi.fn((_trx: unknown, id: string) =>
+    Promise.resolve(id === pricedRow.id ? supplier : undefined),
+  );
+  const insertBooking = vi.fn((_trx: unknown, _source: unknown, _row: Record<string, unknown>) =>
+    Promise.reject(new StopAfterInsert("stop after the insert")),
+  );
+  const repository = {
+    bookingOfCheckout: vi.fn(() => Promise.resolve(undefined)),
+    airportTimeZones: vi.fn(() => Promise.resolve(new Map<string, string>())),
+    instants: vi.fn((_trx: unknown, locals: readonly unknown[]) => Promise.resolve(locals.map(() => NOW))),
+    pricedOfferSupplier,
+    insertBooking,
+  };
+  const unreached = new Proxy(
+    {},
+    {
+      get: (_target, name) => {
+        throw new Error(`not reached in this case: ${String(name)}`);
+      },
+    },
+  ) as never;
+  let sequence = 0;
+  const orchestrator = new BookingOrchestrator(
+    unreached, // tx: the claim runs in the transaction it is given
+    unreached, // tenants
+    unreached, // callers
+    unreached, // requestContext
+    unreached, // customers
+    repository as never,
+    { checkout: vi.fn(() => Promise.resolve(checkout)) } as never,
+    { payment: vi.fn(() => Promise.resolve({ ...payment, status: "requires_payment_method" })) } as never,
+    unreached, // checkoutDocuments
+    unreached, // bookingDocuments
+    unreached, // recorder: after the insert
+    unreached, // pricedOffers
+    unreached, // amadeus
+    unreached, // connections
+    unreached, // gateway
+    unreached, // staffRecipients
+    unreached, // paymentsQueue
+    unreached, // bookingsQueue
+    unreached, // reconcile
+    unreached, // guestAccess
+    { now: () => NOW } as never,
+    { newId: (prefix: string) => `${prefix}_${String((sequence += 1)).padStart(26, "0")}` } as never,
+    { setContext: vi.fn() } as never,
+    { get: () => "example.test" } as never,
+  );
+  const tenant = {
+    tenantId: "ten_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    key: "alpha",
+    schemaName: "tenant_alpha",
+    environment: "test",
+    actor: { type: "guest", id: null },
+    requestId: "req_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+  } as unknown as RequestTenant;
+  const connection = {
+    connectionId: "sc_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    offices: { queuing: "NCE1A0950", owner: "NCE1A0950" },
+  };
+  const claim = () =>
+    (
+      orchestrator as unknown as {
+        claimIn(
+          trx: TenantTransaction,
+          tenant: RequestTenant,
+          prepared: unknown,
+          state: undefined,
+          connection: unknown,
+        ): Promise<unknown>;
+      }
+    ).claimIn({} as TenantTransaction, tenant, prepared, undefined, connection);
+  return { claim, insertBooking, pricedOfferSupplier, pricedOfferId: pricedRow.id };
+}
+
+/** The priced offer 2 of the stub's flight-offers-price fixture, verbatim. */
+function pricedFlightOfferBody(): Record<string, unknown> {
+  const data = amadeusFixtureBody("flight-offers-price")["data"] as {
+    flightOffers: Record<string, unknown>[];
+  };
+  const offer = data.flightOffers.find((entry) => entry["id"] === "2") ?? data.flightOffers[0];
+  if (offer === undefined) {
+    throw new Error("the fixture has no flight offer");
+  }
+  return offer;
+}
+
+describe("the claim's booking (OBE-125)", () => {
+  it("[OBE-125] inserts the booking with the supplier of its priced offer and no supply id", async () => {
+    for (const supplier of ["amadeus", "fake"]) {
+      const h = claimHarness(supplier);
+
+      await expect(h.claim()).rejects.toBeInstanceOf(StopAfterInsert);
+
+      expect(h.pricedOfferSupplier).toHaveBeenCalledWith(expect.anything(), h.pricedOfferId);
+      expect(h.insertBooking).toHaveBeenCalledOnce();
+      const [, source, row] = h.insertBooking.mock.calls[0] ?? [];
+      expect(source, supplier).toEqual({ supplier, supplyId: null });
+      expect(row).toMatchObject({ priced_offer_id: h.pricedOfferId, status: "pending" });
+      expect(row).not.toHaveProperty("supplier");
+    }
   });
 });

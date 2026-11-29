@@ -6,7 +6,8 @@
 //   Action                       True when (the first failing rule gives the reason)
 //   canCancel                    live¹, the departure rule (`cancelDepartureReasonOf`: nothing departed, `flown`;
 //                                more than 3 h before the first departure, `too_close_to_departure`), self-service
-//                                cancellation on (`disabled_by_ota`), an Amadeus order and no cancellation undecided
+//                                cancellation on (`disabled_by_ota`), a supplier order (supplier-order.ts
+//                                `hasSupplierOrder`, OBE-125) and no cancellation undecided
 //                                or waiting for the staff, nor another one's DELETE in flight (`pending`; the fresh
 //                                claim since FIX-W33-OTA: cancellation-state.ts `cancellationPendingOf`): the rules of
 //                                the cancellation quote and of bookings.cancel (cancellation-mode.ts, FIX-W28-CANCEL)
@@ -16,7 +17,7 @@
 //                                with 403 FEATURE_DISABLED, OBE-048); the state reasons come first
 //   canModifyLoyaltyPrograms     as canModifyTravelerDocuments
 //   canDownloadDocuments         a ready document exists; else `not_ticketed` before any ticket, `pending` after
-//   canRefresh                   an Amadeus order, live¹ (or flown), no refresh in the last 60 s (`throttled`)
+//   canRefresh                   a supplier order, live¹ (or flown), no refresh in the last 60 s (`throttled`)
 //   canAddAncillaries            never in the MVP: post-booking sales are deferred (scope.md §3), `disabled_by_ota`
 //                                after the state, `flown`, `too_close_to_departure` (24 h) and the `ancillaries`
 //                                switch rules
@@ -36,6 +37,7 @@
 // console.bookings.cancel (cancellation.service.ts `staffCheck`) use it without a window (OBE-063: staff have no
 // self-service window), so they refuse once anything departed, never on the landing of the last flight.
 import type { components } from "@velexis/api-types";
+import { hasSupplierOrder, type SupplierOrderColumns } from "./supplier-order";
 
 type AllowedActions = components["schemas"]["BookingAllowedActions"];
 
@@ -81,11 +83,10 @@ export interface ActionSegment {
   readonly isFlown: boolean;
 }
 
-/** What the rules read of a booking. */
-export interface AllowedActionsInput {
+/** What the rules read of a booking: with the columns of its supplier order (`hasSupplierOrder`). */
+export interface AllowedActionsInput extends SupplierOrderColumns {
   readonly status: string;
   readonly ticketingStatus: string;
-  readonly amadeusOrderId: string | null;
   readonly lastArrivalAt: Date;
   readonly segments: readonly ActionSegment[];
   /** A document of the booking is `ready`. */
@@ -190,7 +191,7 @@ export function allowedActionsOf(input: AllowedActionsInput): AllowedActions {
       live(),
       [departure === undefined, departure ?? "flown"],
       [input.features.selfServiceCancellation, "disabled_by_ota"],
-      [input.amadeusOrderId !== null, "pending"],
+      [hasSupplierOrder(input), "pending"],
       [input.cancellationPending !== true, "pending"],
     ]),
     canModifyContacts: firstFailing([live(), [!landed, "flown"]]),
@@ -212,7 +213,7 @@ export function allowedActionsOf(input: AllowedActionsInput): AllowedActions {
     ]),
     canRefresh: firstFailing([
       [state === undefined, state ?? "pending"],
-      [input.amadeusOrderId !== null, "pending"],
+      [hasSupplierOrder(input), "pending"],
       [!throttled, "throttled"],
     ]),
     canAddAncillaries: firstFailing([

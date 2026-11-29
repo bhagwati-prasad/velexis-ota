@@ -46,6 +46,7 @@ import { knownTimeZoneOr } from "../common/time-zones";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import { distribute } from "../shopping/offers.mapper";
 import { allowedActionsOf, type ActionSegment } from "./allowed-actions";
+import { hasSupplierOrder, supplierOrderColumnsOf, type SupplierOrderColumns } from "./supplier-order";
 
 type Schemas = components["schemas"];
 
@@ -82,11 +83,10 @@ export interface ModeTicket {
   readonly issuedAt: Date | null;
 }
 
-/** What the mode reads of a booking. */
-export interface CancellationModeInput {
+/** What the mode reads of a booking: with the columns of its supplier order (`hasSupplierOrder`). */
+export interface CancellationModeInput extends SupplierOrderColumns {
   readonly status: string;
   readonly ticketingStatus: string;
-  readonly amadeusOrderId: string | null;
   readonly lastArrivalAt: Date;
   readonly segments: readonly ActionSegment[];
   readonly tickets: readonly ModeTicket[];
@@ -110,7 +110,7 @@ export function cancellationModeOf(input: CancellationModeInput): CancellationMo
   const allowed = allowedActionsOf({
     status: input.status,
     ticketingStatus: input.ticketingStatus,
-    amadeusOrderId: input.amadeusOrderId,
+    ...supplierOrderColumnsOf(input),
     lastArrivalAt: input.lastArrivalAt,
     segments: input.segments,
     documentsReady: false,
@@ -127,7 +127,7 @@ export function cancellationModeOf(input: CancellationModeInput): CancellationMo
       voidDeadlineAt: null,
     };
   }
-  if (input.amadeusOrderId === null) {
+  if (!hasSupplierOrder(input)) {
     return { mode: "not_allowed", notAllowedReason: "pending", voidDeadlineAt: null };
   }
   const supplier = supplierModeOf(input);

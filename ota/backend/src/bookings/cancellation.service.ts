@@ -327,6 +327,7 @@ import { eventActorOf, OrderRecorder, type Booking, type Warning } from "./order
 import { StaffAlerts } from "./staff-alerts";
 import { jobRequestId } from "./ticketing.processor";
 import { ticketingClaimFresh } from "./ticketing.service";
+import { supplierOrderColumnsOf, supplierOrderRefOf } from "./supplier-order";
 
 // The cancellation's events and state moved to cancellation-state.ts (FIX-W28-CANCEL: bookings.get reads them too); they
 // are still read from here.
@@ -2241,7 +2242,7 @@ export class CancellationService {
     const computed = cancellationModeOf({
       status: booking.status,
       ticketingStatus: booking.ticketingStatus,
-      amadeusOrderId: booking.amadeusOrderId,
+      ...supplierOrderColumnsOf(booking),
       lastArrivalAt: booking.lastArrivalAt,
       segments: children.segments,
       tickets: children.tickets,
@@ -2414,7 +2415,7 @@ export class CancellationService {
         await this.recorder.recordRequest(trx, ctenant, booking.row, ask, "request_only", null, null);
         return { kind: "requested", booking: booking.row };
       }
-      const orderId = booking.row.amadeusOrderId;
+      const orderId = supplierOrderRefOf(booking.row);
       if (orderId === null) {
         throw notCancellable("pending");
       }
@@ -2782,7 +2783,8 @@ export class CancellationService {
     if (!ifMatchSatisfied(ifMatch, booking.version)) {
       throw new AppError("PRECONDITION_FAILED", { details: { currentVersion: booking.version } });
     }
-    if (booking.amadeusOrderId === null || !LIVE_STATUSES.has(booking.status)) {
+    const orderId = supplierOrderRefOf(booking);
+    if (orderId === null || !LIVE_STATUSES.has(booking.status)) {
       throw new AppError("BOOKING_NOT_MODIFIABLE", {
         message: "The booking has no Amadeus order to cancel.",
         details: { status: booking.status },
@@ -2846,7 +2848,7 @@ export class CancellationService {
     }
     return {
       booking,
-      orderId: booking.amadeusOrderId,
+      orderId,
       ask: {
         mode: step.mode,
         reasonCode: request.reasonCode,
@@ -3296,7 +3298,8 @@ export class CancellationChecks {
         return { kind: "busy" };
       }
       const booking = await this.bookings.booking(trx, bookingId);
-      if (booking === undefined || !LIVE_STATUSES.has(booking.status) || booking.amadeusOrderId === null) {
+      const orderId = booking === undefined ? null : supplierOrderRefOf(booking);
+      if (booking === undefined || !LIVE_STATUSES.has(booking.status) || orderId === null) {
         return { kind: "nothing" };
       }
       const events = await this.repository.cancellationEvents(trx, bookingId);
@@ -3305,7 +3308,7 @@ export class CancellationChecks {
         ? {
             kind: "claimed",
             booking,
-            orderId: booking.amadeusOrderId,
+            orderId,
             flag: state.flag,
             // The flag cancellationStateOf read: the newest one.
             staff: staffCancellationOf(

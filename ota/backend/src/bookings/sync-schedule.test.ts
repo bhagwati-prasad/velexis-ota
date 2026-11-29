@@ -19,6 +19,8 @@ const at = (ms: number): Date => new Date(NOW.getTime() + ms);
 /** A confirmed booking with an order, flying in 10 days, synchronised an hour ago, never claimed since. */
 const row = (overrides: Partial<SyncScheduleRow> = {}): SyncScheduleRow => ({
   status: "confirmed",
+  supplier: "amadeus",
+  supplierOrderRef: null,
   amadeusOrderId: "eJzTd9f",
   lastArrivalAt: at(240 * HOUR),
   ticketingDeadlineAt: null,

@@ -84,6 +84,7 @@ import {
   type ConsoleBookingFilters,
   type ConsoleBookingSort,
 } from "./console-bookings.repository";
+import { supplierOrderColumnsOf } from "../bookings/supplier-order";
 
 export type ConsoleListBookingsQuery = NonNullable<operations["consoleListBookings"]["parameters"]["query"]>;
 
@@ -281,7 +282,7 @@ export class ConsoleBookingsService {
       refreshed ??
       storedConsoleSyncStatusOf({
         status: booking.status,
-        amadeusOrderId: booking.amadeusOrderId,
+        ...supplierOrderColumnsOf(booking),
         lastSyncedAt: booking.lastSyncedAt,
         syncError: stored.syncError,
         now,
@@ -297,7 +298,7 @@ export class ConsoleBookingsService {
       allowedActions: allowedActionsOf({
         status: booking.status,
         ticketingStatus: booking.ticketingStatus,
-        amadeusOrderId: booking.amadeusOrderId,
+        ...supplierOrderColumnsOf(booking),
         lastArrivalAt: booking.lastArrivalAt,
         segments: children.segments,
         documentsReady: documents.some((document) => document.status === "ready"),
@@ -340,7 +341,7 @@ export class ConsoleBookingsService {
           nextScheduledSyncAt: nextScheduledSyncOf(
             {
               status: booking.status,
-              amadeusOrderId: booking.amadeusOrderId,
+              ...supplierOrderColumnsOf(booking),
               lastArrivalAt: booking.lastArrivalAt,
               ticketingDeadlineAt: booking.ticketingDeadlineAt,
               lastSyncedAt: booking.lastSyncedAt,
@@ -364,7 +365,7 @@ export class ConsoleBookingsService {
         consoleActions: consoleActionsOf({
           status: booking.status,
           ticketingStatus: booking.ticketingStatus,
-          amadeusOrderId: booking.amadeusOrderId,
+          ...supplierOrderColumnsOf(booking),
           ticketingDeadlineAt: booking.ticketingDeadlineAt,
           lastArrivalAt: booking.lastArrivalAt,
           segments: children.segments,
@@ -378,7 +379,7 @@ export class ConsoleBookingsService {
         // The API's own clock for a same-day void (lead decision (2a) of 2026-10-30): the OTA admin shows this.
         cancellationMode: consoleCancellationModeOf({
           status: booking.status,
-          amadeusOrderId: booking.amadeusOrderId,
+          ...supplierOrderColumnsOf(booking),
           segments: children.segments,
           cancellationPending: staffCancellationPending,
           ticketingStatus: booking.ticketingStatus,

@@ -14,9 +14,17 @@ import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import type { ConnectionResolver } from "../supply/adapters/amadeus/connection-resolver";
 import { mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
 import { orderSegmentsOf } from "../bookings/order-diff";
-import { readCreatedOrder, type CreatedOrder } from "../bookings/order-recorder";
+import type { BookingsRepository } from "../bookings/bookings.repository";
+import {
+  readCreatedOrder,
+  type BookingTravelerDocuments,
+  type CreatedOrder,
+} from "../bookings/order-recorder";
+import { hasSupplierOrder } from "../bookings/supplier-order";
 import type { SharedConfig } from "../config";
 import type { FeeRule, MarkupRule } from "../pricing/pricing.types";
+import type { RulesRepository } from "../pricing/rules.repository";
+import { AMADEUS_SOURCE } from "../shopping/offers.repository";
 import type { RequestTenant, TenantContext } from "../tenancy/tenant-context";
 import type { TenantTransaction, TenantTx } from "../tenancy/tenant-tx";
 import {
@@ -276,6 +284,8 @@ describe("the lookup's answer", () => {
       id: "bkg_1",
       reference: "VXAAAAAA",
       status: "confirmed",
+      supplier: "amadeus",
+      supplierOrderRef: null,
       amadeusOrderId: id,
       records: [],
     };
@@ -283,6 +293,8 @@ describe("the lookup's answer", () => {
       id: "bkg_2",
       reference: "VXBBBBBB",
       status: "failed",
+      supplier: "amadeus",
+      supplierOrderRef: null,
       amadeusOrderId: null,
       records: [`${reference}|GDS`],
     };
@@ -747,5 +759,119 @@ describe("Amadeus without an order for the record locator (lead decision (21f) o
       undefined,
     ]);
     expect(h.getFlightOrderByReference).toHaveBeenCalledOnce();
+  });
+});
+
+/** The insert that stops `importHarness`'s import: everything after the booking's insert is not reached. */
+class StopAfterInsert extends Error {}
+
+/**
+ * The import with fakes up to the booking's insert (OBE-125): Amadeus answers the fixture's order, held by the
+ * tenant's office, by record locator and in full; no booking holds it; the traveller's documents are sealed by a
+ * stand-in; `insertBooking` records what it is given and stops the import.
+ */
+function importHarness() {
+  const body = buildCreatedOrderBody();
+  const data: JsonObject = { ...(body["data"] as JsonObject), queuingOfficeId: OWN, ownerOfficeId: OWN };
+  const call = {
+    supplierRequestId: SUPPLIER_REQUEST_ID,
+    officeId: OWN,
+    status: 200,
+    durationMs: 12,
+    correlationId: "0005K2D7QX1JZT",
+    attempts: 1,
+  };
+  const amadeus = {
+    getFlightOrderByReference: vi.fn(() => Promise.resolve({ body: { data: [data] }, call })),
+    getFlightOrder: vi.fn(() => Promise.resolve({ body: { ...body, data }, call })),
+  };
+  const repository = {
+    attachedBookings: vi.fn(() => Promise.resolve([])),
+    airportPlaces: vi.fn(() => Promise.resolve(new Map())),
+  };
+  const insertBooking = vi.fn((_trx: unknown, _source: unknown, _row: Record<string, unknown>) =>
+    Promise.reject(new StopAfterInsert("stop after the insert")),
+  );
+  const bookings = {
+    settings: vi.fn(() => Promise.resolve({ timeZone: "Europe/Paris" })),
+    airportTimeZones: vi.fn(() => Promise.resolve(new Map<string, string>())),
+    instants: vi.fn((_trx: unknown, locals: readonly unknown[]) => Promise.resolve(locals.map(() => AT))),
+    insertBooking,
+  };
+  const unreached = new Proxy(
+    {},
+    {
+      get: (_target, name) => {
+        throw new Error(`not reached in this case: ${String(name)}`);
+      },
+    },
+  ) as never;
+  let sequence = 0;
+  const service = new PnrImportService(
+    { run: (fn: (trx: TenantTransaction) => Promise<unknown>) => fn(TRX) } as unknown as TenantTx,
+    repository as unknown as PnrImportRepository,
+    bookings as unknown as BookingsRepository,
+    unreached, // consoleBookings: after the insert
+    {
+      seal: vi.fn(() =>
+        Promise.resolve({
+          documentsCiphertext: null,
+          discountEligibilityCiphertext: null,
+          encryptionKeyId: null,
+        }),
+      ),
+    } as unknown as BookingTravelerDocuments,
+    unreached, // recorder: after the insert
+    { currencyMinorUnits: vi.fn(() => Promise.resolve(2)) } as unknown as RulesRepository,
+    amadeus as unknown as AmadeusClient,
+    {
+      tenantOffices: vi.fn(() =>
+        Promise.resolve({
+          connection: {
+            officeIds: OFFICES,
+            offices: { queuing: OWN, owner: OWN, queue: OWN, retrieval: OWN },
+          },
+          orderOfficeIds: OFFICES,
+        }),
+      ),
+    } as unknown as ConnectionResolver,
+    unreached, // audit: no office refusal here
+    unreached, // outbox: after the insert
+    { require: () => TENANT, requestId: () => undefined } as unknown as TenantContext,
+    { newId: (prefix: string) => `${prefix}_${String((sequence += 1)).padStart(26, "0")}` } as never,
+    { now: () => AT } as never,
+    { get: () => "ota.example.com" } as unknown as ConfigService<SharedConfig, true>,
+    { warn: vi.fn(), info: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+  );
+  return { service, insertBooking, orderId: String(data["id"]) };
+}
+
+describe("the import's booking (OBE-125)", () => {
+  it("[OBE-125] inserts an Amadeus booking that holds the Flight Order id in amadeus_order_id and in supplier_order_ref", async () => {
+    const h = importHarness();
+
+    const error = await h.service
+      .import({
+        reference: "ZZZZ99",
+        pricing: { mode: "net" },
+        contactEmail: "traveller@example.com",
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(StopAfterInsert);
+    expect(h.insertBooking).toHaveBeenCalledOnce();
+    const [, source, row] = h.insertBooking.mock.calls[0] ?? [];
+    // The supplier is named by the writer, never left to the column's default.
+    expect(source).toEqual(AMADEUS_SOURCE);
+    expect(row).toMatchObject({ amadeus_order_id: h.orderId, supplier_order_ref: h.orderId });
+    expect(row).not.toHaveProperty("supplier");
+    // The booking as written has its order by the rule, without the fallback to amadeus_order_id.
+    expect(
+      hasSupplierOrder({
+        supplier: "amadeus",
+        supplierOrderRef: (row?.["supplier_order_ref"] as string | undefined) ?? null,
+        amadeusOrderId: null,
+      }),
+    ).toBe(true);
   });
 });

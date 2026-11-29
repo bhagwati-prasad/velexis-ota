@@ -19,7 +19,7 @@
       "id": "confirmed",
       "label": "confirmed",
       "kind": "normal",
-      "detail": "Order exists (`amadeus_order_id`, `record_locator`), no tickets yet; `ticketing_status` pending/failed/manual_review drives issuance."
+      "detail": "Order exists (`amadeus_order_id` and, since tenant migration 0009, `supplier_order_ref`; `record_locator`), no tickets yet; `ticketing_status` pending/failed/manual_review drives issuance."
     },
     {
       "id": "partially_ticketed",

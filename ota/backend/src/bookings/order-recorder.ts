@@ -82,6 +82,7 @@ import {
   VELEXIS_REMARK_SUBTYPE,
   type TicketingPolicy,
 } from "./order-request.builder";
+import { amadeusOrderColumns } from "./supplier-order";
 
 type Schemas = components["schemas"];
 export type Booking = Schemas["Booking"];
@@ -675,7 +676,8 @@ export class OrderRecorder {
     const last = segments.at(-1);
     await this.repository.updateBooking(trx, booking.id, {
       status: state.status,
-      amadeus_order_id: order.id,
+      // The Flight Order id in amadeus_order_id and supplier_order_ref (OBE-125, supplier-order.ts).
+      ...amadeusOrderColumns(order.id),
       record_locator: order.records[0]?.reference ?? null,
       origin_system_code: order.records[0]?.originSystemCode ?? null,
       queuing_office_id: order.queuingOfficeId ?? booking.queuingOfficeId,

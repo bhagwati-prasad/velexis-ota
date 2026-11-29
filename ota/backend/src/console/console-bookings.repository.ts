@@ -95,6 +95,8 @@ export interface ConsoleBookingListRow {
   readonly channel: string;
   readonly environment: string;
   readonly recordLocator: string | null;
+  readonly supplier: string;
+  readonly supplierOrderRef: string | null;
   readonly amadeusOrderId: string | null;
   readonly customerId: string | null;
   readonly customerEmail: string | null;
@@ -451,6 +453,8 @@ export class ConsoleBookingsRepository {
         "b.channel as channel",
         "b.environment as environment",
         "b.record_locator as recordLocator",
+        "b.supplier as supplier",
+        "b.supplier_order_ref as supplierOrderRef",
         "b.amadeus_order_id as amadeusOrderId",
         "b.customer_id as customerId",
         "c.email as customerEmail",

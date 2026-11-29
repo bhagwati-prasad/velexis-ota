@@ -236,6 +236,7 @@ import {
 import { ConsoleBookingsService } from "./console-bookings.service";
 import { ConsolePaymentsService } from "./console-payments.service";
 import { StaffActionsWriter } from "./staff-actions.writer";
+import { supplierOrderRefOf } from "../bookings/supplier-order";
 
 type Schemas = components["schemas"];
 export type ConsoleRetrieveQuery = NonNullable<
@@ -2195,7 +2196,8 @@ export class ConsoleBookingActionsService {
     if (row.status === "ticketed" || row.ticketingStatus === "issued") {
       throw new AppError("ALREADY_ISSUED", { details: { status: row.status } });
     }
-    if (row.amadeusOrderId === null || !ISSUABLE_STATUSES.has(row.status)) {
+    const orderId = supplierOrderRefOf(row);
+    if (orderId === null || !ISSUABLE_STATUSES.has(row.status)) {
       throw new AppError("BOOKING_NOT_MODIFIABLE", {
         message: "The booking has no Amadeus order to issue.",
         details: { status: row.status },
@@ -2250,7 +2252,7 @@ export class ConsoleBookingActionsService {
     });
     return {
       booking: row,
-      orderId: row.amadeusOrderId,
+      orderId,
       claimedAt: now,
       payment,
       offerIds: flightOfferRefsOf(stored.orderSnapshot, children).map((ref) => String(ref["id"])),
@@ -2605,13 +2607,14 @@ export class ConsoleBookingActionsService {
 
   /** The booking's Amadeus order id; a pending or failed booking has none (`409 BOOKING_NOT_MODIFIABLE`). */
   private requireOrder(booking: BookingRow): string {
-    if (booking.amadeusOrderId === null || booking.status === "pending" || booking.status === "failed") {
+    const orderId = supplierOrderRefOf(booking);
+    if (orderId === null || booking.status === "pending" || booking.status === "failed") {
       throw new AppError("BOOKING_NOT_MODIFIABLE", {
         message: "The booking has no Amadeus order.",
         details: { status: booking.status },
       });
     }
-    return booking.amadeusOrderId;
+    return orderId;
   }
 
   /** `412 PRECONDITION_FAILED` unless `ifMatch` names the booking's version. */

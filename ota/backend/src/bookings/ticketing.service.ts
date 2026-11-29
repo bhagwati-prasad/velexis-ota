@@ -85,6 +85,7 @@ import {
   type TicketingNext,
   type TicketingStop,
 } from "./ticketing-schedule";
+import { hasSupplierOrder, supplierOrderRefOf, type SupplierOrderColumns } from "./supplier-order";
 
 /** A claim older than this counts as abandoned (OADR-0014 point 6). */
 export const TICKETING_CLAIM_TTL_MS = 5 * 60_000;
@@ -98,14 +99,13 @@ const SYSTEM_ACTOR = Object.freeze({ type: "system", id: null });
 /** A BCP 47 locale as the outbox accepts it. */
 const LOCALE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$/;
 
-/** What the ticketing job reads of a booking. */
-export interface TicketingBookingRow {
+/** What the ticketing job reads of a booking: with the columns of its supplier order (`hasSupplierOrder`). */
+export interface TicketingBookingRow extends SupplierOrderColumns {
   readonly id: string;
   readonly environment: string;
   readonly reference: string;
   readonly status: string;
   readonly customerId: string | null;
-  readonly amadeusOrderId: string | null;
   readonly recordLocator: string | null;
   readonly ownerOfficeId: string | null;
   readonly queuingOfficeId: string | null;
@@ -208,6 +208,8 @@ export class TicketingRepository {
         "bookings.reference",
         "bookings.status",
         "bookings.customer_id as customerId",
+        "bookings.supplier as supplier",
+        "bookings.supplier_order_ref as supplierOrderRef",
         "bookings.amadeus_order_id as amadeusOrderId",
         "bookings.record_locator as recordLocator",
         "bookings.owner_office_id as ownerOfficeId",
@@ -326,7 +328,7 @@ export function claimSkip(
   if (row.status !== "confirmed") {
     return "not_confirmed";
   }
-  if (row.amadeusOrderId === null) {
+  if (!hasSupplierOrder(row)) {
     return "no_order";
   }
   if (row.paidByAirlineCard) {
@@ -598,7 +600,7 @@ export class TicketingService {
   private async getOrder(context: AmadeusCallContext, booking: TicketingBookingRow): Promise<OrderReply> {
     try {
       const reply = await this.amadeus.getFlightOrder(context, {
-        flightOrderId: booking.amadeusOrderId ?? "",
+        flightOrderId: supplierOrderRefOf(booking) ?? "",
       });
       // An Amadeus order: Amadeus until bookings carry their source (OBE-125).
       const order = readCreatedOrder(reply.body, AMADEUS_SUPPLIER);
@@ -622,7 +624,7 @@ export class TicketingService {
   ): Promise<OrderReply> {
     try {
       const reply = await this.amadeus.issueFlightOrder(context, {
-        flightOrderId: booking.amadeusOrderId ?? order.id,
+        flightOrderId: supplierOrderRefOf(booking) ?? order.id,
         body: buildIssueRequest(order.offers.map((offer) => offer.supplierOfferRef)) as unknown as Parameters<
           AmadeusClient["issueFlightOrder"]
         >[1]["body"],

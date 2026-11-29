@@ -623,7 +623,7 @@
     "term": "Booking",
     "aliases": ["bkg_", "order"],
     "category": "travel",
-    "definition": "An order of an OTA in `tenant_<key>.bookings` (id `bkg_…`), created from a completed checkout: status `pending`, `confirmed`, `ticketed`, `partially_ticketed`, `cancelled` or `failed`, a separate `ticketing_status`, money columns, the Velexis [[booking-reference]], the airline [[record-locator]] and the Amadeus order snapshot.",
+    "definition": "An order of an OTA in `tenant_<key>.bookings` (id `bkg_…`), created from a completed checkout: status `pending`, `confirmed`, `ticketed`, `partially_ticketed`, `cancelled` or `failed`, a separate `ticketing_status`, money columns, the Velexis [[booking-reference]], the airline [[record-locator]] and the Amadeus order snapshot. It names the supply source it was ordered from (`supplier`, `amadeus` today, and `supply_id`, not written yet) and keeps the supplier's order reference in `supplier_order_ref` beside `amadeus_order_id` (tenant migration `0009`).",
     "apps": ["ota-api", "ota-admin", "storefront"],
     "related": [
       "booking-reference",
