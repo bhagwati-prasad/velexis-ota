@@ -526,7 +526,8 @@ const STAFF_ROLES: ReadonlySet<string> = new Set(["owner", "admin", "agent", "fi
 
 /**
  * The name of the `platform_staff` actor in the console (OBE-196). The name and the actor's form (the platform account
- * as its id, no e-mail and no role) are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
+ * as its id, no e-mail and no role) are Proposed (lead), made after the owner's go for wave 72 and named in the wave's
+ * report, where the owner may change it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
  */
 export const VELEXIS_SUPPORT_NAME = "Velexis support";
 

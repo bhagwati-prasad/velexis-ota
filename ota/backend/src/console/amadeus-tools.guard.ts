@@ -34,8 +34,9 @@
 //   did not run, so no staff member is known.
 //
 // Four details are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the
-// owner may change it: the refusal before request validation, the console credentials that reach it on the four `501`
-// routes, the `denied` row of a bound refusal, and the refusal's message.
+// owner may change it (2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals")): the refusal before
+// request validation, the console credentials that reach it on the four `501` routes, the `denied` row of a bound
+// refusal, and the refusal's message.
 //
 // The tenant's other console operations are not affected: console.bookings.findByRecordLocator and
 // console.bookings.retrieve are not among the 15 (phase G closes them: OBE-149, OBE-152), and the queue poller

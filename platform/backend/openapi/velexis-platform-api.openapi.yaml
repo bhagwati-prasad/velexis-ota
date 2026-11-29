@@ -2321,7 +2321,8 @@ paths:
         stop; a connection that has no supply source yet counts as a source without a stop (PBE-086's note of
         2026-11-28). Its label, "Test flight supply active", names no supplier. The reading of a connection without a
         source and the words of the label are Proposed (lead), made after the owner's go for wave 72 and named in the
-        wave's report, where the owner may change it.
+        wave's report, where the owner may change it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the
+        proposals").
       tags:
         - Tenants
       security:
@@ -2458,7 +2459,7 @@ paths:
         switched on for the OTA, its supplier is switched on in `live`, and its supply source has no stop; a
         connection that has no supply source yet counts as a source without a stop (PBE-086's note of 2026-11-28:
         Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may
-        change it).
+        change it; 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals")).
       tags:
         - Tenants
       security:

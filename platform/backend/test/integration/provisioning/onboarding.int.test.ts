@@ -804,9 +804,9 @@ describe("getOnboarding: supply_test, a supply source that sells in test", () =>
 
   it("[PBE-086 AC2] counts a connection without a supply source as a source without a stop", async () => {
     // The block's note of 2026-11-28 (Proposed (lead), made after the owner's go for wave 72 and named in the wave's
-    // report, where the owner may change it): a row written after migration 0005 by a writer that sets no source
-    // (every row of a fresh database until PBE-080 and X-075, and this builder's) keeps the checklist as it was at the
-    // merge.
+    // report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73 ("keep the
+    // proposals")): a row written after migration 0005 by a writer that sets no source (every row of a fresh database
+    // until PBE-080 and X-075, and this builder's) keeps the checklist as it was at the merge.
     const { tenantId, owner } = await activeOta();
     const connection = await insertSupplierConnection(pool, { id: tenantId }, { status: "active" });
 
@@ -903,8 +903,9 @@ describe("getOnboarding: supply_test, a supply source that sells in test", () =>
     // One Velexis Amadeus account in `test` (one per environment), shared by two OTAs. First as a fresh database has
     // it: no writer sets the account's source before PBE-080, and its `velexis` connections copy the account's source,
     // so neither has one (the block's note of 2026-11-28; Proposed (lead), made after the owner's go for wave 72 and
-    // named in the wave's report, where the owner may change it). Then the account and its connections get their
-    // source, as PBE-080 and X-075 will write it, and the source's stop covers both OTAs.
+    // named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73
+    // ("keep the proposals")). Then the account and its connections get their source, as PBE-080 and X-075 will write
+    // it, and the source's stop covers both OTAs.
     const account = await insertAmadeusAccount(pool, { environment: "test" });
     const first = await activeOta();
     const second = await activeOta();

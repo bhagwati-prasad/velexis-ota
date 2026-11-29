@@ -18,7 +18,8 @@
 //   source of the OTA sells in `test` (PADR-0020 item 15; PADR-0018, note of 2026-11-28), by the rule of
 //   supply-selling.ts that go-live's `supply_live` applies in `live`; a connection without a supply source counts as a
 //   source without a stop (the block's note of 2026-11-28: Proposed (lead), made after the owner's go for wave 72 and
-//   named in the wave's report, where the owner may change it). Its label names no supplier.
+//   named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73
+//   ("keep the proposals")). Its label names no supplier.
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { components } from "@velexis/api-types/platform";
@@ -134,8 +135,8 @@ export const ONBOARDING_ITEMS: readonly OnboardingItemRule[] = Object.freeze([
   rule({
     id: "supply_test",
     // Names no supplier (PADR-0020 items 3 and 14). The words are Proposed (lead), made after the owner's go for wave
-    // 72 and named in the wave's report, where the owner may change it. The link keeps its target until the Suppliers
-    // page (PFE-032).
+    // 72 and named in the wave's report, where the owner may change it. 2026-11-28: accepted with the owner's go for
+    // wave 73 ("keep the proposals"). The link keeps its target until the Suppliers page (PFE-032).
     label: "Test flight supply active",
     milestone: "M1",
     switches: [],

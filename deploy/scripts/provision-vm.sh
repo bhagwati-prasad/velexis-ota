@@ -1266,7 +1266,8 @@ load_or_create_secrets() {
   done
   grep -q '^OTA_ADMIN_SERVICE_KEY=' "$SECRETS_FILE" || echo "OTA_ADMIN_SERVICE_KEY=sk_svc_$(gen_secret)" >> "$SECRETS_FILE"
   # The platform admin's key of the OTA API's support interface (OBE-196): its own value, never the OTA admin's. The
-  # form sk_pad_ is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
+  # form sk_pad_ is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the
+  # owner may change it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
   grep -q '^PLATFORM_ADMIN_SERVICE_KEY=' "$SECRETS_FILE" || echo "PLATFORM_ADMIN_SERVICE_KEY=sk_pad_$(gen_secret)" >> "$SECRETS_FILE"
   # Shared by the platform API, the portal and the platform admin; at least 32 random bytes (PADR-0019).
   grep -q '^PLATFORM_BFF_KEY=' "$SECRETS_FILE" || echo "PLATFORM_BFF_KEY=$(openssl rand -hex 32)" >> "$SECRETS_FILE"

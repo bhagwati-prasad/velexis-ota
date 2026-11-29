@@ -49,8 +49,9 @@
 //    PBE-078). Without one, a connection of the environment with the OTA's own credentials answers `409 CONFLICT` with
 //    `details.reason = own_connection` (Proposed (lead); accepted with the owner's go for wave 72 on 2026-11-28,
 //    ADR-0030 item 26): its settings stay the OTA's, through `updateAmadeusConnection`. No connection at all: `404`.
-//    Both are answered here, before the checks of item 2, as the connection's `404` is (Proposed (lead), made after
-//    the owner's go for wave 72 and named in the wave's report, where the owner may change it).
+//    Both are answered here, before the checks of item 2, as the connection's `404` is (Proposed (lead), made after the
+//    owner's go for wave 72 and named in the wave's report, where the owner may change it; 2026-11-28: accepted with
+//    the owner's go for wave 73 ("keep the proposals")).
 // 2. A stale `If-Match` `412 PRECONDITION_FAILED`, a tenant that is not `active` `409 TENANT_NOT_ACTIVE`, an office of
 //    the body outside the connection's offices `400 VALIDATION_FAILED` at its field (`officeProblems`), in this order.
 // 3. The changed fields (`settingsChanges`) are written with `version + 1` and audited once as

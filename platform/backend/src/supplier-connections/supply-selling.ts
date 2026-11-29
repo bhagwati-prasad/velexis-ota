@@ -21,7 +21,8 @@
 // Amadeus accounts of a fresh database and their `velexis` connections, and the inline inserts of the tests. An INNER
 // JOIN would take `supply_test` from every OTA of a fresh database at the merge; with the LEFT JOIN, for today's rows the
 // rule is the active connection, as before. This is the block's note of 2026-11-28: Proposed (lead), made after the
-// owner's go for wave 72 and named in the wave's report, where the owner may change it.
+// owner's go for wave 72 and named in the wave's report, where the owner may change it. 2026-11-28: accepted with the
+// owner's go for wave 73 ("keep the proposals").
 //
 // It is a query expression, not a read: the repositories that compute their facts in one SQL statement
 // (onboarding.repository.ts, go-live.repository.ts) put it in that statement, so the facts stay one consistent read.

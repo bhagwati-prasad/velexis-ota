@@ -2573,7 +2573,7 @@ export const GO_LIVE_STRINGS = Object.freeze({
   preconditions: Object.freeze<Record<LivePreconditionId, LivePreconditionStrings>>({
     // Names no supplier (PADR-0020 items 3 and 14): at least one supply source sells in live (PBE-086). The words are
     // Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change
-    // it.
+    // it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
     supply_live: Object.freeze({
       title: "Live flight supply",
       text: "At least one flight supply source can sell to your live storefront: Velexis has set up live supply for your OTA, or your own live supplier account is verified.",

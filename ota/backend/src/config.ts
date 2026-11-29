@@ -346,7 +346,8 @@ export const apiConfigSchema = {
   // X-Forwarded-Host is the support caller, which reaches the operations of the tag `Support` only. The rules of
   // OTA_ADMIN_SERVICE_KEY, and a different value (`serviceKeyProblems`): one key never opens both doors. The same value
   // is in platform-admin.env; never logged (the logger redacts X-Api-Key). The refusal to start on equal keys is
-  // Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
+  // Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change
+  // it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
   PLATFORM_ADMIN_SERVICE_KEY: env.string({ pattern: SERVICE_KEY_PATTERN }),
   // The HMAC pepper of API key hashes (PADR-0005 item 3): an identical copy of the platform's file in the OTA zone's
   // key folder (ADR-0026). Checked at start-up (mode 0400 or 0600, at least 32 bytes after base64 decoding); the

@@ -65,7 +65,8 @@ export type RequestScope = "customer" | "console" | "support";
 
 /**
  * The `x-scope` of the operations of the tag Support, which only the support caller reaches (OBE-196). The value
- * `support` is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
+ * `support` is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner
+ * may change it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
  */
 export const SUPPORT_SCOPE = "support";
 

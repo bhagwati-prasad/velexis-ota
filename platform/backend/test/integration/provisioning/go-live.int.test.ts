@@ -587,10 +587,11 @@ describe("goLive: the preconditions", () => {
 
   it("[PBE-086 AC2] goes live with a live source that sells: one without a stop, and a connection without a supply source", async () => {
     // A connection without a supply source counts as a source without a stop (the block's note of 2026-11-28; Proposed
-    // (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it): the
-    // rows of a fresh database until PBE-080 and X-075, and of this file's builder. That is the OTA's own connection
-    // here, and the `velexis` connection on Velexis's live Amadeus account (one per environment), which no writer gives
-    // a source before PBE-080, as a live office assignment leaves it.
+    // (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it;
+    // 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals")): the rows of a fresh database until
+    // PBE-080 and X-075, and of this file's builder. That is the OTA's own connection here, and the `velexis`
+    // connection on Velexis's live Amadeus account (one per environment), which no writer gives a source before
+    // PBE-080, as a live office assignment leaves it.
     const withoutSource = await readyOta();
     const liveAccount = await insertAmadeusAccount(pool, { environment: "live" });
     const onVelexisAccount = await readyOta({ liveConnection: velexisSource(liveAccount) });

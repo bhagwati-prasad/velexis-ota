@@ -24,8 +24,9 @@
 //      `active` live connection of any supplier and credential source, switched on for the OTA, of a supplier switched
 //      on in `live`, whose source has no stop (a connection without a source counts as a source without a stop, the
 //      block's note of 2026-11-28: Proposed (lead), made after the owner's go for wave 72 and named in the wave's
-//      report, where the owner may change it; the rule of supply-selling.ts, read by GoLiveRepository, that the
-//      onboarding item `supply_test` applies in `test`);
+//      report, where the owner may change it (2026-11-28: accepted with the owner's go for wave 73 ("keep the
+//      proposals")); the rule of supply-selling.ts, read by GoLiveRepository, that the onboarding item `supply_test`
+//      applies in `test`);
 //    - `payments_live`: a live payment mode that can charge (`livePaymentPlan`). The test and live payment connections
 //      are locked (`FOR UPDATE`, test first, as the Connect callback locks them). The live connection decides when the
 //      OTA has one, in any of the three modes (verified live API keys submitted before going live, PBE-057, included);

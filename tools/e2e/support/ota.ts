@@ -2212,9 +2212,10 @@ export async function activateLivePlan(
  *                    as its host, a made-up client id and a random client secret sealed with the stack's KEK
  *                    (`sealedClientSecret`), `liveOfficeId` as its only, default, queuing and owner office; it has no
  *                    supply source, which goLive counts as a source without a stop (PBE-086's note of 2026-11-28:
- *                    Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where
- *                    the owner may change it), and Amadeus is switched on in `live` (migration 0005), so it is a live
- *                    source that sells (PBE-086);
+ *                    Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the
+ *                    owner may change it; 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals")),
+ *                    and Amadeus is switched on in `live` (migration 0005), so it is a live source that sells
+ *                    (PBE-086);
  *   payout_account   a fixture: not needed once the OTA's test payment connection is `connect_standard` with a
  *                    connected account, as the platform's Connect callback leaves it (`active`, charges and payouts
  *                    enabled): goLive copies it to live, and only `velexis` payments need a verified payout account

@@ -109,7 +109,8 @@ export const PORTAL_TOKEN_TTL_SECONDS = MINUTE;
 export const SUPPORT_HANDOFF_TTL_SECONDS = MINUTE;
 /**
  * A support token (OBE-196): one booking, one role holder, a quarter of an hour (the 15 minutes and the key
- * `support:session:` are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it).
+ * `support:session:` are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where
+ * the owner may change it; 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals")).
  */
 export const SUPPORT_SESSION_TTL_SECONDS = 15 * MINUTE;
 /** Last use of an API key, flushed by the platform worker every 5 minutes. */

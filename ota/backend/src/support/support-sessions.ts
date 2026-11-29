@@ -15,7 +15,8 @@
 //
 // The handoff key is the lead's ruling S17 (Proposed (lead); accepted with the owner's go for wave 72 on 2026-11-28,
 // ADR-0030 item 26). The two token formats, the handoff's value, the session key and its 15 minutes and the one
-// `401` for every refusal are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.
+// `401` for every refusal are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report,
+// where the owner may change it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
 //
 // A Redis that cannot answer refuses with `503 SERVICE_UNAVAILABLE`: a revocation that cannot be checked is never
 // skipped. No token, handoff or reason is ever logged; the refusals log their reason only.

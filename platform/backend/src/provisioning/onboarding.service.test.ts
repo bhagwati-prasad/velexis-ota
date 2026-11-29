@@ -401,8 +401,9 @@ describe("OnboardingService.get", () => {
 
   it("[PBE-086 AC2] asks supply_test of the selling rule: a connection without a supply source counts as one without a stop", async () => {
     // The rule of supply-selling.ts (the block's note of 2026-11-28; Proposed (lead), made after the owner's go for
-    // wave 72 and named in the wave's report, where the owner may change it): the supply source is LEFT JOINed, so a
-    // connection whose `supply_source_id` is NULL is not dropped; the integration test runs it on PostgreSQL rows.
+    // wave 72 and named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go
+    // for wave 73 ("keep the proposals")): the supply source is LEFT JOINed, so a connection whose `supply_source_id`
+    // is NULL is not dropped; the integration test runs it on PostgreSQL rows.
     const { onboarding, statements } = service([FACTS_ROW]);
 
     await onboarding.get(MEMBERSHIP);
