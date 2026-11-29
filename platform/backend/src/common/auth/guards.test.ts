@@ -80,6 +80,14 @@ const SUSPENDED_LIVE_OWNER = "acc_01JA2Z9W5K7Q3M8N4P6R2T0V1W";
 const TEST_ONLY_OWNER = "acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X";
 /** An owner of a live OTA that is being deprovisioned (not a status members see) and an admin of a test-only one. */
 const GONE_LIVE_OWNER = "acc_01JA2Z9W5K7Q3M8N4P6R2T0V1Y";
+// PBE-091: holders of the reconciliation role (a `platform_staff_roles` row that is not revoked), none of them a
+// platform admin but the last one.
+const HOLDER = "acc_01JA2Z9W5K7Q3M8N4P6R2T0V2A";
+const HOLDER_NO_MFA = "acc_01JA2Z9W5K7Q3M8N4P6R2T0V2B";
+const DISABLED_HOLDER = "acc_01JA2Z9W5K7Q3M8N4P6R2T0V2C";
+const ADMIN_HOLDER = "acc_01JA2Z9W5K7Q3M8N4P6R2T0V2D";
+/** The accounts that hold the reconciliation role when a harness starts; a test may grant or revoke it meanwhile. */
+const HOLDERS: readonly string[] = [HOLDER, HOLDER_NO_MFA, DISABLED_HOLDER, ADMIN_HOLDER];
 
 /** The accounts as `platform.accounts` would hold them. */
 const ACCOUNTS: ReadonlyMap<string, AccountAuthState> = new Map([
@@ -107,6 +115,10 @@ const ACCOUNTS: ReadonlyMap<string, AccountAuthState> = new Map([
     { status: "active", isPlatformAdmin: false, mfaEnabled: false },
   ]),
   [LIVE_OWNER_WITH_MFA, { status: "active", isPlatformAdmin: false, mfaEnabled: true }],
+  [HOLDER, { status: "active", isPlatformAdmin: false, mfaEnabled: true }],
+  [HOLDER_NO_MFA, { status: "active", isPlatformAdmin: false, mfaEnabled: false }],
+  [DISABLED_HOLDER, { status: "disabled", isPlatformAdmin: false, mfaEnabled: true }],
+  [ADMIN_HOLDER, { status: "active", isPlatformAdmin: true, mfaEnabled: true }],
 ]);
 
 /** A membership as MfaEnrolmentGuard's query sees it: its role and status, and its OTA's environment and status. */
@@ -214,6 +226,20 @@ class Routes {
   @OpenApiOperation("adminGetMe")
   adminMe(): void {}
 
+  /** With adminGetMe and adminSignOut, `x-also-scopes: [platform_reconciliation]` in the document (PBE-091). */
+  @OpenApiOperation("adminStepUp")
+  adminStepUp(): void {}
+
+  @OpenApiOperation("adminSignOut")
+  adminSignOut(): void {}
+
+  @OpenApiOperation("adminListAccounts")
+  adminAccounts(): void {}
+
+  /** `platform_admin` in the document; the scope `platform_reconciliation` in RECONCILIATION_INDEX (PBE-091). */
+  @OpenApiOperation("adminListAudit")
+  auditLog(): void {}
+
   @OpenApiOperation("healthReady")
   ready(): void {}
 
@@ -278,7 +304,10 @@ beforeAll(() => {
 }, 60_000);
 
 /** The guards of API_GUARDS, built as Nest builds them, with switches from `features` and FEATURE_* otherwise off. */
-function harness(features: Partial<Record<FeatureName, boolean>> = {}) {
+function harness(
+  features: Partial<Record<FeatureName, boolean>> = {},
+  options: { readonly index?: readonly ApiOperation[] } = {},
+) {
   const clock = new FakeClock(START);
   const values: Record<string, unknown> = { JWT_PRIVATE_KEY_FILE: keyFile.path };
   for (const feature of FEATURES) {
@@ -291,10 +320,17 @@ function harness(features: Partial<Record<FeatureName, boolean>> = {}) {
   const tokens = new TokenService(config, clock);
   /** The account of every read of `platform.accounts` the guards made, in order. */
   const reads: string[] = [];
+  /** Who holds the reconciliation role now (PBE-091), and the account of every read of its role row, in order. */
+  const roles = new Set<string>(HOLDERS);
+  const roleReads: string[] = [];
   const accounts = {
     read: (id: string) => {
       reads.push(id);
       return Promise.resolve(ACCOUNTS.get(id));
+    },
+    holdsStaffRole: (id: string, role: string) => {
+      roleReads.push(id);
+      return Promise.resolve(role === "reconciliation" && roles.has(id));
     },
   } as unknown as AccountAuthStates;
   /** The accounts MfaEnrolmentGuard asked the membership lookup about, in order (PBE-071). */
@@ -307,7 +343,7 @@ function harness(features: Partial<Record<FeatureName, boolean>> = {}) {
   };
   const cls = new ClsService<RequestContextStore>(new AsyncLocalStorage());
   const context = new RequestContext(cls);
-  const policies = new OperationPolicies(documentWithFeature());
+  const policies = new OperationPolicies(documentWithFeature(), options.index ?? platformOperations);
   const guards: CanActivate[] = [
     new InternalOnlyGuard(policies),
     new PortalAuthGuard(policies, tokens, accounts, context),
@@ -360,7 +396,7 @@ function harness(features: Partial<Record<FeatureName, boolean>> = {}) {
     });
   }
 
-  return { clock, tokens, reads, lookups, policies, bearer, call };
+  return { clock, tokens, reads, roles, roleReads, lookups, policies, bearer, call };
 }
 
 describe("the guard order", () => {
@@ -480,6 +516,124 @@ describe("PortalAuthGuard and AdminAuthGuard", () => {
 
     expect(await h.call("plans")).toMatchObject({ result: "passed", actor: undefined, token: undefined });
     expect(await h.call("unbound", { peer: "203.0.113.7" })).toMatchObject({ result: "passed" });
+  });
+});
+
+// PBE-091 (PADR-0021 items 2 and 4; the lead's ruling S15): AdminAuthGuard and the reconciliation role. The guard
+// verifies an admin-audience token, reads the account and, for anyone but a platform admin on a `platform_admin`
+// operation, the role row, on every request. No operation of the document has the scope `platform_reconciliation` yet
+// (PBE-093 adds the first), so RECONCILIATION_INDEX gives adminListAudit that scope, as a stand-in.
+describe("AdminAuthGuard and the reconciliation role", () => {
+  const RECONCILIATION_INDEX: readonly ApiOperation[] = platformOperations.map((operation): ApiOperation =>
+    operation.operationId === "adminListAudit"
+      ? { ...operation, scope: "platform_reconciliation" }
+      : operation,
+  );
+
+  /** An admin-audience token of `sub` with a TOTP step-up now. */
+  const adminToken = (h: ReturnType<typeof harness>, sub: string) =>
+    h.bearer({ aud: "platform_admin", sub, mfa_at: NOW });
+
+  it("[PBE-091 AC1] refuses a platform admin without the role on a platform_reconciliation operation with 403, and lets a holder through as the actor account", async () => {
+    const h = harness({}, { index: RECONCILIATION_INDEX });
+
+    const admin = await h.call("auditLog", { headers: await adminToken(h, ADMIN) });
+    const holder = await h.call("auditLog", { headers: await adminToken(h, HOLDER) });
+    const both = await h.call("auditLog", { headers: await adminToken(h, ADMIN_HOLDER) });
+    const portalToken = await h.call("auditLog", { headers: await h.bearer({ aud: "portal", sub: HOLDER }) });
+
+    expect([admin.result, admin.error?.status, admin.error?.details, admin.actor, admin.token]).toEqual([
+      "FORBIDDEN",
+      403,
+      { reason: "reconciliation_role_required" },
+      undefined,
+      undefined,
+    ]);
+    expect(holder).toMatchObject({ result: "passed", actor: { type: "account", accountId: HOLDER } });
+    expect(holder.token?.sub).toBe(HOLDER);
+    // A person with both acts as the role holder on the role's operations (the lead's ruling S15).
+    expect(both).toMatchObject({ result: "passed", actor: { type: "account", accountId: ADMIN_HOLDER } });
+    expect(portalToken.result).toBe("UNAUTHENTICATED");
+    // The platform admin keeps its own surface.
+    expect(await h.call("adminAccounts", { headers: await adminToken(h, ADMIN) })).toMatchObject({
+      result: "passed",
+      actor: { type: "platform_admin", accountId: ADMIN },
+    });
+  });
+
+  it("[PBE-091 AC2] answers a role holder who is no platform admin 403 FORBIDDEN on platform_admin operations, except adminGetMe, adminStepUp and adminSignOut", async () => {
+    const h = harness();
+    const headers = await adminToken(h, HOLDER);
+
+    const observed: Record<string, unknown> = {};
+    for (const route of [
+      "adminMe",
+      "adminStepUp",
+      "adminSignOut",
+      "grantAdmin",
+      "adminAccounts",
+      "auditLog",
+    ] as const) {
+      const outcome = await h.call(route, { headers });
+      observed[route] = [outcome.result, outcome.error?.details, outcome.actor?.type, outcome.token?.sub];
+    }
+
+    const refused = ["FORBIDDEN", { reason: "platform_admin_required" }, undefined, undefined];
+    expect(observed).toEqual({
+      adminMe: ["passed", undefined, "account", HOLDER],
+      adminStepUp: ["passed", undefined, "account", HOLDER],
+      adminSignOut: ["passed", undefined, "account", HOLDER],
+      grantAdmin: refused,
+      adminAccounts: refused,
+      auditLog: refused,
+    });
+    // A platform admin who also holds the role is a platform admin here, the step-up operations included.
+    expect(await h.call("grantAdmin", { headers: await adminToken(h, ADMIN_HOLDER) })).toMatchObject({
+      result: "passed",
+      actor: { type: "platform_admin", accountId: ADMIN_HOLDER },
+    });
+  });
+
+  it("[PBE-091 AC4] reads the role row on every request, never from a cache: a revoke acts on the next request", async () => {
+    const h = harness({}, { index: RECONCILIATION_INDEX });
+    const headers = await adminToken(h, HOLDER);
+
+    const before = [
+      (await h.call("auditLog", { headers })).result,
+      (await h.call("adminMe", { headers })).result,
+    ];
+    h.roles.delete(HOLDER);
+    const after = [
+      (await h.call("auditLog", { headers })).result,
+      (await h.call("adminMe", { headers })).result,
+    ];
+    h.roles.add(HOLDER);
+    const again = (await h.call("auditLog", { headers })).result;
+
+    expect([before, after, again]).toEqual([
+      ["passed", "passed"],
+      ["UNAUTHENTICATED", "UNAUTHENTICATED"],
+      "passed",
+    ]);
+    // One read of the role row per request.
+    expect(h.roleReads).toEqual([HOLDER, HOLDER, HOLDER, HOLDER, HOLDER]);
+  });
+
+  it("[PBE-091 AC2] refuses with 401 a holder without MFA, a disabled holder, an account without the role and an unknown one", async () => {
+    const h = harness({}, { index: RECONCILIATION_INDEX });
+
+    for (const sub of [HOLDER_NO_MFA, DISABLED_HOLDER, FORMER_ADMIN, ERASED]) {
+      for (const route of ["auditLog", "adminMe"] as const) {
+        const outcome = await h.call(route, { headers: await adminToken(h, sub) });
+        expect([sub, route, outcome.result, outcome.actor, outcome.token]).toEqual([
+          sub,
+          route,
+          "UNAUTHENTICATED",
+          undefined,
+          undefined,
+        ]);
+      }
+    }
   });
 });
 
@@ -878,6 +1032,50 @@ describe("OperationPolicies", () => {
       scope: "portal",
       mfaStepUp: false,
       features: ["settlements"],
+    });
+  });
+
+  it("[PBE-091 AC2] reads x-also-scopes from the real document: only adminGetMe, adminStepUp and adminSignOut also serve a reconciliation role holder", () => {
+    const policies = new OperationPolicies(PlatformOpenApi.load());
+
+    const marked = platformOperations
+      .filter((operation) => policies.alsoScopesOf(operation.operationId).length > 0)
+      .map((operation) => [operation.operationId, policies.alsoScopesOf(operation.operationId)])
+      .sort(([a], [b]) => String(a).localeCompare(String(b)));
+
+    expect(marked).toEqual([
+      ["adminGetMe", ["platform_reconciliation"]],
+      ["adminSignOut", ["platform_reconciliation"]],
+      ["adminStepUp", ["platform_reconciliation"]],
+    ]);
+  });
+
+  it("[PBE-091] refuses to start with x-also-scopes on another scope, or a list that is unknown, repeated, empty or no list", () => {
+    for (const [value, scope] of [
+      [["platform_reconciliation"], "portal"],
+      [["platform_reconciliation"], "platform_reconciliation"],
+      [["portal"], "platform_admin"],
+      [["platform_reconciliation", "platform_reconciliation"], "platform_admin"],
+      [[], "platform_admin"],
+      ["platform_reconciliation", "platform_admin"],
+      [{ scope: "platform_reconciliation" }, "platform_admin"],
+    ] as const) {
+      expect(() => policiesFor({ "x-also-scopes": value }, scope), JSON.stringify([value, scope])).toThrow(
+        /getThing: x-also-scopes must list distinct scopes/,
+      );
+    }
+    expect(
+      policiesFor({ "x-also-scopes": ["platform_reconciliation"] }, "platform_admin").alsoScopesOf(
+        "getThing",
+      ),
+    ).toEqual(["platform_reconciliation"]);
+    // platform_reconciliation is a scope of the document, with a token, so a step-up may guard it.
+    expect(
+      policiesFor({ "x-mfa-step-up": true }, "platform_reconciliation").forOperation("getThing"),
+    ).toEqual({
+      scope: "platform_reconciliation",
+      mfaStepUp: true,
+      features: [],
     });
   });
 

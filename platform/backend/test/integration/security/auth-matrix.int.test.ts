@@ -30,6 +30,13 @@
 //   MFA_REQUIRED` (`details.reason = enrolment_required`) on every `portal` operation, the matrix OTA's tenant paths
 //   included (the guard runs before TenantRoleGuard), and lets it through on the `portal_unverified` operations, which
 //   are all its enrolment needs.
+// - `roleHolder` (PBE-091, PADR-0021 item 4): an admin-audience token of an active account with MFA that holds the
+//   reconciliation role (a `platform_staff_roles` row that is not revoked) and is no platform admin. AdminAuthGuard
+//   lets it through on the operations of the scope `platform_reconciliation` (none yet) and on the three `platform_admin`
+//   operations marked `x-also-scopes: [platform_reconciliation]` (the inventory's path cell says "(admin and
+//   reconciliation)"), and answers `403 FORBIDDEN` on every other `platform_admin` operation;
+// - `revokedRoleHolder` (PBE-091): the same, but its role row was revoked after the token was signed. It is refused with
+//   `401 UNAUTHENTICATED` on every admin operation, the three included: a revoke acts on the next request.
 //
 // Every other account has MFA, and every other token a step-up of now (the FakeClock's time), so the step-up guard lets
 // them through; every milestone switch is on (a stand-in for FeatureSwitches), so FeatureGuard does. Each request sends
@@ -101,6 +108,8 @@ const CALLERS = [
   "disabledAccount",
   "erasedAccount",
   "liveAdminWithoutMfa",
+  "roleHolder",
+  "revokedRoleHolder",
 ] as const;
 type Caller = (typeof CALLERS)[number];
 
@@ -109,7 +118,10 @@ const REVOKED_ACCOUNT_CALLERS: readonly Caller[] = ["disabledAccount", "erasedAc
 
 /** Who may call an operation, as an API inventory's auth column writes it (part 1 §2). */
 type Gate =
-  | { readonly kind: "public" | "internal" | "webhook" | "admin" }
+  | {
+      readonly kind:
+        "public" | "internal" | "webhook" | "admin" | "adminAndReconciliation" | "reconciliation";
+    }
   | { readonly kind: "portal"; readonly verified: boolean; readonly roles?: readonly Role[] };
 
 /** One row of an inventory table. */
@@ -132,6 +144,8 @@ interface MatrixRow {
   readonly gate: Gate | undefined;
   /** `x-mfa-step-up: true` in the document. */
   readonly stepUp: boolean;
+  /** `x-also-scopes` lists `platform_reconciliation` in the document (PBE-091). */
+  readonly alsoReconciliation: boolean;
 }
 
 const DOCS = join(APP_DIR, "..", "docs");
@@ -169,7 +183,11 @@ function inventoryRows(): InventoryRow[] {
           ? (cells[authColumn] ?? "")
           : (cells[1] ?? "").includes("(public)")
             ? "public"
-            : "admin";
+            : (cells[1] ?? "").includes("(admin and reconciliation)")
+              ? "admin and reconciliation"
+              : (cells[1] ?? "").includes("(reconciliation)")
+                ? "reconciliation"
+                : "admin";
       for (const [, operationId] of (cells[0] ?? "").matchAll(/`([A-Za-z]+)`/g)) {
         rows.push({ file, operationId: operationId ?? "", auth, cells });
       }
@@ -187,6 +205,13 @@ function gateOf(row: InventoryRow, rows: ReadonlyMap<string, InventoryRow>): Gat
       throw new Error(`${row.operationId}: its auth refers to ${reference[1] ?? ""}, which has no row`);
     }
     return gateOf(target, rows);
+  }
+  // PBE-091: the marks of the reconciliation role in an admin table's path cell (api-inventory-admin §1).
+  if (row.auth === "admin and reconciliation") {
+    return { kind: "adminAndReconciliation" };
+  }
+  if (row.auth === "reconciliation") {
+    return { kind: "reconciliation" };
   }
   const lead = /^(?:`([^`]+)`|(public|admin)\b)/.exec(row.auth);
   const notation = lead?.[1] ?? lead?.[2] ?? "";
@@ -230,11 +255,28 @@ function stepUps(): ReadonlyMap<string, boolean> {
   return found;
 }
 
+/** The operations whose `x-also-scopes` lists `platform_reconciliation` (PBE-091). */
+function alsoReconciliation(): ReadonlySet<string> {
+  const api = PlatformOpenApi.load();
+  const paths = isObject(api.document["paths"]) ? api.document["paths"] : {};
+  const found = new Set<string>();
+  for (const { operationId, method, path } of api.operations()) {
+    const item = paths[path];
+    const operation = isObject(item) ? item[method] : undefined;
+    const also: unknown = isObject(operation) ? operation["x-also-scopes"] : undefined;
+    if (Array.isArray(also) && also.includes("platform_reconciliation")) {
+      found.add(operationId);
+    }
+  }
+  return found;
+}
+
 /** One row per operation of the index. */
 function matrixRows(): MatrixRow[] {
   const inventory = inventoryRows();
   const byId = new Map(inventory.map((row) => [row.operationId, row]));
   const stepUp = stepUps();
+  const also = alsoReconciliation();
   return platformOperations.map((operation) => {
     const row = byId.get(operation.operationId);
     return {
@@ -242,6 +284,7 @@ function matrixRows(): MatrixRow[] {
       inventory: row,
       gate: row === undefined ? undefined : gateOf(row, byId),
       stepUp: stepUp.get(operation.operationId) === true,
+      alsoReconciliation: also.has(operation.operationId),
     };
   });
 }
@@ -253,7 +296,10 @@ function scopeOf(gate: Gate): string {
   if (gate.kind === "portal") {
     return gate.verified ? "portal" : "portal_unverified";
   }
-  return gate.kind === "admin" ? "platform_admin" : gate.kind;
+  if (gate.kind === "reconciliation") {
+    return "platform_reconciliation";
+  }
+  return gate.kind === "admin" || gate.kind === "adminAndReconciliation" ? "platform_admin" : gate.kind;
 }
 
 /**
@@ -293,7 +339,29 @@ function expectedAnswer(row: MatrixRow, caller: Caller): Answer {
       if (caller === "platformAdminWithoutStepUp") {
         return row.stepUp ? "401 REAUTH_REQUIRED" : "allowed";
       }
-      // A portal token, an unverified one or none: the admin surface is another audience.
+      // PBE-091: a reconciliation role holder keeps its session and is told it may not.
+      if (caller === "roleHolder") {
+        return "403 FORBIDDEN";
+      }
+      // A portal token, an unverified one, a revoked role holder's or none: the admin surface is another audience.
+      return "401 UNAUTHENTICATED";
+    case "adminAndReconciliation":
+      // PBE-091: adminGetMe, adminStepUp and adminSignOut serve the role holder too.
+      if (caller === "platformAdmin" || caller === "roleHolder") {
+        return "allowed";
+      }
+      if (caller === "platformAdminWithoutStepUp") {
+        return row.stepUp ? "401 REAUTH_REQUIRED" : "allowed";
+      }
+      return "401 UNAUTHENTICATED";
+    case "reconciliation":
+      // PBE-091: the role's own operations; a platform admin without the role is told it may not.
+      if (caller === "roleHolder") {
+        return "allowed";
+      }
+      if (caller === "platformAdmin" || caller === "platformAdminWithoutStepUp") {
+        return "403 FORBIDDEN";
+      }
       return "401 UNAUTHENTICATED";
     case "portal": {
       // PBE-071: an owner or admin of a live OTA without MFA must enrol before any `portal` operation, whatever the
@@ -503,6 +571,23 @@ beforeAll(async () => {
     "platformAdminWithoutStepUp",
     await sign(staleAdmin, { aud: "platform_admin", mfa_at: now - STALE_STEP_UP_SECONDS }),
   );
+  // PBE-091: two holders of the reconciliation role, neither a platform admin; the second one's row is revoked after
+  // its token was signed.
+  const roleHolders = new Map<Caller, PlatformRow<"accounts">>();
+  for (const [n, caller] of (["roleHolder", "revokedRoleHolder"] as const).entries()) {
+    const holder = await insertAccount(pool, { mfa_enabled: true });
+    await pool.query(
+      "INSERT INTO platform.platform_staff_roles (id, account_id, role, granted_by_account_id, granted_at, " +
+        "grant_reason) VALUES ($1, $2, 'reconciliation', $3, $4, 'Works the supply ledger and the cases.')",
+      [testId("psr", 62_000 + n), holder.id, admin.id, new Date(t.clock.now().getTime() - 24 * 3600 * 1000)],
+    );
+    bearer.set(caller, await sign(holder, { aud: "platform_admin" }));
+    roleHolders.set(caller, holder);
+  }
+  await pool.query(
+    "UPDATE platform.platform_staff_roles SET revoked_at = $2, revoked_by_account_id = $3 WHERE account_id = $1",
+    [roleHolders.get("revokedRoleHolder")?.id, t.clock.now(), admin.id],
+  );
   for (const role of ROLES) {
     bearer.set(role, await sign(people.get(role) as PlatformRow<"accounts">, {}));
   }
@@ -568,8 +653,17 @@ describe("the auth matrix of the platform API", () => {
           `${row.operation.operationId} (${row.operation.path}): ${hasRoles ? "roles on a path without {tenantId}" : "a tenant path without roles"}`,
         );
       }
-      if (row.stepUp && gate.kind !== "portal" && gate.kind !== "admin") {
+      if (
+        row.stepUp &&
+        !["portal", "admin", "adminAndReconciliation", "reconciliation"].includes(gate.kind)
+      ) {
         problems.push(`${row.operation.operationId}: x-mfa-step-up on a ${gate.kind} operation`);
+      }
+      // PBE-091: the inventory marks "(admin and reconciliation)" exactly where the document says x-also-scopes.
+      if (row.alsoReconciliation !== (gate.kind === "adminAndReconciliation")) {
+        problems.push(
+          `${row.operation.operationId}: x-also-scopes ${row.alsoReconciliation ? "lists" : "does not list"} platform_reconciliation, the inventory's gate is ${gate.kind}`,
+        );
       }
       if (row.stepUp !== marksStepUp(row.inventory)) {
         problems.push(
@@ -697,7 +791,7 @@ describe("the auth matrix of the platform API", () => {
     ]);
   });
 
-  it("[PBE-105 AC3] lets only an active platform admin set a Velexis connection's staff settings: every other caller is refused with 401", () => {
+  it("[PBE-105 AC3] lets only an active platform admin set a Velexis connection's staff settings: every other caller is refused with 401, a reconciliation role holder with 403 (PBE-091)", () => {
     // adminUpdateAmadeusConnection (api-inventory-admin.md §3): an admin operation without a step-up. Written out here
     // rather than taken from expectedAnswer, so the row cannot pass by a change of the matrix's own rules.
     const row = ROWS.find((each) => each.operation.operationId === "adminUpdateAmadeusConnection");
@@ -712,17 +806,20 @@ describe("the auth matrix of the platform API", () => {
       CALLERS.map((caller) => [caller, answers.get("adminUpdateAmadeusConnection")?.get(caller)]),
     );
 
-    expect(observed).toEqual(
-      Object.fromEntries(
-        CALLERS.map((caller) => [caller, admins.includes(caller) ? "allowed" : "401 UNAUTHENTICATED"]),
-      ),
-    );
+    // PBE-091 (ruling T: a new caller, by design): the role holder keeps its session and is told it may not.
+    const answerOf = (caller: Caller): string => {
+      if (admins.includes(caller)) {
+        return "allowed";
+      }
+      return caller === "roleHolder" ? "403 FORBIDDEN" : "401 UNAUTHENTICATED";
+    };
+    expect(observed).toEqual(Object.fromEntries(CALLERS.map((caller) => [caller, answerOf(caller)])));
     // The OTA's own owner and admin are portal callers: their tokens never open the admin route.
     expect([observed["owner"], observed["admin"]]).toEqual(["401 UNAUTHENTICATED", "401 UNAUTHENTICATED"]);
   });
 
   it.each(["adminSetSupplySourceState", "adminSetSupplyDailyLimit"] as const)(
-    "[PBE-082 AC1] lets only an active platform admin call %s: every other caller is refused with 401",
+    "[PBE-082 AC1] lets only an active platform admin call %s: every other caller is refused with 401, a reconciliation role holder with 403 (PBE-091)",
     (operationId) => {
       // The per-tenant switch of a supply source and the OTA's daily limit (api-inventory-admin.md §3): admin
       // operations with a reason and without a step-up. Written out here rather than taken from expectedAnswer, so the
@@ -739,18 +836,21 @@ describe("the auth matrix of the platform API", () => {
         CALLERS.map((caller) => [caller, answers.get(operationId)?.get(caller)]),
       );
 
-      expect(observed).toEqual(
-        Object.fromEntries(
-          CALLERS.map((caller) => [caller, admins.includes(caller) ? "allowed" : "401 UNAUTHENTICATED"]),
-        ),
-      );
+      // PBE-091 (ruling T: a new caller, by design): the role holder keeps its session and is told it may not.
+      const answerOf = (caller: Caller): string => {
+        if (admins.includes(caller)) {
+          return "allowed";
+        }
+        return caller === "roleHolder" ? "403 FORBIDDEN" : "401 UNAUTHENTICATED";
+      };
+      expect(observed).toEqual(Object.fromEntries(CALLERS.map((caller) => [caller, answerOf(caller)])));
       // The OTA's own owner and admin are portal callers: their tokens never open the admin route.
       expect([observed["owner"], observed["admin"]]).toEqual(["401 UNAUTHENTICATED", "401 UNAUTHENTICATED"]);
     },
   );
 
   it.each(["adminListSuppliers", "adminSetSupplierState", "adminSetSupplySourceStop"] as const)(
-    "[PBE-081 AC4] lets only an active platform admin call %s: every other caller is refused with 401",
+    "[PBE-081 AC4] lets only an active platform admin call %s: every other caller is refused with 401, a reconciliation role holder with 403 (PBE-091)",
     (operationId) => {
       // The suppliers, their global switch and the stop of a Velexis source (api-inventory-admin.md §11): admin
       // operations without a step-up, the two writes with a reason. Written out here rather than taken from
@@ -767,15 +867,47 @@ describe("the auth matrix of the platform API", () => {
         CALLERS.map((caller) => [caller, answers.get(operationId)?.get(caller)]),
       );
 
-      expect(observed).toEqual(
-        Object.fromEntries(
-          CALLERS.map((caller) => [caller, admins.includes(caller) ? "allowed" : "401 UNAUTHENTICATED"]),
-        ),
-      );
+      // PBE-091 (ruling T: a new caller, by design): the role holder keeps its session and is told it may not.
+      const answerOf = (caller: Caller): string => {
+        if (admins.includes(caller)) {
+          return "allowed";
+        }
+        return caller === "roleHolder" ? "403 FORBIDDEN" : "401 UNAUTHENTICATED";
+      };
+      expect(observed).toEqual(Object.fromEntries(CALLERS.map((caller) => [caller, answerOf(caller)])));
       // An OTA's own owner and admin are portal callers: their tokens never open the admin route.
       expect([observed["owner"], observed["admin"]]).toEqual(["401 UNAUTHENTICATED", "401 UNAUTHENTICATED"]);
     },
   );
+
+  it("[PBE-091 AC2] answers a reconciliation role holder 403 FORBIDDEN on every platform_admin operation but adminGetMe, adminStepUp and adminSignOut, and a revoked holder 401 on all of them", () => {
+    // Written out here rather than taken from expectedAnswer, so the rows cannot pass by a change of the matrix's
+    // own rules (PBE-091 note of 2026-11-25: these three are the only exceptions).
+    const adminRows = ROWS.filter((row) => row.operation.scope === "platform_admin");
+    const both = ["adminGetMe", "adminStepUp", "adminSignOut"];
+    const ids = adminRows.map((row) => row.operation.operationId);
+    expect(ids.length).toBeGreaterThanOrEqual(66);
+    expect(ids).toEqual(
+      expect.arrayContaining([...both, "adminGrantReconciliationRole", "adminRevokeReconciliationRole"]),
+    );
+
+    const answered = (caller: Caller) =>
+      Object.fromEntries(ids.map((id) => [id, answers.get(id)?.get(caller)]));
+
+    expect(answered("roleHolder")).toEqual(
+      Object.fromEntries(ids.map((id) => [id, both.includes(id) ? "allowed" : "403 FORBIDDEN"])),
+    );
+    expect(answered("revokedRoleHolder")).toEqual(
+      Object.fromEntries(ids.map((id) => [id, "401 UNAUTHENTICATED"])),
+    );
+    // The holder's admin token never opens the portal surface.
+    const portalIds = ROWS.filter((row) => row.gate?.kind === "portal").map(
+      (row) => row.operation.operationId,
+    );
+    expect(new Set(portalIds.map((id) => answers.get(id)?.get("roleHolder")))).toEqual(
+      new Set(["401 UNAUTHENTICATED"]),
+    );
+  });
 
   it("[PBE-062 AC3] pending-operations.ts is empty: every operation of the document is bound (the M5 exit of PADR-0016)", () => {
     expect(PENDING_OPERATIONS).toEqual([]);

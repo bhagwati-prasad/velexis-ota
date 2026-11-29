@@ -41,6 +41,8 @@ export const AUDIT_ACTIONS: readonly string[] = Object.freeze([
   "admin.sign_in_failed",
   "admin.granted",
   "admin.revoked",
+  "reconciliation_role.granted",
+  "reconciliation_role.revoked",
   "tenant.created",
   "tenant.reserved_key_used",
   "tenant.updated",

@@ -35,6 +35,8 @@ export const AUDIT_ACTIONS = Object.freeze([
   "admin.sign_in_failed", // adminSignIn, adminVerifyMfa
   "admin.granted", // adminGrantAdmin, cli admin:grant
   "admin.revoked", // adminRevokeAdmin
+  "reconciliation_role.granted", // adminGrantReconciliationRole (PBE-091)
+  "reconciliation_role.revoked", // adminRevokeReconciliationRole (PBE-091)
 
   // OTA lifecycle (provisioning flow, PADR-0001, PADR-0014).
   "tenant.created", // createTenant, cli tenants:create-demo

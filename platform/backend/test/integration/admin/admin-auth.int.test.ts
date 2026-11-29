@@ -389,6 +389,8 @@ describe("an active platform admin with MFA", () => {
       email: fixture.account.email,
       fullName: "Lena Holm",
       features: featuresFor(t.config),
+      // PBE-091 (ruling T: the answer gains `roles` by design).
+      roles: ["platform_admin"],
     });
     // A portal token check refuses it: the audiences never mix.
     await expect(tokens.verify(session.accessToken, "portal")).rejects.toMatchObject({
@@ -461,6 +463,8 @@ describe("an active platform admin with MFA", () => {
         customDomains: false,
         liveSwitch: false,
       },
+      // PBE-091 (ruling T: the answer gains `roles` by design).
+      roles: ["platform_admin"],
     });
   });
 });
@@ -1052,5 +1056,137 @@ describe("the logs and the audit rows", () => {
     }
     // The calls were logged (one request line each), so the scan read something.
     expect(t.logs.lines.filter((line) => line["msg"] === "request completed").length).toBeGreaterThan(30);
+  });
+});
+
+// PBE-091 (PADR-0021 items 2 and 4; the lead's ruling S15): a holder of the reconciliation role who is no platform
+// admin signs in on the admin host as an admin does (password, then a TOTP code), keeps the session when another
+// admin operation answers 403, and loses it when the role row is revoked. Its sign-in is audited with the actor type
+// `account`.
+describe("a holder of the reconciliation role", () => {
+  const ip = nextIp();
+  let grants = 0;
+  let holder: MfaFixture;
+  let formerHolder: MfaFixture;
+  let holderWithoutMfa: PlatformRow<"accounts">;
+  let verified: Response;
+  let session: AdminSessionBody;
+  let me: Response;
+  let refused: Response;
+  let refreshed: Response;
+  let steppedUp: Response;
+  let formerSignIn: Response;
+  let noMfaSignIn: Response;
+
+  /** A grant of the role to `accountId` a day ago by `grantedBy`; revoked at `revokedAt` when given. */
+  async function grantRole(accountId: string, grantedBy: string, revokedAt?: Date): Promise<void> {
+    grants += 1;
+    await pool.query(
+      "INSERT INTO platform.platform_staff_roles (id, account_id, role, granted_by_account_id, granted_at, " +
+        "grant_reason, revoked_by_account_id, revoked_at) VALUES ($1, $2, 'reconciliation', $3, $4, $5, $6, $7)",
+      [
+        `psr_01JC${String(grants).padStart(22, "0")}`,
+        accountId,
+        grantedBy,
+        new Date(t.clock.now().getTime() - 24 * 60 * MINUTE_MS),
+        "Answers the supplier's settlement questions.",
+        revokedAt === undefined ? null : grantedBy,
+        revokedAt ?? null,
+      ],
+    );
+  }
+
+  beforeAll(async () => {
+    const granter = await insertSignInAccount({ is_platform_admin: true });
+    holder = await insertMfaAccount({ is_platform_admin: false, full_name: "Mira Berg" });
+    await grantRole(holder.account.id, granter.id);
+    formerHolder = await insertMfaAccount({ is_platform_admin: false });
+    await grantRole(formerHolder.account.id, granter.id, t.clock.now());
+    holderWithoutMfa = await insertSignInAccount({ is_platform_admin: false });
+    await grantRole(holderWithoutMfa.id, granter.id);
+
+    const signIn = await adminSignIn(ip, holder.account.email);
+    verified = await adminVerify(ip, {
+      mfaChallengeToken: challengeOf(signIn),
+      code: currentCode(holder.secret),
+    });
+    session = verified.body as AdminSessionBody;
+    me = await call("get", ip, "/v1/admin/me", { accessToken: session.accessToken });
+    refused = await call("get", ip, "/v1/admin/dashboard", { accessToken: session.accessToken });
+    refreshed = await adminRefresh(ip, session.refreshToken);
+    t.clock.advance(STEP_MS);
+    steppedUp = await post(
+      ip,
+      "/v1/admin/auth/step-up",
+      { code: currentCode(holder.secret) },
+      (refreshed.body as AdminSessionBody).accessToken,
+    );
+    formerSignIn = await adminSignIn(ip, formerHolder.account.email);
+    noMfaSignIn = await adminSignIn(ip, holderWithoutMfa.email);
+  }, SETUP_TIMEOUT_MS);
+
+  it("[PBE-091 AC2] signs in with the password and a TOTP code and gets an admin session whose roles say reconciliation", () => {
+    expectResponseToMatch("adminVerifyMfa", verified, { document: "platform" });
+    expect(verified.status).toBe(200);
+    expect(claimsOf(session.accessToken)).toMatchObject({ aud: "platform_admin", sub: holder.account.id });
+    expect(session.admin).toEqual({
+      id: holder.account.id,
+      email: holder.account.email,
+      fullName: "Mira Berg",
+      features: featuresFor(t.config),
+      roles: ["reconciliation"],
+    });
+  });
+
+  it("[PBE-091 step 5] audits the holder's sign-in with the actor type account, not platform_admin", async () => {
+    const [row] = await auditRows("admin.sign_in", claimsOf(session.accessToken).sid);
+    expect(row).toMatchObject({ actor_type: "account", actor_account_id: holder.account.id });
+  });
+
+  it("[PBE-091 AC2] answers adminGetMe with the roles, 403 FORBIDDEN on another admin operation, and keeps the session through adminRefresh and adminStepUp", () => {
+    expectResponseToMatch("adminGetMe", me, { document: "platform" });
+    expectResponseToMatch("adminGetDashboard", refused, { document: "platform" });
+    expectResponseToMatch("adminRefresh", refreshed, { document: "platform" });
+    expectResponseToMatch("adminStepUp", steppedUp, { document: "platform" });
+    expect([outcomeOf(me), outcomeOf(refused), outcomeOf(refreshed), outcomeOf(steppedUp)]).toEqual([
+      "200",
+      "403 FORBIDDEN",
+      "200",
+      "200",
+    ]);
+    expect((me.body as { roles?: string[] }).roles).toEqual(["reconciliation"]);
+    expect((refused.body as { error: { details: unknown } }).error.details).toEqual({
+      reason: "platform_admin_required",
+    });
+    expect((refreshed.body as { admin: { roles?: string[] } }).admin.roles).toEqual(["reconciliation"]);
+  });
+
+  it("[PBE-091 AC2] refuses a former holder with 401 INVALID_CREDENTIALS and a holder without MFA with 403 MFA_REQUIRED", async () => {
+    expect([outcomeOf(formerSignIn), outcomeOf(noMfaSignIn)]).toEqual([
+      "401 INVALID_CREDENTIALS",
+      "403 MFA_REQUIRED",
+    ]);
+    expectResponseToMatch("adminSignIn", formerSignIn, { document: "platform" });
+    expectResponseToMatch("adminSignIn", noMfaSignIn, { document: "platform" });
+    expect((await auditOf(formerHolder.account.id)).map((row) => row.action)).toContain(
+      "admin.sign_in_failed",
+    );
+  });
+
+  it("[PBE-091 AC4] after the role row is revoked, the next request and the next refresh are refused", async () => {
+    const current = steppedUp.body as AdminSessionBody;
+    await pool.query(
+      "UPDATE platform.platform_staff_roles SET revoked_at = $2, revoked_by_account_id = account_id " +
+        "WHERE account_id = $1 AND revoked_at IS NULL",
+      [holder.account.id, t.clock.now()],
+    );
+
+    const next = await call("get", ip, "/v1/admin/me", { accessToken: current.accessToken });
+    const refresh = await adminRefresh(ip, current.refreshToken);
+
+    expect([outcomeOf(next), outcomeOf(refresh)]).toEqual([
+      "401 UNAUTHENTICATED",
+      "401 REFRESH_TOKEN_INVALID",
+    ]);
   });
 });

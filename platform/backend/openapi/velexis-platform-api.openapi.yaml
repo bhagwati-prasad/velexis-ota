@@ -21,7 +21,11 @@ info:
     owner or admin of a live OTA must also have MFA on, otherwise `403 MFA_REQUIRED` with `details.reason =
     enrolment_required` on every `portal` operation until it enrols (PADR-0008, revision of 2026-11-05).
     `platform_admin`: a platform admin access token (`/v1/admin/…`, except the `public` password, MFA and refresh
-    steps of the admin sign-in). `internal`: loopback only and without `X-Forwarded-For`, no token; any other caller
+    steps of the admin sign-in). `platform_reconciliation` (PBE-091): an admin access token of an active account with
+    MFA that holds the reconciliation role (PADR-0021 items 2 and 4); a platform admin without the role gets `403
+    FORBIDDEN`. A role holder who is no platform admin gets `403 FORBIDDEN` on every `platform_admin` operation, except
+    those marked `x-also-scopes: [platform_reconciliation]` (adminGetMe, adminStepUp and adminSignOut), which serve
+    both kinds of caller; the session stays. `internal`: loopback only and without `X-Forwarded-For`, no token; any other caller
     gets `404`. `webhook`: a Stripe signature on the raw body. Portal and admin tokens carry different audiences
     (`portal`, `platform_admin`) and are never accepted on the other surface.
     Tenant resources live under `/v1/tenants/{tenantId}/…` and answer `404 NOT_FOUND` to non-members.
@@ -6673,9 +6677,10 @@ paths:
       summary: Sign in to the platform admin with e-mail and password
       description: >-
         The password step of the admin sign-in (PADR-0006 item 2). Checks the lock-out, then the password, then that
-        the account is an active, verified platform admin. A wrong e-mail address, a wrong password and an account
-        that is not an active platform admin all give the same `401 INVALID_CREDENTIALS` in the same time. A platform
-        admin without MFA gets `403 MFA_REQUIRED`, only after a correct password, and turns MFA on in the portal first.
+        the account is an active, verified platform admin or holds the reconciliation role (PBE-091, PADR-0021 item
+        4: `platform_staff_roles`). A wrong e-mail address, a wrong password and an account that is neither all give
+        the same `401 INVALID_CREDENTIALS` in the same time. A platform admin or role holder without MFA gets `403
+        MFA_REQUIRED`, only after a correct password, and turns MFA on in the portal first.
         Five consecutive failures lock the account for 15 minutes (`423 ACCOUNT_LOCKED` with `Retry-After`), as on
         the portal. 10 sign-ins per end-user IP per minute.
 
@@ -6696,6 +6701,7 @@ paths:
         - INTERNAL_ERROR
       x-platform-tables:
         - accounts
+        - platform_staff_roles
         - platform_audit_log
       requestBody:
         required: true
@@ -6725,8 +6731,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           description: >-
-            Wrong e-mail address or password, or the account is not an active platform admin (the same answer for
-            all). Possible codes: INVALID_CREDENTIALS.
+            Wrong e-mail address or password, or the account is neither an active platform admin nor a holder of the
+            reconciliation role (the same answer for all). Possible codes: INVALID_CREDENTIALS.
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-Request-Id'
@@ -6739,8 +6745,8 @@ paths:
                   $ref: '#/components/examples/INVALID_CREDENTIALS'
         '403':
           description: >-
-            The password is right, but the platform admin has no MFA; turn it on in the portal first. Possible codes:
-            MFA_REQUIRED.
+            The password is right, but the platform admin or reconciliation role holder has no MFA; turn it on in the
+            portal first. Possible codes: MFA_REQUIRED.
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-Request-Id'
@@ -6782,7 +6788,9 @@ paths:
 
         Success creates a refresh family with `audience = 'platform_admin'`, a 12-hour absolute lifetime and
         `mfa_verified_at` set, so the access token carries `mfa_at`; each refresh token expires after 2 idle hours.
-        Writes an audit row. The admin server moves the tokens into its own httpOnly cookies at once.
+        Writes an audit row: `actor_type = 'platform_admin'` for a platform admin, `account` for a reconciliation role
+        holder who is no platform admin (PBE-091). The admin server moves the tokens into its own httpOnly cookies at
+        once. `admin.roles` says what the person may do.
       tags:
         - Admin auth
       security: []
@@ -6795,6 +6803,7 @@ paths:
         - INTERNAL_ERROR
       x-platform-tables:
         - accounts
+        - platform_staff_roles
         - account_sessions
         - account_recovery_codes
         - platform_audit_log
@@ -6862,7 +6871,9 @@ paths:
         REFRESH_TOKEN_REUSED`). An unknown, revoked or idle-expired token, a family past its 12-hour absolute lifetime,
         and any portal refresh token answer `401 REFRESH_TOKEN_INVALID`: only `platform_admin` families refresh here,
         and admin families never refresh through the portal's `refreshSession`. The new access token copies `mfa_at`
-        from the family.
+        from the family. An account that is no longer an active platform admin or reconciliation role holder with MFA
+        cannot refresh (`401 REFRESH_TOKEN_INVALID`): a role holder's `403 FORBIDDEN` on another admin operation never
+        ends the session, a revoke does (PBE-091).
       tags:
         - Admin auth
       security: []
@@ -6876,6 +6887,7 @@ paths:
       x-platform-tables:
         - account_sessions
         - accounts
+        - platform_staff_roles
       requestBody:
         required: true
         content:
@@ -6930,12 +6942,15 @@ paths:
         REAUTH_REQUIRED` otherwise). A valid code answers a new access token of the same family with `mfa_at` set to
         now and updates the family's `mfa_verified_at`. The session also carries a new refresh token of the family,
         which replaces the current one as on `adminRefresh`. A code already used in the same 30-second step is refused
-        (`401 MFA_CODE_INVALID`). 10 attempts per account per 10 minutes.
+        (`401 MFA_CODE_INVALID`). 10 attempts per account per 10 minutes. It serves a reconciliation role holder who is
+        no platform admin too (`x-also-scopes`, PBE-091).
       tags:
         - Admin auth
       security:
         - adminBearer: []
       x-scope: platform_admin
+      x-also-scopes:
+        - platform_reconciliation
       x-error-codes:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
@@ -6945,6 +6960,7 @@ paths:
         - INTERNAL_ERROR
       x-platform-tables:
         - accounts
+        - platform_staff_roles
         - account_sessions
       requestBody:
         required: true
@@ -7000,12 +7016,15 @@ paths:
       description: >-
         Revokes the admin refresh family of the given refresh token. A token that is unknown, already revoked, of a
         portal family or of another account changes nothing, and the answer is still `204`. The access token stays
-        valid until it expires (15 minutes at most); the admin server deletes its cookies at once.
+        valid until it expires (15 minutes at most); the admin server deletes its cookies at once. It serves a
+        reconciliation role holder who is no platform admin too (`x-also-scopes`, PBE-091).
       tags:
         - Admin auth
       security:
         - adminBearer: []
       x-scope: platform_admin
+      x-also-scopes:
+        - platform_reconciliation
       x-error-codes:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
@@ -7045,12 +7064,15 @@ paths:
         The signed-in platform admin (id, e-mail address and name) and the milestone switches of PADR-0015 in
         `features`, the same object as in the portal's `getMe`. The admin cannot call the portal-scoped `getMe`, and
         the backend is the only source of the switches (PADR-0015 item 3), so the admin hides the M5 areas from this
-        answer.
+        answer. It serves a reconciliation role holder who is no platform admin too (`x-also-scopes`, PBE-091):
+        `roles` says whether the caller is a platform admin, holds the role, or both, as read now.
       tags:
         - Admin auth
       security:
         - adminBearer: []
       x-scope: platform_admin
+      x-also-scopes:
+        - platform_reconciliation
       x-error-codes:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
@@ -7058,9 +7080,10 @@ paths:
         - INTERNAL_ERROR
       x-platform-tables:
         - accounts
+        - platform_staff_roles
       responses:
         '200':
-          description: The signed-in platform admin.
+          description: The signed-in platform admin or reconciliation role holder.
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-Request-Id'
@@ -7109,6 +7132,7 @@ paths:
       x-error-codes:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
         - SERVICE_UNAVAILABLE
@@ -7197,6 +7221,8 @@ paths:
                     liveOfficeRequestsMore: false
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -7220,6 +7246,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -7285,6 +7312,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -7320,6 +7349,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -7511,6 +7541,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -7534,6 +7566,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - PRECONDITION_FAILED
         - RATE_LIMITED
@@ -7571,6 +7604,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '412':
@@ -7603,6 +7638,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -7642,6 +7678,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -7692,6 +7730,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -7731,6 +7770,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -7781,6 +7822,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -7826,6 +7868,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -7898,6 +7942,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -7968,6 +8013,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -8044,6 +8091,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - TENANT_NOT_ACTIVE
@@ -8132,6 +8180,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -8210,6 +8260,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -8256,6 +8307,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -8322,6 +8375,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -8353,6 +8407,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -8376,6 +8432,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -8433,6 +8490,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -8458,6 +8517,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -8507,6 +8567,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -8538,6 +8600,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - PROVISIONING_NOT_RETRYABLE
         - RATE_LIMITED
@@ -8575,6 +8638,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -8616,6 +8681,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -8660,6 +8726,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -8704,6 +8772,7 @@ paths:
       x-error-codes:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
         - SERVICE_UNAVAILABLE
@@ -8743,6 +8812,8 @@ paths:
                     oldestWaitingSeconds: null
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -8769,6 +8840,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -8799,6 +8871,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -8848,8 +8922,9 @@ paths:
           $ref: '#/components/responses/AdminUnauthenticated'
         '403':
           description: >-
-            OTA queues are view-only in the platform admin (`details.reason = ota_queue`). Possible codes:
-            FORBIDDEN.
+            OTA queues are view-only in the platform admin (`details.reason = ota_queue`). A reconciliation role
+            holder who is no platform admin gets it too, with `details.reason = platform_admin_required` (PBE-091).
+            Possible codes: FORBIDDEN.
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-Request-Id'
@@ -8894,6 +8969,7 @@ paths:
       x-error-codes:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -8976,6 +9052,8 @@ paths:
                     updatedAt: '2026-10-19T11:02:41Z'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -8998,6 +9076,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - CONFLICT
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -9051,6 +9130,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '409':
           description: 'A plan with this code exists (`details.reason = code_taken`). Possible codes: CONFLICT.'
           headers:
@@ -9117,6 +9198,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - PRECONDITION_FAILED
@@ -9175,6 +9257,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -9229,6 +9313,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -9265,6 +9350,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -9290,6 +9377,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -9354,6 +9442,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -9378,6 +9468,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -9490,6 +9581,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -9542,6 +9635,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - PRECONDITION_FAILED
@@ -9599,6 +9693,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -9685,6 +9781,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -9732,6 +9829,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -9780,6 +9879,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -9882,6 +9982,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -9905,6 +10007,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -9976,6 +10079,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -10006,6 +10111,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -10023,6 +10129,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -10076,6 +10184,7 @@ paths:
       x-error-codes:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -10134,6 +10243,8 @@ paths:
                           reason: The wallet's balance is under the floor.
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -10185,6 +10296,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -10236,6 +10348,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -10287,6 +10401,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -10344,6 +10459,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -10386,6 +10503,7 @@ paths:
       x-error-codes:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -10420,6 +10538,8 @@ paths:
                     version: 3
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -10452,6 +10572,7 @@ paths:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
         - REAUTH_REQUIRED
+        - FORBIDDEN
         - CONFLICT
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -10503,6 +10624,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminStepUpUnauthorized'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '409':
           description: >-
             The environment already has a Velexis Amadeus account (`details.reason = environment_exists`). Possible
@@ -10565,6 +10688,7 @@ paths:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
         - REAUTH_REQUIRED
+        - FORBIDDEN
         - NOT_FOUND
         - PRECONDITION_FAILED
         - RATE_LIMITED
@@ -10622,6 +10746,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminStepUpUnauthorized'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '412':
@@ -10651,6 +10777,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -10668,6 +10795,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -10694,6 +10823,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -10766,6 +10896,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -10789,6 +10921,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -10855,6 +10988,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -10880,6 +11015,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - PRECONDITION_FAILED
         - RATE_LIMITED
@@ -10918,6 +11054,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '412':
@@ -10954,6 +11092,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - AMADEUS_OFFICE_UNAVAILABLE
@@ -11024,6 +11163,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -11101,6 +11242,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -11146,6 +11288,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -11194,6 +11338,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -11237,6 +11382,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -11293,6 +11440,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -11329,6 +11477,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -11362,6 +11512,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -11403,6 +11554,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -11427,6 +11580,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -11506,6 +11660,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -11536,6 +11692,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -11592,6 +11749,8 @@ paths:
                           message: Choose a month that has ended.
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -11623,6 +11782,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -11649,6 +11809,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -11677,6 +11839,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -11758,6 +11921,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -11790,6 +11955,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -11829,6 +11995,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -11865,6 +12033,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - SETTLEMENT_STATE_INVALID
         - UNPROCESSABLE
@@ -11951,6 +12120,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -12015,6 +12186,7 @@ paths:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
         - REAUTH_REQUIRED
+        - FORBIDDEN
         - NOT_FOUND
         - SETTLEMENT_STATE_INVALID
         - PRECONDITION_FAILED
@@ -12144,6 +12316,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminStepUpUnauthorized'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -12181,6 +12355,7 @@ paths:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
         - REAUTH_REQUIRED
+        - FORBIDDEN
         - NOT_FOUND
         - SETTLEMENT_STATE_INVALID
         - PRECONDITION_FAILED
@@ -12269,6 +12444,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminStepUpUnauthorized'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -12303,6 +12480,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - SETTLEMENT_STATE_INVALID
         - RATE_LIMITED
@@ -12384,6 +12562,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -12413,6 +12593,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -12437,6 +12618,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -12470,6 +12653,7 @@ paths:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
         - REAUTH_REQUIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -12511,6 +12695,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminStepUpUnauthorized'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -12539,6 +12725,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - PRECONDITION_FAILED
         - RATE_LIMITED
@@ -12586,6 +12773,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '412':
@@ -12612,6 +12801,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -12703,6 +12893,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -12742,6 +12934,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -12759,6 +12952,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -12790,6 +12985,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -12819,6 +13015,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -12855,6 +13053,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -12911,6 +13110,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -12934,6 +13135,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -12999,6 +13201,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -13125,6 +13329,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - RATE_LIMITED
@@ -13170,6 +13375,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -13215,6 +13422,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - NOT_FOUND
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -13238,6 +13446,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -13322,8 +13532,9 @@ paths:
           $ref: '#/components/responses/AdminStepUpUnauthorized'
         '403':
           description: >-
-            The account is a platform admin (`details.reason = platform_admin`); revoke the admin rights first.
-            Possible codes: FORBIDDEN.
+            The account is a platform admin (`details.reason = platform_admin`); revoke the admin rights first. A
+            reconciliation role holder who is no platform admin gets it too, with `details.reason =
+            platform_admin_required` (PBE-091). Possible codes: FORBIDDEN.
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-Request-Id'
@@ -13371,9 +13582,11 @@ paths:
   /v1/admin/admins:
     get:
       operationId: adminListAdmins
-      summary: List the platform admins
+      summary: List the platform admins and the reconciliation role holders
       description: >-
-        Every account with `is_platform_admin = true`, by name. The list is short, so it is not paginated.
+        Every account with `is_platform_admin = true` and every account that holds the reconciliation role now (a
+        `platform_staff_roles` row that is not revoked, PBE-091), by name; `roles` says which. The list is short, so it
+        is not paginated.
       tags:
         - Admin accounts
       security:
@@ -13382,13 +13595,15 @@ paths:
       x-error-codes:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
         - accounts
+        - platform_staff_roles
       responses:
         '200':
-          description: The platform admins.
+          description: The platform admins and the reconciliation role holders.
           headers:
             X-Request-Id:
               $ref: '#/components/headers/X-Request-Id'
@@ -13398,13 +13613,24 @@ paths:
                 $ref: '#/components/schemas/PlatformAdminList'
               example:
                 data:
+                  - accountId: acc_01JB0F5G9J3M7Q1T5W9Z3C7F1H
+                    email: jonas.dahl@velexis.example.com
+                    fullName: Jonas Dahl
+                    mfaEnabled: true
+                    lastLoginAt: '2026-10-28T08:02:19Z'
+                    roles:
+                      - reconciliation
                   - accountId: acc_01JA2YQ3M7R1T5W9Z3C7F1H5K9
                     email: lena.holm@velexis.example.com
                     fullName: Lena Holm
                     mfaEnabled: true
                     lastLoginAt: '2026-10-22T07:41:03Z'
+                    roles:
+                      - platform_admin
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -13432,6 +13658,7 @@ paths:
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
         - REAUTH_REQUIRED
+        - FORBIDDEN
         - NOT_FOUND
         - CONFLICT
         - UNPROCESSABLE
@@ -13439,6 +13666,7 @@ paths:
         - INTERNAL_ERROR
       x-platform-tables:
         - accounts
+        - platform_staff_roles
         - platform_audit_log
       requestBody:
         required: true
@@ -13465,10 +13693,14 @@ paths:
                 fullName: Jonas Dahl
                 mfaEnabled: true
                 lastLoginAt: '2026-10-28T08:02:19Z'
+                roles:
+                  - platform_admin
         '400':
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminStepUpUnauthorized'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -13577,6 +13809,190 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/admin/reconciliation-role:
+    post:
+      operationId: adminGrantReconciliationRole
+      summary: Grant the reconciliation role
+      description: >-
+        Gives an existing account the reconciliation role of PADR-0021 (items 2 and 4), with a written `reason` of
+        5–500 characters after trimming that the role row and the audit row keep. Needs a TOTP step-up within the last
+        15 minutes, as `adminGrantAdmin` does (PADR-0006 item 4). The account must be `active`, with a verified e-mail
+        address and MFA enabled, because every admin sign-in asks for a TOTP code: otherwise `422 UNPROCESSABLE` with
+        `details.reason` `account_not_active`, `email_not_verified` or `mfa_not_enabled`. No account with the e-mail
+        address answers `404 NOT_FOUND`; an account that holds the role already answers `409 CONFLICT`
+        (`details.reason = already_holds_role`). One transaction writes the `platform_staff_roles` row (who granted it,
+        when and why) and the audit row `reconciliation_role.granted`. The holder then signs in on the admin host; a
+        holder who is no platform admin may call only adminGetMe, adminStepUp and adminSignOut of the platform admin
+        operations, and the operations of the scope `platform_reconciliation`. A platform admin may hold the role too.
+        Portal sessions are unaffected.
+      tags:
+        - Admin accounts
+      security:
+        - adminBearer: []
+      x-scope: platform_admin
+      x-reason-required: true
+      x-mfa-step-up: true
+      x-error-codes:
+        - VALIDATION_FAILED
+        - UNAUTHENTICATED
+        - TOKEN_EXPIRED
+        - REAUTH_REQUIRED
+        - FORBIDDEN
+        - NOT_FOUND
+        - CONFLICT
+        - UNPROCESSABLE
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+      x-platform-tables:
+        - accounts
+        - platform_staff_roles
+        - platform_audit_log
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantReconciliationRoleRequest'
+            example:
+              email: mira.berg@velexis.example.com
+              reason: Mira answers PKFare's settlement questions from 2026-12-01 on.
+      responses:
+        '201':
+          description: The person, who now holds the reconciliation role.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformAdmin'
+              example:
+                accountId: acc_01JB0H7K1M5Q9T3W7Z1C5F9H3K
+                email: mira.berg@velexis.example.com
+                fullName: Mira Berg
+                mfaEnabled: true
+                lastLoginAt: '2026-11-27T10:14:52Z'
+                roles:
+                  - reconciliation
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/AdminStepUpUnauthorized'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: >-
+            The account holds the reconciliation role already (`details.reason = already_holds_role`). Possible codes:
+            CONFLICT.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                CONFLICT:
+                  summary: The role is held already
+                  value:
+                    error:
+                      code: CONFLICT
+                      message: The request conflicts with the current state of the resource.
+                      status: 409
+                      requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                      details:
+                        reason: already_holds_role
+        '422':
+          description: >-
+            The account is not active, its e-mail address is not verified, or it has no MFA (`details.reason`).
+            Possible codes: UNPROCESSABLE.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                UNPROCESSABLE:
+                  summary: The account has no MFA
+                  value:
+                    error:
+                      code: UNPROCESSABLE
+                      message: The request breaks a business rule.
+                      status: 422
+                      requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                      details:
+                        reason: mfa_not_enabled
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/reconciliation-role/{accountId}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/AdminAccountId'
+    post:
+      operationId: adminRevokeReconciliationRole
+      summary: Revoke the reconciliation role
+      description: >-
+        Takes the reconciliation role away from an account, with a written `reason` of 5–500 characters after
+        trimming that the audit row keeps. Needs a TOTP step-up within the last 15 minutes (PADR-0006 item 4). The OTA
+        cut-off `staffdeny:acct:<accountId>` is written first, as adminDisableAccount does (architecture §6.4), so the
+        OTA backend ends the account's OTA admin staff sessions and refuses a handoff it would redeem. Then one
+        transaction ends the `platform_staff_roles` row (who revoked it and when), revokes the account's admin
+        sessions when it is no platform admin (its portal sessions stay; a platform admin keeps its admin sessions)
+        and writes the audit row `reconciliation_role.revoked`. The guard reads the role row on every request, so the
+        holder's next request is refused. An account that does not hold the role answers `404 NOT_FOUND` and nothing
+        is written, the cut-off included.
+      tags:
+        - Admin accounts
+      security:
+        - adminBearer: []
+      x-scope: platform_admin
+      x-reason-required: true
+      x-mfa-step-up: true
+      x-error-codes:
+        - VALIDATION_FAILED
+        - UNAUTHENTICATED
+        - TOKEN_EXPIRED
+        - REAUTH_REQUIRED
+        - FORBIDDEN
+        - NOT_FOUND
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+      x-platform-tables:
+        - accounts
+        - platform_staff_roles
+        - account_sessions
+        - platform_audit_log
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminReasonRequest'
+            example:
+              reason: Mira moved to the sales team on 2027-01-31.
+      responses:
+        '204':
+          description: The account no longer holds the reconciliation role.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/AdminStepUpUnauthorized'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/admin/audit-log:
     get:
       operationId: adminListAudit
@@ -13595,6 +14011,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -13663,6 +14080,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -13693,6 +14112,7 @@ paths:
         - VALIDATION_FAILED
         - UNAUTHENTICATED
         - TOKEN_EXPIRED
+        - FORBIDDEN
         - RATE_LIMITED
         - INTERNAL_ERROR
       x-platform-tables:
@@ -13749,6 +14169,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -14102,8 +14524,11 @@ components:
         Platform admin access token: an EdDSA JWT for 15 minutes with `aud` `platform_admin`, issued only after the
         password and a TOTP code, from a refresh family of 12 hours at most. Sent only by the platform admin server.
         The guard re-reads `is_platform_admin` and the account status on every request; the token of an account that
-        is no longer an active platform admin answers `401 UNAUTHENTICATED`, as a portal token does. Issued by
-        adminVerifyMfa, adminRefresh and adminStepUp.
+        is no longer an active platform admin answers `401 UNAUTHENTICATED`, as a portal token does. Since PBE-091 an
+        active account with MFA that holds the reconciliation role gets an admin token too: the guard reads its role
+        row on every request (`platform_staff_roles`, never cached), so a revoke acts on the next request, and it
+        answers such a caller `403 FORBIDDEN` on a `platform_admin` operation that is not marked `x-also-scopes:
+        [platform_reconciliation]`. Issued by adminVerifyMfa, adminRefresh and adminStepUp.
   headers:
     X-Request-Id:
       description: Request identifier; quote it to support.
@@ -14861,10 +15286,35 @@ components:
               $ref: '#/components/examples/TOKEN_EXPIRED'
             REAUTH_REQUIRED:
               $ref: '#/components/examples/REAUTH_REQUIRED'
+    AdminPlatformAdminRequired:
+      description: >-
+        The caller holds the reconciliation role but is no platform admin (`details.reason = platform_admin_required`,
+        PBE-091): only adminGetMe, adminStepUp and adminSignOut serve such a caller on the platform admin surface. The
+        session stays. Possible codes: FORBIDDEN.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/X-Request-Id'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            FORBIDDEN:
+              summary: A reconciliation role holder on a platform admin operation
+              value:
+                error:
+                  code: FORBIDDEN
+                  message: The caller is authenticated but not allowed to perform this operation on this resource.
+                  status: 403
+                  requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                  details:
+                    reason: platform_admin_required
     AdminSelfOrLastAdminForbidden:
       description: >-
         The action would lock Velexis out of its admin: it targets the caller's own account (`details.reason = self`)
-        or the last active platform admin (`details.reason = last_admin`). Possible codes: FORBIDDEN.
+        or the last active platform admin (`details.reason = last_admin`). A reconciliation role holder who is no
+        platform admin gets it too, with `details.reason = platform_admin_required` (PBE-091). Possible codes:
+        FORBIDDEN.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/X-Request-Id'
@@ -15090,6 +15540,8 @@ components:
             ownAmadeus: false
             customDomains: false
             liveSwitch: false
+          roles:
+            - platform_admin
     AdminMe:
       summary: A platform admin before M5
       value:
@@ -15103,6 +15555,8 @@ components:
           ownAmadeus: false
           customDomains: false
           liveSwitch: false
+        roles:
+          - platform_admin
     AdminTenant:
       summary: An active OTA with internal notes
       value:
@@ -19086,8 +19540,8 @@ components:
     AdminMe:
       type: object
       description: >-
-        The signed-in platform admin and the milestone switches of PADR-0015 (the `features` of the portal's getMe),
-        which the admin reads to hide the M5 areas.
+        The signed-in platform admin or reconciliation role holder (PBE-091), with `roles`, and the milestone
+        switches of PADR-0015 (the `features` of the portal's getMe), which the admin reads to hide the M5 areas.
       additionalProperties: false
       required:
         - id
@@ -19103,6 +19557,25 @@ components:
           type: string
         features:
           $ref: '#/components/schemas/MilestoneFeatures'
+        roles:
+          type: array
+          description: >-
+            What the person may do on the platform admin surface, read on each request (PBE-091):
+            `platform_admin` (`is_platform_admin`) and `reconciliation` (a `platform_staff_roles` row that is not
+            revoked, PADR-0021 item 4), in that order; a person may have both. The API always answers it; the schema
+            does not require it, so that clients written before PBE-091 stay valid.
+          uniqueItems: true
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/AdminRole'
+    AdminRole:
+      type: string
+      description: >-
+        A kind of Velexis staff on the platform admin surface: `platform_admin` (PADR-0006) or `reconciliation`, the
+        reconciliation role of PADR-0021 item 4 (PBE-091).
+      enum:
+        - platform_admin
+        - reconciliation
     AdminDashboard:
       type: object
       description: >-
@@ -20007,8 +20480,9 @@ components:
     AuditActorType:
       type: string
       description: >-
-        Who acted: `account` (a portal user), `platform_admin` (Velexis staff in the admin), `api_key` or `system` (a
-        job or a CLI command run on the VM).
+        Who acted: `account` (a portal user, or a reconciliation role holder in the admin, PBE-091: the CHECK of
+        `platform_audit_log.actor_type` has no value for the role), `platform_admin` (a platform admin in the admin),
+        `api_key` or `system` (a job or a CLI command run on the VM).
       enum:
         - account
         - platform_admin
@@ -22316,7 +22790,8 @@ components:
             $ref: '#/components/schemas/AuditEntry'
     PlatformAdmin:
       type: object
-      description: A platform admin.
+      description: >-
+        A platform admin or a holder of the reconciliation role (PBE-091); `roles` says which, or both.
       additionalProperties: false
       required:
         - accountId
@@ -22333,12 +22808,23 @@ components:
           type: string
         mfaEnabled:
           type: boolean
-          description: Always true for an admin who can sign in (PADR-0006 item 2).
+          description: Always true for an admin or role holder who can sign in (PADR-0006 item 2).
         lastLoginAt:
           type:
             - string
             - 'null'
           format: date-time
+        roles:
+          type: array
+          description: >-
+            What the person may do on the platform admin surface, read on each request (PBE-091):
+            `platform_admin` (`is_platform_admin`) and `reconciliation` (a `platform_staff_roles` row that is not
+            revoked, PADR-0021 item 4), in that order; a person may have both. The API always answers it; the schema
+            does not require it, so that clients written before PBE-091 stay valid.
+          uniqueItems: true
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/AdminRole'
     PlatformAdminList:
       type: object
       additionalProperties: false
@@ -22351,6 +22837,18 @@ components:
             $ref: '#/components/schemas/PlatformAdmin'
     GrantAdminRequest:
       type: object
+      additionalProperties: false
+      required:
+        - email
+        - reason
+      properties:
+        email:
+          $ref: '#/components/schemas/EmailAddress'
+        reason:
+          $ref: '#/components/schemas/AdminReason'
+    GrantReconciliationRoleRequest:
+      type: object
+      description: The account to give the reconciliation role, by e-mail address, and why (PBE-091).
       additionalProperties: false
       required:
         - email

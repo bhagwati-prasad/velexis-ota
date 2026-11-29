@@ -3,8 +3,9 @@
 // (createTestApp) on this file's database clone and Redis database: the account search and detail, disable, enable,
 // unlock and the MFA reset (reasons, the step-up, sessions revoked, the OTA cut-off `staffdeny:acct:<id>`, the
 // `account` invalidation, the `auth.mfa_changed` e-mail), the admins list, grant and revoke (verified accounts with MFA
-// only, never oneself or the last admin), and exactly one audit row with `actor_type = 'platform_admin'` for every
-// change. Every JSON answer is checked against the platform document.
+// only, never oneself or the last admin), the reconciliation role's grant and revoke (PBE-091: a platform admin, a
+// step-up and a reason; the role row, the cut-off and the holder's next request), and exactly one audit row with
+// `actor_type = 'platform_admin'` for every change. Every JSON answer is checked against the platform document.
 //
 // Admin tokens come from the application's TokenService for accounts written with the builders (the admin sign-in has
 // its own tests, admin-auth.int.test.ts); a token carries a step-up (`mfa_at` = now) unless a test says otherwise.
@@ -203,6 +204,51 @@ async function auditRowsSince(mark: string): Promise<AuditRowRead[]> {
 async function accountRow(id: string): Promise<PlatformRow<"accounts">> {
   const { rows } = await pool.query("SELECT * FROM platform.accounts WHERE id = $1", [id]);
   return rows[0] as PlatformRow<"accounts">;
+}
+
+/**
+ * A grant of the reconciliation role to `accountId` by the file's admin, a day ago (PBE-091); current unless
+ * `revokedAt` says otherwise. Answers the grant's id.
+ */
+async function insertRoleGrant(
+  accountId: string,
+  values: { readonly revokedAt?: Date } = {},
+): Promise<string> {
+  rowCounter += 1;
+  const id = testId("psr", 6000 + rowCounter);
+  await pool.query(
+    "INSERT INTO platform.platform_staff_roles (id, account_id, role, granted_by_account_id, granted_at, " +
+      "grant_reason, revoked_by_account_id, revoked_at) VALUES ($1, $2, 'reconciliation', $3, $4, $5, $6, $7)",
+    [
+      id,
+      accountId,
+      admin.id,
+      ago(DAY_MS),
+      REASON,
+      values.revokedAt === undefined ? null : admin.id,
+      values.revokedAt ?? null,
+    ],
+  );
+  return id;
+}
+
+interface RoleGrantRead {
+  readonly id: string;
+  readonly granted_by_account_id: string;
+  readonly granted_at: Date;
+  readonly grant_reason: string;
+  readonly revoked_by_account_id: string | null;
+  readonly revoked_at: Date | null;
+}
+
+/** The reconciliation role's grants of `accountId`, oldest first. */
+async function grantsOf(accountId: string): Promise<RoleGrantRead[]> {
+  const { rows } = await pool.query<RoleGrantRead>(
+    "SELECT id, granted_by_account_id, granted_at, grant_reason, revoked_by_account_id, revoked_at " +
+      "FROM platform.platform_staff_roles WHERE account_id = $1 AND role = 'reconciliation' ORDER BY granted_at, id",
+    [accountId],
+  );
+  return rows;
 }
 
 /** A refresh family of `accountId` (its first row only), active unless `revokedAt` or a past `endsAt` say otherwise. */
@@ -1143,10 +1189,34 @@ describe("adminListAdmins", () => {
       fullName: "Zoe Admin",
       mfaEnabled: true,
       lastLoginAt: zoe.last_login_at?.toISOString(),
+      // PBE-091: the list says what each person may do (ruling T: the answer gains `roles` by design).
+      roles: ["platform_admin"],
     });
     expect(data.find((row) => row.accountId === admin.id)).toEqual(
       expect.objectContaining({ fullName: "Lena Holm" }),
     );
+  });
+
+  it("[PBE-091] lists the reconciliation role holders with their roles, and not a holder whose role was revoked", async () => {
+    const holder = await insertPerson({ full_name: "Nora Holder", ...withMfa() });
+    await insertRoleGrant(holder.id);
+    const both = await insertAdmin({ full_name: "Olav Both" });
+    await insertRoleGrant(both.id);
+    const former = await insertPerson({ full_name: "Per Former", ...withMfa() });
+    await insertRoleGrant(former.id, { revokedAt: ago(HOUR_MS) });
+
+    const res = await call("get", "/v1/admin/admins");
+
+    expect(outcomeOf(res)).toBe("200");
+    expectResponseToMatch("adminListAdmins", res, { document: "platform" });
+    const { data } = res.body as { data: Array<{ accountId: string; roles?: string[] }> };
+    const roles = new Map(data.map((row) => [row.accountId, row.roles]));
+    expect([roles.get(holder.id), roles.get(both.id), roles.get(former.id), roles.get(admin.id)]).toEqual([
+      ["reconciliation"],
+      ["platform_admin", "reconciliation"],
+      undefined,
+      ["platform_admin"],
+    ]);
   });
 });
 
@@ -1176,6 +1246,8 @@ describe("adminGrantAdmin", () => {
       fullName: "Jonas Dahl",
       mfaEnabled: true,
       lastLoginAt: null,
+      // PBE-091 (ruling T: the answer gains `roles` by design).
+      roles: ["platform_admin"],
     });
     expect(await accountRow(candidate.id)).toEqual(
       expect.objectContaining({ is_platform_admin: true, version: 2 }),
@@ -1397,6 +1469,348 @@ describe("adminRevokeAdmin", () => {
   });
 });
 
+// PBE-091 (PADR-0021 items 2 and 4; multi-supplier plan §4.13, RC-05): the reconciliation role.
+describe("adminGrantReconciliationRole", () => {
+  let candidate: PlatformRow<"accounts">;
+  let mark: string;
+  let res: Response;
+
+  beforeAll(async () => {
+    candidate = await insertPerson({
+      email: "Mira.Berg@velexis.example.com",
+      full_name: "Mira Berg",
+      ...withMfa(),
+    });
+    mark = await auditMark();
+    res = await call("post", "/v1/admin/reconciliation-role", {
+      body: { email: "mira.berg@VELEXIS.example.com", reason: REASON },
+    });
+  }, GROUP_SETUP_TIMEOUT_MS);
+
+  it("[PBE-091 AC3] gives a verified, active account with MFA the role: one role row with who granted it, when and why", async () => {
+    expect(outcomeOf(res)).toBe("201");
+    expectResponseToMatch("adminGrantReconciliationRole", res, { document: "platform" });
+    expect(res.body).toEqual({
+      accountId: candidate.id,
+      email: candidate.email,
+      fullName: "Mira Berg",
+      mfaEnabled: true,
+      lastLoginAt: null,
+      roles: ["reconciliation"],
+    });
+    expect(await grantsOf(candidate.id)).toEqual([
+      {
+        id: expect.stringMatching(/^psr_[0-9A-HJKMNP-TV-Z]{26}$/) as unknown,
+        granted_by_account_id: admin.id,
+        granted_at: t.clock.now(),
+        grant_reason: REASON,
+        revoked_by_account_id: null,
+        revoked_at: null,
+      },
+    ]);
+    // The role is no admin right: the account itself is unchanged.
+    expect(await accountRow(candidate.id)).toEqual(
+      expect.objectContaining({ is_platform_admin: false, version: 1 }),
+    );
+  });
+
+  it("[PBE-091 AC3] writes one audit row reconciliation_role.granted with the reason, by the platform admin", async () => {
+    const [grant] = await grantsOf(candidate.id);
+    expect(await auditRowsSince(mark)).toEqual([
+      expect.objectContaining({
+        actor_type: "platform_admin",
+        actor_account_id: admin.id,
+        action: "reconciliation_role.granted",
+        target_type: "account",
+        target_id: candidate.id,
+        details: {
+          reason: REASON,
+          grantId: grant?.id,
+          before: { reconciliationRole: false },
+          after: { reconciliationRole: true },
+        },
+      }),
+    ]);
+  });
+
+  it("[PBE-091 AC2] lets the new holder's admin token reach adminGetMe, and answers 403 on the other platform admin operations", async () => {
+    const headers = await adminHeaders({ sub: candidate.id });
+
+    const me = await call("get", "/v1/admin/me", { headers });
+    const accounts = await call("get", "/v1/admin/accounts", { headers });
+    const grant = await call("post", "/v1/admin/reconciliation-role", {
+      headers,
+      body: { email: admin.email, reason: REASON },
+    });
+
+    expect([outcomeOf(me), outcomeOf(accounts), outcomeOf(grant)]).toEqual([
+      "200",
+      "403 FORBIDDEN",
+      "403 FORBIDDEN",
+    ]);
+    expectResponseToMatch("adminGetMe", me, { document: "platform" });
+    expectResponseToMatch("adminListAccounts", accounts, { document: "platform" });
+    expectResponseToMatch("adminGrantReconciliationRole", grant, { document: "platform" });
+    expect((me.body as { roles?: string[] }).roles).toEqual(["reconciliation"]);
+    expect([errorOf(accounts).details, errorOf(grant).details]).toEqual([
+      { reason: "platform_admin_required" },
+      { reason: "platform_admin_required" },
+    ]);
+    expect(await grantsOf(admin.id)).toEqual([]);
+  });
+
+  it("[PBE-091 AC3] needs an account with a verified address, active and with MFA, that does not hold the role yet; a refusal writes nothing", async () => {
+    const unverified = await insertPerson({
+      ...withMfa(),
+      status: "pending_verification",
+      email_verified_at: null,
+    });
+    const disabled = await insertPerson({ ...withMfa(), status: "disabled" });
+    const noMfa = await insertPerson();
+    const before = await auditMark();
+
+    const grant = (email: string): Promise<Response> =>
+      call("post", "/v1/admin/reconciliation-role", { body: { email, reason: REASON } });
+    const answers = [
+      await grant("nobody@velexis.example.com"),
+      await grant(candidate.email),
+      await grant(unverified.email),
+      await grant(disabled.email),
+      await grant(noMfa.email),
+    ];
+
+    expect(answers.map(outcomeOf)).toEqual([
+      "404 NOT_FOUND",
+      "409 CONFLICT",
+      "422 UNPROCESSABLE",
+      "422 UNPROCESSABLE",
+      "422 UNPROCESSABLE",
+    ]);
+    for (const answer of answers) {
+      expectResponseToMatch("adminGrantReconciliationRole", answer, { document: "platform" });
+    }
+    expect(answers.slice(1).map((answer) => errorOf(answer).details)).toEqual([
+      { reason: "already_holds_role" },
+      { reason: "email_not_verified" },
+      { reason: "account_not_active" },
+      { reason: "mfa_not_enabled" },
+    ]);
+    expect((await grantsOf(candidate.id)).length).toBe(1);
+    for (const account of [unverified, disabled, noMfa]) {
+      expect(await grantsOf(account.id)).toEqual([]);
+    }
+    expect(await auditRowsSince(before)).toEqual([]);
+  });
+
+  it("[PBE-091 AC3] needs a platform admin, a step-up of the last 15 minutes and a reason, and writes nothing otherwise", async () => {
+    const other = await insertPerson(withMfa());
+    const holder = await insertPerson(withMfa());
+    await insertRoleGrant(holder.id);
+    const { token: stale } = await tokens.sign({
+      aud: "platform_admin",
+      sub: admin.id,
+      sid: testId("asn", 1),
+      ev: true,
+      amr: ["pwd", "otp"],
+      mfa_at: nowSeconds() - 16 * 60,
+    });
+    const before = await auditMark();
+
+    const grant = (options: { readonly body: object; readonly headers?: Record<string, string> }) =>
+      call("post", "/v1/admin/reconciliation-role", options);
+    const answers = [
+      await grant({
+        headers: await adminHeaders({ stepUp: false }),
+        body: { email: other.email, reason: REASON },
+      }),
+      await grant({
+        headers: { Authorization: `Bearer ${stale}`, ...t.bffHeaders(ADMIN_IP) },
+        body: { email: other.email, reason: REASON },
+      }),
+      await grant({ body: { email: other.email } }),
+      await grant({ body: { email: other.email, reason: "  abc   " } }),
+      await grant({
+        headers: await adminHeaders({ sub: holder.id }),
+        body: { email: other.email, reason: REASON },
+      }),
+    ];
+
+    expect(answers.map(outcomeOf)).toEqual([
+      "401 REAUTH_REQUIRED",
+      "401 REAUTH_REQUIRED",
+      "400 VALIDATION_FAILED",
+      "400 VALIDATION_FAILED",
+      "403 FORBIDDEN",
+    ]);
+    for (const answer of answers) {
+      expectResponseToMatch("adminGrantReconciliationRole", answer, { document: "platform" });
+    }
+    expect(await grantsOf(other.id)).toEqual([]);
+    expect(await auditRowsSince(before)).toEqual([]);
+  });
+});
+
+describe("adminRevokeReconciliationRole", () => {
+  let holder: PlatformRow<"accounts">;
+  let grantId: string;
+  let adminFamily: string;
+  let portalFamily: string;
+  let mark: string;
+  let res: Response;
+  /** The holder's adminGetMe just before the revoke and just after it, with the same token. */
+  let meBefore: Response;
+  let meAfter: Response;
+
+  beforeAll(async () => {
+    holder = await insertPerson({
+      email: "kari.holder@velexis.example.com",
+      full_name: "Kari Holder",
+      ...withMfa(),
+    });
+    grantId = await insertRoleGrant(holder.id);
+    adminFamily = await insertFamily(holder.id, { audience: "platform_admin" });
+    portalFamily = await insertFamily(holder.id, { audience: "portal" });
+    const holderHeaders = await adminHeaders({ sub: holder.id });
+    meBefore = await call("get", "/v1/admin/me", { headers: holderHeaders });
+    mark = await auditMark();
+    res = await call("post", `/v1/admin/reconciliation-role/${holder.id}/revoke`, {
+      body: { reason: REASON },
+    });
+    meAfter = await call("get", "/v1/admin/me", { headers: holderHeaders });
+  }, GROUP_SETUP_TIMEOUT_MS);
+
+  it("[PBE-091 AC4] ends the role row, revokes the holder's admin sessions and keeps the portal ones", async () => {
+    expect(outcomeOf(res)).toBe("204");
+    expectResponseToMatch("adminRevokeReconciliationRole", res, { document: "platform" });
+    expect(await grantsOf(holder.id)).toEqual([
+      expect.objectContaining({ id: grantId, revoked_by_account_id: admin.id, revoked_at: t.clock.now() }),
+    ]);
+    expect(await familiesOf(holder.id)).toEqual(
+      [
+        {
+          family_id: adminFamily,
+          audience: "platform_admin",
+          revoked_at: t.clock.now(),
+          revoke_reason: "admin",
+        },
+        { family_id: portalFamily, audience: "portal", revoked_at: null, revoke_reason: null },
+      ].sort((a, b) => a.family_id.localeCompare(b.family_id)),
+    );
+  });
+
+  it("[PBE-091 AC4] writes staffdeny:acct:<accountId> with the time of the revoke", async () => {
+    expect(await t.redis.client.get(redisKeys.staffDenyAccount(holder.id).key)).toBe(
+      String(t.clock.now().getTime()),
+    );
+  });
+
+  it("[PBE-091 AC4] refuses the holder's next request", () => {
+    expect([outcomeOf(meBefore), outcomeOf(meAfter)]).toEqual(["200", "401 UNAUTHENTICATED"]);
+    expect((meBefore.body as { roles?: string[] }).roles).toEqual(["reconciliation"]);
+  });
+
+  it("[PBE-091 AC3] writes one audit row reconciliation_role.revoked with the reason, the families and the cut-off", async () => {
+    expect(await auditRowsSince(mark)).toEqual([
+      expect.objectContaining({
+        actor_type: "platform_admin",
+        actor_account_id: admin.id,
+        action: "reconciliation_role.revoked",
+        target_type: "account",
+        target_id: holder.id,
+        details: {
+          reason: REASON,
+          grantId,
+          revokedFamilies: 1,
+          staffDenyFrom: t.clock.now().toISOString(),
+          before: { reconciliationRole: true },
+          after: { reconciliationRole: false },
+        },
+      }),
+    ]);
+  });
+
+  it("[PBE-091 AC3] needs a platform admin, a step-up and a reason, and answers 404 without a current role; a refusal writes nothing, the cut-off included", async () => {
+    const other = await insertPerson(withMfa());
+    const otherGrant = await insertRoleGrant(other.id);
+    const holderCaller = await insertPerson(withMfa());
+    await insertRoleGrant(holderCaller.id);
+    const plain = await insertPerson(withMfa());
+    const former = await insertPerson(withMfa());
+    await insertRoleGrant(former.id, { revokedAt: ago(HOUR_MS) });
+    const before = await auditMark();
+
+    const revoke = (
+      accountId: string,
+      options: { readonly body: object; readonly headers?: Record<string, string> },
+    ) => call("post", `/v1/admin/reconciliation-role/${accountId}/revoke`, options);
+    const answers = [
+      await revoke(other.id, { headers: await adminHeaders({ stepUp: false }), body: { reason: REASON } }),
+      await revoke(other.id, { body: {} }),
+      await revoke(other.id, { body: { reason: "abc" } }),
+      await revoke(other.id, {
+        headers: await adminHeaders({ sub: holderCaller.id }),
+        body: { reason: REASON },
+      }),
+      await revoke(plain.id, { body: { reason: REASON } }),
+      await revoke(former.id, { body: { reason: REASON } }),
+      await revoke(testId("acc", 99_999), { body: { reason: REASON } }),
+    ];
+
+    expect(answers.map(outcomeOf)).toEqual([
+      "401 REAUTH_REQUIRED",
+      "400 VALIDATION_FAILED",
+      "400 VALIDATION_FAILED",
+      "403 FORBIDDEN",
+      "404 NOT_FOUND",
+      "404 NOT_FOUND",
+      "404 NOT_FOUND",
+    ]);
+    for (const answer of answers) {
+      expectResponseToMatch("adminRevokeReconciliationRole", answer, { document: "platform" });
+    }
+    expect(await grantsOf(other.id)).toEqual([expect.objectContaining({ id: otherGrant, revoked_at: null })]);
+    for (const account of [other, plain, former]) {
+      expect(await t.redis.client.get(redisKeys.staffDenyAccount(account.id).key)).toBeNull();
+    }
+    expect(await auditRowsSince(before)).toEqual([]);
+  });
+
+  it("[PBE-091 AC4] keeps the admin sessions of a platform admin who holds the role, who still reaches the platform admin", async () => {
+    const both = await insertAdmin();
+    await insertRoleGrant(both.id);
+    const family = await insertFamily(both.id, { audience: "platform_admin" });
+    const mark = await auditMark();
+
+    const revoked = await call("post", `/v1/admin/reconciliation-role/${both.id}/revoke`, {
+      body: { reason: REASON },
+    });
+    const headers = await adminHeaders({ sub: both.id });
+    const me = await call("get", "/v1/admin/me", { headers });
+    const accounts = await call("get", "/v1/admin/accounts", { headers });
+
+    expect([outcomeOf(revoked), outcomeOf(me), outcomeOf(accounts)]).toEqual(["204", "200", "200"]);
+    expect((me.body as { roles?: string[] }).roles).toEqual(["platform_admin"]);
+    expect(await familiesOf(both.id)).toEqual([
+      { family_id: family, audience: "platform_admin", revoked_at: null, revoke_reason: null },
+    ]);
+    expect((await auditRowsSince(mark)).map((row) => row.details["revokedFamilies"])).toEqual([0]);
+  });
+
+  it("[PBE-091] grants the role again after a revoke: a new row, and the ended one stays as the history", async () => {
+    const again = await call("post", "/v1/admin/reconciliation-role", {
+      body: { email: holder.email, reason: REASON },
+    });
+
+    expect(outcomeOf(again)).toBe("201");
+    expect(
+      (await grantsOf(holder.id)).map((grant) => [grant.id === grantId, grant.revoked_at === null]),
+    ).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+  });
+});
+
 describe("audit rows of the changes", () => {
   it("writes exactly one row with actor_type platform_admin for every state-changing operation [PBE-032 AC4]", async () => {
     const disableTarget = await insertPerson();
@@ -1405,6 +1819,9 @@ describe("audit rows of the changes", () => {
     const resetTarget = await insertPerson(withMfa());
     const grantTarget = await insertPerson(withMfa());
     const revokeTarget = await insertAdmin();
+    const roleGrantTarget = await insertPerson(withMfa());
+    const roleRevokeTarget = await insertPerson(withMfa());
+    await insertRoleGrant(roleRevokeTarget.id);
     const changes: Array<[string, () => Promise<Response>, string]> = [
       [
         "adminDisableAccount",
@@ -1432,6 +1849,23 @@ describe("audit rows of the changes", () => {
         grantTarget.id,
       ],
       ["adminRevokeAdmin", () => call("delete", `/v1/admin/admins/${revokeTarget.id}`), revokeTarget.id],
+      // PBE-091: the reconciliation role's grant and revoke.
+      [
+        "adminGrantReconciliationRole",
+        () =>
+          call("post", "/v1/admin/reconciliation-role", {
+            body: { email: roleGrantTarget.email, reason: REASON },
+          }),
+        roleGrantTarget.id,
+      ],
+      [
+        "adminRevokeReconciliationRole",
+        () =>
+          call("post", `/v1/admin/reconciliation-role/${roleRevokeTarget.id}/revoke`, {
+            body: { reason: REASON },
+          }),
+        roleRevokeTarget.id,
+      ],
     ];
 
     const written: Array<[string, number, string[], string[]]> = [];

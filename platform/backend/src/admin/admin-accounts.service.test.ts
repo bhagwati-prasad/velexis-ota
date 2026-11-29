@@ -1,10 +1,18 @@
 // The pure parts of the platform admin's account support (PBE-032): the status an account shows (KI-015,
 // FIX-W68-PLATFORM: the sign-in lockout writes `locked_until` and leaves `status` alone, so a running lockout is shown
 // as `locked`) and the mapping of a row to the search and detail answers. The search's filter by the same rule and the
-// routes are in test/integration/admin/admin-accounts.int.test.ts.
+// routes are in test/integration/admin/admin-accounts.int.test.ts. PBE-091 adds the order of the reconciliation role's
+// revoke (the OTA cut-off first), with every collaborator replaced by a recorder.
 import { describe, expect, it } from "vitest";
 import type { AdminAccountRecord } from "../auth/accounts.repository";
-import { adminAccountStatus, toAdminAccount, toAdminAccountSummary } from "./admin-accounts.service";
+import {
+  AdminAccountsService,
+  adminAccountStatus,
+  toAdminAccount,
+  toAdminAccountSummary,
+  toPlatformAdmin,
+} from "./admin-accounts.service";
+import { adminRolesOf, mayHoldAdminSession } from "./admin-auth.service";
 
 /** The Clock's time of these tests. */
 const NOW = new Date("2026-11-21T10:00:00.000Z");
@@ -87,5 +95,112 @@ describe("the account answers", () => {
     expect(toAdminAccount(lockedOut, later)).toEqual(
       expect.objectContaining({ status: "active", lockedUntil: at(10 * MINUTE_MS).toISOString() }),
     );
+  });
+});
+
+// PBE-091: the reconciliation role in the answers of the admins list and in who may hold an admin session.
+describe("the roles of a person on the platform admin surface", () => {
+  it("[PBE-091] answers platform_admin, then reconciliation, as the person has them", () => {
+    expect([
+      toPlatformAdmin(row({ is_platform_admin: true }), false).roles,
+      toPlatformAdmin(row(), true).roles,
+      toPlatformAdmin(row({ is_platform_admin: true }), true).roles,
+      adminRolesOf({ is_platform_admin: false }, false),
+    ]).toEqual([["platform_admin"], ["reconciliation"], ["platform_admin", "reconciliation"], []]);
+  });
+
+  it("[PBE-091 AC2] lets an active account with MFA hold an admin session only as a platform admin or a role holder", () => {
+    const account = (overrides: Partial<AdminAccountRecord> = {}) => ({
+      ...row({ mfa_enabled: true, ...overrides }),
+      mfa_secret_ciphertext: null,
+    });
+
+    expect([
+      mayHoldAdminSession(account({ is_platform_admin: true }), false),
+      mayHoldAdminSession(account(), true),
+      mayHoldAdminSession(account(), false),
+      mayHoldAdminSession(account({ mfa_enabled: false }), true),
+      mayHoldAdminSession(account({ status: "disabled" }), true),
+      mayHoldAdminSession(account({ deleted_at: NOW }), true),
+      mayHoldAdminSession(undefined, true),
+    ]).toEqual([true, true, false, false, false, false, false]);
+  });
+});
+
+// PBE-091 step 3: the revoke writes the OTA cut-off `staffdeny:acct:<accountId>` first, as adminDisableAccount does, and
+// only then ends the role row, revokes the admin sessions and writes the audit row, in one transaction. Every
+// collaborator is a recorder, so the test sees the order and what a failed cut-off leaves untouched.
+describe("adminRevokeReconciliationRole's order", () => {
+  const HOLDER = "acc_01JATESTRW0000000000000009";
+  const ADMIN = "acc_01JATESTRW0000000000000001";
+
+  function revokeWith(redisSet: () => Promise<unknown>) {
+    const calls: string[] = [];
+    const record =
+      <T>(name: string, value: T) =>
+      (): Promise<T> => {
+        calls.push(name);
+        return Promise.resolve(value);
+      };
+    const accounts = {
+      holdsStaffRole: record("read the role row", true),
+      lockAdminAccount: record("lock the account", row({ id: HOLDER, mfa_enabled: true })),
+      lockCurrentStaffRole: record("lock the role row", {
+        id: "psr_01JATESTRW0000000000000009",
+        granted_at: NOW,
+      }),
+      endStaffRole: record("end the role row", true),
+    };
+    const sessions = { revokeAllOfAccountForAudience: record("revoke the admin sessions", 1) };
+    const audit = { record: record("write the audit row", undefined) };
+    const redis = {
+      set: (key: string) => {
+        calls.push(`write ${key}`);
+        return redisSet();
+      },
+    };
+    const trx = { name: "the transaction" };
+    const db = { transaction: () => ({ execute: <T>(work: (t: typeof trx) => Promise<T>) => work(trx) }) };
+    const service = new AdminAccountsService(
+      accounts as never,
+      sessions as never,
+      {} as never,
+      audit as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { now: () => NOW } as never,
+      db as never,
+      redis as never,
+      {} as never,
+    );
+    return {
+      calls,
+      revoke: () => service.revokeReconciliationRole({ sub: ADMIN }, HOLDER, { reason: "Left the team." }),
+    };
+  }
+
+  it("[PBE-091 AC4] writes staffdeny:acct:<accountId> before the transaction ends the role row", async () => {
+    const { calls, revoke } = revokeWith(() => Promise.resolve("OK"));
+
+    await revoke();
+
+    expect(calls).toEqual([
+      "read the role row",
+      `write staffdeny:acct:${HOLDER}`,
+      "lock the account",
+      "lock the role row",
+      "end the role row",
+      "revoke the admin sessions",
+      "write the audit row",
+    ]);
+  });
+
+  it("[PBE-091 AC4] ends nothing, revokes nothing and audits nothing when the cut-off cannot be written", async () => {
+    const { calls, revoke } = revokeWith(() => Promise.reject(new Error("Redis is down")));
+
+    await expect(revoke()).rejects.toThrow("Redis is down");
+
+    expect(calls).toEqual(["read the role row", `write staffdeny:acct:${HOLDER}`]);
   });
 });

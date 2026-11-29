@@ -319,8 +319,9 @@ settlement-states
 - **No secrets in logs, jobs or audit rows**: tokens, passwords, TOTP secrets, recovery codes, Stripe keys, IBANs and
   e-mail links are on the `@velexis/logger` redaction list; secret e-mail variables travel only encrypted in the outbox.
 - **Admin.** MFA mandatory, refresh families of 12 h (refresh tokens idle 2 h), every change, sign-in and sensitive read
-  (payout reveal, audit export) audited with `actor_type = platform_admin` (plain reads are not); sensitive admin
-  operations need a step-up, some only conditionally (new Amadeus host or credentials on `adminUpdateAmadeusAccount`).
+  (payout reveal, audit export) audited with `actor_type = platform_admin` (plain reads are not; a
+  [[reconciliation-role]] holder's rows use `account`, PBE-091); sensitive admin operations need a step-up, some only
+  conditionally (new Amadeus host or credentials on `adminUpdateAmadeusAccount`).
 - **PCI.** The platform never handles card data; Stripe Checkout and the Customer Portal are redirects.
 
 ## Configuration

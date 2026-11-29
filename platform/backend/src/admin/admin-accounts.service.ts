@@ -29,14 +29,27 @@
 //   cut-off first, as for a disable; then one transaction: MFA off (secret erased, `version + 1`), recovery codes
 //   deleted, every session revoked (`admin`), the `auth.mfa_changed` e-mail queued, the audit row `account.mfa_reset`;
 //   after the commit an `account` invalidation.
-// - adminListAdmins: every account with `is_platform_admin`, by name.
+// - adminListAdmins: every account with `is_platform_admin` and every holder of the reconciliation role (PBE-091), by
+//   name, each with its `roles`.
 // - adminGrantAdmin (reason, step-up): the account of the address (`404`), not an admin yet (`409`, `already_admin`),
 //   with a verified address (`422`, `email_not_verified`), `active` (`account_not_active`) and MFA on
 //   (`mfa_not_enabled`), as `admin:grant` requires. Audit `admin.granted`.
 // - adminRevokeAdmin (step-up, optional reason): a platform admin (`404` otherwise), never the caller (`403`, `self`)
 //   nor the last active platform admin (`last_admin`). One transaction clears `is_platform_admin` (`version + 1`) and
 //   revokes the account's admin families (`admin`); its portal sessions stay. AdminAuthGuard re-reads the flag on every
-//   request, so its admin tokens stop working at once. Audit `admin.revoked`.
+//   request, so its admin tokens stop working at once. Audit `admin.revoked`. A holder of the reconciliation role signs
+//   in again for the role (PBE-091).
+// - adminGrantReconciliationRole (reason, step-up; PBE-091, PADR-0021 items 2 and 4): the account of the address
+//   (`404`), not holding the role yet (`409`, `already_holds_role`), with a verified address, `active` and MFA on, as
+//   adminGrantAdmin requires (`422`). One transaction writes the `platform_staff_roles` row (`psr_`, who granted it,
+//   when and the reason) and the audit row `reconciliation_role.granted`.
+// - adminRevokeReconciliationRole (reason, step-up; PBE-091): an account that holds the role (`404` otherwise, read
+//   before anything is written). The OTA cut-off `staffdeny:acct:<id>` is written first, as for a disable; then one
+//   transaction ends the role row (who revoked it and when), revokes the account's admin families (`admin`) when it is
+//   no platform admin (as adminRevokeAdmin does) and writes the audit row `reconciliation_role.revoked`.
+//   AdminAuthGuard reads the role row on every request, so the holder's next request is refused.
+//   The action names, the `409` reason and the audit details are Proposed (lead), made after the owner's go for wave
+//   74 and named in the wave's report, where the owner may change it.
 //
 // Disable and revoke lock every active platform admin first (in id order), then the target: two admins who disable or
 // revoke each other at the same time run one after the other, and the second sees that only one admin is left. The
@@ -61,13 +74,15 @@ import {
 } from "../auth/accounts.repository";
 import { SessionsRepository } from "../auth/sessions.repository";
 import type { AccessTokenClaims } from "../auth/token.service";
+import { RECONCILIATION_ROLE } from "../common/auth/admin-auth.guard";
 import { Clock } from "../common/clock";
 import { PLATFORM_DB, type PlatformDb } from "../common/database";
+import { IdGenerator } from "../common/ids";
 import { InvalidationPublisher, runInTransaction } from "../common/redis/invalidation.publisher";
 import { redisKeys, setKey } from "../common/redis/redis-keys";
 import { REDIS_CLIENT } from "../common/redis/redis.module";
 import { OutboxService } from "../notifications/outbox.service";
-import { isActiveAdmin } from "./admin-auth.service";
+import { adminRolesOf, isActiveAdmin } from "./admin-auth.service";
 
 export type AdminAccount = components["schemas"]["AdminAccount"];
 export type AdminAccountList = components["schemas"]["AdminAccountList"];
@@ -76,6 +91,7 @@ export type AdminAccountSummary = components["schemas"]["AdminAccountSummary"];
 export type PlatformAdmin = components["schemas"]["PlatformAdmin"];
 export type PlatformAdminList = components["schemas"]["PlatformAdminList"];
 export type GrantAdminRequest = components["schemas"]["GrantAdminRequest"];
+export type GrantReconciliationRoleRequest = components["schemas"]["GrantReconciliationRoleRequest"];
 export type AdminReasonRequest = components["schemas"]["AdminReasonRequest"];
 type AccountMembership = components["schemas"]["AccountMembership"];
 
@@ -155,14 +171,15 @@ export function toAdminAccountSummary(row: AdminAccountRecord, now: Date): Admin
   };
 }
 
-/** The API's `PlatformAdmin` of a row. */
-export function toPlatformAdmin(row: AdminAccountRecord): PlatformAdmin {
+/** The API's `PlatformAdmin` of a row, with its `roles` (`holdsReconciliationRole`: its role row, PBE-091). */
+export function toPlatformAdmin(row: AdminAccountRecord, holdsReconciliationRole: boolean): PlatformAdmin {
   return {
     accountId: row.id,
     email: row.email,
     fullName: row.full_name,
     mfaEnabled: row.mfa_enabled,
     lastLoginAt: iso(row.last_login_at),
+    roles: adminRolesOf(row, holdsReconciliationRole),
   };
 }
 
@@ -212,7 +229,7 @@ function forbidden(reason: "self" | "last_admin" | "platform_admin"): AppError<"
 }
 
 function conflict(
-  reason: "not_enabled" | "not_disabled" | "mfa_not_enabled" | "already_admin",
+  reason: "not_enabled" | "not_disabled" | "mfa_not_enabled" | "already_admin" | "already_holds_role",
 ): AppError<"CONFLICT"> {
   return new AppError("CONFLICT", { details: { reason } });
 }
@@ -241,6 +258,7 @@ export class AdminAccountsService {
     private readonly clock: Clock,
     @Inject(PLATFORM_DB) private readonly db: PlatformDb,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    private readonly ids: IdGenerator,
   ) {}
 
   /** adminListAccounts (see the file header). */
@@ -432,8 +450,8 @@ export class AdminAccountsService {
 
   /** adminListAdmins (see the file header). */
   async listAdmins(): Promise<PlatformAdminList> {
-    const rows = await this.accounts.listPlatformAdmins(this.db);
-    return { data: rows.map(toPlatformAdmin) };
+    const rows = await this.accounts.listPlatformStaff(this.db, RECONCILIATION_ROLE);
+    return { data: rows.map((row) => toPlatformAdmin(row, row.holds_role)) };
   }
 
   /** adminGrantAdmin (see the file header): RecentMfaGuard has checked the caller's step-up. */
@@ -474,7 +492,107 @@ export class AdminAccountsService {
       if (granted === undefined) {
         throw new AppError("NOT_FOUND");
       }
-      return toPlatformAdmin(granted);
+      return toPlatformAdmin(
+        granted,
+        await this.accounts.holdsStaffRole(trx, account.id, RECONCILIATION_ROLE),
+      );
+    });
+  }
+
+  /** adminGrantReconciliationRole (see the file header): RecentMfaGuard has checked the caller's step-up. */
+  async grantReconciliationRole(
+    caller: Caller,
+    request: GrantReconciliationRoleRequest,
+  ): Promise<PlatformAdmin> {
+    return runInTransaction(this.db, async (trx) => {
+      const identity = await this.accounts.findByEmail(trx, request.email);
+      // The account's lock orders two grants or a grant and a revoke of one account one after the other.
+      const account =
+        identity === undefined ? undefined : await this.accounts.lockMfaAccount(trx, identity.id);
+      if (identity === undefined || account === undefined || account.deleted_at !== null) {
+        throw new AppError("NOT_FOUND");
+      }
+      if ((await this.accounts.lockCurrentStaffRole(trx, account.id, RECONCILIATION_ROLE)) !== undefined) {
+        throw conflict("already_holds_role");
+      }
+      if (identity.email_verified_at === null || account.status === "pending_verification") {
+        throw unprocessable("email_not_verified");
+      }
+      if (account.status !== "active") {
+        throw unprocessable("account_not_active");
+      }
+      if (!account.mfa_enabled || account.mfa_secret_ciphertext === null) {
+        throw unprocessable("mfa_not_enabled");
+      }
+      const grantId = this.ids.new("psr");
+      await this.accounts.insertStaffRole(trx, {
+        id: grantId,
+        accountId: account.id,
+        role: RECONCILIATION_ROLE,
+        grantedByAccountId: caller.sub,
+        reason: request.reason,
+        now: this.clock.now(),
+      });
+      await this.audit.record(trx, {
+        actorType: "platform_admin",
+        actorAccountId: caller.sub,
+        action: "reconciliation_role.granted",
+        targetType: "account",
+        targetId: account.id,
+        before: { reconciliationRole: false },
+        after: { reconciliationRole: true },
+        details: { reason: request.reason, grantId },
+      });
+      const granted = await this.accounts.findAdminAccount(trx, account.id);
+      if (granted === undefined) {
+        throw new AppError("NOT_FOUND");
+      }
+      return toPlatformAdmin(granted, true);
+    });
+  }
+
+  /** adminRevokeReconciliationRole (see the file header): RecentMfaGuard has checked the caller's step-up. */
+  async revokeReconciliationRole(
+    caller: Caller,
+    accountId: string,
+    request: AdminReasonRequest,
+  ): Promise<void> {
+    // The refusal first, so a refused request writes no cut-off; the transaction checks it again under its locks.
+    if (!(await this.accounts.holdsStaffRole(this.db, accountId, RECONCILIATION_ROLE))) {
+      throw new AppError("NOT_FOUND");
+    }
+    const cutOff = await this.cutOffStaffSessions(accountId);
+    await runInTransaction(this.db, async (trx) => {
+      // The account's `FOR UPDATE` lock waits for any change of its session families in progress, as a disable does.
+      const account = await this.accounts.lockAdminAccount(trx, accountId);
+      const grant =
+        account === undefined
+          ? undefined
+          : await this.accounts.lockCurrentStaffRole(trx, accountId, RECONCILIATION_ROLE);
+      if (account === undefined || grant === undefined) {
+        throw new AppError("NOT_FOUND");
+      }
+      const now = this.clock.now();
+      await this.accounts.endStaffRole(trx, grant.id, caller.sub, now);
+      // A platform admin keeps its admin sessions; anyone else has no other reason to hold one.
+      const revokedFamilies = account.is_platform_admin
+        ? 0
+        : await this.sessions.revokeAllOfAccountForAudience(trx, accountId, "platform_admin", "admin", now);
+      await this.audit.record(trx, {
+        actorType: "platform_admin",
+        actorAccountId: caller.sub,
+        action: "reconciliation_role.revoked",
+        targetType: "account",
+        targetId: accountId,
+        before: { reconciliationRole: true },
+        after: { reconciliationRole: false },
+        details: {
+          reason: request.reason,
+          grantId: grant.id,
+          revokedFamilies,
+          staffDenyFrom: cutOff.toISOString(),
+        },
+      });
     });
   }
 

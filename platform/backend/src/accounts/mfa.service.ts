@@ -42,12 +42,14 @@
 //
 // The platform admin's sign-in (PBE-028, admin/admin-auth.service.ts) uses the same checks through `verifyChallenge`
 // with the `platform_admin` audience (a challenge of `adminSignIn` only; the account must still be an active platform
-// admin; a wrong code is audited as `admin.sign_in_failed`) and `verifyStepUpCode`; the admin's sessions are its own.
+// admin, or since PBE-091 an active holder of the reconciliation role, its `platform_staff_roles` row read now; a
+// wrong code is audited as `admin.sign_in_failed`) and `verifyStepUpCode`; the admin's sessions are its own.
 import { randomBytes } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types/platform";
 import { sha256Hex } from "@velexis/crypto";
 import { AppError } from "@velexis/errors";
+import { RECONCILIATION_ROLE } from "../common/auth/admin-auth.guard";
 import type { Redis } from "ioredis";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { authenticator } from "otplib";
@@ -255,9 +257,14 @@ const WRONG_CODE_ACTIONS = Object.freeze({
 
 /**
  * True when `account` may complete a sign-in challenge of `audience`: a portal account that may sign in, or for the
- * admin an `active` platform admin (PADR-0006 item 2); in both cases with MFA on and a stored secret.
+ * admin an `active` platform admin (PADR-0006 item 2) or holder of the reconciliation role (`holdsStaffRole`, PBE-091);
+ * in both cases with MFA on and a stored secret.
  */
-function mayCompleteChallenge(account: MfaAccount | undefined, audience: SessionAudience): boolean {
+function mayCompleteChallenge(
+  account: MfaAccount | undefined,
+  audience: SessionAudience,
+  holdsStaffRole: boolean,
+): boolean {
   if (account === undefined || account.deleted_at !== null || !account.mfa_enabled) {
     return false;
   }
@@ -266,7 +273,7 @@ function mayCompleteChallenge(account: MfaAccount | undefined, audience: Session
   }
   return audience === "portal"
     ? maySignIn(account.status)
-    : account.status === "active" && account.is_platform_admin;
+    : account.status === "active" && (account.is_platform_admin || holdsStaffRole);
 }
 
 @Injectable()
@@ -449,7 +456,13 @@ export class MfaService implements MfaVerification {
       throw new AppError("MFA_CHALLENGE_INVALID");
     }
     const account = await this.accounts.findMfaAccount(this.db, accountId);
-    if (account === undefined || !mayCompleteChallenge(account, audience)) {
+    // PBE-091: the role row only matters for an admin challenge of an account that is no platform admin.
+    const holdsStaffRole =
+      audience === "platform_admin" &&
+      account !== undefined &&
+      !account.is_platform_admin &&
+      (await this.accounts.holdsStaffRole(this.db, account.id, RECONCILIATION_ROLE));
+    if (account === undefined || !mayCompleteChallenge(account, audience, holdsStaffRole)) {
       await this.challenges.delete(token);
       throw new AppError("MFA_CHALLENGE_INVALID");
     }

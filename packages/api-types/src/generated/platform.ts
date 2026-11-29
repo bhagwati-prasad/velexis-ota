@@ -1697,7 +1697,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in to the platform admin with e-mail and password
-         * @description The password step of the admin sign-in (PADR-0006 item 2). Checks the lock-out, then the password, then that the account is an active, verified platform admin. A wrong e-mail address, a wrong password and an account that is not an active platform admin all give the same `401 INVALID_CREDENTIALS` in the same time. A platform admin without MFA gets `403 MFA_REQUIRED`, only after a correct password, and turns MFA on in the portal first. Five consecutive failures lock the account for 15 minutes (`423 ACCOUNT_LOCKED` with `Retry-After`), as on the portal. 10 sign-ins per end-user IP per minute.
+         * @description The password step of the admin sign-in (PADR-0006 item 2). Checks the lock-out, then the password, then that the account is an active, verified platform admin or holds the reconciliation role (PBE-091, PADR-0021 item 4: `platform_staff_roles`). A wrong e-mail address, a wrong password and an account that is neither all give the same `401 INVALID_CREDENTIALS` in the same time. A platform admin or role holder without MFA gets `403 MFA_REQUIRED`, only after a correct password, and turns MFA on in the portal first. Five consecutive failures lock the account for 15 minutes (`423 ACCOUNT_LOCKED` with `Retry-After`), as on the portal. 10 sign-ins per end-user IP per minute.
          *
          *     The answer is always an MFA challenge: a TOTP or recovery code is required on **every** admin sign-in, and `adminVerifyMfa` completes it within 5 minutes. A challenge of the portal's `signIn` is never accepted by `adminVerifyMfa`, nor this one by the portal's `verifyMfa`.
          */
@@ -1721,7 +1721,7 @@ export interface paths {
          * Complete an admin sign-in with a TOTP or recovery code
          * @description Completes the challenge of `adminSignIn` with a TOTP code (6 digits, ±1 time step, each code accepted once) or with one unused recovery code, which is then used up. A challenge allows 5 attempts and lives 5 minutes; after that, for an unknown token, or for a challenge of the portal's `signIn`, the answer is `401 MFA_CHALLENGE_INVALID` and the admin signs in again. 10 attempts per account per 10 minutes.
          *
-         *     Success creates a refresh family with `audience = 'platform_admin'`, a 12-hour absolute lifetime and `mfa_verified_at` set, so the access token carries `mfa_at`; each refresh token expires after 2 idle hours. Writes an audit row. The admin server moves the tokens into its own httpOnly cookies at once.
+         *     Success creates a refresh family with `audience = 'platform_admin'`, a 12-hour absolute lifetime and `mfa_verified_at` set, so the access token carries `mfa_at`; each refresh token expires after 2 idle hours. Writes an audit row: `actor_type = 'platform_admin'` for a platform admin, `account` for a reconciliation role holder who is no platform admin (PBE-091). The admin server moves the tokens into its own httpOnly cookies at once. `admin.roles` says what the person may do.
          */
         post: operations["adminVerifyMfa"];
         delete?: never;
@@ -1741,7 +1741,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate the admin refresh token
-         * @description Exchanges an admin refresh token for a new access token and a new refresh token of the same family; the presented token is used up. Presenting a token that was already rotated revokes the whole family (`401 REFRESH_TOKEN_REUSED`). An unknown, revoked or idle-expired token, a family past its 12-hour absolute lifetime, and any portal refresh token answer `401 REFRESH_TOKEN_INVALID`: only `platform_admin` families refresh here, and admin families never refresh through the portal's `refreshSession`. The new access token copies `mfa_at` from the family.
+         * @description Exchanges an admin refresh token for a new access token and a new refresh token of the same family; the presented token is used up. Presenting a token that was already rotated revokes the whole family (`401 REFRESH_TOKEN_REUSED`). An unknown, revoked or idle-expired token, a family past its 12-hour absolute lifetime, and any portal refresh token answer `401 REFRESH_TOKEN_INVALID`: only `platform_admin` families refresh here, and admin families never refresh through the portal's `refreshSession`. The new access token copies `mfa_at` from the family. An account that is no longer an active platform admin or reconciliation role holder with MFA cannot refresh (`401 REFRESH_TOKEN_INVALID`): a role holder's `403 FORBIDDEN` on another admin operation never ends the session, a revoke does (PBE-091).
          */
         post: operations["adminRefresh"];
         delete?: never;
@@ -1761,7 +1761,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm a sensitive admin action with a fresh TOTP code
-         * @description Admin operations marked `x-mfa-step-up` need a TOTP verification within the last 15 minutes (`401 REAUTH_REQUIRED` otherwise). A valid code answers a new access token of the same family with `mfa_at` set to now and updates the family's `mfa_verified_at`. The session also carries a new refresh token of the family, which replaces the current one as on `adminRefresh`. A code already used in the same 30-second step is refused (`401 MFA_CODE_INVALID`). 10 attempts per account per 10 minutes.
+         * @description Admin operations marked `x-mfa-step-up` need a TOTP verification within the last 15 minutes (`401 REAUTH_REQUIRED` otherwise). A valid code answers a new access token of the same family with `mfa_at` set to now and updates the family's `mfa_verified_at`. The session also carries a new refresh token of the family, which replaces the current one as on `adminRefresh`. A code already used in the same 30-second step is refused (`401 MFA_CODE_INVALID`). 10 attempts per account per 10 minutes. It serves a reconciliation role holder who is no platform admin too (`x-also-scopes`, PBE-091).
          */
         post: operations["adminStepUp"];
         delete?: never;
@@ -1781,7 +1781,7 @@ export interface paths {
         put?: never;
         /**
          * Sign out of the platform admin
-         * @description Revokes the admin refresh family of the given refresh token. A token that is unknown, already revoked, of a portal family or of another account changes nothing, and the answer is still `204`. The access token stays valid until it expires (15 minutes at most); the admin server deletes its cookies at once.
+         * @description Revokes the admin refresh family of the given refresh token. A token that is unknown, already revoked, of a portal family or of another account changes nothing, and the answer is still `204`. The access token stays valid until it expires (15 minutes at most); the admin server deletes its cookies at once. It serves a reconciliation role holder who is no platform admin too (`x-also-scopes`, PBE-091).
          */
         post: operations["adminSignOut"];
         delete?: never;
@@ -1799,7 +1799,7 @@ export interface paths {
         };
         /**
          * Get the signed-in platform admin
-         * @description The signed-in platform admin (id, e-mail address and name) and the milestone switches of PADR-0015 in `features`, the same object as in the portal's `getMe`. The admin cannot call the portal-scoped `getMe`, and the backend is the only source of the switches (PADR-0015 item 3), so the admin hides the M5 areas from this answer.
+         * @description The signed-in platform admin (id, e-mail address and name) and the milestone switches of PADR-0015 in `features`, the same object as in the portal's `getMe`. The admin cannot call the portal-scoped `getMe`, and the backend is the only source of the switches (PADR-0015 item 3), so the admin hides the M5 areas from this answer. It serves a reconciliation role holder who is no platform admin too (`x-also-scopes`, PBE-091): `roles` says whether the caller is a platform admin, holds the role, or both, as read now.
          */
         get: operations["adminGetMe"];
         put?: never;
@@ -3388,8 +3388,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the platform admins
-         * @description Every account with `is_platform_admin = true`, by name. The list is short, so it is not paginated.
+         * List the platform admins and the reconciliation role holders
+         * @description Every account with `is_platform_admin = true` and every account that holds the reconciliation role now (a `platform_staff_roles` row that is not revoked, PBE-091), by name; `roles` says which. The list is short, so it is not paginated.
          */
         get: operations["adminListAdmins"];
         put?: never;
@@ -3425,6 +3425,52 @@ export interface paths {
          * @description Takes the platform admin rights away from an account. Needs a TOTP step-up within the last 15 minutes (PADR-0006 item 4). One transaction clears `is_platform_admin` and revokes the account's admin sessions; because the admin guard re-reads the account on every request, its admin tokens stop working at once (PADR-0006 item 3). Portal sessions are unaffected. The optional `reason` goes into the audit row. `403 FORBIDDEN` for the caller's own account (`details.reason = self`) or the last active platform admin (`details.reason = last_admin`); an account that is not a platform admin answers `404 NOT_FOUND`.
          */
         delete: operations["adminRevokeAdmin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/reconciliation-role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Grant the reconciliation role
+         * @description Gives an existing account the reconciliation role of PADR-0021 (items 2 and 4), with a written `reason` of 5–500 characters after trimming that the role row and the audit row keep. Needs a TOTP step-up within the last 15 minutes, as `adminGrantAdmin` does (PADR-0006 item 4). The account must be `active`, with a verified e-mail address and MFA enabled, because every admin sign-in asks for a TOTP code: otherwise `422 UNPROCESSABLE` with `details.reason` `account_not_active`, `email_not_verified` or `mfa_not_enabled`. No account with the e-mail address answers `404 NOT_FOUND`; an account that holds the role already answers `409 CONFLICT` (`details.reason = already_holds_role`). One transaction writes the `platform_staff_roles` row (who granted it, when and why) and the audit row `reconciliation_role.granted`. The holder then signs in on the admin host; a holder who is no platform admin may call only adminGetMe, adminStepUp and adminSignOut of the platform admin operations, and the operations of the scope `platform_reconciliation`. A platform admin may hold the role too. Portal sessions are unaffected.
+         */
+        post: operations["adminGrantReconciliationRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/reconciliation-role/{accountId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The account (`id` of `adminListAccounts`); an unknown id answers `404 NOT_FOUND`.
+                 * @example acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                 */
+                accountId: components["parameters"]["AdminAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke the reconciliation role
+         * @description Takes the reconciliation role away from an account, with a written `reason` of 5–500 characters after trimming that the audit row keeps. Needs a TOTP step-up within the last 15 minutes (PADR-0006 item 4). The OTA cut-off `staffdeny:acct:<accountId>` is written first, as adminDisableAccount does (architecture §6.4), so the OTA backend ends the account's OTA admin staff sessions and refuses a handoff it would redeem. Then one transaction ends the `platform_staff_roles` row (who revoked it and when), revokes the account's admin sessions when it is no platform admin (its portal sessions stay; a platform admin keeps its admin sessions) and writes the audit row `reconciliation_role.revoked`. The guard reads the role row on every request, so the holder's next request is refused. An account that does not hold the role answers `404 NOT_FOUND` and nothing is written, the cut-off included.
+         */
+        post: operations["adminRevokeReconciliationRole"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4966,13 +5012,20 @@ export interface components {
             refreshTokenExpiresAt: string;
             admin: components["schemas"]["AdminMe"];
         };
-        /** @description The signed-in platform admin and the milestone switches of PADR-0015 (the `features` of the portal's getMe), which the admin reads to hide the M5 areas. */
+        /** @description The signed-in platform admin or reconciliation role holder (PBE-091), with `roles`, and the milestone switches of PADR-0015 (the `features` of the portal's getMe), which the admin reads to hide the M5 areas. */
         AdminMe: {
             id: components["schemas"]["AccountId"];
             email: components["schemas"]["EmailAddress"];
             fullName: string;
             features: components["schemas"]["MilestoneFeatures"];
+            /** @description What the person may do on the platform admin surface, read on each request (PBE-091): `platform_admin` (`is_platform_admin`) and `reconciliation` (a `platform_staff_roles` row that is not revoked, PADR-0021 item 4), in that order; a person may have both. The API always answers it; the schema does not require it, so that clients written before PBE-091 stay valid. */
+            roles?: components["schemas"]["AdminRole"][];
         };
+        /**
+         * @description A kind of Velexis staff on the platform admin surface: `platform_admin` (PADR-0006) or `reconciliation`, the reconciliation role of PADR-0021 item 4 (PBE-091).
+         * @enum {string}
+         */
+        AdminRole: "platform_admin" | "reconciliation";
         /** @description The counters of the admin home page. The M5 counters are always present and `null` while their milestone switch is off (PADR-0015). */
         AdminDashboard: {
             /** @description The number of OTAs in each status, zero included. */
@@ -5344,7 +5397,7 @@ export interface components {
             createdAt: string;
         };
         /**
-         * @description Who acted: `account` (a portal user), `platform_admin` (Velexis staff in the admin), `api_key` or `system` (a job or a CLI command run on the VM).
+         * @description Who acted: `account` (a portal user, or a reconciliation role holder in the admin, PBE-091: the CHECK of `platform_audit_log.actor_type` has no value for the role), `platform_admin` (a platform admin in the admin), `api_key` or `system` (a job or a CLI command run on the VM).
          * @enum {string}
          */
         AuditActorType: "account" | "platform_admin" | "api_key" | "system";
@@ -6240,20 +6293,27 @@ export interface components {
             /** @description The last 50 audit rows the account acted in or that target it, newest first. */
             recentAudit: components["schemas"]["AuditEntry"][];
         };
-        /** @description A platform admin. */
+        /** @description A platform admin or a holder of the reconciliation role (PBE-091); `roles` says which, or both. */
         PlatformAdmin: {
             accountId: components["schemas"]["AccountId"];
             email: components["schemas"]["EmailAddress"];
             fullName: string;
-            /** @description Always true for an admin who can sign in (PADR-0006 item 2). */
+            /** @description Always true for an admin or role holder who can sign in (PADR-0006 item 2). */
             mfaEnabled: boolean;
             /** Format: date-time */
             lastLoginAt: string | null;
+            /** @description What the person may do on the platform admin surface, read on each request (PBE-091): `platform_admin` (`is_platform_admin`) and `reconciliation` (a `platform_staff_roles` row that is not revoked, PADR-0021 item 4), in that order; a person may have both. The API always answers it; the schema does not require it, so that clients written before PBE-091 stay valid. */
+            roles?: components["schemas"]["AdminRole"][];
         };
         PlatformAdminList: {
             data: components["schemas"]["PlatformAdmin"][];
         };
         GrantAdminRequest: {
+            email: components["schemas"]["EmailAddress"];
+            reason: components["schemas"]["AdminReason"];
+        };
+        /** @description The account to give the reconciliation role, by e-mail address, and why (PBE-091). */
+        GrantReconciliationRoleRequest: {
             email: components["schemas"]["EmailAddress"];
             reason: components["schemas"]["AdminReason"];
         };
@@ -6557,7 +6617,17 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description The action would lock Velexis out of its admin: it targets the caller's own account (`details.reason = self`) or the last active platform admin (`details.reason = last_admin`). Possible codes: FORBIDDEN. */
+        /** @description The caller holds the reconciliation role but is no platform admin (`details.reason = platform_admin_required`, PBE-091): only adminGetMe, adminStepUp and adminSignOut serve such a caller on the platform admin surface. The session stays. Possible codes: FORBIDDEN. */
+        AdminPlatformAdminRequired: {
+            headers: {
+                "X-Request-Id": components["headers"]["X-Request-Id"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description The action would lock Velexis out of its admin: it targets the caller's own account (`details.reason = self`) or the last active platform admin (`details.reason = last_admin`). A reconciliation role holder who is no platform admin gets it too, with `details.reason = platform_admin_required` (PBE-091). Possible codes: FORBIDDEN. */
         AdminSelfOrLastAdminForbidden: {
             headers: {
                 "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -10881,7 +10951,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationFailed"];
-            /** @description Wrong e-mail address or password, or the account is not an active platform admin (the same answer for all). Possible codes: INVALID_CREDENTIALS. */
+            /** @description Wrong e-mail address or password, or the account is neither an active platform admin nor a holder of the reconciliation role (the same answer for all). Possible codes: INVALID_CREDENTIALS. */
             401: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -10891,7 +10961,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The password is right, but the platform admin has no MFA; turn it on in the portal first. Possible codes: MFA_REQUIRED. */
+            /** @description The password is right, but the platform admin or reconciliation role holder has no MFA; turn it on in the portal first. Possible codes: MFA_REQUIRED. */
             403: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -11084,7 +11154,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The signed-in platform admin. */
+            /** @description The signed-in platform admin or reconciliation role holder. */
             200: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -11119,6 +11189,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
@@ -11189,6 +11260,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -11412,6 +11484,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -11460,6 +11533,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             412: components["responses"]["PreconditionFailed"];
             429: components["responses"]["RateLimited"];
@@ -11503,6 +11577,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description Only an active OTA can be suspended (`details.reason = not_active`). Possible codes: CONFLICT. */
             409: {
@@ -11554,6 +11629,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The OTA is not suspended, or a billing suspension has no `trialing` or `active` subscription to resume with (`details.reason`). Possible codes: CONFLICT. */
             409: {
@@ -11624,6 +11700,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description A `migrate` job of the OTA is queued or running, or the OTA has no schema yet (`details.reason`). Possible codes: CONFLICT. */
             409: {
@@ -11686,6 +11763,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The connection cannot take this status (`details.reason`). Possible codes: CONFLICT. */
             409: {
@@ -11787,6 +11865,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The connection holds the OTA's own credentials (`details.reason = own_connection`), or the OTA is not active (`details.status`). Possible codes: CONFLICT, TENANT_NOT_ACTIVE. */
             409: {
@@ -11860,6 +11939,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description Switching the source on: the OTA has no connection on this Velexis Amadeus source (`details.reason = no_connection`), or its connection of the supplier and environment is on another source (`details.reason = other_source`). Possible codes: CONFLICT. */
             409: {
@@ -11917,6 +11997,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -11978,6 +12059,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -12047,6 +12129,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -12097,6 +12180,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The job is not `failed`, a job of its kind is queued or running for the OTA, or the OTA of a `provision` job is not `failed`. Possible codes: PROVISIONING_NOT_RETRYABLE. */
             409: {
@@ -12166,6 +12250,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description Only a queued job can be canceled (`details.reason = not_queued`). Possible codes: CONFLICT. */
             409: {
@@ -12234,6 +12319,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
             503: components["responses"]["ServiceUnavailable"];
@@ -12285,6 +12371,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -12321,7 +12408,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
-            /** @description OTA queues are view-only in the platform admin (`details.reason = ota_queue`). Possible codes: FORBIDDEN. */
+            /** @description OTA queues are view-only in the platform admin (`details.reason = ota_queue`). A reconciliation role holder who is no platform admin gets it too, with `details.reason = platform_admin_required` (PBE-091). Possible codes: FORBIDDEN. */
             403: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -12438,6 +12525,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -12497,6 +12585,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             /** @description A plan with this code exists (`details.reason = code_taken`). Possible codes: CONFLICT. */
             409: {
                 headers: {
@@ -12549,6 +12638,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description Another plan links this Stripe price (`details.reason = stripe_price_taken`). Possible codes: CONFLICT. */
             409: {
@@ -12593,6 +12683,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -12661,6 +12752,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -12693,6 +12785,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -12764,6 +12857,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The subscription is billed by Stripe, or the change would give the OTA a second current subscription (`details.reason`). Possible codes: CONFLICT. */
             409: {
@@ -12840,6 +12934,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The subscription is a manual one (`details.reason = manual`), has no Stripe subscription yet (`not_linked`), or billing sync cannot apply it (`details.reason` is the failure's code in lower case, for example `unknown_price`). Possible codes: CONFLICT. */
             409: {
@@ -12968,6 +13063,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -13039,6 +13135,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -13068,6 +13165,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The event is not `failed` or `ignored` (`details.reason` is its status: `processing`, `received` or `processed`). Possible codes: CONFLICT. */
             409: {
@@ -13164,6 +13262,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -13237,6 +13336,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -13279,6 +13379,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The source is an OTA's own (`details.reason = own_source`). Possible codes: CONFLICT. */
             409: {
@@ -13338,6 +13439,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -13397,6 +13499,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminStepUpUnauthorized"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             /** @description The environment already has a Velexis Amadeus account (`details.reason = environment_exists`). Possible codes: CONFLICT. */
             409: {
                 headers: {
@@ -13469,6 +13572,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminStepUpUnauthorized"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             412: components["responses"]["PreconditionFailed"];
             429: components["responses"]["RateLimited"];
@@ -13500,6 +13604,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -13579,6 +13684,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -13658,6 +13764,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -13706,6 +13813,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             412: components["responses"]["PreconditionFailed"];
             429: components["responses"]["RateLimited"];
@@ -13788,6 +13896,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The office is not available, or the OTA uses its own credentials or already has an assigned office (`details.reason`). Possible codes: AMADEUS_OFFICE_UNAVAILABLE, CONFLICT. */
             409: {
@@ -13856,6 +13965,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The office backs an active `velexis` connection, or is not assigned to an OTA (`details.reason`). Possible codes: CONFLICT. */
             409: {
@@ -13923,6 +14033,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description Only an available office can be retired (`details.reason = not_available`). Possible codes: CONFLICT. */
             409: {
@@ -13987,6 +14098,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -14047,6 +14159,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -14134,6 +14247,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -14170,6 +14284,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -14204,6 +14319,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -14317,6 +14433,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -14358,6 +14475,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -14462,6 +14580,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["SettlementStateInvalid"];
             /** @description The amount has more decimals than the statement's currency has minor units (`details.reason = amount_precision`, with `details.path`, `details.currency` and `details.decimals`); nothing is written. Possible codes: UNPROCESSABLE. */
@@ -14512,6 +14631,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminStepUpUnauthorized"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["SettlementStateInvalid"];
             412: components["responses"]["PreconditionFailed"];
@@ -14621,6 +14741,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminStepUpUnauthorized"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["SettlementStateInvalid"];
             412: components["responses"]["PreconditionFailed"];
@@ -14723,6 +14844,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["SettlementStateInvalid"];
             429: components["responses"]["RateLimited"];
@@ -14757,6 +14879,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -14799,6 +14922,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminStepUpUnauthorized"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -14842,6 +14966,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             412: components["responses"]["PreconditionFailed"];
             429: components["responses"]["RateLimited"];
@@ -14928,6 +15053,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -14957,6 +15083,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -14997,6 +15124,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The domain is an OTA's sub-domain (`details.reason = subdomain`). Possible codes: CONFLICT. */
             409: {
@@ -15065,6 +15193,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -15149,6 +15278,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -15280,6 +15410,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description Only a disabled account can be enabled (`details.reason = not_disabled`). Possible codes: CONFLICT. */
             409: {
@@ -15322,6 +15453,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -15382,7 +15514,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminStepUpUnauthorized"];
-            /** @description The account is a platform admin (`details.reason = platform_admin`); revoke the admin rights first. Possible codes: FORBIDDEN. */
+            /** @description The account is a platform admin (`details.reason = platform_admin`); revoke the admin rights first. A reconciliation role holder who is no platform admin gets it too, with `details.reason = platform_admin_required` (PBE-091). Possible codes: FORBIDDEN. */
             403: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -15416,7 +15548,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The platform admins. */
+            /** @description The platform admins and the reconciliation role holders. */
             200: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -15427,11 +15559,24 @@ export interface operations {
                      * @example {
                      *       "data": [
                      *         {
+                     *           "accountId": "acc_01JB0F5G9J3M7Q1T5W9Z3C7F1H",
+                     *           "email": "jonas.dahl@velexis.example.com",
+                     *           "fullName": "Jonas Dahl",
+                     *           "mfaEnabled": true,
+                     *           "lastLoginAt": "2026-10-28T08:02:19Z",
+                     *           "roles": [
+                     *             "reconciliation"
+                     *           ]
+                     *         },
+                     *         {
                      *           "accountId": "acc_01JA2YQ3M7R1T5W9Z3C7F1H5K9",
                      *           "email": "lena.holm@velexis.example.com",
                      *           "fullName": "Lena Holm",
                      *           "mfaEnabled": true,
-                     *           "lastLoginAt": "2026-10-22T07:41:03Z"
+                     *           "lastLoginAt": "2026-10-22T07:41:03Z",
+                     *           "roles": [
+                     *             "platform_admin"
+                     *           ]
                      *         }
                      *       ]
                      *     }
@@ -15440,6 +15585,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -15476,7 +15622,10 @@ export interface operations {
                      *       "email": "jonas.dahl@velexis.example.com",
                      *       "fullName": "Jonas Dahl",
                      *       "mfaEnabled": true,
-                     *       "lastLoginAt": "2026-10-28T08:02:19Z"
+                     *       "lastLoginAt": "2026-10-28T08:02:19Z",
+                     *       "roles": [
+                     *         "platform_admin"
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["PlatformAdmin"];
@@ -15484,6 +15633,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminStepUpUnauthorized"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             /** @description The account is already a platform admin (`details.reason = already_admin`). Possible codes: CONFLICT. */
             409: {
@@ -15541,6 +15691,115 @@ export interface operations {
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminStepUpUnauthorized"];
             403: components["responses"]["AdminSelfOrLastAdminForbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminGrantReconciliationRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "email": "mira.berg@velexis.example.com",
+                 *       "reason": "Mira answers PKFare's settlement questions from 2026-12-01 on."
+                 *     }
+                 */
+                "application/json": components["schemas"]["GrantReconciliationRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description The person, who now holds the reconciliation role. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "accountId": "acc_01JB0H7K1M5Q9T3W7Z1C5F9H3K",
+                     *       "email": "mira.berg@velexis.example.com",
+                     *       "fullName": "Mira Berg",
+                     *       "mfaEnabled": true,
+                     *       "lastLoginAt": "2026-11-27T10:14:52Z",
+                     *       "roles": [
+                     *         "reconciliation"
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["PlatformAdmin"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminStepUpUnauthorized"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
+            404: components["responses"]["NotFound"];
+            /** @description The account holds the reconciliation role already (`details.reason = already_holds_role`). Possible codes: CONFLICT. */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The account is not active, its e-mail address is not verified, or it has no MFA (`details.reason`). Possible codes: UNPROCESSABLE. */
+            422: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminRevokeReconciliationRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The account (`id` of `adminListAccounts`); an unknown id answers `404 NOT_FOUND`.
+                 * @example acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                 */
+                accountId: components["parameters"]["AdminAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "reason": "Mira moved to the sales team on 2027-01-31."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The account no longer holds the reconciliation role. */
+            204: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminStepUpUnauthorized"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
@@ -15638,6 +15897,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -15703,6 +15963,7 @@ export interface operations {
             };
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };

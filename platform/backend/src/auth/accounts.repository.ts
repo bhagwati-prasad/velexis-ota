@@ -15,14 +15,22 @@
 // shows, so they add one to `version`, as `grantPlatformAdmin` (the admin bootstrap, PBE-028) does.
 //
 // The platform admin's account support (PBE-032, admin/admin-accounts.service.ts) reads accounts as `AdminAccount`
-// shows them (`searchForAdmin`, `findAdminAccount`, `lockAdminAccount`, `listPlatformAdmins`) and changes their status
+// shows them (`searchForAdmin`, `findAdminAccount`, `lockAdminAccount`, `listPlatformStaff`) and changes their status
 // (`setStatus`, `version + 1`), their lockout (`clearLockout`, bookkeeping like the sign-in counters, so `version`
 // stays) and their admin flag (`revokePlatformAdmin`, `version + 1`). `lockActivePlatformAdmins` locks every active
 // platform admin, so two admins who disable or revoke each other at the same time run one after the other and never
 // leave Velexis without an admin.
+//
+// The staff roles (PBE-091, PADR-0021 item 4): `platform_staff_roles` (platform migration 0007, PBE-090) holds one row
+// per grant of a role to an account; a revoke ends the row, which stays as the history. The reconciliation role's
+// grant (`insertStaffRole`) and revoke (`lockCurrentStaffRole`, `endStaffRole`) run in the admin's transactions, the
+// sign-in steps read whether an account holds the role now (`holdsStaffRole`), and `listPlatformStaff` reads the
+// platform admins and the role holders for adminListAdmins. A grant changes nothing the `Account` shows, so `version`
+// stays. No row is ever deleted.
 import { Injectable } from "@nestjs/common";
 import { sql, type PlatformDatabase, type Selectable } from "@velexis/db";
 import type { PlatformTransaction } from "../audit/audit.repository";
+import type { StaffRole } from "../common/auth/admin-auth.guard";
 import { MEMBER_VISIBLE_TENANT_STATUSES } from "../common/auth/tenant-role.guard";
 import type { PlatformDb } from "../common/database";
 
@@ -239,6 +247,26 @@ const ADMIN_ACCOUNT_COLUMNS = [
   "version",
   "deleted_at",
 ] as const;
+
+/** A platform admin or staff role holder as adminListAdmins lists them: the account, and whether it holds the role. */
+export type StaffAccountRecord = AdminAccountRecord & { readonly holds_role: boolean };
+
+/** A grant of a staff role to write (PBE-091): its id (`psr_`), who granted it, when and why. */
+export interface NewStaffRoleGrant {
+  readonly id: string;
+  readonly accountId: string;
+  readonly role: StaffRole;
+  readonly grantedByAccountId: string;
+  /** The trimmed reason of 5 to 500 characters (the request validation trims it). */
+  readonly reason: string;
+  readonly now: Date;
+}
+
+/** The current grant of a staff role, as a revoke reads it. */
+export interface CurrentStaffRoleGrant {
+  readonly id: string;
+  readonly granted_at: Date;
+}
 
 /** The filters of the admin's account search. */
 export interface AdminAccountSearch {
@@ -832,12 +860,98 @@ export class AccountsRepository {
     return updated !== undefined;
   }
 
-  /** Every account with `is_platform_admin`, by name (then id), read on `db` (adminListAdmins). */
-  async listPlatformAdmins(db: PlatformTransaction | PlatformDb): Promise<AdminAccountRecord[]> {
+  /**
+   * True when `accountId` holds `role` now: a `platform_staff_roles` row of the account and role that is not revoked,
+   * read on `db` (PBE-091: the admin sign-in steps, adminGetMe and the admin lists). Never cached.
+   */
+  async holdsStaffRole(
+    db: PlatformTransaction | PlatformDb,
+    accountId: string,
+    role: StaffRole,
+  ): Promise<boolean> {
+    const row = await db
+      .selectFrom("platform.platform_staff_roles")
+      .select("id")
+      .where("account_id", "=", accountId)
+      .where("role", "=", role)
+      .where("revoked_at", "is", null)
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
+  /**
+   * The current grant of `role` to `accountId`, locked for the rest of `trx` (`FOR UPDATE`); `undefined` when the
+   * account does not hold the role now (PBE-091, the revoke).
+   */
+  async lockCurrentStaffRole(
+    trx: PlatformTransaction,
+    accountId: string,
+    role: StaffRole,
+  ): Promise<CurrentStaffRoleGrant | undefined> {
+    return trx
+      .selectFrom("platform.platform_staff_roles")
+      .select(["id", "granted_at"])
+      .where("account_id", "=", accountId)
+      .where("role", "=", role)
+      .where("revoked_at", "is", null)
+      .forUpdate()
+      .executeTakeFirst();
+  }
+
+  /**
+   * Writes the grant `grant`, in `trx` (PBE-091). The partial unique index `platform_staff_roles_current_uq` allows one
+   * current grant of a role per account; the caller locks the account and checks for one first.
+   */
+  async insertStaffRole(trx: PlatformTransaction, grant: NewStaffRoleGrant): Promise<void> {
+    await trx
+      .insertInto("platform.platform_staff_roles")
+      .values({
+        id: grant.id,
+        account_id: grant.accountId,
+        role: grant.role,
+        granted_by_account_id: grant.grantedByAccountId,
+        granted_at: grant.now,
+        grant_reason: grant.reason,
+      })
+      .execute();
+  }
+
+  /**
+   * Ends the grant `grantId` at `now`, revoked by `revokedByAccountId`, in `trx` (PBE-091). Returns `false` when it was
+   * ended already (nothing changed). The row stays: it is the history of who held the role.
+   */
+  async endStaffRole(
+    trx: PlatformTransaction,
+    grantId: string,
+    revokedByAccountId: string,
+    now: Date,
+  ): Promise<boolean> {
+    const updated = await trx
+      .updateTable("platform.platform_staff_roles")
+      .set({ revoked_by_account_id: revokedByAccountId, revoked_at: now })
+      .where("id", "=", grantId)
+      .where("revoked_at", "is", null)
+      .returning("id")
+      .executeTakeFirst();
+    return updated !== undefined;
+  }
+
+  /**
+   * Every platform admin and every account that holds `role` now, by name (then id), each with `holds_role`, read on
+   * `db` (adminListAdmins, PBE-091).
+   */
+  async listPlatformStaff(
+    db: PlatformTransaction | PlatformDb,
+    role: StaffRole,
+  ): Promise<StaffAccountRecord[]> {
+    const current = sql<boolean>`EXISTS (
+      SELECT 1 FROM platform.platform_staff_roles AS grants
+      WHERE grants.account_id = accounts.id AND grants.role = ${role} AND grants.revoked_at IS NULL
+    )`;
     return db
-      .selectFrom("platform.accounts")
-      .select(ADMIN_ACCOUNT_COLUMNS)
-      .where("is_platform_admin", "=", true)
+      .selectFrom("platform.accounts as accounts")
+      .select([...ADMIN_ACCOUNT_COLUMNS, current.as("holds_role")])
+      .where((eb) => eb.or([eb("is_platform_admin", "=", true), current]))
       .orderBy("full_name")
       .orderBy("id")
       .execute();

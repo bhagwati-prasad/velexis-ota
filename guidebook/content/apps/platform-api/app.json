@@ -1041,7 +1041,7 @@
       "method": "GET",
       "path": "/v1/admin/admins",
       "operationId": "adminListAdmins",
-      "purpose": "List the platform admins [Admin accounts; platform_admin]"
+      "purpose": "List the platform admins and the reconciliation role holders, with their roles [Admin accounts; platform_admin]"
     },
     {
       "method": "POST",
@@ -1054,6 +1054,18 @@
       "path": "/v1/admin/admins/{accountId}",
       "operationId": "adminRevokeAdmin",
       "purpose": "Revoke platform admin rights [Admin accounts; platform_admin, step-up]"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/reconciliation-role",
+      "operationId": "adminGrantReconciliationRole",
+      "purpose": "Grant the reconciliation role, with a reason (PBE-091) [Admin accounts; platform_admin, step-up]"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/reconciliation-role/{accountId}/revoke",
+      "operationId": "adminRevokeReconciliationRole",
+      "purpose": "Revoke the reconciliation role, with a reason; staffdeny first (PBE-091) [Admin accounts; platform_admin, step-up]"
     },
     {
       "method": "GET",

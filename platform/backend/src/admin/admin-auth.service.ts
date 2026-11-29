@@ -1,7 +1,12 @@
 // The platform admin's sign-in and sessions (PBE-028; PADR-0006 "Access", PADR-0009 item 4,
 // platform/docs/api-inventory-admin.md §1 and §2, platform/docs/flows/platform-admin-operations.md §A, scope PF-80).
 // Accounts are the portal's (`is_platform_admin` on `accounts`); the admin has its own sign-in, its own refresh
-// families and its own audience:
+// families and its own audience. Since PBE-091 (PADR-0021 items 2 and 4) a holder of the reconciliation role signs in
+// the same way: every step below that says "platform admin" accepts an active account with MFA that is a platform
+// admin or holds the role now (a `platform_staff_roles` row that is not revoked, read in the step's own transaction,
+// never cached), and `AdminMe.roles` says which. AdminAuthGuard lets such a holder who is no platform admin call only
+// adminGetMe, adminStepUp and adminSignOut of the `platform_admin` operations (`x-also-scopes`); a role holder's audit
+// rows use the actor type `account` (the lead's ruling S15):
 //
 // - adminSignIn: the portal's password step (SignInService.verifyPassword: the same lockout, the same failure count
 //   and the same Argon2id work for an unknown address; a wrong password is audited as `admin.sign_in_failed`). After
@@ -13,8 +18,8 @@
 //   audience: a portal challenge is refused, the account's `mfa` limit, one use per TOTP step, recovery codes used
 //   up), then, in one transaction: the failure count cleared and `last_login_at` set, the first row of a refresh
 //   family with `audience = 'platform_admin'`, a 12-hour absolute end (`family_expires_at`) and `mfa_verified_at` =
-//   the time of the code, and the audit row `admin.sign_in` (`actor_type = 'platform_admin'`). It answers
-//   `AdminSession`.
+//   the time of the code, and the audit row `admin.sign_in` (`actor_type = 'platform_admin'`, or `account` for a role
+//   holder who is no platform admin). It answers `AdminSession`.
 // - adminRefresh rotates on use, exactly as the portal's refreshSession does, but only `platform_admin` families: a
 //   portal refresh token answers `401 REFRESH_TOKEN_INVALID` and changes nothing (and the portal refuses admin
 //   tokens). A rotated token presented again revokes the family (`401 REFRESH_TOKEN_REUSED`). Each refresh token
@@ -40,6 +45,7 @@ import { MfaService } from "../accounts/mfa.service";
 import type { PlatformTransaction } from "../audit/audit.repository";
 import { AuditService } from "../audit/audit.service";
 import { AccountsRepository, type MfaAccount } from "../auth/accounts.repository";
+import { RECONCILIATION_ROLE } from "../common/auth/admin-auth.guard";
 import type { TotpCodeRequest, VerifyMfaRequest } from "../auth/mfa-challenge.store";
 import { SessionsRepository, type SessionRecord } from "../auth/sessions.repository";
 import {
@@ -69,6 +75,7 @@ import { runInTransaction } from "../common/redis/invalidation.publisher";
 export type AdminSession = components["schemas"]["AdminSession"];
 export type AdminMe = components["schemas"]["AdminMe"];
 export type AdminMfaChallenge = components["schemas"]["AdminMfaChallenge"];
+export type AdminRole = components["schemas"]["AdminRole"];
 export type { RefreshSessionRequest, SignInRequest, SignOutRequest, TotpCodeRequest, VerifyMfaRequest };
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -88,21 +95,42 @@ type AdminAccount = Pick<
   "id" | "email" | "full_name" | "status" | "is_platform_admin" | "mfa_enabled" | "deleted_at"
 >;
 
-/** True when `account` is an `active` platform admin (not erased): the only accounts the admin lets in. */
+/** True when `account` exists, is not erased and is `active`. */
+export function isActiveAccount<A extends Pick<MfaAccount, "status" | "deleted_at">>(
+  account: A | undefined,
+): account is A {
+  return account !== undefined && account.deleted_at === null && account.status === "active";
+}
+
+/** True when `account` is an `active` platform admin (not erased). */
 export function isActiveAdmin<A extends Pick<MfaAccount, "status" | "is_platform_admin" | "deleted_at">>(
   account: A | undefined,
 ): account is A {
+  return isActiveAccount(account) && account.is_platform_admin;
+}
+
+/**
+ * True when `account` may hold an admin session: an active account with MFA on (PADR-0006 item 2) that is a platform
+ * admin or holds the reconciliation role now (`holdsReconciliationRole`, its role row, PBE-091).
+ */
+export function mayHoldAdminSession<A extends AdminAccount>(
+  account: A | undefined,
+  holdsReconciliationRole: boolean,
+): account is A {
   return (
-    account !== undefined &&
-    account.deleted_at === null &&
-    account.status === "active" &&
-    account.is_platform_admin
+    isActiveAccount(account) && account.mfa_enabled && (account.is_platform_admin || holdsReconciliationRole)
   );
 }
 
-/** True when `account` may hold an admin session: an active platform admin with MFA on (PADR-0006 item 2). */
-export function mayHoldAdminSession<A extends AdminAccount>(account: A | undefined): account is A {
-  return isActiveAdmin(account) && account.mfa_enabled;
+/** `AdminMe.roles` and `PlatformAdmin.roles`: `platform_admin`, then `reconciliation`, as the account has them. */
+export function adminRolesOf(
+  account: Pick<MfaAccount, "is_platform_admin">,
+  holdsReconciliationRole: boolean,
+): AdminRole[] {
+  return [
+    ...(account.is_platform_admin ? (["platform_admin"] as const) : []),
+    ...(holdsReconciliationRole ? (["reconciliation"] as const) : []),
+  ];
 }
 
 @Injectable()
@@ -126,7 +154,11 @@ export class AdminAuthService {
   async signIn(request: SignInRequest): Promise<AdminMfaChallenge> {
     const account = await this.signIns.verifyPassword(request, "platform_admin");
     const admin = await this.accounts.findMfaAccount(this.db, account.id);
-    if (!isActiveAdmin(admin)) {
+    // A platform admin, or (PBE-091) an active account that holds the reconciliation role now.
+    const staff =
+      isActiveAccount(admin) &&
+      (admin.is_platform_admin || (await this.holdsReconciliationRole(this.db, admin.id)));
+    if (!staff) {
       await this.recordRefusal(account.id, { reason: "not_active_platform_admin" });
       throw new AppError("INVALID_CREDENTIALS");
     }
@@ -149,19 +181,21 @@ export class AdminAuthService {
         throw new AccountLockedError(lockoutRetryAfter(lockedUntil ?? now, now));
       }
       const account = await this.accounts.findMfaAccount(trx, accountId);
-      if (!mayHoldAdminSession(account)) {
+      const holder = await this.holdsReconciliationRole(trx, accountId);
+      if (!mayHoldAdminSession(account, holder)) {
         throw new AppError("MFA_CHALLENGE_INVALID");
       }
       const issued = await this.startFamily(trx, accountId, verifiedAt, now);
       await this.audit.record(trx, {
-        actorType: "platform_admin",
+        // A role holder who is no platform admin acts as `account` (the lead's ruling S15, PBE-091).
+        actorType: account.is_platform_admin ? "platform_admin" : "account",
         actorAccountId: accountId,
         action: "admin.sign_in",
         targetType: "session",
         targetId: issued.familyId,
         details: { audience: "platform_admin", method: "code" in request ? "totp" : "recovery_code" },
       });
-      return this.adminSession(issued, account);
+      return this.adminSession(issued, account, holder);
     });
   }
 
@@ -192,11 +226,12 @@ export class AdminAuthService {
           return { reused: row };
         }
         const account = await this.accounts.findMfaAccount(trx, row.account_id);
-        if (!mayHoldAdminSession(account)) {
+        const holder = await this.holdsReconciliationRole(trx, row.account_id);
+        if (!mayHoldAdminSession(account, holder)) {
           throw new AppError("REFRESH_TOKEN_INVALID");
         }
         const issued = await this.rotate(trx, row, now);
-        return { session: await this.adminSession(issued, account) };
+        return { session: await this.adminSession(issued, account, holder) };
       },
     );
     if ("reused" in outcome) {
@@ -244,11 +279,12 @@ export class AdminAuthService {
         throw new AppError("UNAUTHENTICATED");
       }
       const account = await this.accounts.findMfaAccount(trx, token.sub);
-      if (!mayHoldAdminSession(account)) {
+      const holder = await this.holdsReconciliationRole(trx, token.sub);
+      if (!mayHoldAdminSession(account, holder)) {
         throw new AppError("UNAUTHENTICATED");
       }
       const issued = await this.rotate(trx, row, now, { mfaVerifiedAt: verifiedAt });
-      return this.adminSession(issued, account);
+      return this.adminSession(issued, account, holder);
     });
   }
 
@@ -269,13 +305,21 @@ export class AdminAuthService {
     });
   }
 
-  /** adminGetMe (see the file header): AdminAuthGuard has checked that the caller is an active platform admin. */
+  /**
+   * adminGetMe (see the file header): AdminAuthGuard has checked that the caller is an active platform admin or holds
+   * the reconciliation role; `roles` is read now.
+   */
   async me(accountId: string): Promise<AdminMe> {
     const account = await this.accounts.findMfaAccount(this.db, accountId);
     if (account === undefined || account.deleted_at !== null) {
       throw new AppError("UNAUTHENTICATED");
     }
-    return this.adminMe(account);
+    return this.adminMe(account, await this.holdsReconciliationRole(this.db, accountId));
+  }
+
+  /** True when `accountId` holds the reconciliation role now, read on `db` (PBE-091; never cached). */
+  private holdsReconciliationRole(db: PlatformTransaction | PlatformDb, accountId: string): Promise<boolean> {
+    return this.accounts.holdsStaffRole(db, accountId, RECONCILIATION_ROLE);
   }
 
   /** Audits an admin sign-in refused after a correct password (the reason, never the password). */
@@ -364,7 +408,11 @@ export class AdminAuthService {
   }
 
   /** The `AdminSession` answer of `issued`: a new admin access token of its family and the admin. */
-  private async adminSession(issued: IssuedRefreshToken, account: AdminAccount): Promise<AdminSession> {
+  private async adminSession(
+    issued: IssuedRefreshToken,
+    account: AdminAccount,
+    holdsReconciliationRole: boolean,
+  ): Promise<AdminSession> {
     const mfaAt = mfaAtOf(issued.mfaVerifiedAt);
     const access = await this.tokens.sign({
       aud: "platform_admin",
@@ -379,17 +427,21 @@ export class AdminAuthService {
       accessTokenExpiresAt: access.expiresAt.toISOString(),
       refreshToken: issued.refreshToken,
       refreshTokenExpiresAt: issued.refreshTokenExpiresAt.toISOString(),
-      admin: this.adminMe(account),
+      admin: this.adminMe(account, holdsReconciliationRole),
     };
   }
 
-  /** `AdminMe`: the admin and the switches of this process. */
-  private adminMe(account: Pick<AdminAccount, "id" | "email" | "full_name">): AdminMe {
+  /** `AdminMe`: the admin or role holder, the switches of this process and the person's roles (PBE-091). */
+  private adminMe(
+    account: Pick<AdminAccount, "id" | "email" | "full_name" | "is_platform_admin">,
+    holdsReconciliationRole: boolean,
+  ): AdminMe {
     return {
       id: account.id,
       email: account.email,
       fullName: account.full_name,
       features: this.features.features(),
+      roles: adminRolesOf(account, holdsReconciliationRole),
     };
   }
 }

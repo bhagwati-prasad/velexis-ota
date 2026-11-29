@@ -2,8 +2,11 @@
 // and request helpers around them:
 //
 // - `OperationPolicies` reads each operation of the platform document once, at start-up: its `x-scope` from the
-//   operations index (`@velexis/api-types/operations`), its `x-mfa-step-up` and `x-feature` from the document. A scope,
-//   step-up flag or switch it does not know stops the API. The guards ask it for the policy of the handler a request
+//   operations index (`@velexis/api-types/operations`), its `x-mfa-step-up`, `x-feature` and `x-also-scopes` from the
+//   document. A scope, step-up flag, switch or extra scope it does not know stops the API. `x-also-scopes:
+//   [platform_reconciliation]` (PBE-091, platform/backend/openapi/README.md §4) marks the `platform_admin` operations
+//   that also serve a holder of the reconciliation role who is no platform admin: adminGetMe, adminStepUp and
+//   adminSignOut, the operations such a holder's session needs. The guards ask it for the policy of the handler a request
 //   reached (`@OpenApiOperation`), so a route is protected by what its operation says, never by what a controller
 //   remembers to add.
 // - `@RequireRecentMfa()` and `@Feature("custom_domains")` (architecture §3, PADR-0015 item 2) add a step-up or a
@@ -21,20 +24,47 @@ import { isFeature, type Feature as FeatureName } from "../features";
 import { boundOperationId } from "../http/openapi-operation.decorator";
 import type { PlatformOpenApi } from "../http/openapi-validation.interceptor";
 
-/** The `x-scope` values of the platform document (platform/backend/openapi/README.md §4). */
+/**
+ * The `x-scope` values of the platform document (platform/backend/openapi/README.md §4). `platform_reconciliation`
+ * (PBE-091, PADR-0021 item 4): an admin access token of an active account with MFA that holds the reconciliation role,
+ * which AdminAuthGuard reads on every request.
+ */
 export const OPERATION_SCOPES = Object.freeze([
   "public",
   "portal_unverified",
   "portal",
   "platform_admin",
+  "platform_reconciliation",
   "internal",
   "webhook",
 ] as const);
 export type OperationScope = (typeof OPERATION_SCOPES)[number];
 
-/** The scopes whose operations need an access token: the portal's two and the admin's. */
-export const TOKEN_SCOPES = Object.freeze(["portal_unverified", "portal", "platform_admin"] as const);
+/** The scopes whose operations need an access token: the portal's two and the admin's two (an admin-audience token). */
+export const TOKEN_SCOPES = Object.freeze([
+  "portal_unverified",
+  "portal",
+  "platform_admin",
+  "platform_reconciliation",
+] as const);
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
+
+/** The scopes that an admin-audience token opens: AdminAuthGuard's (PBE-091). */
+export const ADMIN_TOKEN_SCOPES = Object.freeze(["platform_admin", "platform_reconciliation"] as const);
+export type AdminTokenScope = (typeof ADMIN_TOKEN_SCOPES)[number];
+
+export function isAdminTokenScope(scope: OperationScope | undefined): scope is AdminTokenScope {
+  return (ADMIN_TOKEN_SCOPES as readonly (string | undefined)[]).includes(scope);
+}
+
+/**
+ * The scopes an operation may also serve (`x-also-scopes`), and the scope it must have for that: only a
+ * `platform_admin` operation may also serve `platform_reconciliation` (PBE-091). The marking is Proposed (lead), made
+ * after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+ */
+const ALSO_SCOPES: Readonly<Partial<Record<OperationScope, readonly OperationScope[]>>> = Object.freeze({
+  platform_admin: Object.freeze(["platform_reconciliation"] as const),
+});
 
 export function isTokenScope(scope: OperationScope | undefined): scope is TokenScope {
   return (TOKEN_SCOPES as readonly (string | undefined)[]).includes(scope);
@@ -50,6 +80,11 @@ export interface OperationPolicy {
   readonly mfaStepUp: boolean;
   /** `x-feature` and `@Feature(…)`: every switch must be on. */
   readonly features: readonly FeatureName[];
+  /**
+   * `x-also-scopes`: the other scopes whose callers the operation serves too (PBE-091: `platform_reconciliation` on
+   * adminGetMe, adminStepUp and adminSignOut); empty for every other operation and for a handler without one.
+   */
+  readonly alsoScopes: readonly OperationScope[];
 }
 
 /** The metadata key of `@RequireRecentMfa()`. */
@@ -90,6 +125,7 @@ function operationObject(api: PlatformOpenApi, path: string, method: string): Js
 type OperationEntry = Pick<OperationPolicy, "scope" | "mfaStepUp" | "features">;
 
 const NO_OPERATION: OperationEntry = Object.freeze({ scope: undefined, mfaStepUp: false, features: [] });
+const NO_SCOPES: readonly OperationScope[] = Object.freeze([]);
 
 /**
  * The policy of every operation of the platform document. Built once per application (CommonModule provides it from
@@ -98,6 +134,7 @@ const NO_OPERATION: OperationEntry = Object.freeze({ scope: undefined, mfaStepUp
  */
 export class OperationPolicies {
   private readonly byId = new Map<string, OperationEntry>();
+  private readonly alsoById = new Map<string, readonly OperationScope[]>();
   private readonly byHandler = new WeakMap<object, OperationPolicy>();
 
   constructor(api: PlatformOpenApi, index: readonly ApiOperation[] = platformOperations) {
@@ -116,10 +153,16 @@ export class OperationPolicies {
         throw new Error(`${operationId}: x-mfa-step-up must be true or false`);
       }
       if (stepUp === true && !isTokenScope(scope as OperationScope)) {
-        throw new Error(`${operationId}: x-mfa-step-up needs a portal or platform_admin scope`);
+        throw new Error(
+          `${operationId}: x-mfa-step-up needs a portal or platform_admin scope, or platform_reconciliation`,
+        );
       }
       if (feature !== undefined && !isFeature(feature)) {
         throw new Error(`${operationId}: x-feature is not a switch of PADR-0015`);
+      }
+      const also = alsoScopesOf(operationId, scope as OperationScope, operation["x-also-scopes"]);
+      if (also.length > 0) {
+        this.alsoById.set(operationId, also);
       }
       this.byId.set(
         operationId,
@@ -135,6 +178,11 @@ export class OperationPolicies {
   /** The policy of an operation of the document, without decorators; `undefined` when the document lacks it. */
   forOperation(operationId: string): OperationEntry | undefined {
     return this.byId.get(operationId);
+  }
+
+  /** The `x-also-scopes` of an operation of the document; empty when it has none (or the document lacks it). */
+  alsoScopesOf(operationId: string): readonly OperationScope[] {
+    return this.alsoById.get(operationId) ?? NO_SCOPES;
   }
 
   /**
@@ -173,8 +221,31 @@ export class OperationPolicies {
       scope: entry.scope,
       mfaStepUp: entry.mfaStepUp || decorated(RECENT_MFA_METADATA).includes(true),
       features: Object.freeze([...features]),
+      alsoScopes: operationId === undefined ? NO_SCOPES : this.alsoScopesOf(operationId),
     });
   }
+}
+
+/**
+ * The `x-also-scopes` of `operationId` (scope `scope`): absent for none, otherwise a list of distinct scopes that
+ * ALSO_SCOPES allows for the operation's own scope. Anything else stops the API, as an unknown scope does.
+ */
+function alsoScopesOf(operationId: string, scope: OperationScope, value: unknown): readonly OperationScope[] {
+  if (value === undefined) {
+    return NO_SCOPES;
+  }
+  const allowed = ALSO_SCOPES[scope] ?? NO_SCOPES;
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    new Set(value).size !== value.length ||
+    !value.every((each) => (allowed as readonly unknown[]).includes(each))
+  ) {
+    throw new Error(
+      `${operationId}: x-also-scopes must list distinct scopes that a ${scope} operation may also serve (${allowed.join(", ") || "none"})`,
+    );
+  }
+  return Object.freeze([...(value as OperationScope[])]);
 }
 
 /** Where the auth guards keep the verified access token on the request. */
@@ -192,7 +263,7 @@ export function accessTokenOf(request: object): AccessTokenClaims | undefined {
 }
 
 /**
- * The verified access token of a `portal_unverified`, `portal` or `platform_admin` handler:
+ * The verified access token of a `portal_unverified`, `portal`, `platform_admin` or `platform_reconciliation` handler:
  * `@AccessToken() token: AccessTokenClaims` (`token.sub` is the account). Throws on a handler that has none.
  */
 export const AccessToken = createParamDecorator(

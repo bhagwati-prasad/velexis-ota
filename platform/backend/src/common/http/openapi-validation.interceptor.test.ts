@@ -399,8 +399,12 @@ const ADMIN_REASON_OPERATIONS: readonly PlatformOperationId[] = [
   // PBE-082: the per-tenant switch of a supply source and the OTA's daily limit (PADR-0020 items 1 and 17).
   "adminSetSupplySourceState",
   "adminSetSupplyDailyLimit",
+  // PBE-081: the global switch of a supplier and the stop of a Velexis source (PADR-0020 items 9 and 10).
   "adminSetSupplierState",
   "adminSetSupplySourceStop",
+  // PBE-091: the reconciliation role's grant and revoke.
+  "adminGrantReconciliationRole",
+  "adminRevokeReconciliationRole",
 ];
 const ACCOUNT_ID = "acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X";
 const SETTLEMENT_ID = "stl_01JD9W3Y7A1C5E9G3J7M1Q5S9V";
