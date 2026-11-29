@@ -137,8 +137,8 @@ describe("createTestDatabase", () => {
     // Every set was applied by the real runner: its ledger records the baseline (and the repeatable OTA grants), the
     // platform set the MVP deltas of its migration 0002 (PBE-002), the Stripe Customer attempts of 0003
     // (FIX-W29-PLATFORM), the plans' price warnings of 0004 (FIX-W42-PLATFORM), the supplier registry of 0005
-    // (PBE-078), Velexis's supplier accounts of 0006 (PBE-079) and the reconciliation tables of 0007 (PBE-090), and
-    // the tenant schemas those of
+    // (PBE-078), Velexis's supplier accounts of 0006 (PBE-079), the reconciliation tables of 0007 (PBE-090) and the
+    // guards of the supply registry of 0008 (PBE-080), and the tenant schemas those of
     // theirs (OBE-008) and the booking sync's claim column of 0003 (FIX-W27-SYNC), the card fee's lines of 0004
     // (FIX-W28-CANCEL), the cancellation's claim column and calling-code CHECKs of 0005 (FIX-W31-OTA), the source
     // columns of the offers and the table flight_search_sources of 0007 (OBE-113; 0006 is reserved for OBE-105), the
@@ -152,6 +152,7 @@ describe("createTestDatabase", () => {
         "0005_add_supplier_registry",
         "0006_add_supplier_accounts",
         "0007_add_reconciliation_tables",
+        "0008_guard_supply_sources",
         "R__ota_read_access",
       ],
       reference: ["0001_baseline"],

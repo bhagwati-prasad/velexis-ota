@@ -17,7 +17,7 @@ Other parts: [`api-inventory-resources.md`](api-inventory-resources.md) (API key
 
 Same conventions as the OTA document ([`conventions.md` §6](../../docs/mvp/conventions.md#6-error-model)):
 
-- JSON in camelCase; ids are prefixed ULIDs (`acc_`, `ten_`, `stf_`, `ivt_`, `key_`, `dom_`, `sc_`, `ppc_`, `job_`, `sub_`, `inv_`, `stl_`, `crs_`, `ama_`, `amo_`); money is `{ "amount": "49.00", "currency": "EUR" }`; times are ISO 8601 UTC with `Z`.
+- JSON in camelCase; ids are prefixed ULIDs (`acc_`, `ten_`, `stf_`, `ivt_`, `key_`, `dom_`, `sc_`, `ppc_`, `job_`, `sub_`, `inv_`, `stl_`, `crs_`, `ama_`, `amo_`), except a supply id (`sup_` plus 16 random Crockford base32 characters, with no time part, hash or counter: a ULID would show when a source was created; ADR-0030 item 15, [part 3](api-inventory-admin.md) §10); money is `{ "amount": "49.00", "currency": "EUR" }`; times are ISO 8601 UTC with `Z`.
 - Lists use cursor pagination: `?limit=50&cursor=…` → `{ "data": [...], "page": { "nextCursor": "…" | null, "limit": 50 } }`. Default limit 50, maximum 200.
 - PATCH takes `If-Match: "<version>"`; a stale version answers `412 PRECONDITION_FAILED`. Responses of versioned resources carry `ETag`.
 - Responses that contain a secret shown once (API keys, recovery codes, revealed keys or bank details) carry `Cache-Control: no-store` and are never stored for idempotent replay.

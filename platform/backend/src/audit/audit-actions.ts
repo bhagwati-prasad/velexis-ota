@@ -100,6 +100,10 @@ export const AUDIT_ACTIONS = Object.freeze([
   "amadeus_office.retired", // adminRetireAmadeusOffice
   "connection.status_changed", // adminSetConnectionStatus (Amadeus or payment connection)
 
+  // The supply registry (ADR-0030 items 11 and 15, PADR-0020 items 5 and 8).
+  "supply_source.supply_id_rotated", // adminRotateSupplyId (the old and the new id)
+  "supply_source.supply_id_resolved", // adminResolveSupplyId (sensitive read: the answer names a supplier)
+
   // Payments: the OTA's Stripe connection (Stripe payments flow, PADR-0011) and its payout account (PADR-0003).
   "payments.descriptor_updated", // updatePaymentConnection
   "payments.connect_connected", // completeStripeConnect
@@ -159,6 +163,7 @@ export const AUDIT_TARGET_TYPES = Object.freeze([
   "credential_submission",
   "amadeus_account",
   "amadeus_office",
+  "supply_source",
   "payout_account",
   "settlement",
   "plan",

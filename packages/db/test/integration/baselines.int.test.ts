@@ -16,7 +16,9 @@
 //     supplier accounts, of which the OTA role may read listed columns (the wallet's currency included, never the
 //     floor or the warning level), and their wallet readings, of which it may read nothing, and
 //     0007_add_reconciliation_tables.sql (PBE-090), the four reconciliation tables, of which the OTA role may read and
-//     write nothing and on whose case events the platform role may only read and insert;
+//     write nothing and on whose case events the platform role may only read and insert, and
+//     0008_guard_supply_sources.sql (PBE-080), the guards of the supply registry and no table, after which the platform
+//     role may only read and insert supply ids and set their retired_at;
 //   - the tenant set is applied to tenant_alpha through the runner library (readMigrationFiles, recordMigration)
 //     in one provisioning transaction as velexis_provisioner (db README §3; migrateTenantSchema of X-013 replaces
 //     this helper). The tenant folder also holds 0002_add_mvp_tenant_deltas.sql (OBE-008), so its 2 tables are
@@ -183,6 +185,16 @@ const MIGRATION_0007 = {
   tables: ["platform_staff_roles", "supply_case_events", "supply_cases", "supply_ledger"],
   /** Tables on which 0007 revokes UPDATE, DELETE and TRUNCATE from velexis_platform_app (data-model.md §4.13). */
   appendOnlyTables: ["supply_case_events"],
+};
+/**
+ * Platform migration 0008 (PBE-080): the guards of the supply registry, no table. The id history is append-only for the
+ * platform role: 0008 revokes UPDATE, DELETE and TRUNCATE on these tables and grants back the UPDATE of `retired_at`.
+ */
+const MIGRATION_0008 = {
+  file: "0008_guard_supply_sources.sql",
+  historyTables: ["supply_source_ids"],
+  /** The one column the platform role may still update on a history table. */
+  historyUpdatableColumn: "retired_at",
 };
 /** The rows of the four reconciliation tables velexis_platform_app writes in beforeAll (made-up ids and values). */
 const RECONCILIATION = {
@@ -1093,16 +1105,28 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
         "INSERT INTO platform.supply_source_ids (supply_id, supply_source_id, retired_at) VALUES ('sup_8KQ2M9XW3HT6PBNC', $1, now())",
         [SOURCE.id],
       ],
+      [
+        "supply_source_ids",
+        "UPDATE platform.supply_source_ids SET retired_at = now() WHERE supply_id = $1",
+        [SOURCE.supplyId],
+      ],
       ["supply_source_ids", "DELETE FROM platform.supply_source_ids WHERE supply_id = $1", [SOURCE.supplyId]],
     ];
     for (const [table, text, values] of writes) {
       await expect(ota.query(text, values)).rejects.toMatchObject(denied(table));
-      // The same statement is valid: the platform role runs it, in a transaction that is rolled back.
-      await platformApp.query("BEGIN");
+      // The same statement is valid: the platform role runs it, in a transaction that is rolled back. The DELETE of
+      // a supply id is the exception since 0008 (PBE-080): the id history is append-only for the platform role too,
+      // so it is shown valid as the owner (velexis_test_admin is a member of velexis_migrator).
+      const historyDelete = text.startsWith("DELETE FROM platform.supply_source_ids");
+      const runner = historyDelete ? clients().admin : platformApp;
+      if (historyDelete) {
+        await expect(platformApp.query(text, values)).rejects.toMatchObject(denied(table));
+      }
+      await runner.query("BEGIN");
       try {
-        await expect(platformApp.query(text, values)).resolves.toBeDefined();
+        await expect(runner.query(text, values)).resolves.toBeDefined();
       } finally {
-        await platformApp.query("ROLLBACK");
+        await runner.query("ROLLBACK");
       }
     }
   });
@@ -1457,6 +1481,59 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
     ).toEqual([{ events: 1 }]);
   });
 
+  it("[PBE-080] gives velexis_platform_app SELECT, INSERT and only the UPDATE of retired_at on supply_source_ids", async () => {
+    const { admin, platformApp } = clients();
+    // The table's own privileges: no UPDATE, DELETE or TRUNCATE of the table (0008 revokes them), and the one
+    // column privilege it grants back.
+    expect(
+      await catalog(
+        "SELECT a.privilege_type AS privilege FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a " +
+          "WHERE c.oid = 'platform.supply_source_ids'::regclass AND a.grantee = 'velexis_platform_app'::regrole " +
+          "ORDER BY 1",
+      ),
+    ).toEqual([{ privilege: "INSERT" }, { privilege: "SELECT" }]);
+    expect(
+      await catalog(
+        "SELECT att.attname AS column, a.privilege_type AS privilege FROM pg_attribute att " +
+          "CROSS JOIN LATERAL aclexplode(att.attacl) a " +
+          "WHERE att.attrelid = 'platform.supply_source_ids'::regclass " +
+          "AND a.grantee = 'velexis_platform_app'::regrole ORDER BY 1, 2",
+      ),
+    ).toEqual([{ column: MIGRATION_0008.historyUpdatableColumn, privilege: "UPDATE" }]);
+    // Real statements: a supply id is never deleted, truncated or re-pointed by the platform role, though each is
+    // valid as the owner; retiring it is allowed.
+    const refused = [
+      "DELETE FROM platform.supply_source_ids WHERE supply_id = $1",
+      "UPDATE platform.supply_source_ids SET supply_source_id = supply_source_id WHERE supply_id = $1",
+      "UPDATE platform.supply_source_ids SET issued_at = issued_at WHERE supply_id = $1",
+    ];
+    for (const text of refused) {
+      await expect(platformApp.query(text, [SOURCE.supplyId])).rejects.toMatchObject(
+        denied("supply_source_ids"),
+      );
+      await admin.query("BEGIN");
+      try {
+        await expect(admin.query(text, [SOURCE.supplyId])).resolves.toMatchObject({ rowCount: 1 });
+      } finally {
+        await admin.query("ROLLBACK");
+      }
+    }
+    await expect(platformApp.query("TRUNCATE platform.supply_source_ids")).rejects.toMatchObject(
+      denied("supply_source_ids"),
+    );
+    await platformApp.query("BEGIN");
+    try {
+      await expect(
+        platformApp.query(
+          "UPDATE platform.supply_source_ids SET retired_at = now() WHERE supply_id = $1 AND retired_at IS NULL",
+          [SOURCE.supplyId],
+        ),
+      ).resolves.toMatchObject({ rowCount: 1 });
+    } finally {
+      await platformApp.query("ROLLBACK");
+    }
+  });
+
   it("denies velexis_ota_app UPDATE, and every other write, on every platform table [X-012 AC4]", async () => {
     const { ota, platformApp } = clients();
     // One plain column per table (not generated, not identity), so the statement itself is valid.
@@ -1485,12 +1562,26 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       await expect(
         ota.query(`DELETE FROM platform.${pg.escapeIdentifier(table)} WHERE false`),
       ).rejects.toMatchObject(denied(table));
-      if ([...MIGRATION_0002.appendOnlyTables, ...MIGRATION_0007.appendOnlyTables].includes(table)) {
-        // Migration 0002 makes the audit log append-only for the platform role too (PADR-0006), and 0007 the case
-        // events (PBE-090), so the same statement is shown valid as the owner (velexis_test_admin is a member of
-        // velexis_migrator).
+      if (
+        [
+          ...MIGRATION_0002.appendOnlyTables,
+          ...MIGRATION_0007.appendOnlyTables,
+          ...MIGRATION_0008.historyTables,
+        ].includes(table)
+      ) {
+        // Migration 0002 makes the audit log append-only for the platform role too (PADR-0006), 0007 the case
+        // events (PBE-090) and 0008 the supply ids but their retired_at (PBE-080), so the same statement is shown
+        // valid as the owner (velexis_test_admin is a member of velexis_migrator).
         await expect(platformApp.query(update)).rejects.toMatchObject(denied(table));
         await expect(clients().admin.query(update)).resolves.toMatchObject({ rowCount: 0 });
+        if (MIGRATION_0008.historyTables.includes(table)) {
+          const column = pg.escapeIdentifier(MIGRATION_0008.historyUpdatableColumn);
+          await expect(
+            platformApp.query(
+              `UPDATE platform.${pg.escapeIdentifier(table)} SET ${column} = ${column} WHERE false`,
+            ),
+          ).resolves.toMatchObject({ rowCount: 0 });
+        }
       } else {
         // The same statement is valid: the platform role runs it.
         await expect(platformApp.query(update)).resolves.toMatchObject({ rowCount: 0 });
@@ -1592,6 +1683,7 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       ["platform", MIGRATION_0005.file, "applied"],
       ["platform", MIGRATION_0006.file, "applied"],
       ["platform", MIGRATION_0007.file, "applied"],
+      ["platform", MIGRATION_0008.file, "applied"],
       ["platform", "R__ota_read_access.sql", "applied"],
       ["reference", "0001_baseline.sql", "applied"],
     ]);

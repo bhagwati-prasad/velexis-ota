@@ -67,8 +67,10 @@ platform-er
   `supply_source_ids`, the connections' sources and switches), `0006_add_supplier_accounts.sql` (PBE-079: Velexis's
   [[supplier-account|`supplier_accounts`]] and `supplier_wallet_readings`), `0007_add_reconciliation_tables.sql`
   (PBE-090: [[reconciliation-role|`platform_staff_roles`]], [[supply-ledger|`supply_ledger`]],
-  [[supply-case|`supply_cases`]] and the append-only `supply_case_events`),
-  repeatable `R__ota_read_access.sql`; the next free number is `0008`) and the structure of `reference`
+  [[supply-case|`supply_cases`]] and the append-only `supply_case_events`), `0008_guard_supply_sources.sql` (PBE-080:
+  the guards of the supply registry: a `tenant` connection on its own OTA's source, an account on a `velexis` source of
+  `amadeus`, a source's owner fixed, and an append-only id history, `ON DELETE RESTRICT`; and the fill of the rows
+  written since `0005`), repeatable `R__ota_read_access.sql`; the next free number is `0009`, PBE-082's) and the structure of `reference`
   (`repo:platform/backend/migrations/reference`; data loaded by `pnpm db:seed:reference`). It reads
   `reference.currencies`, `countries`, `time_zones`. It has **no** privilege on tenant schemas - `tenantTx` belongs to
   the OTA backend. Generated Kysely types:
@@ -125,7 +127,7 @@ Redis keys (`repo:platform/backend/src/common/redis/redis-keys.ts`; every key ha
 | `stripe:oauth:<sha256>` | 10 min | Connect OAuth `state` |
 | `tlsask:<host>` | 60 s | Positive TLS ask answers only |
 | `rl:<throttler>:<sha256>` | window | Rate-limit counters |
-| channel `vx:invalidate` | — | `{v:1, type, …ids}` for `tenant`, `domain`, `api_key`, `connection`, `membership`, `account`, `amadeus_account`, `plan`, and the supply registry's `supplier`, `supplier_account`, `supply_source` (X-061; no mutation publishes them yet, PBE-080, PBE-081 and PBE-084 add the first) |
+| channel `vx:invalidate` | — | `{v:1, type, …ids}` for `tenant`, `domain`, `api_key`, `connection`, `membership`, `account`, `amadeus_account`, `plan`, and the supply registry's `supplier`, `supplier_account`, `supply_source` (X-061; `supply_source` since PBE-080's `adminRotateSupplyId`; PBE-081 and PBE-084 add the first of the other two) |
 
 ## Key flows
 

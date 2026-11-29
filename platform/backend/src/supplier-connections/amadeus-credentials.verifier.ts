@@ -36,6 +36,8 @@
 //    ADR-0012 office isolation, the rule PBE-040's `updateAmadeusConnection` applies to every entry it takes; an entry
 //    without an office stays). Without a connection for the environment (own credentials before any Velexis
 //    connection, flow §D item 4) it is inserted (`insertTenant`, created by the submitter).
+// 3a. The connection gets its own supply source and first supply id, a `tenant` source of its OTA, unless it has its
+//    own already (SupplySources.ensureOwnSource, PBE-080 step 5): a row that was `velexis` left its account's source.
 // 4. Every Velexis office assigned to the OTA in that environment becomes `releasing` with `release_requested_at`,
 //    keeping its tenant (PADR-0012 item 4: the OTA backend still services the orders owned by it with the Velexis
 //    account), each with an audit row `amadeus_office.released` (actor `system`, label `credentials.verify`).
@@ -72,6 +74,7 @@ import {
   type SupplierConnectionView,
   type TenantCredentials,
 } from "./supplier-connections.repository";
+import { SupplySources } from "./supply-sources.service";
 
 /** The submission result code of credentials Amadeus refused (PADR-0010 item 6). */
 export const AMADEUS_CREDENTIALS_INVALID = "AMADEUS_CREDENTIALS_INVALID";
@@ -247,6 +250,7 @@ export class AmadeusCredentialsVerifier implements CredentialVerifier, OnModuleI
     private readonly invalidations: InvalidationPublisher,
     private readonly ids: IdGenerator,
     config: ConfigService<PlatformBackendConfig, true>,
+    private readonly supplySources: SupplySources,
   ) {
     this.config = {
       AMADEUS_BASE_URL_TEST: config.get("AMADEUS_BASE_URL_TEST", { infer: true }),
@@ -333,6 +337,12 @@ export class AmadeusCredentialsVerifier implements CredentialVerifier, OnModuleI
             now,
             officeBound?.ticketingDefaults,
           );
+
+    await this.supplySources.ensureOwnSource(
+      trx,
+      { connectionId: connection.id, tenantId, supplierId: connection.provider, environment },
+      now,
+    );
 
     const releasing = await this.offices.startReleasing(trx, tenantId, environment, now);
     for (const office of releasing) {

@@ -72,7 +72,11 @@ const PREVIOUS_FILES = [
   "R__ota_read_access.sql",
 ];
 /** The numbered platform migrations after 0005: the real folder holds them, so the upgrade applies them after it. */
-const LATER_IDS = ["0006_add_supplier_accounts", "0007_add_reconciliation_tables"] as const;
+const LATER_IDS = [
+  "0006_add_supplier_accounts",
+  "0007_add_reconciliation_tables",
+  "0008_guard_supply_sources",
+] as const;
 const SOURCE_ID = /^ssr_[0-9A-HJKMNP-TV-Z]{26}$/;
 const SUPPLY_ID = /^sup_[0-9A-HJKMNP-TV-Z]{16}$/;
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -383,21 +387,29 @@ describe("migration 0005 on an empty database", () => {
     });
     expect(shared.supply_source_id).toBe(testVelexis.id);
 
-    // A deleted OTA takes its own sources and their ids with it; a Velexis source stays.
+    // 0005 let a deleted OTA take its own sources and their ids with it (ON DELETE CASCADE), and a Velexis source
+    // stay. migrate-0008.int.test.ts proves that behaviour on a database at 0007, before 0008. Since 0008 (PBE-080,
+    // the block's note of 2026-11-27) the id history is append-only: the template database holds every file, so the
+    // same delete is refused by supply_source_ids_supply_source_fk (ON DELETE RESTRICT), and both sources and the
+    // OTA's supply id stay (an expected answer that changes by design, ruling T).
     await rolledBack(platformApp, async (tx) => {
       await tx.query("DELETE FROM platform.supplier_connections WHERE tenant_id = $1", [tenant.id]);
-      await tx.query("DELETE FROM platform.tenants WHERE id = $1", [tenant.id]);
-      expect(
-        await rowsOf(tx, "SELECT id FROM platform.supply_sources WHERE id = ANY($1::text[]) ORDER BY id", [
-          [ownSource.id, testVelexis.id],
-        ]),
-      ).toEqual([{ id: testVelexis.id }]);
-      expect(
-        await rowsOf(tx, "SELECT supply_id FROM platform.supply_source_ids WHERE supply_id = $1", [
-          ownSource.supplyId,
-        ]),
-      ).toEqual([]);
+      await expect(tx.query("DELETE FROM platform.tenants WHERE id = $1", [tenant.id])).rejects.toMatchObject(
+        violates("23503", "supply_source_ids_supply_source_fk"),
+      );
     });
+    expect(
+      await rowsOf(
+        platformApp,
+        "SELECT id FROM platform.supply_sources WHERE id = ANY($1::text[]) ORDER BY id",
+        [[ownSource.id, testVelexis.id].sort()],
+      ),
+    ).toEqual([ownSource.id, testVelexis.id].sort().map((id) => ({ id })));
+    expect(
+      await rowsOf(platformApp, "SELECT supply_id FROM platform.supply_source_ids WHERE supply_id = $1", [
+        ownSource.supplyId,
+      ]),
+    ).toEqual([{ supply_id: ownSource.supplyId }]);
   });
 
   it("[PBE-078 AC1] holds a source's owner and its stop: who set it, when and why", async () => {

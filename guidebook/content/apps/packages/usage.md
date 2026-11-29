@@ -422,8 +422,8 @@ key in the portal: one message per change with `v` (1), `type` and only the iden
 `tenant`, `amadeus_account`, `supplier_account` and `supply_source`, `hostname`, `prefix`, `tenantId` for `connection`,
 `accountId` (+ `tenantId` for `membership`), `code` for `plan`, `supplierId` and `environment` for `supplier`); never a
 name, an e-mail or a secret. The field names of the supply registry's three events (X-061) are Proposed (lead), made
-after the owner's go for wave 73 and named in the wave's report, where the owner may change it; no mutation publishes
-them yet.
+after the owner's go for wave 73 and named in the wave's report, where the owner may change it. Since PBE-080,
+`adminRotateSupplyId` publishes `supply_source`; no mutation publishes the other two yet.
 ```
 
 ```bug-hunt

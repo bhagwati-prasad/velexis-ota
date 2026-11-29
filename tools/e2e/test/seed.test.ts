@@ -401,6 +401,11 @@ describe("applyOwnLiveCredentials", () => {
     ]);
     const update = clients[1]?.queries[1];
     expect(update?.text).toContain("WHERE id = $1 AND version = $2 AND credential_source = 'velexis'");
+    // The row leaves the Velexis account's supply source: a `tenant` row cannot keep it (the composite foreign key
+    // supplier_connections_supply_source_fk), once accounts carry a source (PBE-080).
+    expect(update?.text).toMatch(
+      /SET credential_source = 'tenant', amadeus_account_id = NULL, supply_source_id = NULL,/,
+    );
     expect(update?.values.slice(0, 3)).toEqual(["sc_1", 2, AMADEUS_STUB_URL]);
     expect(update?.values[3]).toMatch(/^e2e-own-live-[0-9a-f]{12}$/);
     expect(update?.values.slice(4)).toEqual([sealed.ciphertext, "kek-1", "E2LABC123"]);
@@ -510,6 +515,11 @@ describe("applyOwnTestCredentials", () => {
     const update = clients[1]?.queries[1];
     expect(update?.text).toContain("status = 'active'");
     expect(update?.text).toContain("WHERE id = $1 AND version = $2 AND credential_source = 'velexis'");
+    // The row leaves the Velexis account's supply source: a `tenant` row cannot keep it (the composite foreign key
+    // supplier_connections_supply_source_fk), once accounts carry a source (PBE-080).
+    expect(update?.text).toMatch(
+      /SET credential_source = 'tenant', amadeus_account_id = NULL, supply_source_id = NULL,/,
+    );
     expect(update?.values.slice(0, 3)).toEqual(["sc_t", 1, AMADEUS_STUB_URL]);
     expect(update?.values[3]).toMatch(/^e2e-own-test-[0-9a-f]{12}$/);
     expect(update?.values.slice(4)).toEqual([sealed.ciphertext, "kek-2", "E2TABC123"]);

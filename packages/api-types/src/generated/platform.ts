@@ -2650,6 +2650,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/supply-sources/{supplySourceId}/rotate-supply-id": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The supply source (`ssr_…`, `source.id` of `adminResolveSupplyId`), never a supply id; an unknown id answers `404 NOT_FOUND`.
+                 * @example ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
+                 */
+                supplySourceId: components["parameters"]["SupplySourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a supply source a new supply id
+         * @description Gives one supply source a new current supply id (M7, PBE-080; ADR-0030 items 11 and 15, PADR-0020 items 5 and 8): `sup_` plus 16 random Crockford base32 characters from the system's random source, with no time part, hash or counter. An id that `supply_source_ids` already holds is drawn again, so no id is ever issued twice. The id that was current is kept with its dates: its `retiredAt` is the time of the rotation, which is also the new id's `issuedAt`, and it still resolves to its source (`adminResolveSupplyId`). Only a platform admin rotates an id. The audit row `supply_source.supply_id_rotated` keeps the old and the new id, in the same transaction. The operation takes no body. After the commit the platform publishes the `supply_source` invalidation of the source, so the OTA backend reads the new id. A source of any supplier and either owner rotates the same way. The answer is the source with its whole id history, newest first.
+         *
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the answer `AdminSupplySource` and its fields, the tag `Admin supply` and the audit action.
+         */
+        post: operations["adminRotateSupplyId"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/supply-ids/{supplyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description A supply id, current or old; an id no source ever had answers `404 NOT_FOUND`.
+                 * @example sup_3HQ8V1C6ZT9M2K5R
+                 */
+                supplyId: components["parameters"]["SupplyId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Find the supply source of a supply id
+         * @description Answers the supply source of any supply id, current or old (M7, PBE-080; ADR-0030 items 9 and 11, PADR-0020 item 5): the supplier, the environment, whose account it is (`credentialSource`: one of Velexis's accounts, or the OTA's own, with the OTA), and when the id was current (`issuedAt`, and `retiredAt` once a rotation replaced it; `current` is true while it has none). The source comes with its current id and its whole id history. The answer names a supplier, so every answer writes the audit row `supply_source.supply_id_resolved` (the id that was asked and whether it was current). An id no source ever had answers `404 NOT_FOUND` and writes nothing; a value that is not a supply id answers `400 VALIDATION_FAILED`.
+         *
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the answer `AdminSupplyIdResolution` and its fields, and the audit action.
+         */
+        get: operations["adminResolveSupplyId"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/settlements": {
         parameters: {
             query?: never;
@@ -5386,6 +5442,69 @@ export interface components {
             reason: components["schemas"]["AdminReason"];
         };
         /**
+         * @description Supply source id (`ssr_` + ULID); never shown to an OTA, which sees the source's supply id.
+         * @example ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
+         */
+        SupplySourceId: string;
+        /**
+         * @description Supply id (ADR-0030 item 15): `sup_` plus 16 random Crockford base32 characters, with no time part, hash or counter, so it is no ULID (the exception to the prefixed ULIDs of conventions §1). What an OTA sees of a supply source. Unique for ever: a rotation retires it, and it still names its source.
+         * @example sup_7K2M9Q4W8X3T6P1N
+         */
+        SupplyId: string;
+        /** @description One supply id of a source, with the time it was current. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        AdminSupplyIdEntry: {
+            supplyId: components["schemas"]["SupplyId"];
+            /**
+             * Format: date-time
+             * @description When the id became the source's current id.
+             */
+            issuedAt: string;
+            /**
+             * Format: date-time
+             * @description When a rotation replaced it; `null` while it is the source's current id.
+             */
+            retiredAt: string | null;
+        };
+        /** @description A supply source as Velexis staff see it: one supplier used through one account, Velexis's or the OTA's own, with its current supply id and every id it has had. Never a credential or a stop's details. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        AdminSupplySource: {
+            id: components["schemas"]["SupplySourceId"];
+            /** @description The supplier (`platform.suppliers.id`), for example `amadeus` or `pkfare`. */
+            supplierId: string;
+            environment: components["schemas"]["Environment"];
+            /**
+             * @description Whose account: `velexis`, one of Velexis's accounts, which serves every OTA it supplies; `tenant`, the OTA's own account.
+             * @enum {string}
+             */
+            credentialSource: "velexis" | "tenant";
+            /** @description The OTA whose own account it is; `null` for a Velexis source. */
+            tenant: {
+                id: components["schemas"]["TenantId"];
+                key: components["schemas"]["TenantKey"];
+                name: components["schemas"]["TenantName"];
+            } | null;
+            /** @description The current supply id; `null` only for a source that has none, which the migrations do not leave. */
+            supplyId: string | null;
+            /** @description Every supply id of the source, newest first. */
+            supplyIds: components["schemas"]["AdminSupplyIdEntry"][];
+        };
+        /** @description The answer of `adminResolveSupplyId`. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        AdminSupplyIdResolution: {
+            supplyId: components["schemas"]["SupplyId"];
+            /** @description True while the id is its source's current id (it has no `retiredAt`). */
+            current: boolean;
+            /**
+             * Format: date-time
+             * @description When the id became its source's current id.
+             */
+            issuedAt: string;
+            /**
+             * Format: date-time
+             * @description When a rotation replaced it; `null` while it is current.
+             */
+            retiredAt: string | null;
+            source: components["schemas"]["AdminSupplySource"];
+        };
+        /**
          * @description Velexis Amadeus account id (`ama_` + ULID).
          * @example ama_01JA2Y8K3M7P1R5T9W3Z7C1F5H
          */
@@ -6308,6 +6427,16 @@ export interface components {
          * @example amo_01JC8R6T0W4Y8A2C6E0G4J8M2P
          */
         AmadeusOfficeRowId: string;
+        /**
+         * @description The supply source (`ssr_…`, `source.id` of `adminResolveSupplyId`), never a supply id; an unknown id answers `404 NOT_FOUND`.
+         * @example ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
+         */
+        SupplySourceId: components["schemas"]["SupplySourceId"];
+        /**
+         * @description A supply id, current or old; an id no source ever had answers `404 NOT_FOUND`.
+         * @example sup_3HQ8V1C6ZT9M2K5R
+         */
+        SupplyId: components["schemas"]["SupplyId"];
         /**
          * @description The account (`id` of `adminListAccounts`); an unknown id answers `404 NOT_FOUND`.
          * @example acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X
@@ -13176,6 +13305,120 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminRotateSupplyId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The supply source (`ssr_…`, `source.id` of `adminResolveSupplyId`), never a supply id; an unknown id answers `404 NOT_FOUND`.
+                 * @example ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
+                 */
+                supplySourceId: components["parameters"]["SupplySourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The source with its new current supply id and every id it has had, newest first. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R",
+                     *       "supplierId": "amadeus",
+                     *       "environment": "test",
+                     *       "credentialSource": "velexis",
+                     *       "tenant": null,
+                     *       "supplyId": "sup_7K2M9Q4W8X3T6P1N",
+                     *       "supplyIds": [
+                     *         {
+                     *           "supplyId": "sup_7K2M9Q4W8X3T6P1N",
+                     *           "issuedAt": "2027-04-02T09:15:00Z",
+                     *           "retiredAt": null
+                     *         },
+                     *         {
+                     *           "supplyId": "sup_3HQ8V1C6ZT9M2K5R",
+                     *           "issuedAt": "2026-11-27T07:00:00Z",
+                     *           "retiredAt": "2027-04-02T09:15:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminSupplySource"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminUnauthenticated"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminResolveSupplyId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description A supply id, current or old; an id no source ever had answers `404 NOT_FOUND`.
+                 * @example sup_3HQ8V1C6ZT9M2K5R
+                 */
+                supplyId: components["parameters"]["SupplyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The id's dates and its source; here an old id of a Velexis source. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "supplyId": "sup_3HQ8V1C6ZT9M2K5R",
+                     *       "current": false,
+                     *       "issuedAt": "2026-11-27T07:00:00Z",
+                     *       "retiredAt": "2027-04-02T09:15:00Z",
+                     *       "source": {
+                     *         "id": "ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R",
+                     *         "supplierId": "amadeus",
+                     *         "environment": "test",
+                     *         "credentialSource": "velexis",
+                     *         "tenant": null,
+                     *         "supplyId": "sup_7K2M9Q4W8X3T6P1N",
+                     *         "supplyIds": [
+                     *           {
+                     *             "supplyId": "sup_7K2M9Q4W8X3T6P1N",
+                     *             "issuedAt": "2027-04-02T09:15:00Z",
+                     *             "retiredAt": null
+                     *           },
+                     *           {
+                     *             "supplyId": "sup_3HQ8V1C6ZT9M2K5R",
+                     *             "issuedAt": "2026-11-27T07:00:00Z",
+                     *             "retiredAt": "2027-04-02T09:15:00Z"
+                     *           }
+                     *         ]
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminSupplyIdResolution"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminUnauthenticated"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };

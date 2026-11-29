@@ -5,6 +5,8 @@
 // `amadeus_account` invalidations and the verification jobs after the commit.
 //
 // - One account per environment: a second one answers `409 CONFLICT` (`details.reason = environment_exists`).
+// - A new account gets its `velexis` supply source of `amadeus` and the source's first supply id in the transaction that
+//   inserts it (SupplySources.insertVelexisAmadeusAccount, PBE-080 step 5).
 // - The client secret is envelope-encrypted at once with the associated data
 //   `platform.amadeus_accounts.client_secret_ciphertext:<id>` (ADR-0010) and never logged, audited, queued or answered.
 // - `baseUrl` is an `https` host, or the loopback Amadeus stub outside production (`400 VALIDATION_FAILED`,
@@ -53,6 +55,7 @@ import {
   type AmadeusAccountRecord,
   type AmadeusOfficeCounts,
 } from "./amadeus-accounts.repository";
+import { SupplySources } from "./supply-sources.service";
 import {
   AMADEUS_ACCOUNT_VERIFY_JOB,
   clientSecretPlace,
@@ -121,6 +124,7 @@ export class AmadeusAccountsService {
     @InjectQueue(PLATFORM_QUEUE.connections) private readonly connections: Queue,
     @InjectPinoLogger(AmadeusAccountsService.name) private readonly logger: PinoLogger,
     config: ConfigService<PlatformBackendConfig, true>,
+    private readonly supplySources: SupplySources,
   ) {
     this.production = config.get("APP_ENV", { infer: true }) === "production";
   }
@@ -146,7 +150,7 @@ export class AmadeusAccountsService {
     const id = this.ids.new("ama");
     const encrypted = await this.envelope.encrypt(request.clientSecret, clientSecretPlace(id));
     return runInTransaction(this.db, async (trx) => {
-      const row = await this.accounts.insertIfNew(trx, {
+      const row = await this.supplySources.insertVelexisAmadeusAccount(trx, {
         id,
         name: request.name,
         environment: request.environment,

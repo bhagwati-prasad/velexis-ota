@@ -7,10 +7,10 @@
 // file's rows, each once. A mutation added to the table later fails its row until it publishes its event.
 //
 // What the table does not hold, and where it is proven instead:
-// - The three events of the supply registry (X-061): `supply_source`, `supplier` and `supplier_account` have no
-//   mutation yet. PENDING_TYPES names each with the task that adds its first row (PBE-080, PBE-081, PBE-084); that
-//   task removes its entry, so the list ends empty. The guard below fails for a type with neither a row nor an entry,
-//   and for a listed type that has a row.
+// - The events of the supply registry (X-061) without a mutation yet: `supplier` and `supplier_account`. PENDING_TYPES
+//   names each with the task that adds its first row (PBE-081, PBE-084); that task removes its entry, so the list ends
+//   empty. `supply_source` has its row since PBE-080 (adminRotateSupplyId). The guard below fails for a type with
+//   neither a row nor an entry, and for a listed type that has a row.
 // - `domain` events of the custom domain operations of M5 that are still pending (test/contract/pending-operations.ts):
 //   the guard test below fails once one of them is bound without its row. makeDomainPrimary and removeDomain have
 //   theirs since PBE-049, adminRecheckDomain and adminRemoveDomain since PBE-051; addDomain writes a pending domain,
@@ -52,7 +52,7 @@ import { PasswordPolicy } from "../../../src/auth/password-policy";
 import { TokenService, type AccessTokenInput } from "../../../src/auth/token.service";
 import { planVersion } from "../../../src/billing/plans.repository";
 import { PLATFORM_POOL, type PlatformPool } from "../../../src/common/database";
-import { IdGenerator } from "../../../src/common/ids";
+import { IdGenerator, SupplyIdGenerator } from "../../../src/common/ids";
 import type { TenantRole } from "../../../src/memberships/tenant-roles";
 import { insertAccountToken, TEST_PASSWORD } from "../../builders/accounts";
 import {
@@ -104,7 +104,6 @@ const DOMAIN_OPERATIONS: readonly PlatformOperationId[] = [
  * (X-061 step 4): the list ends empty, and the guard's assertion that every type has a row stays.
  */
 const PENDING_TYPES: Readonly<Partial<Record<InvalidationType, string>>> = {
-  supply_source: "PBE-080",
   supplier: "PBE-081",
   supplier_account: "PBE-084",
 };
@@ -1311,6 +1310,31 @@ const COVERAGE: readonly CoverageRow[] = [
             .send({ limits: { staffSeats: 20, apiKeys: 10, customDomains: 1, liveMode: true } }),
         status: 200,
         events: [{ v: 1, type: "plan", code: plan.code }],
+      };
+    },
+  },
+
+  // ---- supply_source: a source's supply id rotated (PBE-080; its stop and switches come with PBE-081) -------------
+  {
+    change: "supply id rotation",
+    operationId: "adminRotateSupplyId",
+    publishes: ["supply_source"],
+    async arrange() {
+      const source = await insertRow(pool, "supply_sources", {
+        id: mine(ids.new("ssr")),
+        supplier_id: "pkfare",
+        environment: "test",
+        credential_source: "velexis",
+      });
+      await insertRow(pool, "supply_source_ids", {
+        supply_id: new SupplyIdGenerator().draw(),
+        supply_source_id: source.id,
+      });
+      const headers = await adminHeaders();
+      return {
+        send: () => t.http.post(`/v1/admin/supply-sources/${source.id}/rotate-supply-id`).set(headers),
+        status: 200,
+        events: [{ v: 1, type: "supply_source", id: source.id }],
       };
     },
   },

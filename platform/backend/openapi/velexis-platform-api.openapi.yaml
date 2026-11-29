@@ -141,6 +141,11 @@ tags:
       The Velexis Amadeus accounts and their office pool (`SupplierConnectionsModule`, ADR-0012, PADR-0012): enter,
       rotate and verify the shared credentials of each environment, add offices in bulk, assign them to OTAs, release
       them back to the pool (M5) and retire them. A client secret is never answered.
+  - name: Admin supply
+    description: >-
+      The supply sources and their supply ids (`SupplierConnectionsModule`, ADR-0030 items 11 and 15, PADR-0020 items 5
+      and 8, M7): give a source a new supply id, and find the source of any supply id, current or old. An OTA sees a
+      source only through its supply id; the answers here name the supplier, for Velexis staff only.
   - name: Admin settlements
     description: >-
       The monthly statements of the payments Velexis collects for OTAs in `velexis` mode (`SettlementsModule`,
@@ -10700,6 +10705,152 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/admin/supply-sources/{supplySourceId}/rotate-supply-id:
+    parameters:
+      - $ref: '#/components/parameters/SupplySourceId'
+    post:
+      operationId: adminRotateSupplyId
+      summary: Give a supply source a new supply id
+      description: >-
+        Gives one supply source a new current supply id (M7, PBE-080; ADR-0030 items 11 and 15, PADR-0020 items 5 and
+        8): `sup_` plus 16 random Crockford base32 characters from the system's random source, with no time part, hash
+        or counter. An id that `supply_source_ids` already holds is drawn again, so no id is ever issued twice. The id
+        that was current is kept with its dates: its `retiredAt` is the time of the rotation, which is also the new
+        id's `issuedAt`, and it still resolves to its source (`adminResolveSupplyId`). Only a platform admin rotates an
+        id. The audit row `supply_source.supply_id_rotated` keeps the old and the new id, in the same transaction. The
+        operation takes no body. After the commit the platform publishes the `supply_source` invalidation of the source, so the OTA backend reads the new
+        id. A source of any supplier and either owner rotates the same way. The answer is the source with its whole id
+        history, newest first.
+
+
+        Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may
+        change it: the path, the answer `AdminSupplySource` and its fields, the tag `Admin supply` and the audit
+        action.
+      tags:
+        - Admin supply
+      security:
+        - adminBearer: []
+      x-scope: platform_admin
+      x-error-codes:
+        - VALIDATION_FAILED
+        - UNAUTHENTICATED
+        - TOKEN_EXPIRED
+        - NOT_FOUND
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+      x-platform-tables:
+        - supply_sources
+        - supply_source_ids
+        - tenants
+        - platform_audit_log
+      responses:
+        '200':
+          description: The source with its new current supply id and every id it has had, newest first.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSupplySource'
+              example:
+                id: ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
+                supplierId: amadeus
+                environment: test
+                credentialSource: velexis
+                tenant: null
+                supplyId: sup_7K2M9Q4W8X3T6P1N
+                supplyIds:
+                  - supplyId: sup_7K2M9Q4W8X3T6P1N
+                    issuedAt: '2027-04-02T09:15:00Z'
+                    retiredAt: null
+                  - supplyId: sup_3HQ8V1C6ZT9M2K5R
+                    issuedAt: '2026-11-27T07:00:00Z'
+                    retiredAt: '2027-04-02T09:15:00Z'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/AdminUnauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/supply-ids/{supplyId}:
+    parameters:
+      - $ref: '#/components/parameters/SupplyId'
+    get:
+      operationId: adminResolveSupplyId
+      summary: Find the supply source of a supply id
+      description: >-
+        Answers the supply source of any supply id, current or old (M7, PBE-080; ADR-0030 items 9 and 11, PADR-0020
+        item 5): the supplier, the environment, whose account it is (`credentialSource`: one of Velexis's accounts, or
+        the OTA's own, with the OTA), and when the id was current (`issuedAt`, and `retiredAt` once a rotation replaced
+        it; `current` is true while it has none). The source comes with its current id and its whole id history. The
+        answer names a supplier, so every answer writes the audit row `supply_source.supply_id_resolved` (the id that
+        was asked and whether it was current). An id no source ever had answers `404 NOT_FOUND` and writes nothing; a
+        value that is not a supply id answers `400 VALIDATION_FAILED`.
+
+
+        Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may
+        change it: the path, the answer `AdminSupplyIdResolution` and its fields, and the audit action.
+      tags:
+        - Admin supply
+      security:
+        - adminBearer: []
+      x-scope: platform_admin
+      x-error-codes:
+        - VALIDATION_FAILED
+        - UNAUTHENTICATED
+        - TOKEN_EXPIRED
+        - NOT_FOUND
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+      x-platform-tables:
+        - supply_source_ids
+        - supply_sources
+        - tenants
+        - platform_audit_log
+      responses:
+        '200':
+          description: The id's dates and its source; here an old id of a Velexis source.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSupplyIdResolution'
+              example:
+                supplyId: sup_3HQ8V1C6ZT9M2K5R
+                current: false
+                issuedAt: '2026-11-27T07:00:00Z'
+                retiredAt: '2027-04-02T09:15:00Z'
+                source:
+                  id: ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
+                  supplierId: amadeus
+                  environment: test
+                  credentialSource: velexis
+                  tenant: null
+                  supplyId: sup_7K2M9Q4W8X3T6P1N
+                  supplyIds:
+                    - supplyId: sup_7K2M9Q4W8X3T6P1N
+                      issuedAt: '2027-04-02T09:15:00Z'
+                      retiredAt: null
+                    - supplyId: sup_3HQ8V1C6ZT9M2K5R
+                      issuedAt: '2026-11-27T07:00:00Z'
+                      retiredAt: '2027-04-02T09:15:00Z'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/AdminUnauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/admin/settlements:
     get:
       operationId: adminListSettlements
@@ -13643,6 +13794,24 @@ components:
         type: string
         pattern: ^amo_[0-9A-HJKMNP-TV-Z]{26}$
       example: amo_01JC8R6T0W4Y8A2C6E0G4J8M2P
+    SupplySourceId:
+      name: supplySourceId
+      in: path
+      required: true
+      description: >-
+        The supply source (`ssr_…`, `source.id` of `adminResolveSupplyId`), never a supply id; an unknown id answers
+        `404 NOT_FOUND`.
+      schema:
+        $ref: '#/components/schemas/SupplySourceId'
+      example: ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
+    SupplyId:
+      name: supplyId
+      in: path
+      required: true
+      description: A supply id, current or old; an id no source ever had answers `404 NOT_FOUND`.
+      schema:
+        $ref: '#/components/schemas/SupplyId'
+      example: sup_3HQ8V1C6ZT9M2K5R
     AdminAccountId:
       name: accountId
       in: path
@@ -19980,6 +20149,129 @@ components:
             - canceled
         reason:
           $ref: '#/components/schemas/AdminReason'
+    SupplySourceId:
+      type: string
+      description: Supply source id (`ssr_` + ULID); never shown to an OTA, which sees the source's supply id.
+      pattern: ^ssr_[0-9A-HJKMNP-TV-Z]{26}$
+      examples:
+        - ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
+    SupplyId:
+      type: string
+      description: >-
+        Supply id (ADR-0030 item 15): `sup_` plus 16 random Crockford base32 characters, with no time part, hash or
+        counter, so it is no ULID (the exception to the prefixed ULIDs of conventions §1). What an OTA sees of a supply
+        source. Unique for ever: a rotation retires it, and it still names its source.
+      pattern: ^sup_[0-9A-HJKMNP-TV-Z]{16}$
+      examples:
+        - sup_7K2M9Q4W8X3T6P1N
+    AdminSupplyIdEntry:
+      type: object
+      additionalProperties: false
+      description: One supply id of a source, with the time it was current. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+      required:
+        - supplyId
+        - issuedAt
+        - retiredAt
+      properties:
+        supplyId:
+          $ref: '#/components/schemas/SupplyId'
+        issuedAt:
+          type: string
+          format: date-time
+          description: When the id became the source's current id.
+        retiredAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: When a rotation replaced it; `null` while it is the source's current id.
+    AdminSupplySource:
+      type: object
+      additionalProperties: false
+      description: >-
+        A supply source as Velexis staff see it: one supplier used through one account, Velexis's or the OTA's own,
+        with its current supply id and every id it has had. Never a credential or a stop's details. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+      required:
+        - id
+        - supplierId
+        - environment
+        - credentialSource
+        - tenant
+        - supplyId
+        - supplyIds
+      properties:
+        id:
+          $ref: '#/components/schemas/SupplySourceId'
+        supplierId:
+          type: string
+          pattern: ^[a-z][a-z0-9]{1,31}$
+          description: The supplier (`platform.suppliers.id`), for example `amadeus` or `pkfare`.
+        environment:
+          $ref: '#/components/schemas/Environment'
+        credentialSource:
+          type: string
+          enum:
+            - velexis
+            - tenant
+          description: >-
+            Whose account: `velexis`, one of Velexis's accounts, which serves every OTA it supplies; `tenant`, the OTA's
+            own account.
+        tenant:
+          type:
+            - object
+            - 'null'
+          additionalProperties: false
+          description: The OTA whose own account it is; `null` for a Velexis source.
+          required:
+            - id
+            - key
+            - name
+          properties:
+            id:
+              $ref: '#/components/schemas/TenantId'
+            key:
+              $ref: '#/components/schemas/TenantKey'
+            name:
+              $ref: '#/components/schemas/TenantName'
+        supplyId:
+          type:
+            - string
+            - 'null'
+          pattern: ^sup_[0-9A-HJKMNP-TV-Z]{16}$
+          description: The current supply id; `null` only for a source that has none, which the migrations do not leave.
+        supplyIds:
+          type: array
+          description: Every supply id of the source, newest first.
+          items:
+            $ref: '#/components/schemas/AdminSupplyIdEntry'
+    AdminSupplyIdResolution:
+      type: object
+      additionalProperties: false
+      description: The answer of `adminResolveSupplyId`. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+      required:
+        - supplyId
+        - current
+        - issuedAt
+        - retiredAt
+        - source
+      properties:
+        supplyId:
+          $ref: '#/components/schemas/SupplyId'
+        current:
+          type: boolean
+          description: True while the id is its source's current id (it has no `retiredAt`).
+        issuedAt:
+          type: string
+          format: date-time
+          description: When the id became its source's current id.
+        retiredAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: When a rotation replaced it; `null` while it is current.
+        source:
+          $ref: '#/components/schemas/AdminSupplySource'
     AmadeusAccountId:
       type: string
       description: Velexis Amadeus account id (`ama_` + ULID).

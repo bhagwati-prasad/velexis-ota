@@ -26,6 +26,7 @@
 // the live office's e-mails, PBE-054).
 import { Module, type DynamicModule } from "@nestjs/common";
 import { AuditModule } from "../audit/audit.module";
+import { SupplyIdGenerator } from "../common/ids";
 import { CredentialSubmissionsModule } from "../common/credentials/credential-submissions.module";
 import { QueuesModule } from "../common/queues/queues.module";
 import { NotificationsModule } from "../notifications/notifications.module";
@@ -41,10 +42,23 @@ import { ConnectionsService } from "./connections.service";
 import { LiveOfficeService } from "./live-office.service";
 import { PoolLevelScheduler } from "./pool-level.scheduler";
 import { SupplierConnectionsRepository } from "./supplier-connections.repository";
+import { SupplyIdsService } from "./supply-ids.service";
+import { SupplySourcesRepository } from "./supply-sources.repository";
+import { SupplySources } from "./supply-sources.service";
 import { VerificationProcessor } from "./verification.processor";
 
-/** The repositories of the module's three tables. */
-const REPOSITORIES = [AmadeusAccountsRepository, AmadeusOfficesRepository, SupplierConnectionsRepository];
+/**
+ * The repositories of the module's tables, with the supply registry's sources and ids (PBE-080), and SupplySources,
+ * the one writer of a new source and its supply ids, which the API and the worker share.
+ */
+const REPOSITORIES = [
+  AmadeusAccountsRepository,
+  AmadeusOfficesRepository,
+  SupplierConnectionsRepository,
+  SupplySourcesRepository,
+  SupplyIdGenerator,
+  SupplySources,
+];
 
 /**
  * The worker's part of SupplierConnectionsModule (`SupplierConnectionsModule.forWorker()`): the verification
@@ -80,8 +94,9 @@ export class SupplierConnectionsModule {
         ConnectionsService,
         AmadeusCredentialsService,
         LiveOfficeService,
+        SupplyIdsService,
       ],
-      exports: [AmadeusAccountsService, AmadeusOfficesService, ConnectionsService],
+      exports: [AmadeusAccountsService, AmadeusOfficesService, ConnectionsService, SupplyIdsService],
     };
   }
 

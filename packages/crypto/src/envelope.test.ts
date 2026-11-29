@@ -64,7 +64,7 @@ const AAD = aadFor(
   "platform",
   "supplier_connections",
   "client_secret_ciphertext",
-  "sup_01JAAAAAAAAAAAAAAAAAAAAAAA",
+  "sc_01JAAAAAAAAAAAAAAAAAAAAAAA",
 );
 
 let dir: string;
@@ -405,8 +405,8 @@ describe("KeyProvider contract", () => {
 
 describe("aadFor", () => {
   it('gives "<schema>.<table>.<column>:<rowId>"', () => {
-    expect(aadFor("platform", "supplier_connections", "client_secret_ciphertext", "sup_01J9Z")).toBe(
-      "platform.supplier_connections.client_secret_ciphertext:sup_01J9Z",
+    expect(aadFor("platform", "supplier_connections", "client_secret_ciphertext", "sc_01J9Z")).toBe(
+      "platform.supplier_connections.client_secret_ciphertext:sc_01J9Z",
     );
     expect(aadFor("tenant_acme", "notifications", "secret_payload_ciphertext", "ntf_01J9Z")).toBe(
       "tenant_acme.notifications.secret_payload_ciphertext:ntf_01J9Z",

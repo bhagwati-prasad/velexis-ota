@@ -60,7 +60,7 @@ const PREVIOUS_FILES = [
   "R__ota_read_access.sql",
 ];
 /** The numbered platform migrations after 0006: the real folder holds them, so the upgrade applies them after it. */
-const LATER_IDS = ["0007_add_reconciliation_tables"] as const;
+const LATER_IDS = ["0007_add_reconciliation_tables", "0008_guard_supply_sources"] as const;
 /** The fake's loopback address of development and CI, as X-065's seed writes the host column. */
 const FAKE_HOST = "http://127.0.0.1:4910";
 

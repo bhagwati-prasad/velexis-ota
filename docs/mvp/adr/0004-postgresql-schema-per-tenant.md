@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-10-12
 **Deciders:** Product owner (schema per OTA, ownership), lead architect (roles and MVP simplifications)
-**Revisions:** 2026-10-12 (planning review): a fourth role, `velexis_provisioner`, takes tenant provisioning away from `velexis_migrator`; the `accounts` columns readable by the OTA role are listed explicitly and exclude every secret and hash. 2026-11-27 (PBE-078): the OTA role also reads listed columns of the supply registry (dated note under Database roles). 2026-11-28 (PBE-079): the OTA role also reads listed columns of Velexis's supplier accounts (dated note under Database roles).
+**Revisions:** 2026-10-12 (planning review): a fourth role, `velexis_provisioner`, takes tenant provisioning away from `velexis_migrator`; the `accounts` columns readable by the OTA role are listed explicitly and exclude every secret and hash. 2026-11-27 (PBE-078): the OTA role also reads listed columns of the supply registry (dated note under Database roles). 2026-11-28 (PBE-079): the OTA role also reads listed columns of Velexis's supplier accounts (dated note under Database roles). 2026-11-29 (PBE-080): a supply id is the one id that is no prefixed ULID (dated note under "Kept from the reference design").
 
 ## Context
 
@@ -16,6 +16,8 @@ The design assumes one NestJS app with DML on everything. The MVP has two backen
 ### Kept from the reference design
 
 - Schemas `platform`, `reference` and one `tenant_<key>` per OTA, no foreign key across schemas, prefixed ULID ids, `text` + `CHECK` statuses, `version` columns for optimistic locking.
+
+  **2026-11-29 (PBE-080; [ADR-0030](0030-suppliers-supply-sources-and-ingestion-engine.md) item 15, Proposed (lead); accepted with the owner's go for wave 71 on 2026-11-27 (ADR-0030 item 26)):** one id is not a prefixed ULID. A supply id (`platform.supply_source_ids.supply_id`) is `sup_` plus 16 random Crockford base32 characters, with no time part, hash or counter: a ULID would show an OTA when a source was created. Its CHECK is a pattern (migration `0005`). It is unique for ever: the platform draws again while the table holds the id, and since migration `0008` the table's history is append-only (a source with ids is never deleted, and `velexis_platform_app` may only set an id's `retired_at`). A source's own id stays a prefixed ULID (`ssr_`). [`conventions.md`](../conventions.md) §1 has the same note.
 - Routing as in db README §5: resolve the tenant, load it from Redis, run the use case in one transaction that first calls `SELECT set_config('search_path', '<schema>, reference', true)`. No identifier is concatenated into SQL. The schema name is validated against `^tenant_[a-z][a-z0-9_]{1,39}$`.
 - Leak guards: session-level `SET search_path` is forbidden (CI grep outside `packages/db`), `ALTER ROLE velexis_ota_app SET search_path = pg_catalog`, a pool `release` hook assertion in dev and test, and an integration test that runs two tenants through a pool of size 1.
 - Redis keys for tenant state are namespaced `t:<tenantId>:<env>:…`.

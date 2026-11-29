@@ -44,6 +44,7 @@ const LATER_IDS = [
   "0005_add_supplier_registry",
   "0006_add_supplier_accounts",
   "0007_add_reconciliation_tables",
+  "0008_guard_supply_sources",
 ] as const;
 
 type Pool = ReturnType<typeof createPool>;

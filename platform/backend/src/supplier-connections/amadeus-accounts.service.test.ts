@@ -18,7 +18,7 @@ import type { PlatformDb } from "../common/database";
 import { IdGenerator } from "../common/ids";
 import type { InvalidationPublisher } from "../common/redis/invalidation.publisher";
 import { AMADEUS_OFFICIAL_BASE_URLS, type PlatformBackendConfig } from "../config";
-import type { AmadeusAccountsRepository } from "./amadeus-accounts.repository";
+import type { AmadeusAccountInsert, AmadeusAccountsRepository } from "./amadeus-accounts.repository";
 import {
   AmadeusAccountsService,
   OFFICIAL_HOST_CODE,
@@ -26,8 +26,11 @@ import {
   VERIFY_ENQUEUE_TIMEOUT_MS,
   type CreateAmadeusAccountRequest,
 } from "./amadeus-accounts.service";
+import type { SupplySources } from "./supply-sources.service";
 import { AMADEUS_ACCOUNT_VERIFY_JOB } from "./verification.processor";
 
+/** The supply source the fake SupplySources gives a new account. */
+const SOURCE_ID = "ssr_01JTESTSRC00000000000000001";
 const ACCOUNT_ID = "ama_01JATESTRW0000000000000001";
 const ADMIN = { sub: "acc_01JATESTRW0000000000000001" };
 /** The official Amadeus host of each environment (config.ts). */
@@ -106,33 +109,34 @@ function harness(options: {
       },
     }),
   } as unknown as PlatformDb;
+  const repository = {
+    find: account,
+    lock: (_trx: unknown, id: string) => account(id),
+    recordVerification: (_trx: unknown, id: string, fields: { status: string }) => {
+      written.push(fields);
+      steps.push("write");
+      status = fields.status;
+      return account(id);
+    },
+    insertIfNew: (_trx: unknown, row: Record<string, unknown>) => {
+      steps.push("insert");
+      return Promise.resolve({
+        ...row,
+        status: "pending_verification",
+        last_verified_at: null,
+        last_error: null,
+        version: 1,
+      });
+    },
+    update: (_trx: unknown, id: string, changes: Record<string, unknown>) => {
+      updated.push(changes);
+      steps.push("update");
+      return Promise.resolve({ ...record(id), ...changes, version: 2 });
+    },
+    officeCounts: () => Promise.resolve(new Map()),
+  } as unknown as AmadeusAccountsRepository;
   const service = new AmadeusAccountsService(
-    {
-      find: account,
-      lock: (_trx: unknown, id: string) => account(id),
-      recordVerification: (_trx: unknown, id: string, fields: { status: string }) => {
-        written.push(fields);
-        steps.push("write");
-        status = fields.status;
-        return account(id);
-      },
-      insertIfNew: (_trx: unknown, row: Record<string, unknown>) => {
-        steps.push("insert");
-        return Promise.resolve({
-          ...row,
-          status: "pending_verification",
-          last_verified_at: null,
-          last_error: null,
-          version: 1,
-        });
-      },
-      update: (_trx: unknown, id: string, changes: Record<string, unknown>) => {
-        updated.push(changes);
-        steps.push("update");
-        return Promise.resolve({ ...record(id), ...changes, version: 2 });
-      },
-      officeCounts: () => Promise.resolve(new Map()),
-    } as unknown as AmadeusAccountsRepository,
+    repository,
     {
       record: (_trx: unknown, entry: unknown) => Promise.resolve(void audited.push(entry)),
     } as unknown as AuditService,
@@ -155,6 +159,13 @@ function harness(options: {
     queue,
     { warn: (_fields: unknown, msg: string) => warnings.push(msg) } as unknown as PinoLogger,
     { get: () => options.appEnv ?? "test" } as unknown as ConfigService<PlatformBackendConfig, true>,
+    // The one writer of a new account with its supply source (PBE-080): the repository's insert, then the source.
+    {
+      insertVelexisAmadeusAccount: async (trx: unknown, row: AmadeusAccountInsert) => {
+        const inserted = await repository.insertIfNew(trx as never, row);
+        return inserted === undefined ? undefined : { ...inserted, supply_source_id: SOURCE_ID };
+      },
+    } as unknown as SupplySources,
   );
   const stepUp = { sub: ADMIN.sub, mfa_at: Math.floor(clock.now().getTime() / 1000) };
   return { service, added, warnings, audited, transactions, written, published, steps, updated, stepUp };

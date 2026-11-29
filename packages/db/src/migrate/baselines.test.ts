@@ -115,6 +115,8 @@ describe("the baseline migrations", () => {
               ["0006_add_supplier_accounts", "numbered", "expand", false],
               // The reconciliation tables: staff roles, supply ledger, supply cases and their events (PBE-090).
               ["0007_add_reconciliation_tables", "numbered", "expand", false],
+              // The guards of the supply registry and the fill of the rows written since 0005 (PBE-080).
+              ["0008_guard_supply_sources", "numbered", "expand", false],
             ]
           : []),
         ...(set === "tenant"

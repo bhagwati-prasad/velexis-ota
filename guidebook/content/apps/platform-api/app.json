@@ -870,6 +870,18 @@
       "purpose": "Retire an office [Admin Amadeus; platform_admin]"
     },
     {
+      "method": "POST",
+      "path": "/v1/admin/supply-sources/{supplySourceId}/rotate-supply-id",
+      "operationId": "adminRotateSupplyId",
+      "purpose": "Give a supply source a new supply id [Admin supply; platform_admin]"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/supply-ids/{supplyId}",
+      "operationId": "adminResolveSupplyId",
+      "purpose": "Find the supply source of a supply id [Admin supply; platform_admin]"
+    },
+    {
       "method": "GET",
       "path": "/v1/admin/settlements",
       "operationId": "adminListSettlements",

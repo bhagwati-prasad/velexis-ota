@@ -5,7 +5,7 @@
 
 /** Lower-case PostgreSQL identifier (at most 63 bytes), so that `.` and `:` can never appear in one. */
 const IDENTIFIER = /^[a-z_][a-z0-9_]{0,62}$/;
-/** Row ids are printable ASCII without spaces (prefixed ULIDs such as `sup_01J…`). */
+/** Row ids are printable ASCII without spaces (prefixed ULIDs such as `sc_01J…`). */
 const ROW_ID = /^[\x21-\x7e]{1,255}$/;
 
 function assertIdentifier(name: "schema" | "table" | "column", value: string): void {
@@ -16,8 +16,8 @@ function assertIdentifier(name: "schema" | "table" | "column", value: string): v
 
 /**
  * Returns the associated data of one encrypted column value, for example
- * `aadFor("platform", "supplier_connections", "client_secret_ciphertext", "sup_01J…")` gives
- * `"platform.supplier_connections.client_secret_ciphertext:sup_01J…"`.
+ * `aadFor("platform", "supplier_connections", "client_secret_ciphertext", "sc_01J…")` gives
+ * `"platform.supplier_connections.client_secret_ciphertext:sc_01J…"`.
  *
  * Every part is validated, so two different places never produce the same string: identifiers cannot
  * contain `.` or `:`, and the row id is everything after the first `:`.

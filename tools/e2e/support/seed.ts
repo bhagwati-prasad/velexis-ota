@@ -500,7 +500,10 @@ export type OwnLiveCredentialsApplied = OwnCredentialsApplied;
  * platform API's own role in one transaction: the OTA's active `velexis` connection of that environment becomes
  * `credential_source = 'tenant'` on the stack's Amadeus stub (no Velexis account; a made-up client id
  * `e2e-own-<environment>-…` and a random client secret sealed by `input.seal` under the connection's associated data;
- * `input.officeId` as its only, default, queuing and owner office; `active`, verified now, the next version), and every
+ * `input.officeId` as its only, default, queuing and owner office; `active`, verified now, the next version) and leaves
+ * the Velexis account's supply source (`supply_source_id = NULL`: a `tenant` row cannot keep a `velexis` source, the
+ * composite foreign key `supplier_connections_supply_source_fk`, once accounts carry one from PBE-080; X-075 gives it
+ * its own source later, as the verifier's apply does), and every
  * Velexis office of that account assigned to the OTA becomes `releasing` with the time of the request. The caller
  * publishes the `connection` and `amadeus_account` invalidations, as the worker does after its commit.
  */
@@ -543,7 +546,8 @@ async function applyOwnCredentials(
     try {
       const updated = await client.query(
         `UPDATE platform.supplier_connections
-            SET credential_source = 'tenant', amadeus_account_id = NULL, base_url = $3, client_id = $4,
+            SET credential_source = 'tenant', amadeus_account_id = NULL, supply_source_id = NULL, base_url = $3,
+                client_id = $4,
                 client_secret_ciphertext = $5, encryption_key_id = $6, office_ids = ARRAY[$7::text],
                 default_office_id = $7, queuing_office_id = $7, owner_office_id = $7, status = 'active',
                 last_verified_at = now(), last_error = NULL, version = version + 1, updated_at = now()

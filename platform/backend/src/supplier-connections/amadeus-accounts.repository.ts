@@ -130,6 +130,24 @@ export class AmadeusAccountsRepository {
       .executeTakeFirst();
   }
 
+  /**
+   * Points the account `id`, which has no source yet, at its supply source (SupplySources.insertVelexisAmadeusAccount,
+   * PBE-080), in the transaction that inserted it. The version and `updated_at` stay: the insert already counted.
+   */
+  async setSupplySource(
+    trx: PlatformTransaction,
+    id: string,
+    sourceId: string,
+  ): Promise<AmadeusAccountRecord> {
+    return trx
+      .updateTable("platform.amadeus_accounts")
+      .set({ supply_source_id: sourceId })
+      .where("id", "=", id)
+      .where("supply_source_id", "is", null)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+  }
+
   /** Writes `changes` to a row locked by `lock`, with `version + 1`, and returns the row as stored. */
   async update(
     trx: PlatformTransaction,

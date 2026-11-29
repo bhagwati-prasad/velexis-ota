@@ -8,6 +8,8 @@
 //   AuthModule (the password step, the challenges, the accounts and the session rows), AccountsModule's MfaService
 //   (global: the code checks) and AuditModule.
 // - AdminAmadeusController: the Velexis Amadeus accounts and the office pool (SupplierConnectionsModule, PBE-020).
+// - AdminSupplyController: the rotation and the look-up of supply ids (SupplierConnectionsModule's SupplyIdsService,
+//   PBE-080).
 // - AdminAccountsController, AdminAdminsController and AdminAccountsService: account support (search, detail,
 //   disable, enable, unlock, MFA reset) and the platform admins (list, grant, revoke) (PBE-032), over AuthModule's
 //   accounts and sessions, AccountsModule's recovery codes, NotificationsModule's outbox (the `auth.mfa_changed`
@@ -89,6 +91,7 @@ import { AdminJobsController } from "./admin-jobs.controller";
 import { AdminJobsService } from "./admin-jobs.service";
 import { AdminPayoutsController } from "./admin-payouts.controller";
 import { AdminSettlementsController } from "./admin-settlements.controller";
+import { AdminSupplyController } from "./admin-supply.controller";
 import { AdminStripeEventsService } from "./admin-stripe-events.service";
 import { AdminTenantsController } from "./admin-tenants.controller";
 import { AdminTenantsService } from "./admin-tenants.service";
@@ -117,6 +120,7 @@ import { QueueInspector } from "./queue-inspector";
   controllers: [
     AdminAuthController,
     AdminAmadeusController,
+    AdminSupplyController,
     AdminAccountsController,
     AdminAdminsController,
     AdminAuditController,

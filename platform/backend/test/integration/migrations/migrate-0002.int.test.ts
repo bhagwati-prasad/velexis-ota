@@ -52,6 +52,7 @@ const LATER_MIGRATIONS = [
     id: "0007_add_reconciliation_tables",
     tables: ["platform_staff_roles", "supply_case_events", "supply_cases", "supply_ledger"],
   },
+  { id: "0008_guard_supply_sources", tables: [] },
 ] as const;
 const LATER_IDS = LATER_MIGRATIONS.map((migration) => migration.id);
 const LATER_TABLES: string[] = LATER_MIGRATIONS.flatMap((migration) => migration.tables);
