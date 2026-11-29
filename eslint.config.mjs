@@ -31,13 +31,17 @@ const NODE_CODE = [
 ];
 const TESTS = ["**/*.test.{ts,tsx,js}", "**/test/**/*.{ts,tsx,js}", "**/*.e2e.ts"];
 
-/** Restricted import patterns per area (ADR-0002 dependency rules). */
+/**
+ * Restricted import patterns per area (ADR-0002 dependency rules): a gitignore-style `group` or a `regex`, which
+ * ESLint matches against the import's specifier as written.
+ * @typedef {{group: string[], message: string} | {regex: string, message: string}} ImportPattern
+ */
 const relativeIntoPackages = {
   group: ["**/packages/*/src/**", "../../packages/**", "../../../packages/**"],
   message:
     "Import shared code by its @velexis/* package name, never by a relative path into another package.",
 };
-const restrict = (/** @type {Array<{group: string[], message: string}>} */ patterns) => ({
+const restrict = (/** @type {ImportPattern[]} */ patterns) => ({
   "no-restricted-imports": ["error", { patterns: [relativeIntoPackages, ...patterns] }],
 });
 const otaNeverImportsPlatform = {
@@ -46,14 +50,133 @@ const otaNeverImportsPlatform = {
 };
 
 /**
- * Only ota/backend/src/supply/adapters/amadeus/ talks to Amadeus (OADR-0001 point 1, OBE-018; the folder since
- * OBE-111): elsewhere in the OTA backend's code there is no `fetch` and no HTTP client to reach it with. Business
- * modules call AmadeusClient. The boundary between business code and the adapters is X-060's.
+ * The OTA backend's supplier boundary (X-060; OADR-0001 point 1, OBE-018; OADR-0019 item 7; multi-supplier plan §4.2,
+ * "Proof"). Three rules hold for its production code; unit tests are excepted, as in OBE-018's rule:
+ * 1. Business code, every file of ota/backend/src outside src/supply/, imports nothing from src/supply/adapters/: no
+ *    static, type-only or re-exported import, no lazy `import()` and no `import("…")` type. Business code reaches a
+ *    supplier through the ingestion engine's module. The files that still import the Amadeus adapter until phase E
+ *    ends are the entries of ADAPTER_IMPORT_LIST below.
+ * 2. An adapter, a file under src/supply/adapters/, imports its own folder, src/supply/interface/, the common call log
+ *    (src/supply/supplier-requests.repository.ts) and the infrastructure that the Amadeus files import (common,
+ *    config, tenancy, cli), never a business module (BUSINESS_MODULES).
+ * 3. Only the adapters make HTTP calls: no `fetch` and no HTTP client elsewhere in the OTA backend's code,
+ *    src/supply/engine/ included.
+ * A later block of this flat config replaces a rule's options for the files it matches, so each block below that sets
+ * `no-restricted-imports` repeats the patterns that the earlier blocks set for its files (ADR-0002's, and outside the
+ * adapters the HTTP clients); lint-rules.test.ts proves it for each. Proposed (lead), made after the owner's go for
+ * wave 73 and named in the wave's report, where the owner may change it: the exception of an adapter's unit tests from
+ * rule 2 (X-060 step 1 excepts tests from rule 1 only) and the three rules' messages.
  */
-const AMADEUS_ONLY =
-  "Only src/supply/adapters/amadeus/ talks to Amadeus (OADR-0001 point 1): call AmadeusClient instead of fetch or an HTTP client.";
+const ADAPTERS_ONLY =
+  "Only the supplier adapters in src/supply/adapters/ make HTTP calls (OADR-0001 point 1, X-060): no fetch and no HTTP client elsewhere in the OTA backend's code.";
+const NO_ADAPTER_IMPORT =
+  "Business code imports nothing from src/supply/adapters/ (X-060, OADR-0019 item 7): it reaches a supplier through the ingestion engine. ADAPTER_IMPORT_LIST in eslint.config.mjs names the files that still do until phase E ends; it only shrinks.";
+const NO_BUSINESS_IMPORT =
+  "An adapter imports its own folder, src/supply/interface/, the common call log and common, config, tenancy and cli, never a business module (X-060).";
 // `default` too: `import https from "node:https"` would otherwise reach `https.request` past the named imports.
 const HTTP_CLIENT_EXPORTS = ["default", "request", "get", "Agent", "ClientRequest", "globalAgent"];
+/** The HTTP client packages of rule 3. */
+const httpClientPackages = {
+  group: [
+    "undici",
+    "undici/*",
+    "node:http2",
+    "http2",
+    "node-fetch",
+    "cross-fetch",
+    "axios",
+    "got",
+    "ky",
+    "superagent",
+  ],
+  message: ADAPTERS_ONLY,
+};
+/**
+ * `no-restricted-imports` for the OTA backend's code outside the adapters: ADR-0002's patterns, the HTTP clients of
+ * rule 3 and `patterns`.
+ */
+const outsideTheAdapters = (/** @type {ImportPattern[]} */ patterns) => ({
+  "no-restricted-imports": [
+    "error",
+    {
+      paths: ["node:http", "http", "node:https", "https"].map((name) => ({
+        name,
+        importNames: HTTP_CLIENT_EXPORTS,
+        message: ADAPTERS_ONLY,
+      })),
+      patterns: [relativeIntoPackages, otaNeverImportsPlatform, httpClientPackages, ...patterns],
+    },
+  ],
+});
+/** A specifier that reaches src/supply/adapters/ from business code (rule 1). */
+const ADAPTER_SPECIFIER = "(^|/)supply/adapters(/|$)";
+/**
+ * The business modules of rule 2 (X-060 step 2). A file under src/supply/adapters/ reaches a module of src/ through
+ * two `../` or more; one `../` stays inside src/supply/adapters/, so an adapter's own folder may share such a name.
+ */
+const BUSINESS_MODULES = ["shopping", "checkout", "bookings", "payments", "console", "pricing"];
+const BUSINESS_SPECIFIER = `^\\.\\./(\\.\\./)+(${BUSINESS_MODULES.join("|")})(/|$)`;
+/**
+ * `no-restricted-syntax` selectors for the two imports that `no-restricted-imports` does not see: a lazy `import()`
+ * and a type written `import("…")`. An esquery regex cannot hold a `/`, so the selectors write it `\x2F`.
+ */
+const importExpressionsOf = (/** @type {string} */ specifier, /** @type {string} */ message) => {
+  const regex = specifier.replaceAll("/", "\\x2F");
+  return [
+    { selector: `ImportExpression[source.value=/${regex}/]`, message },
+    { selector: `TSImportType[source.value=/${regex}/]`, message },
+  ];
+};
+
+/**
+ * X-060 step 4 (the lead's ruling S4): the business files that import the Amadeus adapter at this task's merge base,
+ * each with the task whose block takes that import away. Rule 1 leaves them out until then. The list only shrinks: the
+ * task that takes a file's last adapter import away removes its entry, and OBE-141 removes the last entries and the
+ * list. lint-rules.test.ts compares the list with a scan of src/ and with its copy of the list as X-060 merged it,
+ * beyond which it accepts two entries only: `src/bookings/order-recorder.ts` from OBE-127 and
+ * `src/bookings/order-request.builder.ts` from OBE-128, each removed by OBE-141 (the lead's ruling S16).
+ * `file` is relative to ota/backend; `removedBy` names the task of phase D or E that removes the import. Proposed
+ * (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it: the
+ * list's name and form, and the three tasks of `src/bookings/booking-orchestrator.service.ts` (no block says which of
+ * them takes its last adapter import away, so the import goes once all three have merged).
+ * @type {ReadonlyArray<{readonly file: string, readonly removedBy: readonly string[]}>}
+ */
+export const ADAPTER_IMPORT_LIST = Object.freeze([
+  // OBE-137's acceptance: the contact change and the console booking actions go through the engine.
+  { file: "src/bookings/booking-changes.service.ts", removedBy: ["OBE-137"] },
+  // Create order (OBE-128), the price with extras (OBE-130) and the issue step (OBE-132) each take some of the
+  // orchestrator's call lines away; no block names the task that takes the last import away.
+  { file: "src/bookings/booking-orchestrator.service.ts", removedBy: ["OBE-128", "OBE-130", "OBE-132"] },
+  { file: "src/bookings/booking-sync.service.ts", removedBy: ["OBE-134"] },
+  // The Nest modules and cli.ts: ruling S4 and OBE-141 step 2.
+  { file: "src/bookings/bookings.module.ts", removedBy: ["OBE-141"] },
+  { file: "src/bookings/cancellation.service.ts", removedBy: ["OBE-136"] },
+  // OBE-135 keeps a re-export of RECONCILE_QUEUE_LIST_MAX until OBE-141 (ruling S4; OBE-141 step 3).
+  { file: "src/bookings/reconcile.service.ts", removedBy: ["OBE-141"] },
+  { file: "src/bookings/ticketing.service.ts", removedBy: ["OBE-133"] },
+  { file: "src/checkout/ancillaries.service.ts", removedBy: ["OBE-130"] },
+  { file: "src/checkout/checkout.module.ts", removedBy: ["OBE-141"] },
+  // The `amadeus:ping` command, a type import and a lazy import.
+  { file: "src/cli.ts", removedBy: ["OBE-141"] },
+  // OBE-106's gate, the four tool files and staff-auth.service.ts: OBE-138's tools class (ruling S4).
+  { file: "src/console/amadeus-tools.guard.ts", removedBy: ["OBE-138"] },
+  { file: "src/console/console-booking-actions.service.ts", removedBy: ["OBE-137"] },
+  { file: "src/console/console.module.ts", removedBy: ["OBE-141"] },
+  { file: "src/console/pnr-import.service.ts", removedBy: ["OBE-138"] },
+  { file: "src/console/queue-poller.processor.ts", removedBy: ["OBE-138"] },
+  { file: "src/console/queues.service.ts", removedBy: ["OBE-138"] },
+  { file: "src/console/raw-amadeus.service.ts", removedBy: ["OBE-138"] },
+  // OBE-135's acceptance: the review closure uses Find order.
+  { file: "src/console/review-closure.service.ts", removedBy: ["OBE-135"] },
+  { file: "src/identity/staff/staff-auth.service.ts", removedBy: ["OBE-138"] },
+  { file: "src/jobs/jobs.module.ts", removedBy: ["OBE-141"] },
+  { file: "src/payments/card-fees.ts", removedBy: ["OBE-131"] },
+  { file: "src/payments/payments.module.ts", removedBy: ["OBE-141"] },
+  { file: "src/shopping/priced-offers.service.ts", removedBy: ["OBE-120"] },
+  { file: "src/shopping/searches.service.ts", removedBy: ["OBE-115"] },
+  { file: "src/shopping/shopping.module.ts", removedBy: ["OBE-141"] },
+  { file: "src/shopping/upsell.service.ts", removedBy: ["OBE-121"] },
+]);
 
 /**
  * HTML sinks of browser code (the storefront, the SDK and the guidebook; see "Browser code" below): the plugin's
@@ -175,51 +298,45 @@ export default tseslint.config(
     rules: restrict([otaNeverImportsPlatform]),
   },
   {
-    // The OTA backend's production code outside src/supply/adapters/amadeus/ (unit tests may call the API they test
-    // over HTTP).
+    // Rule 3 of the supplier boundary (above): the OTA backend's production code outside src/supply/adapters/ has no
+    // fetch and no HTTP client (unit tests may call the API they test over HTTP).
     files: ["ota/backend/src/**/*.ts"],
-    ignores: ["ota/backend/src/supply/adapters/amadeus/**", "**/*.test.ts"],
+    ignores: ["ota/backend/src/supply/adapters/**", "**/*.test.ts"],
     rules: {
       "no-restricted-globals": [
         "error",
         ...["fetch", "XMLHttpRequest", "WebSocket", "EventSource"].map((name) => ({
           name,
-          message: AMADEUS_ONLY,
+          message: ADAPTERS_ONLY,
         })),
       ],
       "no-restricted-properties": [
         "error",
-        ...["globalThis", "global"].map((object) => ({ object, property: "fetch", message: AMADEUS_ONLY })),
+        ...["globalThis", "global"].map((object) => ({ object, property: "fetch", message: ADAPTERS_ONLY })),
       ],
-      "no-restricted-imports": [
-        "error",
-        {
-          paths: ["node:http", "http", "node:https", "https"].map((name) => ({
-            name,
-            importNames: HTTP_CLIENT_EXPORTS,
-            message: AMADEUS_ONLY,
-          })),
-          patterns: [
-            relativeIntoPackages,
-            otaNeverImportsPlatform,
-            {
-              group: [
-                "undici",
-                "undici/*",
-                "node:http2",
-                "http2",
-                "node-fetch",
-                "cross-fetch",
-                "axios",
-                "got",
-                "ky",
-                "superagent",
-              ],
-              message: AMADEUS_ONLY,
-            },
-          ],
-        },
-      ],
+      ...outsideTheAdapters([]),
+    },
+  },
+  {
+    // Rule 1: business code imports nothing from src/supply/adapters/, except the files of ADAPTER_IMPORT_LIST.
+    files: ["ota/backend/src/**/*.ts"],
+    ignores: [
+      "ota/backend/src/supply/**",
+      "**/*.test.ts",
+      ...ADAPTER_IMPORT_LIST.map((entry) => `ota/backend/${entry.file}`),
+    ],
+    rules: {
+      ...outsideTheAdapters([{ regex: ADAPTER_SPECIFIER, message: NO_ADAPTER_IMPORT }]),
+      "no-restricted-syntax": ["error", ...importExpressionsOf(ADAPTER_SPECIFIER, NO_ADAPTER_IMPORT)],
+    },
+  },
+  {
+    // Rule 2: an adapter imports no business module.
+    files: ["ota/backend/src/supply/adapters/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      ...restrict([otaNeverImportsPlatform, { regex: BUSINESS_SPECIFIER, message: NO_BUSINESS_IMPORT }]),
+      "no-restricted-syntax": ["error", ...importExpressionsOf(BUSINESS_SPECIFIER, NO_BUSINESS_IMPORT)],
     },
   },
   {
