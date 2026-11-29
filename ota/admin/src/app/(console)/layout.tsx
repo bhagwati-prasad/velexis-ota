@@ -3,7 +3,9 @@
 // without a session to the portal; this layout loads the request's console once (`getConsoleRequest`:
 // `console.auth.me` and the environment the request works in) and renders
 //
-// - the OTA's name and the navigation, filtered by `can()` (README §8);
+// - the OTA's name and the navigation, filtered by `can()` (README §8) and, for the four Amadeus tools, by
+//   `hasAmadeusTools` of the same `console.auth.me` (`tenant.supplierTools`, lib/supplier-tools.ts, OAD-024): only the
+//   answer crosses into the client component;
 // - the TEST / LIVE switch when the session lists `live` and the role may open it (`canOpenEnvironment`; a viewer
 //   never sees it), else the environment badge; the whole shell turns a warning colour in live mode;
 // - the staff member, "Back to the portal" (the portal's console page of this OTA, PADR-0007 §5) and "Sign out"
@@ -33,6 +35,7 @@ import { SIGN_OUT_PATH } from "@/lib/auth-routes";
 import { isVelexisErrorLike, type VelexisErrorLike } from "@/lib/errors";
 import { canOpenEnvironment, type StaffEnvironment } from "@/lib/permissions";
 import { portalConsoleUrl, readSessionCookies } from "@/lib/session";
+import { hasAmadeusTools } from "@/lib/supplier-tools";
 import { cn } from "@/lib/utils";
 import { getConsoleRequest, type ConsoleRequest } from "@/lib/velexis";
 
@@ -131,7 +134,7 @@ export default async function ConsoleLayout({ children }: Readonly<{ children: R
             <p className={cn("text-xs", SECONDARY_TEXT[environment])}>{SHELL_STRINGS.productName}</p>
             <p className="text-lg font-semibold tracking-tight">{staff.tenant.name}</p>
           </div>
-          <ConsoleNav profile={holder} />
+          <ConsoleNav profile={holder} amadeusTools={hasAmadeusTools(staff)} />
         </div>
       </div>
       <div className="flex min-w-0 flex-col">

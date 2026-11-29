@@ -24,6 +24,10 @@
 // everywhere" writes the account's cut-off `staffdeny:acct:<accountId>` before it answers, which the OTA backend checks
 // on every console request and refresh, so that state comes at once; it is polled the same way.
 //
+// The OTA has its own Amadeus test connection (`newOwnerWithOwnTestConnection` of support/ota.ts, X-055): the step of
+// the two tabs opens the supplier log, which the OTA admin shows only to an OTA with the Amadeus tools (OAD-024); an
+// OTA on the Velexis test pool gets its "not available" state, so the step checks the log's own heading.
+//
 // Every page the journey visits passes axe once its title is in place, and on every page of the OTA admin JavaScript
 // reads no cookie. The steps are tests in order (`mode: "serial"`) on browser contexts made in `beforeAll` (the owner's
 // and the member's) and in the step that opens the owner's second device.
@@ -46,7 +50,7 @@ import {
 } from "../../support/fixtures";
 import { waitForLink } from "../../support/mailpit";
 import {
-  newOwnerWithActiveOta,
+  newOwnerWithOwnTestConnection,
   openConsoleFromPortal,
   scriptReadableCookieNames,
   STAFF_COOKIES,
@@ -298,7 +302,9 @@ test.beforeAll(async ({ browser }) => {
   // 2 s locally; PF-11 allows a minute), the invitation e-mail (up to 15 s), a few platform API calls and the two
   // single sign-ons into the console (a few seconds each, axe on the portal's page included): 150 s.
   test.setTimeout(150_000);
-  owned = await newOwnerWithActiveOta(OWNER_NAME, "sexp");
+  // An OTA with its own Amadeus test connection (X-055): the second tab opens the supplier log, an Amadeus tool that an
+  // OTA on the Velexis test pool does not have (OAD-024).
+  owned = await newOwnerWithOwnTestConnection(OWNER_NAME, "sexp");
   member = await createVerifiedAccount(buildAccount({ fullName: MEMBER_NAME }));
 
   // The owner invites the member as an agent; the member accepts with the token of the invitation e-mail.
@@ -433,6 +439,8 @@ test("two tabs that navigate at the same moment after the access cookie expired 
     }
     await expectAdminPage(ownerConsole, "Customers");
     await expectAdminPage(otherTab, "Supplier log");
+    // The supplier log itself, not its "not available" state: the OTA has its own Amadeus connection (OAD-024).
+    await expect(otherTab.getByRole("heading", { level: 1, name: "Supplier log" })).toBeVisible();
 
     // One refresh for both: the family rotated once, and it is still there (two refreshes with the one token would
     // have revoked it as a reuse), so the OTA admin's de-duplication made one call for the two.

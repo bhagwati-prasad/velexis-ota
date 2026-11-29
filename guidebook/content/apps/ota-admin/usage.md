@@ -76,7 +76,13 @@ viewer. Most local testing happens in TEST against the Amadeus stub and Stripe t
 Every route, in the order of the navigation (`repo:ota/admin/src/components/console-nav.tsx`). The navigation
 labels, by group: **Operations** (Dashboard, Bookings, PNR lookup, Queues, Shopping), **Payments and customers**
 (Payments, Customers), **Settings** (Markups, Fees, Storefront, Assets, Pages, E-mail templates), **Support** (Supplier
-log, Portal links). An entry the role cannot read is left out, and so is a group left empty. List pages keep filters,
+log, Portal links). An entry the role cannot read is left out, and so is a group left empty. PNR lookup, Queues,
+Shopping and Supplier log are Amadeus tools: since OAD-024 (2026-11-28) they are listed only for an OTA with an active
+Amadeus connection of its own (`tenant.supplierTools` of `console.auth.me`, `repo:ota/admin/src/lib/supplier-tools.ts`),
+and a direct link to one of them shows "Not available for this OTA" with a link to the dashboard for any other OTA.
+The state's words ("Not available for this OTA", "This part of the console is not available for this OTA.", "Go to
+the dashboard") and the place of its link are Proposed (lead), made after the owner's go for wave 73 and named in the
+wave's report, where the owner may change it. List pages keep filters,
 sort and the cursor in the URL, so every view is a shareable link; a link with a value the API would refuse is never
 sent: the page says "Not valid: Status, Page size. Change them above, or clear the filters." with **Clear filters**.
 
@@ -104,7 +110,7 @@ Each tile renders only with its permission (`repo:ota/admin/src/app/(console)/da
 | Ticketing deadline within 24 h | `status=confirmed,partially_ticketed`, deadline before now + 24 h | `/bookings?…&deadlineWithin=24h` |
 | Outcome unknown (reconciling) | `status=pending` | `/bookings?status=pending` |
 | Authorised, not captured (`payments:read`) | Up to 5 `authorized` payments | `/payments?status=authorized` |
-| Last queue read (`queues:read`) | Newest stored snapshot; since OBE-106 "This feature is not enabled for this OTA." in its place for an OTA on the Velexis account (Queues below) | `/queues/<n>?officeId=…&category=…` |
+| Last queue read (`queues:read`) | Newest stored snapshot; only for an OTA with its own Amadeus connection (since OAD-024, 2026-11-28: for an OTA on the Velexis account the tile is neither read nor rendered, so no `denied` staff action is written; Queues below) | `/queues/<n>?officeId=…&category=…` |
 | Latest bookings | Newest 10 | `/bookings` |
 
 A failed read shows its message and request id **in its own tile**; the other tiles stay. A finance user or viewer
@@ -123,7 +129,9 @@ sees no queue tile and the API gets no `listSnapshots` call.
 ### Booking detail `/bookings/[bookingId]`
 
 Tabs are links (`?tab=`): Overview, Travellers and contacts, Amadeus order, Tickets and documents, Payments, Timeline
-and notes, Staff actions. Above the tabs: the alerts that need staff (most urgent first, e.g. "Reconciliation needs
+and notes, Staff actions. The **Amadeus order** tab is an Amadeus tool: since OAD-024 an OTA without its own Amadeus
+connection has no such tab, no link to it and no raw view of the order, the page never reads the order, and
+`?tab=amadeus-order` shows the overview. Above the tabs: the alerts that need staff (most urgent first, e.g. "Reconciliation needs
 staff review", "Ticketing needs staff review", "Cancellation requested, not completed", "Schedule changed by the
 airline") and the **Booking actions** bar (Issue tickets, Cancel the booking, Resync from Amadeus, Close the review),
 each shown only with the permission and when `consoleActions` allow it.
@@ -133,7 +141,7 @@ each shown only with the permission and when `consoleActions` allow it.
 | Overview | Read pricing | Net base, taxes, supplier fees, net cost, markup with its rule, service and card fees, selling total, margin %, pricing mode; `cancellation` block; "What you can do now" with the API's reasons |
 | **Sync from Amadeus** (`?refresh=1`, a GET link: a reload syncs again) | Click twice within 10 s | First: "Synchronised with Amadeus just now."; second: "Synchronised with Amadeus moments ago: this is the data of that sync." (the API's 10 s); a supplier error shows "The sync with Amadeus failed, so this is the stored booking." with the request id |
 | Travellers and contacts | Edit a traveller's phone; add a remark; change the ticketing agreement | `console.bookings.patch` with `If-Match`; `version + 1`; `booking.patched` event; documents shown with last 4 only |
-| Amadeus order | Open the tab | One audited `order.retrieve` (Flight Order Management GET); verbatim order open in a JSON view; **Read again** reads anew; no other tab calls it |
+| Amadeus order (own Amadeus connection only) | Open the tab | One audited `order.retrieve` (Flight Order Management GET); verbatim order open in a JSON view; **Read again** reads anew; no other tab calls it |
 | Tickets and documents | — | Ticket numbers per traveller and segment |
 | Payments | As finance, then as viewer | Each payment from `console.payments.get` (card brand + last 4 only, never holder or expiry); Capture/Refund buttons per permission |
 | Timeline and notes | **Add a note** (1-2,000 characters): an internal one, then one with "Visible to the customer in their booking's timeline" ticked; press **Add note** | "Note added."; `staff.note` booking event (`visible_to_customer` false by default), `booking.note` staff action holding the note id, never its text. The text itself is stored in `booking_events.summary` and `data` |
@@ -151,7 +159,7 @@ Booking actions (`repo:ota/admin/src/app/(console)/bookings/[bookingId]/actions.
 
 ### PNR lookup and import `/pnr`
 
-**Only with the OTA's own Amadeus account** (OBE-106, 2026-11-28): **Import as a booking** and the **Advanced** panel call Amadeus tools (`console.bookings.import`, `console.amadeus.getFlightOrderByReference` and `.getFlightOrder`). The OTA API refuses them with `403 FEATURE_DISABLED` (`details.feature = console.rawAmadeus`) unless the OTA has an active Amadeus connection of its own in the console's environment, so for an OTA on the Velexis account (the demo OTA, and an OTA made through the portal) they show "This feature is not enabled for this OTA." ([[raw-amadeus]]). The lookup itself still answers (phase G closes it, OBE-149). `console.auth.me` says which applies (`tenant.supplierTools`: `["amadeus"]` or `[]`); hiding the menu items is OAD-024.
+**Only with the OTA's own Amadeus account** (OBE-106 and OAD-024, 2026-11-28): the lookup's import and its **Advanced** panel are Amadeus tools (`console.bookings.import`, `console.amadeus.getFlightOrderByReference` and `.getFlightOrder`), which the OTA API refuses with `403 FEATURE_DISABLED` (`details.feature = console.rawAmadeus`) unless the OTA has an active Amadeus connection of its own in the console's environment ([[raw-amadeus]]). `console.auth.me` says which applies (`tenant.supplierTools`: `["amadeus"]` or `[]`, a missing member meaning `[]`). For an OTA on the Velexis account (the demo OTA, and an OTA made through the portal) the menu has no **PNR lookup**, and a direct link to `/pnr` shows "Not available for this OTA" ("This part of the console is not available for this OTA.", with **Go to the dashboard**) before any lookup, also with a `?recordLocator=`; it is not the permission refusal and names no supplier. The rows below hold for an OTA with its own connection.
 
 | Step | What to try | Should happen |
 |---|---|---|
@@ -165,7 +173,7 @@ Booking actions (`repo:ota/admin/src/app/(console)/bookings/[bookingId]/actions.
 
 ### Queues `/queues`, `/queues/[queueId]`
 
-**Only with the OTA's own Amadeus account** (OBE-106, 2026-11-28): both pages read `console.queues.list` and `.listSnapshots`, and so does the dashboard's **Last queue read** tile. The OTA API refuses both with `403 FEATURE_DISABLED` (`details.feature = console.rawAmadeus`) unless the OTA has an active Amadeus connection of its own in the console's environment, the stored snapshots too, so for an OTA on the Velexis account the pages and the tile show "This feature is not enabled for this OTA." ([[raw-amadeus]]). The [[queue-poller]] keeps storing the snapshots of every OTA's monitored queues. `console.auth.me` says which applies (`tenant.supplierTools`); hiding the menu items and the tile is OAD-024.
+**Only with the OTA's own Amadeus account** (OBE-106 and OAD-024, 2026-11-28): both pages read `console.queues.list` and `.listSnapshots`, which the OTA API refuses with `403 FEATURE_DISABLED` (`details.feature = console.rawAmadeus`) unless the OTA has an active Amadeus connection of its own in the console's environment, the stored snapshots too ([[raw-amadeus]]). For an OTA on the Velexis account the menu has no **Queues**, a direct link to either page shows "Not available for this OTA" ("This part of the console is not available for this OTA.", with **Go to the dashboard**) before any queue read, and the dashboard has no **Last queue read** tile. The [[queue-poller]] keeps storing the snapshots of every OTA's monitored queues. The rows below hold for an OTA with its own connection.
 
 | Route | What it shows | Try | Should happen |
 |---|---|---|---|
@@ -174,7 +182,7 @@ Booking actions (`repo:ota/admin/src/app/(console)/bookings/[bookingId]/actions.
 
 ### Shopping on behalf `/shopping`
 
-**Only with the OTA's own Amadeus account** (OBE-106, 2026-11-28; ADR-0030 question 8: hidden with the other Amadeus screens): the page's four raw calls are `console.amadeus.*` reads, which the OTA API refuses with `403 FEATURE_DISABLED` (`details.feature = console.rawAmadeus`) unless the OTA has an active Amadeus connection of its own in the console's environment, so for an OTA on the Velexis account every search shows "This feature is not enabled for this OTA." ([[raw-amadeus]]); the default markup rule is still read. `console.auth.me` says which applies (`tenant.supplierTools`); hiding the menu item is OAD-024.
+**Only with the OTA's own Amadeus account** (OBE-106 and OAD-024, 2026-11-28; ADR-0030 question 8: hidden with the other Amadeus screens): the page's four raw calls are `console.amadeus.*` reads, which the OTA API refuses with `403 FEATURE_DISABLED` (`details.feature = console.rawAmadeus`) unless the OTA has an active Amadeus connection of its own in the console's environment ([[raw-amadeus]]). For an OTA on the Velexis account the menu has no **Shopping**, and a direct link to `/shopping` shows "Not available for this OTA" ("This part of the console is not available for this OTA.", with **Go to the dashboard**) before the markup rules or any search. What follows holds for an OTA with its own connection.
 
 [[shopping-on-behalf]] for staff on the phone (page title "Shopping on behalf"): four read-only raw Amadeus calls,
 **net** prices only, nothing stored or booked (booking on behalf comes later). Tabs: **Flight offers** (From, To,
@@ -247,6 +255,9 @@ Default) and whether it is sent. `/settings/templates/[key]/email/[locale]` edit
 iframe), **Save** and **Reset to default** (owner/admin).
 
 ### Supplier log `/supplier-log`
+
+Only with the OTA's own Amadeus account (OAD-024, 2026-11-28): for an OTA on the Velexis account the menu has no
+**Supplier log**, and a direct link shows "Not available for this OTA" before any read of the log.
 
 The [[supplier-log]] (`supplier_requests:read`; not viewers): every Amadeus call of the environment with API,
 operation, method/path, office, outcome, HTTP status, Amadeus error codes, duration, booking link, Velexis
@@ -332,6 +343,8 @@ flow-capture-refund
 
 ### Import a PNR
 
+Needs an OTA with its own Amadeus connection (OAD-024).
+
 1. `/pnr`, type the record locator of an order in your office, **Look up**.
 2. **Import as a booking**: pricing mode (markup rules / net / override with a selling total), customer or contact
    e-mail, confirmation e-mail, tags, note, reason.
@@ -356,6 +369,8 @@ flow-close-review
 
 ### Read a queue
 
+Needs an OTA with its own Amadeus connection (OAD-024).
+
 1. `/queues` → **Open a queue** (Queue number, Category, Office), **Open queue**.
 2. The stored read shows; **Read now from Amadeus** stores a fresh snapshot.
 3. An orphan PNR's **Import** opens `/pnr` with its record locator.
@@ -365,6 +380,8 @@ flow-queues
 ```
 
 ### Quote a fare for a caller
+
+Needs an OTA with its own Amadeus connection (OAD-024).
 
 1. `/shopping`, fill From/To/Departure/travellers, **Search offers**.
 2. On an offer: **Branded fares**, then **Confirm price**.
@@ -412,6 +429,8 @@ flow-content-and-templates
 ```
 
 ### Trace a failed action
+
+Needs an OTA with its own Amadeus connection, as the supplier log is an Amadeus tool (OAD-024).
 
 1. Copy the request id from the error message.
 2. `/supplier-log?requestId=<id>` → the Amadeus call behind it, its status and error codes.
@@ -545,6 +564,6 @@ finds no such row.
 | `/health/ready` answers `500` | Invalid configuration (`OTA_API_URL` not loopback, bad `OTA_ADMIN_SERVICE_KEY`) | Read the `ConfigError` in the log; fix `ota/admin/.env.local` |
 | Every call `401`/`403` from the API | `OTA_ADMIN_SERVICE_KEY` differs from the backend's, or the call went through a proxy (`X-Forwarded-For`) | Same key in both env files; `OTA_API_URL=http://127.0.0.1:4000` |
 | PNR lookup: "No Amadeus connection is active for this environment" | The OTA has no connection, or it is not `active` (no office assigned) | Check the portal's Amadeus page; the platform admin's office pool |
-| Shopping, Queues, the **Last queue read** tile, PNR import or the Advanced panel: "This feature is not enabled for this OTA." | Since OBE-106 the Amadeus tools need an active Amadeus connection of the OTA's own (`403 FEATURE_DISABLED`, `details.feature = console.rawAmadeus`); the OTA is on the Velexis account, has no connection, or its own is not `active` | Expected for the demo OTA and for an OTA made through the portal. The second test OTA `demoown` has its own connection on the stub but no staff member: its console automation key reaches the tools (the SDK's smoke test, `ota/sdk/README.md` §8.1) |
+| PNR lookup, Queues, Shopping and Supplier log are missing from the menu, a direct link says "Not available for this OTA", and a booking has no **Amadeus order** tab | Since OAD-024 the Amadeus tools are shown only to an OTA with an active Amadeus connection of its own (`tenant.supplierTools` lists `amadeus`; the API refuses the tool operations otherwise with `403 FEATURE_DISABLED`, OBE-106); the OTA is on the Velexis account, has no connection, or its own is not `active` | Expected for the demo OTA and for an OTA made through the portal. The end-to-end journeys of the tools run on an OTA with its own test connection (`newOwnerWithOwnTestConnection` of `tools/e2e/support/ota.ts`); the second test OTA `demoown` has its own connection on the stub but no staff member: its console automation key reaches the tools (the SDK's smoke test, `ota/sdk/README.md` §8.1) |
 | A settings change is not on the storefront | Storefront tab keeps a 5-minute session copy | Wait or clear the tab's `sessionStorage` |
 | Images do not show in the theme preview | By design: CSP `img-src 'self' data:` | Logos are chosen by name; open them on the API host |

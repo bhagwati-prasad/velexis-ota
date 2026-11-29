@@ -17,7 +17,7 @@ vi.mock("@/app/(console)/env-actions", () => envActions);
 
 import { staffProfile } from "@/test/fake-ota-api";
 
-import { NAV_SECTIONS, consoleNavigation, currentNavEntry } from "./console-nav";
+import { ConsoleNav, NAV_SECTIONS, consoleNavigation, currentNavEntry } from "./console-nav";
 import { DataTable, formatTotalCount, listHref } from "./data-table";
 import { ENVIRONMENT_STRINGS, EnvironmentBanner, EnvironmentSwitch } from "./env-banner";
 import { ErrorState } from "./error-state";
@@ -250,8 +250,9 @@ describe("DataTable", () => {
 
 describe("ConsoleNav model", () => {
   it("shows each role the areas of scope §1.3 and drops empty groups", () => {
+    // An OTA with the Amadeus tools (its own active Amadeus connection, OAD-024): every area as before.
     const labels = (role: "owner" | "agent" | "finance" | "viewer") =>
-      consoleNavigation(staffProfile({ role })).flatMap((section) =>
+      consoleNavigation(staffProfile({ role }), true).flatMap((section) =>
         section.entries.map((entry) => entry.id),
       );
 
@@ -268,8 +269,53 @@ describe("ConsoleNav model", () => {
     ]);
   });
 
+  it("[OAD-024 AC1] leaves out PNR lookup, Queues, Shopping and Supplier log for an OTA without the Amadeus tools", () => {
+    const tools = ["pnr", "queues", "shopping", "supplier-log"];
+    expect(
+      NAV_SECTIONS.flatMap((section) => section.entries.filter((entry) => entry.amadeusTool === true)).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(tools);
+    const ids = (sections: ReturnType<typeof consoleNavigation>) =>
+      sections.flatMap((section) => section.entries.map((entry) => entry.id));
+    for (const role of ["owner", "agent", "finance", "viewer"] as const) {
+      const withTools = ids(consoleNavigation(staffProfile({ role }), true));
+      // The default is no tools: a missing `supplierTools` means no.
+      for (const without of [
+        consoleNavigation(staffProfile({ role })),
+        consoleNavigation(staffProfile({ role }), false),
+      ]) {
+        expect(ids(without)).toEqual(withTools.filter((id) => !tools.includes(id)));
+      }
+    }
+    // Every other area stays, and a group left empty goes: the owner's Support group keeps the portal links only.
+    const support = consoleNavigation(staffProfile({ role: "owner" })).find(
+      (section) => section.id === "support",
+    );
+    expect(support?.entries.map((entry) => entry.id)).toEqual(["portal"]);
+    expect(
+      currentNavEntry(consoleNavigation(staffProfile({ role: "owner" })), "/supplier-log"),
+    ).toBeUndefined();
+  });
+
+  it("[OAD-024 AC1] renders the four Amadeus tools only when the shell says the OTA has them", () => {
+    const owner = staffProfile({ role: "owner" });
+    const links = () =>
+      within(screen.getByRole("navigation", { name: "Console" }))
+        .getAllByRole("link")
+        .map((link) => link.textContent);
+    render(<ConsoleNav profile={owner} amadeusTools />);
+    expect(links()).toEqual(expect.arrayContaining(["PNR lookup", "Queues", "Shopping", "Supplier log"]));
+    cleanup();
+    render(<ConsoleNav profile={owner} />);
+    for (const label of ["PNR lookup", "Queues", "Shopping", "Supplier log"]) {
+      expect(links()).not.toContain(label);
+    }
+    expect(links()).toEqual(expect.arrayContaining(["Dashboard", "Bookings", "Payments", "Portal links"]));
+  });
+
   it("marks the most specific entry of the current path", () => {
-    const sections = consoleNavigation(staffProfile({ role: "owner" }));
+    const sections = consoleNavigation(staffProfile({ role: "owner" }), true);
     expect(currentNavEntry(sections, "/")?.id).toBe("dashboard");
     expect(currentNavEntry(sections, "/bookings/bkg_1")?.id).toBe("bookings");
     expect(currentNavEntry(sections, "/settings/fees/new")?.id).toBe("fees");

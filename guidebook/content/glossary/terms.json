@@ -5174,7 +5174,7 @@
     "term": "Supplier log",
     "aliases": ["supplier_requests", "/supplier-log"],
     "category": "operations",
-    "definition": "The OTA admin's `/supplier-log` page over [[supplier-request]] rows (`tenant_<key>.supplier_requests`, permission `supplier_requests:read`): every Amadeus call with operation, status, error codes, duration and redacted bodies, searchable by the Velexis [[request-id]]. It is where to see what Amadeus actually answered.",
+    "definition": "The OTA admin's `/supplier-log` page over [[supplier-request]] rows (`tenant_<key>.supplier_requests`, permission `supplier_requests:read`): every Amadeus call with operation, status, error codes, duration and redacted bodies, searchable by the Velexis [[request-id]]. It is where to see what Amadeus actually answered. An Amadeus tool: since OAD-024 the page is listed and opens only for an OTA with an active Amadeus connection of its own; any other OTA gets \"Not available for this OTA\".",
     "apps": ["ota-admin", "ota-api"],
     "related": ["supplier-request", "request-id", "raw-amadeus", "staff-permission", "amadeus-enterprise"],
     "see": ["ota/admin/src/app/(console)/supplier-log/page.tsx"],

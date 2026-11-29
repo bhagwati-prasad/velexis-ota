@@ -21,6 +21,11 @@
 // expired access token goes to `/auth/refresh?next=/shopping`, an ended session to the portal (`redirectOnSessionError`),
 // a failure of `console.auth.me` renders the console's message, and a failure of the markup rules is shown in their
 // tile while the searches stay usable.
+//
+// An Amadeus tool (OAD-024; ADR-0030 items 6, 18 and 21): for an OTA without the tools (`hasAmadeusTools` of
+// lib/supplier-tools.ts: `tenant.supplierTools` of the request's `console.auth.me` lacks `amadeus`, or has no such
+// member) the page renders the "not available" state with its link to the dashboard, before the permission check and
+// before any other API call, and the navigation does not list it.
 import type { ConsoleStaffProfile, MarkupRule } from "@velexis/ota-sdk";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -31,6 +36,7 @@ import { toneClasses } from "@/components/status-badge";
 import { errorMessage, isVelexisErrorLike, type VelexisErrorLike } from "@/lib/errors";
 import { can } from "@/lib/permissions";
 import { redirectOnSessionError } from "@/lib/session";
+import { hasAmadeusTools, SupplierToolsUnavailable } from "@/lib/supplier-tools";
 import { cn } from "@/lib/utils";
 import { getConsoleRequest, type ConsoleRequest } from "@/lib/velexis";
 
@@ -259,6 +265,12 @@ export default async function ShoppingPage() {
     return <ErrorState title={PAGE_STRINGS.unavailableTitle} error={await apiFailure(error)} />;
   }
   const { staff, environment } = request;
+
+  // An OTA without the Amadeus tools (`tenant.supplierTools` of the request's `console.auth.me`, OAD-024): the
+  // "not available" state, before the permission check and before any other API call.
+  if (!hasAmadeusTools(staff)) {
+    return <SupplierToolsUnavailable />;
+  }
 
   if (!can(staff, READ_PERMISSION)) {
     return (

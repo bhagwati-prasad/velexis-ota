@@ -51,7 +51,7 @@ import {
 } from "@/lib/session";
 
 import BookingPage from "./page";
-import { BOOKING_TABS, type BookingTab } from "./sections";
+import { BOOKING_TABS, BookingDetail, type BookingTab } from "./sections";
 
 const TIME_ZONE = "Europe/Oslo";
 const BOOKING_ID = "bkg_01JA4CG3S8W1Z4C7F0H3L6P9T2";
@@ -71,6 +71,14 @@ const FULL_CHILD_PASSPORT = "AB1237310";
 const FULL_IDENTIFICATION = "AC5553916";
 /** A remark only the stored order of console.bookings.get carries: no tab renders that order (dummy). */
 const STORED_ORDER_MARKER = "STORED SNAPSHOT ONLY";
+
+/**
+ * `profile` of an OTA with its own active Amadeus connection: `tenant.supplierTools` lists `amadeus` (OBE-106), so the
+ * page has its Amadeus order tab (OAD-024). The page's tests as they were run on such an OTA.
+ */
+function withAmadeusTools(profile: ConsoleStaffProfile): ConsoleStaffProfile {
+  return { ...profile, tenant: { ...profile.tenant, supplierTools: ["amadeus"] } };
+}
 
 let api: FakeOtaApi;
 let sequence = 0;
@@ -966,7 +974,7 @@ async function renderAirlineCardTabs(tabs: readonly BookingTab[]): Promise<Map<B
 // first calls are the slowest in a fresh worker; on a busy CI runner they would otherwise land in the first test's
 // own five seconds.
 beforeAll(async () => {
-  api = fakeOtaApi();
+  api = fakeOtaApi({ profile: withAmadeusTools(staffProfile()) });
   vi.stubGlobal("fetch", api.fetch);
   nextHeaders.headers.mockResolvedValue(new Headers());
   signedIn();
@@ -980,7 +988,7 @@ beforeAll(async () => {
 }, 30_000); // A hook budget for the cold start above, never a test's own timeout.
 
 beforeEach(() => {
-  api = fakeOtaApi();
+  api = fakeOtaApi({ profile: withAmadeusTools(staffProfile()) });
   vi.stubGlobal("fetch", api.fetch);
   nextHeaders.headers.mockResolvedValue(new Headers({ "User-Agent": "Mozilla/5.0 Test" }));
   signedIn();
@@ -1671,8 +1679,8 @@ describe("/bookings/[bookingId]", () => {
     expect(within(loaded).getAllByRole("table")).toHaveLength(2);
 
     const profile: ConsoleStaffProfile = {
-      ...staffProfile({ role: "agent" }),
-      permissions: staffProfile({ role: "agent" }).permissions.filter(
+      ...withAmadeusTools(staffProfile({ role: "agent" })),
+      permissions: withAmadeusTools(staffProfile({ role: "agent" })).permissions.filter(
         (permission) => permission !== "payments:read",
       ),
     };
@@ -1704,7 +1712,7 @@ describe("/bookings/[bookingId]", () => {
     );
 
     const profile: ConsoleStaffProfile = {
-      ...staffProfile({ role: "viewer" }),
+      ...withAmadeusTools(staffProfile({ role: "viewer" })),
       permissions: ["customers:read"],
     };
     api.on("GET /v1/console/auth/me", () => Response.json(profile));
@@ -1720,7 +1728,7 @@ describe("/bookings/[bookingId]", () => {
 
 /** `console.auth.me` answers a staff member of `role`. */
 function staffOf(role: "owner" | "agent" | "finance" | "viewer"): void {
-  api.on("GET /v1/console/auth/me", () => Response.json(staffProfile({ role })));
+  api.on("GET /v1/console/auth/me", () => Response.json(withAmadeusTools(staffProfile({ role }))));
 }
 
 /** The names of the buttons in `scope`. */
@@ -1950,5 +1958,112 @@ describe("/bookings/[bookingId] actions (OAD-008)", () => {
     expect(buttonsOf(payment)).toEqual(["Capture"]);
     // Finance changes no booking: no issue, cancel or resync.
     expect(actionBar(page)).toBeNull();
+  });
+});
+
+// ---- Without the Amadeus tools (OAD-024) ---------------------------------------------------------------------------
+
+/**
+ * `console.auth.me` of an agent of an OTA without the Amadeus tools: `supplierTools` missing (an answer from before
+ * OBE-106, or one replayed under a key) or `[]` (the Velexis account, no connection, or an own one that is not active).
+ */
+function withoutAmadeusTools(missing: boolean): ConsoleStaffProfile {
+  const profile = staffProfile({ role: "agent" });
+  return missing ? profile : { ...profile, tenant: { ...profile.tenant, supplierTools: [] } };
+}
+
+/** The labels of the page's tab links. */
+function tabLabels(page: HTMLElement): (string | null)[] {
+  const tabs = within(page).getByRole("navigation", { name: "Booking sections" });
+  return within(tabs)
+    .getAllByRole("link")
+    .map((link) => link.textContent);
+}
+
+describe("/bookings/[bookingId] without the Amadeus tools (OAD-024)", () => {
+  it("[OAD-024 AC1] renders no Amadeus order tab, link or raw view on any tab, and never reads the order", async () => {
+    for (const missing of [true, false]) {
+      api = fakeOtaApi({ profile: withoutAmadeusTools(missing) });
+      vi.stubGlobal("fetch", api.fetch);
+      bookingAnswers(ticketedBooking());
+      api.on(PAYMENT(STRIPE_PAYMENT_ID), () => Response.json(stripePayment()));
+      api.on(RETRIEVE(BOOKING_ID), () => Response.json(retrieval()));
+
+      for (const tab of BOOKING_TABS) {
+        const page = await renderTab(BOOKING_ID, tab.id);
+        expect(tabLabels(page), tab.id).toEqual(
+          BOOKING_TABS.filter((candidate) => candidate.id !== "amadeus-order").map(
+            (candidate) => candidate.label,
+          ),
+        );
+        expect(page.querySelector('a[href*="tab=amadeus-order"]'), tab.id).toBeNull();
+        expect(within(page).queryByRole("region", { name: "Amadeus order" }), tab.id).toBeNull();
+        expect(page.textContent, tab.id).not.toContain("Flight order");
+        expect(page.textContent, tab.id).not.toContain("Open the Amadeus order");
+        expect(page.textContent, tab.id).not.toContain("the Amadeus order has them in full");
+      }
+      // `loadOrder` is never called: console.bookings.retrieve is not sent, whatever the tab asked for.
+      expect(api.sent(RETRIEVE(BOOKING_ID))).toHaveLength(0);
+    }
+  });
+
+  it("[OAD-024 AC1] opens the overview for ?tab=amadeus-order, and links it without the tab", async () => {
+    api = fakeOtaApi({ profile: withoutAmadeusTools(true) });
+    vi.stubGlobal("fetch", api.fetch);
+    bookingAnswers(ticketedBooking());
+    api.on(RETRIEVE(BOOKING_ID), () => Response.json(retrieval()));
+
+    const page = await renderPage(BOOKING_ID, "tab=amadeus-order");
+
+    expect(currentTab(page)).toBe("Overview");
+    expect(region(page, "Booking")).toBeTruthy();
+    expect(region(page, "What you can do now")).toBeTruthy();
+    expect(within(page).getByRole("link", { name: "Sync from Amadeus" }).getAttribute("href")).toBe(
+      `/bookings/${BOOKING_ID}?refresh=1`,
+    );
+    expect(api.sent(RETRIEVE(BOOKING_ID))).toHaveLength(0);
+    expect(api.sent(GET(BOOKING_ID))).toHaveLength(1);
+    // The travellers' note keeps its first part and no longer points to the order view.
+    const travellers = await renderTab(BOOKING_ID, "travellers");
+    expect(region(travellers, "Travellers").textContent).toContain(
+      "Identity document, card and identification numbers show their last 4 characters only.",
+    );
+  });
+
+  it("[OAD-024 AC1] BookingDetail itself renders no order view without the tools, whatever tab and view it is given", () => {
+    const html = renderToStaticMarkup(
+      <BookingDetail
+        booking={ticketedBooking()}
+        tab="amadeus-order"
+        timeZone={TIME_ZONE}
+        order={{ state: "loaded", retrieval: retrieval() }}
+        amadeusTools={false}
+      />,
+    );
+    const { document } = new Window();
+    document.body.innerHTML = html;
+    const page = document.body as unknown as HTMLElement;
+
+    expect(within(page).queryByRole("region", { name: "Amadeus order" })).toBeNull();
+    expect(page.textContent).not.toContain("Flight order");
+    expect(page.querySelector('a[href*="tab=amadeus-order"]')).toBeNull();
+    expect(region(page, "What you can do now")).toBeTruthy();
+  });
+
+  it("[OAD-024 AC3] keeps the tab, its link and its one read for an OTA with its own Amadeus connection", async () => {
+    api = fakeOtaApi({ profile: withAmadeusTools(staffProfile({ role: "agent" })) });
+    vi.stubGlobal("fetch", api.fetch);
+    bookingAnswers(ticketedBooking());
+    api.on(RETRIEVE(BOOKING_ID), () => Response.json(retrieval()));
+
+    const overview = await renderTab(BOOKING_ID, "overview");
+    expect(tabLabels(overview)).toEqual(BOOKING_TABS.map((tab) => tab.label));
+    expect(fact(region(overview, "What you can do now"), "Open the Amadeus order")).toBe("Allowed");
+    expect(api.sent(RETRIEVE(BOOKING_ID))).toHaveLength(0);
+
+    const order = await renderTab(BOOKING_ID, "amadeus-order");
+    expect(currentTab(order)).toBe("Amadeus order");
+    expect(region(order, "Amadeus order").textContent).toContain("Flight order");
+    expect(api.sent(RETRIEVE(BOOKING_ID))).toHaveLength(1);
   });
 });

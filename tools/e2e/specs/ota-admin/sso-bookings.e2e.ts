@@ -8,6 +8,13 @@
 //   Amadeus voids its tickets, which reverses the airline's whole charge → cancelled → the captured hand-off form posted
 //   again is refused, and no session comes of it
 //
+// The Amadeus tools (OAD-024; ADR-0030 item 21). The journey's OTA is on the Velexis test pool (`newOwnerWithActiveOta`:
+// its test connection is Velexis's account, not its own), so `console.auth.me` answers `supplierTools: []` and the
+// console hides the tools: the menu has no PNR lookup, Queues, Shopping or Supplier log, the dashboard no last queue
+// read, and a direct link to `/queues` shows the "not available" state (axe on it) with its link to the dashboard. No
+// tool operation is sent, so the OTA API refuses none and records no `denied` staff action (OBE-106). The journeys of
+// the tools themselves run on an OTA with its own Amadeus test connection (X-055's `newOwnerWithOwnTestConnection`).
+//
 // The two bookings are airline-card bookings, made in `beforeAll` through the OTA API as the OTA's storefront edge
 // (`EdgeApi` of support/ota.ts: no preview serves this OTA's host, and the airline card needs no Stripe), with the
 // airline card switched on for its test storefront first, and never in the 3 minutes before the OTA's midnight (below).
@@ -219,6 +226,44 @@ test("the owner opens the console from the portal and lands on /bookings of the 
   } finally {
     await handOffPage.close();
   }
+});
+
+test("an OTA on the Velexis test pool gets no Amadeus tool: none in the menu, a direct link not available [OAD-024 AC1] [OAD-024 AC2]", async () => {
+  // The dashboard: no last queue read, so `console.queues.listSnapshots` is never sent.
+  await page.goto("/");
+  await expectAdminPage(page, "Dashboard");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+  await expect(main.getByRole("region", { name: "Latest bookings" })).toBeVisible();
+  await expect(main.getByRole("region", { name: "Last queue read" })).toHaveCount(0);
+  await expect(main.getByRole("link", { name: "All queues" })).toHaveCount(0);
+
+  // The menu: every other area of the owner, none of the four tools.
+  const menu = page.getByRole("navigation", { name: "Console" });
+  await expect(menu.getByRole("link", { name: "Bookings", exact: true })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Portal links", exact: true })).toBeVisible();
+  for (const tool of ["PNR lookup", "Queues", "Shopping", "Supplier log"]) {
+    await expect(menu.getByRole("link", { name: tool, exact: true })).toHaveCount(0);
+  }
+
+  // A direct link to a tool: the "not available" state, not the permission refusal, naming no supplier.
+  await page.goto("/queues");
+  await expect(main.getByRole("heading", { level: 1, name: "Not available for this OTA" })).toBeVisible();
+  await expect(main).toContainText("This part of the console is not available for this OTA.");
+  await expect(main.getByRole("alert")).toHaveCount(0);
+  await expect(main).not.toContainText(/Amadeus|permission/);
+  await expectAdminPage(page, "Queues");
+
+  // No tool operation reached the OTA API: it refused nothing, so no `denied` staff action was recorded.
+  const denied = await withTenantTx(owned.schema, async (trx) =>
+    trx.selectFrom("staff_actions").select(["action", "outcome"]).where("outcome", "=", "denied").execute(),
+  );
+  expect(denied).toEqual([]);
+
+  // Its way on: the dashboard.
+  await main.getByRole("link", { name: "Go to the dashboard" }).click();
+  await expect(main.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+  await expectAdminPage(page, "Dashboard");
 });
 
 test("issues the manual-review booking with a reason, and it is ticketed [OAD-016 AC1]", async () => {

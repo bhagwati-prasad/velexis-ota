@@ -2,7 +2,7 @@
 // against the fake OTA API (the SDK's `fetch`), rendered to HTML and queried in a detached happy-dom document. It checks
 // what the page sends for a URL (the filters, the bodies only on demand, the cursor and the page size), what it shows
 // (the redacted bodies exactly as the API returns them, in the JSON view) and the API's codes handled on the server.
-import type { ConsoleSupplierRequest } from "@velexis/ota-sdk";
+import type { ConsoleStaffProfile, ConsoleSupplierRequest } from "@velexis/ota-sdk";
 import { within } from "@testing-library/dom";
 import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -53,6 +53,14 @@ const CALL_ID = "sreq_01JA4CH4T9X2A5D8G1J4M7Q0U3";
 const SEARCH_CALL_ID = "sreq_01JA4BZ8M1P4S7V0Y3B6E9H2K5";
 const BOOKING_ID = "bkg_01JA4CG3S8W1Z4C7F0H3L6P9T2";
 const REQUEST_ID = "req_01JA4CH4T9X2A5D8G1J4M7Q0U4";
+
+/**
+ * `profile` of an OTA with its own active Amadeus connection: `tenant.supplierTools` lists `amadeus` (OBE-106), so the
+ * page works as before (OAD-024). The page's tests as they were run on such an OTA.
+ */
+function withAmadeusTools(profile: ConsoleStaffProfile): ConsoleStaffProfile {
+  return { ...profile, tenant: { ...profile.tenant, supplierTools: ["amadeus"] } };
+}
 
 let api: FakeOtaApi;
 let sequence = 0;
@@ -181,7 +189,7 @@ function hrefOf(scope: HTMLElement, name: string): string | null {
 // Once per file: the first server render of the page and the SDK's first calls are the slowest in a fresh worker; on
 // a busy CI runner they would otherwise land in the first test's own five seconds.
 beforeAll(async () => {
-  api = fakeOtaApi();
+  api = fakeOtaApi({ profile: withAmadeusTools(staffProfile()) });
   vi.stubGlobal("fetch", api.fetch);
   nextHeaders.headers.mockResolvedValue(new Headers());
   signedIn();
@@ -191,7 +199,7 @@ beforeAll(async () => {
 }, 30_000); // A hook budget for the cold start above, never a test's own timeout.
 
 beforeEach(() => {
-  api = fakeOtaApi();
+  api = fakeOtaApi({ profile: withAmadeusTools(staffProfile()) });
   vi.stubGlobal("fetch", api.fetch);
   nextHeaders.headers.mockResolvedValue(new Headers({ "User-Agent": "Mozilla/5.0 Test" }));
   signedIn();
@@ -346,7 +354,7 @@ describe("/supplier-log", () => {
       "/supplier-log?outcome=client_error&includeBodies=true&cursor=cur_page2",
     );
 
-    api = fakeOtaApi();
+    api = fakeOtaApi({ profile: withAmadeusTools(staffProfile()) });
     vi.stubGlobal("fetch", api.fetch);
     listAnswers([searchCall()], null);
     page = await renderPage("outcome=client_error&includeBodies=true&cursor=cur_page2");
@@ -419,11 +427,65 @@ describe("/supplier-log", () => {
   });
 
   it("renders a viewer, who has no supplier_requests:read, as a state without a request", async () => {
-    api.on("GET /v1/console/auth/me", () => Response.json(staffProfile({ role: "viewer" })));
+    api.on("GET /v1/console/auth/me", () =>
+      Response.json(withAmadeusTools(staffProfile({ role: "viewer" }))),
+    );
     const page = await renderPage();
     expect(within(page).getByRole("alert").textContent).toContain(
       "You do not have permission to do this (supplier_requests:read).",
     );
     expect(api.sent(LIST)).toHaveLength(0);
+  });
+});
+
+// ---- Without the Amadeus tools (OAD-024) ---------------------------------------------------------------------------
+
+/** The roles of scope §1.3. */
+const EVERY_ROLE = ["owner", "admin", "agent", "finance", "viewer"] as const;
+
+/**
+ * `console.auth.me` of an OTA without the Amadeus tools: `supplierTools` missing (an answer from before OBE-106, or
+ * one replayed under a key) or `[]` (the Velexis account, no connection, or an own connection that is not active).
+ */
+function withoutAmadeusTools(role: (typeof EVERY_ROLE)[number], missing: boolean): ConsoleStaffProfile {
+  const profile = staffProfile({ role });
+  return missing ? profile : { ...profile, tenant: { ...profile.tenant, supplierTools: [] } };
+}
+
+/** The page is the "not available" state: its words, its link to the dashboard, no refusal and no supplier named. */
+function expectToolsUnavailable(page: HTMLElement): void {
+  const state = within(page).getByRole("region", { name: "Not available for this OTA" });
+  expect(within(state).getByRole("heading", { level: 1 }).textContent).toBe("Not available for this OTA");
+  expect(state.textContent).toContain("This part of the console is not available for this OTA.");
+  expect(within(state).getByRole("link", { name: "Go to the dashboard" }).getAttribute("href")).toBe("/");
+  // Not the permission refusal (an alert naming the permission), and no supplier named.
+  expect(within(page).queryByRole("alert")).toBeNull();
+  expect(page.textContent).not.toMatch(/permission/i);
+  expect(page.textContent).not.toMatch(/amadeus|pkfare/i);
+  expect(page.querySelectorAll("form")).toHaveLength(0);
+}
+
+/** Every request the page sent was the request's `console.auth.me`: no tool operation, nothing else. */
+function expectOnlyTheProfile(): void {
+  const paths = api.requests.map((request) => request.url.pathname);
+  expect(paths.length).toBeGreaterThan(0);
+  expect(paths.filter((path) => path !== "/v1/console/auth/me")).toEqual([]);
+}
+
+describe("/supplier-log without the Amadeus tools (OAD-024)", () => {
+  it('[OAD-024 AC2] shows every role "not available" before any read of the log, with or without filters', async () => {
+    for (const missing of [true, false]) {
+      for (const role of EVERY_ROLE) {
+        api = fakeOtaApi({ profile: withoutAmadeusTools(role, missing) });
+        vi.stubGlobal("fetch", api.fetch);
+
+        for (const search of ["", "outcome=client_error&includeBodies=true", "httpStatus=999"]) {
+          api.requests.length = 0;
+          const page = await renderPage(search);
+          expectToolsUnavailable(page);
+          expectOnlyTheProfile();
+        }
+      }
+    }
   });
 });

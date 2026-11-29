@@ -9,12 +9,14 @@
 //   compile is refused, line by line, and nothing is saved → 40 offers per search (OAD-021) → the storefront's next
 //   search asks Amadeus for 40 and lists at most 40 → "Use the default" → the next search asks for the API's 150
 //
-// The storefront in the browser. The journey's OTA is its own (`newOwnerWithActiveOta`: a new owner, an office of the
-// test pool): the demo OTA is shared by every storefront journey and must not change. No preview serves the journey
-// OTA's host, so the storefront's own context sends the `/api/*` requests of the preview's pages (the one build every
-// OTA's storefront serves) to the OTA API as that OTA's storefront edge (`serveStorefrontOf` of support/ota.ts), as
-// Caddy does in front of the OTA's host; the storefront guards of OFE-008 watch that context (CSP, first-party requests,
-// cookies, axe) and are checked after every step. The owner's console is a context of its own.
+// The storefront in the browser. The journey's OTA is its own (`newOwnerWithOwnTestConnection`: a new owner, with its
+// own Amadeus test connection on the stub, X-055, since the supplier log the journey reads is an Amadeus tool that the
+// OTA admin shows only to such an OTA, OAD-024): the demo OTA is shared by every storefront journey and must not change.
+// No preview serves the journey OTA's host, so the storefront's own context sends the `/api/*` requests of the
+// preview's pages (the one build every OTA's storefront serves) to the OTA API as that OTA's storefront edge
+// (`serveStorefrontOf` of support/ota.ts), as Caddy does in front of the OTA's host; the storefront guards of OFE-008
+// watch that context (CSP, first-party requests, cookies, axe) and are checked after every step. The owner's console is
+// a context of its own.
 //
 // The 5-minute caches (OADR-0012 point 7, OF-10 AC2). Two copies stand between a settings change and the storefront:
 // the OTA API's Redis entries of the test environment (`t:<tenantId>:test:sf:<locale>` and `…:pages:<locale>`), which
@@ -49,7 +51,7 @@ import { addSessionCookies, expect, newAccountContext, test, uniqueTestIp } from
 import {
   departureDate,
   forgetStorefrontCopies,
-  newOwnerWithActiveOta,
+  newOwnerWithOwnTestConnection,
   openConsoleFromPortal,
   scriptReadableCookieNames,
   serveStorefrontOf,
@@ -223,7 +225,7 @@ test.beforeAll(async ({ browser }) => {
   // Budget: a sign-up with its verification e-mail (up to 15 s) and the OTA's set-up on the OTA worker (about 2 s
   // locally; PF-11 allows a minute).
   test.setTimeout(120_000);
-  owned = await newOwnerWithActiveOta("Sigrid Settings", "sfx");
+  owned = await newOwnerWithOwnTestConnection("Sigrid Settings", "sfx");
 
   admin = await newAccountContext(browser, owned.owner.account, OTA_ADMIN_URL);
   await addSessionCookies(admin, "portal", owned.session);

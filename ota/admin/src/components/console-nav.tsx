@@ -1,8 +1,10 @@
 "use client";
 
 // The navigation of the console shell (README §5 and §8): every area of the route map, shown only to staff whose
-// role and session hold the area's read permission (`can()` of lib/permissions.ts). Hiding is for clarity; the pages
-// and the API check again. The current page is marked with `aria-current`.
+// role and session hold the area's read permission (`can()` of lib/permissions.ts). The four Amadeus tools (PNR lookup,
+// Queues, Shopping and Supplier log) are shown only to an OTA that may use them (`hasAmadeusTools` of
+// lib/supplier-tools.ts, which the shell decides on the server: OAD-024). Hiding is for clarity; the pages and the API
+// check again. The current page is marked with `aria-current`.
 import type { StaffPermission } from "@velexis/ota-sdk";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -18,6 +20,8 @@ export interface NavEntry {
   readonly href: string;
   /** The permission that opens the area; `null` for the links any staff member has (the portal page). */
   readonly permission: StaffPermission | null;
+  /** An Amadeus tool: shown only to an OTA with the Amadeus tools (`ConsoleTenant.supplierTools`, OAD-024). */
+  readonly amadeusTool?: true;
 }
 
 /** One group of areas. */
@@ -38,9 +42,9 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     entries: [
       { id: "dashboard", label: "Dashboard", href: "/", permission: "bookings:read" },
       { id: "bookings", label: "Bookings", href: "/bookings", permission: "bookings:read" },
-      { id: "pnr", label: "PNR lookup", href: "/pnr", permission: "bookings:read" },
-      { id: "queues", label: "Queues", href: "/queues", permission: "queues:read" },
-      { id: "shopping", label: "Shopping", href: "/shopping", permission: "amadeus:read" },
+      { id: "pnr", label: "PNR lookup", href: "/pnr", permission: "bookings:read", amadeusTool: true },
+      { id: "queues", label: "Queues", href: "/queues", permission: "queues:read", amadeusTool: true },
+      { id: "shopping", label: "Shopping", href: "/shopping", permission: "amadeus:read", amadeusTool: true },
     ],
   },
   {
@@ -77,17 +81,28 @@ export const NAV_SECTIONS: readonly NavSection[] = [
         label: "Supplier log",
         href: "/supplier-log",
         permission: "supplier_requests:read",
+        amadeusTool: true,
       },
       { id: "portal", label: "Portal links", href: "/portal", permission: null },
     ],
   },
 ];
 
-/** The navigation of `profile`: entries it cannot open are left out, and so are groups left empty. */
-export function consoleNavigation(profile: PermissionHolder | null | undefined): NavSection[] {
+/**
+ * The navigation of `profile`: entries it cannot open are left out, the Amadeus tools unless the OTA may use them
+ * (`amadeusTools`, no by default: a missing `supplierTools` means no), and so are groups left empty.
+ */
+export function consoleNavigation(
+  profile: PermissionHolder | null | undefined,
+  amadeusTools = false,
+): NavSection[] {
   return NAV_SECTIONS.map((section) => ({
     ...section,
-    entries: section.entries.filter((entry) => entry.permission === null || can(profile, entry.permission)),
+    entries: section.entries.filter(
+      (entry) =>
+        (entry.amadeusTool !== true || amadeusTools) &&
+        (entry.permission === null || can(profile, entry.permission)),
+    ),
   })).filter((section) => section.entries.length > 0);
 }
 
@@ -104,11 +119,20 @@ export function currentNavEntry(sections: readonly NavSection[], pathname: strin
     .sort((left, right) => right.href.length - left.href.length)[0];
 }
 
-/** The side navigation of the shell. */
-export function ConsoleNav({ profile }: { readonly profile: PermissionHolder }) {
+/**
+ * The side navigation of the shell. `amadeusTools` is the shell's `hasAmadeusTools` of the request's profile (only the
+ * answer crosses into the browser, not the profile).
+ */
+export function ConsoleNav({
+  profile,
+  amadeusTools = false,
+}: {
+  readonly profile: PermissionHolder;
+  readonly amadeusTools?: boolean;
+}) {
   const pathname = usePathname() ?? "";
   const idPrefix = useId();
-  const sections = consoleNavigation(profile);
+  const sections = consoleNavigation(profile, amadeusTools);
   const current = currentNavEntry(sections, pathname)?.href;
   return (
     <nav aria-label={NAV_LABEL} className="grid gap-5">

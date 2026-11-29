@@ -22,6 +22,12 @@
 // The tab is a search parameter (`?tab=`), so each tab is a link that works without JavaScript and loads only its own
 // data; the links never prefetch, because opening the Amadeus order calls Amadeus.
 //
+// The Amadeus order is an Amadeus tool (OAD-024; lib/supplier-tools.ts): for an OTA without the tools
+// (`amadeusTools` false: its `tenant.supplierTools` lacks `amadeus`) the page renders no Amadeus order tab, no link to it
+// and no raw view of an Amadeus payload (the order view is the only one), `?tab=amadeus-order` shows the overview
+// (`tabOf`), the overview's "What you can do now" leaves out "Open the Amadeus order", and the travellers' note does not
+// point to the order.
+//
 // What needs staff (routes.md §3.2 "State") is listed above the tabs: a booking whose outcome is unknown (`pending`)
 // with the time the reconciliation decides by, a reconciliation handed to the staff, ticketing in manual review or
 // failed with its reason and deadline, an airline-card booking left without tickets, a cancellation that waits for the
@@ -150,9 +156,20 @@ export const REFRESH_PARAM = "refresh";
 /** A booking id as the API writes it (`ConsoleBooking.id`). */
 export const BOOKING_ID_PATTERN = /^bkg_[0-9A-Za-z]{16,40}$/;
 
-/** The tab a search parameter names; the overview for anything else (a missing, repeated or unknown value). */
-export function tabOf(value: string | readonly string[] | undefined): BookingTab {
-  const tab = BOOKING_TABS.find((candidate) => candidate.id === value);
+/** The tab that is an Amadeus tool: rendered only for an OTA with the tools (OAD-024). */
+export const AMADEUS_ORDER_TAB = "amadeus-order" satisfies BookingTab;
+
+/** The tabs of the page for an OTA with (`amadeusTools`) or without the Amadeus tools, in their order. */
+export function bookingTabs(amadeusTools: boolean): readonly (typeof BOOKING_TABS)[number][] {
+  return amadeusTools ? BOOKING_TABS : BOOKING_TABS.filter((tab) => tab.id !== AMADEUS_ORDER_TAB);
+}
+
+/**
+ * The tab a search parameter names among the tabs of `amadeusTools` (`bookingTabs`); the overview for anything else (a
+ * missing, repeated or unknown value, and `amadeus-order` for an OTA without the Amadeus tools).
+ */
+export function tabOf(value: string | readonly string[] | undefined, amadeusTools: boolean): BookingTab {
+  const tab = bookingTabs(amadeusTools).find((candidate) => candidate.id === value);
   return tab?.id ?? DEFAULT_TAB;
 }
 
@@ -220,6 +237,9 @@ export const DETAIL_STRINGS = Object.freeze({
   otherElements: "Commissions and forms of identification",
   documentsMasked:
     "Identity document, card and identification numbers show their last 4 characters only; the Amadeus order has them in full.",
+  // Without the Amadeus tools (OAD-024) the note does not point to the order view, which is not rendered.
+  documentsMaskedOnly:
+    "Identity document, card and identification numbers show their last 4 characters only.",
   // Amadeus order
   orderTitle: "Amadeus order",
   orderIntro:
@@ -956,12 +976,20 @@ function RefreshNotice({
   );
 }
 
-/** The tabs, as links: the current one is marked. */
-function Tabs({ bookingId, current }: { readonly bookingId: string; readonly current: BookingTab }) {
+/** The tabs of `amadeusTools` (`bookingTabs`), as links: the current one is marked. */
+function Tabs({
+  bookingId,
+  current,
+  amadeusTools,
+}: {
+  readonly bookingId: string;
+  readonly current: BookingTab;
+  readonly amadeusTools: boolean;
+}) {
   return (
     <nav aria-label={DETAIL_STRINGS.tabs} className="border-b">
       <ul className="-mb-px flex flex-wrap gap-1">
-        {BOOKING_TABS.map((tab) => (
+        {bookingTabs(amadeusTools).map((tab) => (
           <li key={tab.id}>
             <Link
               href={bookingHref(bookingId, { tab: tab.id })}
@@ -1379,12 +1407,20 @@ function SupplierCalls({
   );
 }
 
-function ConsoleActionsSection({ booking }: { readonly booking: ConsoleBooking }) {
+function ConsoleActionsSection({
+  booking,
+  amadeusTools,
+}: {
+  readonly booking: ConsoleBooking;
+  readonly amadeusTools: boolean;
+}) {
   const { consoleActions } = booking;
+  // "Open the Amadeus order" only where the tab is (OAD-024).
+  const shown = CONSOLE_ACTIONS.filter(([key]) => amadeusTools || key !== "canRetrieve");
   return (
     <Section id="console-actions" title={DETAIL_STRINGS.consoleActions}>
       <Facts
-        items={CONSOLE_ACTIONS.map(([key, label]): Fact => {
+        items={shown.map(([key, label]): Fact => {
           const reason = consoleActions.reasons[key];
           return [
             label,
@@ -1468,11 +1504,19 @@ function WarningsSection({ booking }: { readonly booking: ConsoleBooking }) {
   );
 }
 
-function Overview({ booking, timeZone }: { readonly booking: ConsoleBooking; readonly timeZone: string }) {
+function Overview({
+  booking,
+  timeZone,
+  amadeusTools,
+}: {
+  readonly booking: ConsoleBooking;
+  readonly timeZone: string;
+  readonly amadeusTools: boolean;
+}) {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <BookingFacts booking={booking} timeZone={timeZone} />
-      <ConsoleActionsSection booking={booking} />
+      <ConsoleActionsSection booking={booking} amadeusTools={amadeusTools} />
       <FailureSection booking={booking} />
       <ItinerarySection booking={booking} />
       <TicketingSection booking={booking} timeZone={timeZone} />
@@ -1603,17 +1647,23 @@ function TravellersTab({
   booking,
   timeZone,
   edits,
+  amadeusTools,
 }: {
   readonly booking: ConsoleBooking;
   readonly timeZone: string;
   readonly edits?: ReactNode;
+  readonly amadeusTools: boolean;
 }) {
   const names = travelerNames(booking);
   const agreement = booking.ticketingAgreement;
   return (
     <div className="grid gap-4">
       {edits ?? null}
-      <Section id="travellers" title={DETAIL_STRINGS.travelers} description={DETAIL_STRINGS.documentsMasked}>
+      <Section
+        id="travellers"
+        title={DETAIL_STRINGS.travelers}
+        description={amadeusTools ? DETAIL_STRINGS.documentsMasked : DETAIL_STRINGS.documentsMaskedOnly}
+      >
         <div className="grid gap-3 lg:grid-cols-2">
           {booking.travelers.map((traveler) => (
             <TravelerCard key={traveler.id} traveler={traveler} />
@@ -2281,6 +2331,11 @@ export interface BookingDetailProps {
   readonly order?: OrderView | undefined;
   /** The action controls the staff member may use now (OAD-008); none for a read-only role. */
   readonly actions?: BookingActionSlots | undefined;
+  /**
+   * The OTA may use the Amadeus tools (`hasAmadeusTools` of lib/supplier-tools.ts, OAD-024): without them no Amadeus
+   * order tab, link or view is rendered.
+   */
+  readonly amadeusTools: boolean;
 }
 
 /** The booking's header, its actions, what needs staff, the tabs and the open tab's sections. */
@@ -2292,10 +2347,13 @@ export function BookingDetail({
   payments,
   order,
   actions,
+  amadeusTools,
 }: BookingDetailProps) {
+  // The open tab among this OTA's tabs: without the Amadeus tools `amadeus-order` is the overview (`tabOf`).
+  const open = tabOf(tab, amadeusTools);
   return (
     <div className="grid gap-6">
-      <Header booking={booking} tab={tab} />
+      <Header booking={booking} tab={open} />
       {actions?.bar === undefined ? null : (
         <section aria-label={DETAIL_STRINGS.actions} className="flex flex-wrap items-start gap-3">
           {actions.bar}
@@ -2303,14 +2361,15 @@ export function BookingDetail({
       )}
       {refresh === undefined ? null : <RefreshNotice booking={booking} refresh={refresh} />}
       <Attention items={attentionOf(booking, timeZone)} />
-      <Tabs bookingId={booking.id} current={tab} />
+      <Tabs bookingId={booking.id} current={open} amadeusTools={amadeusTools} />
       <TabContent
         booking={booking}
-        tab={tab}
+        tab={open}
         timeZone={timeZone}
         payments={payments}
         order={order}
         actions={actions}
+        amadeusTools={amadeusTools}
       />
     </div>
   );
@@ -2323,13 +2382,22 @@ function TabContent({
   payments,
   order,
   actions,
+  amadeusTools,
 }: Omit<BookingDetailProps, "refresh">) {
   switch (tab) {
     case "overview":
-      return <Overview booking={booking} timeZone={timeZone} />;
+      return <Overview booking={booking} timeZone={timeZone} amadeusTools={amadeusTools} />;
     case "travellers":
-      return <TravellersTab booking={booking} timeZone={timeZone} edits={actions?.travellers} />;
+      return (
+        <TravellersTab
+          booking={booking}
+          timeZone={timeZone}
+          edits={actions?.travellers}
+          amadeusTools={amadeusTools}
+        />
+      );
     case "amadeus-order":
+      // Never for an OTA without the Amadeus tools: `tabOf` gave it the overview (BookingDetail).
       return (
         <AmadeusOrderTab
           bookingId={booking.id}

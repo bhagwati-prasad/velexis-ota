@@ -2,8 +2,10 @@
 // latest activity, as tiles that link the pre-filtered lists. Each tile is read and rendered only with its permission
 // (`visibleTiles`, dashboard-tiles.tsx): the needs-attention counts and the latest bookings with `bookings:read`, the
 // authorised payments with `payments:read`, the last queue read with `queues:read` (so a finance user sees payments
-// but no queue). The reads run in parallel, each on its own: one that fails shows the console's message and request
-// id in its tile's place, and the other tiles stay.
+// but no queue) and only for an OTA with the Amadeus tools (`tenant.supplierTools`, lib/supplier-tools.ts, OAD-024:
+// for any other OTA `console.queues.listSnapshots` is never sent, so no load writes a `denied` staff action). The
+// reads run in parallel, each on its own: one that fails shows the console's message and request id in its tile's
+// place, and the other tiles stay.
 //
 // Next.js hides a server component's error from `error.tsx` in production, so the codes the console can answer are
 // handled here, on the server (routes.md §1, OAD-004): an expired access token goes to `/auth/refresh?next=/`, an

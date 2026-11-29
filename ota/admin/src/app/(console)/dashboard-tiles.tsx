@@ -11,12 +11,15 @@
 //   Authorised, not captured `console.payments.list({ status: "authorized", limit: 5 })`, linking
 //                            `/payments?status=authorized` (`payments:read`)
 //   Last queue read          `console.queues.listSnapshots({ limit: 1 })`, linking that queue and `/queues`
-//                            (`queues:read`)
+//                            (`queues:read`, and only for an OTA with the Amadeus tools: OAD-024)
 //   Latest bookings          `console.bookings.list({ sort: "-created", limit: 10 })`, linking `/bookings`
 //                            (`bookings:read`)
 //
-// A tile whose permission the role does not hold is neither read nor rendered. A read that fails shows its message and
-// request id in its tile's place; the other tiles stay.
+// A tile whose permission the role does not hold is neither read nor rendered. The last queue read is an Amadeus tool
+// (`console.queues.listSnapshots` is one of the 15 operations OBE-106 refuses with `403 FEATURE_DISABLED`, writing a
+// `denied` staff action), so for an OTA without the tools (`hasAmadeusTools` of lib/supplier-tools.ts: its
+// `tenant.supplierTools` lacks `amadeus`) it is neither read nor rendered either. A read that fails shows its message
+// and request id in its tile's place; the other tiles stay.
 import type {
   ConsoleBookingPage,
   ConsolePayment,
@@ -51,6 +54,7 @@ import {
 } from "@/components/ui/table";
 import { describeError, type VelexisErrorLike } from "@/lib/errors";
 import { can } from "@/lib/permissions";
+import { hasAmadeusTools } from "@/lib/supplier-tools";
 import { cn } from "@/lib/utils";
 
 // ---- Routes, permissions and reads ------------------------------------------------------------------------------------
@@ -73,9 +77,18 @@ export const TILE_PERMISSIONS = Object.freeze({
 /** A tile of the dashboard. */
 export type TileId = keyof typeof TILE_PERMISSIONS;
 
-/** The tiles `staff` may read, in display order: a tile the role cannot read is neither read nor rendered. */
+/** The tiles that are Amadeus tools: read and rendered only for an OTA with the tools (OAD-024). */
+export const AMADEUS_TOOL_TILES: readonly TileId[] = ["queue"];
+
+/**
+ * The tiles `staff` may read, in display order: a tile the role cannot read is neither read nor rendered, and neither
+ * is an Amadeus tool's tile for an OTA without the tools (`hasAmadeusTools`).
+ */
 export function visibleTiles(staff: ConsoleStaffProfile): readonly TileId[] {
-  return (Object.keys(TILE_PERMISSIONS) as TileId[]).filter((tile) => can(staff, TILE_PERMISSIONS[tile]));
+  const tools = hasAmadeusTools(staff);
+  return (Object.keys(TILE_PERMISSIONS) as TileId[]).filter(
+    (tile) => (tools || !AMADEUS_TOOL_TILES.includes(tile)) && can(staff, TILE_PERMISSIONS[tile]),
+  );
 }
 
 /** The authorised payments the tile lists. */

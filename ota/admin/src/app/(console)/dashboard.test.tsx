@@ -4,7 +4,13 @@
 // gets and which reads it sends (none for a tile it cannot read), that every count links the bookings list with the
 // filters it counted (the list page itself sends the same filters for that link), what the tiles show, a read that
 // fails in its tile's place, and the session's codes handled on the server.
-import type { ConsoleBookingSummary, ConsolePayment, QueueSnapshot, StaffRole } from "@velexis/ota-sdk";
+import type {
+  ConsoleBookingSummary,
+  ConsolePayment,
+  ConsoleStaffProfile,
+  QueueSnapshot,
+  StaffRole,
+} from "@velexis/ota-sdk";
 import { within } from "@testing-library/dom";
 import { Window } from "happy-dom";
 import type { ReactElement } from "react";
@@ -87,9 +93,17 @@ function signedIn(): void {
   );
 }
 
-/** `console.auth.me` of a staff member with `role`. */
+/**
+ * `profile` of an OTA with its own active Amadeus connection: `tenant.supplierTools` lists `amadeus` (OBE-106), so the
+ * dashboard reads and renders the last queue read (OAD-024). The tests of the tiles as they were run on such an OTA.
+ */
+function withAmadeusTools(profile: ConsoleStaffProfile): ConsoleStaffProfile {
+  return { ...profile, tenant: { ...profile.tenant, supplierTools: ["amadeus"] } };
+}
+
+/** `console.auth.me` of a staff member with `role`, of an OTA with the Amadeus tools. */
 function signedInAs(role: StaffRole): void {
-  api.on(ME, () => Response.json(staffProfile({ role })));
+  api.on(ME, () => Response.json(withAmadeusTools(staffProfile({ role }))));
 }
 
 /** A row of `console.bookings.list` (dummy data). */
@@ -328,7 +342,7 @@ function getTile(page: HTMLElement, name: string): HTMLElement {
 // the tables, next/link, the filters) and the SDK's first calls are the slowest in a fresh worker; on a busy CI runner
 // they would otherwise land in the first test's own five seconds.
 beforeAll(async () => {
-  api = fakeOtaApi();
+  api = fakeOtaApi({ profile: withAmadeusTools(staffProfile()) });
   vi.stubGlobal("fetch", api.fetch);
   nextHeaders.headers.mockResolvedValue(new Headers());
   signedIn();
@@ -340,7 +354,7 @@ beforeAll(async () => {
 }, 30_000); // A hook budget for the cold start above, never a test's own timeout.
 
 beforeEach(() => {
-  api = fakeOtaApi();
+  api = fakeOtaApi({ profile: withAmadeusTools(staffProfile()) });
   vi.stubGlobal("fetch", api.fetch);
   nextHeaders.headers.mockResolvedValue(new Headers({ "User-Agent": "Mozilla/5.0 Test" }));
   signedIn();
@@ -446,8 +460,45 @@ describe("/ (dashboard)", () => {
     }
   });
 
+  it("[OAD-024 AC1] neither reads nor renders the last queue read for an OTA without the Amadeus tools, for every role", async () => {
+    const roles: readonly StaffRole[] = ["owner", "admin", "agent", "finance", "viewer"];
+    for (const role of roles) {
+      const plain = staffProfile({ role });
+      // `supplierTools` missing (an answer from before OBE-106) or empty: no tools, whatever the role.
+      for (const profile of [plain, { ...plain, tenant: { ...plain.tenant, supplierTools: [] } }]) {
+        api.requests.length = 0;
+        api.on(ME, () => Response.json(profile));
+        everythingAnswers();
+
+        const page = await renderDashboard();
+
+        expect(tile(page, "Last queue read"), role).toBeNull();
+        expect(within(page).queryByRole("link", { name: "All queues" }), role).toBeNull();
+        expect(page.querySelector('a[href^="/queues"]'), role).toBeNull();
+        // `console.queues.listSnapshots` is never sent, so no load is refused and audited as `denied` (OBE-106).
+        expect(api.sent(SNAPSHOTS), role).toHaveLength(0);
+        // The other tiles as the role's permissions say.
+        expect(tile(page, "Needs attention"), role).not.toBeNull();
+        expect(tile(page, "Latest bookings"), role).not.toBeNull();
+        expect(tile(page, "Authorised, not captured"), role).not.toBeNull();
+        expect(api.sent(BOOKINGS).length, role).toBe(4);
+        expect(api.sent(PAYMENTS).length, role).toBe(1);
+      }
+    }
+  });
+
+  it("[OAD-024 AC3] reads and renders the last queue read for an OTA with its own Amadeus connection", async () => {
+    api.on(ME, () => Response.json(withAmadeusTools(staffProfile({ role: "agent" }))));
+    everythingAnswers();
+
+    const page = await renderDashboard();
+
+    expect(getTile(page, "Last queue read").textContent).toContain("Queue 50");
+    expect(api.sent(SNAPSHOTS)).toHaveLength(1);
+  });
+
   it("sends no read for a permission the API did not grant, and says so when no tile is left", async () => {
-    const profile = staffProfile({ role: "agent" });
+    const profile = withAmadeusTools(staffProfile({ role: "agent" }));
     api.on(ME, () =>
       Response.json({
         ...profile,

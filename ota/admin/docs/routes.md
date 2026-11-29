@@ -23,6 +23,7 @@ How (OAD-004):
 - **On the server.** In production Next.js replaces an error thrown in a server component with a generic one before it reaches `error.tsx`, so pages handle these codes where they call the SDK: a redirect (`redirectOnSessionError` of `lib/session.ts`) or a state of their own (`ErrorState` of `components/error-state.tsx`). `(console)/error.tsx` is the fallback and shows the error's digest as the reference of the server log.
 - **The shell** (`(console)/layout.tsx`) does this for `console.auth.me`: `TENANT_SUSPENDED` renders the full page with the link to the portal, any other API error the message and the request id with "Try again".
 - **`ENVIRONMENT_NOT_ALLOWED`.** `getConsoleRequest` (`lib/velexis.ts`) asks `console.auth.me` in the cookie's environment; when the API refuses `live` (or the profile no longer allows it) it asks again in `test`, and the whole request works in `test`. The shell then shows the banner and resets `__Host-vx_env` to `test` with the `resetEnvironment` server action, because a server component cannot write cookies. In server actions `requireStaff` / `requireStaffSession` (`lib/session.ts`) reset the cookie to `test` themselves and throw the refusal, so the action answers the same message without running in another environment; the switch's action (`switchEnvironment`) answers it for a refused `live` and leaves the cookie at `test`.
+- **The Amadeus tools** (OAD-024; [ADR-0030](../../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) items 6, 18 and 21). `console.auth.me` answers `tenant.supplierTools` (OBE-106): `["amadeus"]` while the OTA has an active Amadeus connection of its own in the console's environment, else `[]`. One helper reads it (`hasAmadeusTools` of `lib/supplier-tools.ts`), and a missing member means no. Without the tools the console hides the Amadeus tools: the navigation leaves out PNR lookup, Queues, Shopping and Supplier log; `/pnr`, `/queues`, `/queues/[queueId]`, `/shopping` and `/supplier-log` render the "not available" state before the permission check and before any other API call (the request's `console.auth.me` is the only one); the booking page has no Amadeus order tab (§3.2); the dashboard has no last queue read (§2). The state is not the permission refusal and names no supplier: the heading "Not available for this OTA", the sentence "This part of the console is not available for this OTA." and the link "Go to the dashboard" (`/`). Its words, its link and its place before the permission check are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it. With an own active Amadeus connection every screen works as before. The API stays the authority: without the tools it refuses the 15 tool operations with `403 FEATURE_DISABLED` (OBE-106).
 - **The billing notice** (OAD-018). Not an error: the shell shows `tenant.billingNotice` of the same `console.auth.me` above every route (`past_due`: "Payment problem: update billing in the portal", an alert; `trial_ending`: a status message), with a link to the portal's billing page of the OTA, and nothing for `null` or a missing field; the route itself renders as usual ([README](../README.md) §4).
 
 ## 2. Dashboard: `/`
@@ -35,12 +36,13 @@ Tiles link to pre-filtered lists. Each tile renders only with its permission.
 | Ticketing deadline within 24 h | `console.bookings.list({ status: ["confirmed", "partially_ticketed"], ticketingDeadlineBefore: now + 24 h, limit: 1 })` |
 | Outcome unknown (reconciling) | `console.bookings.list({ status: ["pending"], limit: 1 })` |
 | Authorised, not captured | `console.payments.list({ status: "authorized", limit: 5 })` (`payments:read`) |
-| Last queue snapshot | `console.queues.listSnapshots({ limit: 1 })` (`queues:read`) |
+| Last queue snapshot | `console.queues.listSnapshots({ limit: 1 })` (`queues:read`; an OTA with the Amadeus tools only, OAD-024) |
 | Latest bookings | `console.bookings.list({ sort: "-created", limit: 10 })` |
 
 How (OAD-005, `(console)/page.tsx` makes the calls, `(console)/dashboard-tiles.tsx` renders them and holds their parameters):
 
 - **Tiles per permission.** The needs-attention counts and the latest bookings need `bookings:read`, the authorised payments `payments:read`, the last queue read `queues:read` (`visibleTiles`, `can()`): a tile the role cannot read is neither requested nor rendered, so a finance user or a viewer sees the payments but no queue and sends no `listSnapshots`. The reads run in parallel; none calls Amadeus or is audited.
+- **The last queue read is an Amadeus tool** (OAD-024, §1). For an OTA without the tools it is neither read nor rendered, whatever the role (`visibleTiles` with `hasAmadeusTools`): `console.queues.listSnapshots` is one of the 15 operations OBE-106 refuses with `403 FEATURE_DISABLED`, and each such refusal writes a `denied` staff action, so a dashboard that read it would write one on every load.
 - **Counts link their filters.** Each count is a saved view of the bookings list (`bookings/views.ts`): "Ticketing failed or in manual review" (`ticketing-problems`), "Ticketing deadline within 24 h" (`deadline-24h`) and "Outcome unknown (reconciling)" (`reconciling`, `status=pending`). Its request is the view's filters as `/bookings` sends them for the view's link (`listParams`: `deadlineWithin=24h` becomes `ticketingDeadlineBefore` = now + 24 h) with `limit: 1` and no sort, and its card links that view (`viewHref`), so the count and the list it opens ask the API the same question. The card shows `totalCount` ("10,000+" for `null`; without a `totalCount`, the rows read with a `+` when there is a next page) and is highlighted when it is not zero.
 - **The other tiles.** "Authorised, not captured" lists up to 5 payments (the payment, its booking or "No booking yet", the authorised amount, the creation time in the OTA's time zone), says when more wait, and links `/payments?status=authorized`. "Last queue read" shows the newest stored snapshot (queue, office, category, time, reader, PNRs) with "Open queue N" (`/queues/N?officeId=…&category=…`, the stored read, no Amadeus call) and "All queues", or says that no queue was read yet. "Latest bookings" lists the newest 10 (reference with "Guest booking", booking and ticketing status, lead traveller, route and departure, total, created) and links `/bookings`.
 - **Errors on the server** (§1): `TOKEN_EXPIRED` from any read → `/auth/refresh?next=/`, an ended session → the portal; any other API error is shown in its tile's place (the console's message, the request id and "Try again"; a count reads "Not counted" and still links its list), and the other tiles stay.
@@ -63,7 +65,7 @@ How (OAD-005, `(console)/page.tsx` makes the calls, `(console)/dashboard-tiles.t
 |---|---|---|
 | Overview | Status, ticketing (policy, deadline, attempts), pricing (net, markup, fees, selling, pricing mode), payment summary, supplier sync state, `consoleActions` | `console.bookings.get` |
 | Travellers and contacts | Travellers (documents decrypted for display, never logged), contacts, remarks, ticketing agreement | `console.bookings.get` |
-| Amadeus order | The verbatim, redacted Flight Order as Amadeus returns it, with net prices | `console.bookings.retrieve({ bookingId })` (`bookings:read`) |
+| Amadeus order | The verbatim, redacted Flight Order as Amadeus returns it, with net prices; an OTA with the Amadeus tools only (OAD-024) | `console.bookings.retrieve({ bookingId })` (`bookings:read`) |
 | Tickets and documents | Ticket numbers per traveller and segment, itinerary and e-ticket receipts | from `get` |
 | Payments | Payments with events and refunds | `console.payments.get({ paymentId })` per payment (`payments:read`) |
 | Timeline and notes | All booking events (customer-visible and internal), notes | from `get` (`events`, `notes`) |
@@ -73,6 +75,7 @@ How (OAD-007, `[bookingId]/page.tsx` makes the calls, `[bookingId]/sections.tsx`
 
 - **Tabs are links.** The open tab is `?tab=` (`travellers`, `amadeus-order`, `tickets`, `payments`, `timeline`, `staff-actions`; none for the overview), so every tab is a shareable link that works without JavaScript and loads only its own data. The tab links never prefetch.
 - **Reads per tab.** Every tab reads `console.bookings.get`. Only the Payments tab adds `console.payments.get`, once per payment of the booking and each on its own (one that fails shows its message and request id in its place, the booking's own summary of it stays); without `payments:read` the tab shows the booking's summary and says which permission the events and refunds need. Only the Amadeus order tab calls `console.bookings.retrieve({ bookingId })`, an audited Amadeus call (`order.retrieve`) that also refreshes the stored order: no other tab calls it, and the tab does not either when `consoleActions.canRetrieve` is false (it names the reason). Its answer is shown with the call's facts (method, path, status, duration, office, Amadeus request id, call log entry) and the verbatim order in the JSON view, open, with the `included` options and the dictionaries collapsed; "Read again" reads it anew.
+- **Without the Amadeus tools** (OAD-024, §1). The page renders no Amadeus order tab, no link to it and no raw view of an Amadeus payload (the order view is the only one), and never calls `console.bookings.retrieve`; `?tab=amadeus-order` shows the overview (`tabOf`), whose links then carry no tab. The overview's "What you can do now" leaves out "Open the Amadeus order", and the travellers' note says only that the numbers show their last 4 characters ("Identity document, card and identification numbers show their last 4 characters only."). These two changes are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it.
 - **Documents.** The travellers tab shows identity document and discount card numbers, and the numbers of the order's forms of identification, with their last 4 characters only, whatever the API sends; the full numbers appear only in the Amadeus order view. The stored `amadeus.order` of `get` is never rendered.
 - **Card data.** A form of payment of the order shows its kind and method, or its brand and last 4 digits; never the holder or the expiry date (lead decision (1) of 2026-10-24). An airline-card payment says that the card cannot be charged again and that its refunds go through the airline.
 - **Net and markup.** The overview's pricing lists the net base fares, taxes, supplier fees and services, the net cost, the markup with its rule, the service and card fees, the selling total, the margin with its percentage and the pricing mode; beside it the selling totals, what was paid and refunded, and the payments.
@@ -118,6 +121,8 @@ How (OAD-008, `[bookingId]/actions.ts` the server actions, `[bookingId]/action-r
 
 ## 4. PNR lookup and import: `/pnr`
 
+An Amadeus tool (OAD-024, §1): without the tools the page is the "not available" state, and the navigation does not list it.
+
 1. A form with the record locator calls `console.bookings.findByRecordLocator({ reference })` (`bookings:read`): matches with owner office, travellers, segments, and whether it is already a booking (link).
 2. "Import" opens a dialog: customer (search via `console.customers.list`) or contact e-mail, pricing mode (`markup_rules`, `net`, `override`), send confirmation, tags, note, reason → `console.bookings.import({ reference, customerId?, contactEmail?, pricing, sendConfirmation, tags, note, reason })` (`bookings:write`), then the new booking's page.
 
@@ -138,6 +143,8 @@ How (OAD-009, `pnr/page.tsx` the lookup, `pnr/import-dialog.tsx` the dialog, `pn
 
 ## 5. Queues: `/queues`, `/queues/[queueId]`
 
+Amadeus tools (OAD-024, §1): without the tools both pages are the "not available" state, before any queue read (the stored ones included), and the navigation does not list them.
+
 - `/queues`: monitored queues of the tenant's office with the last snapshot of each (`console.queues.listSnapshots`).
 - `/queues/[queueId]`: "Read now" calls `console.queues.list({ queueId })` (Amadeus Queue List, stores a snapshot); paging the stored snapshot uses `cursor`. Items link to bookings when the record locator is known, otherwise to `/pnr?recordLocator=…`.
 - No queue item actions (remove, move) in the MVP ([scope §2.3](../../docs/scope.md#23-ota-admin-otaadmin)).
@@ -150,6 +157,8 @@ How (OAD-009, `queues/page.tsx` the list, `queues/[queueId]/page.tsx` one queue,
 - **Errors on the server** (§1): `TOKEN_EXPIRED` → `/auth/refresh?next=`, an ended session → the portal; `403 OFFICE_NOT_ALLOWED` and the supplier's errors render the console's message with the request id and "Try again"; a queue number, office, category or cursor the API would refuse is never sent.
 
 ## 6. Shopping on behalf: `/shopping`
+
+An Amadeus tool (OAD-024, §1; ADR-0030 question 8, "Hidden"): without the tools the page is the "not available" state, before the markup rules or any search, and the navigation does not list it.
 
 For staff answering a caller: search, compare and quote, with **net** Amadeus prices. All calls are raw, read-only console operations (`amadeus:read`):
 
@@ -241,6 +250,8 @@ How (OAD-015, `settings/pages/`: `page.tsx` the list, `[pageId]/page.tsx` one pa
 - **Errors on the server** (§1): `TOKEN_EXPIRED` → `/auth/refresh?next=` the list with its filters and page, the page, the new page or the template, an ended session → the portal; an id that is not a page id (`stp_…`) and `404 NOT_FOUND` render "Page not found" inside the shell, an address the API would refuse (a key not shaped like one, a channel other than `email`, a locale not like `en` or `fr-CA`; never sent) and its `400 VALIDATION_FAILED` "Template not found"; any other error the console's message and the request id with "Try again" (and "First page" for a cursor the API refused).
 
 ## 10. Supplier log: `/supplier-log`
+
+An Amadeus tool (OAD-024, §1): without the tools the page is the "not available" state, before any read of the log, and the navigation does not list it. Until phase G the API still serves `console.supplierRequests.list` to such an OTA (OBE-149 limits it to the OTA's own sources then).
 
 `console.supplierRequests.list({ bookingId?, amadeusApi?, outcome?, httpStatus?, createdFrom?, createdTo?, includeBodies?, cursor })` (`supplier_requests:read`): time, API and operation, HTTP status, duration, booking link, Amadeus error codes; bodies (redacted, card numbers masked) only on demand.
 

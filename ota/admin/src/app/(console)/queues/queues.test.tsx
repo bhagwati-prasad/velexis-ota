@@ -4,7 +4,7 @@
 // checks the requests a URL sends (the stored snapshots, "Read now", the cursor of a later page), what the pages show
 // (the queues with their last read, the PNRs with their bookings, the orphans with "Import" to the PNR lookup) and the
 // API's codes handled on the server.
-import type { QueueItem, QueueSnapshot } from "@velexis/ota-sdk";
+import type { ConsoleStaffProfile, QueueItem, QueueSnapshot } from "@velexis/ota-sdk";
 import { within } from "@testing-library/dom";
 import { Window } from "happy-dom";
 import type { ReactElement } from "react";
@@ -50,6 +50,14 @@ import {
 
 import QueuePage from "./[queueId]/page";
 import QueuesPage from "./page";
+
+/**
+ * `profile` of an OTA with its own active Amadeus connection: `tenant.supplierTools` lists `amadeus` (OBE-106), so the
+ * page works as before (OAD-024). The page's tests as they were run on such an OTA.
+ */
+function withAmadeusTools(profile: ConsoleStaffProfile): ConsoleStaffProfile {
+  return { ...profile, tenant: { ...profile.tenant, supplierTools: ["amadeus"] } };
+}
 
 const ME = "GET /v1/console/auth/me";
 const SNAPSHOTS = "GET /v1/console/queue-snapshots";
@@ -217,7 +225,7 @@ function rowOf(page: HTMLElement, recordLocator: string): HTMLElement {
 // Once per file: the first server render of a page and the SDK's first calls are the slowest in a fresh worker; on a
 // busy CI runner they would otherwise land in the first test's own five seconds.
 beforeAll(async () => {
-  api = fakeOtaApi();
+  api = fakeOtaApi({ profile: withAmadeusTools(staffProfile()) });
   vi.stubGlobal("fetch", api.fetch);
   nextHeaders.headers.mockResolvedValue(new Headers());
   signedIn();
@@ -228,7 +236,7 @@ beforeAll(async () => {
 }, 30_000); // A hook budget for the cold start above, never a test's own timeout.
 
 beforeEach(() => {
-  api = fakeOtaApi();
+  api = fakeOtaApi({ profile: withAmadeusTools(staffProfile()) });
   vi.stubGlobal("fetch", api.fetch);
   nextHeaders.headers.mockResolvedValue(new Headers({ "User-Agent": "Mozilla/5.0 Test" }));
   signedIn();
@@ -360,7 +368,7 @@ describe("/queues/[queueId]", () => {
   });
 
   it("refuses a role without queues:read before any queue request", async () => {
-    api.on(ME, () => Response.json(staffProfile({ role: "finance" })));
+    api.on(ME, () => Response.json(withAmadeusTools(staffProfile({ role: "finance" }))));
 
     const page = await renderQueue("50", "read=1");
 
@@ -559,5 +567,63 @@ describe("/queues", () => {
 
     api.on(SNAPSHOTS, () => apiError("STAFF_MEMBERSHIP_INACTIVE", 403));
     expect(await redirectOf(() => renderQueues())).toBe(`${TEST_PORTAL_URL}/console?tenant=${TENANT_ID}`);
+  });
+});
+
+// ---- Without the Amadeus tools (OAD-024) ---------------------------------------------------------------------------
+
+/** The roles of scope §1.3. */
+const EVERY_ROLE = ["owner", "admin", "agent", "finance", "viewer"] as const;
+
+/**
+ * `console.auth.me` of an OTA without the Amadeus tools: `supplierTools` missing (an answer from before OBE-106, or
+ * one replayed under a key) or `[]` (the Velexis account, no connection, or an own connection that is not active).
+ */
+function withoutAmadeusTools(role: (typeof EVERY_ROLE)[number], missing: boolean): ConsoleStaffProfile {
+  const profile = staffProfile({ role });
+  return missing ? profile : { ...profile, tenant: { ...profile.tenant, supplierTools: [] } };
+}
+
+/** The page is the "not available" state: its words, its link to the dashboard, no refusal and no supplier named. */
+function expectToolsUnavailable(page: HTMLElement): void {
+  const state = within(page).getByRole("region", { name: "Not available for this OTA" });
+  expect(within(state).getByRole("heading", { level: 1 }).textContent).toBe("Not available for this OTA");
+  expect(state.textContent).toContain("This part of the console is not available for this OTA.");
+  expect(within(state).getByRole("link", { name: "Go to the dashboard" }).getAttribute("href")).toBe("/");
+  // Not the permission refusal (an alert naming the permission), and no supplier named.
+  expect(within(page).queryByRole("alert")).toBeNull();
+  expect(page.textContent).not.toMatch(/permission/i);
+  expect(page.textContent).not.toMatch(/amadeus|pkfare/i);
+  expect(page.querySelectorAll("form")).toHaveLength(0);
+}
+
+/** Every request the page sent was the request's `console.auth.me`: no tool operation, nothing else. */
+function expectOnlyTheProfile(): void {
+  const paths = api.requests.map((request) => request.url.pathname);
+  expect(paths.length).toBeGreaterThan(0);
+  expect(paths.filter((path) => path !== "/v1/console/auth/me")).toEqual([]);
+}
+
+describe("/queues and /queues/[queueId] without the Amadeus tools (OAD-024)", () => {
+  it('[OAD-024 AC2] shows every role "not available" before any queue read, the stored ones included', async () => {
+    for (const missing of [true, false]) {
+      for (const role of EVERY_ROLE) {
+        api = fakeOtaApi({ profile: withoutAmadeusTools(role, missing) });
+        vi.stubGlobal("fetch", api.fetch);
+
+        for (const render of [
+          () => renderQueues(),
+          () => renderQueues("queueId=50&category=0"),
+          () => renderQueue("50"),
+          () => renderQueue("50", "read=1"),
+          () => renderQueue("50", "officeId=OSLN12345&category=0&cursor=cur_2"),
+        ]) {
+          api.requests.length = 0;
+          const page = await render();
+          expectToolsUnavailable(page);
+          expectOnlyTheProfile();
+        }
+      }
+    }
   });
 });

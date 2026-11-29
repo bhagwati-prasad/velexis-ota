@@ -66,6 +66,14 @@ function signedIn(environment: "test" | "live"): void {
   );
 }
 
+/**
+ * `profile` of an OTA with its own active Amadeus connection: `tenant.supplierTools` lists `amadeus` (OBE-106), so the
+ * shell lists the Amadeus tools (OAD-024).
+ */
+function withAmadeusTools(profile: ConsoleStaffProfile): ConsoleStaffProfile {
+  return { ...profile, tenant: { ...profile.tenant, supplierTools: ["amadeus"] } };
+}
+
 /** `console.auth.me` answers `profile`. */
 function me(profile: ConsoleStaffProfile): void {
   api.on("GET /v1/console/auth/me", () => Response.json(profile));
@@ -135,7 +143,8 @@ describe("(console) layout", () => {
 
   it("renders the OTA, the navigation the role may open, the staff member, the portal link and sign-out", async () => {
     signedIn("test");
-    me(staffProfile({ role: "viewer", environments: ["test"] }));
+    // An OTA with the Amadeus tools (OAD-024): the viewer's PNR lookup is listed.
+    me(withAmadeusTools(staffProfile({ role: "viewer", environments: ["test"] })));
 
     const page = await renderLayout();
 
@@ -176,7 +185,8 @@ describe("(console) layout", () => {
 
   it("gives an agent of a live OTA the TEST / LIVE switch and the agent's areas", async () => {
     signedIn("test");
-    me(staffProfile({ role: "agent", environments: ["test", "live"] }));
+    // An OTA with the Amadeus tools (OAD-024): the agent's tools are listed.
+    me(withAmadeusTools(staffProfile({ role: "agent", environments: ["test", "live"] })));
 
     const page = await renderLayout();
 
@@ -195,6 +205,39 @@ describe("(console) layout", () => {
       expect.arrayContaining(["Queues", "Shopping", "Supplier log"]),
     );
     expect(within(page).queryByRole("note")).toBeNull();
+  });
+
+  it("[OAD-024 AC1] lists no PNR lookup, Queues, Shopping or Supplier log for an OTA without the Amadeus tools", async () => {
+    const tools = ["PNR lookup", "Queues", "Shopping", "Supplier log"];
+    const owner = staffProfile({ role: "owner", environments: ["test"] });
+    // `supplierTools` missing (an answer from before OBE-106 or replayed under a key) or empty: no tools.
+    for (const profile of [owner, { ...owner, tenant: { ...owner.tenant, supplierTools: [] } }]) {
+      signedIn("test");
+      me(profile);
+      const labels = navEntries(await renderLayout()).map(([label]) => label);
+      for (const tool of tools) {
+        expect(labels).not.toContain(tool);
+      }
+      expect(labels).toEqual([
+        "Dashboard",
+        "Bookings",
+        "Payments",
+        "Customers",
+        "Markups",
+        "Fees",
+        "Storefront",
+        "Assets",
+        "Pages",
+        "E-mail templates",
+        "Portal links",
+      ]);
+    }
+    // The same owner of an OTA with its own active Amadeus connection: all four, in their places.
+    signedIn("test");
+    me(withAmadeusTools(owner));
+    const labels = navEntries(await renderLayout()).map(([label]) => label);
+    expect(labels).toEqual(expect.arrayContaining(tools));
+    expect(labels.indexOf("PNR lookup")).toBe(labels.indexOf("Bookings") + 1);
   });
 
   it("turns the shell into live mode with a warning when the switch says live", async () => {

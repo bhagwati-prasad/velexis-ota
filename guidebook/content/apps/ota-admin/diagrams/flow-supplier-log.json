@@ -2,7 +2,7 @@
   "id": "flow-supplier-log",
   "type": "flow",
   "title": "Trace a failed action to its Amadeus call",
-  "caption": "supplier-log/page.tsx. supplier_requests:read (owner, admin, agent, finance). Not an audited read.",
+  "caption": "supplier-log/page.tsx. supplier_requests:read (owner, admin, agent, finance). Not an audited read. Only for an OTA with an active Amadeus connection of its own: since OAD-024 an OTA on the Velexis account, such as the demo OTA, has no Supplier log in the menu, and `/supplier-log` shows \"Not available for this OTA\" before any read.",
   "steps": [
     {
       "title": "Copy the request id",

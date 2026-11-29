@@ -4,7 +4,7 @@
 // what each match shows (an existing booking as a link, an importable order with the import dialog and the props the
 // page gives it), and the answers of OBE-064 handled on the server: no match, `403 OFFICE_NOT_ALLOWED` explained, the
 // session's codes as redirects.
-import type { PnrLookupResult, PnrMatch, StaffRole } from "@velexis/ota-sdk";
+import type { ConsoleStaffProfile, PnrLookupResult, PnrMatch, StaffRole } from "@velexis/ota-sdk";
 import { within } from "@testing-library/dom";
 import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -63,6 +63,14 @@ import { AdvancedPanel } from "./advanced-panel";
 import { ImportDialog, type ImportDialogProps } from "./import-dialog";
 import PnrPage from "./page";
 
+/**
+ * `profile` of an OTA with its own active Amadeus connection: `tenant.supplierTools` lists `amadeus` (OBE-106), so the
+ * page works as before (OAD-024). The page's tests as they were run on such an OTA.
+ */
+function withAmadeusTools(profile: ConsoleStaffProfile): ConsoleStaffProfile {
+  return { ...profile, tenant: { ...profile.tenant, supplierTools: ["amadeus"] } };
+}
+
 const ME = "GET /v1/console/auth/me";
 const LOOKUP = "GET /v1/console/bookings/by-record-locator";
 const FLIGHT_ORDER_ID = "eJzTd9cPNfX09DUFAAsGAkT";
@@ -87,7 +95,7 @@ function signedIn(): void {
 
 /** `console.auth.me` answers a staff member of `role`. */
 function staffOf(role: StaffRole): void {
-  api.on(ME, () => Response.json(staffProfile({ role })));
+  api.on(ME, () => Response.json(withAmadeusTools(staffProfile({ role }))));
 }
 
 /** A match of the lookup (dummy data): the terminal order L2P9XC of the contract's example, not imported yet. */
@@ -192,7 +200,7 @@ function dialogProps(): ImportDialogProps[] {
 // Once per file: the first server render of the page and the SDK's first calls are the slowest in a fresh worker; on
 // a busy CI runner they would otherwise land in the first test's own five seconds.
 beforeAll(async () => {
-  api = fakeOtaApi();
+  api = fakeOtaApi({ profile: withAmadeusTools(staffProfile()) });
   vi.stubGlobal("fetch", api.fetch);
   nextHeaders.headers.mockResolvedValue(new Headers());
   signedIn();
@@ -202,7 +210,7 @@ beforeAll(async () => {
 }, 30_000); // A hook budget for the cold start above, never a test's own timeout.
 
 beforeEach(() => {
-  api = fakeOtaApi();
+  api = fakeOtaApi({ profile: withAmadeusTools(staffProfile()) });
   vi.stubGlobal("fetch", api.fetch);
   nextHeaders.headers.mockResolvedValue(new Headers({ "User-Agent": "Mozilla/5.0 Test" }));
   signedIn();
@@ -412,5 +420,82 @@ describe("/pnr", () => {
     await renderPage("recordLocator=L2-P9");
     await renderPage();
     expect(AdvancedPanel).not.toHaveBeenCalled();
+  });
+});
+
+// ---- Without the Amadeus tools (OAD-024) ---------------------------------------------------------------------------
+
+/** The roles of scope §1.3. */
+const EVERY_ROLE = ["owner", "admin", "agent", "finance", "viewer"] as const;
+
+/**
+ * `console.auth.me` of an OTA without the Amadeus tools: `supplierTools` missing (an answer from before OBE-106, or
+ * one replayed under a key) or `[]` (the Velexis account, no connection, or an own connection that is not active).
+ */
+function withoutAmadeusTools(role: (typeof EVERY_ROLE)[number], missing: boolean): ConsoleStaffProfile {
+  const profile = staffProfile({ role });
+  return missing ? profile : { ...profile, tenant: { ...profile.tenant, supplierTools: [] } };
+}
+
+/** The page is the "not available" state: its words, its link to the dashboard, no refusal and no supplier named. */
+function expectToolsUnavailable(page: HTMLElement): void {
+  const state = within(page).getByRole("region", { name: "Not available for this OTA" });
+  expect(within(state).getByRole("heading", { level: 1 }).textContent).toBe("Not available for this OTA");
+  expect(state.textContent).toContain("This part of the console is not available for this OTA.");
+  expect(within(state).getByRole("link", { name: "Go to the dashboard" }).getAttribute("href")).toBe("/");
+  // Not the permission refusal (an alert naming the permission), and no supplier named.
+  expect(within(page).queryByRole("alert")).toBeNull();
+  expect(page.textContent).not.toMatch(/permission/i);
+  expect(page.textContent).not.toMatch(/amadeus|pkfare/i);
+  expect(page.querySelectorAll("form")).toHaveLength(0);
+}
+
+/** Every request the page sent was the request's `console.auth.me`: no tool operation, nothing else. */
+function expectOnlyTheProfile(): void {
+  const paths = api.requests.map((request) => request.url.pathname);
+  expect(paths.length).toBeGreaterThan(0);
+  expect(paths.filter((path) => path !== "/v1/console/auth/me")).toEqual([]);
+}
+
+describe("/pnr without the Amadeus tools (OAD-024)", () => {
+  it('[OAD-024 AC2] shows every role "not available" before any lookup, also for a link with a record locator', async () => {
+    vi.mocked(ImportDialog).mockClear();
+    vi.mocked(AdvancedPanel).mockClear();
+    for (const missing of [true, false]) {
+      for (const role of EVERY_ROLE) {
+        api = fakeOtaApi({ profile: withoutAmadeusTools(role, missing) });
+        vi.stubGlobal("fetch", api.fetch);
+
+        for (const search of ["", "recordLocator=L2P9XC", "reference=l2p9xc", "recordLocator=bad"]) {
+          api.requests.length = 0;
+          const page = await renderPage(search);
+          expectToolsUnavailable(page);
+          expectOnlyTheProfile();
+        }
+        expect(api.sent(LOOKUP), role).toHaveLength(0);
+      }
+    }
+    expect(vi.mocked(ImportDialog)).not.toHaveBeenCalled();
+    expect(vi.mocked(AdvancedPanel)).not.toHaveBeenCalled();
+  });
+
+  it('[OAD-024 AC2] shows "not available", not the permission refusal, when the API granted no bookings:read', async () => {
+    // Every role holds `bookings:read`, so only an answer without it reaches the page's permission check.
+    const withoutRead = (profile: ConsoleStaffProfile): ConsoleStaffProfile => ({
+      ...profile,
+      permissions: profile.permissions.filter((permission) => permission !== "bookings:read"),
+    });
+    api = fakeOtaApi({ profile: withoutRead(withoutAmadeusTools("agent", false)) });
+    vi.stubGlobal("fetch", api.fetch);
+    const page = await renderPage("recordLocator=L2P9XC");
+    expectToolsUnavailable(page);
+    expectOnlyTheProfile();
+
+    // The same answer for an OTA with the tools gets the refusal: the state comes before the permission check.
+    api = fakeOtaApi({ profile: withoutRead(withAmadeusTools(staffProfile({ role: "agent" }))) });
+    vi.stubGlobal("fetch", api.fetch);
+    const refused = await renderPage("recordLocator=L2P9XC");
+    expect(within(refused).getByRole("alert").textContent).toContain("You cannot look up PNRs");
+    expect(api.sent(LOOKUP)).toHaveLength(0);
   });
 });

@@ -20,6 +20,11 @@
 // OAD-004): `TOKEN_EXPIRED` goes to `/auth/refresh?next=`, an ended session to the portal (`redirectOnSessionError`),
 // `403 OFFICE_NOT_ALLOWED` (an office the OTA's connection does not hold) and every other API error render the
 // console's message for the code with the request id, a cursor the API no longer takes asks to open the queue again.
+//
+// An Amadeus tool (OAD-024; ADR-0030 items 6, 18 and 21): for an OTA without the tools (`hasAmadeusTools` of
+// lib/supplier-tools.ts: `tenant.supplierTools` of the request's `console.auth.me` lacks `amadeus`, or has no such
+// member) the page renders the "not available" state with its link to the dashboard, before the permission check and
+// before any other API call, and the navigation does not list it.
 import type { ConsoleApi, ConsoleQueuePage, QueueItem, QueueSnapshot } from "@velexis/ota-sdk";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -40,6 +45,7 @@ import {
 import { describeError, errorMessage, isVelexisErrorLike, type VelexisErrorLike } from "@/lib/errors";
 import { can } from "@/lib/permissions";
 import { redirectOnSessionError } from "@/lib/session";
+import { hasAmadeusTools, SupplierToolsUnavailable } from "@/lib/supplier-tools";
 import { getConsoleRequest, type ConsoleRequest } from "@/lib/velexis";
 
 import {
@@ -449,6 +455,12 @@ export default async function QueuePage({
     return <ErrorState title={PAGE_STRINGS.unavailableTitle} error={failure} />;
   }
   const { staff } = request;
+
+  // An OTA without the Amadeus tools (`tenant.supplierTools` of the request's `console.auth.me`, OAD-024): the
+  // "not available" state, before the permission check and before any other API call.
+  if (!hasAmadeusTools(staff)) {
+    return <SupplierToolsUnavailable />;
+  }
 
   if (!can(staff, QUEUES_PERMISSION)) {
     return (

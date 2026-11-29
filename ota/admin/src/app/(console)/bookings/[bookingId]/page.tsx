@@ -9,6 +9,9 @@
 // - the Amadeus order tab adds `console.bookings.retrieve`, and only that tab: it calls Amadeus and is audited
 //   (`order.retrieve`), so the page never calls it for another tab, and not for a booking whose `consoleActions` say
 //   it has no order to read (`canRetrieve`). The tab links never prefetch.
+// - the Amadeus order is an Amadeus tool (OAD-024): for an OTA without the tools (`hasAmadeusTools` of
+//   lib/supplier-tools.ts, `tenant.supplierTools` of the request's `console.auth.me`) the tab, its link and its raw
+//   views are not rendered and `loadOrder` is never called; `?tab=amadeus-order` shows the overview.
 //
 // Next.js hides a server component's error from `error.tsx` in production, so the codes the console can answer are
 // handled here, on the server (routes.md §1, OAD-004): an expired access token goes to `/auth/refresh?next=` this
@@ -82,6 +85,7 @@ import { ErrorState } from "@/components/error-state";
 import { errorMessage, isVelexisErrorLike, type VelexisErrorLike } from "@/lib/errors";
 import { can, type StaffEnvironment } from "@/lib/permissions";
 import { redirectOnSessionError } from "@/lib/session";
+import { hasAmadeusTools } from "@/lib/supplier-tools";
 import { getConsoleRequest, type ConsoleRequest } from "@/lib/velexis";
 
 export const metadata: Metadata = { title: "Booking" };
@@ -437,20 +441,24 @@ export default async function BookingPage({
 }: Readonly<{ params: Promise<{ bookingId: string }>; searchParams: Promise<SearchParams> }>) {
   const { bookingId } = await params;
   const query = await searchParams;
-  const tab: BookingTab = tabOf(firstOf(query[TAB_PARAM]));
+  const asked = firstOf(query[TAB_PARAM]);
   const refresh = firstOf(query[REFRESH_PARAM]) === "1";
-  // Where an expired session comes back to: this booking and tab, never a second sync.
-  const here = bookingHref(bookingId, { tab });
 
   let request: ConsoleRequest;
   try {
     request = await getConsoleRequest();
   } catch (error) {
-    // The shell renders the same failure of `console.auth.me` in its own words; the page never throws it.
-    const failure = await apiFailure(error, here);
+    // The shell renders the same failure of `console.auth.me` in its own words; the page never throws it. An expired
+    // session comes back to the tab asked for, which the next render checks again.
+    const failure = await apiFailure(error, bookingHref(bookingId, { tab: tabOf(asked, true) }));
     return <ErrorState title={PAGE_STRINGS.unavailableTitle} error={failure} />;
   }
   const { staff, environment } = request;
+  // The tabs of this OTA: without the Amadeus tools there is no Amadeus order tab, and asking for it opens the overview.
+  const amadeusTools = hasAmadeusTools(staff);
+  const tab: BookingTab = tabOf(asked, amadeusTools);
+  // Where an expired session comes back to: this booking and tab, never a second sync.
+  const here = bookingHref(bookingId, { tab });
 
   if (!can(staff, READ_PERMISSION)) {
     return (
@@ -498,6 +506,7 @@ export default async function BookingPage({
     tab === "payments"
       ? await loadPayments(request.console, booking, can(staff, PAYMENTS_PERMISSION), here)
       : undefined;
+  // Never for an OTA without the Amadeus tools: `tabOf` gave it the overview.
   const order = tab === "amadeus-order" ? await loadOrder(request.console, booking, here) : undefined;
   const timeZone = staff.tenant.timeZone;
   return (
@@ -509,6 +518,7 @@ export default async function BookingPage({
       payments={payments}
       order={order}
       actions={bookingActions(booking, tab, staff, environment, payments)}
+      amadeusTools={amadeusTools}
     />
   );
 }
