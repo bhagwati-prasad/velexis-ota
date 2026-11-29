@@ -15,7 +15,7 @@
       "title": "Password step",
       "screen": "/sign-in",
       "body": "Fill **E-mail address** and **Password**, press **Continue**.",
-      "expect": "Redirect to `/sign-in/mfa?next=/tenants`; only `__Host-vxa_mfa` is set. A non-admin or wrong password shows 'The e-mail address or password is not correct, or the account is not an active platform admin.'"
+      "expect": "Redirect to `/sign-in/mfa?next=/tenants`; only `__Host-vxa_mfa` is set. A non-admin or wrong password shows 'The e-mail address or password is not correct, or the account is not an active platform admin.' (Since PBE-091 a holder of the reconciliation role, who is no admin, gets past this step.)"
     },
     {
       "title": "Code step",

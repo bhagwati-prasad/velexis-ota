@@ -204,7 +204,9 @@ account-states
 ## Security
 
 - **Authentication.** Password + TOTP (or one recovery code) on **every** sign-in ([[mfa]], [[totp]],
-  [[recovery-code]]). Non-admins get the same `INVALID_CREDENTIALS` as a wrong password. Admin tokens have audience
+  [[recovery-code]]). Non-admins get the same `INVALID_CREDENTIALS` as a wrong password, except, since PBE-091, a
+  holder of the [[reconciliation-role]], who signs in and gets `403 FORBIDDEN` on every page's call but `adminGetMe`,
+  `adminStepUp` and `adminSignOut` until PAD-022 to PAD-024. Admin tokens have audience
   `platform_admin`; portal sessions do not open the console and admin sessions do not open the portal
   (`admin-headers.e2e.ts`).
 - **Sessions.** HttpOnly `__Host-` cookies only; the token never reaches browser JavaScript or a client component's

@@ -14,7 +14,7 @@ It owns everything that is about OTAs as customers of Velexis, not about travell
 
 | Process | Entry | Port (127.0.0.1) | Does |
 |---|---|---|---|
-| API | `repo:platform/backend/src/main.ts` → `dist/main.js` | 3100 | 148 operations of the OpenAPI document, Stripe webhooks, Caddy's TLS ask, health |
+| API | `repo:platform/backend/src/main.ts` → `dist/main.js` | 3100 | 154 operations of the OpenAPI document, Stripe webhooks, Caddy's TLS ask, health |
 | [[platform-worker]] | `repo:platform/backend/src/worker.ts` → `dist/worker.js` | 3101 (health only) | BullMQ processors, schedules, e-mail sending |
 | CLI | `repo:platform/backend/src/cli.ts` → `dist/cli.js` | — | `dev:seed`, `admin:grant`, `admin:reset-mfa`, `secrets:rewrap`, `tenants:create-demo` |
 
@@ -85,8 +85,9 @@ lives 15 minutes; refresh it with `POST /v1/auth/refresh`. Admin operations need
 
 The API has no screens, so the tour walks every endpoint group of
 `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml` (the source of truth; `app.json` of this app lists
-all 148 operations). Each operation has an [[operation-scope]] (`public`, `portal_unverified`, `portal`,
-`platform_admin`, `webhook`, `internal`) that decides its guard.
+all 154 operations). Each operation has an [[operation-scope]] (`public`, `portal_unverified`, `portal`,
+`platform_admin`, `webhook`, `internal`, and since PBE-091 `platform_reconciliation`, which no operation has yet) that
+decides its guard.
 
 ### Auth (`/v1/auth/**`, public unless noted) — `repo:platform/backend/src/auth/auth.controller.ts`
 
@@ -180,16 +181,18 @@ connection's [[account-mode]] is `velexis`, `connect_standard` or `api_keys`.
 
 | Group | Endpoints | Try / should happen |
 |---|---|---|
-| Admin auth | `POST /v1/admin/auth/sign-in`, `/mfa/verify`, `/refresh`, `/step-up`, `/sign-out`, `GET /v1/admin/me` | A portal token is refused and vice versa; a non-admin gets the same failure as a wrong password; admin families end after 12 h |
+| Admin auth | `POST /v1/admin/auth/sign-in`, `/mfa/verify`, `/refresh`, `/step-up`, `/sign-out`, `GET /v1/admin/me` | A portal token is refused and vice versa; an account that is no platform admin and holds no [[reconciliation-role]] gets the same failure as a wrong password; since PBE-091 a role holder signs in too, and `GET /v1/admin/me` answers its `roles`; admin families end after 12 h |
 | Dashboard | `GET /v1/admin/dashboard` | `tenantsByStatus`, `provisioningFailed24h`, `jobsFailedByQueue`, `officePool`, `liveOfficeRequests` (at most 50) and `liveOfficeRequestsMore`; M5 counters `null` while switched off; `503` if Redis is down |
 | Tenants | `GET /v1/admin/tenants`, `GET/PATCH …/{tenantId}`, `POST …/suspend`, `…/resume`, `…/migrate`, `…/connections/{kind}/{environment}/status`, `PATCH …/{tenantId}/amadeus-connections/{environment}`, `POST …/{tenantId}/supply-sources/{supplySourceId}/state`, `…/{tenantId}/supply-daily-limit` | [[suspension]] with reason 5-500 characters (blank → `400`); `billing` refused as suspension reason; migrate queues `tenant.migrate`; the PATCH sets the ticketing defaults and monitored queues of a `velexis` [[supplier-connection]] (`If-Match`, no reason): an office outside `office_ids` `400`, an OTA's own connection `409 CONFLICT own_connection`, a suspended OTA `409 TENANT_NOT_ACTIVE`; a change writes `amadeus.settings_updated` (`actor_type = platform_admin`) and `vx:invalidate {type: "connection"}`; since PBE-082 the [[supply-source]] switch for one OTA (reason; the first switch of a Velexis PKFare source creates the OTA's connection on it, switching on a Velexis Amadeus source without the OTA's connection `409 no_connection`, a connection on another source `409 other_source`; `supply_source.tenant_state_changed` and `vx:invalidate {type: "connection"}`) and the daily limit (reason; 0 by default, an integer from 0 to 9007199254740991, else `400`; `tenant.supply_daily_limit_changed` and `vx:invalidate {type: "tenant"}`); `GET …/{tenantId}` lists the sources and the limit (`supplySources`, `supplyDailyLimit`) |
 | Provisioning jobs | `GET /v1/admin/provisioning-jobs`, `GET …/{jobId}`, `POST …/retry`, `…/cancel` | Retry only `failed` (new job), cancel only `queued`; no ciphertext ever in answers |
 | Queues | `GET /v1/admin/queues`, `GET …/{queue}/failed`, `POST …/{queue}/jobs/{jobId}/retry` | Both backends' queues listed; retry only platform queues; audit `queue_job.retried` |
 | Billing | `GET/POST /v1/admin/plans`, `PATCH …/{planCode}`, `POST …/check-prices`, `GET /v1/admin/subscriptions`, `GET/PATCH …/{subscriptionId}`, `POST …/resync`, `GET /v1/admin/invoices`, `GET /v1/admin/stripe-events`, `POST …/{eventId}/reprocess` | Price warnings stored in `plans.price_warnings`; [[manual-subscription]] edit (status, plan, trial end, reason); reprocess `failed`/`ignored` events |
 | Amadeus | `GET/POST /v1/admin/amadeus-accounts`, `PATCH …/{accountId}`, `POST …/verify`, `GET/POST /v1/admin/amadeus-offices`, `PATCH …/{officeRowId}`, `POST …/assign`, `…/release`, `…/retire` | See the [[amadeus-office]] lifecycle; base URL must be an official https host in production |
+| Supply ids | `POST /v1/admin/supply-sources/{supplySourceId}/rotate-supply-id`, `GET /v1/admin/supply-ids/{supplyId}` (PBE-080, tag `Admin supply`) | The rotation takes no body and gives the [[supply-source]] a new supply id (`sup_` + 16 random Crockford base32 characters); the old id keeps its dates (its `retiredAt` is the new id's `issuedAt`) and still resolves; audit `supply_source.supply_id_rotated`, then `vx:invalidate {type: "supply_source"}`. The look-up answers any id, current or old, with its source and whole id history and writes `supply_source.supply_id_resolved`; an id never issued `404` (no audit row), a value that is not a supply id `400` |
+| Suppliers | `GET /v1/admin/suppliers`, `POST …/{supplierId}/environments/{environment}/state`, `POST /v1/admin/supply-sources/{supplySourceId}/stop` (PBE-081, tag `Admin suppliers`) | The list shows each supplier's switch in `test` and `live` and its Velexis sources with their stop and who set it (staff, the wallet watch or a balance refusal); never a key or a balance. The switch and the stop need a reason; a change writes `supplier.state_changed` or `supply_source.stop_changed` and publishes `supplier` or `supply_source`; asking for the current state writes nothing. A staff stop takes the wallet watch's place, `stopped: false` lifts any stop, an OTA's own source `409 own_source`; neither changes a connection's `status` |
 | Settlements | `GET /v1/admin/settlements`, `POST …/generate`, `GET …/{id}`, `…/lines`, `…/lines.csv`, `POST …/adjustments`, `…/approve`, `…/mark-paid`, `…/void`, payout `GET …/tenants/{tenantId}/payout-account`, `POST …/reveal`, `…/review` | Approve/mark-paid need step-up and `If-Match`; reveal is step-up and audited |
 | Domains | `GET /v1/admin/domains`, `POST …/{domainId}/recheck`, `…/remove` | Abuse removal sends `domain.removed`; frees the host |
-| Accounts | `GET /v1/admin/accounts`, `GET …/{accountId}`, `POST …/disable`, `…/enable`, `…/unlock`, `…/reset-mfa`, `GET/POST /v1/admin/admins`, `DELETE …/{accountId}`, `POST /v1/admin/reconciliation-role`, `POST …/{accountId}/revoke` (PBE-091) | The reconciliation role's grant and revoke need a step-up and a reason; a role holder who is no platform admin gets `403 FORBIDDEN` here and may call only `adminGetMe`, `adminStepUp` and `adminSignOut`. Never disable yourself (`403 self`) or the last admin (`403 last_admin`); reset-mfa refused for admins; grant needs verified + active + MFA; an account locked out now shows as status `locked` with its `lockedUntil`, and `?status=locked` finds it until `lockedUntil` has passed (see the bug-hunt below) |
+| Accounts | `GET /v1/admin/accounts`, `GET …/{accountId}`, `POST …/disable`, `…/enable`, `…/unlock`, `…/reset-mfa`, `GET/POST /v1/admin/admins`, `DELETE …/{accountId}`, `POST /v1/admin/reconciliation-role`, `POST …/{accountId}/revoke` (PBE-091) | The reconciliation role's grant and revoke need a step-up and a reason; the revoke writes `staffdeny:acct:<accountId>` first and ends the holder's admin sessions unless the holder is also a platform admin; `GET /v1/admin/admins` lists the role holders too, each with its `roles`. A role holder who is no platform admin gets `403 FORBIDDEN` (`platform_admin_required`) here and may call only `adminGetMe`, `adminStepUp` and `adminSignOut`. Never disable yourself (`403 self`) or the last admin (`403 last_admin`); reset-mfa refused for admins; grant needs verified + active + MFA; an account locked out now shows as status `locked` with its `lockedUntil`, and `?status=locked` finds it until `lockedUntil` has passed (see the bug-hunt below) |
 | Audit | `GET /v1/admin/audit-log`, `GET /v1/admin/audit-log.csv` | Every admin change, sign-in and sensitive read (payout reveal, CSV export `audit.exported`) has a row (`actor_type = platform_admin`; a [[reconciliation-role]] holder's sign-in has `actor_type = account`, PBE-091); plain list and detail reads have none |
 
 ### Webhooks, internal and health
@@ -317,9 +320,13 @@ What a refusal looks like:
 | Step-up older than 15 minutes / no MFA | `401 REAUTH_REQUIRED` / `403 MFA_REQUIRED` |
 | Disabled account with a valid token | `401 UNAUTHENTICATED` at once |
 | Portal token on an admin route, or admin token on a portal route | `401` |
+| A [[reconciliation-role]] holder who is no platform admin, on any admin operation but `adminGetMe`, `adminStepUp` and `adminSignOut` | `403 FORBIDDEN`, `details.reason = platform_admin_required` (the session stays) |
 
 A [[platform-admin-account]] is an account with `is_platform_admin`; the admin guard re-reads that flag and the status
-on every request.
+on every request, and since PBE-091 the account's current [[reconciliation-role]] row on every request that needs it
+(any caller but a platform admin on a `platform_admin` operation), so a revoke acts on the next request. The new operations' paths, tags, answers, audit actions and refusal reasons of PBE-080, PBE-082, PBE-081
+and PBE-091 are Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner
+may change it.
 
 ## Bug-hunting checklist
 

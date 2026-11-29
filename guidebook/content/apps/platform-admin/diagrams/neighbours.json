@@ -50,7 +50,7 @@
       "group": "apps",
       "kind": "api",
       "app": "platform-api",
-      "detail": "68 `admin*` operations (`x-scope: platform_admin`); re-reads `is_platform_admin` on every call; writes one `platform_audit_log` row per change."
+      "detail": "78 `admin*` operations (75 with `x-scope: platform_admin`; `adminSignIn`, `adminVerifyMfa` and `adminRefresh` `public`); re-reads `is_platform_admin` on every call and, since PBE-091, the reconciliation role row on every call that needs it; writes one `platform_audit_log` row per change."
     },
     {
       "id": "pworker",

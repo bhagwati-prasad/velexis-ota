@@ -13,7 +13,7 @@ summary: How the NestJS control plane is built - processes, layered modules, the
 | Framework | NestJS 11 on Express 5, `nestjs-pino`, `nestjs-cls`, `@nestjs/bullmq`, `@nestjs/throttler` |
 | Entry points | API `repo:platform/backend/src/main.ts` (`AppModule`, `repo:platform/backend/src/app.module.ts`); worker `repo:platform/backend/src/worker.ts` (`WorkerModule`, `repo:platform/backend/src/worker.module.ts`); CLI `repo:platform/backend/src/cli.ts` |
 | Ports | API `127.0.0.1:3100`; worker health `127.0.0.1:3101`; public host `https://api.platform.example.com` through Caddy (`/internal/*` blocked) |
-| Contract | `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml` (OpenAPI 3.1, 148 operations, validated at runtime) |
+| Contract | `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml` (OpenAPI 3.1, 154 operations, validated at runtime) |
 | Data | PostgreSQL 16 schemas `platform` (owned) and `reference` (read), role `velexis_platform_app`; Redis 7 |
 | systemd | `velexis-platform-api.service`, `velexis-platform-worker.service` |
 | Build / test | `pnpm --filter @velexis/platform-backend build` · `test` · `test:int` · `test:xb` (after building the OTA backend) |
@@ -37,13 +37,13 @@ Modules are layered; a module imports only lower layers, and cross-module use ca
 | 0 | `AuditModule` (`src/audit/`) | `platform_audit_log` | `AuditService.record(trx, …)` in the caller's transaction; queries and CSV ([[audit-log]]) |
 | 0 | `NotificationsModule` (`src/notifications/`) | `email_outbox` | [[outbox]] in the caller's transaction, Handlebars templates, SMTP sending |
 | 0 | `HealthModule` (`src/health/`) | — | `/health/live`, `/health/ready` |
-| 1 | `AuthModule` (`src/auth/`) | `accounts` (credentials), `account_sessions`, `account_tokens`, `account_recovery_codes` | Sign-up, verify, sign-in, MFA challenge, refresh, reset, step-up, JWT signing |
+| 1 | `AuthModule` (`src/auth/`) | `accounts` (credentials), `account_sessions`, `account_tokens`, `account_recovery_codes`, `platform_staff_roles` (PBE-091) | Sign-up, verify, sign-in, MFA challenge, refresh, reset, step-up, JWT signing; the [[reconciliation-role]] rows that `adminGrantReconciliationRole` and `adminRevokeReconciliationRole` write (`accounts.repository.ts`) |
 | 1 | `AccountsModule` (`src/accounts/`) | `accounts` (profile, MFA) | `me`, password change, MFA set-up, recovery codes, sessions |
 | 1 | `TenantsModule` (`src/tenants/`) | `tenants` | Key rules and availability, profile, lists, demo OTA command |
 | 1 | `MembershipsModule` (`src/memberships/`) | `tenant_memberships`, `tenant_invitations` | Members, role matrix, invitations, console token |
 | 1 | `ApiKeysModule` (`src/api-keys/`) | `api_keys` | Generate, create, roll, revoke, usage flush |
 | 1 | `DomainsModule` (`src/domains/`) | `tenant_domains` | Sub-domain, custom domains, DNS checks, TLS probe, [[on-demand-tls]] ask |
-| 1 | `SupplierConnectionsModule` (`src/supplier-connections/`) | `amadeus_accounts`, `amadeus_offices`, `supplier_connections` | [[velexis-amadeus-account]], [[office-pool]], tenant connections, verification, the staff settings of a Velexis connection (PBE-105); `supply-selling.ts` (PBE-086) holds the rule "a [[supply-source]] of the OTA sells" (connection, `supplier_environments`, `supply_sources`) that the onboarding and go-live repositories put in their queries; the global switch of a supplier and the stop of a Velexis source (PBE-081: `supplier-switches.service.ts`, and `supply-source-stops.ts`, the one stop function that staff, the wallet watch and a balance refusal share) |
+| 1 | `SupplierConnectionsModule` (`src/supplier-connections/`) | `amadeus_accounts`, `amadeus_offices`, `supplier_connections`, `supply_sources`, `supply_source_ids`, `supplier_environments`, `tenants.supply_daily_limit_minor` | [[velexis-amadeus-account]], [[office-pool]], tenant connections, verification, the staff settings of a Velexis connection (PBE-105); `supply-selling.ts` (PBE-086) holds the rule "a [[supply-source]] of the OTA sells" (connection, `supplier_environments`, `supply_sources`) that the onboarding and go-live repositories put in their queries; the global switch of a supplier and the stop of a Velexis source (PBE-081: `supplier-switches.service.ts`, and `supply-source-stops.ts`, the one stop function that staff, the wallet watch and a balance refusal share); the supply ids (PBE-080: `supply-sources.service.ts` writes a new Velexis Amadeus account's source and an own connection's source, each with its first id, and `supply-ids.service.ts` the rotation and the look-up); the per-tenant switch and the daily limit (PBE-082: `tenant-supply.service.ts`) |
 | 1 | `PaymentConnectionsModule` (`src/payment-connections/`) | `payment_provider_connections` | Velexis mode, [[stripe-connect-standard]], API-key mode, Connect events |
 | 1 | `BillingModule` (`src/billing/`) | `plans`, `billing_customers`, `billing_customer_attempts`, `subscriptions`, `invoices` | Plans, Stripe Billing gateway, Checkout, Customer Portal |
 | 1 | `SettlementsModule` (`src/settlements/`) | `settlements`, `settlement_lines`, `tenant_payout_accounts` | Statement generation, review, payout accounts |
@@ -72,7 +72,9 @@ platform-er
   `amadeus`, a source's owner fixed, and an append-only id history, `ON DELETE RESTRICT`; and the fill of the rows
   written since `0005`), `0009_add_tenant_supply_daily_limit.sql` (PBE-082: the OTA's daily limit of tickets paid from
   Velexis's wallet, `tenants.supply_daily_limit_minor`, 0 by default), repeatable `R__ota_read_access.sql`; the next
-  free number is `0010`) and the structure of `reference`
+  free number is `0010`; the four triggers of `0008` with their names and the fixed columns of a source, and the
+  column, type and bound of `0009`, are Proposed (lead), made after the owner's go for wave 74 and named in the wave's
+  report, where the owner may change it) and the structure of `reference`
   (`repo:platform/backend/migrations/reference`; data loaded by `pnpm db:seed:reference`). It reads
   `reference.currencies`, `countries`, `time_zones`. It has **no** privilege on tenant schemas - `tenantTx` belongs to
   the OTA backend. Generated Kysely types:
@@ -90,7 +92,9 @@ platform-er
   `repo:platform/backend/src/common/ids.ts`; `swr_` is Proposed (lead), made after the owner's go for wave 72 and
   named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73
   ("keep the proposals"); the four prefixes of PBE-090 are Proposed (lead), made after the owner's go for wave 73 and
-  named in the wave's report, where the owner may change it); statuses are `text` + `CHECK` lists; money is
+  named in the wave's report, where the owner may change it; 2026-11-29: accepted with the owner's go for wave 74
+  ("keep the proposals")); a supply id is `sup_` plus 16 random Crockford base32 characters, no ULID and never
+  issued twice (PBE-080, `SupplyIdGenerator`); statuses are `text` + `CHECK` lists; money is
   `numeric(12,2)` + `char(3)` currency, computed with decimal.js; mutable aggregates carry `version` (PATCH takes
   `If-Match`); every state change writes its audit row **in the same transaction** and publishes invalidations and
   enqueues jobs **after** the commit (`runInTransaction` of
@@ -303,7 +307,13 @@ settlement-states
   previous key verify through `JWT_PREVIOUS_PUBLIC_KEY_FILE`. Opaque refresh tokens are hashed in `account_sessions`
   and rotated on use ([[refresh-family]], reuse revokes the family). The API sets no cookies; the Next.js apps do.
 - **Guards** by [[operation-scope]]: `PortalAuthGuard` and `AdminAuthGuard` re-read the account (and admin flag) on
-  every request; `InternalOnlyGuard` answers `404` unless the request is from loopback without `X-Forwarded-For`;
+  every request; since PBE-091 `AdminAuthGuard` also reads the account's current [[reconciliation-role]] row (no
+  cache) for every caller but a platform admin on a `platform_admin` operation: a holder who is no platform admin passes only `adminGetMe`, `adminStepUp` and `adminSignOut` (marked
+  `x-also-scopes: [platform_reconciliation]`) and `platform_reconciliation` operations (none yet), and gets `403
+  FORBIDDEN` (`platform_admin_required`) on every other admin operation; a platform admin without the role gets `403`
+  (`reconciliation_role_required`) on a `platform_reconciliation` one (the marking and both reasons are Proposed
+  (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it);
+  `InternalOnlyGuard` answers `404` unless the request is from loopback without `X-Forwarded-For`;
   `StripeSignatureGuard` checks the raw body. Then [[mandatory-mfa]], `TenantRoleGuard` (`404` for non-members),
   `FeatureGuard`, `RecentMfaGuard` ([[step-up]], 15 min). Code: `repo:platform/backend/src/common/auth`. Three step-ups
   are conditional and checked in the service, so `x-mfa-step-up` does not mark them: a live secret key
@@ -397,6 +407,10 @@ and a cached-row mutation needs a row in the invalidation coverage test.
 | E-mail text | `repo:platform/backend/src/notifications/templates` (+ allow-list in `repo:platform/backend/src/notifications/templates.ts`) |
 | E-mail sending and retries | `repo:platform/backend/src/notifications/outbox.service.ts`, `repo:platform/backend/src/notifications/email.processor.ts` |
 | Audit actions | `repo:platform/backend/src/audit/audit-actions.ts`, `repo:platform/backend/src/audit/audit.service.ts` |
+| Supply ids: the generator, new sources, the rotation, the look-up | `repo:platform/backend/src/common/ids.ts` (`supplyIdOf`, `SUPPLY_ID_PATTERN`), `repo:platform/backend/src/supplier-connections/supply-sources.service.ts`, `repo:platform/backend/src/supplier-connections/supply-ids.service.ts`, `repo:platform/backend/src/admin/admin-supply.controller.ts`; guards `repo:platform/backend/migrations/platform/0008_guard_supply_sources.sql` |
+| The global switch of a supplier, the stop of a Velexis source | `repo:platform/backend/src/supplier-connections/supplier-switches.service.ts`, `repo:platform/backend/src/supplier-connections/supply-source-stops.ts`, `repo:platform/backend/src/admin/admin-suppliers.controller.ts` |
+| The per-tenant switch of a source, the daily limit | `repo:platform/backend/src/supplier-connections/tenant-supply.service.ts`, `repo:platform/backend/src/supplier-connections/tenant-supply.repository.ts`, `repo:platform/backend/src/admin/admin-tenants.controller.ts` |
+| The reconciliation role: grant, revoke, who may call what | `repo:platform/backend/src/admin/admin-accounts.service.ts`, `repo:platform/backend/src/common/auth/admin-auth.guard.ts`, `repo:platform/backend/src/admin/admin-auth.service.ts` |
 | Admin dashboard, queue views | `repo:platform/backend/src/admin/admin-dashboard.service.ts`, `repo:platform/backend/src/admin/queue-inspector.ts`, `repo:platform/backend/src/admin/admin-jobs.service.ts` |
 | Schedules and queues | `repo:platform/backend/src/common/queues/scheduler.registry.ts`, `repo:platform/backend/src/common/queues/queue-names.ts`, `repo:platform/backend/src/common/queues/maintenance.processor.ts` |
 | Retention / purge | `repo:platform/backend/src/common/purge.scheduler.ts`, `repo:platform/backend/src/common/purge.repository.ts` |

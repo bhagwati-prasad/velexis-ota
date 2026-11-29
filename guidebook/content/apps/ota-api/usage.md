@@ -252,7 +252,12 @@ it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
 Since OBE-126 the booking job queries (the ticketing, sync and reconcile scans, the sweep of lost cancellation
 checks, the issuance after a late capture) take the bookings of their job's suppliers only, Amadeus alone today; a
 booking whose `supplier` has no registered adapter is taken by none of them (`repo:ota/docs/architecture-booking.md`
-§6).
+§6). The reconcile scan then reports each such booking that is not final: one error log line `bookings.unknown_source`
+with the booking's id and stored value only, and one [[staff-alert]] (`staff.manual_review`, a text that names no
+supplier) per booking and UTC day. The five lists (`TICKETING_SUPPLIERS`, `BOOKING_SYNC_SUPPLIERS`,
+`RECONCILE_SUPPLIERS`, `CANCELLATION_CHECK_SUPPLIERS`, `ISSUANCE_AFTER_PAYMENT_SUPPLIERS`), `REGISTERED_SUPPLIERS`,
+the log line's name and the alert's kind, key and text are Proposed (lead), made after the owner's go for wave 74 and
+named in the wave's report, where the owner may change it.
 
 ### CLI — `repo:ota/backend/src/cli.ts`
 

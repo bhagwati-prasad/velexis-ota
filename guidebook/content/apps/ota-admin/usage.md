@@ -82,7 +82,8 @@ Amadeus connection of its own (`tenant.supplierTools` of `console.auth.me`, `rep
 and a direct link to one of them shows "Not available for this OTA" with a link to the dashboard for any other OTA.
 The state's words ("Not available for this OTA", "This part of the console is not available for this OTA.", "Go to
 the dashboard") and the place of its link are Proposed (lead), made after the owner's go for wave 73 and named in the
-wave's report, where the owner may change it. List pages keep filters,
+wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 74 ("keep the
+proposals"). List pages keep filters,
 sort and the cursor in the URL, so every view is a shareable link; a link with a value the API would refuse is never
 sent: the page says "Not valid: Status, Page size. Change them above, or clear the filters." with **Clear filters**.
 

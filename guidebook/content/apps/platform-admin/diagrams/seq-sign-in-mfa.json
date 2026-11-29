@@ -35,7 +35,7 @@
     {
       "from": "api",
       "to": "pg",
-      "label": "accounts: password (Argon2id), is_platform_admin, mfa_enabled, lockout; audit admin.sign_in_failed on failure",
+      "label": "accounts: password (Argon2id), is_platform_admin (or, since PBE-091, a current reconciliation role row), mfa_enabled, lockout; audit admin.sign_in_failed on failure",
       "kind": "call"
     },
     { "from": "api", "to": "r", "label": "SET mfach:<sha256> (5 min), rl: throttle per IP", "kind": "call" },
@@ -67,7 +67,7 @@
     {
       "from": "api",
       "to": "pg",
-      "label": "account_sessions (audience platform_admin, family 12 h, mfa_verified_at now), audit admin.sign_in",
+      "label": "account_sessions (audience platform_admin, family 12 h, mfa_verified_at now), audit admin.sign_in (actor_type account for a role holder who is no admin)",
       "kind": "call"
     },
     {

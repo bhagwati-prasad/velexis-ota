@@ -85,7 +85,7 @@ notice with a link to the unfiltered list and calls nothing.
 
 | Route | What it shows | Try | Should happen |
 |---|---|---|---|
-| `/sign-in` | E-mail address, Password, **Continue**; links to the portal's "Forgot password" and the password rule | A portal user without admin rights; wrong password 5 times ([[account-lockout]]); an admin without MFA | Same message for non-admin and wrong password; 5th failure "locked" with the wait from `Retry-After`; `MFA_REQUIRED` explains and links `PUBLIC_PORTAL_URL/account/security` |
+| `/sign-in` | E-mail address, Password, **Continue**; links to the portal's "Forgot password" and the password rule | A portal user without admin rights; wrong password 5 times ([[account-lockout]]); an admin without MFA | Same message for non-admin and wrong password (since PBE-091 a [[reconciliation-role]] holder signs in instead); 5th failure "locked" with the wait from `Retry-After`; `MFA_REQUIRED` explains and links `PUBLIC_PORTAL_URL/account/security` |
 | `/sign-in/mfa` | Authentication code, **Verify and sign in**, **Use a recovery code instead** | An old code; the same code twice; wait 5 minutes | "The code is not correct." at the field; after 5 minutes back to `/sign-in?mfa=expired` |
 | Shell (every page) | Nav in six groups, your name and e-mail, environment badge (Production in red), **Sign out** | Revoke your rights from another admin's session | The next page goes to plain `/sign-in` (no `next`, cookies kept until the next sign-in); any other `adminGetMe` failure shows "The admin console could not be loaded" with a Sign out button |
 
@@ -208,7 +208,7 @@ flow-domains
 |---|---|---|---|
 | `/accounts` | Search (e-mail or name), Status (Not verified, Active, Locked, Disabled; Locked finds the accounts locked out now and shows them with a Locked badge); e-mail, status, two-factor, platform admin, last sign-in, created | Search part of an e-mail | Newest first, URL keeps `q` |
 | `/accounts/[accountId]` | Fields, active session count, memberships (OTA, status, role), last 50 audit rows, links to the audit log by actor and by target; **Unlock**, **Disable**, **Enable**, **Reset two-factor** | Disable yourself; reset MFA of a platform admin | No Disable on your own account (note says why); no reset for admins (note: revoke first or `admin:reset-mfa`) |
-| `/admins` | Name, e-mail, two-factor, last sign-in; **Grant admin rights**, **Revoke** per row | Revoke yourself; grant an account without MFA | Your row and the last admin's button disabled with a description; `422 mfa_not_enabled` worded |
+| `/admins` | Name, e-mail, two-factor, last sign-in; **Grant admin rights**, **Revoke** per row | Revoke yourself; grant an account without MFA; a [[reconciliation-role]] holder's row | Your row and the last admin's button disabled with a description; `422 mfa_not_enabled` worded. Since PBE-091 `adminListAdmins` also lists the role holders, and the page shows them like admins (no role column until PAD-024): **Revoke** on a holder who is no platform admin gets the API's `404` and shows "This account is no longer a platform admin. Reload the page." |
 | `/audit` | OTA id, actor account id, actor type, action and target type (selects of the backend's lists), target id, from/to days; table "Audit rows, newest first"; export panel | A period longer than a year; from after to | Export link hidden with the reason; notice and no call |
 | `/audit/export.csv` | Streams the CSV with the same filters | Click twice | Two `audit.exported` rows ([[audit-export]]) |
 
@@ -261,7 +261,11 @@ Each task has a stepper above in the [Tour](#tour); here is the short version wi
 
 There is one role in the console, platform admin, and every admin can do everything. The API re-reads
 `accounts.is_platform_admin` and `status` on every call, so revoked rights or a disabled account stop working at the
-next request.
+next request. Since PBE-091 a holder of the [[reconciliation-role]] (granted and revoked through the API,
+`adminGrantReconciliationRole` and `adminRevokeReconciliationRole`; the console's dialogs come with PAD-024) signs in
+here too: the shell loads (`adminGetMe`), but every other admin call answers `403 FORBIDDEN`
+(`platform_admin_required`), so its pages show "You do not have permission to do this." until PAD-022 to PAD-024 add
+the "Reconciliation" area and the menu by role.
 
 | Action | Reason | Step-up | Refused when |
 |---|---|---|---|
@@ -289,7 +293,8 @@ A forbidden or refused action never shows the API's own text: it shows the admin
 ## Bug-hunting checklist
 
 ```bug-hunt
-**Sign-in and session.** Non-admin and wrong password must look identical. 5 wrong passwords → `ACCOUNT_LOCKED` with a
+**Sign-in and session.** Non-admin and wrong password must look identical (a [[reconciliation-role]] holder is the one
+non-admin who signs in, since PBE-091). 5 wrong passwords → `ACCOUNT_LOCKED` with a
 wait; check `select failed_login_count, locked_until from platform.accounts where email = '…'`. Reusing a TOTP code in
 the same 30-second step must fail (`mfastep:<accountId>`). A `next` like `/.//evil.example` must land on `/`. After
 **Sign out**, `select revoked_at from platform.account_sessions where account_id = '…' and audience = 'platform_admin'
@@ -378,7 +383,7 @@ reachable by the skip link, tables scrollable by keyboard, status shown in words
 | `/health/ready` 503 `platformApi: down` | Platform API not on `127.0.0.1:3100` | Start `pnpm --filter @velexis/platform-backend dev` |
 | Sign out answers "Forbidden" | Browsing `127.0.0.1` while `PUBLIC_PLATFORM_ADMIN_URL` is `localhost` | Use `http://localhost:3001` |
 | Signed out after every page | Cookies not stored (non-localhost HTTP host: `__Host-` cookies need a secure context) | Use `localhost` locally; HTTPS elsewhere |
-| "The e-mail address or password is not correct…" for the right password | Account is not a platform admin, or not `active` | `select status, is_platform_admin, mfa_enabled from platform.accounts where email = '…'`; `admin:grant` |
+| "The e-mail address or password is not correct…" for the right password | Account is not a platform admin (and holds no [[reconciliation-role]]), or not `active` | `select status, is_platform_admin, mfa_enabled from platform.accounts where email = '…'`; `admin:grant` |
 | `MFA_REQUIRED` | Admin without MFA | Enable it in the portal `/account/security` |
 | Code always "not correct" | Clock skew, or the code was already used in this 30-second step | Sync the clock; wait for the next code |
 | Every action asks for a code | Your session's step-up is older than 15 minutes (expected) | Enter the code; it counts for 15 minutes |

@@ -83,7 +83,12 @@
     "platform.tenant_schema_migrations",
     "platform.amadeus_accounts",
     "platform.amadeus_offices",
-    "platform.supplier_connections",
+    "platform.supplier_connections (per-tenant switch of a source, PBE-082)",
+    "platform.suppliers, platform.supplier_environments (global switch, PBE-081)",
+    "platform.supply_sources, platform.supply_source_ids (supply ids, PBE-080; the stop of a Velexis source, PBE-081)",
+    "platform.supplier_accounts, platform.supplier_wallet_readings (0006)",
+    "platform.platform_staff_roles (reconciliation role, PBE-091)",
+    "platform.supply_ledger, platform.supply_cases, platform.supply_case_events (0007, no writer yet)",
     "platform.payment_provider_connections",
     "platform.credential_submissions",
     "platform.tenant_payout_accounts",
@@ -173,7 +178,11 @@
     },
     {
       "name": "Platform admin",
-      "can": "Every /v1/admin/** operation (MFA mandatory; step-up for Amadeus credentials, settlement approve/pay, payout reveal, MFA reset, admin grant/revoke); changes, sign-ins and sensitive reads audited"
+      "can": "Every /v1/admin/** operation (MFA mandatory; step-up for Amadeus credentials, settlement approve/pay, payout reveal, MFA reset, admin grant/revoke, reconciliation role grant/revoke); changes, sign-ins and sensitive reads audited"
+    },
+    {
+      "name": "Reconciliation role holder (PBE-091)",
+      "can": "Signs in on the admin host (password + TOTP); of the platform_admin operations only adminGetMe, adminStepUp and adminSignOut, else 403 FORBIDDEN (platform_admin_required); the platform_reconciliation operations (none yet); audit rows with actor_type account"
     },
     {
       "name": "Signed-in, unverified account",
@@ -633,19 +642,19 @@
       "method": "POST",
       "path": "/v1/admin/auth/step-up",
       "operationId": "adminStepUp",
-      "purpose": "Confirm a sensitive admin action with a fresh TOTP code [Admin auth; platform_admin]"
+      "purpose": "Confirm a sensitive admin action with a fresh TOTP code [Admin auth; platform_admin, also platform_reconciliation]"
     },
     {
       "method": "POST",
       "path": "/v1/admin/auth/sign-out",
       "operationId": "adminSignOut",
-      "purpose": "Sign out of the platform admin [Admin auth; platform_admin]"
+      "purpose": "Sign out of the platform admin [Admin auth; platform_admin, also platform_reconciliation]"
     },
     {
       "method": "GET",
       "path": "/v1/admin/me",
       "operationId": "adminGetMe",
-      "purpose": "Get the signed-in platform admin [Admin auth; platform_admin]"
+      "purpose": "Get the signed-in platform admin or reconciliation role holder, with roles (PBE-091) [Admin auth; platform_admin, also platform_reconciliation]"
     },
     {
       "method": "GET",
@@ -663,7 +672,7 @@
       "method": "GET",
       "path": "/v1/admin/tenants/{tenantId}",
       "operationId": "adminGetTenant",
-      "purpose": "Get the control-plane view of an OTA [Admin tenants; platform_admin]"
+      "purpose": "Get the control-plane view of an OTA, with its supply sources and daily limit since PBE-082 [Admin tenants; platform_admin]"
     },
     {
       "method": "PATCH",

@@ -49,8 +49,8 @@
       "id": "PlatformRole",
       "label": "Platform role",
       "parent": "Role",
-      "description": "A role of Velexis staff on the platform admin (`accounts.is_platform_admin`).",
-      "examples": ["platform admin"]
+      "description": "A role of Velexis staff on the platform admin: platform admin (`accounts.is_platform_admin`) and, since PBE-091, the reconciliation role (`platform_staff_roles`).",
+      "examples": ["platform admin", "reconciliation"]
     },
     {
       "id": "TravellerRole",
@@ -572,7 +572,7 @@
       "id": "ApiOperation",
       "label": "API operation",
       "parent": "Endpoint",
-      "description": "One operation of an OpenAPI document, named by its `operationId` (platform: 148, OTA: 137).",
+      "description": "One operation of an OpenAPI document, named by its `operationId` (platform: 154, OTA: 137).",
       "examples": ["createTenant", "completeCheckout"]
     },
     {
@@ -3362,6 +3362,13 @@
       "term": "platform-admin-account"
     },
     {
+      "id": "role-reconciliation",
+      "label": "reconciliation (Velexis staff role)",
+      "class": "PlatformRole",
+      "app": "platform-admin",
+      "term": "reconciliation-role"
+    },
+    {
       "id": "role-visitor",
       "label": "Visitor (no identity)",
       "class": "TravellerRole",
@@ -4060,6 +4067,13 @@
     {
       "id": "eg-platform-admin-suppliers",
       "label": "Platform API: Admin suppliers",
+      "class": "EndpointGroup",
+      "app": "platform-api",
+      "term": "supply-source"
+    },
+    {
+      "id": "eg-platform-admin-supply",
+      "label": "Platform API: Admin supply",
       "class": "EndpointGroup",
       "app": "platform-api",
       "term": "supply-source"
@@ -6635,6 +6649,11 @@
     {
       "subject": "app-platform-api",
       "property": "exposesGroup",
+      "object": "eg-platform-admin-supply"
+    },
+    {
+      "subject": "app-platform-api",
+      "property": "exposesGroup",
       "object": "eg-platform-admin-amadeus"
     },
     {
@@ -8713,6 +8732,11 @@
       "object": "table-platform-accounts"
     },
     {
+      "subject": "eg-platform-admin-accounts",
+      "property": "writes",
+      "object": "table-platform-staff-roles"
+    },
+    {
       "subject": "eg-platform-admin-suppliers",
       "property": "allowedFor",
       "object": "role-platform-admin"
@@ -8736,6 +8760,31 @@
       "subject": "eg-platform-admin-suppliers",
       "property": "writes",
       "object": "table-platform-supply-sources"
+    },
+    {
+      "subject": "eg-platform-admin-suppliers",
+      "property": "writes",
+      "object": "table-platform-platform-audit-log"
+    },
+    {
+      "subject": "eg-platform-admin-supply",
+      "property": "allowedFor",
+      "object": "role-platform-admin"
+    },
+    {
+      "subject": "eg-platform-admin-supply",
+      "property": "definedIn",
+      "object": "contract-platform-openapi"
+    },
+    {
+      "subject": "eg-platform-admin-supply",
+      "property": "reads",
+      "object": "table-platform-supply-sources"
+    },
+    {
+      "subject": "eg-platform-admin-supply",
+      "property": "writes",
+      "object": "table-platform-platform-audit-log"
     },
     {
       "subject": "eg-platform-admin-amadeus",
@@ -8811,6 +8860,11 @@
       "subject": "eg-platform-admin-auth",
       "property": "allowedFor",
       "object": "role-platform-admin"
+    },
+    {
+      "subject": "eg-platform-admin-auth",
+      "property": "allowedFor",
+      "object": "role-reconciliation"
     },
     {
       "subject": "eg-platform-admin-auth",
@@ -9026,6 +9080,16 @@
       "subject": "eg-platform-admin-tenants",
       "property": "triggersJob",
       "object": "job-tenant-suspend"
+    },
+    {
+      "subject": "eg-platform-admin-tenants",
+      "property": "writes",
+      "object": "table-platform-supplier-connections"
+    },
+    {
+      "subject": "eg-platform-admin-tenants",
+      "property": "writes",
+      "object": "table-platform-tenants"
     },
     {
       "subject": "eg-platform-admin-tenants",

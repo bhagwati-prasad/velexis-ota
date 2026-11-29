@@ -100,6 +100,10 @@
       "can": "Nothing: the password step answers INVALID_CREDENTIALS, exactly as for a wrong password"
     },
     {
+      "name": "Reconciliation role holder (PBE-091)",
+      "can": "Signs in with password + TOTP and gets the shell; every page's call answers 403 FORBIDDEN (You do not have permission to do this.) until PAD-022 to PAD-024 add the Reconciliation area and the menu by role"
+    },
+    {
       "name": "Platform admin without MFA",
       "can": "Nothing until MFA is on in the portal: MFA_REQUIRED with a link to /account/security"
     },
@@ -657,7 +661,7 @@
       "method": "GET",
       "path": "/v1/admin/admins",
       "operationId": "adminListAdmins",
-      "purpose": "Platform admins"
+      "purpose": "Platform admins (since PBE-091 also the reconciliation role holders, with roles)"
     },
     {
       "method": "POST",
