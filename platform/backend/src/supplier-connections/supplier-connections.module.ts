@@ -18,6 +18,12 @@
 // - Since PBE-054 it also holds the live office (LiveOfficeService): the portal's `requestLiveAmadeus` on
 //   ConnectionsController, and the `amadeus.live_ready` e-mail that AmadeusOfficesService queues when it assigns a live
 //   office (NotificationsModule's OutboxService, as the ops alerts of the request).
+// - Since PBE-081 the static module also holds the supplier registry's reads and writes (SupplierRegistryRepository) and
+//   the one stop function of a Velexis supply source (SupplySourceStops), exported for every process: the platform
+//   admin's stop (`adminSetSupplySourceStop`), the wallet watch of the worker (PBE-087) and the consumer of a balance
+//   refusal in ProvisioningModule (X-066) set and lift a stop through it, with its audit row and `supply_source`
+//   invalidation. `forApi()` adds SupplierSwitchesService, exported for AdminSuppliersController: the list of the
+//   suppliers, the global switch of a supplier in one environment (`adminSetSupplierState`) and the staff stop.
 // - `SupplierConnectionsModule.forWorker()` (WorkerModule) adds the worker's side: the Amadeus token check
 //   (AmadeusOAuthGateway), the one processor of `platform-connections` (VerificationProcessor, which runs
 //   `credentials.verify` with CredentialsVerifyProcessor of `CredentialSubmissionsModule.forWorker()`, PBE-052), the
@@ -46,7 +52,10 @@ import { ConnectionsService } from "./connections.service";
 import { LiveOfficeService } from "./live-office.service";
 import { PoolLevelScheduler } from "./pool-level.scheduler";
 import { SupplierConnectionsRepository } from "./supplier-connections.repository";
+import { SupplierRegistryRepository } from "./supplier-registry.repository";
+import { SupplierSwitchesService } from "./supplier-switches.service";
 import { SupplyIdsService } from "./supply-ids.service";
+import { SupplySourceStops } from "./supply-source-stops";
 import { SupplySourcesRepository } from "./supply-sources.repository";
 import { SupplySources } from "./supply-sources.service";
 import { TenantSupplyRepository } from "./tenant-supply.repository";
@@ -85,9 +94,13 @@ const REPOSITORIES = [
 })
 export class SupplierConnectionsWorkerModule {}
 
+/** What every process shares beside the repositories: the supplier registry and the one stop function (PBE-081). */
+const SHARED = [SupplierRegistryRepository, SupplySourceStops];
+
 @Module({
-  providers: REPOSITORIES,
-  exports: REPOSITORIES,
+  imports: [AuditModule],
+  providers: [...REPOSITORIES, ...SHARED],
+  exports: [...REPOSITORIES, ...SHARED],
 })
 export class SupplierConnectionsModule {
   /** The module with the platform admin's Amadeus use cases and the portal's connection routes, for AdminModule. */
@@ -104,6 +117,7 @@ export class SupplierConnectionsModule {
         LiveOfficeService,
         SupplyIdsService,
         TenantSupplyService,
+        SupplierSwitchesService,
       ],
       exports: [
         AmadeusAccountsService,
@@ -111,6 +125,7 @@ export class SupplierConnectionsModule {
         ConnectionsService,
         SupplyIdsService,
         TenantSupplyService,
+        SupplierSwitchesService,
       ],
     };
   }

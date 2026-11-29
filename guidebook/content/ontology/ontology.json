@@ -572,7 +572,7 @@
       "id": "ApiOperation",
       "label": "API operation",
       "parent": "Endpoint",
-      "description": "One operation of an OpenAPI document, named by its `operationId` (platform: 145, OTA: 137).",
+      "description": "One operation of an OpenAPI document, named by its `operationId` (platform: 148, OTA: 137).",
       "examples": ["createTenant", "completeCheckout"]
     },
     {
@@ -4058,6 +4058,13 @@
       "app": "platform-api"
     },
     {
+      "id": "eg-platform-admin-suppliers",
+      "label": "Platform API: Admin suppliers",
+      "class": "EndpointGroup",
+      "app": "platform-api",
+      "term": "supply-source"
+    },
+    {
       "id": "eg-platform-admin-amadeus",
       "label": "Platform API: Admin Amadeus",
       "class": "EndpointGroup",
@@ -6623,6 +6630,11 @@
     {
       "subject": "app-platform-api",
       "property": "exposesGroup",
+      "object": "eg-platform-admin-suppliers"
+    },
+    {
+      "subject": "app-platform-api",
+      "property": "exposesGroup",
       "object": "eg-platform-admin-amadeus"
     },
     {
@@ -8699,6 +8711,31 @@
       "subject": "eg-platform-admin-accounts",
       "property": "writes",
       "object": "table-platform-accounts"
+    },
+    {
+      "subject": "eg-platform-admin-suppliers",
+      "property": "allowedFor",
+      "object": "role-platform-admin"
+    },
+    {
+      "subject": "eg-platform-admin-suppliers",
+      "property": "definedIn",
+      "object": "contract-platform-openapi"
+    },
+    {
+      "subject": "eg-platform-admin-suppliers",
+      "property": "requiresControl",
+      "object": "ctl-reason"
+    },
+    {
+      "subject": "eg-platform-admin-suppliers",
+      "property": "reads",
+      "object": "table-platform-supply-sources"
+    },
+    {
+      "subject": "eg-platform-admin-suppliers",
+      "property": "writes",
+      "object": "table-platform-supply-sources"
     },
     {
       "subject": "eg-platform-admin-amadeus",

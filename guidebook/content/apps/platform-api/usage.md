@@ -14,7 +14,7 @@ It owns everything that is about OTAs as customers of Velexis, not about travell
 
 | Process | Entry | Port (127.0.0.1) | Does |
 |---|---|---|---|
-| API | `repo:platform/backend/src/main.ts` → `dist/main.js` | 3100 | 145 operations of the OpenAPI document, Stripe webhooks, Caddy's TLS ask, health |
+| API | `repo:platform/backend/src/main.ts` → `dist/main.js` | 3100 | 148 operations of the OpenAPI document, Stripe webhooks, Caddy's TLS ask, health |
 | [[platform-worker]] | `repo:platform/backend/src/worker.ts` → `dist/worker.js` | 3101 (health only) | BullMQ processors, schedules, e-mail sending |
 | CLI | `repo:platform/backend/src/cli.ts` → `dist/cli.js` | — | `dev:seed`, `admin:grant`, `admin:reset-mfa`, `secrets:rewrap`, `tenants:create-demo` |
 
@@ -85,7 +85,7 @@ lives 15 minutes; refresh it with `POST /v1/auth/refresh`. Admin operations need
 
 The API has no screens, so the tour walks every endpoint group of
 `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml` (the source of truth; `app.json` of this app lists
-all 145 operations). Each operation has an [[operation-scope]] (`public`, `portal_unverified`, `portal`,
+all 148 operations). Each operation has an [[operation-scope]] (`public`, `portal_unverified`, `portal`,
 `platform_admin`, `webhook`, `internal`) that decides its guard.
 
 ### Auth (`/v1/auth/**`, public unless noted) — `repo:platform/backend/src/auth/auth.controller.ts`

@@ -823,6 +823,24 @@
     },
     {
       "method": "GET",
+      "path": "/v1/admin/suppliers",
+      "operationId": "adminListSuppliers",
+      "purpose": "List the suppliers with their global state and their Velexis sources [Admin suppliers; platform_admin]"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/suppliers/{supplierId}/environments/{environment}/state",
+      "operationId": "adminSetSupplierState",
+      "purpose": "Switch a supplier on or off in one environment, with a reason [Admin suppliers; platform_admin]"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/supply-sources/{supplySourceId}/stop",
+      "operationId": "adminSetSupplySourceStop",
+      "purpose": "Stop or resume the sales of one Velexis source for every OTA, with a reason [Admin suppliers; platform_admin]"
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/amadeus-accounts",
       "operationId": "adminListAmadeusAccounts",
       "purpose": "List the Velexis Amadeus accounts [Admin Amadeus; platform_admin]"

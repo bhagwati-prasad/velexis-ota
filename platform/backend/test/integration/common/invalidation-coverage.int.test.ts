@@ -7,10 +7,11 @@
 // file's rows, each once. A mutation added to the table later fails its row until it publishes its event.
 //
 // What the table does not hold, and where it is proven instead:
-// - The events of the supply registry (X-061) without a mutation yet: `supplier` and `supplier_account`. PENDING_TYPES
-//   names each with the task that adds its first row (PBE-081, PBE-084); that task removes its entry, so the list ends
-//   empty. `supply_source` has its row since PBE-080 (adminRotateSupplyId). The guard below fails for a type with
-//   neither a row nor an entry, and for a listed type that has a row.
+// - The events of the supply registry (X-061) without a mutation yet: `supplier_account`. PENDING_TYPES names it with
+//   the task that adds its first row (PBE-084); that task removes its entry, so the list ends empty. `supplier` has its
+//   row since PBE-081 (adminSetSupplierState), and `supply_source` since PBE-080 (adminRotateSupplyId) and PBE-081
+//   (adminSetSupplySourceStop). The guard below fails for a type with neither a row nor an entry, and for a listed type
+//   that has a row.
 // - `domain` events of the custom domain operations of M5 that are still pending (test/contract/pending-operations.ts):
 //   the guard test below fails once one of them is bound without its row. makeDomainPrimary and removeDomain have
 //   theirs since PBE-049, adminRecheckDomain and adminRemoveDomain since PBE-051; addDomain writes a pending domain,
@@ -104,7 +105,6 @@ const DOMAIN_OPERATIONS: readonly PlatformOperationId[] = [
  * (X-061 step 4): the list ends empty, and the guard's assertion that every type has a row stays.
  */
 const PENDING_TYPES: Readonly<Partial<Record<InvalidationType, string>>> = {
-  supplier: "PBE-081",
   supplier_account: "PBE-084",
 };
 
@@ -1383,6 +1383,56 @@ const COVERAGE: readonly CoverageRow[] = [
       const headers = await adminHeaders();
       return {
         send: () => t.http.post(`/v1/admin/supply-sources/${source.id}/rotate-supply-id`).set(headers),
+        status: 200,
+        events: [{ v: 1, type: "supply_source", id: source.id }],
+      };
+    },
+  },
+
+  // ---- supplier and supply_source: the global switch and the stop of a Velexis source (PBE-081) ------------------
+  {
+    change: "global supplier switch",
+    operationId: "adminSetSupplierState",
+    publishes: ["supplier"],
+    async arrange() {
+      // A supplier of this file, so the row never switches Amadeus or PKFare and its event names a value of its own.
+      const supplierId = mine(`cov${randomBytes(6).toString("hex")}`);
+      await insertRow(pool, "suppliers", { id: supplierId, name: "Coverage supplier" });
+      await insertRow(pool, "supplier_environments", {
+        supplier_id: supplierId,
+        environment: "test",
+        sales_enabled: true,
+      });
+      const headers = await adminHeaders();
+      return {
+        send: () =>
+          t.http
+            .post(`/v1/admin/suppliers/${supplierId}/environments/test/state`)
+            .set(headers)
+            .send({ salesEnabled: false, reason: REASON }),
+        status: 200,
+        events: [{ v: 1, type: "supplier", supplierId, environment: "test" }],
+      };
+    },
+  },
+  {
+    change: "stop of a Velexis supply source",
+    operationId: "adminSetSupplySourceStop",
+    publishes: ["supply_source"],
+    async arrange() {
+      const source = await insertRow(pool, "supply_sources", {
+        id: mine(ids.new("ssr")),
+        supplier_id: "pkfare",
+        environment: "test",
+        credential_source: "velexis",
+      });
+      const headers = await adminHeaders();
+      return {
+        send: () =>
+          t.http
+            .post(`/v1/admin/supply-sources/${source.id}/stop`)
+            .set(headers)
+            .send({ stopped: true, reason: REASON }),
         status: 200,
         events: [{ v: 1, type: "supply_source", id: source.id }],
       };

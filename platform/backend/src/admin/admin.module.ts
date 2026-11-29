@@ -10,6 +10,8 @@
 // - AdminAmadeusController: the Velexis Amadeus accounts and the office pool (SupplierConnectionsModule, PBE-020).
 // - AdminSupplyController: the rotation and the look-up of supply ids (SupplierConnectionsModule's SupplyIdsService,
 //   PBE-080).
+// - AdminSuppliersController: the suppliers with their global state and their Velexis sources, the global switch of a
+//   supplier and the stop of a Velexis source (SupplierConnectionsModule's SupplierSwitchesService, PBE-081).
 // - AdminAccountsController, AdminAdminsController and AdminAccountsService: account support (search, detail,
 //   disable, enable, unlock, MFA reset) and the platform admins (list, grant, revoke) (PBE-032), over AuthModule's
 //   accounts and sessions, AccountsModule's recovery codes, NotificationsModule's outbox (the `auth.mfa_changed`
@@ -93,6 +95,7 @@ import { AdminPayoutsController } from "./admin-payouts.controller";
 import { AdminSettlementsController } from "./admin-settlements.controller";
 import { AdminSupplyController } from "./admin-supply.controller";
 import { AdminStripeEventsService } from "./admin-stripe-events.service";
+import { AdminSuppliersController } from "./admin-suppliers.controller";
 import { AdminTenantsController } from "./admin-tenants.controller";
 import { AdminTenantsService } from "./admin-tenants.service";
 import { QueueInspector } from "./queue-inspector";
@@ -121,6 +124,7 @@ import { QueueInspector } from "./queue-inspector";
     AdminAuthController,
     AdminAmadeusController,
     AdminSupplyController,
+    AdminSuppliersController,
     AdminAccountsController,
     AdminAdminsController,
     AdminAuditController,

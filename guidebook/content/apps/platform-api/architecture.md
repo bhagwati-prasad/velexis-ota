@@ -13,7 +13,7 @@ summary: How the NestJS control plane is built - processes, layered modules, the
 | Framework | NestJS 11 on Express 5, `nestjs-pino`, `nestjs-cls`, `@nestjs/bullmq`, `@nestjs/throttler` |
 | Entry points | API `repo:platform/backend/src/main.ts` (`AppModule`, `repo:platform/backend/src/app.module.ts`); worker `repo:platform/backend/src/worker.ts` (`WorkerModule`, `repo:platform/backend/src/worker.module.ts`); CLI `repo:platform/backend/src/cli.ts` |
 | Ports | API `127.0.0.1:3100`; worker health `127.0.0.1:3101`; public host `https://api.platform.example.com` through Caddy (`/internal/*` blocked) |
-| Contract | `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml` (OpenAPI 3.1, 145 operations, validated at runtime) |
+| Contract | `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml` (OpenAPI 3.1, 148 operations, validated at runtime) |
 | Data | PostgreSQL 16 schemas `platform` (owned) and `reference` (read), role `velexis_platform_app`; Redis 7 |
 | systemd | `velexis-platform-api.service`, `velexis-platform-worker.service` |
 | Build / test | `pnpm --filter @velexis/platform-backend build` · `test` · `test:int` · `test:xb` (after building the OTA backend) |
@@ -43,7 +43,7 @@ Modules are layered; a module imports only lower layers, and cross-module use ca
 | 1 | `MembershipsModule` (`src/memberships/`) | `tenant_memberships`, `tenant_invitations` | Members, role matrix, invitations, console token |
 | 1 | `ApiKeysModule` (`src/api-keys/`) | `api_keys` | Generate, create, roll, revoke, usage flush |
 | 1 | `DomainsModule` (`src/domains/`) | `tenant_domains` | Sub-domain, custom domains, DNS checks, TLS probe, [[on-demand-tls]] ask |
-| 1 | `SupplierConnectionsModule` (`src/supplier-connections/`) | `amadeus_accounts`, `amadeus_offices`, `supplier_connections` | [[velexis-amadeus-account]], [[office-pool]], tenant connections, verification, the staff settings of a Velexis connection (PBE-105); `supply-selling.ts` (PBE-086) holds the rule "a [[supply-source]] of the OTA sells" (connection, `supplier_environments`, `supply_sources`) that the onboarding and go-live repositories put in their queries |
+| 1 | `SupplierConnectionsModule` (`src/supplier-connections/`) | `amadeus_accounts`, `amadeus_offices`, `supplier_connections` | [[velexis-amadeus-account]], [[office-pool]], tenant connections, verification, the staff settings of a Velexis connection (PBE-105); `supply-selling.ts` (PBE-086) holds the rule "a [[supply-source]] of the OTA sells" (connection, `supplier_environments`, `supply_sources`) that the onboarding and go-live repositories put in their queries; the global switch of a supplier and the stop of a Velexis source (PBE-081: `supplier-switches.service.ts`, and `supply-source-stops.ts`, the one stop function that staff, the wallet watch and a balance refusal share) |
 | 1 | `PaymentConnectionsModule` (`src/payment-connections/`) | `payment_provider_connections` | Velexis mode, [[stripe-connect-standard]], API-key mode, Connect events |
 | 1 | `BillingModule` (`src/billing/`) | `plans`, `billing_customers`, `billing_customer_attempts`, `subscriptions`, `invoices` | Plans, Stripe Billing gateway, Checkout, Customer Portal |
 | 1 | `SettlementsModule` (`src/settlements/`) | `settlements`, `settlement_lines`, `tenant_payout_accounts` | Statement generation, review, payout accounts |
@@ -129,7 +129,7 @@ Redis keys (`repo:platform/backend/src/common/redis/redis-keys.ts`; every key ha
 | `stripe:oauth:<sha256>` | 10 min | Connect OAuth `state` |
 | `tlsask:<host>` | 60 s | Positive TLS ask answers only |
 | `rl:<throttler>:<sha256>` | window | Rate-limit counters |
-| channel `vx:invalidate` | — | `{v:1, type, …ids}` for `tenant`, `domain`, `api_key`, `connection`, `membership`, `account`, `amadeus_account`, `plan`, and the supply registry's `supplier`, `supplier_account`, `supply_source` (X-061; `supply_source` since PBE-080's `adminRotateSupplyId`; PBE-081 and PBE-084 add the first of the other two) |
+| channel `vx:invalidate` | — | `{v:1, type, …ids}` for `tenant`, `domain`, `api_key`, `connection`, `membership`, `account`, `amadeus_account`, `plan`, and the supply registry's `supplier`, `supplier_account`, `supply_source` (X-061; `supply_source` since PBE-080's `adminRotateSupplyId`; since PBE-081 the global switch publishes `supplier` and the stop of a source `supply_source`; PBE-084 adds the first of `supplier_account`) |
 
 ## Key flows
 

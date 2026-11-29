@@ -2503,6 +2503,89 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/suppliers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the suppliers with their global state and their Velexis sources
+         * @description Every supplier the platform knows (M7, PBE-081; ADR-0030 item 2, PADR-0020 items 1 and 9), ordered by id, with its global state in `test` and in `live` (`salesEnabled`, the switch of `adminSetSupplierState`) and its Velexis sources: one per Velexis account of the supplier, each with its current supply id, the Velexis account it sells through and its stop, if any: who set it (`staff`, the wallet watch or a balance refusal), the staff member for a staff stop, when and why (`adminSetSupplySourceStop` sets and lifts it). The OTAs' own sources are not listed. The answer names the supplier, for Velexis staff only, and never holds a key, a signature, a ciphertext or a balance. A read-only call: it writes nothing.
+         *
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the tag `Admin suppliers`, the answer `AdminSupplierList` and its fields, the order of the suppliers and of their sources, and that the OTAs' own sources are left out.
+         */
+        get: operations["adminListSuppliers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/suppliers/{supplierId}/environments/{environment}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The supplier (`id` of an `adminListSuppliers` item, for example `pkfare`); an id the platform does not know answers `404 NOT_FOUND`.
+                 * @example pkfare
+                 */
+                supplierId: components["schemas"]["SupplierId"];
+                /**
+                 * @description The environment whose global state changes.
+                 * @example test
+                 */
+                environment: components["schemas"]["Environment"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch a supplier on or off in one environment
+         * @description Switches one supplier on or off in one environment, for every OTA (M7, PBE-081; ADR-0030 item 2, PADR-0020 items 1, 9 and 10; `supplier_environments.sales_enabled`, the global level of plan §4.4). Off covers every source of the supplier in that environment, the OTAs' own accounts included: they leave new searches, pricing and checkout, while existing bookings are still ticketed, polled, synced and serviced. It never changes a connection's `status`: `disabled` stays the separate emergency stop, which serves nothing. A change writes one audit row `supplier.state_changed` with the state before and after, the environment and the `reason` of 5–500 characters after trimming, in the same transaction, and publishes the `supplier` invalidation of the supplier and environment after the commit, so the OTA backend reads the new state. A request for the state the supplier already has changes nothing: no audit row and no invalidation. The answer is the supplier as `adminListSuppliers` lists it.
+         *
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplierStateRequest`, the answer `AdminSupplier`, the audit action, and that a request for the current state writes nothing.
+         */
+        post: operations["adminSetSupplierState"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/supply-sources/{supplySourceId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The Velexis source (`id` of a `sources` item of `adminListSuppliers`, `ssr_…`), never a supply id; an unknown id answers `404 NOT_FOUND`.
+                 * @example ssr_01JC9T3X7Z1B5D9F3H7K1N5Q9S
+                 */
+                supplySourceId: components["schemas"]["SupplySourceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop or resume the sales of one Velexis source for every OTA
+         * @description Sets or lifts the stop of one Velexis source (M7, PBE-081; PADR-0020 items 9 and 10; `supply_sources.sales_stop`, the stop level of plan §4.4), for every OTA that the source supplies. A stopped source leaves new searches, pricing and checkout; existing bookings are still served. `stopped: true` sets a stop marked as set by staff, with the admin and the reason; on a source that the wallet watch stopped it takes the watch's place, so a later reading above the floor no longer lifts it; a source already stopped by staff or after a balance refusal keeps its stop, and the request changes nothing. `stopped: false` lifts any stop, whoever set it: staff, the wallet watch or a balance refusal; on a source without a stop it changes nothing. The wallet watch (PBE-087) and a balance refusal (X-066) set and lift stops through the same service function, which writes the same audit row. It never changes a connection's `status`: `disabled` stays the separate emergency stop. A change writes one audit row `supply_source.stop_changed` (the stop before and after, who set each, and the `reason` of 5–500 characters after trimming) in the same transaction and publishes the `supply_source` invalidation of the source after the commit. A request that changes nothing writes no audit row and publishes nothing. An OTA's own source has no stop of this kind: `409 CONFLICT` (`details.reason = own_source`). The answer is the source as `adminListSuppliers` lists it.
+         *
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplySourceStopRequest`, the answer `AdminSupplierSource`, the audit action, which stop takes the place of which, that a request that changes nothing writes nothing, and the `409` for an OTA's own source.
+         */
+        post: operations["adminSetSupplySourceStop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/amadeus-accounts": {
         parameters: {
             query?: never;
@@ -5668,6 +5751,77 @@ export interface components {
         };
         AdminAmadeusAccountList: {
             data: components["schemas"]["AdminAmadeusAccount"][];
+        };
+        /**
+         * @description Supplier id (`platform.suppliers.id`): a short lower-case name, for example `amadeus` or `pkfare`. Velexis staff see it; an OTA on Velexis supply never does (PADR-0020 item 3).
+         * @example pkfare
+         */
+        SupplierId: string;
+        /** @description The answer of `adminListSuppliers` (M7, PBE-081). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        AdminSupplierList: {
+            /** @description Every supplier the platform knows, ordered by id. */
+            data: components["schemas"]["AdminSupplier"][];
+        };
+        /** @description A supplier as Velexis staff see it (M7, PBE-081): its global state in each environment and its Velexis sources. Never a key, a signature, a ciphertext or a balance. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        AdminSupplier: {
+            id: components["schemas"]["SupplierId"];
+            /** @description The supplier's name, shown to Velexis staff only. */
+            name: string;
+            /** @description The global state in `test`, then in `live`. */
+            environments: components["schemas"]["AdminSupplierEnvironment"][];
+            /** @description The supplier's Velexis sources, ordered by environment (`test` first) and id; the OTAs' own sources are not listed. */
+            sources: components["schemas"]["AdminSupplierSource"][];
+        };
+        /** @description The global state of a supplier in one environment (`supplier_environments`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        AdminSupplierEnvironment: {
+            environment: components["schemas"]["Environment"];
+            /** @description The global switch: `false` leaves every source of the supplier in this environment, the OTAs' own accounts included, out of new searches, pricing and checkout; existing bookings are still served. */
+            salesEnabled: boolean;
+            /**
+             * Format: date-time
+             * @description When the state last changed.
+             */
+            updatedAt: string;
+        };
+        /** @description A Velexis source of a supplier (`supply_sources`, `credential_source = velexis`): one of Velexis's accounts, which serves every OTA it supplies, with its current supply id and its stop. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        AdminSupplierSource: {
+            id: components["schemas"]["SupplySourceId"];
+            environment: components["schemas"]["Environment"];
+            /** @description The Velexis account the source sells through: a Velexis Amadeus account (`ama_…`) or a Velexis supplier account (`sac_…`); `null` for a source that no account names yet. */
+            accountId: string | null;
+            /** @description The current supply id; `null` only for a source that has none, which the migrations do not leave. */
+            supplyId: components["schemas"]["SupplyId"] | null;
+            /** @description The stop of the source's sales for every OTA; `null` while it sells. */
+            stop: components["schemas"]["AdminSupplyStop"] | null;
+        };
+        /** @description A stop of one source's sales for every OTA (`supply_sources.sales_stop`): who set it, when and why. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        AdminSupplyStop: {
+            /**
+             * @description Who set it: `staff` (`adminSetSupplySourceStop`), `wallet_watch` (the balance fell under the floor, PBE-087) or `balance_refusal` (the supplier refused a ticket for the balance, X-066). Staff lift any stop.
+             * @enum {string}
+             */
+            setBy: "staff" | "wallet_watch" | "balance_refusal";
+            /** @description The platform admin who set a staff stop; `null` for the wallet watch and a balance refusal, and once that account no longer exists. */
+            setByAccount: components["schemas"]["AccountReference"] | null;
+            /**
+             * Format: date-time
+             * @description When the stop was set.
+             */
+            setAt: string;
+            /** @description Why the stop was set; Velexis staff see it, an OTA never does. */
+            reason: string;
+        };
+        /** @description The global state to set (`adminSetSupplierState`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        SetSupplierStateRequest: {
+            /** @description `true` switches the supplier on in the environment, `false` off. */
+            salesEnabled: boolean;
+            reason: components["schemas"]["AdminReason"];
+        };
+        /** @description The stop to set or lift (`adminSetSupplySourceStop`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        SetSupplySourceStopRequest: {
+            /** @description `true` sets a staff stop; `false` lifts any stop, whoever set it. */
+            stopped: boolean;
+            reason: components["schemas"]["AdminReason"];
         };
         CreateAmadeusAccountRequest: {
             name: string;
@@ -12916,6 +13070,217 @@ export interface operations {
             401: components["responses"]["AdminUnauthenticated"];
             404: components["responses"]["NotFound"];
             /** @description The event is not `failed` or `ignored` (`details.reason` is its status: `processing`, `received` or `processed`). Possible codes: CONFLICT. */
+            409: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminListSuppliers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every supplier, with its state per environment and its Velexis sources. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "id": "amadeus",
+                     *           "name": "Amadeus",
+                     *           "environments": [
+                     *             {
+                     *               "environment": "test",
+                     *               "salesEnabled": true,
+                     *               "updatedAt": "2026-11-27T07:00:00Z"
+                     *             },
+                     *             {
+                     *               "environment": "live",
+                     *               "salesEnabled": true,
+                     *               "updatedAt": "2026-11-27T07:00:00Z"
+                     *             }
+                     *           ],
+                     *           "sources": [
+                     *             {
+                     *               "id": "ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R",
+                     *               "environment": "test",
+                     *               "accountId": "ama_01JA2Y8K3M7P1R5T9W3Z7C1F5H",
+                     *               "supplyId": "sup_7K2M9Q4W8X3T6P1N",
+                     *               "stop": null
+                     *             }
+                     *           ]
+                     *         },
+                     *         {
+                     *           "id": "pkfare",
+                     *           "name": "PKFare",
+                     *           "environments": [
+                     *             {
+                     *               "environment": "test",
+                     *               "salesEnabled": true,
+                     *               "updatedAt": "2027-04-02T09:15:00Z"
+                     *             },
+                     *             {
+                     *               "environment": "live",
+                     *               "salesEnabled": false,
+                     *               "updatedAt": "2026-11-27T07:00:00Z"
+                     *             }
+                     *           ],
+                     *           "sources": [
+                     *             {
+                     *               "id": "ssr_01JC9T3X7Z1B5D9F3H7K1N5Q9S",
+                     *               "environment": "test",
+                     *               "accountId": "sac_01JC9T3X7Z1B5D9F3H7K1N5Q9T",
+                     *               "supplyId": "sup_3HQ8V1C6ZT9M2K5R",
+                     *               "stop": {
+                     *                 "setBy": "wallet_watch",
+                     *                 "setByAccount": null,
+                     *                 "setAt": "2027-04-02T10:05:00Z",
+                     *                 "reason": "The wallet's balance is under the floor."
+                     *               }
+                     *             }
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminSupplierList"];
+                };
+            };
+            401: components["responses"]["AdminUnauthenticated"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminSetSupplierState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The supplier (`id` of an `adminListSuppliers` item, for example `pkfare`); an id the platform does not know answers `404 NOT_FOUND`.
+                 * @example pkfare
+                 */
+                supplierId: components["schemas"]["SupplierId"];
+                /**
+                 * @description The environment whose global state changes.
+                 * @example test
+                 */
+                environment: components["schemas"]["Environment"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "salesEnabled": true,
+                 *       "reason": "PKFare test credentials verified; open the sandbox to the pilot OTA."
+                 *     }
+                 */
+                "application/json": components["schemas"]["SetSupplierStateRequest"];
+            };
+        };
+        responses: {
+            /** @description The supplier with its new state. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "pkfare",
+                     *       "name": "PKFare",
+                     *       "environments": [
+                     *         {
+                     *           "environment": "test",
+                     *           "salesEnabled": true,
+                     *           "updatedAt": "2027-04-02T09:15:00Z"
+                     *         },
+                     *         {
+                     *           "environment": "live",
+                     *           "salesEnabled": false,
+                     *           "updatedAt": "2026-11-27T07:00:00Z"
+                     *         }
+                     *       ],
+                     *       "sources": [
+                     *         {
+                     *           "id": "ssr_01JC9T3X7Z1B5D9F3H7K1N5Q9S",
+                     *           "environment": "test",
+                     *           "accountId": "sac_01JC9T3X7Z1B5D9F3H7K1N5Q9T",
+                     *           "supplyId": "sup_3HQ8V1C6ZT9M2K5R",
+                     *           "stop": null
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdminSupplier"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminUnauthenticated"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminSetSupplySourceStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The Velexis source (`id` of a `sources` item of `adminListSuppliers`, `ssr_…`), never a supply id; an unknown id answers `404 NOT_FOUND`.
+                 * @example ssr_01JC9T3X7Z1B5D9F3H7K1N5Q9S
+                 */
+                supplySourceId: components["schemas"]["SupplySourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "stopped": false,
+                 *       "reason": "Wallet topped up and checked with PKFare; resume sales."
+                 *     }
+                 */
+                "application/json": components["schemas"]["SetSupplySourceStopRequest"];
+            };
+        };
+        responses: {
+            /** @description The source with its stop after the request. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupplierSource"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminUnauthenticated"];
+            404: components["responses"]["NotFound"];
+            /** @description The source is an OTA's own (`details.reason = own_source`). Possible codes: CONFLICT. */
             409: {
                 headers: {
                     "X-Request-Id": components["headers"]["X-Request-Id"];

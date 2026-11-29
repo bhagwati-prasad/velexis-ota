@@ -106,6 +106,12 @@ export const AUDIT_ACTIONS = Object.freeze([
   "supply_source.supply_id_resolved", // adminResolveSupplyId (sensitive read: the answer names a supplier)
   // Supply sources (PBE-082; plan §4.4): the per-tenant switch of a source.
   "supply_source.tenant_state_changed", // adminSetSupplySourceState
+  // Suppliers and supply sources (PBE-081; plan §4.4): the global switch of a supplier in one environment, and the stop
+  // of a Velexis source for every OTA (staff, the wallet watch of PBE-087 and a balance refusal of X-066 all write it
+  // through SupplySourceStops). The two names and their target types `supplier` and `supply_source` are Proposed
+  // (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+  "supplier.state_changed", // adminSetSupplierState
+  "supply_source.stop_changed", // adminSetSupplySourceStop, the wallet watch (system), a balance refusal (system)
 
   // Payments: the OTA's Stripe connection (Stripe payments flow, PADR-0011) and its payout account (PADR-0003).
   "payments.descriptor_updated", // updatePaymentConnection
@@ -167,6 +173,7 @@ export const AUDIT_TARGET_TYPES = Object.freeze([
   "amadeus_account",
   "amadeus_office",
   "supply_source",
+  "supplier",
   "payout_account",
   "settlement",
   "plan",
