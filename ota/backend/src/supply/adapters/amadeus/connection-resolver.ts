@@ -152,6 +152,17 @@ export type ConnectionUnusableReason =
   | "amadeus_account_environment"
   | "no_office";
 
+/** Why rule 1 finds no row to serve: none of the tenant and environment, or one that is not `active`. */
+export type ConnectionRowReason = Extract<
+  ConnectionUnusableReason,
+  "no_connection" | "connection_not_active"
+>;
+
+/** The tenant's connection row of one environment as rule 1 reads it: the row when it is `active`, else why not. */
+export type ConnectionRowRead =
+  | { readonly active: true; readonly connection: PlatformAmadeusConnection }
+  | { readonly active: false; readonly reason: ConnectionRowReason };
+
 /** The cause of a `424 SUPPLIER_NOT_CONFIGURED`: the reason, with ids only (never a secret or a ciphertext). */
 export class AmadeusConnectionUnusableError extends Error {
   override readonly name = "AmadeusConnectionUnusableError";
@@ -340,6 +351,37 @@ function accountSecret(account: PlatformAmadeusAccount): EncryptedSecret {
   });
 }
 
+/**
+ * The tenant's connection row of `environment` as rule 1 reads it (`conn:amadeus:<tenantId>:<env>` through
+ * `PlatformCache`, loaded by `PlatformReadRepository.amadeusConnection` on a miss): the row when it is the tenant's and
+ * the environment's and `active`; otherwise `no_connection` (no row, or a row of another tenant or environment) or
+ * `connection_not_active`. Every call of the resolver and the supply registry read the row here and nowhere else. A
+ * platform that cannot be read rejects with `503 SERVICE_UNAVAILABLE`, as `PlatformCache` does. Proposed (lead), made
+ * after the owner's go for wave 73 and named in the wave's report, where the owner may change it: this one read, shared
+ * by the resolver and the registry (OBE-112).
+ */
+export async function readConnectionRow(
+  cache: PlatformCache,
+  platform: PlatformReadRepository,
+  tenantId: string,
+  environment: AmadeusEnvironment,
+): Promise<ConnectionRowRead> {
+  const connection = await cache.connection(
+    "amadeus",
+    tenantId,
+    environment,
+    () => platform.amadeusConnection(tenantId, environment),
+    parseAmadeusConnection,
+  );
+  if (connection === null || connection.tenantId !== tenantId || connection.environment !== environment) {
+    return { active: false, reason: "no_connection" };
+  }
+  if (connection.status !== "active") {
+    return { active: false, reason: "connection_not_active" };
+  }
+  return { active: true, connection };
+}
+
 type Unusable = (reason: ConnectionUnusableReason) => AppError;
 
 /** The `424 SUPPLIER_NOT_CONFIGURED` of `tenantId` in `environment`, its reason as the cause. */
@@ -408,26 +450,17 @@ export class ConnectionResolver {
     });
   }
 
-  /** The tenant's connection row of `environment` (`conn:amadeus:…`); 424 when there is none or it is not active. */
+  /** The tenant's connection row of `environment` (`readConnectionRow`); 424 when there is none or it is not active. */
   private async activeConnection(
     tenantId: string,
     environment: AmadeusEnvironment,
     unusable: Unusable,
   ): Promise<PlatformAmadeusConnection> {
-    const connection = await this.cache.connection(
-      "amadeus",
-      tenantId,
-      environment,
-      () => this.platform.amadeusConnection(tenantId, environment),
-      parseAmadeusConnection,
-    );
-    if (connection === null || connection.tenantId !== tenantId || connection.environment !== environment) {
-      throw unusable("no_connection");
+    const read = await readConnectionRow(this.cache, this.platform, tenantId, environment);
+    if (!read.active) {
+      throw unusable(read.reason);
     }
-    if (connection.status !== "active") {
-      throw unusable("connection_not_active");
-    }
-    return connection;
+    return read.connection;
   }
 
   /** What serves the connection's new calls: the shared account (`velexis`) or the OTA's own credentials (`tenant`). */

@@ -1,0 +1,149 @@
+// The Amadeus adapter's declaration (OBE-112, its step 4; multi-supplier plan §4.2): a value for every row of the plan's
+// capability table, each the value of today's code that the file header names; the checks below read that code's facts
+// where they are data (the OTA document, the route-parity list). And no file of the adapters imports a business module
+// (X-060 step 2).
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import { PENDING_OPERATIONS } from "../../../common/http/pending-operations";
+import { APP_DIR } from "../../../config";
+import {
+  CAPABILITY_ROWS,
+  EXTRAS,
+  FIND_ORDER_MODES,
+  SERVICE_MODES,
+  SERVICE_OPERATIONS,
+  TICKET_ISSUANCE,
+  TICKET_PAYMENT,
+  type SupplierCapabilities,
+} from "../../interface";
+import { AMADEUS_CAPABILITIES, AMADEUS_SUPPLIER, AmadeusAdapter } from "./amadeus.adapter";
+
+/** The business modules of the OTA backend (X-060 step 2), which no adapter file imports. */
+const BUSINESS_MODULES = ["shopping", "checkout", "bookings", "payments", "console", "pricing"];
+
+const SRC = join(APP_DIR, "src");
+const ADAPTERS = join(SRC, "supply", "adapters");
+
+function deepFrozen(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) {
+    return true;
+  }
+  return Object.isFrozen(value) && Object.values(value).every(deepFrozen);
+}
+
+describe("the Amadeus adapter", () => {
+  it("serves the supplier `amadeus` and has its declaration only, for now", () => {
+    const adapter = new AmadeusAdapter();
+
+    expect(AMADEUS_SUPPLIER).toBe("amadeus");
+    expect(adapter.supplier).toBe(AMADEUS_SUPPLIER);
+    expect(adapter.capabilities).toBe(AMADEUS_CAPABILITIES);
+    expect(Object.keys(adapter).sort()).toEqual(["capabilities", "supplier"]);
+  });
+
+  it("declares a value for every row of plan §4.2, each one of the row's values", () => {
+    const declaration: SupplierCapabilities = AMADEUS_CAPABILITIES;
+
+    expect(Object.keys(declaration)).toEqual([...CAPABILITY_ROWS]);
+    const { searchLimits, extras, findOrder, ticketing, servicing } = declaration;
+    expect(Number.isInteger(searchLimits.maxJourneys) && searchLimits.maxJourneys >= 1).toBe(true);
+    expect(Number.isInteger(searchLimits.maxTravellers) && searchLimits.maxTravellers >= 1).toBe(true);
+    expect(Object.keys(extras).sort()).toEqual([...EXTRAS].sort());
+    expect(Object.values(extras).every((value) => typeof value === "boolean")).toBe(true);
+    expect(FIND_ORDER_MODES).toContain(findOrder);
+    expect(TICKET_ISSUANCE).toContain(ticketing.issuance);
+    expect(TICKET_PAYMENT).toContain(ticketing.payment);
+    expect(typeof ticketing.ticketNumbersMayBeAbsent).toBe("boolean");
+    expect(Object.keys(servicing).sort()).toEqual([...SERVICE_OPERATIONS].sort());
+    expect(
+      Object.values(servicing).every((mode) => (SERVICE_MODES as readonly string[]).includes(mode)),
+    ).toBe(true);
+    expect(deepFrozen(declaration)).toBe(true);
+  });
+
+  it("states what today's code does (the file header names the code of each value)", () => {
+    expect(AMADEUS_CAPABILITIES).toEqual({
+      searchLimits: { maxJourneys: 6, maxTravellers: 9, currencies: "any" },
+      extras: { bags: true, seats: true, afterBooking: false },
+      findOrder: "queue_and_remark",
+      ticketing: { issuance: "now", payment: "agency", ticketNumbersMayBeAbsent: false },
+      servicing: { cancel: "api", void: "api", refund: "request", change: "none" },
+    });
+  });
+
+  it("takes at most the journeys of the OTA document's ADVANCED search", () => {
+    const document = parse(
+      readFileSync(join(APP_DIR, "openapi", "velexis-ota-booking-api.openapi.yaml"), "utf8"),
+    ) as { components: { schemas: Record<string, { properties: Record<string, { maxItems?: number }> }> } };
+    const query = document.components.schemas["FlightSearchAdvancedQuery"];
+
+    expect(query?.properties["originDestinations"]?.maxItems).toBe(
+      AMADEUS_CAPABILITIES.searchLimits.maxJourneys,
+    );
+  });
+
+  it("sells no extras after booking while the post-booking extras are deferred", () => {
+    expect([PENDING_OPERATIONS.getBookingAncillaries, PENDING_OPERATIONS.addBookingAncillaries]).toEqual([
+      "deferred",
+      "deferred",
+    ]);
+    expect(AMADEUS_CAPABILITIES.extras.afterBooking).toBe(false);
+  });
+});
+
+/** The shipped files of src/supply/adapters/, recursively (the generated types included, the tests left out). */
+function adapterFiles(dir: string = ADAPTERS): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      return adapterFiles(path);
+    }
+    return entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts") ? [path] : [];
+  });
+}
+
+/** Every module specifier a file imports or re-exports, dynamic imports included. */
+function specifiersOf(path: string): string[] {
+  const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier !== undefined &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      found.push(node.moduleSpecifier.text);
+    } else if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments[0] !== undefined &&
+      ts.isStringLiteral(node.arguments[0])
+    ) {
+      found.push(node.arguments[0].text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+describe("the adapters' imports (X-060 step 2)", () => {
+  it("no file of src/supply/adapters/ imports a business module", () => {
+    const files = adapterFiles();
+    expect(files.map((path) => relative(SRC, path))).toContain("supply/adapters/amadeus/amadeus.adapter.ts");
+    const offending = files.flatMap((path) =>
+      specifiersOf(path)
+        .filter((specifier) => specifier.startsWith("."))
+        .map((specifier) => relative(SRC, join(path, "..", specifier)))
+        .filter((target) =>
+          BUSINESS_MODULES.some((module) => target === module || target.startsWith(`${module}/`)),
+        )
+        .map((target) => `${relative(SRC, path)} → ${target}`),
+    );
+
+    expect(offending).toEqual([]);
+  });
+});
