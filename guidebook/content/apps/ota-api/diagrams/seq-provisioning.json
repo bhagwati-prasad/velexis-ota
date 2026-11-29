@@ -38,7 +38,7 @@
     {
       "from": "ow",
       "to": "t",
-      "label": "apply 0001_baseline … 0005 (checksums verified), schema_migrations rows",
+      "label": "apply 0001_baseline … 0005 and 0007 … 0009 (0006 is reserved for OBE-105; checksums verified), schema_migrations rows",
       "kind": "call"
     },
     {

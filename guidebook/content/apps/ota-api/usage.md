@@ -220,7 +220,7 @@ with the dummy `PLATFORM_ADMIN_SERVICE_KEY` of the root `.env.example` (developm
 The path, the scope value `support`, the token formats (`sho_` and `sst_` with 43 base64url characters), the key
 `support:session:` and its 15 minutes, the one `401` for every refused handoff and the actor's name "Velexis support"
 are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change
-it.
+it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
 
 ### Worker jobs and schedules — `repo:ota/backend/src/jobs/schedulers.ts`, `repo:ota/backend/src/common/queues/queue-names.ts`
 

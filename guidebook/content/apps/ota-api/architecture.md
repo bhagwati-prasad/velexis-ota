@@ -42,7 +42,8 @@ components
 | `bookings` | Orchestration, ticketing, [[booking-sync]], [[reconciliation]], change and cancel, my bookings, guest lookup | `bookings`, `booking_*` | both |
 | `documents` | Itinerary and e-ticket receipt PDFs, [[signed-url]] downloads | `booking_documents` | both |
 | `notifications` | [[outbox]], templates, renderer, SMTP mailer, [[staff-alert]] recipients | `notifications`, `notification_templates` | both (send: worker) |
-| `supply/adapters/amadeus` | The only Amadeus caller (the folder `src/amadeus` until OBE-111): connection resolver, token provider, [[rate-limit-bucket]]s, timeouts, error mapper; each call writes a [[supplier-request]] row through the common call log `supply/supplier-requests.repository.ts` | `supplier_requests` | both |
+| `supply` | The ingestion engine's first parts, the door between business code and the suppliers: `supply/interface/` (types and constants only, OBE-110); the supply registry `supply/registry/supply-registry.ts` (OBE-112: the sources that are on for a tenant and an environment, today the tenant's Amadeus connection while its row is `active`, read through the platform cache; the adapter of a supplier, an unknown supplier being a typed failure; a source's capabilities), provided by `SupplyModule` (`supply/supply.module.ts`, on the API's `TenancyModule.forApi()`), which no module imports yet, `app.module.ts` included; the offer readers `supply/readers/` (OBE-118: the payload of a stored `flight_offers` or `priced_offers` row is read by the offer reader of the row's `supplier`, a supplier without a reader being an internal error); the common call log `supply/supplier-requests.repository.ts` (OBE-111). The module on `TenancyModule.forApi()` only, the names and files of OBE-112's declaration and OBE-118's readers, and the mapper keeping `parseOffer` until OBE-119 are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it | `supplier_requests` | both (the registry is not loaded yet) |
+| `supply/adapters/amadeus` | The only Amadeus caller (the folder `src/amadeus` until OBE-111): connection resolver, token provider, [[rate-limit-bucket]]s, timeouts, error mapper; the adapter's capability declaration `amadeus.adapter.ts` (OBE-112) and its offer reader `offer-reader.ts` (`parseOffer` and its helpers, moved there from `shopping/offers.mapper.ts` by OBE-118; the mapper's own `parseOffer` only asks that reader through `supply/readers/` until OBE-119); each call writes a [[supplier-request]] row through the common call log `supply/supplier-requests.repository.ts` | `supplier_requests` | both |
 | `console` | Console bookings, [[pnr-import]], queues, customers, supplier log, [[raw-amadeus]], payments; the Amadeus tools gate (`amadeus-tools.guard.ts`, OBE-106); [[staff-action]] writer; review closure; [[queue-poller]] | `staff_actions`, `queue_snapshots` | API (+ poller in worker) |
 | `support` | The support interface of the platform admin's [[support-caller]] (OBE-196, the tag `Support`): `redeemSupportHandoff` takes a one-time [[support-handoff]] from Redis and opens a support token; no app calls it yet (PAD-022) | `staff_actions` (actor `platform_staff`) | API |
 | `settings` | Markup and fee rules, storefront settings, pages, assets, templates | settings tables | API |
@@ -52,7 +53,14 @@ components
 
 Rules: a controller calls one service method; services own transactions; only `amadeus`, `payments`,
 `notifications` and `documents` talk to the outside; `storefront` never depends on `settings` (a source scan,
-`repo:ota/backend/src/storefront/module-direction.test.ts`, guards it).
+`repo:ota/backend/src/storefront/module-direction.test.ts`, guards it). Since X-060 three ESLint rules of
+`repo:eslint.config.mjs` hold the supplier boundary for the production code of `src/`: business code imports nothing
+from `src/supply/adapters/`, except the files of `ADAPTER_IMPORT_LIST`, a list that only shrinks until phase E ends; an
+adapter imports no business module (`shopping`, `checkout`, `bookings`, `payments`, `console`, `pricing`); and only
+the adapters call `fetch` or an HTTP client. `repo:ota/backend/src/lint-rules.test.ts` proves each rule. The list's
+name and form, the three tasks that remove the orchestrator's entry, the rules' messages and the exception of an
+adapter's unit tests are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where
+the owner may change it.
 
 ## Data
 
@@ -92,13 +100,17 @@ er-customers-settings-ops
   `idempotency_keys.response_ciphertext`, saved-traveller documents.
 - **Redis keys** are built only in `repo:ota/backend/src/common/redis/redis.keys.ts` (every key has a TTL; Redis runs
   `noeviction`; tenant data keys start with `t:<tenantId>:<env>:`). Main ones: `tenant:*`, `tenantkey:*`, `host:*`,
-  `apikey:*`, `member:*`, `conn:*` (60 s); `amadeus:token:<credId>:<env>`, `amadeus:tokenlock:*`,
-  `amadeus:badcred:*`, `rl:amadeus:cred|ten:*`; `t:…:sf:<locale>`, `t:…:pages:<locale>` (5 min); `t:…:search:<sha256>`
-  (30 s); `t:…:cxq:<bookingId>` (10 min); `t:…:ac:chk:*`, `ac:declines`, `ac:suspended`; `t:…:authfail:*`;
+  `apikey:*`, `member:*`, `conn:*` (60 s); the supply registry's `conn:supply:<tenantId>:<env>`,
+  `supplier:<supplierId>:<env>`, `supply:src:<sourceId>`, `supplier:acct:<id>` and `supply:id:<supplyId>` (60 s;
+  X-061; [[vx-invalidate]] deletes them, except `supply:id:`, which only its TTL ends; no code reads them yet, OBE-146;
+  their key texts are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the
+  owner may change it); `amadeus:token:<credId>:<env>`, `amadeus:tokenlock:*`, `amadeus:badcred:*`,
+  `rl:amadeus:cred|ten:*`; `t:…:sf:<locale>`, `t:…:pages:<locale>` (5 min); `t:…:search:<sha256>` (30 s); `t:…:cxq:<bookingId>` (10 min); `t:…:ac:chk:*`, `ac:declines`, `ac:suspended`; `t:…:authfail:*`;
   `t:…:cust:<id>`; `staffsess:*`, `staffdeny:*`, `ptk:*`, `apikey:used:*`; `support:handoff:<sha256>` (60 s, taken
   with `GETDEL`) and `support:session:<sha256>` (15 min) of the support interface (OBE-196; the key
   `support:session:` and its 15 minutes are Proposed (lead), made after the owner's go for wave 72 and named in the
-  wave's report, where the owner may change it); `rl:ota_*` (throttler).
+  wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73
+  ("keep the proposals")); `rl:ota_*` (throttler).
 - **Queues** (`repo:ota/backend/src/common/queues/queue-names.ts`, prefix `vx`, 5 attempts with exponential backoff
   from 30 s, failed jobs kept 30 days, completed 1 day / 1 hour for `ota-maintenance`): `ota-tenant-ops`,
   `platform-tenant-events` (produced), `ota-stripe-events`, `ota-payments`, `ota-bookings`, `ota-ticketing`,
@@ -319,7 +331,7 @@ The API and the worker validate separate schemas. Template: `repo:ota/backend/.e
 | `MASTER_KEY_DIR`, `MASTER_KEY_CURRENT` | both | Envelope encryption keys (`local:v<N>`) |
 | `API_KEY_PEPPER_FILE`, `JWT_PRIVATE_KEY_FILE`, `JWT_PREVIOUS_PUBLIC_KEY_FILE`, `DOCUMENT_URL_KEY_FILE` | API | Key HMAC pepper, Ed25519 signing key (+ previous public key during rotation), signed-URL key; files mode 0400/0600 |
 | `VELEXIS_EDGE_SECRET`, `OTA_ADMIN_SERVICE_KEY` | API | Storefront edge credential (same as Caddy), OTA admin service key |
-| `PLATFORM_ADMIN_SERVICE_KEY` | API | The platform admin's key of the support interface ([[support-caller]], OBE-196): the rules of `OTA_ADMIN_SERVICE_KEY`, a different value (the API refuses to start on equal keys; that refusal and the key form `sk_pad_` are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it), the same value as `platform-admin.env` |
+| `PLATFORM_ADMIN_SERVICE_KEY` | API | The platform admin's key of the support interface ([[support-caller]], OBE-196): the rules of `OTA_ADMIN_SERVICE_KEY`, a different value (the API refuses to start on equal keys; that refusal and the key form `sk_pad_` are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals")), the same value as `platform-admin.env` |
 | `PUBLIC_OTA_API_URL`, `PUBLIC_OTA_ADMIN_URL`, `STOREFRONT_BASE_DOMAIN` | API / worker | Absolute URLs, staff alert links, `<key>.<base>` hosts |
 | `SMTP_URL`, `MAIL_FROM`, `OPS_ALERT_EMAIL` | worker (ops: both) | E-mail sending and the last-resort alert address |
 | `STRIPE_SECRET_KEY_TEST\|LIVE`, `STRIPE_PUBLISHABLE_KEY_TEST\|LIVE` | both | Velexis Stripe account per environment (empty: no card method) |
@@ -362,6 +374,9 @@ a behaviour you suspect.
 | Staff console sign-in and sessions | `repo:ota/backend/src/identity/staff/staff-auth.service.ts`, `repo:ota/backend/src/identity/staff/staff-sessions.ts` |
 | Account deletion and erasure | `repo:ota/backend/src/account/account.service.ts`, `repo:ota/backend/src/account/erasure.service.ts` |
 | Search, result filters, facets, offers per search | `repo:ota/backend/src/shopping/searches.service.ts`, `repo:ota/backend/src/shopping/facets.ts`, `repo:ota/backend/src/shopping/offers.mapper.ts` |
+| How a stored offer is read (the reader of its supplier, `parseOffer`) | `repo:ota/backend/src/supply/readers/index.ts`, `repo:ota/backend/src/supply/adapters/amadeus/offer-reader.ts` |
+| Which supply sources are on, a supplier's adapter and capabilities | `repo:ota/backend/src/supply/registry/supply-registry.ts`, `repo:ota/backend/src/supply/adapters/amadeus/amadeus.adapter.ts`, `repo:ota/backend/src/supply/supply.module.ts` |
+| Which files may import an adapter, where HTTP calls may be made | `repo:eslint.config.mjs` (`ADAPTER_IMPORT_LIST`), `repo:ota/backend/src/lint-rules.test.ts` |
 | Pricing, upsell, fare rules, ancillaries | `repo:ota/backend/src/shopping/priced-offers.service.ts`, `repo:ota/backend/src/shopping/upsell.service.ts`, `repo:ota/backend/src/checkout/ancillaries.service.ts` |
 | Markups and fees (selling prices) | `repo:ota/backend/src/pricing/pricing-engine.ts`, `repo:ota/backend/src/pricing/rule-matcher.ts`, `repo:ota/backend/src/payments/card-fees.ts` |
 | Checkout steps, traveller validation, expiry | `repo:ota/backend/src/checkout/checkout.service.ts`, `repo:ota/backend/src/checkout/requirements.ts`, `repo:ota/backend/src/checkout/traveler-documents.ts`, `repo:ota/backend/src/checkout/checkout-expiry.processor.ts` |
@@ -371,6 +386,7 @@ a behaviour you suspect.
 | Capture retry, void, refunds jobs | `repo:ota/backend/src/payments/payments.processor.ts`, `repo:ota/backend/src/payments/refunds-sweep.processor.ts` |
 | Booking creation (claim, order, record, capture, issue) | `repo:ota/backend/src/bookings/booking-orchestrator.service.ts`, `repo:ota/backend/src/bookings/order-request.builder.ts`, `repo:ota/backend/src/bookings/order-recorder.ts` |
 | Booking reference format, VELEXIS remark | `repo:ota/backend/src/bookings/booking-reference.ts` |
+| Whether a booking has an order at its supplier (`supplier_order_ref`, else an Amadeus booking's `amadeus_order_id`) | `repo:ota/backend/src/bookings/supplier-order.ts` (`hasSupplierOrder`, OBE-125) |
 | Ticketing retries and deadlines | `repo:ota/backend/src/bookings/ticketing.service.ts`, `repo:ota/backend/src/bookings/ticketing-schedule.ts` |
 | Reconciliation after a timeout | `repo:ota/backend/src/bookings/reconcile.service.ts`, `repo:ota/backend/src/console/review-closure.service.ts` |
 | Booking sync and schedule changes | `repo:ota/backend/src/bookings/booking-sync.service.ts`, `repo:ota/backend/src/bookings/order-diff.ts`, `repo:ota/backend/src/bookings/sync-schedule.ts` |

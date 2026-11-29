@@ -215,6 +215,13 @@
               "description": "The platform backend's second process and the cron schedules it runs in UTC.",
               "apps": ["platform-api", "platform-admin"],
               "terms": ["platform-worker", "maintenance-schedule"]
+            },
+            {
+              "id": "supply-reconciliation",
+              "label": "Supply reconciliation",
+              "description": "The Velexis staff role that works the supplier side of the bookings Velexis supplies, its ledger of supplier orders and its cases.",
+              "apps": ["platform-api", "platform-admin"],
+              "terms": ["reconciliation-role", "supply-ledger", "supply-case"]
             }
           ]
         },

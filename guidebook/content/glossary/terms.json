@@ -2214,7 +2214,7 @@
     "term": "Live preconditions",
     "aliases": ["LIVE_PRECONDITIONS", "LIVE_PRECONDITIONS_UNMET", "details.missing"],
     "category": "product",
-    "definition": "The six requirements of [[go-live]], each listed in `details.missing` of `422 LIVE_PRECONDITIONS_UNMET` when unmet: `supply_live` (at least one supply source of the OTA that sells in live: an active live supplier connection switched on for the OTA, of a supplier switched on in live, whose source has no stop; a connection without a supply source counts as one without a stop, PBE-086's note of 2026-11-28: Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it), `payments_live` (an active payment connection that can take live payments), `payout_account` (verified, in Velexis mode only), `plan_live_mode` (`limits.liveMode`), `subscription` (a linked Stripe subscription trialing or active, or an active manual one; a manual trial does not count) and `mfa` (the acting owner's). The portal links each missing one to the page that fixes it.",
+    "definition": "The six requirements of [[go-live]], each listed in `details.missing` of `422 LIVE_PRECONDITIONS_UNMET` when unmet: `supply_live` (at least one supply source of the OTA that sells in live: an active live supplier connection switched on for the OTA, of a supplier switched on in live, whose source has no stop; a connection without a supply source counts as one without a stop, PBE-086's note of 2026-11-28: Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73 (\"keep the proposals\")), `payments_live` (an active payment connection that can take live payments), `payout_account` (verified, in Velexis mode only), `plan_live_mode` (`limits.liveMode`), `subscription` (a linked Stripe subscription trialing or active, or an active manual one; a manual trial does not count) and `mfa` (the acting owner's). The portal links each missing one to the page that fixes it.",
     "apps": ["platform-api", "portal"],
     "related": [
       "go-live",
@@ -2723,7 +2723,7 @@
     "term": "Operation scope",
     "aliases": ["x-scope"],
     "category": "api",
-    "definition": "The `x-scope` extension of every OpenAPI operation, which decides who may call it and so which authentication guard runs: on the platform `public`, `portal_unverified`, `portal`, `platform_admin`, `webhook` or `internal`; in the OTA API `customer`, `console`, `both` or `internal` (the Stripe webhooks and the health checks), and since OBE-196 `support` (the tag `Support`, which only the [[support-caller]] reaches; the value is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it). The platform's auth-matrix integration test and the [[operations-index]] check every operation against it.",
+    "definition": "The `x-scope` extension of every OpenAPI operation, which decides who may call it and so which authentication guard runs: on the platform `public`, `portal_unverified`, `portal`, `platform_admin`, `webhook` or `internal`; in the OTA API `customer`, `console`, `both` or `internal` (the Stripe webhooks and the health checks), and since OBE-196 `support` (the tag `Support`, which only the [[support-caller]] reaches; the value is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73 (\"keep the proposals\")). The platform's auth-matrix integration test and the [[operations-index]] check every operation against it.",
     "apps": ["platform-api", "ota-api", "packages"],
     "related": [
       "operations-index",
@@ -2760,7 +2760,7 @@
     "term": "OTA admin",
     "aliases": ["@velexis/ota-admin", "OTA console", "back office"],
     "category": "product",
-    "definition": "The back office of one OTA (`ota/admin`, Next.js 15 on port 3002, `admin.ota.example.com` in production), opened only through [[sso]] from the portal. Staff work bookings, PNRs, queues, payments, customers and storefront settings through the OTA API's console operations; it is a [[bff]] that keeps the staff tokens in HttpOnly cookies and stores no data of its own.",
+    "definition": "The back office of one OTA (`ota/admin`, Next.js 15 on port 3002, `admin.ota.example.com` in production), opened only through [[sso]] from the portal. Staff work bookings, PNRs, queues, payments, customers and storefront settings through the OTA API's console operations (PNR lookup, queues, shopping, the supplier log and a booking's Amadeus order only for an OTA with an active Amadeus connection of its own, OAD-024); it is a [[bff]] that keeps the staff tokens in HttpOnly cookies and stores no data of its own.",
     "apps": ["ota-admin"],
     "related": ["bff", "sso", "console-namespace", "staff-session", "portal-token", "staff-role"],
     "see": ["ota/admin/README.md", "ota/admin/docs/routes.md"],
@@ -3219,7 +3219,7 @@
     "term": "Platform schema",
     "aliases": ["platform.*", "platform schema"],
     "category": "data",
-    "definition": "The `platform` PostgreSQL schema owned by the platform backend: accounts, tenants, memberships, invitations, API keys, domains, supplier and payment connections, Amadeus accounts and offices, plans, subscriptions, settlements, provisioning jobs, the e-mail outbox and the audit log. The OTA backend only reads the tables `R__ota_read_access.sql` grants it and never writes them.",
+    "definition": "The `platform` PostgreSQL schema owned by the platform backend: accounts, tenants, memberships, invitations, API keys, domains, supplier and payment connections, Amadeus accounts and offices, plans, subscriptions, settlements, provisioning jobs, the e-mail outbox and the audit log, and since platform migrations `0005` to `0007` the supply registry ([[supply-source]]s), Velexis's [[supplier-account]]s with their wallet readings, and the [[reconciliation-role]] grants, the [[supply-ledger]] and the [[supply-case]]s. The OTA backend only reads the tables `R__ota_read_access.sql` grants it and never writes them.",
     "apps": ["platform-api", "ota-api"],
     "related": [
       "tenant-schema",
@@ -3227,7 +3227,9 @@
       "platform-db",
       "database-roles",
       "migration-ledger",
-      "tenant"
+      "tenant",
+      "supply-ledger",
+      "reconciliation-role"
     ],
     "see": [
       "platform/docs/data-model.md",
@@ -3304,7 +3306,7 @@
     "term": "PNR import",
     "aliases": ["PNR lookup", "console.bookings.import", "booking.import"],
     "category": "travel",
-    "definition": "Staff look up an Amadeus order made outside Velexis by [[record-locator]] in the OTA admin and import it as a booking (`channel = import`, ticketing `manual_review`, no payment, priced by markup rules, at net or at an override), audited as `booking.import`. Orders of offices that are not the OTA's are refused by [[office-isolation]]. Since OBE-106 the import is refused with `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of its own; the lookup still answers.",
+    "definition": "Staff look up an Amadeus order made outside Velexis by [[record-locator]] in the OTA admin and import it as a booking (`channel = import`, ticketing `manual_review`, no payment, priced by markup rules, at net or at an override), audited as `booking.import`. Orders of offices that are not the OTA's are refused by [[office-isolation]]. Since OBE-106 the import is refused with `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of its own; the lookup still answers. Since OAD-024 the OTA admin lists PNR lookup only for an OTA with such a connection, and `/pnr` shows \"Not available for this OTA\" to any other, before any lookup.",
     "apps": ["ota-admin", "ota-api"],
     "related": [
       "record-locator",
@@ -3377,7 +3379,7 @@
     "term": "Prefixed id",
     "aliases": ["ULID", "bkg_", "chk_", "ten_", "acc_"],
     "category": "data",
-    "definition": "Every application id is a 2–4 letter type prefix plus a CSPRNG ULID: `ten_`, `acc_`, `stf_`, `ivt_`, `key_`, `job_`, `ssr_` (a [[supply-source]]), `sac_` and `swr_` (a [[supplier-account]] and its wallet readings; `swr_` is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it) on the platform; `srch_`, `fss_` (a search's row per supply source, OBE-113; Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it), `off_`, `prc_`, `chk_`, `pay_`, `bkg_`, `cus_` in the tenant schemas, each checked by a `CHECK` constraint. Some OTA ids (searches, offers, priced offers, checkouts, payments) also serve as capability ids for guests.",
+    "definition": "Every application id is a 2–4 letter type prefix plus a CSPRNG ULID: `ten_`, `acc_`, `stf_`, `ivt_`, `key_`, `job_`, `ssr_` (a [[supply-source]]), `sac_` and `swr_` (a [[supplier-account]] and its wallet readings; `swr_` is Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73 (\"keep the proposals\")), and since PBE-090 `psr_`, `sld_`, `scs_` and `sce_` (a [[reconciliation-role]] grant, a [[supply-ledger]] row, a [[supply-case]] and its event; Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it) on the platform; `srch_`, `fss_` (a search's row per supply source, OBE-113; Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73 (\"keep the proposals\")), `off_`, `prc_`, `chk_`, `pay_`, `bkg_`, `cus_` in the tenant schemas, each checked by a `CHECK` constraint. Some OTA ids (searches, offers, priced offers, checkouts, payments) also serve as capability ids for guests.",
     "apps": ["platform-api", "ota-api", "packages"],
     "related": [
       "booking-reference",
@@ -3682,7 +3684,7 @@
     "term": "Reconciliation",
     "aliases": ["booking.reconcile", "reconcile", "reconcile_until"],
     "category": "travel",
-    "definition": "The OTA worker's search for an Amadeus order whose create answer was lost (a [[supplier-timeout]]): the booking stays `pending` with `reconcile_until`, and the worker reads the OTA's booking queue (Queue List) and orders by reference, matching the remark `VELEXIS <reference>`, instead of ever retrying order creation blindly. A found order is recorded, a not-found Stripe booking fails and its authorisation is voided, and the rest go to [[reconciliation-review]].",
+    "definition": "The OTA worker's search for an Amadeus order whose create answer was lost (a [[supplier-timeout]]): the booking stays `pending` with `reconcile_until`, and the worker reads the OTA's booking queue (Queue List) and orders by reference, matching the remark `VELEXIS <reference>`, instead of ever retrying order creation blindly. A found order is recorded, a not-found Stripe booking fails and its authorisation is voided, and the rest go to [[reconciliation-review]]. Not to be confused with the platform's [[reconciliation-role]], Velexis staff who work the supplier side of bookings that Velexis supplies.",
     "apps": ["ota-api", "ota-admin"],
     "related": [
       "supplier-timeout",
@@ -3691,7 +3693,8 @@
       "velexis-remark",
       "booking",
       "payment-intent",
-      "reconciler"
+      "reconciler",
+      "reconciliation-role"
     ],
     "see": [
       "ota/backend/src/bookings/reconcile.service.ts",
@@ -3712,6 +3715,28 @@
       "ota/docs/runbooks/supplier-timeout-and-reconciliation.md"
     ],
     "classOf": "BusinessFlow"
+  },
+  {
+    "id": "reconciliation-role",
+    "term": "Reconciliation role",
+    "aliases": ["platform_staff_roles", "psr_", "reconciliation staff", "role holder"],
+    "category": "identity",
+    "definition": "The Velexis staff role that works the [[supply-ledger]] and the [[supply-case]]s and opens one booking that Velexis supplies at a time through the [[support-handoff]] (PADR-0021 items 2 and 4). It is not platform admin: a platform admin grants it, and each grant is a row of `platform.platform_staff_roles` (`psr_…`, platform migration `0007`, PBE-090) with who granted it, when and why (5 to 500 characters), and who revoked it and when. A revoke ends the row, which stays as the history; an account holds the role at most once at a time and may get it again after a revoke. Nothing writes the table yet: PBE-091 adds the grants and the guard that reads the current grant on every request. The table's columns, its prefix, the role's value `reconciliation`, the bounds of the reason and the one current grant per account and role are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it. Not to be confused with the OTA's booking [[reconciliation]].",
+    "apps": ["platform-api", "platform-admin", "ota-api"],
+    "related": [
+      "supply-ledger",
+      "supply-case",
+      "support-handoff",
+      "support-caller",
+      "platform-admin-account",
+      "staff-action"
+    ],
+    "see": [
+      "platform/backend/migrations/platform/0007_add_reconciliation_tables.sql",
+      "platform/docs/adr/0021-reconciliation-role-ledger-and-cases.md",
+      "platform/docs/data-model.md"
+    ],
+    "classOf": "PlatformRole"
   },
   {
     "id": "record-locator",
@@ -4455,7 +4480,7 @@
     "term": "Shopping on behalf",
     "aliases": ["/shopping", "Shopping"],
     "category": "product",
-    "definition": "The OTA admin's `/shopping` page for staff on the phone with a customer: raw, read-only Amadeus flight offers, availability, branded fares and price confirmation at net prices, each raw read audited by the API. Nothing is stored or booked; booking on behalf of a customer is deferred. Since OBE-106 only an OTA with an active Amadeus connection of its own may use it (`403 FEATURE_DISABLED` otherwise).",
+    "definition": "The OTA admin's `/shopping` page for staff on the phone with a customer: raw, read-only Amadeus flight offers, availability, branded fares and price confirmation at net prices, each raw read audited by the API. Nothing is stored or booked; booking on behalf of a customer is deferred. Since OBE-106 only an OTA with an active Amadeus connection of its own may use it (`403 FEATURE_DISABLED` otherwise), and since OAD-024 the OTA admin lists it only for such an OTA: `/shopping` shows \"Not available for this OTA\" to any other.",
     "apps": ["ota-admin", "ota-api"],
     "related": [
       "audited-read",
@@ -4609,7 +4634,7 @@
     "term": "Staff action",
     "aliases": ["console audit", "console audit row", "staff_actions"],
     "category": "data",
-    "definition": "The console's audit row in `tenant_<key>.staff_actions`, written by the OTA API for every state-changing console call, every refused one and every [[audited-read]]: actor and role, target, reason, redacted before/after, outcome (`succeeded`, `failed` or `denied`), [[request-id]], IP and user agent. It answers who did what in an OTA's console. Since OBE-196 the support interface of Velexis staff's reconciliation role writes rows too, with the actor `platform_staff` (the Velexis platform account, shown as Velexis support), so the OTA sees what Velexis support did on its bookings; tenant migration `0008` lets the actor CHECKs take it ([[support-handoff]]).",
+    "definition": "The console's audit row in `tenant_<key>.staff_actions`, written by the OTA API for every state-changing console call, every refused one and every [[audited-read]]: actor and role, target, reason, redacted before/after, outcome (`succeeded`, `failed` or `denied`), [[request-id]], IP and user agent. It answers who did what in an OTA's console. Since OBE-196 the support interface of Velexis staff's [[reconciliation-role|reconciliation role]] writes rows too, with the actor `platform_staff` (the Velexis platform account, shown as Velexis support), so the OTA sees what Velexis support did on its bookings; tenant migration `0008` lets the actor CHECKs take it ([[support-handoff]]).",
     "apps": ["ota-api", "ota-admin"],
     "related": [
       "audited-read",
@@ -4620,7 +4645,8 @@
       "console-scope",
       "redact-payload",
       "support-handoff",
-      "support-caller"
+      "support-caller",
+      "reconciliation-role"
     ],
     "see": ["ota/backend/src/console/staff-actions.writer.ts"],
     "classOf": "LogRecord"
@@ -5124,7 +5150,7 @@
       "wallet reading"
     ],
     "category": "travel",
-    "definition": "Velexis's own account with a supplier other than Amadeus, one per supplier and environment (`platform.supplier_accounts`, `sac_…`, platform migration `0006`, PBE-079): host, partner id, the partner key and a Signature V2 key id and secret (envelope ciphertexts under one key id), status, the wallet's currency, floor and warning level, and the Velexis [[supply-source]] it sells through. Each balance read of its wallet is a row of `platform.supplier_wallet_readings` (`swr_…`; outcome `balance`, `rejected` or `unavailable`). The OTA role reads the columns an adapter needs and the wallet's currency, never the floor, the warning level or a balance; no use case writes either table yet (PBE-084, PBE-087), and the platform's `secrets:rewrap` already moves the account's two secrets together. The two tables (PADR-0020 item 13), the `sac_` prefix (the lead's ruling S9) and the currency column (S14) are Proposed (lead); accepted with the owner's go for wave 72 on 2026-11-28 (ADR-0030 item 26). The `swr_` prefix, the Signature V2 pair, one main account per supplier and environment, the link to a Velexis supply source only, the readings' three outcomes and the host column are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.",
+    "definition": "Velexis's own account with a supplier other than Amadeus, one per supplier and environment (`platform.supplier_accounts`, `sac_…`, platform migration `0006`, PBE-079): host, partner id, the partner key and a Signature V2 key id and secret (envelope ciphertexts under one key id), status, the wallet's currency, floor and warning level, and the Velexis [[supply-source]] it sells through. Each balance read of its wallet is a row of `platform.supplier_wallet_readings` (`swr_…`; outcome `balance`, `rejected` or `unavailable`). The OTA role reads the columns an adapter needs and the wallet's currency, never the floor, the warning level or a balance; no use case writes either table yet (PBE-084, PBE-087), and the platform's `secrets:rewrap` already moves the account's two secrets together. The two tables (PADR-0020 item 13), the `sac_` prefix (the lead's ruling S9) and the currency column (S14) are Proposed (lead); accepted with the owner's go for wave 72 on 2026-11-28 (ADR-0030 item 26). The `swr_` prefix, the Signature V2 pair, one main account per supplier and environment, the link to a Velexis supply source only, the readings' three outcomes and the host column are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it. 2026-11-28: accepted with the owner's go for wave 73 (\"keep the proposals\").",
     "apps": ["platform-api", "ota-api", "packages"],
     "related": [
       "supply-source",
@@ -5224,6 +5250,35 @@
     "classOf": "ErrorType"
   },
   {
+    "id": "supply-case",
+    "term": "Supply case",
+    "aliases": ["platform.supply_cases", "supply_cases", "supply_case_events", "scs_", "sce_", "case event"],
+    "category": "operations",
+    "definition": "One supplier-side question on one booking that Velexis supplies, worked by the [[reconciliation-role]] (`platform.supply_cases`, `scs_…`, platform migration `0007`, PBE-090; PADR-0021 item 8): its kind (`paid_not_ticketed`, `cancel_request`, `schedule_change`, `non_refundable` or `order_unknown`), its state (`open`, `taken`, `quoted`, `submitted`, `outcome_recorded` or `closed`), when it opened, its due time (empty until PBE-094 sets it), who took it and when, and when it was escalated. A case finds its supplier order through the booking's [[supply-ledger]] row; only an `order_unknown` case stores one, by its outcome (`found` with the order number, or `no_order`). Each step is an append-only row of `platform.supply_case_events` (`sce_…`): the step, the actor (`account`, `system` or `ota`), the time, an amount with its currency and a note of 1 to 2,000 characters; the platform role may not update or delete those rows. Nothing writes the cases yet: PBE-092 opens them from the OTA backend's messages and PBE-094 works them. The cases are PADR-0021 item 8 (Proposed (lead); accepted with the owner's go for wave 73 on 2026-11-28, ADR-0030 item 26); the columns, the prefixes, the kinds, states, steps, actors, opening key and outcome values and the bounds of a note are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it.",
+    "apps": ["platform-api", "platform-admin"],
+    "related": ["reconciliation-role", "supply-ledger", "support-handoff", "staff-action"],
+    "see": [
+      "platform/backend/migrations/platform/0007_add_reconciliation_tables.sql",
+      "platform/docs/adr/0021-reconciliation-role-ledger-and-cases.md",
+      "platform/docs/data-model.md"
+    ],
+    "classOf": "DomainObject"
+  },
+  {
+    "id": "supply-ledger",
+    "term": "Supply ledger",
+    "aliases": ["platform.supply_ledger", "supply_ledger", "sld_", "ledger row"],
+    "category": "data",
+    "definition": "The platform's record of supplier orders: one row per supplier order of a booking that Velexis supplies (`platform.supply_ledger`, `sld_…`, platform migration `0007`, PBE-090; PADR-0021 item 6). A row holds the OTA, the environment, the booking's id and reference (as values: no platform key reaches a tenant schema), the [[supply-source]]'s supply id, the supplier's order number, the OTA's cost price, the expected and the reported debit and the reimbursements (each with its currency), the date of each fact and the highest fact sequence applied; its status is the kind of the last fact (`created`, `paid`, `ticketed`, `cancelled` or `reimbursed`). The order number is unique per OTA and environment, and no traveller's name, contact or document is stored. Only the platform reads or writes it, and nothing writes it yet: PBE-092 will keep it from the OTA backend's facts on the queue. The ledger is PADR-0021 item 6 (Proposed (lead); accepted with the owner's go for wave 73 on 2026-11-28, ADR-0030 item 26); its columns, prefix, statuses, dates per fact, CHECKs and unique key are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it.",
+    "apps": ["platform-api"],
+    "related": ["supply-case", "reconciliation-role", "supply-source", "supplier-account"],
+    "see": [
+      "platform/backend/migrations/platform/0007_add_reconciliation_tables.sql",
+      "platform/docs/data-model.md"
+    ],
+    "classOf": "PlatformTable"
+  },
+  {
     "id": "supply-source",
     "term": "Supply source",
     "aliases": [
@@ -5244,7 +5299,8 @@
       "supplier-account",
       "live-preconditions",
       "onboarding-checklist",
-      "velexis-amadeus-account"
+      "velexis-amadeus-account",
+      "supply-ledger"
     ],
     "see": [
       "platform/backend/migrations/platform/0005_add_supplier_registry.sql",
@@ -5263,7 +5319,7 @@
       "sk_pad_"
     ],
     "category": "security",
-    "definition": "The fifth kind of OTA API caller (OBE-196): the platform admin's server with `PLATFORM_ADMIN_SERVICE_KEY` in `X-Api-Key`, accepted only on a direct loopback connection without `X-Forwarded-For` or `X-Forwarded-Host`, like the [[service-key]], whose value it must not share (the API refuses to start). It reaches the tag `Support` alone (`x-scope: support`, paths under `/internal/support/v1/`), with `X-Velexis-Environment` and the role holder's [[end-user-headers]]: the caller guard refuses it every other route with `403 SCOPE_NOT_ALLOWED` (`support_only`) and the scope guard refuses every other caller the tag (`support_operation`). No app calls it yet (PAD-022). The path, the scope value, the key format `sk_pad_` + 48 hex characters and the refusal to start are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.",
+    "definition": "The fifth kind of OTA API caller (OBE-196): the platform admin's server with `PLATFORM_ADMIN_SERVICE_KEY` in `X-Api-Key`, accepted only on a direct loopback connection without `X-Forwarded-For` or `X-Forwarded-Host`, like the [[service-key]], whose value it must not share (the API refuses to start). It reaches the tag `Support` alone (`x-scope: support`, paths under `/internal/support/v1/`), with `X-Velexis-Environment` and the role holder's [[end-user-headers]]: the caller guard refuses it every other route with `403 SCOPE_NOT_ALLOWED` (`support_only`) and the scope guard refuses every other caller the tag (`support_operation`). No app calls it yet (PAD-022). The path, the scope value, the key format `sk_pad_` + 48 hex characters and the refusal to start are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it. 2026-11-28: accepted with the owner's go for wave 73 (\"keep the proposals\").",
     "apps": ["ota-api", "platform-admin", "deploy"],
     "related": [
       "service-key",
@@ -5296,9 +5352,17 @@
       "Velexis support"
     ],
     "category": "security",
-    "definition": "The one-time grant through which a holder of Velexis staff's reconciliation role opens one booking of an OTA (PADR-0021): the platform stores `support:handoff:<sha256>` for 60 seconds (`createSupportHandoff`, PBE-093, still to come) and the [[support-caller]] redeems it with `redeemSupportHandoff`, which takes it with `GETDEL`, checks its OTA, environment, booking and the account's [[staff-deny-cut-off]], and answers a support token `sst_…` kept as `support:session:<sha256>` for 15 minutes. Every refused handoff answers the same `401 UNAUTHENTICATED` (a booking the OTA does not have in that environment answers `404`), and a redeem writes the [[staff-action]] `support.handoff_redeemed` with the actor `platform_staff` (the platform account, no e-mail, no role), shown to the OTA as \"Velexis support\". The handoff key is the lead's ruling S17 (Proposed (lead); accepted with the owner's go for wave 72 on 2026-11-28, ADR-0030 item 26); the `sho_` and `sst_` formats, the key `support:session:`, the 15 minutes, the one `401` and the actor's name and form are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it.",
+    "definition": "The one-time grant through which a holder of Velexis staff's [[reconciliation-role|reconciliation role]] opens one booking of an OTA (PADR-0021): the platform stores `support:handoff:<sha256>` for 60 seconds (`createSupportHandoff`, PBE-093, still to come) and the [[support-caller]] redeems it with `redeemSupportHandoff`, which takes it with `GETDEL`, checks its OTA, environment, booking and the account's [[staff-deny-cut-off]], and answers a support token `sst_…` kept as `support:session:<sha256>` for 15 minutes. Every refused handoff answers the same `401 UNAUTHENTICATED` (a booking the OTA does not have in that environment answers `404`), and a redeem writes the [[staff-action]] `support.handoff_redeemed` with the actor `platform_staff` (the platform account, no e-mail, no role), shown to the OTA as \"Velexis support\". The handoff key is the lead's ruling S17 (Proposed (lead); accepted with the owner's go for wave 72 on 2026-11-28, ADR-0030 item 26); the `sho_` and `sst_` formats, the key `support:session:`, the 15 minutes, the one `401` and the actor's name and form are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it. 2026-11-28: accepted with the owner's go for wave 73 (\"keep the proposals\").",
     "apps": ["ota-api", "platform-api", "platform-admin", "ota-admin"],
-    "related": ["support-caller", "staff-action", "staff-deny-cut-off", "portal-token", "reconciliation"],
+    "related": [
+      "support-caller",
+      "staff-action",
+      "staff-deny-cut-off",
+      "portal-token",
+      "reconciliation",
+      "reconciliation-role",
+      "supply-case"
+    ],
     "see": [
       "ota/backend/src/support/support-sessions.ts",
       "ota/backend/src/support/support.service.ts",

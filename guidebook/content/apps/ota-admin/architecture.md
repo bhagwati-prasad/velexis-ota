@@ -34,7 +34,8 @@ components
 | `repo:ota/admin/src/lib/permissions.ts` | `STAFF_PERMISSIONS`, `ROLE_PERMISSIONS`, `LIVE_ROLES`, `can()`, `canOpenEnvironment()` |
 | `repo:ota/admin/src/lib/errors.ts` | `VelexisError` code → admin message; `isSupplierNotFound`; field errors → form state |
 | `repo:ota/admin/src/lib/action-state.ts` | `ActionState`, `withNextActionKey` / `keepsActionKey` (the [[action-key]] rule), `useActionKey` |
-| `repo:ota/admin/src/app/(console)/layout.tsx` | Shell: OTA name, navigation by permission, environment switch/badge, live colours, [[billing-notice]], "This OTA is suspended" |
+| `repo:ota/admin/src/lib/supplier-tools.ts` | The Amadeus tools (OAD-024): `hasAmadeusTools` (does `console.auth.me`'s `tenant.supplierTools` list `amadeus`; a missing member means no) and `SupplierToolsUnavailable`, the "Not available for this OTA" state that PNR lookup, Queues, a queue, Shopping and Supplier log render before any call of their own |
+| `repo:ota/admin/src/app/(console)/layout.tsx` | Shell: OTA name, navigation by permission (and, for PNR lookup, Queues, Shopping and Supplier log, by `hasAmadeusTools`, OAD-024), environment switch/badge, live colours, [[billing-notice]], "This OTA is suspended" |
 | `repo:ota/admin/src/app/(console)/env-actions.ts` | `switchEnvironment`, `resetEnvironment` |
 | `repo:ota/admin/src/app/(console)/bookings/` | List (`views.ts` URL model and saved views, `filters.tsx`, `bookings-table.tsx`) and detail (`page.tsx` reads per tab, `sections.tsx`, `actions.ts`, `action-rules.ts`, dialogs) |
 | `repo:ota/admin/src/app/(console)/pnr/` | Lookup page, import dialog, `actions.ts` (`importBooking`, `searchCustomers`, `readRawOrders`, `readRawOrder`) |
@@ -258,6 +259,7 @@ static security headers.
 |---|---|
 | Which role sees what (matrix, LIVE roles) | `repo:ota/admin/src/lib/permissions.ts` (and the API's guard; scope §1.3) |
 | Navigation entries and their permission | `repo:ota/admin/src/components/console-nav.tsx` |
+| Which OTAs see the Amadeus tools, the "Not available for this OTA" state | `repo:ota/admin/src/lib/supplier-tools.ts`, `repo:ota/admin/src/components/console-nav.tsx`, API `repo:ota/backend/src/console/amadeus-tools.guard.ts` |
 | Shell, suspended page, billing notice | `repo:ota/admin/src/app/(console)/layout.tsx`, `repo:ota/admin/src/components/billing-banner.tsx`, `repo:ota/admin/src/components/env-banner.tsx` |
 | SSO hand-off, its error pages | `repo:ota/admin/src/app/sso/route.ts`, `repo:ota/admin/src/lib/auth-routes.ts` |
 | Cookies, refresh margin (60 s), `requireStaff` | `repo:ota/admin/src/lib/session.ts`, `repo:ota/admin/src/middleware.ts`, `repo:ota/admin/src/lib/refresh-dedup.ts` |

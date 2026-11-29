@@ -32,7 +32,7 @@
       "title": "Finance",
       "actor": "Finance",
       "body": "Open a captured Stripe payment.",
-      "expect": "Refund offered; no booking actions; supplier log readable."
+      "expect": "Refund offered; no booking actions; supplier log readable for an OTA with an active Amadeus connection of its own (OAD-024: on the Velexis account the menu has no Supplier log and `/supplier-log` shows \"Not available for this OTA\")."
     }
   ]
 }

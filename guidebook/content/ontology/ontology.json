@@ -5659,6 +5659,34 @@
       "term": "supplier-account"
     },
     {
+      "id": "table-platform-staff-roles",
+      "label": "platform.platform_staff_roles",
+      "class": "PlatformTable",
+      "app": "platform-api",
+      "term": "reconciliation-role"
+    },
+    {
+      "id": "table-platform-supply-ledger",
+      "label": "platform.supply_ledger",
+      "class": "PlatformTable",
+      "app": "platform-api",
+      "term": "supply-ledger"
+    },
+    {
+      "id": "table-platform-supply-cases",
+      "label": "platform.supply_cases",
+      "class": "PlatformTable",
+      "app": "platform-api",
+      "term": "supply-case"
+    },
+    {
+      "id": "table-platform-supply-case-events",
+      "label": "platform.supply_case_events",
+      "class": "PlatformTable",
+      "app": "platform-api",
+      "term": "supply-case"
+    },
+    {
       "id": "tool-pkfare-stub",
       "label": "PKFare recorder @velexis/pkfare-stub (pnpm pkfare:record)",
       "class": "Tool",
@@ -16921,6 +16949,66 @@
       "subject": "kek-local-v1",
       "property": "encryptsDataIn",
       "object": "table-platform-supplier-accounts"
+    },
+    {
+      "subject": "table-platform-staff-roles",
+      "property": "containedIn",
+      "object": "schema-platform"
+    },
+    {
+      "subject": "app-platform-api",
+      "property": "owns",
+      "object": "table-platform-staff-roles"
+    },
+    {
+      "subject": "table-platform-supply-ledger",
+      "property": "containedIn",
+      "object": "schema-platform"
+    },
+    {
+      "subject": "app-platform-api",
+      "property": "owns",
+      "object": "table-platform-supply-ledger"
+    },
+    {
+      "subject": "table-platform-supply-cases",
+      "property": "containedIn",
+      "object": "schema-platform"
+    },
+    {
+      "subject": "app-platform-api",
+      "property": "owns",
+      "object": "table-platform-supply-cases"
+    },
+    {
+      "subject": "table-platform-supply-case-events",
+      "property": "containedIn",
+      "object": "schema-platform"
+    },
+    {
+      "subject": "app-platform-api",
+      "property": "owns",
+      "object": "table-platform-supply-case-events"
+    },
+    {
+      "subject": "table-platform-staff-roles",
+      "property": "referencesTable",
+      "object": "table-platform-accounts"
+    },
+    {
+      "subject": "table-platform-supply-ledger",
+      "property": "referencesTable",
+      "object": "table-platform-tenants"
+    },
+    {
+      "subject": "table-platform-supply-cases",
+      "property": "referencesTable",
+      "object": "table-platform-tenants"
+    },
+    {
+      "subject": "table-platform-supply-case-events",
+      "property": "referencesTable",
+      "object": "table-platform-supply-cases"
     },
     {
       "subject": "app-packages",

@@ -93,7 +93,8 @@ today is `redeemSupportHandoff` (`POST /internal/support/v1/tenants/{tenantId}/b
 trades a one-time [[support-handoff]] for a support token of one booking. Nothing calls it yet: the platform API's
 handoff (PBE-093) and the platform admin's Reconciliation area (PAD-022) are still to come. The path, the scope value
 `support`, the token formats and the key format `sk_pad_…` are Proposed (lead), made after the owner's go for wave 72
-and named in the wave's report, where the owner may change it.
+and named in the wave's report, where the owner may change it. 2026-11-28: accepted with the owner's go for wave 73
+("keep the proposals").
 
 Keys: `pk_test_…`/`pk_live_…` (publishable, browser-safe, optional allowed origins) and `sk_test_…`/`sk_live_…`
 (secret, server only) with [[key-scope|scopes]] `storefront` (default; refused on console operations), `console` (needs

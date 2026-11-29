@@ -110,7 +110,14 @@
       "label": "amadeus",
       "group": "integr",
       "kind": "lib",
-      "detail": "`src/supply/adapters/amadeus`: the only Amadeus caller: connection resolver, token provider, rate limiter, call context, error mapper; its calls go to the `supplier_requests` log through the common call log of `src/supply` (OBE-111)."
+      "detail": "`src/supply/adapters/amadeus`: the only Amadeus caller: connection resolver, token provider, rate limiter, call context, error mapper; the adapter's capability declaration (`amadeus.adapter.ts`, OBE-112) and its offer reader (`offer-reader.ts`, `parseOffer`, OBE-118); its calls go to the `supplier_requests` log through the common call log of `src/supply` (OBE-111)."
+    },
+    {
+      "id": "supply",
+      "label": "supply",
+      "group": "integr",
+      "kind": "lib",
+      "detail": "`src/supply`: the ingestion engine's first parts. The supply registry (`registry/`, OBE-112: the sources that are on for a tenant and an environment, a supplier's adapter and its capabilities), provided by `SupplyModule`, which no module imports yet, `app.module.ts` included; the offer readers (`readers/`, OBE-118), through which shopping, bookings and payments read a stored offer by its row's supplier without importing the adapter (the three arrows into this node are those imports); the interface's types (`interface/`) and the common call log."
     },
     {
       "id": "console",
@@ -186,6 +193,16 @@
     { "from": "jobs", "to": "account", "label": "erasure", "kind": "async" },
     { "from": "provisioning", "to": "tenancy", "label": "", "kind": "sync" },
     { "from": "amadeus", "to": "tenancy", "label": "connections", "kind": "sync" },
+    {
+      "from": "supply",
+      "to": "amadeus",
+      "label": "declaration, connection read, offer reader",
+      "kind": "sync"
+    },
+    { "from": "supply", "to": "tenancy", "label": "platform cache", "kind": "sync" },
+    { "from": "shopping", "to": "supply", "label": "offer readers", "kind": "sync" },
+    { "from": "bookings", "to": "supply", "label": "offer readers", "kind": "sync" },
+    { "from": "payments", "to": "supply", "label": "offer readers", "kind": "sync" },
     { "from": "common", "to": "tenancy", "label": "guards", "kind": "sync" }
   ]
 }

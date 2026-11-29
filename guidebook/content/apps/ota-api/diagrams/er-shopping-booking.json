@@ -2,7 +2,7 @@
   "id": "er-shopping-booking",
   "type": "er",
   "title": "Tenant schema: search → checkout → booking → money",
-  "caption": "The core of every tenant_<key> schema (ota/backend/migrations/tenant/0001_baseline.sql + 0002-0005 and 0007). Searches and offers are purged when they expire unless a checkout still references a priced offer (RESTRICT); bookings, payments, refunds and events are kept. Only key columns are shown.",
+  "caption": "The core of every tenant_<key> schema (ota/backend/migrations/tenant/0001_baseline.sql + 0002-0005, 0007 and 0009). Searches and offers are purged when they expire unless a checkout still references a priced offer (RESTRICT); bookings, payments, refunds and events are kept. Only key columns are shown.",
   "entities": [
     {
       "id": "flight_searches",

@@ -66,7 +66,8 @@ platform-er
   `0005_add_supplier_registry.sql` (PBE-078: `suppliers`, `supplier_environments`, [[supply-source|`supply_sources`]],
   `supply_source_ids`, the connections' sources and switches), `0006_add_supplier_accounts.sql` (PBE-079: Velexis's
   [[supplier-account|`supplier_accounts`]] and `supplier_wallet_readings`), `0007_add_reconciliation_tables.sql`
-  (PBE-090: `platform_staff_roles`, `supply_ledger`, `supply_cases` and the append-only `supply_case_events`),
+  (PBE-090: [[reconciliation-role|`platform_staff_roles`]], [[supply-ledger|`supply_ledger`]],
+  [[supply-case|`supply_cases`]] and the append-only `supply_case_events`),
   repeatable `R__ota_read_access.sql`; the next free number is `0008`) and the structure of `reference`
   (`repo:platform/backend/migrations/reference`; data loaded by `pnpm db:seed:reference`). It reads
   `reference.currencies`, `countries`, `time_zones`. It has **no** privilege on tenant schemas - `tenantTx` belongs to
@@ -80,12 +81,16 @@ platform-er
   level or a balance, and nothing of `supplier_wallet_readings`, `0006`); nothing else (billing, settlements,
   sessions, tokens, outbox, events, submissions and the reconciliation tables of `0007` stay private). The OTA
   backend reads none of the registry and account columns yet (OBE-146).
-- **Conventions.** Ids are `<prefix>_<ULID>` (`acc_`, `ten_`, `job_`, `key_`, `eml_`, `stl_`, `ssr_`, `sac_`, `swr_`…,
+- **Conventions.** Ids are `<prefix>_<ULID>` (`acc_`, `ten_`, `job_`, `key_`, `eml_`, `stl_`, `ssr_`, `sac_`, `swr_`,
+  and since PBE-090 `psr_`, `sld_`, `scs_` and `sce_` of the reconciliation tables…,
   `repo:platform/backend/src/common/ids.ts`; `swr_` is Proposed (lead), made after the owner's go for wave 72 and
-  named in the wave's report, where the owner may change it); statuses are `text` + `CHECK` lists; money is `numeric(12,2)` +
-  `char(3)` currency, computed with decimal.js; mutable aggregates carry `version` (PATCH takes `If-Match`); every
-  state change writes its audit row **in the same transaction** and publishes invalidations and enqueues jobs
-  **after** the commit (`runInTransaction` of `repo:platform/backend/src/common/redis/invalidation.publisher.ts`).
+  named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73
+  ("keep the proposals"); the four prefixes of PBE-090 are Proposed (lead), made after the owner's go for wave 73 and
+  named in the wave's report, where the owner may change it); statuses are `text` + `CHECK` lists; money is
+  `numeric(12,2)` + `char(3)` currency, computed with decimal.js; mutable aggregates carry `version` (PATCH takes
+  `If-Match`); every state change writes its audit row **in the same transaction** and publishes invalidations and
+  enqueues jobs **after** the commit (`runInTransaction` of
+  `repo:platform/backend/src/common/redis/invalidation.publisher.ts`).
 - **Secrets at rest.** [[envelope-encryption]] with associated data `platform.<table>.<column>:<row id>`: MFA secrets,
   Amadeus client secrets, the partner key and Signature V2 secret of a [[supplier-account]] (one key id for both, so
   `secrets:rewrap` moves them together), Stripe keys, bank details, e-mail secret links, the one-time key reveal.

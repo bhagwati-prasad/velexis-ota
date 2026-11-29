@@ -44,14 +44,14 @@
       "label": "(console)/layout.tsx",
       "group": "app",
       "kind": "ui",
-      "detail": "Shell: navigation by `can()`, TEST/LIVE switch, billing notice, suspended page."
+      "detail": "Shell: navigation by `can()` and, for the Amadeus tools, by `hasAmadeusTools` (`lib/supplier-tools.ts`, OAD-024), TEST/LIVE switch, billing notice, suspended page."
     },
     {
       "id": "pages",
       "label": "Pages (RSC)",
       "group": "app",
       "kind": "ui",
-      "detail": "Dashboard, bookings, PNR, queues, shopping, payments, customers, settings, supplier log, portal links."
+      "detail": "Dashboard, bookings, PNR, queues, shopping, payments, customers, settings, supplier log, portal links. PNR, queues, shopping and supplier log are Amadeus tools: without `tenant.supplierTools` they render \"Not available for this OTA\" before any call, and a booking has no Amadeus order tab (OAD-024)."
     },
     {
       "id": "actions",
