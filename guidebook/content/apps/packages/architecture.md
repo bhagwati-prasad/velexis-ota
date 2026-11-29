@@ -117,7 +117,8 @@ er-ciphertext-columns
   (`platform-tenant-events`, `-emails`, `-stripe-events`, `-domains`, `-connections`, `-settlements`, `-maintenance`)
   and the eight OTA queues (`ota-tenant-ops`, `ota-stripe-events`, `-payments`, `-bookings`, `-ticketing`,
   `-notifications`, `-documents`, `-maintenance`); channel [[vx-invalidate]] with types `tenant`, `domain`, `api_key`,
-  `connection`, `membership`, `account`, `amadeus_account`, `plan`. Tests use Redis databases 1–15
+  `connection`, `membership`, `account`, `amadeus_account`, `plan`, and the supply registry's `supplier`,
+  `supplier_account`, `supply_source` (X-061). Tests use Redis databases 1–15
   (`1 + VITEST_POOL_ID % 15`); the e2e stack uses database 15 (`E2E_REDIS_DB`, 1 to 15).
 - **Scratch databases.** `velexis_test_tpl_<runId>` and its clones, `velexis_e2e_<runId>`, `velexis_codegen_<pid>`,
   `velexis_dbtest_<random>`, `velexis_perf_<ts>` — all created as `velexis_test_admin`, never on the VM.

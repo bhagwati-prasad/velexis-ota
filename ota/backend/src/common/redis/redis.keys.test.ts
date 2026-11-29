@@ -28,6 +28,9 @@ const FAMILY_ID = "sfm_01M4TA7H8J9K0M1N2P3Q4R5S6T";
 const STAFF_ID = "stf_01M4TA8V9W0X1Y2Z3A4B5C6D7E";
 const HASH = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
 const CUSTOMER_ID = "cus_01M4TA9B0C1D2E3F4G5H6J7K8M";
+const SUPPLY_SOURCE_ID = "ssr_01M4TAAN1P2Q3R4S5T6V7W8X9Y";
+const SUPPLIER_ACCOUNT_ID = "sac_01M4TABZ2A3B4C5D6E7F8G9H0J";
+const SUPPLY_ID = "sup_7K3QX9M2V8TB4N6H";
 
 /** Arguments for every builder. Typed by the builder names, so a new builder does not compile until it is listed. */
 const SAMPLES: Readonly<Record<RedisKeyBuilderName, readonly unknown[]>> = {
@@ -37,6 +40,11 @@ const SAMPLES: Readonly<Record<RedisKeyBuilderName, readonly unknown[]>> = {
   apiKey: ["pk_live_3fA9x2"],
   member: [ACCOUNT_ID, TENANT_ID],
   conn: ["amadeus", TENANT_ID, "test"],
+  connSupply: [TENANT_ID, "live"],
+  supplier: ["pkfare", "test"],
+  supplySource: [SUPPLY_SOURCE_ID],
+  supplyId: [SUPPLY_ID],
+  supplierAccount: [SUPPLIER_ACCOUNT_ID],
   amadeusAccount: [AMADEUS_ACCOUNT_ID],
   amadeusToken: [AMADEUS_ACCOUNT_ID, "live", 1799],
   amadeusTokenLock: [CONNECTION_ID, "test"],
@@ -72,6 +80,12 @@ const EXPECTED: Readonly<Record<RedisKeyBuilderName, Omit<RedisKey, "key"> & { r
   apiKey: { key: "apikey:pk_live_3fA9x2", ttlSeconds: 60, kind: "shared", negativeTtlSeconds: 10 },
   member: { key: `member:${ACCOUNT_ID}:${TENANT_ID}`, ttlSeconds: 60, kind: "shared" },
   conn: { key: `conn:amadeus:${TENANT_ID}:test`, ttlSeconds: 60, kind: "shared" },
+  // X-061: the supply registry's platform rows, 60 s each.
+  connSupply: { key: `conn:supply:${TENANT_ID}:live`, ttlSeconds: 60, kind: "shared" },
+  supplier: { key: "supplier:pkfare:test", ttlSeconds: 60, kind: "shared" },
+  supplySource: { key: `supply:src:${SUPPLY_SOURCE_ID}`, ttlSeconds: 60, kind: "shared" },
+  supplyId: { key: `supply:id:${SUPPLY_ID}`, ttlSeconds: 60, kind: "shared" },
+  supplierAccount: { key: `supplier:acct:${SUPPLIER_ACCOUNT_ID}`, ttlSeconds: 60, kind: "credential" },
   amadeusAccount: { key: `amadeus:acct:${AMADEUS_ACCOUNT_ID}`, ttlSeconds: 60, kind: "credential" },
   amadeusToken: { key: `amadeus:token:${AMADEUS_ACCOUNT_ID}:live`, ttlSeconds: 1739, kind: "credential" },
   amadeusTokenLock: { key: `amadeus:tokenlock:${CONNECTION_ID}:test`, ttlSeconds: 10, kind: "credential" },
@@ -235,6 +249,41 @@ describe("redisKeys", () => {
     expect(Object.isFrozen(redisKeys)).toBe(true);
   });
 
+  it("[X-061 AC2] lists the five keys of the supply registry, each with its prefix and a lifetime of 60 s", () => {
+    const SUPPLY_REGISTRY: ReadonlyArray<[RedisKeyBuilderName, string, string, number]> = [
+      ["connSupply", "conn:supply:", "conn:supply:<tenantId>:<env>", 60],
+      ["supplier", "supplier:", "supplier:<supplierId>:<env>", 60],
+      ["supplySource", "supply:src:", "supply:src:<sourceId>", 60],
+      ["supplierAccount", "supplier:acct:", "supplier:acct:<id>", 60],
+      ["supplyId", "supply:id:", "supply:id:<supplyId>", 60],
+    ];
+    for (const [name, prefix, pattern, ttlSeconds] of SUPPLY_REGISTRY) {
+      const build = redisKeys[name] as unknown as ((...values: unknown[]) => RedisKey) & { pattern: string };
+      const key = build(...SAMPLES[name]);
+
+      expect(build.pattern, name).toBe(pattern);
+      expect(key.key.startsWith(prefix), `${name}: ${key.key}`).toBe(true);
+      expect(key.ttlSeconds, name).toBe(ttlSeconds);
+      expect(key.negativeTtlSeconds, name).toBeUndefined();
+    }
+    // One key per tenant and environment, per supplier and environment, per source, account and id.
+    const keys = [
+      redisKeys.connSupply(TENANT_ID, "test").key,
+      redisKeys.connSupply(TENANT_ID, "live").key,
+      redisKeys.connSupply(OTHER_TENANT_ID, "test").key,
+      redisKeys.conn("amadeus", TENANT_ID, "test").key,
+      redisKeys.supplier("pkfare", "test").key,
+      redisKeys.supplier("pkfare", "live").key,
+      redisKeys.supplier("amadeus", "test").key,
+      redisKeys.supplySource(SUPPLY_SOURCE_ID).key,
+      redisKeys.supplySource("ssr_01M4TAAN1P2Q3R4S5T6V7W8X9Z").key,
+      redisKeys.supplierAccount(SUPPLIER_ACCOUNT_ID).key,
+      redisKeys.supplyId(SUPPLY_ID).key,
+      redisKeys.supplyId("sup_7K3QX9M2V8TB4N6J").key,
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
   it("keeps the tenants and environments of tenant data apart", () => {
     const keys = [
       redisKeys.sf(TENANT_ID, "test", "en").key,
@@ -290,6 +339,33 @@ describe("redisKeys", () => {
         () => redisKeys.customerAccess(TENANT_ID, "test", BOOKING_ID),
         /redisKeys\.customerAccess: customerId must be a customer id/,
       ],
+      // X-061: each part of the supply registry's keys is the id of its own kind.
+      [() => redisKeys.connSupply(ACCOUNT_ID, "test"), /redisKeys\.connSupply: tenantId must be a tenant id/],
+      [
+        () => redisKeys.connSupply(TENANT_ID, "prod" as never),
+        /redisKeys\.connSupply: env must be one of test, live/,
+      ],
+      [() => redisKeys.supplier("PKFare", "test"), /redisKeys\.supplier: supplierId must be a supplier id/],
+      [() => redisKeys.supplier("pkfare:live", "test"), /supplierId must be a supplier id/],
+      [() => redisKeys.supplier("p", "test"), /supplierId must be a supplier id/],
+      [
+        () => redisKeys.supplier("pkfare", "production" as never),
+        /redisKeys\.supplier: env must be one of test, live/,
+      ],
+      [
+        () => redisKeys.supplySource(SUPPLIER_ACCOUNT_ID),
+        /redisKeys\.supplySource: supplySourceId must be a supply source id/,
+      ],
+      [() => redisKeys.supplySource(SUPPLY_ID), /supplySourceId must be a supply source id/],
+      [
+        () => redisKeys.supplierAccount(AMADEUS_ACCOUNT_ID),
+        /redisKeys\.supplierAccount: supplierAccountId must be a supplier account id/,
+      ],
+      [() => redisKeys.supplierAccount(SUPPLY_SOURCE_ID), /supplierAccountId must be a supplier account id/],
+      [() => redisKeys.supplyId(SUPPLY_SOURCE_ID), /redisKeys\.supplyId: supplyId must be a supply id/],
+      [() => redisKeys.supplyId("sup_7K3QX9M2V8TB4N6"), /supplyId must be a supply id/],
+      [() => redisKeys.supplyId("sup_7K3QX9M2V8TB4N6I"), /supplyId must be a supply id/],
+      [() => redisKeys.supplyId("sup_7k3qx9m2v8tb4n6h"), /supplyId must be a supply id/],
     ];
     for (const [build, message] of refusals) {
       expect(build, String(message)).toThrow(message);

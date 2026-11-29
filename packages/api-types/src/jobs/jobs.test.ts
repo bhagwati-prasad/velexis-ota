@@ -96,6 +96,10 @@ const TENANT_ID = "ten_01M4T9E68084G7ZWYRD6Z1RV0W";
 const JOB_ID = "job_01M4T9HVE0355QAKGD2AVSQWH2";
 const ACCOUNT_ID = "acc_01M4T98PF0FK6SY9541SJ3EQHB";
 const AMADEUS_ACCOUNT_ID = "ama_01M4DDJ8E0GP1XF3A7QYFR6F0D";
+const SUPPLIER_ACCOUNT_ID = "sac_01M4DDKQ3V8N2Z6YBT1H5GR4WC";
+const SUPPLY_SOURCE_ID = "ssr_01M4DDM7J2XPA9F4QW6E3K8NBV";
+/** A supply id (`sup_` plus 16 characters, PBE-078): the id an OTA sees, never the source's own id. */
+const SUPPLY_ID = "sup_7K3QX9M2V8TB4N6H";
 const CHECKSUM = "cfa4d48672d69c947e5e96c0906d2b55c0df213c9cb38b72f30824ff9ae048cc";
 
 const envelope = {
@@ -679,9 +683,13 @@ describe("@velexis/api-types/jobs vx:invalidate events", () => {
     { v: 1, type: "account", accountId: ACCOUNT_ID },
     { v: 1, type: "amadeus_account", id: AMADEUS_ACCOUNT_ID },
     { v: 1, type: "plan", code: "early_access" },
+    { v: 1, type: "supplier", supplierId: "pkfare", environment: "live" },
+    { v: 1, type: "supplier", supplierId: "amadeus", environment: "test" },
+    { v: 1, type: "supplier_account", id: SUPPLIER_ACCOUNT_ID },
+    { v: 1, type: "supply_source", id: SUPPLY_SOURCE_ID },
   ];
 
-  it("names the channel vx:invalidate and the eight types of platform architecture §6.3", () => {
+  it("names the channel vx:invalidate and the eleven types of platform architecture §6.3 [X-061 AC1]", () => {
     expect(INVALIDATION_CHANNEL).toBe("vx:invalidate");
     expect(INVALIDATION_CONTRACT_VERSION).toBe(1);
     expect([...INVALIDATION_TYPES]).toEqual([
@@ -693,7 +701,11 @@ describe("@velexis/api-types/jobs vx:invalidate events", () => {
       "account",
       "amadeus_account",
       "plan",
+      "supplier",
+      "supplier_account",
+      "supply_source",
     ]);
+    expect(INVALIDATION_TYPES).toHaveLength(11);
     expect(Object.keys(INVALIDATION_EVENT_SCHEMAS)).toEqual([...INVALIDATION_TYPES]);
     expect(INVALIDATION_TYPES.every(isInvalidationType)).toBe(true);
     expect([undefined, "tenants", "", 1].some(isInvalidationType)).toBe(false);
@@ -708,6 +720,36 @@ describe("@velexis/api-types/jobs vx:invalidate events", () => {
       seen.add(event.type);
     }
     expect([...seen]).toEqual([...INVALIDATION_TYPES]);
+  });
+
+  it("[X-061 AC1] validates each event of the supply registry with its ids, and refuses it with an extra property", () => {
+    const union = consumerAjv().compile(INVALIDATION_EVENT_SCHEMA);
+    const events: ReadonlyArray<[InvalidationEvent, string[]]> = [
+      [{ v: 1, type: "supplier", supplierId: "pkfare", environment: "live" }, ["supplierId", "environment"]],
+      [{ v: 1, type: "supplier_account", id: SUPPLIER_ACCOUNT_ID }, ["id"]],
+      [{ v: 1, type: "supply_source", id: SUPPLY_SOURCE_ID }, ["id"]],
+    ];
+    for (const [event, ids] of events) {
+      expect(validateInvalidation(event), event.type).toBe(event);
+      expect(union(event), event.type).toBe(true);
+      expect(INVALIDATION_EVENT_SCHEMAS[event.type]["required"], event.type).toEqual(["v", "type", ...ids]);
+      // An extra property: a row value, or a field of another type.
+      for (const extra of [{ salesEnabled: false }, { tenantId: TENANT_ID }]) {
+        const [field] = Object.keys(extra);
+        const broken = { ...event, ...extra };
+        expect(pathsOf(issuesOf(() => validateInvalidation(broken))), `${event.type} ${field}`).toEqual([
+          `/${field} additionalProperties`,
+        ]);
+        expect(union(broken), `${event.type} ${field}`).toBe(false);
+      }
+      // Each id is required.
+      for (const id of ids) {
+        const { [id]: _missing, ...rest } = event as unknown as Record<string, unknown>;
+        expect(pathsOf(issuesOf(() => validateInvalidation(rest))), `${event.type} without ${id}`).toEqual([
+          `/${id} required`,
+        ]);
+      }
+    }
   });
 
   it("refuses events outside the contract, naming the failing path", () => {
@@ -766,6 +808,67 @@ describe("@velexis/api-types/jobs vx:invalidate events", () => {
         ["/id pattern"],
       ],
       ["an upper-case plan code", { v: 1, type: "plan", code: "Growth" }, ["/code pattern"]],
+      // The supply registry (X-061): ids of the right kind only, and only the ids.
+      [
+        "an upper-case supplier id",
+        { v: 1, type: "supplier", supplierId: "PKFare", environment: "live" },
+        ["/supplierId pattern"],
+      ],
+      [
+        "a supplier id of one character",
+        { v: 1, type: "supplier", supplierId: "p", environment: "live" },
+        ["/supplierId pattern"],
+      ],
+      [
+        "a supplier id with a key separator",
+        { v: 1, type: "supplier", supplierId: "pkfare:live", environment: "live" },
+        ["/supplierId pattern"],
+      ],
+      [
+        "a supplier id over 32 characters",
+        { v: 1, type: "supplier", supplierId: `p${"k".repeat(32)}`, environment: "live" },
+        ["/supplierId pattern"],
+      ],
+      [
+        "an unknown environment",
+        { v: 1, type: "supplier", supplierId: "pkfare", environment: "production" },
+        ["/environment enum"],
+      ],
+      [
+        "a supplier without environment",
+        { v: 1, type: "supplier", supplierId: "pkfare" },
+        ["/environment required"],
+      ],
+      [
+        "a supplier account id of another kind",
+        { v: 1, type: "supplier_account", id: AMADEUS_ACCOUNT_ID },
+        ["/id pattern"],
+      ],
+      [
+        "a supplier account id without its ULID",
+        { v: 1, type: "supplier_account", id: "sac_" },
+        ["/id pattern"],
+      ],
+      [
+        "a supply id in place of the source id",
+        { v: 1, type: "supply_source", id: SUPPLY_ID },
+        ["/id pattern"],
+      ],
+      [
+        "a supplier account id in place of the source id",
+        { v: 1, type: "supply_source", id: SUPPLIER_ACCOUNT_ID },
+        ["/id pattern"],
+      ],
+      [
+        "a source id with a lower-case ULID",
+        { v: 1, type: "supply_source", id: SUPPLY_SOURCE_ID.toLowerCase() },
+        ["/id pattern"],
+      ],
+      [
+        "a source with its stop",
+        { v: 1, type: "supply_source", id: SUPPLY_SOURCE_ID, salesStop: "staff" },
+        ["/salesStop additionalProperties"],
+      ],
     ];
     const union = consumerAjv().compile(INVALIDATION_EVENT_SCHEMA);
     for (const [problem, event, expected] of cases) {
@@ -798,11 +901,20 @@ describe("@velexis/api-types/jobs vx:invalidate events", () => {
           return `amadeus:${event.id}`;
         case "plan":
           return `plan:${event.code}`;
+        case "supplier":
+          return `supplier:${event.supplierId}:${event.environment}`;
+        case "supplier_account":
+          return `supplier:acct:${event.id}`;
+        case "supply_source":
+          return `supply:src:${event.id}`;
       }
     };
     expect(keysOf(validateInvalidation({ v: 1, type: "domain", hostname: "acme.ota.example.com" }))).toBe(
       "host:acme.ota.example.com",
     );
+    expect(
+      keysOf(validateInvalidation({ v: 1, type: "supplier", supplierId: "pkfare", environment: "test" })),
+    ).toBe("supplier:pkfare:test");
     expect(VALID_EVENTS.map(keysOf)).toHaveLength(VALID_EVENTS.length);
   });
 });

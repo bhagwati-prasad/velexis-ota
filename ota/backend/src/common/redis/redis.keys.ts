@@ -14,7 +14,15 @@
 //   revocations, portal tokens, key usage, the per-tenant Amadeus bucket), plus the throttler counters (`rl:*`);
 // - `credential`: the keys of one Amadeus credential set (the Velexis shared account `ama_…` or an OTA-owned
 //   connection `sc_…`), which every OTA on that set shares: tokens, token locks, refused credentials, the
-//   per-credential bucket and the shared account cache (ADR-0012, OADR-0001).
+//   per-credential bucket and the shared account cache (ADR-0012, OADR-0001); and the cache of a Velexis supplier
+//   account of another supplier (`sac_…`, PBE-079), which every OTA on its source shares (X-061).
+//
+// The supply registry's keys (X-061: `conn:supply:`, `supplier:`, `supply:src:`, `supplier:acct:`, `supply:id:`)
+// are platform row caches that OBE-146 reads; the `connection`, `supplier`, `supply_source` and `supplier_account`
+// events delete them (tenancy/platform-cache.ts), except `supply:id:`, which only its TTL ends: a supply id belongs
+// to one source for ever. Their key texts, the kind `credential` of `supplier:acct:` (`shared` for the other four)
+// and caching no "not found" under any of them are Proposed (lead), made after the owner's go for wave 73 and named
+// in the wave's report, where the owner may change it.
 //
 // Builders validate every part they put into a key (ids, environments, host names, hashes), so a key never holds a
 // `:` from user input or a raw secret where a hash belongs. Their errors name the part, never its value.
@@ -109,8 +117,10 @@ export const API_KEY_USED_TTL_SECONDS = DAY;
 
 // ---- Parts -------------------------------------------------------------------------------------------------------
 
+/** One Crockford base32 character (no I, L, O or U). */
+const CROCKFORD = "[0-9A-HJKMNP-TV-Z]";
 /** Crockford base32 ULID, as `newId` of `@velexis/crypto` writes it after the type prefix. */
-const ULID = "[0-9A-HJKMNP-TV-Z]{26}";
+const ULID = `${CROCKFORD}{26}`;
 
 function prefixedId(prefixes: string): RegExp {
   return new RegExp(`^(?:${prefixes})_${ULID}$`);
@@ -125,6 +135,17 @@ const PARTS = {
   checkoutId: { pattern: prefixedId("chk"), rule: "a checkout id (chk_ + ULID)" },
   customerId: { pattern: prefixedId("cus"), rule: "a customer id (cus_ + ULID)" },
   amadeusAccountId: { pattern: prefixedId("ama"), rule: "an Amadeus account id (ama_ + ULID)" },
+  // The supply registry (PBE-078, PBE-079), as the CHECKs of its tables and the invalidation events write them.
+  supplierId: {
+    pattern: /^[a-z][a-z0-9]{1,31}$/,
+    rule: "a supplier id (the CHECK of platform.suppliers.id), e.g. pkfare",
+  },
+  supplySourceId: { pattern: prefixedId("ssr"), rule: "a supply source id (ssr_ + ULID)" },
+  supplierAccountId: { pattern: prefixedId("sac"), rule: "a supplier account id (sac_ + ULID)" },
+  supplyId: {
+    pattern: new RegExp(`^sup_${CROCKFORD}{16}$`),
+    rule: "a supply id (sup_ + 16 Crockford base32 characters)",
+  },
   credentialId: {
     pattern: prefixedId("ama|sc"),
     rule: "a credential set id: the Amadeus account (ama_ + ULID) or the supplier connection (sc_ + ULID)",
@@ -282,6 +303,56 @@ export const redisKeys = Object.freeze({
       ttlSeconds: PLATFORM_CACHE_TTL_SECONDS,
     }),
   ),
+
+  // -- shared: the supply registry's platform rows (X-061; OBE-146 reads them), deleted on `vx:invalidate` -------
+  /**
+   * `conn:supply:<tenantId>:<env>`: a tenant's supply rows of one environment (its connection rows with their
+   * source ids and switches; a source itself is under `supply:src:`, which its own event deletes), deleted by the
+   * tenant's `connection` event, as `conn:<kind>:…` is.
+   */
+  connSupply: builder("shared", "conn:supply:<tenantId>:<env>", (tenantId: string, env: KeyEnvironment) => ({
+    segments: [
+      "conn",
+      "supply",
+      part("connSupply", "tenantId", "tenantId", tenantId),
+      oneOf("connSupply", "env", ENVIRONMENTS, env),
+    ],
+    ttlSeconds: PLATFORM_CACHE_TTL_SECONDS,
+  })),
+  /** `supplier:<supplierId>:<env>`: a supplier's global state in one environment, deleted by its `supplier` event. */
+  supplier: builder("shared", "supplier:<supplierId>:<env>", (supplierId: string, env: KeyEnvironment) => ({
+    segments: [
+      "supplier",
+      part("supplier", "supplierId", "supplierId", supplierId),
+      oneOf("supplier", "env", ENVIRONMENTS, env),
+    ],
+    ttlSeconds: PLATFORM_CACHE_TTL_SECONDS,
+  })),
+  /** `supply:src:<sourceId>`: a supply source with its current id and its stop, deleted by its `supply_source` event. */
+  supplySource: builder("shared", "supply:src:<sourceId>", (supplySourceId: string) => ({
+    segments: ["supply", "src", part("supplySource", "supplySourceId", "supplySourceId", supplySourceId)],
+    ttlSeconds: PLATFORM_CACHE_TTL_SECONDS,
+  })),
+  /**
+   * `supply:id:<supplyId>`: the source of a supply id, current or old. Never invalidated: an id belongs to one source
+   * for ever (a rotation adds an id and keeps the old one), so only the TTL ends the entry.
+   */
+  supplyId: builder("shared", "supply:id:<supplyId>", (supplyId: string) => ({
+    segments: ["supply", "id", part("supplyId", "supplyId", "supplyId", supplyId)],
+    ttlSeconds: PLATFORM_CACHE_TTL_SECONDS,
+  })),
+  /**
+   * `supplier:acct:<id>`: a Velexis supplier account of a supplier other than Amadeus, the columns the OTA role may
+   * read (PBE-079); ciphertext stays encrypted. Deleted by its `supplier_account` event.
+   */
+  supplierAccount: builder("credential", "supplier:acct:<id>", (supplierAccountId: string) => ({
+    segments: [
+      "supplier",
+      "acct",
+      part("supplierAccount", "supplierAccountId", "supplierAccountId", supplierAccountId),
+    ],
+    ttlSeconds: PLATFORM_CACHE_TTL_SECONDS,
+  })),
 
   // -- credential: one Amadeus credential set, shared by every OTA on it (ADR-0012, OADR-0001) -----------------
   /** `amadeus:acct:<id>`: the Velexis shared Amadeus account row; ciphertext stays encrypted. */

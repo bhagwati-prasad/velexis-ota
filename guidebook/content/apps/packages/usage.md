@@ -419,8 +419,11 @@ Airlines spanning several countries have `country_code` NULL by design.
 'vx:ota-tenant-ops:*' | head`. A job id of a provisioning dispatch looks like `job_…-<attempt>`. Watch cache
 invalidation with `REDISCLI_AUTH=dev_redis redis-cli SUBSCRIBE vx:invalidate` while you change a tenant, domain or API
 key in the portal: one message per change with `v` (1), `type` and only the identifying field of that type (`id` for
-`tenant` and `amadeus_account`, `hostname`, `prefix`, `tenantId` for `connection`, `accountId` (+ `tenantId` for
-`membership`), `code` for `plan`); never a name, an e-mail or a secret.
+`tenant`, `amadeus_account`, `supplier_account` and `supply_source`, `hostname`, `prefix`, `tenantId` for `connection`,
+`accountId` (+ `tenantId` for `membership`), `code` for `plan`, `supplierId` and `environment` for `supplier`); never a
+name, an e-mail or a secret. The field names of the supply registry's three events (X-061) are Proposed (lead), made
+after the owner's go for wave 73 and named in the wave's report, where the owner may change it; no mutation publishes
+them yet.
 ```
 
 ```bug-hunt

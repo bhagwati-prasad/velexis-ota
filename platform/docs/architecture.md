@@ -207,13 +207,18 @@ The platform publishes JSON `{ "v": 1, "type": …, …ids }` on the Redis chann
 | `tenant` | `id` | Status, plan, `storefront_environment`, profile change |
 | `domain` | `hostname` | Domain verified, failed, removed, primary changed; `tls_status` changed by the TLS probe (the OTA backend links a custom domain only once its certificate is issued; 2026-11-02, lead decision (2d), PBE-051) |
 | `api_key` | `prefix` | Key revoked, expiry set, origins changed |
-| `connection` | `tenantId` | Any change to the tenant's supplier or payment connection |
+| `connection` | `tenantId` | Any change to the tenant's supplier or payment connection, its per-tenant supply switch included (PBE-082) |
 | `membership` | `accountId`, `tenantId` | Role, status, removal |
 | `account` | `accountId` | Account disabled, locked, MFA changed, password changed (new in this document) |
 | `amadeus_account` | `id` | Shared credentials rotated or disabled; office status changed (new) |
 | `plan` | `code` | Plan limits or features changed (new) |
+| `supplier` | `supplierId`, `environment` | A supplier's global state in one environment changed (`supplier_environments`; PBE-081) |
+| `supplier_account` | `id` (`sac_…`) | A Velexis supplier account was created or changed (`supplier_accounts`; PBE-084) |
+| `supply_source` | `id` (`ssr_…`) | A source's stop was set or lifted (PBE-081's stop function, which PBE-087, PBE-107 and X-066 call too), or its current id was rotated (PBE-080) |
 
 The three new types extend the list of [`docs/mvp/architecture.md` §4](../../docs/mvp/architecture.md#redis-keys-shared-between-the-backends); the OTA plan adds their handlers. Lost messages are covered by the 60 s TTLs.
+
+2026-11-28 (X-061): the last three types are the events of the supply registry (§6.2). An event carries the ids of the changed row only: the supplier's id (as `platform.suppliers.id`) and the environment, or the row's own id, never a supply id (`sup_…`). The OTA backend deletes the one key of each (§6.4), and on `connection` also the tenant's `conn:supply:` keys. No mutation publishes them yet: `test/integration/common/invalidation-coverage.int.test.ts` lists each as pending with the task that adds its first row (`supply_source` PBE-080, `supplier` PBE-081, `supplier_account` PBE-084), and fails for a listed type that has a row. The field names `supplierId` and `environment` of `supplier`, and `id` of the other two, and the patterns of `supplierId` (the CHECK of `platform.suppliers.id`) and `environment` (`test` or `live`), are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it.
 
 ### 6.4 Redis keys shared with the OTA backend
 
@@ -222,6 +227,13 @@ The three new types extend the list of [`docs/mvp/architecture.md` §4](../../do
 | `ptk:<sha256(token)>` | Platform API | OTA API (`GETDEL`) | 60 s | One-time portal token: `{v, accountId, tenantId, membershipId, role, mfa, issuedAt, requestId}` ([PADR-0007](adr/0007-portal-to-ota-admin-sso-token.md)) |
 | `staffdeny:acct:<accountId>` | Platform API | OTA API (staff guard and refresh) | 30 days | Epoch ms cut-off: staff families created before it are revoked. Written on sign out everywhere, password change or reset, MFA reset, account disable (new; refines `staffdeny:<familyId>`). |
 | `apikey:used:<keyId>` | OTA API | Platform worker (`GETDEL`) | 1 day | `{at, ip}` of the last use, flushed every 5 minutes |
+| `conn:supply:<tenantId>:<env>` | OTA backend (cache fill) | OTA backend | 60 s | A tenant's supply rows of one environment; deleted on `connection` (X-061) |
+| `supplier:<supplierId>:<env>` | OTA backend (cache fill) | OTA backend | 60 s | A supplier's global state in one environment; deleted on `supplier` (X-061) |
+| `supply:src:<sourceId>` | OTA backend (cache fill) | OTA backend | 60 s | A supply source with its current id and its stop; deleted on `supply_source` (X-061) |
+| `supplier:acct:<id>` | OTA backend (cache fill, ciphertext stays encrypted) | OTA backend | 60 s | A Velexis supplier account, the columns of §6.2; deleted on `supplier_account` (X-061) |
+| `supply:id:<supplyId>` | OTA backend (cache fill) | OTA backend | 60 s | The source of a supply id, current or old; never invalidated, because an id belongs to one source for ever (X-061) |
+
+The last five rows are caches of the platform's rows in the OTA backend; the platform never writes them, and its events of §6.3 delete all of them but `supply:id:`. OBE-146 adds their readers. Their key texts are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it.
 
 Platform-only keys: `vx:idem:*` (idempotency, 24 h), `vx:stripe:sub:<sub_…>:lock` (the lock of one Stripe subscription's sync, held by the billing event that re-fetches and writes it, 15 s renewed every 5 s while it runs, FIX-W30-PLATFORM, [PADR-0002](adr/0002-stripe-billing-integration.md) item 5), `mfach:<sha256>` (MFA challenge, 5 min), `mfach:<sha256>:attempts` (codes tried against a challenge, 5 min), `mfasetup:<accountId>` (pending TOTP secret, encrypted, 10 min), `mfastep:<accountId>` (last TOTP time step the account used, so each code works once, 90 s), `stripe:oauth:<sha256(state)>` (Connect OAuth state, 10 min), `tlsask:<host>` (positive `ask` answer only, 60 s; negative answers stay in a bounded in-process cache, [PADR-0004](adr/0004-custom-domain-verification.md) item 6), `rl:*` (throttler). All have a TTL, as `noeviction` requires.
 

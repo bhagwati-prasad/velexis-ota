@@ -222,6 +222,11 @@ The platform publishes `{ v: 1, type, …ids }` on the Redis channel `INVALIDATI
 | `account` | `accountId` | `acc_` + ULID |
 | `amadeus_account` | `id` | `ama_` + ULID |
 | `plan` | `code` | the plan code CHECK: `early_access` |
+| `supplier` | `supplierId`, `environment` | the CHECK of `platform.suppliers.id` (`^[a-z][a-z0-9]{1,31}$`): `pkfare`; `test` or `live` |
+| `supplier_account` | `id` | `sac_` + ULID |
+| `supply_source` | `id` | `ssr_` + ULID, never a supply id (`sup_`) |
+
+The last three (X-061) are the events of the supply registry; `ssr_` and `sac_` are prefixes of the platform's `PLATFORM_ID_PREFIXES`, which this package does not import, so `FIELDS` names them as it names `ten_`. Their field names, and the patterns of `supplierId` and `environment`, are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it.
 
 `InvalidationEvent` is the union and narrows on `type`; `INVALIDATION_TYPES` lists the types, `INVALIDATION_EVENT_SCHEMAS` has one closed schema per type, and `INVALIDATION_EVENT_SCHEMA` is the union (`oneOf`) for consumers that compile it themselves.
 
@@ -280,6 +285,8 @@ The generator tests on the full OTA document take about three seconds per run.
 - `[PBE-004 AC2]` `bullmqJobId("job_01HZX", 2)` returns `job_01HZX-2`; invalid ids and attempts throw, and `parseBullmqJobId` reads ids back;
 - `[PBE-004 AC3]` the event union narrows on `name`, and a `tenant.provisioned` without `schemaVersion` does not compile: `// @ts-expect-error` lines checked by `tsc` (`typecheck`, `build`), and the same snippets compiled in the test with the TypeScript compiler API (`TS2339`, `TS2741`, and `TS2322` for a `null` job id);
 - the queue lists hold the eight queues of architecture §5 once each, by consumer; one valid message of every name and one event of every invalidation type validate; more than forty broken messages and events are refused with the expected path and rule; every object of every schema is closed and frozen; errors never contain a value; the schemas are compiled once; the fixtures resolve through `@velexis/api-types/fixtures/jobs/*.json`.
+
+Tests of X-061, in the same file: `[X-061 AC1]` the pinned list names the eleven invalidation types; each event of the supply registry validates with its ids, is refused with an extra property (a row value or another type's field) and without each of its ids, and is refused with an id of another kind (a supply id or a supplier account id as a source id, an Amadeus account id as a supplier account id, an upper-case or over-long supplier id, an unknown environment).
 
 ## Dependencies
 

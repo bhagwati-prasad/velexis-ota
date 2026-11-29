@@ -120,7 +120,7 @@ Redis keys (`repo:platform/backend/src/common/redis/redis-keys.ts`; every key ha
 | `stripe:oauth:<sha256>` | 10 min | Connect OAuth `state` |
 | `tlsask:<host>` | 60 s | Positive TLS ask answers only |
 | `rl:<throttler>:<sha256>` | window | Rate-limit counters |
-| channel `vx:invalidate` | — | `{v:1, type, …ids}` for `tenant`, `domain`, `api_key`, `connection`, `membership`, `account`, `amadeus_account`, `plan` |
+| channel `vx:invalidate` | — | `{v:1, type, …ids}` for `tenant`, `domain`, `api_key`, `connection`, `membership`, `account`, `amadeus_account`, `plan`, and the supply registry's `supplier`, `supplier_account`, `supply_source` (X-061; no mutation publishes them yet, PBE-080, PBE-081 and PBE-084 add the first) |
 
 ## Key flows
 

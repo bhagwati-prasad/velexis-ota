@@ -224,7 +224,7 @@ export function validateInvalidation(event: unknown): InvalidationEvent {
       ? (event as Record<string, unknown>)["type"]
       : undefined;
   // A known type is checked against its own schema, which gives one clear issue per problem; anything else
-  // against the union, without the noise of the eight `oneOf` branches.
+  // against the union, without the noise of its `oneOf` branches, one per type.
   const validate = isInvalidationType(type) ? invalidations.get(type) : undefined;
   if (validate !== undefined) {
     if (!validate(event)) {

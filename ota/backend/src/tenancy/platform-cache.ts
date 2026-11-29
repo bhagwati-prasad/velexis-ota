@@ -33,6 +33,20 @@
 // `tenantkey:` and `host:` hold a tenant id, never the row, so the `tenant` invalidation of a status change reaches
 // every way to a tenant through one key. `invalidate(event)` deletes exactly the keys of an event (`invalidatedKeys`).
 //
+// The supply registry's keys (X-061; redis.keys.ts) have no read-through here yet: OBE-146 adds the readers, which keep
+// each row under its own key so that one event reaches it.
+//
+//   Key                              Holds                                                      Deleted by
+//   conn:supply:<tenantId>:<env>     a tenant's supply rows of one environment                  connection (both envs)
+//   supplier:<supplierId>:<env>      a supplier's global state in one environment               supplier
+//   supply:src:<sourceId>            a supply source, its current id and its stop               supply_source
+//   supplier:acct:<id>               a Velexis supplier account (the OTA role's columns)        supplier_account
+//   supply:id:<supplyId>             the source of a supply id, current or old                  never (its 60 s TTL)
+//
+// `supply:id:` is never invalidated: a supply id belongs to one source for ever (a rotation adds an id and keeps the
+// old one resolving), so a `supply_source` event deletes only `supply:src:`. The key texts are Proposed (lead), made
+// after the owner's go for wave 73 and named in the wave's report, where the owner may change it (redis.keys.ts).
+//
 // A `domain` invalidation also drops the storefront.get entries of the host's tenant, `t:<tenantId>:<env>:sf:*` of
 // both environments (lead decision (2g) of 2026-10-31, second batch, FIX-W38-OTA): they name the tenant's storefront
 // hosts, the primary one and the servable custom domains (storefront/storefront.service.ts), and live 5 minutes. The
@@ -95,8 +109,8 @@ const SCAN_COUNT = 200;
 const REDIS_DOWN: ReadonlySet<string> = new Set(["reconnecting", "close", "end"]);
 
 /**
- * The connection kinds and environments of a tenant: the four `conn:` keys of a `connection` invalidation, and the
- * environments of the storefront.get entries a `domain` invalidation drops.
+ * The connection kinds and environments of a tenant: the four `conn:` keys of a `connection` invalidation (and its
+ * two `conn:supply:` keys), and the environments of the storefront.get entries a `domain` invalidation drops.
  */
 const CONNECTION_KINDS: readonly ConnectionKind[] = ["amadeus", "payment"];
 const ENVIRONMENTS: readonly KeyEnvironment[] = ["test", "live"];
@@ -114,7 +128,9 @@ const only = (...keys: RedisKey[]): InvalidatedKeys => ({ keys, patterns: [] });
  * invalidated: it maps an immutable key to an immutable id, and a cached "not found" lives 10 s. `plan` deletes
  * nothing yet: no cache of the OTA backend holds plan data (nothing reads `platform.plans` before plan-gated
  * features exist); the feature that caches plan rows adds its key here. A `domain` event's storefront.get entries
- * depend on the host's tenant, which `PlatformCache.invalidate` resolves first (see the file header).
+ * depend on the host's tenant, which `PlatformCache.invalidate` resolves first (see the file header). The supply
+ * registry's events (X-061) delete the one key of their row, and `connection` also the tenant's `conn:supply:` keys of
+ * both environments; `supply:id:` is never invalidated (see the file header).
  */
 export function invalidatedKeys(event: InvalidationEvent): InvalidatedKeys {
   switch (event.type) {
@@ -129,6 +145,7 @@ export function invalidatedKeys(event: InvalidationEvent): InvalidatedKeys {
         ...CONNECTION_KINDS.flatMap((kind) =>
           ENVIRONMENTS.map((environment) => redisKeys.conn(kind, event.tenantId, environment)),
         ),
+        ...ENVIRONMENTS.map((environment) => redisKeys.connSupply(event.tenantId, environment)),
       );
     case "membership":
       return only(redisKeys.member(event.accountId, event.tenantId));
@@ -139,6 +156,12 @@ export function invalidatedKeys(event: InvalidationEvent): InvalidatedKeys {
       return only(redisKeys.amadeusAccount(event.id));
     case "plan":
       return only();
+    case "supplier":
+      return only(redisKeys.supplier(event.supplierId, event.environment));
+    case "supplier_account":
+      return only(redisKeys.supplierAccount(event.id));
+    case "supply_source":
+      return only(redisKeys.supplySource(event.id));
   }
 }
 

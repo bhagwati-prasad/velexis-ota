@@ -7,6 +7,10 @@
 // file's rows, each once. A mutation added to the table later fails its row until it publishes its event.
 //
 // What the table does not hold, and where it is proven instead:
+// - The three events of the supply registry (X-061): `supply_source`, `supplier` and `supplier_account` have no
+//   mutation yet. PENDING_TYPES names each with the task that adds its first row (PBE-080, PBE-081, PBE-084); that
+//   task removes its entry, so the list ends empty. The guard below fails for a type with neither a row nor an entry,
+//   and for a listed type that has a row.
 // - `domain` events of the custom domain operations of M5 that are still pending (test/contract/pending-operations.ts):
 //   the guard test below fails once one of them is bound without its row. makeDomainPrimary and removeDomain have
 //   theirs since PBE-049, adminRecheckDomain and adminRemoveDomain since PBE-051; addDomain writes a pending domain,
@@ -94,6 +98,38 @@ const DOMAIN_OPERATIONS: readonly PlatformOperationId[] = [
   "adminRecheckDomain",
   "adminRemoveDomain",
 ];
+
+/**
+ * The invalidation types without a row yet, each with the task that adds its first row and removes the entry here
+ * (X-061 step 4): the list ends empty, and the guard's assertion that every type has a row stays.
+ */
+const PENDING_TYPES: Readonly<Partial<Record<InvalidationType, string>>> = {
+  supply_source: "PBE-080",
+  supplier: "PBE-081",
+  supplier_account: "PBE-084",
+};
+
+/**
+ * The problems of the guard that every invalidation type has a row: a type with neither a row nor a pending entry,
+ * and a pending type that has a row (its task forgot to remove the entry). Empty when the table and the list agree.
+ */
+function typeCoverageProblems(
+  types: readonly InvalidationType[],
+  covered: ReadonlySet<InvalidationType>,
+  pending: Readonly<Partial<Record<InvalidationType, string>>>,
+): string[] {
+  const problems: string[] = [];
+  for (const type of types) {
+    const task = pending[type];
+    if (task === undefined && !covered.has(type)) {
+      problems.push(`${type}: no row in the coverage table`);
+    }
+    if (task !== undefined && covered.has(type)) {
+      problems.push(`${type}: has a row, so ${task} removes it from PENDING_TYPES`);
+    }
+  }
+  return problems;
+}
 
 let t: TestApp;
 let pool: PlatformPool;
@@ -1350,13 +1386,43 @@ describe("the invalidation coverage table", () => {
 
   it("[PBE-036 AC1] covers every invalidation type, and every bound custom domain operation of M5 has its row", () => {
     const covered = new Set<InvalidationType>(COVERAGE.flatMap(({ publishes }) => publishes));
-    expect(INVALIDATION_TYPES.filter((type) => !covered.has(type))).toEqual([]);
+    // Every type has a row, except the pending ones of X-061, which have none yet.
+    expect(
+      INVALIDATION_TYPES.filter((type) => !covered.has(type) && PENDING_TYPES[type] === undefined),
+    ).toEqual([]);
+    expect(typeCoverageProblems(INVALIDATION_TYPES, covered, PENDING_TYPES)).toEqual([]);
     // Once one of the pending ones is bound, its row (and its `domain` events) belongs in the table.
     const pending = new Set<string>(PENDING_OPERATIONS.map(({ operationId }) => operationId));
     const rows = new Set<string>(COVERAGE.map(({ operationId }) => operationId));
     expect(
       DOMAIN_OPERATIONS.filter((operationId) => !pending.has(operationId) && !rows.has(operationId)),
     ).toEqual([]);
+  });
+
+  it("[X-061 AC4] the pending list names each new type with its task, and the guard fails for a listed type that has a row", () => {
+    // Each entry is an invalidation type with the task that adds its first row, the task X-061 step 4 names for it.
+    // An entry goes when its task adds the row; an entry that stays keeps its task.
+    const TASK_OF_X061: Readonly<Record<string, string>> = {
+      supply_source: "PBE-080",
+      supplier: "PBE-081",
+      supplier_account: "PBE-084",
+    };
+    for (const [type, task] of Object.entries(PENDING_TYPES)) {
+      expect(INVALIDATION_TYPES, type).toContain(type);
+      expect(task, type).toMatch(/^PBE-\d{3}$/);
+      expect(task, type).toBe(TASK_OF_X061[type]);
+    }
+    const types: readonly InvalidationType[] = ["tenant", "plan", "supplier"];
+    // Rows and list agree: one type with a row, one listed without a row, one with a row after its entry went.
+    expect(typeCoverageProblems(types, new Set(["tenant", "supplier"]), { plan: "PBE-999" })).toEqual([]);
+    // A listed type that has a row: the task that added the row left its entry.
+    expect(
+      typeCoverageProblems(types, new Set(["tenant", "plan", "supplier"]), { supplier: "PBE-081" }),
+    ).toEqual(["supplier: has a row, so PBE-081 removes it from PENDING_TYPES"]);
+    // A type without a row that the list does not name: an entry removed before its row exists.
+    expect(typeCoverageProblems(types, new Set(["tenant", "supplier"]), {})).toEqual([
+      "plan: no row in the coverage table",
+    ]);
   });
 
   it("[PBE-036 AC1] a row whose mutation publishes nothing fails, and so does one that publishes more than its events", async () => {

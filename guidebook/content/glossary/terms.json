@@ -5891,7 +5891,7 @@
     "term": "Vx invalidate",
     "aliases": ["INVALIDATION_CHANNEL", "cache invalidation event", "invalidation", "vx:invalidate"],
     "category": "engineering",
-    "definition": "The Redis pub/sub channel `vx:invalidate` (`INVALIDATION_CHANNEL` of `@velexis/api-types`) on which the platform publishes `{ v: 1, type, …ids }` after committing a change to a row the OTA backend caches; the types are `tenant`, `domain`, `api_key`, `connection`, `membership`, `account`, `amadeus_account` and `plan`. The OTA API's subscriber drops the matching cache keys at once, and their 60-second TTLs cover a lost message.",
+    "definition": "The Redis pub/sub channel `vx:invalidate` (`INVALIDATION_CHANNEL` of `@velexis/api-types`) on which the platform publishes `{ v: 1, type, …ids }` after committing a change to a row the OTA backend caches; the types are `tenant`, `domain`, `api_key`, `connection`, `membership`, `account`, `amadeus_account` and `plan`, and since X-061 the supply registry's `supplier`, `supplier_account` and `supply_source`. The OTA API's subscriber drops the matching cache keys at once, and their 60-second TTLs cover a lost message.",
     "apps": ["platform-api", "ota-api", "packages"],
     "related": [
       "tenant",

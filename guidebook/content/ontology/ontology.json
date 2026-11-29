@@ -3023,7 +3023,7 @@
     },
     {
       "id": "rk-platform-caches",
-      "label": "tenant:, tenantkey:, host:, apikey:<prefix>, member:, conn:amadeus|payment:, amadeus:acct: (60 s platform row and connection caches)",
+      "label": "tenant:, tenantkey:, host:, apikey:<prefix>, member:, conn:amadeus|payment:, amadeus:acct:, and the supply registry's conn:supply:, supplier:, supply:src:, supplier:acct:, supply:id: (X-061) (60 s platform row and connection caches)",
       "class": "RedisKeyFamily",
       "app": "ota-api",
       "term": "vx-invalidate"

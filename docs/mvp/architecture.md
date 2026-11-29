@@ -212,6 +212,11 @@ Rules from [`decisions.md`](decisions.md) §5 and [ADR-0003](adr/0003-six-compon
 | `apikey:<prefix>` | OTA backend (cache fill) | OTA backend | 60 s | `{type: "api_key", prefix}` |
 | `conn:amadeus:<tenantId>:<env>`, `conn:payment:<tenantId>:<env>` | OTA backend (cache fill, ciphertext stays encrypted) | OTA backend | 60 s | `{type: "connection", tenantId}` |
 | `member:<accountId>:<tenantId>` | OTA backend (cache fill) | OTA backend | 60 s | `{type: "membership", accountId, tenantId}` |
+| `conn:supply:<tenantId>:<env>` | OTA backend (cache fill) | OTA backend (OBE-146) | 60 s | `{type: "connection", tenantId}`: a tenant's supply rows of one environment (X-061) |
+| `supplier:<supplierId>:<env>` | OTA backend (cache fill) | OTA backend (OBE-146) | 60 s | `{type: "supplier", supplierId, environment}`: a supplier's global state (X-061) |
+| `supply:src:<sourceId>` | OTA backend (cache fill) | OTA backend (OBE-146) | 60 s | `{type: "supply_source", id}`: a source, its current id and its stop (X-061) |
+| `supplier:acct:<id>` | OTA backend (cache fill, ciphertext stays encrypted) | OTA backend (OBE-146) | 60 s | `{type: "supplier_account", id}`: a Velexis supplier account (X-061) |
+| `supply:id:<supplyId>` | OTA backend (cache fill) | OTA backend (OBE-146) | 60 s | never: an id belongs to one source for ever, so only the TTL ends the entry (X-061) |
 | `ptk:<sha256>` | Platform backend | OTA backend (`GETDEL`) | 60 s | single use |
 | `support:handoff:<sha256>` | Platform backend (`createSupportHandoff`, PBE-093, `SET … EX 60 NX`) | OTA backend (`redeemSupportHandoff`, OBE-196, `GETDEL`) | 60 s | single use; the key is the lead's ruling S17 (Proposed (lead); accepted with the owner's go for wave 72 on 2026-11-28, ADR-0030 item 26); the value `{v: 1, tenantId, environment, bookingId, accountId, reason, requestId, issuedAt}` and the `sho_` token are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it; the SHA-256 hex of the token names the key, the token itself is never stored |
 | `apikey:used:<keyId>` | OTA backend | Platform worker | 1 day | flushed every 5 minutes |
@@ -221,6 +226,8 @@ Rules from [`decisions.md`](decisions.md) §5 and [ADR-0003](adr/0003-six-compon
 | `amadeus:token:<credId>:<env>`, `amadeus:tokenlock:<credId>:<env>` | OTA backend | OTA backend | `expires_in` − 60 s; lock 10 s | Per credential set, envelope-encrypted, shared by every OTA on the shared account ([ADR-0012](adr/0012-amadeus-account-model.md), [OADR-0001](../../ota/docs/adr/0001-amadeus-client-design.md)) |
 | `rl:amadeus:cred:<credId>:<env>`, `rl:amadeus:ten:<tenantId>:<env>` | OTA backend | OTA backend | 2 s | Token buckets per credential set and per tenant |
 | `t:<tenantId>:<env>:…` | OTA backend | OTA backend | per use | per use (offer caches and other tenant state; db README §5) |
+
+The five keys of the supply registry (X-061), and the fields of their events `supplier`, `supplier_account` and `supply_source` with the patterns of `supplierId` and `environment` ([platform architecture §6.3](../../platform/docs/architecture.md#63-cache-invalidation-vxinvalidate)), are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it.
 
 ### Schema deltas named by the cross-cutting ADRs
 

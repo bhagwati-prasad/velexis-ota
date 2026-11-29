@@ -1,6 +1,7 @@
 // The cache invalidation events on the Redis channel `vx:invalidate` (platform → OTA backend), as TypeScript
 // types and JSON Schemas (platform/docs/architecture.md §6.3, docs/mvp/architecture.md §4 "Redis keys shared
-// between the backends", PADR-0016 item 3). Task PBE-004.
+// between the backends", PADR-0016 item 3). Task PBE-004; X-061 added the three events of the supply registry
+// (`supplier`, `supplier_account`, `supply_source`; PBE-078, PBE-079).
 //
 // The platform publishes one event after the commit of every change to a row the OTA backend caches; the OTA
 // backend deletes the matching cache keys (OBE plan). An event is `{ v: 1, type, …ids }` and nothing else: no
@@ -70,6 +71,39 @@ export interface PlanInvalidation extends InvalidationBase<"plan"> {
   readonly code: string;
 }
 
+/**
+ * A supplier's global state in one environment changed (`platform.supplier_environments`, PBE-081). Key
+ * `supplier:<supplierId>:<env>`. The field names, and their patterns (`supplierId` as the CHECK of
+ * `platform.suppliers.id`, `environment` `test` or `live`), are Proposed (lead), made after the owner's go for wave
+ * 73 and named in the wave's report, where the owner may change it.
+ */
+export interface SupplierInvalidation extends InvalidationBase<"supplier"> {
+  /** The supplier's id in `platform.suppliers`, e.g. `pkfare`. */
+  readonly supplierId: string;
+  /** The environment whose state changed (`platform.supplier_environments.environment`). */
+  readonly environment: "test" | "live";
+}
+
+/**
+ * A Velexis supplier account changed (`platform.supplier_accounts`, PBE-084). Key `supplier:acct:<id>`. The field
+ * name `id` is Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner
+ * may change it.
+ */
+export interface SupplierAccountInvalidation extends InvalidationBase<"supplier_account"> {
+  /** Supplier account id (`sac_` + ULID). */
+  readonly id: string;
+}
+
+/**
+ * A supply source's stop or current id changed (`platform.supply_sources`, `supply_source_ids`; PBE-080, PBE-081).
+ * Key `supply:src:<id>`. The field name `id` is Proposed (lead), made after the owner's go for wave 73 and named in
+ * the wave's report, where the owner may change it.
+ */
+export interface SupplySourceInvalidation extends InvalidationBase<"supply_source"> {
+  /** Supply source id (`ssr_` + ULID), never a supply id (`sup_`). */
+  readonly id: string;
+}
+
 /** Any event on `vx:invalidate`; it narrows on `type`. */
 export type InvalidationEvent =
   | TenantInvalidation
@@ -79,7 +113,10 @@ export type InvalidationEvent =
   | MembershipInvalidation
   | AccountInvalidation
   | AmadeusAccountInvalidation
-  | PlanInvalidation;
+  | PlanInvalidation
+  | SupplierInvalidation
+  | SupplierAccountInvalidation
+  | SupplySourceInvalidation;
 /** The `type` of an invalidation event. */
 export type InvalidationType = InvalidationEvent["type"];
 
@@ -93,6 +130,9 @@ export const INVALIDATION_TYPES = Object.freeze([
   "account",
   "amadeus_account",
   "plan",
+  "supplier",
+  "supplier_account",
+  "supply_source",
 ] as const satisfies readonly InvalidationType[]);
 
 // ---- JSON Schemas -------------------------------------------------------------------------------------------
@@ -129,6 +169,31 @@ const FIELDS = {
     pattern: "^[a-z][a-z0-9_]{1,39}$",
     description: "Plan code, e.g. early_access.",
   },
+  // The supply registry (X-061). `ssr_` (PBE-078) and `sac_` (PBE-079) are prefixes of PLATFORM_ID_PREFIXES in
+  // platform/backend/src/common/ids.ts, which this package does not import, so they are named here as `ten_` is.
+  supplierId: {
+    // The CHECK `suppliers_id_ck` of platform.suppliers (migration 0005). This pattern and the enum of the
+    // environment below are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report,
+    // where the owner may change it.
+    type: "string",
+    pattern: "^[a-z][a-z0-9]{1,31}$",
+    description: "Supplier id (platform.suppliers.id), e.g. pkfare.",
+  },
+  supplyEnvironment: {
+    type: "string",
+    enum: ["test", "live"],
+    description: "Environment of the supply registry: test or live.",
+  },
+  supplierAccountId: {
+    type: "string",
+    pattern: `^sac_${ULID}$`,
+    description: "Velexis supplier account id (sac_ + ULID).",
+  },
+  supplySourceId: {
+    type: "string",
+    pattern: `^ssr_${ULID}$`,
+    description: "Supply source id (ssr_ + ULID).",
+  },
 } as const;
 
 /** The id fields of each invalidation type, with their schemas. */
@@ -141,6 +206,9 @@ const TYPE_FIELDS: Readonly<Record<InvalidationType, Readonly<Record<string, Jso
   account: { accountId: FIELDS.accountId },
   amadeus_account: { id: FIELDS.amadeusAccountId },
   plan: { code: FIELDS.planCode },
+  supplier: { supplierId: FIELDS.supplierId, environment: FIELDS.supplyEnvironment },
+  supplier_account: { id: FIELDS.supplierAccountId },
+  supply_source: { id: FIELDS.supplySourceId },
 };
 
 /** Freezes a schema and everything in it, so a shared schema cannot be changed by one consumer for all. */
@@ -185,6 +253,9 @@ export const INVALIDATION_EVENT_SCHEMAS: Readonly<Record<InvalidationType, JsonS
   account: standaloneSchema("account"),
   amadeus_account: standaloneSchema("amadeus_account"),
   plan: standaloneSchema("plan"),
+  supplier: standaloneSchema("supplier"),
+  supplier_account: standaloneSchema("supplier_account"),
+  supply_source: standaloneSchema("supply_source"),
 });
 
 /** The JSON Schema of {@link InvalidationEvent}: exactly one of the types (`oneOf`). */
