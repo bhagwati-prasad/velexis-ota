@@ -474,8 +474,13 @@ function claimHarness(supplier: string) {
       loads: {},
     },
   };
+  // The row's own `supplier` picks the offer reader (OBE-118: `confirmedOffersOf` reads the row through the reader of
+  // its source, and only Amadeus has one). The supplier the claim writes to the booking is the one `pricedOfferSupplier`
+  // answers (OBE-125). Both read the same column in the database; here they may differ, so the `fake` case proves that
+  // the insert takes the query's answer and not a fixed `amadeus`.
   const pricedRow = {
     id: "prc_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    supplier: "amadeus",
     response,
     lastTicketingDate: null,
     netTotal: "98.47",
