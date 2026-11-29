@@ -11,11 +11,20 @@
 // Search and Price answers are used in order, one per call; a call with none left gets the default: `empty` for
 // Search and `priced` (every offer confirmed as asked) for Price. `prepare` stays pure: it answers what
 // `scriptPrepare` set, `prepared` by default, whatever the calls before it.
+//
+// The booking actions (OBE-114). The adapter interface has no member for them until phase E, so the fake also supplies
+// the step of each one in `steps`, which the engine calls (src/supply/engine/supply-engine.ts): an outcome scripted
+// with `scriptStep`, used in order, else the first outcome of the action's set. Each step records its request.
 import { AppError } from "@velexis/errors";
+import type { BookingAction } from "../../src/supply/engine/actions";
+import type { BookingRequest } from "../../src/supply/engine/hooks";
+import type { BookingAnswer, BookingSteps } from "../../src/supply/engine/supply-engine";
+import { ACTION_OUTCOMES } from "../../src/supply/interface";
 import type {
   NeutralConfirmedOffer,
   NeutralOffer,
   NeutralPricingReply,
+  OutcomeOf,
   PriceCall,
   PriceCallResult,
   PriceQuery,
@@ -77,8 +86,28 @@ export type FakePriceStep = Delayed &
     | { readonly outcome: "sold_out" | "refused" | "unavailable"; readonly error?: AppError }
   );
 
+/** One scripted answer of a booking action's step. */
+export interface FakeActionStep<A extends BookingAction> {
+  readonly outcome: OutcomeOf<A>;
+  readonly error?: AppError;
+  readonly data?: unknown;
+}
+
+/** One call of a booking action's step. */
+export type FakeStepCall = {
+  [A in BookingAction]: {
+    readonly action: `${A}.send`;
+    readonly context: SupplyCallContext;
+    readonly request: BookingRequest;
+    readonly outcome: OutcomeOf<A>;
+    /** A step answers at once, so nothing aborts it. */
+    readonly aborted: false;
+  };
+}[BookingAction];
+
 /** One call the fake received, in order. */
 export type FakeCall =
+  | FakeStepCall
   | { readonly action: "search.prepare"; readonly query: SearchQuery }
   | {
       readonly action: "search.send";
@@ -138,6 +167,8 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
   readonly readers: SupplierReaders;
   readonly search: SearchCall<FakePreparedSearch>;
   readonly price: PriceCall;
+  /** The step of each booking action (see the file header). */
+  readonly steps: Required<BookingSteps>;
   /** Every call received, in order. */
   readonly calls: FakeCall[] = [];
 
@@ -145,6 +176,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
   private preparation: (query: SearchQuery) => SearchPreparation<FakePreparedSearch>;
   private readonly searchSteps: FakeSearchStep[] = [];
   private readonly priceSteps: FakePriceStep[] = [];
+  private readonly actionSteps = new Map<BookingAction, unknown[]>();
 
   constructor(options: FakeAdapterOptions = {}) {
     this.supplier = options.supplier ?? FAKE_SUPPLIER;
@@ -166,6 +198,15 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
       send: (context, request) => this.sendSearch(context, request),
     };
     this.price = { send: (context, query) => this.sendPrice(context, query) };
+    this.steps = {
+      createOrder: (context, request) => this.sendStep("createOrder", context, request),
+      findOrder: (context, request) => this.sendStep("findOrder", context, request),
+      checkPayable: (context, request) => this.sendStep("checkPayable", context, request),
+      requestTicketing: (context, request) => this.sendStep("requestTicketing", context, request),
+      readOrder: (context, request) => this.sendStep("readOrder", context, request),
+      cancelOrRelease: (context, request) => this.sendStep("cancelOrRelease", context, request),
+      serviceRequest: (context, request) => this.sendStep("serviceRequest", context, request),
+    };
   }
 
   get capabilities(): SupplierCapabilities {
@@ -197,6 +238,12 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
   /** Adds Price answers, used in order. */
   scriptPrice(...steps: FakePriceStep[]): this {
     this.priceSteps.push(...steps);
+    return this;
+  }
+
+  /** Adds answers of a booking action's step, used in order. */
+  scriptStep<A extends BookingAction>(action: A, ...steps: FakeActionStep<A>[]): this {
+    this.actionSteps.set(action, [...(this.actionSteps.get(action) ?? []), ...steps]);
     return this;
   }
 
@@ -299,6 +346,23 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
       aborted: waited === "aborted",
     });
     return result;
+  }
+
+  private sendStep<A extends BookingAction>(
+    action: A,
+    context: SupplyCallContext,
+    request: BookingRequest,
+  ): Promise<BookingAnswer<A>> {
+    const scripted = this.actionSteps.get(action)?.shift() as FakeActionStep<A> | undefined;
+    const answer: BookingAnswer<A> = scripted ?? { outcome: ACTION_OUTCOMES[action][0] as OutcomeOf<A> };
+    this.calls.push({
+      action: `${action}.send`,
+      context,
+      request,
+      outcome: answer.outcome,
+      aborted: false,
+    } as FakeStepCall);
+    return Promise.resolve(answer);
   }
 
   private async sendPrice(context: SupplyCallContext, query: PriceQuery): Promise<PriceCallResult> {

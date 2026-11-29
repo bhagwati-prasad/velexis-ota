@@ -1,0 +1,1240 @@
+// The engine core with the fake adapter (OBE-114, its step 7; multi-supplier plan §4.1 and §4.3): routing by row
+// (`unknown-source-refused`), what each hook may and may never do, `money-hooks-cannot-mutate`,
+// `hook-failure-fails-closed` and `hook-failure-never-blocks-servicing`. The last two cover every action of the plan's
+// table between them. The fake supplies the step of each booking action, which the adapter interface has no member
+// for yet. The logger is a stub: a failing hook writes one `supply.hook_failed` event to it and nothing else.
+import { AppError } from "@velexis/errors";
+import type { PinoLogger } from "nestjs-pino";
+import { describe, expect, it, vi } from "vitest";
+import { FakeAdapter, fakeCallContext, fakeOffer } from "../../../test/supply/fake-adapter";
+import type { PlatformCache } from "../../tenancy/platform-cache";
+import type { PlatformReadRepository } from "../../tenancy/platform-read.repository";
+import {
+  SUPPLY_ACTIONS,
+  type NeutralOffer,
+  type PriceQuery,
+  type SearchQuery,
+  type SupplyAction,
+} from "../interface";
+import { SupplyRegistry, UnknownSupplierError, type SupplySource } from "../registry/supply-registry";
+import {
+  ACTION_POLICIES,
+  BOOKING_ACTIONS,
+  HOOKS,
+  type BookingAction,
+  type Hook,
+  type ObservedAction,
+} from "./actions";
+import type {
+  BookingRequest,
+  HookBinding,
+  PricePostActionInput,
+  PricePostActionResult,
+  PricePreActionInput,
+  RefusalResult,
+  SearchPostActionInput,
+  SearchPostActionResult,
+  SearchPostMergeInput,
+  SearchPostMergeResult,
+  SearchPreActionInput,
+  SearchPreActionResult,
+} from "./hooks";
+import { UnknownSourceError, type SourceDirectory } from "./routing";
+import { HOOK_FAILED_EVENT, SupplyEngine, type SearchAnswer } from "./supply-engine";
+
+const A = "fake-a";
+const B = "fake-b";
+/** Words that must never reach the log: a rule's content in an error, a traveller and an amount of a request. */
+const SECRET = "rule 42: block carrier ZZ for Velexis";
+const TRAVELLER = "Traveller-Marker";
+const AMOUNT = "987.65";
+
+const QUERY: SearchQuery = {
+  request: {
+    mode: "simple",
+    originLocationCode: "LHR",
+    destinationLocationCode: "JFK",
+    departureDate: "2027-03-01",
+    adults: 1,
+  } as SearchQuery["request"],
+  currency: "EUR",
+  defaults: { maxResults: 150 },
+  scope: "customer",
+};
+
+function source(supplier: string): SupplySource {
+  return Object.freeze({
+    supplier,
+    supplyId: null,
+    tenantId: "ten_fake",
+    environment: "test",
+    connectionId: `sc_${supplier}`,
+  });
+}
+
+/** A booking action's request, new and writable each time, so that a write that reached it would show. */
+function request(): BookingRequest {
+  return {
+    bookingId: "bkg_engine",
+    amount: { total: AMOUNT, currency: "EUR" },
+    travellers: [{ id: "1", lastName: TRAVELLER }],
+  };
+}
+
+/** A Price query for `offers` as `adapter` stored them. */
+function priceQuery(adapter: FakeAdapter, offers: NeutralOffer[]): PriceQuery {
+  return {
+    offers: offers.map((offer, index) => ({
+      id: `off_${index}`,
+      supplierOfferRef: offer.supplierOfferRef,
+      payload: adapter.payloadOf(offer),
+      travelerIds: offer.travelerPricings.map((pricing) => pricing.travelerId),
+      currency: offer.price.currency,
+    })),
+    body: {},
+    include: [],
+    forceClass: false,
+  };
+}
+
+/**
+ * The engine over two fake sources, A and B, both on, and the bindings given. `off` is a third fake with an adapter
+ * whose source is not on.
+ */
+function harness(bindings: readonly HookBinding[] = []) {
+  const a = new FakeAdapter({ supplier: A });
+  const b = new FakeAdapter({ supplier: B });
+  const off = new FakeAdapter({ supplier: "fake-off" });
+  const adapters = [a, b, off];
+  const directory: SourceDirectory = {
+    sources: vi.fn(() =>
+      Promise.resolve({
+        sources: [source(A), source(B)],
+        notOn: [{ supplier: "fake-off", reason: "connection_not_active" as const }],
+      }),
+    ),
+    adapter: (supplier: string) => {
+      const adapter = adapters.find((candidate) => candidate.supplier === supplier);
+      if (adapter === undefined) {
+        throw new UnknownSupplierError(supplier);
+      }
+      return adapter;
+    },
+  };
+  const logger = { setContext: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+  const engine = new SupplyEngine(directory, bindings, logger as unknown as PinoLogger);
+  return { engine, a, b, off, logger };
+}
+
+const failing = (hook: Hook, action: SupplyAction): HookBinding =>
+  ({
+    name: "failing handler",
+    hook,
+    action,
+    run: () => {
+      throw new Error(SECRET);
+    },
+  }) as unknown as HookBinding;
+
+const searchPre = (run: (input: SearchPreActionInput) => SearchPreActionResult): HookBinding => ({
+  name: "search pre-action",
+  hook: "pre-action",
+  action: "search",
+  run,
+});
+const searchPost = (run: (input: SearchPostActionInput) => SearchPostActionResult): HookBinding => ({
+  name: "search post-action",
+  hook: "post-action",
+  action: "search",
+  run,
+});
+const searchMerge = (run: (input: SearchPostMergeInput) => SearchPostMergeResult): HookBinding => ({
+  name: "search post-merge",
+  hook: "post-merge",
+  action: "search",
+  run,
+});
+const pricePre = (run: (input: PricePreActionInput) => RefusalResult): HookBinding => ({
+  name: "price pre-action",
+  hook: "pre-action",
+  action: "price",
+  run,
+});
+const pricePost = (run: (input: PricePostActionInput) => PricePostActionResult): HookBinding => ({
+  name: "price post-action",
+  hook: "post-action",
+  action: "price",
+  run,
+});
+
+/** `offer` with another total. */
+const repriced = (offer: NeutralOffer | Readonly<NeutralOffer>, total: string): NeutralOffer => ({
+  ...offer,
+  price: { ...offer.price, total, grandTotal: total },
+});
+
+function searched(answer: SearchAnswer): Extract<SearchAnswer, { kind: "searched" }> {
+  if (answer.kind !== "searched") {
+    throw new Error(`expected a searched answer, got ${answer.kind}`);
+  }
+  return answer;
+}
+
+/** A search answer failed closed: every source `failed` with `503 SERVICE_UNAVAILABLE` (or `code`), no offer. */
+function expectClosedSearch(answer: SearchAnswer, code = "SERVICE_UNAVAILABLE"): void {
+  const { sources, offers } = searched(answer);
+  expect(sources.map(({ source: { supplier }, outcome }) => ({ supplier, outcome }))).toEqual([
+    { supplier: A, outcome: "failed" },
+    { supplier: B, outcome: "failed" },
+  ]);
+  for (const entry of sources) {
+    expect(entry.outcome === "failed" && entry.error.code).toBe(code);
+  }
+  expect(offers).toEqual([]);
+}
+
+const ROW_ACTIONS: ReadonlyArray<"price" | BookingAction> = ["price", ...BOOKING_ACTIONS];
+
+/** Runs a by-row action on `row` with the fakes of `h`. */
+function runOnRow(
+  h: ReturnType<typeof harness>,
+  action: "price" | BookingAction,
+  row: { supplier: string | null | undefined },
+): Promise<unknown> {
+  const context = fakeCallContext({ operation: `test.${action}` });
+  return action === "price"
+    ? h.engine.price(context, row, priceQuery(h.b, [fakeOffer()]))
+    : h.engine.run(action, context, row, request());
+}
+
+/** The points of the table where a handler may be bound. */
+const BINDABLE = SUPPLY_ACTIONS.flatMap((action) =>
+  HOOKS.filter((hook) => ACTION_POLICIES[action].hooks[hook] !== "none").map((hook) => ({ action, hook })),
+);
+
+// ---- Routing ---------------------------------------------------------------------------------------------------------
+
+describe("unknown-source-refused", () => {
+  const rows = [
+    { name: "no source", row: { supplier: null }, refused: null },
+    { name: "an absent source", row: { supplier: undefined }, refused: null },
+    { name: "an empty source", row: { supplier: "" }, refused: null },
+    { name: "a source without an adapter", row: { supplier: "fake-gone" }, refused: "fake-gone" },
+  ];
+
+  it.each(ROW_ACTIONS.flatMap((action) => rows.map((row) => ({ action, ...row }))))(
+    "$action: a row with $name is refused before any hook and any adapter step",
+    async ({ action, row, refused }) => {
+      const seen = vi.fn();
+      const h = harness(
+        BINDABLE.filter((point) => point.action === action).map(({ hook }) => ({
+          name: "seen",
+          hook,
+          action,
+          run: seen,
+        })) as unknown as HookBinding[],
+      );
+      const error = await runOnRow(h, action, row).catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(UnknownSourceError);
+      expect((error as UnknownSourceError).supplier).toBe(refused);
+      expect(seen).not.toHaveBeenCalled();
+      expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+    },
+  );
+
+  it.each(ROW_ACTIONS)(
+    "%s goes to the row's source only, and never falls back to another",
+    async (action) => {
+      const h = harness();
+      await runOnRow(h, action, { supplier: B });
+      expect(h.a.calls).toEqual([]);
+      expect(h.b.calls.map((call) => call.action)).toEqual([
+        action === "price" ? "price.send" : `${action}.send`,
+      ]);
+    },
+  );
+
+  it("reaches the source of the row through the registry's adapter look-up", async () => {
+    const a = new FakeAdapter({ supplier: A });
+    const b = new FakeAdapter({ supplier: B });
+    const registry = new SupplyRegistry({} as PlatformCache, {} as PlatformReadRepository, [a, b]);
+    const logger = { setContext: vi.fn(), error: vi.fn() };
+    const engine = new SupplyEngine(registry, [], logger as unknown as PinoLogger);
+    const answer = await engine.run("readOrder", fakeCallContext(), { supplier: B }, request());
+    expect(answer).toEqual({ outcome: "order" });
+    expect(a.calls).toEqual([]);
+    expect(b.callsOf("readOrder.send")).toHaveLength(1);
+    await expect(
+      engine.run("readOrder", fakeCallContext(), { supplier: "amadeus" }, request()),
+    ).rejects.toEqual(new UnknownSourceError("amadeus"));
+  });
+
+  it("gives a hook the row's supply id with its supplier", async () => {
+    const seen = vi.fn();
+    const h = harness([{ name: "seen", hook: "pre-action", action: "checkPayable", run: seen }]);
+    await h.engine.run("checkPayable", fakeCallContext(), { supplier: B, supplyId: "sup_b" }, request());
+    expect(seen.mock.calls[0]?.[0]).toMatchObject({ source: { supplier: B, supplyId: "sup_b" } });
+  });
+
+  it("sends a search to every source of the registry, at once, and answers each in the registry's order", async () => {
+    const h = harness();
+    const offerA = fakeOffer();
+    const offerB = fakeOffer();
+    h.a.scriptSearch({ outcome: "ok", offers: [offerA], delayMs: 5 });
+    h.b.scriptSearch({ outcome: "ok", offers: [offerB] });
+    const answer = searched(await h.engine.search(fakeCallContext(), QUERY));
+    expect(answer.sources.map(({ source: { supplier }, outcome }) => [supplier, outcome])).toEqual([
+      [A, "ok"],
+      [B, "ok"],
+    ]);
+    expect(answer.offers.map(({ source: { supplier }, offer }) => [supplier, offer])).toEqual([
+      [A, offerA],
+      [B, offerB],
+    ]);
+    expect(h.off.calls).toEqual([]);
+  });
+
+  it("answers a source's request problem before anything is sent", async () => {
+    const h = harness();
+    const problem = { path: "/adults", code: "too_many", message: "Too many.", kind: "validation" as const };
+    h.b.scriptPrepare({ kind: "problem", problem });
+    const answer = await h.engine.search(fakeCallContext(), QUERY);
+    expect(answer).toEqual({ kind: "problem", source: source(B), problem });
+    expect([...h.a.callsOf("search.send"), ...h.b.callsOf("search.send")]).toEqual([]);
+  });
+
+  it("refuses an adapter without the call of the action, and a step answering an outcome outside its set", async () => {
+    const h = harness();
+    const bare = { supplier: A, capabilities: h.a.capabilities };
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [source(A)], notOn: [] }), adapter: () => bare },
+      [],
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    await expect(engine.search(fakeCallContext(), QUERY)).rejects.toThrow("has no search call");
+    await expect(engine.price(fakeCallContext(), { supplier: A }, priceQuery(h.a, []))).rejects.toThrow(
+      "has no price call",
+    );
+    await expect(
+      engine.run("cancelOrRelease", fakeCallContext(), { supplier: A }, request()),
+    ).rejects.toThrow("has no step for cancelOrRelease");
+    h.b.scriptStep("readOrder", { outcome: "created" } as never);
+    await expect(h.engine.run("readOrder", fakeCallContext(), { supplier: B }, request())).rejects.toThrow(
+      "answered no readOrder outcome",
+    );
+  });
+
+  it.each([
+    { name: "skipped, which is prepare's answer", outcome: "skipped" },
+    { name: "an outcome of another action", outcome: "created" },
+  ])("refuses a search call that answers $name, and a price call outside its set", async ({ outcome }) => {
+    const odd = {
+      supplier: A,
+      capabilities: new FakeAdapter().capabilities,
+      search: {
+        prepare: () => ({ kind: "prepared" as const, request: {} }),
+        send: () => Promise.resolve({ outcome, reason: "currency", call: null }),
+      },
+      price: { send: () => Promise.resolve({ outcome, error: new AppError("SOLD_OUT"), call: null }) },
+    };
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [source(A)], notOn: [] }), adapter: () => odd },
+      [],
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    await expect(engine.search(fakeCallContext(), QUERY)).rejects.toThrow("answered no search outcome");
+    await expect(
+      engine.price(fakeCallContext(), { supplier: A }, priceQuery(new FakeAdapter(), [])),
+    ).rejects.toThrow("answered no price outcome");
+  });
+});
+
+// ---- What each hook may and may never do -----------------------------------------------------------------------------
+
+describe("the hooks' limits", () => {
+  describe("pre-action", () => {
+    it("may remove a source: it gets no adapter call and answers skipped", async () => {
+      const h = harness([
+        searchPre(({ sources }) => ({ sources: sources.filter(({ supplier }) => supplier === B) })),
+      ]);
+      h.b.scriptSearch({ outcome: "ok", offers: [fakeOffer()] });
+      const answer = searched(await h.engine.search(fakeCallContext(), QUERY));
+      expect(answer.sources[0]).toEqual({ source: source(A), outcome: "skipped", reason: "pre_action" });
+      expect(answer.sources[1]?.outcome).toBe("ok");
+      expect(h.a.calls).toEqual([]);
+    });
+
+    it("gets the sources the registry would call, and the query, read-only", async () => {
+      const seen = vi.fn();
+      const h = harness([searchPre(seen)]);
+      await h.engine.search(fakeCallContext(), QUERY);
+      const [input] = seen.mock.calls[0] as [SearchPreActionInput];
+      expect(input.sources).toEqual([
+        { supplier: A, supplyId: null },
+        { supplier: B, supplyId: null },
+      ]);
+      expect(input.query).toEqual(QUERY);
+      expect(input.query).not.toBe(QUERY);
+      expect(Object.isFrozen(input.query.request) && Object.isFrozen(input.sources[0])).toBe(true);
+      // Who asks, as ids: never the call's signal or another member of the call context.
+      expect(input.call).toEqual({
+        tenantId: "ten_fake",
+        environment: "test",
+        operation: "flights.search",
+        requestId: "req_fake",
+      });
+    });
+
+    it.each([
+      { name: "a source it was not given", extra: { supplier: "fake-c", supplyId: null } },
+      { name: "a switched-off source", extra: { supplier: "fake-off", supplyId: null } },
+    ])("cannot add $name: the search fails closed and the source is never called", async ({ extra }) => {
+      const h = harness([searchPre(({ sources }) => ({ sources: [...sources, Object.freeze(extra)] }))]);
+      expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+      expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+      expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          hook: "pre-action",
+          action: "search",
+          failure: "outside_row",
+          closed: true,
+        }),
+        HOOK_FAILED_EVENT,
+      );
+    });
+
+    it("cannot keep a source twice", async () => {
+      const h = harness([searchPre(({ sources }) => ({ sources: [sources[0], sources[0]] as never }))]);
+      expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+    });
+
+    it("cannot change travellers, dates or amounts: neither by writing to the query nor by handing one back", async () => {
+      for (const binding of [
+        searchPre(({ query }) => {
+          (query.request as { adults: number }).adults = 9;
+          return undefined;
+        }),
+        searchPre(({ query }) => {
+          (query.request as { departureDate: string }).departureDate = "2027-04-01";
+          return undefined;
+        }),
+        searchPre(({ sources, query }) => ({ sources, query: { ...query, currency: "USD" } }) as never),
+      ]) {
+        const h = harness([binding]);
+        expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+        expect(h.a.calls).toEqual([]);
+        expect(QUERY.request).toMatchObject({ adults: 1, departureDate: "2027-03-01" });
+      }
+    });
+
+    it("may refuse the search: every source answers the refusal's error and none is called", async () => {
+      const h = harness([searchPre(() => ({ refuse: new AppError("FEATURE_DISABLED") }))]);
+      expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY), "FEATURE_DISABLED");
+      expect([...h.a.calls, ...h.b.calls]).toEqual([]);
+      expect(h.logger.error).not.toHaveBeenCalled();
+    });
+
+    it("may refuse Price and Create order, before any adapter call", async () => {
+      const refusal = new AppError("SOLD_OUT");
+      const h = harness([
+        pricePre(() => ({ refuse: refusal })),
+        { name: "refuse", hook: "pre-action", action: "createOrder", run: () => ({ refuse: refusal }) },
+      ]);
+      expect(
+        await h.engine.price(fakeCallContext(), { supplier: B }, priceQuery(h.b, [fakeOffer()])),
+      ).toEqual({
+        outcome: "refused",
+        error: refusal,
+        call: null,
+      });
+      expect(await h.engine.run("createOrder", fakeCallContext(), { supplier: B }, request())).toEqual({
+        outcome: "not_sent",
+        error: refusal,
+      });
+      expect(h.b.calls).toEqual([]);
+    });
+
+    it("runs every handler of a refusing point in the order bound, until one refuses", async () => {
+      const refusal = new AppError("SOLD_OUT");
+      const seen: string[] = [];
+      const h = harness([
+        pricePre(() => void seen.push("price 1")),
+        pricePre(() => (seen.push("price 2"), { refuse: refusal })),
+        pricePre(() => void seen.push("price 3")),
+        { name: "first", hook: "pre-action", action: "createOrder", run: () => void seen.push("order 1") },
+        {
+          name: "second",
+          hook: "pre-action",
+          action: "createOrder",
+          run: () => (seen.push("order 2"), { refuse: refusal }),
+        },
+      ]);
+      const priced = await h.engine.price(fakeCallContext(), { supplier: B }, priceQuery(h.b, [fakeOffer()]));
+      expect(priced).toMatchObject({ outcome: "refused", error: refusal });
+      const created = await h.engine.run("createOrder", fakeCallContext(), { supplier: B }, request());
+      expect(created).toEqual({ outcome: "not_sent", error: refusal });
+      expect(seen).toEqual(["price 1", "price 2", "order 1", "order 2"]);
+      expect(h.b.calls).toEqual([]);
+    });
+
+    it.each([
+      { name: "an error that is not the public error", refuse: { code: "SOLD_OUT", message: SECRET } },
+      { name: "a rule's text", refuse: SECRET },
+    ])("refuses only with a public error: a refusal with $name is outside its row", async ({ refuse }) => {
+      const h = harness([pricePre(() => ({ refuse }) as never)]);
+      const answer = await h.engine.price(fakeCallContext(), { supplier: B }, priceQuery(h.b, [fakeOffer()]));
+      expect(answer).toMatchObject({ outcome: "unavailable", error: { code: "SERVICE_UNAVAILABLE" } });
+      expect(h.b.calls).toEqual([]);
+      expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ hook: "pre-action", action: "price", failure: "outside_row" }),
+        HOOK_FAILED_EVENT,
+      );
+      expect(JSON.stringify(h.logger.error.mock.calls)).not.toContain(SECRET);
+    });
+
+    it("reads a refusal once: what a getter answers later never becomes the action's error", async () => {
+      const refusal = new AppError("SOLD_OUT");
+      let reads = 0;
+      const h = harness([
+        {
+          name: "getter",
+          hook: "pre-action",
+          action: "createOrder",
+          run: () => ({
+            get refuse() {
+              reads += 1;
+              return reads === 1 ? refusal : SECRET;
+            },
+          }),
+        } as unknown as HookBinding,
+      ]);
+      expect(await h.engine.run("createOrder", fakeCallContext(), { supplier: B }, request())).toEqual({
+        outcome: "not_sent",
+        error: refusal,
+      });
+    });
+
+    it("on Price, only refuses: it cannot remove or replace the row's source", async () => {
+      const h = harness([pricePre(() => ({ sources: [] }) as never)]);
+      const answer = await h.engine.price(fakeCallContext(), { supplier: B }, priceQuery(h.b, [fakeOffer()]));
+      expect(answer).toMatchObject({
+        outcome: "unavailable",
+        error: { code: "SERVICE_UNAVAILABLE" },
+        call: null,
+      });
+      expect(h.b.calls).toEqual([]);
+    });
+
+    it("sees no stored payload of an offer to price", async () => {
+      const seen = vi.fn();
+      const h = harness([pricePre(seen)]);
+      const offer = fakeOffer();
+      await h.engine.price(fakeCallContext(), { supplier: B }, priceQuery(h.b, [offer]));
+      const [input] = seen.mock.calls[0] as [PricePreActionInput];
+      expect(input.query.offers).toEqual([
+        { id: "off_0", supplierOfferRef: offer.supplierOfferRef, travelerIds: ["1"], currency: "EUR" },
+      ]);
+    });
+
+    it.each([
+      {
+        name: "the request's options",
+        write: (query: PricePreActionInput["query"]) => {
+          (query.body as { travelers?: unknown }).travelers = [{ id: "2" }];
+        },
+      },
+      {
+        name: "an offer's travellers",
+        write: (query: PricePreActionInput["query"]) => {
+          (query.offers[0]?.travelerIds as string[]).push("2");
+        },
+      },
+    ])(
+      "cannot write to $name on Price: the copy it gets is frozen, and Price answers unavailable",
+      async ({ write }) => {
+        const h = harness([pricePre(({ query }) => void write(query))]);
+        const query = priceQuery(h.b, [fakeOffer()]);
+        const answer = await h.engine.price(fakeCallContext(), { supplier: B }, query);
+        expect(answer).toMatchObject({ outcome: "unavailable", error: { code: "SERVICE_UNAVAILABLE" } });
+        expect(h.b.calls).toEqual([]);
+        expect(query.body).toEqual({});
+        expect(query.offers[0]?.travelerIds).toEqual(["1"]);
+      },
+    );
+  });
+
+  describe("post-action", () => {
+    it("runs once per supplier result, and may drop offers and adjust a price on Search", async () => {
+      const seen: string[] = [];
+      const one = fakeOffer();
+      const two = fakeOffer();
+      const three = fakeOffer();
+      const h = harness([
+        searchPost(({ source: { supplier }, offers }) => {
+          seen.push(supplier);
+          return supplier === A
+            ? { offers: [repriced(offers[0] as NeutralOffer, "420.00"), offers[2] as NeutralOffer] }
+            : undefined;
+        }),
+      ]);
+      h.a.scriptSearch({ outcome: "ok", offers: [one, two, three] });
+      h.b.scriptSearch({ outcome: "ok", offers: [fakeOffer()] });
+      const answer = searched(await h.engine.search(fakeCallContext(), QUERY));
+      expect(seen.sort()).toEqual([A, B]);
+      const [atA] = answer.sources;
+      if (atA?.outcome !== "ok") {
+        throw new Error("expected ok");
+      }
+      expect(atA.dropped).toBe(1);
+      expect(atA.offers.map(({ offer }) => [offer.supplierOfferRef, offer.price.total])).toEqual([
+        [one.supplierOfferRef, "420.00"],
+        [three.supplierOfferRef, "400.00"],
+      ]);
+      // The stored payload stays the supplier's; an offer without a change is the adapter's own.
+      expect(atA.offers[0]?.payload).toEqual(h.a.payloadOf(one));
+      expect(atA.offers[1]?.offer).toBe(three);
+      expect(answer.offers.map(({ source: { supplier } }) => supplier)).toEqual([A, A, B]);
+      expect(answer.offers[0]?.offer.price.total).toBe("420.00");
+    });
+
+    it("answers empty for a source whose offers it all drops", async () => {
+      const h = harness([searchPost(() => ({ offers: [] }))]);
+      h.a.scriptSearch({ outcome: "ok", offers: [fakeOffer(), fakeOffer()], unreadable: 1 });
+      const answer = searched(await h.engine.search(fakeCallContext(), QUERY));
+      expect(answer.sources[0]).toMatchObject({ outcome: "empty", unreadable: 1, dropped: 2 });
+    });
+
+    it("runs on a source's ok answer only, and passes its other answers on as they came", async () => {
+      const seen = vi.fn();
+      const h = harness([searchPost(seen)]);
+      h.a.scriptSearch({ outcome: "empty", unreadable: 2 });
+      h.b.scriptSearch({ outcome: "failed" });
+      const { sources } = searched(await h.engine.search(fakeCallContext(), QUERY));
+      expect(sources[0]).toMatchObject({ outcome: "empty", unreadable: 2, dropped: 0 });
+      expect(sources[1]).toMatchObject({ outcome: "failed", error: { code: "SUPPLIER_UNAVAILABLE" } });
+      expect(seen).not.toHaveBeenCalled();
+    });
+
+    it("cannot add to an array of the offers it gets: the copy is frozen, and the search fails closed", async () => {
+      const h = harness([
+        searchPost(({ offers }) => {
+          (offers[0]?.validatingAirlineCodes as string[]).push("XX");
+          return undefined;
+        }),
+      ]);
+      const offer = fakeOffer();
+      h.a.scriptSearch({ outcome: "ok", offers: [offer] });
+      expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+      expect(offer.validatingAirlineCodes).toEqual(["ZZ"]);
+    });
+
+    it("cannot change in place an offer that a handler before it repriced: the search fails closed", async () => {
+      const h = harness([
+        searchPost(({ offers }) => ({
+          offers: offers.map((offer) => repriced(offer as NeutralOffer, "420.00")),
+        })),
+        searchPost(({ offers }) => {
+          (offers[0] as unknown as { validatingAirlineCodes: string[] }).validatingAirlineCodes = ["XX"];
+          (offers[0]?.price as { currency: string }).currency = "USD";
+          return undefined;
+        }),
+      ]);
+      h.a.scriptSearch({ outcome: "ok", offers: [fakeOffer()] });
+      expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+      expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ hook: "post-action", action: "search", source: A, failure: "threw" }),
+        HOOK_FAILED_EVENT,
+      );
+    });
+
+    it("keeps a frozen copy of what a handler hands back: the handler's later writes change nothing", async () => {
+      let mine: NeutralOffer | undefined;
+      const h = harness([
+        searchPost(({ offers }) => {
+          mine = structuredClone(repriced(offers[0] as NeutralOffer, "420.00"));
+          return { offers: [mine] };
+        }),
+      ]);
+      h.a.scriptSearch({ outcome: "ok", offers: [fakeOffer()] });
+      const answer = searched(await h.engine.search(fakeCallContext(), QUERY));
+      (mine as { price: { currency: string } }).price.currency = "USD";
+      (mine?.itineraries[0]?.segments[0] as { carrierCode: string }).carrierCode = "XX";
+      const offer = answer.offers[0]?.offer;
+      expect(offer?.price).toEqual({ ...fakeOffer().price, total: "420.00", grandTotal: "420.00" });
+      expect(offer?.itineraries[0]?.segments[0]?.carrierCode).toBe("ZZ");
+      expect(Object.isFrozen(offer?.price)).toBe(true);
+    });
+
+    it("treats a result that throws when read as outside its row: one event, and the search fails closed", async () => {
+      const h = harness([
+        searchPost(() => ({
+          get offers(): never {
+            throw new Error(SECRET);
+          },
+        })),
+      ]);
+      h.a.scriptSearch({ outcome: "ok", offers: [fakeOffer()] });
+      expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+      expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ hook: "post-action", action: "search", source: A, failure: "outside_row" }),
+        HOOK_FAILED_EVENT,
+      );
+      expect(JSON.stringify(h.logger.error.mock.calls)).not.toContain(SECRET);
+    });
+
+    const changes: ReadonlyArray<{ name: string; change: (offers: readonly NeutralOffer[]) => unknown[] }> = [
+      {
+        name: "change a flight's carrier",
+        change: ([first]) => [{ ...first, validatingAirlineCodes: ["XX"] }],
+      },
+      {
+        name: "change a segment's time",
+        change: ([first]) => {
+          const offer = structuredClone(first) as unknown as {
+            itineraries: Array<{ segments: Array<{ departure: { at: string } }> }>;
+          };
+          (offer.itineraries[0]?.segments[0] as { departure: { at: string } }).departure.at =
+            "2027-03-01T11:00:00";
+          return [offer];
+        },
+      },
+      { name: "add an offer", change: (offers) => [...offers, fakeOffer()] },
+      { name: "reorder offers", change: (offers) => [...offers].reverse() },
+      { name: "keep an offer twice", change: ([first]) => [first, first] },
+      {
+        name: "change a currency",
+        change: ([first]) => [{ ...first, price: { ...first?.price, currency: "USD" } }],
+      },
+      {
+        name: "write a price as a number",
+        change: ([first]) => [{ ...first, price: { ...first?.price, total: 420 } }],
+      },
+      {
+        name: "write a base as a number",
+        change: ([first]) => [{ ...first, price: { ...first?.price, base: 300 } }],
+      },
+      {
+        name: "write a fee's amount as a number",
+        change: ([first]) => [
+          { ...first, price: { ...first?.price, fees: [{ type: "SUPPLIER", amount: 5 }] } },
+        ],
+      },
+      {
+        name: "add a member to the price",
+        change: ([first]) => [{ ...first, price: { ...first?.price, net: "380.00" } }],
+      },
+      { name: "hand back something else", change: () => ["offers"] },
+    ];
+
+    it.each(changes)("cannot $name on Search: the search fails closed", async ({ change }) => {
+      const h = harness([
+        searchPost(({ offers }) => ({ offers: change(offers as NeutralOffer[]) as never })),
+      ]);
+      h.a.scriptSearch({ outcome: "ok", offers: [fakeOffer(), fakeOffer()] });
+      h.b.scriptSearch({ outcome: "ok", offers: [fakeOffer()] });
+      expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+      expect(h.logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ hook: "post-action", action: "search", failure: "outside_row" }),
+        HOOK_FAILED_EVENT,
+      );
+    });
+
+    it("keeps each source's call record in a closed search", async () => {
+      const h = harness([searchPost(() => ({ offers: [fakeOffer()] }))]);
+      h.a.scriptSearch({ outcome: "ok", offers: [fakeOffer()] });
+      const { sources } = searched(await h.engine.search(fakeCallContext(), QUERY));
+      expect(sources.map((entry) => entry.outcome === "failed" && entry.call !== null)).toEqual([true, true]);
+    });
+
+    it("may adjust the price of a priced offer, and leaves the supplier's answer as it came", async () => {
+      const h = harness([
+        pricePost(({ offers }) => ({
+          offers: offers.map((offer) => repriced(offer as NeutralOffer, "425.50")),
+        })),
+      ]);
+      const one = fakeOffer();
+      const two = fakeOffer();
+      const answer = await h.engine.price(fakeCallContext(), { supplier: B }, priceQuery(h.b, [one, two]));
+      if (answer.outcome !== "priced") {
+        throw new Error("expected priced");
+      }
+      expect(answer.pricedOffer.offers.map(({ parsed }) => parsed.price.total)).toEqual(["425.50", "425.50"]);
+      expect(answer.pricedOffer.offers.map(({ payload }) => payload)).toEqual([
+        h.b.payloadOf(one),
+        h.b.payloadOf(two),
+      ]);
+      expect(JSON.stringify(answer.response)).not.toContain("425.50");
+    });
+
+    it("cannot change in place a priced offer that a handler before it repriced: Price answers unavailable", async () => {
+      const h = harness([
+        pricePost(({ offers }) => ({
+          offers: offers.map((offer) => repriced(offer as NeutralOffer, "425.50")),
+        })),
+        pricePost(({ offers }) => {
+          (offers[0]?.price as { currency: string }).currency = "USD";
+          return undefined;
+        }),
+      ]);
+      const answer = await h.engine.price(fakeCallContext(), { supplier: B }, priceQuery(h.b, [fakeOffer()]));
+      expect(answer).toMatchObject({ outcome: "unavailable", error: { code: "SERVICE_UNAVAILABLE" } });
+    });
+
+    it("may refuse a priced offer, which is not sold: refused with its error and the call record", async () => {
+      const h = harness([pricePost(() => ({ refuse: new AppError("SOLD_OUT") }))]);
+      const answer = await h.engine.price(fakeCallContext(), { supplier: B }, priceQuery(h.b, [fakeOffer()]));
+      expect(answer).toMatchObject({ outcome: "refused", error: { code: "SOLD_OUT" } });
+      expect(answer.call).not.toBeNull();
+    });
+
+    it.each([
+      {
+        name: "change a flight",
+        change: (offers: readonly NeutralOffer[]) => [{ ...offers[0], oneWay: true }],
+      },
+      { name: "leave out an offer", change: (offers: readonly NeutralOffer[]) => offers.slice(1) },
+      { name: "add an offer", change: (offers: readonly NeutralOffer[]) => [...offers, fakeOffer()] },
+      { name: "reorder offers", change: (offers: readonly NeutralOffer[]) => [...offers].reverse() },
+    ])("cannot $name on Price: it answers unavailable", async ({ change }) => {
+      const h = harness([pricePost(({ offers }) => ({ offers: change(offers as NeutralOffer[]) as never }))]);
+      const answer = await h.engine.price(
+        fakeCallContext(),
+        { supplier: B },
+        priceQuery(h.b, [fakeOffer(), fakeOffer()]),
+      );
+      expect(answer).toMatchObject({ outcome: "unavailable", error: { code: "SERVICE_UNAVAILABLE" } });
+    });
+
+    it("runs on a priced answer only, and passes another outcome on as it came", async () => {
+      const seen = vi.fn();
+      const h = harness([pricePost(seen)]);
+      h.b.scriptPrice({ outcome: "sold_out" });
+      const answer = await h.engine.price(fakeCallContext(), { supplier: B }, priceQuery(h.b, [fakeOffer()]));
+      expect(answer.outcome).toBe("sold_out");
+      expect(seen).not.toHaveBeenCalled();
+    });
+
+    it("runs the handlers of one point in the order bound, each on what the one before kept", async () => {
+      const seen: number[] = [];
+      const h = harness([
+        searchPost(({ offers }) => ({ offers: offers.slice(1) })),
+        searchPost(({ offers }) => {
+          seen.push(offers.length);
+          return undefined;
+        }),
+      ]);
+      h.a.scriptSearch({ outcome: "ok", offers: [fakeOffer(), fakeOffer(), fakeOffer()] });
+      await h.engine.search(fakeCallContext(), QUERY);
+      expect(seen).toEqual([2]);
+    });
+  });
+
+  describe("post-merge", () => {
+    it("runs once on the merged list, and may remove offers in any order", async () => {
+      const seen = vi.fn();
+      const one = fakeOffer();
+      const two = fakeOffer();
+      const three = fakeOffer();
+      const h = harness([
+        searchMerge((input) => {
+          seen(input.offers.map(({ source: { supplier }, offer }) => [supplier, offer.supplierOfferRef]));
+          return { offers: [input.offers[2], input.offers[0]] as never };
+        }),
+      ]);
+      h.a.scriptSearch({ outcome: "ok", offers: [one, two] });
+      h.b.scriptSearch({ outcome: "ok", offers: [three] });
+      const answer = searched(await h.engine.search(fakeCallContext(), QUERY));
+      expect(seen).toHaveBeenCalledExactlyOnceWith([
+        [A, one.supplierOfferRef],
+        [A, two.supplierOfferRef],
+        [B, three.supplierOfferRef],
+      ]);
+      expect(answer.offers.map(({ source: { supplier }, offer }) => [supplier, offer])).toEqual([
+        [B, three],
+        [A, one],
+      ]);
+      // The sources' own answers keep what they answered: post-merge acts on the merged list only.
+      expect(answer.sources.map((entry) => entry.outcome === "ok" && entry.offers.length)).toEqual([2, 1]);
+    });
+
+    it.each([
+      {
+        name: "with a copy at another price",
+        result: (offers: SearchPostMergeInput["offers"]) => [
+          { ...offers[0], offer: repriced(offers[0]?.offer as NeutralOffer, "1.00") },
+        ],
+      },
+      {
+        name: "with an equal copy, which is not one of the offers it was given",
+        result: (offers: SearchPostMergeInput["offers"]) => [{ ...offers[0] }],
+      },
+      { name: "twice", result: (offers: SearchPostMergeInput["offers"]) => [offers[0], offers[0]] },
+    ])(
+      "cannot change a price or add an offer: an offer $name fails the search closed",
+      async ({ result }) => {
+        const h = harness([searchMerge(({ offers }) => ({ offers: result(offers) as never }))]);
+        h.a.scriptSearch({ outcome: "ok", offers: [fakeOffer()] });
+        expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+      },
+    );
+
+    it("cannot write to a price: the copy it gets is frozen, and the search fails closed", async () => {
+      const h = harness([
+        searchMerge(({ offers }) => {
+          (offers[0]?.offer.price as { total: string }).total = "1.00";
+          return undefined;
+        }),
+      ]);
+      const offer = fakeOffer();
+      h.a.scriptSearch({ outcome: "ok", offers: [offer] });
+      expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+      expect(offer.price.total).toBe("400.00");
+    });
+  });
+
+  describe("binding", () => {
+    const none = SUPPLY_ACTIONS.flatMap((action) =>
+      HOOKS.filter((hook) => ACTION_POLICIES[action].hooks[hook] === "none").map((hook) => ({
+        action,
+        hook,
+      })),
+    );
+
+    it.each(none)("no handler can be bound to the $hook hook of $action", ({ action, hook }) => {
+      expect(() => harness([failing(hook, action)])).toThrow(
+        `No handler may be bound to the ${hook} hook of ${action}`,
+      );
+    });
+
+    it("refuses a binding to an unknown point, or without a name or a function", () => {
+      expect(() => harness([failing("pre-request" as Hook, "search")])).toThrow("unknown point");
+      expect(() => harness([failing("pre-action", "upsell" as SupplyAction)])).toThrow("unknown point");
+      expect(() => harness([{ ...failing("pre-action", "search"), name: "" } as HookBinding])).toThrow(
+        "needs a name and a function",
+      );
+      expect(() =>
+        harness([{ ...failing("pre-action", "search"), run: "code" } as unknown as HookBinding]),
+      ).toThrow("needs a name and a function");
+    });
+
+    it("accepts a handler at every other point of the table", () => {
+      expect(BINDABLE).toHaveLength(16);
+      const { engine } = harness(BINDABLE.map(({ action, hook }) => failing(hook, action)));
+      for (const { action, hook } of BINDABLE) {
+        expect(engine.handlersAt(action, hook), `${action} ${hook}`).toHaveLength(1);
+      }
+    });
+  });
+});
+
+// ---- Money and servicing actions -------------------------------------------------------------------------------------
+
+describe("money-hooks-cannot-mutate", () => {
+  const OBSERVED: readonly ObservedAction[] = [
+    "checkPayable",
+    "requestTicketing",
+    "readOrder",
+    "cancelOrRelease",
+    "serviceRequest",
+  ];
+
+  /** Handlers that try every change: write to the input, hand back another request, outcome or source. */
+  function meddlers(action: ObservedAction): HookBinding[] {
+    const meddle = (input: { request: unknown; source: unknown; outcome?: unknown }) => {
+      const writable = input as { request: { amount: { total: string } }; outcome?: string };
+      return {
+        request: { ...request(), amount: { total: "1.00", currency: "EUR" } },
+        source: { supplier: A, supplyId: null },
+        outcome: "refused",
+        sources: [{ supplier: A, supplyId: null }],
+        written: (() => {
+          try {
+            writable.request.amount.total = "1.00";
+          } catch {
+            return false;
+          }
+          return true;
+        })(),
+      };
+    };
+    return (["pre-action", "post-action"] as const).flatMap((hook) => [
+      { name: "meddler", hook, action, run: meddle },
+      {
+        name: "writer",
+        hook,
+        action,
+        run: (input: { request: { travellers: Array<{ lastName: string }> } }) => {
+          (input.request.travellers[0] as { lastName: string }).lastName = "Changed";
+        },
+      },
+    ]) as unknown as HookBinding[];
+  }
+
+  it.each(OBSERVED)(
+    "%s: the step gets the request as asked, the row's source answers, and its answer is the action's",
+    async (action) => {
+      const h = harness(meddlers(action));
+      const outcome = ACTION_POLICIES[action].outcomes[1];
+      h.b.scriptStep(action, { outcome, data: { total: AMOUNT } } as never);
+      const asked = request();
+      const answer = await h.engine.run(action, fakeCallContext(), { supplier: B }, asked);
+
+      expect(answer).toEqual({ outcome, data: { total: AMOUNT } });
+      const [call] = h.b.calls;
+      expect(h.b.calls).toHaveLength(1);
+      expect(call && "request" in call ? call.request : undefined).toBe(asked);
+      expect(asked).toEqual(request());
+      expect(h.a.calls).toEqual([]);
+    },
+  );
+
+  it("createOrder: its pre-action may refuse, and nothing else it returns or writes is applied", async () => {
+    const refusalless = harness([
+      { name: "reader", hook: "pre-action", action: "createOrder", run: ({ request: asked }) => void asked },
+    ]);
+    const asked = request();
+    expect(await refusalless.engine.run("createOrder", fakeCallContext(), { supplier: B }, asked)).toEqual({
+      outcome: "created",
+    });
+    expect(refusalless.b.calls[0]).toMatchObject({ action: "createOrder.send", request: asked });
+    expect(asked).toEqual(request());
+
+    for (const run of [
+      () => ({ request: { ...request(), amount: { total: "1.00", currency: "EUR" } } }),
+      () => ({ sources: [{ supplier: A, supplyId: null }] }),
+      ({ request: input }: { request: { amount: { total: string } } }) => {
+        input.amount.total = "1.00";
+      },
+    ]) {
+      const h = harness([
+        { name: "meddler", hook: "pre-action", action: "createOrder", run } as unknown as HookBinding,
+      ]);
+      const original = request();
+      const answer = await h.engine.run("createOrder", fakeCallContext(), { supplier: B }, original);
+      expect(answer).toMatchObject({ outcome: "not_sent", error: { code: "SERVICE_UNAVAILABLE" } });
+      expect([...h.a.calls, ...h.b.calls]).toEqual([]);
+      expect(original).toEqual(request());
+    }
+  });
+
+  it("findOrder: it has no hook point, so nothing can be bound that could change it", async () => {
+    for (const hook of HOOKS) {
+      expect(() => harness([failing(hook, "findOrder")])).toThrow("No handler may be bound");
+    }
+    const h = harness();
+    const asked = request();
+    expect(await h.engine.run("findOrder", fakeCallContext(), { supplier: B }, asked)).toEqual({
+      outcome: "found",
+    });
+    expect(h.b.calls[0]).toMatchObject({ action: "findOrder.send", request: asked });
+  });
+
+  it("gives the observing hooks the outcome with the request, never the adapter's data", async () => {
+    const seen = vi.fn();
+    const h = harness([{ name: "observer", hook: "post-action", action: "requestTicketing", run: seen }]);
+    h.b.scriptStep("requestTicketing", { outcome: "accepted", data: { orderRef: "ORDER-REF" } });
+    await h.engine.run("requestTicketing", fakeCallContext(), { supplier: B }, request());
+    const [input] = seen.mock.calls[0] as [Record<string, unknown>];
+    expect(Object.keys(input).sort()).toEqual(["action", "call", "outcome", "request", "source"]);
+    expect(input).toMatchObject({ action: "requestTicketing", outcome: "accepted", request: request() });
+    expect(JSON.stringify(input)).not.toContain("ORDER-REF");
+  });
+});
+
+// ---- A failing hook --------------------------------------------------------------------------------------------------
+
+/** The event of a failing hook, as the engine writes it: ids and names only. */
+function hookFailed(
+  hook: Hook,
+  action: SupplyAction,
+  supplier: string | null,
+  closed: boolean,
+  operation: string,
+) {
+  return {
+    hook,
+    action,
+    source: supplier,
+    supplyId: null,
+    handler: "failing handler",
+    failure: "threw",
+    closed,
+    tenantId: "ten_fake",
+    environment: "test",
+    operation,
+  };
+}
+
+/** The logger wrote the one event and nothing else, and none of the words that must not reach a log. */
+function expectOneEvent(logger: ReturnType<typeof harness>["logger"], event: Record<string, unknown>): void {
+  expect(logger.error).toHaveBeenCalledExactlyOnceWith(event, HOOK_FAILED_EVENT);
+  for (const other of [logger.warn, logger.info, logger.debug]) {
+    expect(other).not.toHaveBeenCalled();
+  }
+  const written = JSON.stringify(logger.error.mock.calls);
+  for (const word of [SECRET, TRAVELLER, AMOUNT, "bkg_engine", "LHR", "payload", "Error"]) {
+    expect(written).not.toContain(word);
+  }
+}
+
+describe("hook-failure-fails-closed", () => {
+  const CLOSED_POINTS = [
+    { action: "search", hook: "pre-action" },
+    { action: "search", hook: "post-action" },
+    { action: "search", hook: "post-merge" },
+    { action: "price", hook: "pre-action" },
+    { action: "price", hook: "post-action" },
+    { action: "createOrder", hook: "pre-action" },
+  ] as const;
+
+  it("covers every point of Search, Price and Create order, the actions where a hook may refuse", () => {
+    expect(new Set(CLOSED_POINTS.map(({ action }) => action))).toEqual(
+      new Set(SUPPLY_ACTIONS.filter((action) => ACTION_POLICIES[action].onHookFailure === "fail_closed")),
+    );
+    expect(CLOSED_POINTS).toEqual(
+      BINDABLE.filter(({ action }) => ["search", "price", "createOrder"].includes(action)),
+    );
+  });
+
+  it.each(CLOSED_POINTS.filter(({ action }) => action === "search"))(
+    "search, $hook: a hook that throws fails the search closed and serves no source's offers",
+    async ({ hook }) => {
+      const h = harness([failing(hook, "search")]);
+      h.a.scriptSearch({ outcome: "ok", offers: [fakeOffer()] });
+      h.b.scriptSearch({ outcome: "empty" });
+      expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+      expect(h.a.callsOf("search.send")).toHaveLength(hook === "pre-action" ? 0 : 1);
+      expectOneEvent(
+        h.logger,
+        hookFailed(hook, "search", hook === "post-action" ? A : null, true, "flights.search"),
+      );
+    },
+  );
+
+  it.each(["pre-action", "post-action"] as const)(
+    "price, %s: a hook that throws answers unavailable, and nothing is priced",
+    async (hook) => {
+      const h = harness([failing(hook, "price")]);
+      const answer = await h.engine.price(
+        fakeCallContext({ operation: "flights.price" }),
+        { supplier: B },
+        priceQuery(h.b, [fakeOffer()]),
+      );
+      expect(answer).toMatchObject({ outcome: "unavailable", error: { code: "SERVICE_UNAVAILABLE" } });
+      expect(answer.outcome === "unavailable" && answer.call === null).toBe(hook === "pre-action");
+      expect(h.b.callsOf("price.send")).toHaveLength(hook === "pre-action" ? 0 : 1);
+      expectOneEvent(h.logger, hookFailed(hook, "price", B, true, "flights.price"));
+    },
+  );
+
+  it("createOrder, pre-action: a hook that throws answers not_sent, and no order is sent", async () => {
+    const h = harness([failing("pre-action", "createOrder")]);
+    const answer = await h.engine.run(
+      "createOrder",
+      fakeCallContext({ operation: "checkout.complete" }),
+      { supplier: B },
+      request(),
+    );
+    expect(answer).toMatchObject({ outcome: "not_sent", error: { code: "SERVICE_UNAVAILABLE" } });
+    expect(h.b.calls).toEqual([]);
+    expectOneEvent(h.logger, hookFailed("pre-action", "createOrder", B, true, "checkout.complete"));
+  });
+
+  it("a hook that answers outside its row is a failing hook too", async () => {
+    const h = harness([
+      { ...failing("pre-action", "createOrder"), run: () => "go" } as unknown as HookBinding,
+    ]);
+    const answer = await h.engine.run("createOrder", fakeCallContext(), { supplier: B }, request());
+    expect(answer.outcome).toBe("not_sent");
+    expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+      { ...hookFailed("pre-action", "createOrder", B, true, "flights.search"), failure: "outside_row" },
+      HOOK_FAILED_EVENT,
+    );
+  });
+
+  it("stops at the first failing handler: the handlers after it do not run", async () => {
+    const after = vi.fn();
+    const h = harness([failing("pre-action", "search"), searchPre(after)]);
+    expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+    expect(after).not.toHaveBeenCalled();
+  });
+});
+
+describe("hook-failure-never-blocks-servicing", () => {
+  const SERVICING = SUPPLY_ACTIONS.filter((action) => ACTION_POLICIES[action].onHookFailure === "go_on");
+  const SERVICING_POINTS = BINDABLE.filter(({ action }) => SERVICING.includes(action));
+
+  it("covers the six other actions, so that the two tests cover every action of plan §4.1", () => {
+    expect(SERVICING).toEqual([
+      "findOrder",
+      "checkPayable",
+      "requestTicketing",
+      "readOrder",
+      "cancelOrRelease",
+      "serviceRequest",
+    ]);
+    expect([...new Set([...SERVICING, "search", "price", "createOrder"])].sort()).toEqual(
+      [...SUPPLY_ACTIONS].sort(),
+    );
+    expect(SERVICING_POINTS).toHaveLength(10);
+  });
+
+  it.each(SERVICING_POINTS)(
+    "$action, $hook: a hook that throws stops nothing; one supply.hook_failed event, no payload",
+    async ({ action, hook }) => {
+      const h = harness([failing(hook, action)]);
+      const outcome = ACTION_POLICIES[action].outcomes[0];
+      const asked = request();
+      const answer = await h.engine.run(
+        action as BookingAction,
+        fakeCallContext({ operation: "bookings.sync" }),
+        { supplier: B },
+        asked,
+      );
+      expect(answer).toEqual({ outcome });
+      expect(h.b.calls).toEqual([
+        expect.objectContaining({ action: `${action}.send`, request: asked, outcome }),
+      ]);
+      expectOneEvent(h.logger, hookFailed(hook, action, B, false, "bookings.sync"));
+    },
+  );
+
+  it("one event per failing handler, and the handlers after a failing one still run", async () => {
+    const after = vi.fn();
+    const h = harness([
+      failing("pre-action", "cancelOrRelease"),
+      { name: "after", hook: "pre-action", action: "cancelOrRelease", run: after },
+      failing("post-action", "cancelOrRelease"),
+    ]);
+    h.b.scriptStep("cancelOrRelease", { outcome: "version_conflict" });
+    const answer = await h.engine.run("cancelOrRelease", fakeCallContext(), { supplier: B }, request());
+    expect(answer).toEqual({ outcome: "version_conflict" });
+    expect(after).toHaveBeenCalledOnce();
+    expect(h.logger.error.mock.calls.map(([event]) => (event as { hook: string }).hook)).toEqual([
+      "pre-action",
+      "post-action",
+    ]);
+  });
+
+  it("findOrder: with every other point failing, it runs its step and writes no event", async () => {
+    const h = harness(BINDABLE.map(({ action, hook }) => failing(hook, action)));
+    expect(await h.engine.run("findOrder", fakeCallContext(), { supplier: B }, request())).toEqual({
+      outcome: "found",
+    });
+    expect(h.b.calls).toHaveLength(1);
+    expect(h.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("runs an observing pre-action hook before the step: the step waits for it", async () => {
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const h = harness([{ name: "slow", hook: "pre-action", action: "readOrder", run: () => slow }]);
+    const pending = h.engine.run("readOrder", fakeCallContext(), { supplier: B }, request());
+    await Promise.resolve();
+    expect(h.b.calls).toEqual([]);
+    release();
+    expect(await pending).toEqual({ outcome: "order" });
+  });
+});

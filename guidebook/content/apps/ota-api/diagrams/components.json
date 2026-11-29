@@ -117,7 +117,7 @@
       "label": "supply",
       "group": "integr",
       "kind": "lib",
-      "detail": "`src/supply`: the ingestion engine's first parts. The supply registry (`registry/`, OBE-112: the sources that are on for a tenant and an environment, a supplier's adapter and its capabilities), provided by `SupplyModule`, which no module imports yet, `app.module.ts` included; the offer readers (`readers/`, OBE-118), through which shopping, bookings and payments read a stored offer by its row's supplier without importing the adapter (the three arrows into this node are those imports); the interface's types (`interface/`) and the common call log."
+      "detail": "`src/supply`: the ingestion engine's first parts. The supply registry (`registry/`, OBE-112: the sources that are on for a tenant and an environment, a supplier's adapter and its capabilities), provided by `SupplyModule`, which no module imports yet, `app.module.ts` included; the offer readers (`readers/`, OBE-118), through which shopping, bookings and payments read a stored offer by its row's supplier without importing the adapter (the three arrows into this node are those imports); the interface's types (`interface/`), the common call log, and the engine core (`engine/`, OBE-114: the action table, the hooks and routing by row), provided by `SupplyEngineModule` with no handler bound, which no module imports yet."
     },
     {
       "id": "console",

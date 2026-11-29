@@ -1,0 +1,203 @@
+// The hooks' inputs, results and handlers (OBE-114; multi-supplier plan §4.3, the hook table; OADR-0019 items 4, 11,
+// 14 and 16). A handler is code bound to one hook point of one action; it gets a read-only input and answers a result
+// that the engine checks against the action's row (actions.ts) before it applies it (checks.ts).
+//
+//   Point                     Input                                     Result the engine may apply
+//   search, pre-action        the query, the sources it would call      fewer sources, or a refusal
+//   search, post-action       one source's offers (neutral)             fewer offers, or other prices
+//   search, post-merge        the merged offers of every source         fewer offers, in any order
+//   price, pre-action         the pricing request, without payloads     a refusal
+//   price, post-action        the confirmed offers (neutral)            other prices, or a refusal (an offer dropped)
+//   createOrder, pre-action   the request                               a refusal
+//   five actions, pre-action  the request                               nothing: it observes
+//   five actions, post-action the request and the outcome               nothing: it observes
+//
+// Every input is a frozen copy: a handler that writes to it throws, which is a failing hook. Inputs hold neutral data
+// and ids only: no supplier payload, no signal, no secret. A refusal carries the public error the action answers, and
+// never a rule's content.
+//
+// Handlers are code: nothing from a tenant or from staff is stored or run (A2; plan §4.3). This task binds none
+// (`NO_HOOK_BINDINGS`; supply-engine.module.ts), so no request changes; the handlers of OBE-190 to OBE-193 are bound
+// in the fixed order of plan §4.3 (supplier selection, carrier rules, price rules, removal of duplicates, limits), and
+// the engine runs the handlers of one point in the order they are bound. A binding at a point whose power is `none`
+// stops the start (`checkBindings`).
+//
+// Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change
+// it: the names and shapes below (`HookCall`, `HookSource`, `HookRefusal`, the input and result of each point,
+// `HookBinding` with its `name`, the token `SUPPLY_HOOK_BINDINGS`), the observing post-action input of the outcome
+// alone, and a bad binding as a plain `Error` at the start.
+import type { AppError } from "@velexis/errors";
+import type { TenantEnvironment } from "../../tenancy/tenant-context";
+import type {
+  NeutralOffer,
+  OutcomeOf,
+  PriceOffer,
+  PriceQuery,
+  SearchQuery,
+  SupplyAction,
+} from "../interface";
+import {
+  ACTION_POLICIES,
+  isHook,
+  isSupplyAction,
+  type BookingAction,
+  type Hook,
+  type ObservedAction,
+} from "./actions";
+
+/** A value and everything it holds, read-only. */
+export type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends ReadonlyArray<infer E>
+    ? ReadonlyArray<DeepReadonly<E>>
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
+/** Who asks: ids only, never a body, a token or personal data. */
+export interface HookCall {
+  readonly tenantId: string;
+  readonly environment: TenantEnvironment;
+  /** The use case or SDK method (`flights.search`). */
+  readonly operation: string;
+  readonly requestId: string;
+}
+
+/** A supply source as a hook sees it: its supplier and its supply id (`null` until OBE-146 gives sources one). */
+export interface HookSource {
+  readonly supplier: string;
+  readonly supplyId: string | null;
+}
+
+/** A hook's refusal: the public error the action answers. It names no rule, condition or amount of a rule. */
+export interface HookRefusal {
+  readonly refuse: AppError;
+}
+
+/** What a booking action asks its adapter (phase E types each action's request; until then the engine reads none). */
+export type BookingRequest = Readonly<Record<string, unknown>>;
+
+/** The pricing request as a hook sees it: the offers without their stored payloads. */
+export type PriceRequestView = DeepReadonly<
+  Omit<PriceQuery, "offers"> & { readonly offers: ReadonlyArray<Omit<PriceOffer, "payload">> }
+>;
+
+// ---- Inputs and results --------------------------------------------------------------------------------------------
+
+export interface SearchPreActionInput {
+  readonly call: HookCall;
+  readonly query: DeepReadonly<SearchQuery>;
+  /** The sources the search would call, in the registry's order. */
+  readonly sources: readonly HookSource[];
+}
+/** Nothing (no change), the sources to keep (some of the input's, the same objects), or a refusal. */
+export type SearchPreActionResult = undefined | { readonly sources: readonly HookSource[] } | HookRefusal;
+
+export interface SearchPostActionInput {
+  readonly call: HookCall;
+  readonly query: DeepReadonly<SearchQuery>;
+  readonly source: HookSource;
+  /** The source's offers in the order of its answer. */
+  readonly offers: readonly DeepReadonly<NeutralOffer>[];
+}
+/** Nothing, or the offers to keep in their order, each the same offer with at most another `price`. */
+export type SearchPostActionResult = undefined | { readonly offers: readonly DeepReadonly<NeutralOffer>[] };
+
+/** One offer of the merged list, with its source. */
+export interface MergedHookOffer {
+  readonly source: HookSource;
+  readonly offer: DeepReadonly<NeutralOffer>;
+}
+
+export interface SearchPostMergeInput {
+  readonly call: HookCall;
+  readonly query: DeepReadonly<SearchQuery>;
+  /** Every source's kept offers: the sources in the registry's order, each source's in the order of its answer. */
+  readonly offers: readonly MergedHookOffer[];
+}
+/** Nothing, or the merged offers to keep, in any order: some of the input's, the same objects. */
+export type SearchPostMergeResult = undefined | { readonly offers: readonly MergedHookOffer[] };
+
+export interface PricePreActionInput {
+  readonly call: HookCall;
+  readonly source: HookSource;
+  readonly query: PriceRequestView;
+}
+/** Nothing, or a refusal. */
+export type RefusalResult = undefined | HookRefusal;
+
+export interface PricePostActionInput {
+  readonly call: HookCall;
+  readonly source: HookSource;
+  readonly query: PriceRequestView;
+  /** The confirmed offers, in the order of the request. */
+  readonly offers: readonly DeepReadonly<NeutralOffer>[];
+}
+/** Nothing, every offer in its order with at most another `price`, or a refusal (an offer that may not be sold). */
+export type PricePostActionResult =
+  undefined | { readonly offers: readonly DeepReadonly<NeutralOffer>[] } | HookRefusal;
+
+export interface BookingHookInput<A extends BookingAction> {
+  readonly call: HookCall;
+  readonly action: A;
+  readonly source: HookSource;
+  readonly request: DeepReadonly<BookingRequest>;
+}
+
+export interface BookingPostActionInput<A extends BookingAction> extends BookingHookInput<A> {
+  readonly outcome: OutcomeOf<A>;
+}
+
+// ---- Handlers ------------------------------------------------------------------------------------------------------
+
+type MaybePromise<T> = T | Promise<T>;
+
+interface Binding<H extends Hook, A extends SupplyAction, I, R> {
+  /** The handler's name, for the log (`supply.hook_failed`): code, never a rule's content. */
+  readonly name: string;
+  readonly hook: H;
+  readonly action: A;
+  readonly run: (input: I) => MaybePromise<R>;
+}
+
+/** An observing handler of one of the five "observe only" actions: what it returns is never applied. */
+type ObservingBinding = {
+  [A in ObservedAction]:
+    | Binding<"pre-action", A, BookingHookInput<A>, void>
+    | Binding<"post-action", A, BookingPostActionInput<A>, void>;
+}[ObservedAction];
+
+/** A handler bound to one hook point of one action: only the points of the table, with the input and result above. */
+export type HookBinding =
+  | Binding<"pre-action", "search", SearchPreActionInput, SearchPreActionResult>
+  | Binding<"post-action", "search", SearchPostActionInput, SearchPostActionResult>
+  | Binding<"post-merge", "search", SearchPostMergeInput, SearchPostMergeResult>
+  | Binding<"pre-action", "price", PricePreActionInput, RefusalResult>
+  | Binding<"post-action", "price", PricePostActionInput, PricePostActionResult>
+  | Binding<"pre-action", "createOrder", BookingHookInput<"createOrder">, RefusalResult>
+  | ObservingBinding;
+
+/** Injection token of the bound handlers (`readonly HookBinding[]`). */
+export const SUPPLY_HOOK_BINDINGS = "SUPPLY_HOOK_BINDINGS";
+
+/** The handlers this task binds: none (step 6), so no request changes. */
+export const NO_HOOK_BINDINGS: readonly HookBinding[] = Object.freeze([]);
+
+/**
+ * Checks every binding against the table: a known action and hook, a point whose power is not `none`, a name and a
+ * function. A bad binding is a programming error and stops the start.
+ */
+export function checkBindings(bindings: readonly HookBinding[]): void {
+  for (const binding of bindings as readonly unknown[]) {
+    const { name, hook, action, run } = (binding ?? {}) as Partial<Record<keyof HookBinding, unknown>>;
+    if (!isSupplyAction(action) || !isHook(hook)) {
+      throw new Error(`A hook handler is bound to an unknown point: ${JSON.stringify({ hook, action })}`);
+    }
+    if (ACTION_POLICIES[action].hooks[hook] === "none") {
+      throw new Error(`No handler may be bound to the ${hook} hook of ${action}`);
+    }
+    if (typeof name !== "string" || name === "" || typeof run !== "function") {
+      throw new Error(`The handler bound to the ${hook} hook of ${action} needs a name and a function`);
+    }
+  }
+}
