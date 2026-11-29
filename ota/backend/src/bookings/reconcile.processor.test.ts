@@ -6,7 +6,10 @@
 // test/integration/bookings/reconcile.int.test.ts. Since FIX-W28-CANCEL the scan also adds again the first
 // `booking.cancellation_check` of each undecided cancellation flag (a lost enqueue), under the flag's own job id, and
 // the chain's last check of a flag still undecided well after its deadline (a later check that was lost); its SQL and
-// BullMQ's de-duplication run in test/integration/bookings/cancel.int.test.ts.
+// BullMQ's de-duplication run in test/integration/bookings/cancel.int.test.ts. Since OBE-126 the scan last lists the
+// bookings of an unknown supply source in a transaction of its own, logs each at error level with its id and stored
+// supplier only, and alerts the staff once per booking and UTC day with a neutral text; its SQL runs in
+// test/integration/supply/job-sources.int.test.ts.
 import { FakeClock } from "@velexis/testing";
 import type { Job, Queue } from "bullmq";
 import type { PinoLogger } from "nestjs-pino";
@@ -20,6 +23,7 @@ import {
   cancellationCheckJob,
   type CancellationRepository,
 } from "./cancellation.service";
+import type { BookingSettingsRow, BookingsRepository } from "./bookings.repository";
 import type { UndecidedFlagRow } from "./cancellation-state";
 import type { OrderRecorder } from "./order-recorder";
 import {
@@ -35,12 +39,16 @@ import {
   adoptedReconcileUntil,
   RECONCILE_ADOPTED_EVENT,
   reconcileJob,
+  unknownSourceAlertKey,
+  unknownSourceAlertReason,
   type AdoptedClaim,
   type ReconcileRepository,
+  type UnknownSourceBooking,
 } from "./reconcile.service";
+import type { StaffAlert, StaffAlerts } from "./staff-alerts";
 import { jobRequestId } from "./ticketing.processor";
 
-const TENANT = { id: "ten_01JBRECONCILE00000000000000" } as PlatformTenant;
+const TENANT = { id: "ten_01JBRECONCILE00000000000000", defaultLocale: "en-GB" } as PlatformTenant;
 /** The scan's minute: 10:02:31 UTC on a day of the past (no calendar date matters). */
 const NOW = new Date(Date.UTC(2026, 0, 15, 10, 2, 31));
 const STALE_ID = "bkg_01JA4CH3G1K4N7R0V3X6A9D2F5";
@@ -51,30 +59,55 @@ function scan(options: {
   readonly adopted: readonly AdoptedClaim[];
   readonly due: readonly string[];
   readonly flags?: readonly UndecidedFlagRow[];
+  /** The bookings of an unknown supply source the scan lists last (OBE-126); none by default. */
+  readonly unknown?: readonly UnknownSourceBooking[] | Error;
+  readonly now?: Date;
 }) {
   const trx = {} as TenantTransaction;
   const repository = {
     adoptStaleClaims: vi.fn(() => Promise.resolve([...options.adopted])),
     dueBookingIds: vi.fn(() => Promise.resolve([...options.due])),
+    unknownSourceBookings: vi.fn(() =>
+      options.unknown instanceof Error
+        ? Promise.reject(options.unknown)
+        : Promise.resolve([...(options.unknown ?? [])]),
+    ),
   };
   const cancellations = { undecidedFlags: vi.fn(() => Promise.resolve([...(options.flags ?? [])])) };
   const recorder = { event: vi.fn(() => Promise.resolve()) };
   const queue = { addBulk: vi.fn(() => Promise.resolve([])) };
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const settings = { defaultLocale: "fr-FR" } as BookingSettingsRow;
+  const bookings = { settings: vi.fn(() => Promise.resolve(settings)) };
+  const alerts = { send: vi.fn((_trx: TenantTransaction, _alert: StaffAlert) => Promise.resolve(true)) };
+  const run = vi.fn(<T>(fn: (transaction: TenantTransaction) => Promise<T>): Promise<T> => fn(trx));
   const instance = new ReconcileScan(
-    {
-      run: <T>(fn: (transaction: TenantTransaction) => Promise<T>): Promise<T> => fn(trx),
-    } as unknown as TenantTx,
+    { run } as unknown as TenantTx,
     repository as unknown as ReconcileRepository,
     recorder as unknown as OrderRecorder,
     cancellations as unknown as CancellationRepository,
-    new FakeClock(NOW) as unknown as Clock,
+    new FakeClock(options.now ?? NOW) as unknown as Clock,
     queue as unknown as Queue,
     logger as unknown as PinoLogger,
+    bookings as unknown as BookingsRepository,
+    alerts as unknown as StaffAlerts,
   );
-  const spec = tenantJob(RECONCILE_SCAN_JOB, TENANT.id, minuteBucket(NOW));
+  const spec = tenantJob(RECONCILE_SCAN_JOB, TENANT.id, minuteBucket(options.now ?? NOW));
   const job = { id: spec.opts.jobId, name: spec.name, data: spec.data, opts: spec.opts } as unknown as Job;
-  return { instance, job, trx, repository, cancellations, recorder, queue, logger };
+  return {
+    instance,
+    job,
+    trx,
+    run,
+    repository,
+    cancellations,
+    recorder,
+    queue,
+    logger,
+    bookings,
+    settings,
+    alerts,
+  };
 }
 
 const staleClaim: AdoptedClaim = {
@@ -199,5 +232,126 @@ describe("bookings.reconcile_scan", () => {
       { name: first.name, data: first.data, opts: { jobId: first.opts.jobId } },
     ]);
     expect(sweptCheckRunOf(new Date(NOW.getTime() + 60_000), NOW)).toBe(1);
+  });
+});
+
+describe("bookings.reconcile_scan: the bookings of an unknown supply source (OBE-126)", () => {
+  /** A stored supplier that no adapter serves: never shown to the staff, only logged. */
+  const STORED = "acme-gds";
+  const unknownA: UnknownSourceBooking = { id: STALE_ID, reference: "VXK7M2Q9", supplier: STORED };
+  const unknownB: UnknownSourceBooking = { id: DUE_ID, reference: "VXK7M2R4", supplier: "" };
+
+  it("[OBE-126 AC2] lists them last, in a transaction of its own, and logs each at error level with its id and stored value only", async () => {
+    const { instance, job, trx, run, repository, cancellations, queue, logger } = scan({
+      adopted: [],
+      due: [DUE_ID],
+      unknown: [unknownA, unknownB],
+    });
+
+    // The scan's own work and its counts are unchanged.
+    expect(await instance.run(TENANT, job)).toEqual({
+      more: false,
+      counts: { adopted: 0, due: 1, cancellationChecks: 0 },
+    });
+    expect(queue.addBulk).toHaveBeenCalledExactlyOnceWith([
+      reconcileJob(TENANT.id, DUE_ID, minuteBucket(NOW)),
+    ]);
+    // Two transactions: the scan's, then the unknown sources' (after the scan's enqueues).
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(repository.unknownSourceBookings).toHaveBeenCalledExactlyOnceWith(trx, {
+      limit: RECONCILE_SCAN_BATCH,
+    });
+    expect(repository.unknownSourceBookings.mock.invocationCallOrder[0]).toBeGreaterThan(
+      Math.max(
+        cancellations.undecidedFlags.mock.invocationCallOrder[0] ?? 0,
+        queue.addBulk.mock.invocationCallOrder[0] ?? 0,
+      ),
+    );
+    expect(logger.error.mock.calls).toEqual([
+      [{ bookingId: STALE_ID, supplier: STORED }, "bookings.unknown_source"],
+      [{ bookingId: DUE_ID, supplier: "" }, "bookings.unknown_source"],
+    ]);
+  });
+
+  it("[OBE-126 AC2] raises one staff alert per booking and UTC day, with a neutral text that names no supplier", async () => {
+    const { instance, job, trx, alerts, bookings, settings } = scan({
+      adopted: [],
+      due: [],
+      unknown: [unknownA, unknownB],
+    });
+
+    await instance.run(TENANT, job);
+
+    expect(bookings.settings).toHaveBeenCalledExactlyOnceWith(trx);
+    expect(alerts.send.mock.calls).toEqual([
+      [
+        trx,
+        {
+          settings,
+          fallbackLocale: TENANT.defaultLocale,
+          booking: { id: STALE_ID, reference: "VXK7M2Q9" },
+          dedupeKey: `staff.manual_review:${STALE_ID}:unknown_source:2026-01-15`,
+          reason: unknownSourceAlertReason("VXK7M2Q9"),
+        },
+      ],
+      [
+        trx,
+        {
+          settings,
+          fallbackLocale: TENANT.defaultLocale,
+          booking: { id: DUE_ID, reference: "VXK7M2R4" },
+          dedupeKey: `staff.manual_review:${DUE_ID}:unknown_source:2026-01-15`,
+          reason: unknownSourceAlertReason("VXK7M2R4"),
+        },
+      ],
+    ]);
+    const reason = unknownSourceAlertReason("VXK7M2Q9");
+    expect(reason).toContain("VXK7M2Q9");
+    expect(reason).not.toContain(STORED);
+    expect(reason.toLowerCase()).not.toMatch(/amadeus|pkfare|fake/);
+  });
+
+  it("[OBE-126 AC2] keeps the alert's key all UTC day and changes it on the next", () => {
+    const morning = new Date(Date.UTC(2026, 0, 15, 0, 0, 0));
+    const night = new Date(Date.UTC(2026, 0, 15, 23, 59, 59, 999));
+    const next = new Date(Date.UTC(2026, 0, 16, 0, 0, 0));
+
+    expect(unknownSourceAlertKey(STALE_ID, morning)).toBe(unknownSourceAlertKey(STALE_ID, night));
+    expect(unknownSourceAlertKey(STALE_ID, next)).toBe(
+      `staff.manual_review:${STALE_ID}:unknown_source:2026-01-16`,
+    );
+    expect(unknownSourceAlertKey(STALE_ID, next)).not.toBe(unknownSourceAlertKey(STALE_ID, night));
+    // One key per booking: two bookings of one day never share an alert.
+    expect(unknownSourceAlertKey(DUE_ID, morning)).not.toBe(unknownSourceAlertKey(STALE_ID, morning));
+  });
+
+  it("[OBE-126 AC2] reads no settings and raises nothing when every booking has a known source", async () => {
+    const { instance, job, alerts, bookings, logger } = scan({ adopted: [], due: [] });
+
+    await instance.run(TENANT, job);
+
+    expect(bookings.settings).not.toHaveBeenCalled();
+    expect(alerts.send).not.toHaveBeenCalled();
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-126 AC2] logs a failure of the report and leaves the rest of the scan as it was", async () => {
+    const failure = new Error("connection lost");
+    const { instance, job, queue, alerts, logger } = scan({
+      adopted: [],
+      due: [DUE_ID],
+      unknown: failure,
+    });
+
+    expect(await instance.run(TENANT, job)).toEqual({
+      more: false,
+      counts: { adopted: 0, due: 1, cancellationChecks: 0 },
+    });
+    expect(queue.addBulk).toHaveBeenCalledOnce();
+    expect(alerts.send).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      { tenantId: TENANT.id, err: failure },
+      "bookings.unknown_source_scan_failed",
+    );
   });
 });

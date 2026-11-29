@@ -137,11 +137,17 @@ import { PaymentsRepository, type PaymentRow } from "../payments/payments.reposi
 import { Money } from "../pricing/pricing.types";
 import type { ParsedOffer } from "../shopping/offers.mapper";
 import { AMADEUS_SUPPLIER, amadeusOfferReader, pricedOfferReaderOf } from "../supply/readers";
+import { REGISTERED_SUPPLIERS } from "../supply/registry/supply-registry";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
 import type { ContextActor } from "../tenancy/tenant-context";
 import { afterCommit, TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { velexisRemarkText } from "./booking-reference";
-import { BookingsRepository, type BookingRow, type BookingSettingsRow } from "./bookings.repository";
+import {
+  ACTIVE_BOOKING_STATUSES,
+  BookingsRepository,
+  type BookingRow,
+  type BookingSettingsRow,
+} from "./bookings.repository";
 import {
   eventActorOf,
   OrderRecorder,
@@ -237,6 +243,41 @@ export const BOOKING_QUEUE_ALERT = "booking_queue_nearly_full";
  */
 export const bookingQueueAlertKey = (now: Date, environment: string): string =>
   `staff.manual_review:${BOOKING_QUEUE_ALERT}:${environment}:${now.toISOString().slice(0, 10)}`;
+
+// ---- Suppliers (OBE-126) --------------------------------------------------------------------------------------------
+
+/**
+ * The suppliers whose bookings the reconciliation looks for and decides (OBE-126; multi-supplier plan §4.9, "Each
+ * background job query names the supplier it serves"): Amadeus alone, as the search reads the booking queue and orders
+ * of Amadeus. The scan's adoption of stale claims (`adoptStaleClaims`) and its list of the bookings to decide
+ * (`dueBookingIds`) select the bookings of these suppliers only; a booking of any other supplier, or of a supplier
+ * without a registered adapter, is never adopted or queued (REGISTERED_SUPPLIERS of supply-registry.ts). Proposed
+ * (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the
+ * constant's name, the queries' `suppliers` option, and `unknownSourceBookings` with its `registered` option.
+ */
+export const RECONCILE_SUPPLIERS: readonly string[] = Object.freeze([AMADEUS_SUPPLIER]);
+
+/**
+ * The kind of the staff alert of a booking of an unknown supply source (its dedupe key's third part; OBE-126): a
+ * booking that is not final and whose `supplier` names no registered adapter, so no job query returns it.
+ */
+export const UNKNOWN_SOURCE_ALERT = "unknown_source";
+
+/**
+ * The dedupe key of the unknown-source alert of booking `bookingId` and the UTC day of `now`: one alert per booking and
+ * UTC day (`notifications_dedupe_uq`), however many scans of that day list it.
+ */
+export const unknownSourceAlertKey = (bookingId: string, now: Date): string =>
+  `staff.manual_review:${bookingId}:${UNKNOWN_SOURCE_ALERT}:${now.toISOString().slice(0, 10)}`;
+
+/**
+ * The text of the unknown-source alert: neutral, it names no supplier and not the stored value (the error log line
+ * holds that, for Velexis), and says what staff can do.
+ */
+export const unknownSourceAlertReason = (reference: string): string =>
+  `Booking ${reference} is linked to a supply source that is not available, so the automatic steps (ticketing, ` +
+  "updates of the booking, the search for a lost order and the checks of a cancellation) skip it, and nothing on " +
+  "the booking was changed. Review the booking in the console and contact Velexis support.";
 
 /** When `payment.capture_retry` runs after a failed capture (OADR-0008 point 7). */
 export const CAPTURE_RETRY_DELAY_MS = 10 * 60_000;
@@ -602,6 +643,14 @@ export interface ReconcilePaymentRow {
   readonly providerPaymentId: string | null;
 }
 
+/** A booking of an unknown supply source that is not final (`unknownSourceBookings`, OBE-126). */
+export interface UnknownSourceBooking {
+  readonly id: string;
+  readonly reference: string;
+  /** The stored `bookings.supplier`, which names no registered adapter. */
+  readonly supplier: string;
+}
+
 /** A claim the scan adopted (`adoptStaleClaims`). */
 export interface AdoptedClaim {
   readonly id: string;
@@ -631,18 +680,21 @@ export class ReconcileRepository {
    * is left to a later scan; one whose `FOR KEY SHARE` alone is held, by the insert of a row that references it, is
    * adopted: lead decision of 2026-10-22, OADR-0014 point 6), get `reconcile_until = now + RECONCILE_WINDOW_MS`. A
    * claim is adopted once: an adopted booking has its `reconcile_until`, and a concurrent scan skips the rows this one
-   * holds. Answers what it adopted; the caller writes their events in the same transaction. `bookings_status_idx`
-   * (environment, status) serves it.
+   * holds. Answers what it adopted; the caller writes their events in the same transaction. Bookings of
+   * `query.suppliers` only (a query parameter, RECONCILE_SUPPLIERS unless a test passes another; OBE-126).
+   * `bookings_status_idx` (environment, status) serves it.
    */
   async adoptStaleClaims(
     trx: TenantTransaction,
-    query: { readonly now: Date; readonly limit: number },
+    query: { readonly now: Date; readonly limit: number; readonly suppliers?: readonly string[] },
   ): Promise<AdoptedClaim[]> {
+    const suppliers = [...(query.suppliers ?? RECONCILE_SUPPLIERS)];
     const rows = await trx
       .selectFrom("bookings")
       .select(["id", "reference", "create_order_started_at as createOrderStartedAt"])
       .where("environment", "in", ["test", "live"])
       .where("status", "=", "pending")
+      .where(sql<boolean>`supplier = ANY(${suppliers}::text[])`)
       .where("reconcile_until", "is", null)
       .where("reconcile_outcome", "is", null)
       .where("create_order_started_at", "<", staleClaimBefore(query.now))
@@ -682,18 +734,21 @@ export class ReconcileRepository {
 
   /**
    * The ids of the bookings the reconciliation still has to decide at `now` (`pending`, `reconcile_until` set, no
-   * outcome, the order sent at least RECONCILE_FIRST_DELAY_MS ago), the earliest deadline first, at most `limit`. The
-   * partial index `bookings_reconcile_idx` serves it.
+   * outcome, the order sent at least RECONCILE_FIRST_DELAY_MS ago), the earliest deadline first, at most `limit`:
+   * bookings of `query.suppliers` only (a query parameter, RECONCILE_SUPPLIERS unless a test passes another; OBE-126).
+   * The partial index `bookings_reconcile_idx` serves it.
    */
   async dueBookingIds(
     trx: TenantTransaction,
-    query: { readonly now: Date; readonly limit: number },
+    query: { readonly now: Date; readonly limit: number; readonly suppliers?: readonly string[] },
   ): Promise<string[]> {
     const sentBefore = new Date(query.now.getTime() - RECONCILE_FIRST_DELAY_MS);
+    const suppliers = [...(query.suppliers ?? RECONCILE_SUPPLIERS)];
     const rows = await trx
       .selectFrom("bookings")
       .select("id")
       .where("status", "=", "pending")
+      .where(sql<boolean>`supplier = ANY(${suppliers}::text[])`)
       .where("reconcile_until", "is not", null)
       .where("reconcile_outcome", "is", null)
       .where("create_order_started_at", "<=", sentBefore)
@@ -702,6 +757,29 @@ export class ReconcileRepository {
       .limit(query.limit)
       .execute();
     return rows.map((row) => row.id);
+  }
+
+  /**
+   * The bookings of an unknown supply source (OBE-126): not final (ACTIVE_BOOKING_STATUSES: `pending`, `confirmed`,
+   * `ticketed`, `partially_ticketed`) and with a `supplier` that `query.registered` does not name (REGISTERED_SUPPLIERS
+   * of supply-registry.ts unless a test passes another list), the oldest first, at most `limit`. No job query returns
+   * such a booking; the reconcile scan logs and alerts each (reconcile.processor.ts). Read without a lock: it writes
+   * nothing on the booking. The partial index `bookings_sync_idx` covers exactly these statuses.
+   */
+  async unknownSourceBookings(
+    trx: TenantTransaction,
+    query: { readonly limit: number; readonly registered?: readonly string[] },
+  ): Promise<UnknownSourceBooking[]> {
+    const registered = [...(query.registered ?? REGISTERED_SUPPLIERS)];
+    return await trx
+      .selectFrom("bookings")
+      .select(["id", "reference", "supplier"])
+      .where("status", "in", [...ACTIVE_BOOKING_STATUSES])
+      .where(sql<boolean>`supplier <> ALL(${registered}::text[])`)
+      .orderBy("created_at")
+      .orderBy("id")
+      .limit(query.limit)
+      .execute();
   }
 
   /**

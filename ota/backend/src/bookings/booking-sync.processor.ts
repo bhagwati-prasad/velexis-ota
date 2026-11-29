@@ -6,7 +6,8 @@
 // `suspended` tenants (a suspended OTA's paid travellers are kept informed): it lists the bookings due for a sync
 // (booking-sync.service.ts, BookingSyncRepository.dueBookingIds: active, with an order, the trip not over, not synced
 // for 6 hours, or for 1 hour in the 24 hours before the ticketing deadline of one that waits for tickets, nor claimed
-// for 30 minutes; for a suspended tenant only paid ones), at most BOOKING_SYNC_SCAN_BATCH (20, OADR-0014 point 2), the
+// for 30 minutes; for a suspended tenant only paid ones; since OBE-126 only bookings of BOOKING_SYNC_SUPPLIERS,
+// Amadeus alone, selected by `bookings.supplier`), at most BOOKING_SYNC_SCAN_BATCH (20, OADR-0014 point 2), the
 // oldest synced first, and enqueues `booking.sync {tenantId, bookingId}` on `ota-bookings` for
 // each, with the deterministic id `booking.sync:<bkg_…>:<minute bucket>`, so two runs of one scheduler iteration add
 // each booking once, and the BullMQ priority BOOKING_SYNC_PRIORITY: BullMQ takes a queue's jobs without a priority

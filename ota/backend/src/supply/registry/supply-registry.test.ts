@@ -21,6 +21,7 @@ import { AMADEUS_CAPABILITIES, AmadeusAdapter } from "../adapters/amadeus/amadeu
 import { parseAmadeusConnection } from "../adapters/amadeus/connection-resolver";
 import { SupplyModule } from "../supply.module";
 import {
+  REGISTERED_SUPPLIERS,
   SUPPLIER_ADAPTERS,
   SupplyRegistry,
   UnknownSupplierError,
@@ -410,6 +411,25 @@ describe("SupplyModule", () => {
         sources: [],
         notOn: [{ supplier: "amadeus", reason: "no_connection" }],
       });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("[OBE-126] REGISTERED_SUPPLIERS names exactly the suppliers of the adapters SupplyModule registers", async () => {
+    // The plain list the booking jobs read without the module (OBE-126) and the module's own registration agree.
+    expect(REGISTERED_SUPPLIERS).toEqual(["amadeus"]);
+    expect(Object.isFrozen(REGISTERED_SUPPLIERS)).toBe(true);
+    const app = await contextOfSupplyProviders();
+    try {
+      const registered = app
+        .get<readonly RegisteredAdapter[]>(SUPPLIER_ADAPTERS)
+        .map((adapter) => adapter.supplier);
+      expect([...registered].sort()).toEqual([...REGISTERED_SUPPLIERS].sort());
+      const registry = app.get(SupplyRegistry);
+      for (const supplier of REGISTERED_SUPPLIERS) {
+        expect(registry.adapter(supplier).supplier).toBe(supplier);
+      }
     } finally {
       await app.close();
     }

@@ -389,6 +389,7 @@ a behaviour you suspect.
 | Booking creation (claim, order, record, capture, issue) | `repo:ota/backend/src/bookings/booking-orchestrator.service.ts`, `repo:ota/backend/src/bookings/order-request.builder.ts`, `repo:ota/backend/src/bookings/order-recorder.ts`, `repo:ota/backend/src/supply/interface/orders.ts`, `repo:ota/backend/src/supply/adapters/amadeus/order-reader.ts` |
 | Booking reference format, VELEXIS remark | `repo:ota/backend/src/bookings/booking-reference.ts` |
 | Whether a booking has an order at its supplier (`supplier_order_ref`, else an Amadeus booking's `amadeus_order_id`) | `repo:ota/backend/src/bookings/supplier-order.ts` (`hasSupplierOrder`, OBE-125) |
+| Which suppliers each booking job serves, and the report of a booking of an unknown source | `repo:ota/docs/architecture-booking.md` §6; `repo:ota/backend/src/bookings/reconcile.processor.ts` (`reportUnknownSources`, OBE-126); `REGISTERED_SUPPLIERS` in `repo:ota/backend/src/supply/registry/supply-registry.ts` |
 | Ticketing retries and deadlines | `repo:ota/backend/src/bookings/ticketing.service.ts`, `repo:ota/backend/src/bookings/ticketing-schedule.ts` |
 | Reconciliation after a timeout | `repo:ota/backend/src/bookings/reconcile.service.ts`, `repo:ota/backend/src/console/review-closure.service.ts` |
 | Booking sync and schedule changes | `repo:ota/backend/src/bookings/booking-sync.service.ts`, `repo:ota/backend/src/bookings/order-diff.ts`, `repo:ota/backend/src/bookings/sync-schedule.ts` |

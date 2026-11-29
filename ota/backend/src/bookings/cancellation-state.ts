@@ -25,6 +25,7 @@ import { sql } from "@velexis/db";
 import type { ContextActor } from "../tenancy/tenant-context";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import type { CancellationMode, RefundEstimate } from "./cancellation-mode";
+import { AMADEUS_SUPPLIER, hasSupplierOrderSql } from "./supplier-order";
 
 type JsonObject = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonObject =>
@@ -363,6 +364,17 @@ export async function cancellationFactsOf(
   return { cancelled, state, claimPending, payments };
 }
 
+/**
+ * The suppliers whose bookings the cancellation check decides (OBE-126; multi-supplier plan §4.9, "Each background job
+ * query names the supplier it serves"): Amadeus alone, as the check reads the order with Flight Order Management. The
+ * reconcile scan's sweep of lost checks (`undecidedFlags`) selects the bookings of these suppliers only; a booking of
+ * any other supplier, or of a supplier without a registered adapter, is never returned (REGISTERED_SUPPLIERS of
+ * supply-registry.ts; the reconcile scan reports the latter). Proposed (lead), made after the owner's go for wave 74
+ * and named in the wave's report, where the owner may change it: the constant's name and the sweep's `suppliers`
+ * option.
+ */
+export const CANCELLATION_CHECK_SUPPLIERS: readonly string[] = Object.freeze([AMADEUS_SUPPLIER]);
+
 /** A live booking whose cancellation flag is still undecided (the reconcile scan's sweep of lost checks). */
 export interface UndecidedFlagRow {
   readonly bookingId: string;
@@ -371,16 +383,23 @@ export interface UndecidedFlagRow {
 }
 
 /**
- * The live bookings with an Amadeus order whose newest cancellation event is a flag (`booking.cancellation_timeout`)
- * written at `flaggedBefore` or earlier, of the bookings changed since `changedSince` (the claim of a cancellation bumps
- * the booking before its flag, so a flag of that window has its booking in it), the oldest flag first, at most `limit`.
- * A flag the staff were handed (`booking.cancellation_manual_review`) or that a check decided is not one of them.
- * Read without a lock: the check job claims the booking itself.
+ * The live bookings of `window.suppliers` (CANCELLATION_CHECK_SUPPLIERS by default, a query parameter; OBE-126) with a
+ * supplier order (supplier-order.ts `hasSupplierOrderSql`) whose newest cancellation event is a flag
+ * (`booking.cancellation_timeout`) written at `flaggedBefore` or earlier, of the bookings changed since `changedSince`
+ * (the claim of a cancellation bumps the booking before its flag, so a flag of that window has its booking in it), the
+ * oldest flag first, at most `limit`. A flag the staff were handed (`booking.cancellation_manual_review`) or that a
+ * check decided is not one of them. Read without a lock: the check job claims the booking itself.
  */
 export async function undecidedFlags(
   trx: TenantTransaction,
-  window: { readonly changedSince: Date; readonly flaggedBefore: Date; readonly limit: number },
+  window: {
+    readonly changedSince: Date;
+    readonly flaggedBefore: Date;
+    readonly limit: number;
+    readonly suppliers?: readonly string[];
+  },
 ): Promise<UndecidedFlagRow[]> {
+  const suppliers = [...(window.suppliers ?? CANCELLATION_CHECK_SUPPLIERS)];
   const { rows } = await sql<{ bookingId: string; until: string | null }>`
     SELECT b.id AS "bookingId", e.data ->> 'until' AS until
     FROM bookings b
@@ -391,7 +410,8 @@ export async function undecidedFlags(
       LIMIT 1
     ) e
     WHERE b.status IN ('confirmed', 'ticketed', 'partially_ticketed')
-      AND b.amadeus_order_id IS NOT NULL
+      AND b.supplier = ANY(${suppliers}::text[])
+      AND ${hasSupplierOrderSql("b")}
       AND b.updated_at >= ${window.changedSince}
       AND e.type = ${CANCELLATION_EVENTS.timeout}
       AND e.created_at <= ${window.flaggedBefore}

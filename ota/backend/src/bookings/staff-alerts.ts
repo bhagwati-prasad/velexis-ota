@@ -7,7 +7,9 @@
 // method: a Stripe payment is released or refunded from the console, an airline-card payment is refunded through the
 // airline; FIX-W28-NOTIFY, lead decision (6) of 2026-10-23), and the alert of a booking queue that is nearly full (a
 // Queue List answer of 400 or more entries, at most once a UTC day per OTA and environment since FIX-W28-NOTIFY, lead
-// decision (5) of 2026-10-23).
+// decision (5) of 2026-10-23). Since OBE-126 the reconcile scan also raises, with a neutral text, the alert of a
+// booking whose supply source is unknown (no registered adapter serves its `supplier`), once per booking and UTC day
+// (reconcile.processor.ts `reportUnknownSources`).
 //
 // It runs in both processes, which do not have the same configuration: the worker links to PUBLIC_OTA_ADMIN_URL
 // (`workerStaffAlertOptions`); the API has none, so it links to `https://admin.<STOREFRONT_BASE_DOMAIN>/…`

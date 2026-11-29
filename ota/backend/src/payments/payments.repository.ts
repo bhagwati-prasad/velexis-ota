@@ -24,7 +24,19 @@
 // to lock before the payment).
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase, type Updateable } from "@velexis/db";
+import { AMADEUS_SUPPLIER, hasSupplierOrderSql } from "../bookings/supplier-order";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
+
+/**
+ * The suppliers whose bookings `requestIssuanceAfterPayment` makes due for the ticketing scan (OBE-126; multi-supplier
+ * plan §4.9, "Each background job query names the supplier it serves"): Amadeus alone, the suppliers of the ticketing
+ * job that issues the booking next (ticketing.service.ts TICKETING_SUPPLIERS; job-sources.int.test.ts holds the two
+ * lists equal). A booking of any other supplier, or of a supplier without a registered adapter, is never made due
+ * (REGISTERED_SUPPLIERS of supply-registry.ts). Proposed (lead), made after the owner's go for wave 74 and named in the
+ * wave's report, where the owner may change it: the constant's name, a list of its own beside the ticketing job's, and
+ * the method's fourth parameter.
+ */
+export const ISSUANCE_AFTER_PAYMENT_SUPPLIERS: readonly string[] = Object.freeze([AMADEUS_SUPPLIER]);
 
 /** What a payment step reads of `storefront_settings`. */
 export interface PaymentSettingsRow {
@@ -587,12 +599,18 @@ export class PaymentsRepository {
   /**
    * Makes the issuance of booking `bookingId` due now (`ticketing_requested_at` and `ticketing_next_attempt_at`), as
    * checkout.complete's step 5 and the reconciliation's capture ask for it after the payment, when the booking still
-   * waits for it: `confirmed` with its order, `ticketing_status = pending` and never asked for (only the
-   * `issue_after_payment` policy leaves a booking so; `manual_review` waits for staff, `issue_at_booking` asked at the
-   * order's creation). The ticketing scan then issues it (ticketing.service.ts). The caller locked the booking `FOR
-   * UPDATE`. Answers whether it was made due.
+   * waits for it: `confirmed` with its order (supplier-order.ts `hasSupplierOrderSql`), `ticketing_status = pending`
+   * and never asked for (only the `issue_after_payment` policy leaves a booking so; `manual_review` waits for staff,
+   * `issue_at_booking` asked at the order's creation), and a booking of `suppliers` (a query parameter,
+   * ISSUANCE_AFTER_PAYMENT_SUPPLIERS unless a test passes another; OBE-126). The ticketing scan then issues it
+   * (ticketing.service.ts). The caller locked the booking `FOR UPDATE`. Answers whether it was made due.
    */
-  async requestIssuanceAfterPayment(trx: TenantTransaction, bookingId: string, now: Date): Promise<boolean> {
+  async requestIssuanceAfterPayment(
+    trx: TenantTransaction,
+    bookingId: string,
+    now: Date,
+    suppliers: readonly string[] = ISSUANCE_AFTER_PAYMENT_SUPPLIERS,
+  ): Promise<boolean> {
     const result = await trx
       .updateTable("bookings")
       .set({
@@ -603,7 +621,8 @@ export class PaymentsRepository {
       })
       .where("id", "=", bookingId)
       .where("status", "=", "confirmed")
-      .where("amadeus_order_id", "is not", null)
+      .where(sql<boolean>`bookings.supplier = ANY(${[...suppliers]}::text[])`)
+      .where(hasSupplierOrderSql("bookings"))
       .where("ticketing_status", "=", "pending")
       .where("ticketing_requested_at", "is", null)
       .executeTakeFirst();

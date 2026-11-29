@@ -289,3 +289,21 @@ For `checkout.complete`, `checkout.completeWithAirlineCard` and `bookings.cancel
 | Amadeus Flight Order Issue | Booking state lock + resync before retry; never two issue calls in flight |
 | Amadeus PATCH, DELETE | `If-Match` on the booking; Amadeus 2552 → `409 VERSION_CONFLICT` |
 | Amadeus reads, token | Retried once on timeout or `5xx` |
+
+## 6. The background jobs and the booking's supplier
+
+Each booking row names its supplier (`bookings.supplier`, tenant migration 0009, OBE-125). Since OBE-126 every background job query that picks bookings names the suppliers its job serves, and takes the bookings of those suppliers only (multi-supplier plan §4.9, "Each background job query names the supplier it serves"; [ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) items 4 and 13). The list is a query parameter, not a literal in the SQL, so a test can pass another list. Today every list holds Amadeus alone, because each of these jobs still calls Amadeus itself.
+
+| Query | Job | Its suppliers |
+|---|---|---|
+| `TicketingRepository.dueBookingIds` | the ticketing scan (`ticketing.scan`) | `TICKETING_SUPPLIERS` |
+| `BookingSyncRepository.dueBookingIds` | the sync scan (`bookings.sync_scan`) | `BOOKING_SYNC_SUPPLIERS` |
+| `ReconcileRepository.adoptStaleClaims` and `dueBookingIds` | the reconcile scan (`bookings.reconcile_scan`), §4 | `RECONCILE_SUPPLIERS` |
+| `undecidedFlags` (cancellation-state.ts) | the reconcile scan's sweep of lost cancellation checks | `CANCELLATION_CHECK_SUPPLIERS` |
+| `PaymentsRepository.requestIssuanceAfterPayment` | the issuance after a late capture, which the ticketing scan then takes | `ISSUANCE_AFTER_PAYMENT_SUPPLIERS`, equal to the ticketing job's |
+
+Where one of these queries tests for an order, it uses the rule of `supplier-order.ts` (`hasSupplierOrderSql`): `supplier_order_ref`, or for an Amadeus booking without it `amadeus_order_id`. So a booking of another supplier with only `supplier_order_ref` has an order, and the lists above are what keep it away from the Amadeus jobs. The Amadeus-only predicates in the SQL and the CHECK `bookings_supplier_fence_ck` come with OBE-145.
+
+**A booking of an unknown source.** A booking whose `supplier` names no adapter that the supply registry registers (`REGISTERED_SUPPLIERS` of `supply/registry/supply-registry.ts`) is returned by none of these queries, so no scan queues it for a job. The reconcile scan has one more query for such bookings that are not final (`ReconcileRepository.unknownSourceBookings`: `pending`, `confirmed`, `ticketed` or `partially_ticketed`, the oldest first, at most 100 per scan; while more than 100 such bookings are not final, the newer ones wait until older ones are final). It runs after the scan's other work, in a transaction of its own, and its failure never changes the rest of the scan. Each booking it lists is logged at error level with its id and the stored value only (`bookings.unknown_source`), and raises a staff alert through `StaffAlerts` (`staff.manual_review`), once per booking and UTC day (dedupe key `staff.manual_review:<bkg_…>:unknown_source:<YYYY-MM-DD>`). The alert's text is neutral: it names no supplier and not the stored value, and asks the staff to review the booking and contact Velexis support. Nothing on the booking changes. The error log and `StaffAlerts` as the alert channel (the task block's note of 2026-11-25) are Proposed (lead); accepted with the owner's go for wave 74 on 2026-11-29 (ADR-0030 item 26). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the names of the five lists, the queries' `suppliers` option, `REGISTERED_SUPPLIERS`, `unknownSourceBookings`, the log line's name, the alert's kind `unknown_source`, its dedupe key and text, and the report's own transaction.
+
+A job queued in another way still runs as before: the first `booking.reconcile` that `checkout.complete` queues after a lost answer (§4) and the first `booking.cancellation_check` that a cancellation queues. Each job takes only the booking's id, claims the booking and checks it again (§4 and the job files), but it does not check the booking's supplier. Routing a booking to the adapter of its supplier is the engine tasks' (OBE-133 to OBE-136).

@@ -40,6 +40,23 @@
 // more. For such a flag the scan adds the chain's last check instead, `…:<deadline>-<CANCELLATION_CHECK_MAX_RUNS>`,
 // which decides it once (it never reschedules: a booking another transaction holds then makes it give up) and is just
 // as single by its id.
+//
+// The suppliers (OBE-126; multi-supplier plan §4.9, "Each background job query names the supplier it serves"): the
+// adoption and the list of bookings to decide take the bookings of RECONCILE_SUPPLIERS only (reconcile.service.ts), the
+// sweep those of CANCELLATION_CHECK_SUPPLIERS (cancellation-state.ts), each a query parameter, Amadeus alone today. A
+// booking whose `supplier` has no registered adapter (REGISTERED_SUPPLIERS of supply-registry.ts) is returned by none
+// of the booking job queries, so no scan queues a job for it (a job queued in another way, such as the first
+// `booking.reconcile` of checkout.complete, still claims the booking by its id: architecture-booking.md §6). Last, in a
+// transaction of its own, the scan lists such bookings that are not final (ReconcileRepository.unknownSourceBookings,
+// the oldest first, at most RECONCILE_SCAN_BATCH: while more than that are not final, the newer ones wait): each is
+// logged at error level with its id and the stored value only (`bookings.unknown_source`), and raises a staff alert
+// (StaffAlerts, `staff.manual_review`) with a neutral text that names no supplier, once per booking and UTC day
+// (`unknownSourceAlertKey`). Its failure is logged (`bookings.unknown_source_scan_failed`) and never changes the rest
+// of the scan. The note of 2026-11-25 of the task block (the error log and StaffAlerts as the alert channel) is
+// Proposed (lead); accepted with the owner's go for wave 74 on 2026-11-29 (ADR-0030 item 26). Proposed (lead), made
+// after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the separate
+// transaction, the log line's name, the alert's kind `unknown_source`, its dedupe key and text, and the batch of one
+// scan.
 import { InjectQueue, OnWorkerEvent, Processor, WorkerHost } from "@nestjs/bullmq";
 import { Injectable } from "@nestjs/common";
 import { UnrecoverableError, type Job, type Queue } from "bullmq";
@@ -59,6 +76,7 @@ import type { PlatformTenant, TenantStatus } from "../tenancy/platform-read.type
 import { TenantContext } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { BOOKING_SYNC_JOB, BookingSyncJobs, type BookingSyncJobResult } from "./booking-sync.processor";
+import { BookingsRepository } from "./bookings.repository";
 import {
   CANCELLATION_CHECK_JOB,
   CANCELLATION_CHECK_MAX_RUNS,
@@ -77,9 +95,12 @@ import {
   reconcileJob,
   ReconcileRepository,
   ReconcileService,
+  unknownSourceAlertKey,
+  unknownSourceAlertReason,
   type AdoptedClaim,
   type ReconcileOutcome,
 } from "./reconcile.service";
+import { StaffAlerts } from "./staff-alerts";
 import { jobRequestId } from "./ticketing.processor";
 
 export { RECONCILE_JOB, RECONCILE_SCAN_JOB };
@@ -200,7 +221,8 @@ export class ReconcileProcessor extends WorkerHost {
 
 /**
  * `bookings.reconcile_scan` for one tenant (every minute, fanned out by jobs/fan-out.ts): adopts the stale claims, then
- * enqueues `booking.reconcile` for each booking still to decide (see the file header).
+ * enqueues `booking.reconcile` for each booking still to decide, sweeps the lost cancellation checks and reports the
+ * bookings of an unknown supply source (see the file header).
  */
 @Injectable()
 @TenantJob(RECONCILE_SCAN_JOB)
@@ -213,6 +235,8 @@ export class ReconcileScan implements TenantJobHandler {
     private readonly clock: Clock,
     @InjectQueue(OTA_QUEUE.bookings) private readonly queue: Queue,
     @InjectPinoLogger(ReconcileScan.name) private readonly logger: PinoLogger,
+    private readonly bookings: BookingsRepository,
+    private readonly alerts: StaffAlerts,
   ) {}
 
   async run(tenant: PlatformTenant, job: Job): Promise<TenantJobOutcome> {
@@ -256,10 +280,43 @@ export class ReconcileScan implements TenantJobHandler {
         }),
       );
     }
+    await this.reportUnknownSources(tenant, now);
     return {
       more: false,
       counts: { adopted: adopted.length, due: due.length, cancellationChecks: flags.length },
     };
+  }
+
+  /**
+   * The bookings of an unknown supply source that are not final (ReconcileRepository.unknownSourceBookings, OBE-126),
+   * in a transaction of its own: each logged at error level with its id and the stored `supplier` only, and alerted to
+   * the staff once per booking and UTC day (see the file header). A failure is logged and never fails the scan.
+   * Answers how many bookings it reported.
+   */
+  async reportUnknownSources(tenant: PlatformTenant, now: Date): Promise<number> {
+    try {
+      return await this.tx.run(async (trx) => {
+        const unknown = await this.repository.unknownSourceBookings(trx, { limit: RECONCILE_SCAN_BATCH });
+        if (unknown.length === 0) {
+          return 0;
+        }
+        const settings = await this.bookings.settings(trx);
+        for (const booking of unknown) {
+          this.logger.error({ bookingId: booking.id, supplier: booking.supplier }, "bookings.unknown_source");
+          await this.alerts.send(trx, {
+            settings,
+            fallbackLocale: tenant.defaultLocale,
+            booking: { id: booking.id, reference: booking.reference },
+            dedupeKey: unknownSourceAlertKey(booking.id, now),
+            reason: unknownSourceAlertReason(booking.reference),
+          });
+        }
+        return unknown.length;
+      });
+    } catch (error) {
+      this.logger.error({ tenantId: tenant.id, err: error }, "bookings.unknown_source_scan_failed");
+      return 0;
+    }
   }
 
   /**

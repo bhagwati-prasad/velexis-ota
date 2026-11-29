@@ -15,12 +15,14 @@
 // change, a cancellation by the airline or a new ticket is reported whichever path reads it first.
 //
 // **Due** (BookingSyncRepository.dueBookingIds, the scan's query, and the claim's check; sync-schedule.ts): a
-// `confirmed`, `ticketed` or `partially_ticketed` booking with an Amadeus order whose trip is not over, last
-// synchronised 6 hours ago or more (or never), or 1 hour ago or more when it still waits for tickets in the 24 hours
-// before its ticketing deadline, and not claimed (by the sync or a refresh: `sync_claimed_at`) in the last 30 minutes,
-// so an attempt in progress is never doubled and one whose read failed (a rate limit, a timeout, an order not found) is
-// tried again half an hour later instead of at every scan; for a suspended tenant only paid ones (`amount_paid > 0`,
-// OADR-0008 point 8). The scan takes the oldest synced first (`bookings_sync_idx`).
+// `confirmed`, `ticketed` or `partially_ticketed` booking with a supplier order (supplier-order.ts) whose trip is not
+// over, last synchronised 6 hours ago or more (or never), or 1 hour ago or more when it still waits for tickets in the
+// 24 hours before its ticketing deadline, and not claimed (by the sync or a refresh: `sync_claimed_at`) in the last 30
+// minutes, so an attempt in progress is never doubled and one whose read failed (a rate limit, a timeout, an order not
+// found) is tried again half an hour later instead of at every scan; for a suspended tenant only paid ones
+// (`amount_paid > 0`, OADR-0008 point 8). The scan takes the oldest synced first (`bookings_sync_idx`), and since
+// OBE-126 only bookings of BOOKING_SYNC_SUPPLIERS (Amadeus alone): it selects by `bookings.supplier`, so a booking of
+// another supplier, or of one without a registered adapter, is never queued for the sync.
 //
 //   1. Claim (T1). The sync locks the booking with `FOR NO KEY UPDATE SKIP LOCKED` (lead decision (1) of 2026-10-22,
 //      OADR-0014 point 6: a booking another claim, worker or request holds is skipped, a transaction that only holds
@@ -140,7 +142,13 @@ import {
   isSyncStatus,
   syncIntervalOf,
 } from "./sync-schedule";
-import { hasSupplierOrder, supplierOrderRefOf, type SupplierOrderColumns } from "./supplier-order";
+import {
+  AMADEUS_SUPPLIER,
+  hasSupplierOrder,
+  hasSupplierOrderSql,
+  supplierOrderRefOf,
+  type SupplierOrderColumns,
+} from "./supplier-order";
 
 export {
   BOOKING_SYNC_DEADLINE_INTERVAL_MS,
@@ -238,7 +246,19 @@ export interface DueSyncQuery {
   /** Only bookings with a captured amount (a suspended tenant's, OADR-0008 point 8). */
   readonly paidOnly: boolean;
   readonly limit: number;
+  /** The suppliers whose bookings are selected, a query parameter: BOOKING_SYNC_SUPPLIERS unless a test passes one. */
+  readonly suppliers?: readonly string[];
 }
+
+/**
+ * The suppliers whose bookings the background sync reads (OBE-126; multi-supplier plan §4.9, "Each background job query
+ * names the supplier it serves"): Amadeus alone, as the sync calls Flight Order Management. The scan selects the
+ * bookings of these suppliers only; a booking of any other supplier, or of a supplier without a registered adapter, is
+ * never returned (REGISTERED_SUPPLIERS of supply-registry.ts; the reconcile scan reports the latter). Proposed (lead),
+ * made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the constant's
+ * name and the scan's `suppliers` option.
+ */
+export const BOOKING_SYNC_SUPPLIERS: readonly string[] = Object.freeze([AMADEUS_SUPPLIER]);
 
 /** A payment of a booking that holds the traveller's money (HELD_PAYMENT_STATUSES). */
 export interface HeldPaymentRow {
@@ -303,7 +323,8 @@ export function airlineCancellationReason(reference: string, held: readonly Held
 export class BookingSyncRepository {
   /**
    * The ids of the bookings due at `now` (see the file header), the oldest synced first (never synced first), at most
-   * `limit`. The partial index `bookings_sync_idx` serves the order.
+   * `limit`: bookings of `query.suppliers` only (BOOKING_SYNC_SUPPLIERS by default, OBE-126), with a supplier order by
+   * the rule of supplier-order.ts (`hasSupplierOrderSql`). The partial index `bookings_sync_idx` serves the order.
    */
   async dueBookingIds(trx: TenantTransaction, query: DueSyncQuery): Promise<string[]> {
     const at = query.now.getTime();
@@ -311,11 +332,13 @@ export class BookingSyncRepository {
     const hourBefore = new Date(at - BOOKING_SYNC_DEADLINE_INTERVAL_MS);
     const windowEnd = new Date(at + BOOKING_SYNC_DEADLINE_WINDOW_MS);
     const claimedBefore = new Date(at - BOOKING_SYNC_RETRY_MS);
+    const suppliers = [...(query.suppliers ?? BOOKING_SYNC_SUPPLIERS)];
     let select = trx
       .selectFrom("bookings as b")
       .select("b.id")
       .where("b.status", "in", [...BOOKING_SYNC_STATUSES])
-      .where("b.amadeus_order_id", "is not", null)
+      .where(sql<boolean>`b.supplier = ANY(${suppliers}::text[])`)
+      .where(hasSupplierOrderSql("b"))
       .where("b.last_arrival_at", ">", query.now)
       // syncIntervalOf, in SQL.
       .where((eb) =>

@@ -238,7 +238,7 @@ it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
 | Schedule (UTC) | Every | Does |
 |---|---|---|
 | `checkouts.expire` | 1 min | Expire open/payment_pending checkouts past `expires_at` (50 per job), void their authorisations |
-| `bookings.reconcile_scan` | 1 min | Adopt stale claims (>2 min), run `booking.reconcile` for bookings with `reconcile_until` |
+| `bookings.reconcile_scan` | 1 min | Adopt stale claims (>2 min), run `booking.reconcile` for bookings with `reconcile_until`, re-add lost cancellation checks; since OBE-126 report each booking of an unknown supply source that is not final (error log `bookings.unknown_source`, one staff alert per booking and UTC day) |
 | `notifications.sweep` | 1 min | `notify` for tenants with due outbox rows |
 | `ticketing.scan` | 5 min | `ticketing.issue` for due retries and for abandoned `in_progress` claims |
 | `refunds.sweep` | 5 min | Re-queue refunds still `pending` 5 min after their request |
@@ -248,6 +248,11 @@ it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
 | `customers.erase` | hourly :50 | Erase customers deleted ≥ 30 days − 1 h 5 min ago |
 | `retention.daily` | 03:35 | `supplier_requests` > 90 d, `queue_snapshots` > 30 d, expired idempotency keys, sessions/tokens expired > 7 d |
 | `payments.authorisation_watch` | 06:15 | Alert staff on authorised payments older than 5 days |
+
+Since OBE-126 the booking job queries (the ticketing, sync and reconcile scans, the sweep of lost cancellation
+checks, the issuance after a late capture) take the bookings of their job's suppliers only, Amadeus alone today; a
+booking whose `supplier` has no registered adapter is taken by none of them (`repo:ota/docs/architecture-booking.md`
+§6).
 
 ### CLI — `repo:ota/backend/src/cli.ts`
 

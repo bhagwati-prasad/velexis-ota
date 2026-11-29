@@ -85,7 +85,12 @@ import {
   type TicketingNext,
   type TicketingStop,
 } from "./ticketing-schedule";
-import { hasSupplierOrder, supplierOrderRefOf, type SupplierOrderColumns } from "./supplier-order";
+import {
+  hasSupplierOrder,
+  hasSupplierOrderSql,
+  supplierOrderRefOf,
+  type SupplierOrderColumns,
+} from "./supplier-order";
 
 /** A claim older than this counts as abandoned (OADR-0014 point 6). */
 export const TICKETING_CLAIM_TTL_MS = 5 * 60_000;
@@ -129,12 +134,24 @@ export interface TicketingBookingRow extends SupplierOrderColumns {
   readonly cancellationUndecided: boolean;
 }
 
+/**
+ * The suppliers whose bookings the ticketing job issues (OBE-126; multi-supplier plan §4.9, "Each background job query
+ * names the supplier it serves"): Amadeus alone, as the job calls Flight Order Issue. The scan selects the bookings of
+ * these suppliers only; a booking of any other supplier, or of a supplier without a registered adapter, is never
+ * returned (REGISTERED_SUPPLIERS of supply-registry.ts; the reconcile scan reports the latter). Proposed (lead), made
+ * after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the constant's name
+ * and the scan's `suppliers` option.
+ */
+export const TICKETING_SUPPLIERS: readonly string[] = Object.freeze([AMADEUS_SUPPLIER]);
+
 /** The query options of the scan. */
 export interface DueBookingsQuery {
   readonly now: Date;
   /** Only bookings with a captured amount (a suspended tenant's, OADR-0008 point 8). */
   readonly paidOnly: boolean;
   readonly limit: number;
+  /** The suppliers whose bookings are selected, a query parameter: TICKETING_SUPPLIERS unless a test passes another. */
+  readonly suppliers?: readonly string[];
 }
 
 /** The ticketing queries on `bookings` (tenant repository: the `tenantTx` transaction first, never a schema name). */
@@ -142,15 +159,19 @@ export interface DueBookingsQuery {
 export class TicketingRepository {
   /**
    * The ids of the bookings whose issuance is due at `now` (the claim's rule of the file header, in SQL), the longest
-   * waiting first, at most `limit`. The partial index `bookings_ticketing_retry_idx` serves the first branch.
+   * waiting first, at most `limit`: bookings of `query.suppliers` only (TICKETING_SUPPLIERS by default, OBE-126), with
+   * a supplier order by the rule of supplier-order.ts (`hasSupplierOrderSql`). The partial index
+   * `bookings_ticketing_retry_idx` serves the first branch.
    */
   async dueBookingIds(trx: TenantTransaction, query: DueBookingsQuery): Promise<string[]> {
     const abandonedBefore = new Date(query.now.getTime() - TICKETING_CLAIM_TTL_MS);
+    const suppliers = [...(query.suppliers ?? TICKETING_SUPPLIERS)];
     let select = trx
       .selectFrom("bookings")
       .select("bookings.id")
       .where("bookings.status", "=", "confirmed")
-      .where("bookings.amadeus_order_id", "is not", null)
+      .where(sql<boolean>`bookings.supplier = ANY(${suppliers}::text[])`)
+      .where(hasSupplierOrderSql("bookings"))
       .where((eb) =>
         eb.or([
           eb.and([

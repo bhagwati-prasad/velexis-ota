@@ -5,7 +5,8 @@
 // `ticketing.scan` (every 5 minutes, jobs/schedulers.ts) runs per tenant on `ota-maintenance`, for `active` and
 // `suspended` tenants (a suspended OTA's paid travellers still get their tickets): it lists the bookings whose
 // issuance is due (ticketing.service.ts, TicketingRepository.dueBookingIds: a retry whose time has come, or a claim
-// abandoned for more than 5 minutes; never an airline-card booking; for a suspended tenant only paid ones), at most
+// abandoned for more than 5 minutes; never an airline-card booking; for a suspended tenant only paid ones; since
+// OBE-126 only bookings of TICKETING_SUPPLIERS, Amadeus alone, selected by `bookings.supplier`), at most
 // TICKETING_SCAN_BATCH, the longest waiting first, and enqueues `ticketing.issue {tenantId, bookingId}` for each with
 // the deterministic id `ticketing.issue:<bookingId>:<minute bucket>`, so two runs of one scheduler iteration add each
 // booking once. It never continues itself: a claimed booking is no longer due, so the next run takes the rest. A

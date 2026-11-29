@@ -24,6 +24,14 @@
 // named in the wave's report, where the owner may change it: the typed failure is the error class
 // `UnknownSupplierError` (an internal error, `500 INTERNAL_ERROR` if nothing catches it), and the answer of `sources`
 // is `{ sources, notOn }` with the members below.
+//
+// `REGISTERED_SUPPLIERS` (OBE-126) names the suppliers whose adapter supply.module.ts registers, as plain data: the
+// reconcile scan of the bookings module reads it (ReconcileRepository.unknownSourceBookings) without the Nest module,
+// which no app or worker module imports yet (OBE-112's merge note). A booking whose `supplier` it does not name has no
+// adapter: no job query returns it, and the reconcile scan reports it (reconcile.processor.ts). The job queries' own
+// lists name registered suppliers only (job-sources.int.test.ts). supply-registry.test.ts holds the list equal to the
+// suppliers of the adapters that SupplyModule registers. Proposed (lead), made after the owner's go for wave 74 and
+// named in the wave's report, where the owner may change it: the export's name and form.
 import { Inject, Injectable } from "@nestjs/common";
 import { PlatformCache } from "../../tenancy/platform-cache";
 import { PlatformReadRepository } from "../../tenancy/platform-read.repository";
@@ -34,6 +42,12 @@ import type { SupplierAdapter, SupplierCapabilities } from "../interface";
 
 /** Injection token of the registered adapters (`readonly RegisteredAdapter[]`, supply.module.ts). */
 export const SUPPLIER_ADAPTERS = "SUPPLIER_ADAPTERS";
+
+/**
+ * The suppliers whose adapter supply.module.ts registers under `SUPPLIER_ADAPTERS`, as plain data: today Amadeus alone
+ * (see the file header).
+ */
+export const REGISTERED_SUPPLIERS: readonly string[] = Object.freeze([AMADEUS_SUPPLIER]);
 
 /**
  * What the registry holds of an adapter: the supplier it serves and its capability declaration. The readers and the
