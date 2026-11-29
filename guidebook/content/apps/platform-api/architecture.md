@@ -65,10 +65,12 @@ platform-er
   `0002_add_mvp_platform_deltas.sql`, `0003_add_billing_customer_attempts.sql`, `0004_add_plan_price_warnings.sql`,
   `0005_add_supplier_registry.sql` (PBE-078: `suppliers`, `supplier_environments`, [[supply-source|`supply_sources`]],
   `supply_source_ids`, the connections' sources and switches), `0006_add_supplier_accounts.sql` (PBE-079: Velexis's
-  [[supplier-account|`supplier_accounts`]] and `supplier_wallet_readings`), repeatable `R__ota_read_access.sql`; the
-  next free number is `0007`) and the structure of `reference` (`repo:platform/backend/migrations/reference`;
-  data loaded by `pnpm db:seed:reference`). It reads `reference.currencies`, `countries`, `time_zones`. It has **no**
-  privilege on tenant schemas - `tenantTx` belongs to the OTA backend. Generated Kysely types:
+  [[supplier-account|`supplier_accounts`]] and `supplier_wallet_readings`), `0007_add_reconciliation_tables.sql`
+  (PBE-090: `platform_staff_roles`, `supply_ledger`, `supply_cases` and the append-only `supply_case_events`),
+  repeatable `R__ota_read_access.sql`; the next free number is `0008`) and the structure of `reference`
+  (`repo:platform/backend/migrations/reference`; data loaded by `pnpm db:seed:reference`). It reads
+  `reference.currencies`, `countries`, `time_zones`. It has **no** privilege on tenant schemas - `tenantTx` belongs to
+  the OTA backend. Generated Kysely types:
   `repo:packages/db/src/generated/platform.ts` (`pnpm db:codegen`).
 - **OTA read access.** `velexis_ota_app` may `SELECT` `tenants`, `tenant_domains`, `api_keys`,
   `api_key_tenant_grants`, `tenant_memberships`, `plans`, `supplier_connections`, `payment_provider_connections`,
@@ -76,8 +78,8 @@ platform-er
   supply registry (`supplier_environments`, `supply_sources`, `supply_source_ids`; nothing of `suppliers`, `0005`) and
   the twelve columns of `supplier_accounts` an adapter needs, with the wallet's currency (never the floor, the warning
   level or a balance, and nothing of `supplier_wallet_readings`, `0006`); nothing else (billing, settlements,
-  sessions, tokens, outbox, events, submissions stay private). The OTA backend reads none of the registry and account
-  columns yet (OBE-146).
+  sessions, tokens, outbox, events, submissions and the reconciliation tables of `0007` stay private). The OTA
+  backend reads none of the registry and account columns yet (OBE-146).
 - **Conventions.** Ids are `<prefix>_<ULID>` (`acc_`, `ten_`, `job_`, `key_`, `eml_`, `stl_`, `ssr_`, `sac_`, `swr_`…,
   `repo:platform/backend/src/common/ids.ts`; `swr_` is Proposed (lead), made after the owner's go for wave 72 and
   named in the wave's report, where the owner may change it); statuses are `text` + `CHECK` lists; money is `numeric(12,2)` +

@@ -8,9 +8,9 @@
 //   - populated: a new empty database prepared like deploy/postgres/bootstrap.sql, the runner applied to a temporary
 //     folder holding the files before 0006 (0001 to 0005 and the repeatable grants), then the rows of today's seeds as
 //     velexis_platform_app (a Velexis Amadeus account with its source, an OTA's velexis connection on it, and a
-//     Velexis PKFare source without an account); then the runner applied to the real folder: only 0006 is applied, in
-//     one transaction, it writes no row, the rows before it keep every column, and an account can then be added on the
-//     PKFare source.
+//     Velexis PKFare source without an account); then the runner applied to the real folder: 0006 is applied, in one
+//     transaction (and after it the later files of LATER_IDS, which migrate-0007.int.test.ts tests), it writes no
+//     row, the rows before it keep every column, and an account can then be added on the PKFare source.
 // packages/db's baselines.int.test.ts proves the grants and denials of velexis_ota_app on both tables, and
 // test/integration/secrets/rewrap.int.test.ts the re-wrap of both ciphertext columns.
 // Databases are created as TEST_DATABASE_ADMIN_URL with the development role passwords of .env.example (TEST_ROLES),
@@ -59,6 +59,8 @@ const PREVIOUS_FILES = [
   "0005_add_supplier_registry.sql",
   "R__ota_read_access.sql",
 ];
+/** The numbered platform migrations after 0006: the real folder holds them, so the upgrade applies them after it. */
+const LATER_IDS = ["0007_add_reconciliation_tables"] as const;
 /** The fake's loopback address of development and CI, as X-065's seed writes the host column. */
 const FAKE_HOST = "http://127.0.0.1:4910";
 
@@ -578,7 +580,7 @@ describe("migration 0006 as an upgrade from 0005 holding the rows of today's see
     }
   });
 
-  it("[PBE-079 AC1] applies only 0006 on top of 0005, in one transaction, and writes no row", async () => {
+  it("[PBE-079 AC1] applies 0006 on top of 0005 (then only the later files), in one transaction, and writes no row", async () => {
     expect(previousRun.applied.map((event) => event.id)).toEqual([
       "0001_baseline",
       "0002_add_mvp_platform_deltas",
@@ -587,10 +589,17 @@ describe("migration 0006 as an upgrade from 0005 holding the rows of today's see
       "0005_add_supplier_registry",
       "R__ota_read_access",
     ]);
-    // The unchanged repeatable grants are not applied again.
+    // 0006 first, then only the later numbered files; the unchanged repeatable grants are not applied again.
     expect(
       upgradeRun.applied.map(({ id, phase, status, transaction }) => ({ id, phase, status, transaction })),
-    ).toEqual([{ id: MIGRATION_ID, phase: "expand", status: "applied", transaction: true }]);
+    ).toEqual(
+      [MIGRATION_ID, ...LATER_IDS].map((id) => ({
+        id,
+        phase: "expand",
+        status: "applied",
+        transaction: true,
+      })),
+    );
     // Both tables and the ledger row were written by one transaction.
     const xids = await rowsOf(
       migrator,

@@ -630,6 +630,41 @@ export interface PlatformPlatformAuditLog {
   user_agent: string | null;
 }
 
+export interface PlatformPlatformStaffRoles {
+  /**
+   * Account that holds the role.
+   */
+  account_id: string;
+  /**
+   * Why the role was granted (5 to 500 characters, trimmed); never a card number.
+   */
+  grant_reason: string;
+  /**
+   * When the role was granted.
+   */
+  granted_at: Generated<Timestamp>;
+  /**
+   * Platform admin who granted the role.
+   */
+  granted_by_account_id: string;
+  /**
+   * Grant id (psr_ + ULID).
+   */
+  id: string;
+  /**
+   * When the role was revoked; NULL while the account holds it.
+   */
+  revoked_at: Timestamp | null;
+  /**
+   * Platform admin who revoked the role; set together with revoked_at.
+   */
+  revoked_by_account_id: string | null;
+  /**
+   * The role: reconciliation (PADR-0021 item 2).
+   */
+  role: string;
+}
+
 export interface PlatformProvisioningJobs {
   attempt: Generated<number>;
   created_at: Generated<Timestamp>;
@@ -1195,6 +1230,219 @@ export interface PlatformSuppliers {
   updated_at: Generated<Timestamp>;
 }
 
+export interface PlatformSupplyCaseEvents {
+  /**
+   * The acting account; set exactly when actor_type is account.
+   */
+  actor_account_id: string | null;
+  /**
+   * Who acted: account (a platform account, the role holder), system (a platform job) or ota (the OTA backend's message).
+   */
+  actor_type: string;
+  /**
+   * Amount of the step (a quote: what the supplier would return; an outcome: what it returned), in currency.
+   */
+  amount: Numeric | null;
+  /**
+   * Row creation time.
+   */
+  created_at: Generated<Timestamp>;
+  /**
+   * Currency of amount.
+   */
+  currency: string | null;
+  /**
+   * Event id (sce_ + ULID).
+   */
+  id: string;
+  /**
+   * Free text of the step (1 to 2,000 characters); never a card number.
+   */
+  note: string | null;
+  /**
+   * When the step happened.
+   */
+  occurred_at: Timestamp;
+  /**
+   * opened, taken, quoted, submitted, outcome_recorded, closed, note, overdue or escalated.
+   */
+  step: string;
+  /**
+   * Case of the step.
+   */
+  supply_case_id: string;
+}
+
+export interface PlatformSupplyCases {
+  /**
+   * The booking's id in the OTA's schema; the case finds its supplier order through the booking's ledger row.
+   */
+  booking_id: string;
+  /**
+   * Row creation time.
+   */
+  created_at: Generated<Timestamp>;
+  /**
+   * When the case is due; NULL until it is set when the case arrives (PBE-094).
+   */
+  due_at: Timestamp | null;
+  /**
+   * test or live.
+   */
+  environment: string;
+  /**
+   * When the case was marked escalated (overdue for a second day); NULL otherwise.
+   */
+  escalated_at: Timestamp | null;
+  /**
+   * Case id (scs_ + ULID).
+   */
+  id: string;
+  /**
+   * paid_not_ticketed, cancel_request, schedule_change, non_refundable or order_unknown (plan §4.12).
+   */
+  kind: string;
+  /**
+   * When the OTA backend opened the case (its message).
+   */
+  opened_at: Timestamp;
+  /**
+   * Outcome of a case order_unknown only: found (with supplier_order_ref) or no_order.
+   */
+  order_outcome: string | null;
+  /**
+   * open, taken, quoted, submitted, outcome_recorded or closed.
+   */
+  state: Generated<string>;
+  /**
+   * The supplier's order number that the outcome found (order_unknown only).
+   */
+  supplier_order_ref: string | null;
+  /**
+   * When the case was taken.
+   */
+  taken_at: Timestamp | null;
+  /**
+   * Role holder who took the case; set together with taken_at.
+   */
+  taken_by_account_id: string | null;
+  /**
+   * OTA of the booking.
+   */
+  tenant_id: string;
+  /**
+   * Last modification time.
+   */
+  updated_at: Generated<Timestamp>;
+  /**
+   * Optimistic-locking counter.
+   */
+  version: Generated<number>;
+}
+
+export interface PlatformSupplyLedger {
+  /**
+   * The booking's id in the OTA's schema (a value: no platform foreign key reaches a tenant schema).
+   */
+  booking_id: string;
+  /**
+   * The booking's reference, as OTA staff and the traveller see it.
+   */
+  booking_reference: string;
+  /**
+   * Date of the fact cancelled (cancelled or released).
+   */
+  cancelled_at: Timestamp | null;
+  /**
+   * The OTA's cost price, in cost_price_currency.
+   */
+  cost_price: Numeric | null;
+  /**
+   * Currency of cost_price.
+   */
+  cost_price_currency: string | null;
+  /**
+   * Row creation time.
+   */
+  created_at: Generated<Timestamp>;
+  /**
+   * test or live.
+   */
+  environment: string;
+  /**
+   * What the supplier is expected to debit from Velexis's wallet, in expected_debit_currency.
+   */
+  expected_debit: Numeric | null;
+  /**
+   * Currency of expected_debit.
+   */
+  expected_debit_currency: string | null;
+  /**
+   * Ledger row id (sld_ + ULID).
+   */
+  id: string;
+  /**
+   * Highest sequence of the order's facts applied; a fact with the same or a lower sequence changes nothing.
+   */
+  last_sequence: number;
+  /**
+   * Date of the fact created: when the supplier order was created.
+   */
+  ordered_at: Timestamp | null;
+  /**
+   * Date of the fact paid.
+   */
+  paid_at: Timestamp | null;
+  /**
+   * Date of the last fact reimbursed.
+   */
+  reimbursed_at: Timestamp | null;
+  /**
+   * What the supplier has reimbursed for the order in all, in reimbursements_currency.
+   */
+  reimbursements: Numeric | null;
+  /**
+   * Currency of reimbursements.
+   */
+  reimbursements_currency: string | null;
+  /**
+   * What the supplier reported as debited, in reported_debit_currency.
+   */
+  reported_debit: Numeric | null;
+  /**
+   * Currency of reported_debit.
+   */
+  reported_debit_currency: string | null;
+  /**
+   * Kind of the fact of last_sequence: created, paid, ticketed, cancelled (cancelled or released) or reimbursed.
+   */
+  status: string;
+  /**
+   * The supplier's order number; unique per OTA and environment.
+   */
+  supplier_order_ref: string;
+  /**
+   * Supply id of the booking's source (supply_source_ids), whose history names the supplier.
+   */
+  supply_id: string;
+  /**
+   * OTA whose booking the order serves.
+   */
+  tenant_id: string;
+  /**
+   * Date of the fact ticketed.
+   */
+  ticketed_at: Timestamp | null;
+  /**
+   * Last modification time.
+   */
+  updated_at: Generated<Timestamp>;
+  /**
+   * Optimistic-locking counter.
+   */
+  version: Generated<number>;
+}
+
 export interface PlatformSupplySourceIds {
   /**
    * When the id became the source's current id.
@@ -1482,6 +1730,7 @@ export interface PlatformDatabase {
   "platform.payment_provider_connections": PlatformPaymentProviderConnections;
   "platform.plans": PlatformPlans;
   "platform.platform_audit_log": PlatformPlatformAuditLog;
+  "platform.platform_staff_roles": PlatformPlatformStaffRoles;
   "platform.provisioning_jobs": PlatformProvisioningJobs;
   "platform.schema_migrations": PlatformSchemaMigrations;
   "platform.settlement_lines": PlatformSettlementLines;
@@ -1493,6 +1742,9 @@ export interface PlatformDatabase {
   "platform.supplier_environments": PlatformSupplierEnvironments;
   "platform.supplier_wallet_readings": PlatformSupplierWalletReadings;
   "platform.suppliers": PlatformSuppliers;
+  "platform.supply_case_events": PlatformSupplyCaseEvents;
+  "platform.supply_cases": PlatformSupplyCases;
+  "platform.supply_ledger": PlatformSupplyLedger;
   "platform.supply_source_ids": PlatformSupplySourceIds;
   "platform.supply_sources": PlatformSupplySources;
   "platform.tenant_domains": PlatformTenantDomains;

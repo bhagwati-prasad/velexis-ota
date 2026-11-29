@@ -72,7 +72,7 @@ const PREVIOUS_FILES = [
   "R__ota_read_access.sql",
 ];
 /** The numbered platform migrations after 0005: the real folder holds them, so the upgrade applies them after it. */
-const LATER_IDS = ["0006_add_supplier_accounts"] as const;
+const LATER_IDS = ["0006_add_supplier_accounts", "0007_add_reconciliation_tables"] as const;
 const SOURCE_ID = /^ssr_[0-9A-HJKMNP-TV-Z]{26}$/;
 const SUPPLY_ID = /^sup_[0-9A-HJKMNP-TV-Z]{16}$/;
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";

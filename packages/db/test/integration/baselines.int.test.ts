@@ -14,13 +14,17 @@
 //     0005_add_supplier_registry.sql (PBE-078), the four tables of the supply registry, of which the OTA role may
 //     read listed columns of three and nothing of suppliers, and 0006_add_supplier_accounts.sql (PBE-079), Velexis's
 //     supplier accounts, of which the OTA role may read listed columns (the wallet's currency included, never the
-//     floor or the warning level), and their wallet readings, of which it may read nothing;
+//     floor or the warning level), and their wallet readings, of which it may read nothing, and
+//     0007_add_reconciliation_tables.sql (PBE-090), the four reconciliation tables, of which the OTA role may read and
+//     write nothing and on whose case events the platform role may only read and insert;
 //   - the tenant set is applied to tenant_alpha through the runner library (readMigrationFiles, recordMigration)
 //     in one provisioning transaction as velexis_provisioner (db README §3; migrateTenantSchema of X-013 replaces
 //     this helper). The tenant folder also holds 0002_add_mvp_tenant_deltas.sql (OBE-008), so its 2 tables are
 //     expected next to the baseline's;
 //   - velexis_platform_app adds a plan, an account, a tenant, a supply source with a stop and its supply id, a
-//     Velexis supplier account on that source with its wallet's currency, floor and warning level, and one reading.
+//     Velexis supplier account on that source with its wallet's currency, floor and warning level, and one reading;
+//     and the account's reconciliation role, a case and the case's opening event (a ledger row on the supply id is
+//     written only inside the platform role's rolled-back transactions, as the registry tests delete that id).
 // The tests compare the privileges of velexis_ota_app and velexis_platform_app with ADR-0004 in the catalog and
 // with real queries, logged in as those roles with the development DSNs of ota/backend/.env.example and
 // platform/backend/.env.example (dummy values that deploy/scripts/dev-setup.sh and the CI bootstrap set).
@@ -168,6 +172,26 @@ const MIGRATION_0006 = {
     ],
   } as Record<string, string[]>,
   otaDeniedTables: ["supplier_wallet_readings"],
+};
+/**
+ * Platform migration 0007 (PBE-090): the reconciliation role's grants, the supply ledger, the supply cases and their
+ * events (platform/docs/data-model.md §4.13). The OTA role gets nothing of them (R__ota_read_access.sql does not
+ * change), and the case events are append-only for the platform role too, as the audit log is (0002).
+ */
+const MIGRATION_0007 = {
+  file: "0007_add_reconciliation_tables.sql",
+  tables: ["platform_staff_roles", "supply_case_events", "supply_cases", "supply_ledger"],
+  /** Tables on which 0007 revokes UPDATE, DELETE and TRUNCATE from velexis_platform_app (data-model.md §4.13). */
+  appendOnlyTables: ["supply_case_events"],
+};
+/** The rows of the four reconciliation tables velexis_platform_app writes in beforeAll (made-up ids and values). */
+const RECONCILIATION = {
+  roleId: "psr_01J9ZK3V5Q8X2M4N6P7R9S1T9E",
+  ledgerId: "sld_01J9ZK3V5Q8X2M4N6P7R9S1TAF",
+  caseId: "scs_01J9ZK3V5Q8X2M4N6P7R9S1TBG",
+  eventId: "sce_01J9ZK3V5Q8X2M4N6P7R9S1TCH",
+  bookingId: "bkg_01J9ZK3V5Q8X2M4N6P7R9S1TDJ",
+  orderRef: "PKF-ORDER-0001",
 };
 /** The supply source and supply id velexis_platform_app writes in beforeAll: a Velexis PKFare source stopped by staff. */
 const SOURCE = {
@@ -536,6 +560,21 @@ beforeAll(async () => {
       "VALUES ($1, $2, now(), 'balance', 1234.56, $3)",
     [SUPPLIER_ACCOUNT.readingId, SUPPLIER_ACCOUNT.id, SUPPLIER_ACCOUNT.walletCurrency],
   );
+  await platformApp.query(
+    "INSERT INTO platform.platform_staff_roles (id, account_id, role, granted_by_account_id, grant_reason) " +
+      "VALUES ($1, $2, 'reconciliation', $2, 'Works the PKFare cases')",
+    [RECONCILIATION.roleId, ACCOUNT.id],
+  );
+  await platformApp.query(
+    "INSERT INTO platform.supply_cases (id, tenant_id, environment, booking_id, kind, opened_at) " +
+      "VALUES ($1, 'ten_01J9ZK3V5Q8X2M4N6P7R9S1T3X', 'test', $2, 'paid_not_ticketed', now())",
+    [RECONCILIATION.caseId, RECONCILIATION.bookingId],
+  );
+  await platformApp.query(
+    "INSERT INTO platform.supply_case_events (id, supply_case_id, step, actor_type, occurred_at) " +
+      "VALUES ($1, $2, 'opened', 'ota', now())",
+    [RECONCILIATION.eventId, RECONCILIATION.caseId],
+  );
 });
 
 afterAll(async () => {
@@ -569,6 +608,21 @@ async function ddlTables(file: string): Promise<string[]> {
 
 const denied = (table: string) => ({ code: "42501", message: `permission denied for table ${table}` });
 
+/**
+ * The ledger row of RECONCILIATION, written by velexis_platform_app inside a transaction it rolls back: a committed
+ * row would hold the supply id of SOURCE, which the registry tests delete in their own rolled-back transactions.
+ */
+async function insertLedgerRow(platformApp: pg.Client): Promise<void> {
+  await platformApp.query(
+    "INSERT INTO platform.supply_ledger (id, tenant_id, environment, booking_id, booking_reference, supply_id, " +
+      "supplier_order_ref, status, cost_price, cost_price_currency, expected_debit, expected_debit_currency, " +
+      "ordered_at, paid_at, last_sequence) " +
+      "VALUES ($1, 'ten_01J9ZK3V5Q8X2M4N6P7R9S1T3X', 'test', $2, 'VX7K2M', $3, $4, 'paid', 412.50, 'USD', " +
+      "398.20, 'USD', now(), now(), 2)",
+    [RECONCILIATION.ledgerId, RECONCILIATION.bookingId, SOURCE.supplyId, RECONCILIATION.orderRef],
+  );
+}
+
 describe("the baselines and the OTA read grants on PostgreSQL", () => {
   it("applies the platform and reference baselines: 16 and 7 tables, each set with its ledger [X-012 AC1]", async () => {
     const platformTables = await ddlTables("platform.sql");
@@ -600,6 +654,11 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       await readFile(join(REPO, "platform/backend/migrations/platform", MIGRATION_0006.file), "utf8"),
     );
     expect(migration0006Tables).toEqual(MIGRATION_0006.tables);
+    // 0007 (PBE-090) creates the four reconciliation tables.
+    const migration0007Tables = createdTables(
+      await readFile(join(REPO, "platform/backend/migrations/platform", MIGRATION_0007.file), "utf8"),
+    );
+    expect(migration0007Tables).toEqual(MIGRATION_0007.tables);
     expect(await tablesOf("platform")).toEqual(
       [
         ...platformTables,
@@ -607,6 +666,7 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
         ...migration0003Tables,
         ...migration0005Tables,
         ...migration0006Tables,
+        ...migration0007Tables,
         "schema_migrations",
       ].sort(),
     );
@@ -1212,6 +1272,180 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
     }
   });
 
+  it("[PBE-090 AC2] gives velexis_ota_app no privilege on any of the four reconciliation tables, in the catalog", async () => {
+    // No table privilege of any kind, and no column privilege.
+    const held = await catalog(
+      "SELECT c.relname AS table, p.privilege FROM pg_class c CROSS JOIN unnest($2::text[]) AS p(privilege) " +
+        "WHERE c.relnamespace = 'platform'::regnamespace AND c.relname = ANY($1::text[]) " +
+        "AND (has_table_privilege('velexis_ota_app', c.oid, p.privilege) " +
+        "OR (p.privilege IN ('SELECT','INSERT','UPDATE','REFERENCES') " +
+        "AND has_any_column_privilege('velexis_ota_app', c.oid, p.privilege)))",
+      [MIGRATION_0007.tables, TABLE_PRIVILEGES],
+    );
+    expect(held).toEqual([]);
+    // No ACL entry of a table or a column names the OTA role or PUBLIC.
+    const entries = await catalog(
+      "SELECT c.relname AS object FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a " +
+        "WHERE c.relnamespace = 'platform'::regnamespace AND c.relname = ANY($1::text[]) " +
+        "AND a.grantee IN (0, 'velexis_ota_app'::regrole) " +
+        "UNION ALL SELECT c.relname || '.' || att.attname FROM pg_attribute att JOIN pg_class c ON c.oid = att.attrelid " +
+        "CROSS JOIN LATERAL aclexplode(att.attacl) a " +
+        "WHERE c.relnamespace = 'platform'::regnamespace AND c.relname = ANY($1::text[]) " +
+        "AND a.grantee IN (0, 'velexis_ota_app'::regrole)",
+      [MIGRATION_0007.tables],
+    );
+    expect(entries).toEqual([]);
+    // Not vacuous: the four tables exist, and the repeatable grants name none of them.
+    expect(
+      await catalog(
+        "SELECT relname AS table FROM pg_class WHERE relnamespace = 'platform'::regnamespace AND relkind = 'r' " +
+          "AND relname = ANY($1::text[]) ORDER BY relname",
+        [MIGRATION_0007.tables],
+      ),
+    ).toEqual(MIGRATION_0007.tables.map((table) => ({ table })));
+    const repeatable = await readFile(
+      join(REPO, "platform/backend/migrations/platform/R__ota_read_access.sql"),
+      "utf8",
+    );
+    for (const table of MIGRATION_0007.tables) {
+      expect(repeatable).not.toContain(table);
+    }
+  });
+
+  it("[PBE-090 AC2] denies velexis_ota_app every read and write on the four reconciliation tables, as the platform role makes them", async () => {
+    const { ota, platformApp } = clients();
+    const tenantId = "ten_01J9ZK3V5Q8X2M4N6P7R9S1T3X";
+    // Statements the platform role may run on a table that has rows (beforeAll), each valid as written.
+    const statements: ReadonlyArray<readonly [string, string, unknown[]]> = [
+      ["platform_staff_roles", "SELECT * FROM platform.platform_staff_roles", []],
+      ["platform_staff_roles", "SELECT count(*) FROM platform.platform_staff_roles", []],
+      [
+        "platform_staff_roles",
+        "INSERT INTO platform.platform_staff_roles (id, account_id, role, granted_by_account_id, granted_at, " +
+          "grant_reason, revoked_by_account_id, revoked_at) VALUES ('psr_01J9ZK3V5Q8X2M4N6P7R9S1TEK', $1, " +
+          "'reconciliation', $1, now() - interval '2 days', 'An earlier grant', $1, now() - interval '1 day')",
+        [ACCOUNT.id],
+      ],
+      [
+        "platform_staff_roles",
+        "UPDATE platform.platform_staff_roles SET revoked_at = now(), revoked_by_account_id = $1 WHERE id = $2",
+        [ACCOUNT.id, RECONCILIATION.roleId],
+      ],
+      [
+        "platform_staff_roles",
+        "DELETE FROM platform.platform_staff_roles WHERE id = $1",
+        [RECONCILIATION.roleId],
+      ],
+      ["supply_ledger", "SELECT * FROM platform.supply_ledger", []],
+      ["supply_ledger", "SELECT count(*) FROM platform.supply_ledger", []],
+      [
+        "supply_ledger",
+        "INSERT INTO platform.supply_ledger (id, tenant_id, environment, booking_id, booking_reference, supply_id, " +
+          "supplier_order_ref, status, ordered_at, last_sequence) " +
+          "VALUES ('sld_01J9ZK3V5Q8X2M4N6P7R9S1TFM', $1, 'test', $2, 'VX7K2M', $3, 'PKF-ORDER-0002', 'created', " +
+          "now(), 1)",
+        [tenantId, RECONCILIATION.bookingId, SOURCE.supplyId],
+      ],
+      [
+        "supply_ledger",
+        "UPDATE platform.supply_ledger SET status = 'ticketed', ticketed_at = now(), last_sequence = 3 " +
+          "WHERE id = $1 AND last_sequence < 3",
+        [RECONCILIATION.ledgerId],
+      ],
+      ["supply_ledger", "DELETE FROM platform.supply_ledger WHERE id = $1", [RECONCILIATION.ledgerId]],
+      ["supply_cases", "SELECT * FROM platform.supply_cases", []],
+      ["supply_cases", "SELECT count(*) FROM platform.supply_cases", []],
+      [
+        "supply_cases",
+        "INSERT INTO platform.supply_cases (id, tenant_id, environment, booking_id, kind, opened_at) " +
+          "VALUES ('scs_01J9ZK3V5Q8X2M4N6P7R9S1TGN', $1, 'test', $2, 'order_unknown', now())",
+        [tenantId, RECONCILIATION.bookingId],
+      ],
+      [
+        "supply_cases",
+        "UPDATE platform.supply_cases SET state = 'taken', taken_by_account_id = $1, taken_at = now(), " +
+          "version = version + 1 WHERE id = $2",
+        [ACCOUNT.id, RECONCILIATION.caseId],
+      ],
+      ["supply_cases", "DELETE FROM platform.supply_cases WHERE id = 'scs_01J9ZK3V5Q8X2M4N6P7R9S1THP'", []],
+      ["supply_case_events", "SELECT * FROM platform.supply_case_events", []],
+      ["supply_case_events", "SELECT count(*) FROM platform.supply_case_events", []],
+      [
+        "supply_case_events",
+        "INSERT INTO platform.supply_case_events (id, supply_case_id, step, actor_type, actor_account_id, " +
+          "occurred_at, note) VALUES ('sce_01J9ZK3V5Q8X2M4N6P7R9S1TJQ', $1, 'note', 'account', $2, now(), " +
+          "'Asked the supplier for the ticket')",
+        [RECONCILIATION.caseId, ACCOUNT.id],
+      ],
+    ];
+    for (const [table, text, values] of statements) {
+      await expect(ota.query(text, values)).rejects.toMatchObject(denied(table));
+      await platformApp.query("BEGIN");
+      try {
+        await insertLedgerRow(platformApp);
+        await expect(platformApp.query(text, values)).resolves.toMatchObject({
+          rowCount: text.startsWith("SELECT count") ? 1 : expect.any(Number),
+        });
+      } finally {
+        await platformApp.query("ROLLBACK");
+      }
+    }
+    // A join from a table the OTA role reads is refused too, and so is TRUNCATE on each table.
+    await expect(
+      ota.query(
+        "SELECT t.id FROM platform.tenants t WHERE EXISTS " +
+          "(SELECT 1 FROM platform.supply_ledger l WHERE l.tenant_id = t.id)",
+      ),
+    ).rejects.toMatchObject(denied("supply_ledger"));
+    for (const table of MIGRATION_0007.tables) {
+      await expect(ota.query(`TRUNCATE platform.${table}`)).rejects.toMatchObject(denied(table));
+    }
+  });
+
+  it("[PBE-090 AC3] gives velexis_platform_app DML on the reconciliation tables from the default privileges, and only SELECT and INSERT on supply_case_events", async () => {
+    const { admin, platformApp } = clients();
+    const grants = await catalog(
+      "SELECT c.relname AS table, a.privilege_type AS privilege FROM pg_class c " +
+        "CROSS JOIN LATERAL aclexplode(c.relacl) a " +
+        "WHERE c.relnamespace = 'platform'::regnamespace AND c.relname = ANY($1::text[]) " +
+        "AND a.grantee = 'velexis_platform_app'::regrole ORDER BY 1, 2",
+      [MIGRATION_0007.tables],
+    );
+    expect(grants).toEqual(
+      MIGRATION_0007.tables.flatMap((table) =>
+        (MIGRATION_0007.appendOnlyTables.includes(table)
+          ? ["INSERT", "SELECT"]
+          : ["DELETE", "INSERT", "SELECT", "UPDATE"]
+        ).map((privilege) => ({ table, privilege })),
+      ),
+    );
+    // The case events are append-only for the platform role: no update, delete or truncate of a step, though the
+    // same statements are valid as the owner (velexis_test_admin is a member of velexis_migrator).
+    const refused = [
+      "UPDATE platform.supply_case_events SET note = 'changed afterwards' WHERE id = $1",
+      "DELETE FROM platform.supply_case_events WHERE id = $1",
+    ];
+    for (const text of refused) {
+      await expect(platformApp.query(text, [RECONCILIATION.eventId])).rejects.toMatchObject(
+        denied("supply_case_events"),
+      );
+      await admin.query("BEGIN");
+      try {
+        await expect(admin.query(text, [RECONCILIATION.eventId])).resolves.toMatchObject({ rowCount: 1 });
+      } finally {
+        await admin.query("ROLLBACK");
+      }
+    }
+    await expect(platformApp.query("TRUNCATE platform.supply_case_events")).rejects.toMatchObject(
+      denied("supply_case_events"),
+    );
+    expect(
+      await catalog("SELECT count(*)::int AS events FROM platform.supply_case_events WHERE id = $1", [
+        RECONCILIATION.eventId,
+      ]),
+    ).toEqual([{ events: 1 }]);
+  });
+
   it("denies velexis_ota_app UPDATE, and every other write, on every platform table [X-012 AC4]", async () => {
     const { ota, platformApp } = clients();
     // One plain column per table (not generated, not identity), so the statement itself is valid.
@@ -1222,14 +1456,15 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
         "AND NOT a.attisdropped AND a.attgenerated = '' AND a.attidentity = '' ORDER BY c.relname, a.attnum",
     );
     expect(targets.map((target) => target.table)).toEqual(await tablesOf("platform"));
-    // 16 baseline tables, the ledger, the 11 tables of migration 0002, the one of 0003, the four of 0005 and the two
-    // of 0006.
+    // 16 baseline tables, the ledger, the 11 tables of migration 0002, the one of 0003, the four of 0005, the two
+    // of 0006 and the four of 0007.
     expect(targets).toHaveLength(
       17 +
         MIGRATION_0002.tables.length +
         MIGRATION_0003.tables.length +
         MIGRATION_0005.tables.length +
-        MIGRATION_0006.tables.length,
+        MIGRATION_0006.tables.length +
+        MIGRATION_0007.tables.length,
     );
     for (const { table, column } of targets) {
       const update =
@@ -1239,9 +1474,10 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       await expect(
         ota.query(`DELETE FROM platform.${pg.escapeIdentifier(table)} WHERE false`),
       ).rejects.toMatchObject(denied(table));
-      if (MIGRATION_0002.appendOnlyTables.includes(table)) {
-        // Migration 0002 makes the audit log append-only for the platform role too (PADR-0006), so the same
-        // statement is shown valid as the owner (velexis_test_admin is a member of velexis_migrator).
+      if ([...MIGRATION_0002.appendOnlyTables, ...MIGRATION_0007.appendOnlyTables].includes(table)) {
+        // Migration 0002 makes the audit log append-only for the platform role too (PADR-0006), and 0007 the case
+        // events (PBE-090), so the same statement is shown valid as the owner (velexis_test_admin is a member of
+        // velexis_migrator).
         await expect(platformApp.query(update)).rejects.toMatchObject(denied(table));
         await expect(clients().admin.query(update)).resolves.toMatchObject({ rowCount: 0 });
       } else {
@@ -1344,6 +1580,7 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       ["platform", MIGRATION_0004.file, "applied"],
       ["platform", MIGRATION_0005.file, "applied"],
       ["platform", MIGRATION_0006.file, "applied"],
+      ["platform", MIGRATION_0007.file, "applied"],
       ["platform", "R__ota_read_access.sql", "applied"],
       ["reference", "0001_baseline.sql", "applied"],
     ]);

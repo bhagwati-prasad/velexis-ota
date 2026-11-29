@@ -113,6 +113,8 @@ describe("the baseline migrations", () => {
               ["0005_add_supplier_registry", "numbered", "expand", false],
               // Velexis's supplier accounts and their wallet readings (PBE-079).
               ["0006_add_supplier_accounts", "numbered", "expand", false],
+              // The reconciliation tables: staff roles, supply ledger, supply cases and their events (PBE-090).
+              ["0007_add_reconciliation_tables", "numbered", "expand", false],
             ]
           : []),
         ...(set === "tenant"

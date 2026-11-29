@@ -11,8 +11,9 @@ import { Clock } from "./clock";
  * - the ids of platform rows that the API never shows on their own (the `CHECK (id LIKE '<prefix>\_%')` of the
  *   platform migrations): sessions (`asn`, a session's `familyId`), account tokens (`atk`), settlement lines
  *   (`sln`), outbox e-mails (`eml`), supply sources (`ssr`, PBE-078: an OTA sees a source only through its supply
- *   id), Velexis supplier accounts (`sac`, PBE-079; PBE-084 adds their admin operations) and their wallet readings
- *   (`swr`, PBE-079).
+ *   id), Velexis supplier accounts (`sac`, PBE-079; PBE-084 adds their admin operations), their wallet readings
+ *   (`swr`, PBE-079), and the reconciliation tables of PBE-090: staff role grants (`psr`), supply ledger rows (`sld`),
+ *   supply cases (`scs`) and their events (`sce`).
  *
  * `stripe_events` ids (`evt_…`) are Stripe's own and are never generated here. Neither is a supply id (`sup_` plus 16
  * random base32 characters, `platform.supply_source_ids`): it has no time part, so it is no ULID, and its CHECK is a
@@ -42,6 +43,10 @@ export const PLATFORM_ID_PREFIXES = Object.freeze([
   "ssr",
   "sac",
   "swr",
+  "psr",
+  "sld",
+  "scs",
+  "sce",
 ] as const);
 
 /** A prefix of PLATFORM_ID_PREFIXES. */
