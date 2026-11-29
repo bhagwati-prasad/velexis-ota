@@ -11,10 +11,11 @@
 //     folder holding the files before 0008 (0001 to 0007 and the repeatable grants), then the rows as the previous
 //     release writes them, as velexis_platform_app: rows that 0005 filled, and a Velexis live account, its `velexis`
 //     connection and an OTA's own connection written since 0005 without a supply source; then the runner applied to
-//     the real folder: only 0008 is applied, in one transaction, every row then has a source of the right kind with
-//     one current supply id, and the rows keep every other column, `version` and `updated_at`. On this database, at
-//     the version before 0008, a deleted OTA still takes its own source and its ids with it (0005's ON DELETE
-//     CASCADE, the assertion migrate-0005.int.test.ts held before 0008); after 0008 the same delete is refused;
+//     the real folder: 0008 is applied, in one transaction (and after it only the later files of LATER_IDS, which
+//     migrate-0009.int.test.ts tests), every row then has a source of the right kind with one current supply id, and
+//     the rows keep every other column, `version` and `updated_at`. On this database, at the version before 0008, a
+//     deleted OTA still takes its own source and its ids with it (0005's ON DELETE CASCADE, the assertion
+//     migrate-0005.int.test.ts held before 0008); after 0008 the same delete is refused;
 //   - broken: the same previous version holding a `tenant` connection on another OTA's own source (gap 1, which the
 //     previous version allowed): 0008's final check stops it, and nothing of it is applied.
 // packages/db's baselines.int.test.ts proves the privileges of velexis_platform_app and velexis_ota_app.
@@ -53,6 +54,8 @@ const REPO = resolve(__dirname, "..", "..", "..", "..", "..");
 const PLATFORM_MIGRATIONS = join(REPO, "platform", "backend", "migrations", "platform");
 const SCHEMAS_SQL = join(REPO, "deploy", "postgres", "schemas.sql");
 const MIGRATION_ID = "0008_guard_supply_sources";
+/** The numbered platform migrations after 0008: the real folder holds them, so the upgrade applies them after it. */
+const LATER_IDS = ["0009_add_tenant_supply_daily_limit"] as const;
 /** The files of the version before 0008. */
 const PREVIOUS_FILES = [
   "0001_baseline.sql",
@@ -619,13 +622,20 @@ describe("migration 0008 as an upgrade from 0007 holding the rows written since 
     expect(cascadeBefore).toEqual({ sources: [{ id: rows.velexisSource.id }], ids: [] });
   });
 
-  it("[PBE-080] applies only 0008 on top of 0007, in one transaction with its rows", async () => {
+  it("[PBE-080] applies 0008 on top of 0007 (then only the later files), in one transaction with its rows", async () => {
     expect(previousRun.applied.map((event) => event.id)).toEqual(
       PREVIOUS_FILES.map((file) => file.replace(/\.sql$/, "")),
     );
     expect(
       upgradeRun.applied.map(({ id, phase, status, transaction }) => ({ id, phase, status, transaction })),
-    ).toEqual([{ id: MIGRATION_ID, phase: "expand", status: "applied", transaction: true }]);
+    ).toEqual(
+      [MIGRATION_ID, ...LATER_IDS].map((id) => ({
+        id,
+        phase: "expand",
+        status: "applied",
+        transaction: true,
+      })),
+    );
     // The new sources, their ids and the ledger row were written by one transaction.
     const old = before.sources.map((source) => source["id"] as string);
     const xids = await rowsOf(
