@@ -446,12 +446,17 @@ export const TENANT_LIST_STRINGS = Object.freeze({
   unavailableTitle: "The tenants could not be loaded",
 });
 
-/** The tabs of `/tenants/[tenantId]`, in display order (README §2). */
+/**
+ * The tabs of `/tenants/[tenantId]`, in display order (README §2). "Supply" is PAD-019's tab (step 2); its place, after
+ * the connections, is Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the
+ * owner may change it.
+ */
 export const TENANT_TAB_LABELS = Object.freeze({
   overview: "Overview",
   members: "Members and invitations",
   subscription: "Subscription and invoices",
   connections: "Connections",
+  supply: "Supply",
   domains: "Domains",
   jobs: "Provisioning jobs",
   audit: "Audit",
@@ -1610,8 +1615,13 @@ export const CONNECTION_STATUS_STRINGS = Object.freeze({
   of: (connection: string) => ` (${connection})`,
   disableTitle: (connection: string) => `Disable the connection ${connection}?`,
   enableTitle: (connection: string) => `Enable the connection ${connection}?`,
+  /**
+   * The emergency stop (plan §4.4, PADR-0020 item 10; PAD-019 step 6): `disabled` serves nothing, existing bookings
+   * included. The words are Proposed (lead), made after the owner's go for wave 76 and named in the wave's report,
+   * where the owner may change it.
+   */
   disableAmadeus:
-    "Every Amadeus call of the OTA in this environment stops until the connection is enabled again: searches, bookings, and the ticketing of paid bookings too.",
+    "This is the emergency stop. Every Amadeus call of the OTA in this environment stops until the connection is enabled again: new searches and bookings, and also the servicing of existing bookings, the ticketing of paid bookings included. For a source that tickets later, it also stops the ticketing request and the polling of bookings whose payment is captured. To stop only new sales and keep existing bookings serviced, switch the source off for this OTA on the Supply tab instead.",
   disablePayment: "The OTA can take no payment in this environment until the connection is enabled again.",
   enableDescription: "The OTA can use the connection again within 60 seconds.",
   disableConfirm: "Disable connection",
@@ -1670,6 +1680,170 @@ export const ASSIGN_OFFICE_STRINGS = Object.freeze({
     "This OTA uses its own Amadeus credentials in this environment, so it needs no office of the pool.",
   officeAlreadyAssigned: "This OTA already has an office of this environment. Reload the page to see it.",
   notFound: "The office or the OTA no longer exists. Reload the page.",
+});
+
+// ---- The supply tab of a tenant (PAD-019) -------------------------------------------------------------------------
+//
+// The words of the supply tab, its dialogs, outcomes and refusals are Proposed (lead), made after the owner's go for
+// wave 76 and named in the wave's report, where the owner may change it. The block's own words are "Supply", "Rotate
+// id", the unit of the limit (minor units of the wallet's currency per UTC day, PBE-082) and what 0 means (the owner's
+// answer to (44a), ADR-0030 item 27). The text at the limit field promises nothing on ADR-0030 questions 14 and 15
+// ((45a), (45b)), which stay open.
+
+/** Whose account a supply source uses (`AdminTenantSupplySource.credentialSource`). */
+export const SUPPLY_ACCOUNT_LABELS = Object.freeze({
+  velexis: "Velexis's account, which serves every OTA",
+  tenant: "The OTA's own account",
+});
+
+/** The same, short, in a source's title ("amadeus, Test, Velexis"). */
+export const SUPPLY_ACCOUNT_SHORT_LABELS = Object.freeze({
+  velexis: "Velexis",
+  tenant: "own account",
+});
+
+/** Who stopped a source for every OTA (`AdminTenantSupplySource.salesStop`). */
+export const SUPPLY_STOP_LABELS = Object.freeze({
+  staff: "by staff",
+  wallet_watch: "by the wallet watch: the balance fell under the floor",
+  balance_refusal: "after the supplier refused a ticket for the balance",
+});
+
+/** The supply tab of `/tenants/[tenantId]` (PAD-019 step 2; `adminGetTenant`'s `supplySources`). */
+export const SUPPLY_STRINGS = Object.freeze({
+  intro:
+    "The supply sources this OTA can sell from: each of Velexis's sources and the OTA's own. A source sells for the OTA only while every level allows it: the supplier's switch in the environment, the switch for this OTA, an active connection and no stop on the source. Every change here, and every look-up that finds a source, is in the audit log with your name; the switch and the limit also keep your reason.",
+  sourcesTitle: "Supply sources",
+  empty: "This OTA has no supply source.",
+  /** `adminGetTenant` answered without `supplySources` (an older platform API): nothing to show or change. */
+  sourcesUnavailable:
+    "The platform API did not answer this OTA's supply sources, so they cannot be shown or changed here, and no supply id can be looked up. Reload the page; if this stays, the platform API is older than this admin.",
+  sourceTitle: (supplierId: string, environment: string, account: string) =>
+    `${supplierId}, ${environment}, ${account}`,
+  supplier: "Supplier",
+  environment: "Environment",
+  account: "Account",
+  supplyId: "Supply id",
+  noSupplyId: "None",
+  sourceId: "Source id",
+  tenantState: "For this OTA",
+  on: "On",
+  off: "Off",
+  connection: "The OTA's connection",
+  noConnection: "None",
+  supplierState: "Supplier in this environment",
+  stop: "Stop for every OTA",
+  noStop: "None",
+  stoppedBy: (who: string) => `Stopped ${who}`,
+  sells: "Sells for this OTA now",
+  yes: "Yes",
+  no: "No",
+  stoppingLevels: "What stops it",
+  nothingStops: "Nothing: it sells.",
+  levelSupplierOff: "The supplier is switched off in this environment, for every OTA.",
+  levelTenantOff: "The source is switched off for this OTA.",
+  levelStop: (who: string) => `The source is stopped for every OTA, ${who}.`,
+  levelNoConnection: "The OTA has no connection on this source.",
+  levelConnection: (status: string) => `The OTA's connection is not active: ${status}.`,
+  /** The API says the source does not sell, and none of the levels this page knows stops it. */
+  levelOther: "Another level stops it: the platform API says it does not sell.",
+  /**
+   * `403 FORBIDDEN` with `details.reason` `platform_admin_required` (PBE-091) of the tab's actions: the caller holds the
+   * reconciliation role but is no platform admin. The tab's own text (PAD-019's note of 2026-11-30), not the Admins
+   * page's.
+   */
+  platformAdminRequired:
+    "Only a platform admin can change an OTA's supply sources or daily limit, give a source a new supply id or look one up.",
+});
+
+/** The per-tenant switch of a source (`adminSetSupplySourceState`, **reason**; PAD-019 step 3). */
+export const SUPPLY_STATE_STRINGS = Object.freeze({
+  switchOff: "Switch off for this OTA",
+  switchOn: "Switch on for this OTA",
+  /** Read after the button's text, so each button names its source. */
+  of: (source: string) => ` (${source})`,
+  offTitle: (source: string, tenant: string) => `Switch ${source} off for ${tenant}?`,
+  onTitle: (source: string, tenant: string) => `Switch ${source} on for ${tenant}?`,
+  /** What off stops, and that existing bookings stay serviced (plan §4.4). */
+  offDescription:
+    "The source leaves this OTA's new searches, and its offers are refused at pricing and checkout. The OTA's existing bookings on it are still ticketed, polled, synced and serviced. The connection's status does not change: its disable on the Connections tab stays the emergency stop.",
+  onDescription:
+    "The source can sell for this OTA again once every other level allows it too: the supplier's switch in the environment, an active connection and no stop on the source.",
+  offConfirm: "Switch off",
+  onConfirm: "Switch on",
+  switchedOff: "The source is switched off for this OTA.",
+  switchedOn: "The source is switched on for this OTA.",
+  sellsNow: "Sells for this OTA now:",
+  /** `409 CONFLICT` by its `details.reason`. */
+  noConnection:
+    "This OTA has no connection on this source yet, and this source's connections come with an office of the pool: when the OTA is set up, when it asks for live access, or when an office is assigned to its waiting connection on the Connections tab.",
+  otherSource:
+    "This OTA's connection of this supplier and environment is on another source, so this one cannot be switched on. Reload the page to see the sources.",
+  sourceGone: "This OTA has no such supply source any more. Reload the page.",
+});
+
+/** The largest daily limit (`SupplyDailyLimitAmount.maximum`, the largest integer a JSON number holds exactly). */
+export const SUPPLY_DAILY_LIMIT_MAX = 9_007_199_254_740_991;
+
+/** The OTA's daily limit (`adminSetSupplyDailyLimit`, **reason**; PAD-019 step 4, PBE-082). */
+export const DAILY_LIMIT_STRINGS = Object.freeze({
+  title: "Daily limit",
+  current: "Daily limit now",
+  /** The current amount and its unit. */
+  amount: (amount: string) => `${amount} minor units per UTC day`,
+  /** `adminGetTenant` answered without `supplyDailyLimit` (an older platform API). */
+  unavailable:
+    "The platform API did not answer this OTA's daily limit, so it cannot be shown or changed here. Reload the page.",
+  label: "New daily limit",
+  /** The text at the field: the unit (PBE-082) and what 0 means (the owner's answer to (44a)), nothing more. */
+  hint: "An amount in minor units of the currency of Velexis's PKFare wallet, per UTC calendar day: in a currency with two decimals, 250000 is 2,500.00. With 0, no ticket is paid from Velexis's wallet for this OTA until staff set a limit above 0.",
+  invalid: "Enter the limit as a whole number of minor units, with digits only.",
+  tooLarge: `Enter a limit of at most ${formatCount(SUPPLY_DAILY_LIMIT_MAX)}.`,
+  set: "Set the daily limit",
+  setTitle: (tenant: string, amount: string) => `Set the daily limit of ${tenant} to ${amount}?`,
+  setDescription: (amount: string) =>
+    `The OTA's daily limit becomes ${amount} minor units of the wallet's currency per UTC day.`,
+  zeroDescription:
+    "With 0, no ticket is paid from Velexis's wallet for this OTA until staff set a limit above 0.",
+  setConfirm: "Set the limit",
+  saved: (amount: string) => `The daily limit is now ${amount}.`,
+});
+
+/** Supply ids (`adminRotateSupplyId`, `adminResolveSupplyId`; PAD-019 step 5, PBE-080). */
+export const SUPPLY_ID_STRINGS = Object.freeze({
+  rotate: "Rotate id",
+  /** Read after the button's text, so each button names its source. */
+  of: (source: string) => ` (${source})`,
+  rotateTitle: (source: string) => `Give ${source} a new supply id?`,
+  rotateDescription: (supplyId: string | null) =>
+    supplyId === null
+      ? "The source gets a new random supply id at once. Only a platform admin can do this."
+      : `The source gets a new random supply id at once. Its current id ${supplyId} is kept with its dates and still finds this source. Only a platform admin can do this.`,
+  /** A Velexis source serves every OTA it supplies, so the new id is not this OTA's alone. */
+  rotateShared: "This is one of Velexis's sources: every OTA it supplies sees the new id.",
+  rotateConfirm: "Rotate id",
+  rotated: (supplyId: string) => `The source's new supply id is ${supplyId}.`,
+  oldStillResolves: (supplyId: string) => `The old id ${supplyId} still finds this source.`,
+  sourceGone: "This supply source no longer exists. Reload the page.",
+  // The look-up
+  lookupTitle: "Find a supply id",
+  lookupIntro:
+    "Shows the source of any supply id, current or old, whichever OTA it belongs to. Each look-up that finds a source is in the audit log.",
+  lookupLabel: "Supply id",
+  lookupHint: "For example sup_7K2M9Q4W8X3T6P1N: sup_ and 16 capital letters or digits.",
+  lookup: "Look up",
+  lookingUp: "Looking up…",
+  idInvalid: "Enter a supply id such as sup_7K2M9Q4W8X3T6P1N.",
+  unknownId: "No supply source ever had this supply id.",
+  currentId: (supplyId: string) => `${supplyId} is the current id of its source.`,
+  oldId: (supplyId: string) => `${supplyId} is an old id of its source.`,
+  issued: "Current from",
+  retired: "Replaced",
+  source: "Source",
+  account: "Account",
+  ownedBy: "The OTA's own account:",
+  sourceId: "Source id",
+  sourceSupplyId: "Its current supply id",
 });
 
 // ---- Amadeus accounts and office pool (PAD-007) -------------------------------------------------------------------

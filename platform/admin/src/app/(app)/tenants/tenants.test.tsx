@@ -43,9 +43,12 @@ vi.mock("@/lib/config", () => ({ getConfig: () => settings }));
 import DashboardPage from "@/app/(app)/page";
 import { AssignOfficeForm } from "@/app/(app)/tenants/[tenantId]/assign-office-form";
 import { ConnectionStatusForm } from "@/app/(app)/tenants/[tenantId]/connection-status-form";
+import { DailyLimitForm } from "@/app/(app)/tenants/[tenantId]/daily-limit-form";
 import { NotesForm } from "@/app/(app)/tenants/[tenantId]/notes-form";
 import { PayoutAccountPanel } from "@/app/(app)/tenants/[tenantId]/payout-account";
 import TenantDetailPage from "@/app/(app)/tenants/[tenantId]/page";
+import { RotateSupplyIdForm, SupplyIdLookupForm } from "@/app/(app)/tenants/[tenantId]/supply-id-form";
+import { SupplySourceStateForm } from "@/app/(app)/tenants/[tenantId]/supply-source-form";
 import { MigrateForm, SuspendResumeForm } from "@/app/(app)/tenants/[tenantId]/suspend-form";
 import { TenantTabs } from "@/app/(app)/tenants/[tenantId]/tabs";
 import TenantsPage from "@/app/(app)/tenants/page";
@@ -55,8 +58,12 @@ import * as tableComponents from "@/components/ui/table";
 import { BFF_KEY_HEADER, END_USER_AGENT_HEADER, END_USER_IP_HEADER } from "@/lib/end-user";
 import { ACCESS_TOKEN_COOKIE } from "@/lib/session";
 import {
+  DAILY_LIMIT_STRINGS,
   DASHBOARD_STRINGS,
   ERROR_MESSAGES,
+  SUPPLY_ID_STRINGS,
+  SUPPLY_STATE_STRINGS,
+  SUPPLY_STRINGS,
   TENANT_DETAIL_STRINGS,
   TENANT_LIST_STRINGS,
   TENANT_TAB_LABELS,
@@ -599,6 +606,11 @@ const CLIENT_COMPONENTS: ReadonlySet<unknown> = new Set<unknown>([
   AssignOfficeForm,
   // PAD-013: the payout account of the connections tab, which loads the masked account itself.
   PayoutAccountPanel,
+  // PAD-019: the forms of the supply tab.
+  SupplySourceStateForm,
+  DailyLimitForm,
+  RotateSupplyIdForm,
+  SupplyIdLookupForm,
 ]);
 
 /**
@@ -1198,6 +1210,227 @@ describe("tenants/[tenantId]/page.tsx: the tenant detail", () => {
       for (const text of texts) {
         expect(within(panel).getByText(text)).toBeTruthy();
       }
+    }
+  });
+
+  // ---- The supply tab (PAD-019) ----
+
+  /** A supply source of `adminGetTenant` (PBE-082); the ids follow the platform document's patterns. */
+  function supplySource(
+    id: string,
+    overrides: Partial<Schemas["AdminTenantSupplySource"]> = {},
+  ): Schemas["AdminTenantSupplySource"] {
+    return {
+      id,
+      supplierId: "amadeus",
+      environment: "test",
+      credentialSource: "velexis",
+      supplyId: "sup_7K2M9Q4W8X3T6P1N",
+      salesEnabled: true,
+      connectionId: "sc_01JC9T3A2B4C6D8E0F2G4H6J8K",
+      connectionStatus: "active",
+      supplierSalesEnabled: true,
+      salesStop: null,
+      sells: true,
+      ...overrides,
+    };
+  }
+
+  /** One source per level that stops a source, and one that sells. */
+  function supplySources(): Schemas["AdminTenantSupplySource"][] {
+    return [
+      supplySource("ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R"),
+      supplySource("ssr_01JC9T4M8Q2S6V0X4Z8B2D6F0H", {
+        supplierId: "pkfare",
+        supplyId: "sup_3HQ8V1C6ZT9M2K5R",
+        salesEnabled: false,
+        connectionId: null,
+        connectionStatus: null,
+        supplierSalesEnabled: false,
+        sells: false,
+      }),
+      supplySource("ssr_01JC9T4M8Q2S6V0X4Z8B2D6F0J", {
+        supplierId: "pkfare",
+        environment: "live",
+        supplyId: "sup_9M4K2T8W6X1P3N5Q",
+        salesStop: "wallet_watch",
+        sells: false,
+      }),
+      supplySource("ssr_01JC9T4M8Q2S6V0X4Z8B2D6F0K", {
+        environment: "live",
+        credentialSource: "tenant",
+        supplyId: "sup_5V1C6ZT9M2K3HQ8R",
+        connectionStatus: "disabled",
+        sells: false,
+      }),
+      supplySource("ssr_01JC9T4M8Q2S6V0X4Z8B2D6F0M", {
+        environment: "live",
+        supplyId: "sup_2K5R3HQ8V1C6ZT9M",
+        sells: false,
+      }),
+    ];
+  }
+
+  /** The value of the field `label` on the card named `title`, as the description list shows it. */
+  function fieldOf(panel: HTMLElement, title: string, label: string): string | undefined {
+    const card = within(panel).getByRole("region", { name: title });
+    const term = [...card.querySelectorAll("dt")].find((candidate) => candidate.textContent === label);
+    return term?.nextElementSibling?.textContent ?? undefined;
+  }
+
+  /** The words of the levels that stop the source of the card named `title` (empty when nothing stops it). */
+  function levelsOf(panel: HTMLElement, title: string): string[] {
+    const card = within(panel).getByRole("region", { name: title });
+    return [...card.querySelectorAll("[data-levels] li")].map((item) => item.textContent ?? "");
+  }
+
+  it("[PAD-019 AC1] the supply tab shows each source with its id, its state and the level that stops it", async () => {
+    routes({
+      [`GET ${TENANT_PATH}`]: () =>
+        json({ ...detail(), supplySources: supplySources(), supplyDailyLimit: { amount: 125_000 } }, 200),
+    });
+    await openTenant();
+    const panel = openTab(TENANT_TAB_LABELS.supply);
+    // The same one call: the tab is the answer of adminGetTenant.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const sells = within(panel).getByRole("region", { name: "amadeus, Test, Velexis" });
+    for (const text of [
+      "sup_7K2M9Q4W8X3T6P1N",
+      "ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R",
+      "Velexis's account, which serves every OTA",
+      SUPPLY_STRINGS.nothingStops,
+      "Active",
+    ]) {
+      expect(within(sells).getByText(text)).toBeTruthy();
+    }
+    expect(levelsOf(panel, "amadeus, Test, Velexis")).toEqual([]);
+    expect(
+      within(sells).getByRole("button", {
+        name: `${SUPPLY_STATE_STRINGS.switchOff}${SUPPLY_STATE_STRINGS.of("amadeus, Test, Velexis")}`,
+      }),
+    ).toBeTruthy();
+
+    const off = within(panel).getByRole("region", { name: "pkfare, Test, Velexis" });
+    expect(within(off).getByText("sup_3HQ8V1C6ZT9M2K5R")).toBeTruthy();
+    expect(fieldOf(panel, "pkfare, Test, Velexis", SUPPLY_STRINGS.connection)).toBe(
+      SUPPLY_STRINGS.noConnection,
+    );
+    expect(fieldOf(panel, "pkfare, Test, Velexis", SUPPLY_STRINGS.tenantState)).toBe(SUPPLY_STRINGS.off);
+    expect(fieldOf(panel, "pkfare, Test, Velexis", SUPPLY_STRINGS.supplierState)).toBe(SUPPLY_STRINGS.off);
+    expect(fieldOf(panel, "amadeus, Test, Velexis", SUPPLY_STRINGS.tenantState)).toBe(SUPPLY_STRINGS.on);
+    expect(fieldOf(panel, "amadeus, Test, Velexis", SUPPLY_STRINGS.stop)).toBe(SUPPLY_STRINGS.noStop);
+    expect(levelsOf(panel, "pkfare, Test, Velexis")).toEqual([
+      SUPPLY_STRINGS.levelSupplierOff,
+      SUPPLY_STRINGS.levelTenantOff,
+      SUPPLY_STRINGS.levelNoConnection,
+    ]);
+    expect(
+      within(off).getByRole("button", {
+        name: `${SUPPLY_STATE_STRINGS.switchOn}${SUPPLY_STATE_STRINGS.of("pkfare, Test, Velexis")}`,
+      }),
+    ).toBeTruthy();
+
+    const stopped = within(panel).getByRole("region", { name: "pkfare, Live, Velexis" });
+    expect(
+      within(stopped).getByText(
+        SUPPLY_STRINGS.stoppedBy("by the wallet watch: the balance fell under the floor"),
+      ),
+    ).toBeTruthy();
+    expect(levelsOf(panel, "pkfare, Live, Velexis")).toEqual([
+      SUPPLY_STRINGS.levelStop("by the wallet watch: the balance fell under the floor"),
+    ]);
+
+    const own = within(panel).getByRole("region", { name: "amadeus, Live, own account" });
+    expect(within(own).getByText("The OTA's own account")).toBeTruthy();
+    expect(levelsOf(panel, "amadeus, Live, own account")).toEqual([
+      SUPPLY_STRINGS.levelConnection("Disabled"),
+    ]);
+
+    expect(levelsOf(panel, "amadeus, Live, Velexis")).toEqual([SUPPLY_STRINGS.levelOther]);
+
+    // Each source says whether it sells now, in words.
+    expect(fieldOf(panel, "amadeus, Test, Velexis", SUPPLY_STRINGS.sells)).toBe(SUPPLY_STRINGS.yes);
+    expect(fieldOf(panel, "pkfare, Test, Velexis", SUPPLY_STRINGS.sells)).toBe(SUPPLY_STRINGS.no);
+
+    // The daily limit with its unit, and the form whose field text names the unit and what 0 means.
+    const limit = within(panel).getByRole("region", { name: DAILY_LIMIT_STRINGS.title });
+    expect(within(limit).getByText(DAILY_LIMIT_STRINGS.amount("125,000"))).toBeTruthy();
+    expect(within(limit).getByText(DAILY_LIMIT_STRINGS.hint)).toBeTruthy();
+    expect(within(limit).getByLabelText(DAILY_LIMIT_STRINGS.label)).toBeTruthy();
+    expect(within(panel).getByRole("region", { name: SUPPLY_ID_STRINGS.lookupTitle })).toBeTruthy();
+  });
+
+  it("[PAD-019 AC1] an OTA without a source shows an empty state; an answer without sources or limit stays read-only", async () => {
+    routes({
+      [`GET ${TENANT_PATH}`]: () =>
+        json({ ...detail(), supplySources: [], supplyDailyLimit: { amount: 0 } }, 200),
+    });
+    await openTenant();
+    let panel = openTab(TENANT_TAB_LABELS.supply);
+    expect(within(panel).getByText(SUPPLY_STRINGS.empty)).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: /Switch (on|off) for this OTA/ })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /Rotate id/ })).toBeNull();
+    expect(within(panel).getByText(DAILY_LIMIT_STRINGS.amount("0"))).toBeTruthy();
+    expect(within(panel).queryByText(SUPPLY_STRINGS.sourcesUnavailable)).toBeNull();
+    // The look-up finds any supply id, whichever OTA it belongs to, so it is there without a source of this OTA.
+    expect(within(panel).getByRole("region", { name: SUPPLY_ID_STRINGS.lookupTitle })).toBeTruthy();
+    cleanup();
+
+    // A platform API that answers neither member (they are optional in the document): nothing to change, no 0 shown.
+    routes();
+    await openTenant();
+    panel = openTab(TENANT_TAB_LABELS.supply);
+    expect(within(panel).getByText(SUPPLY_STRINGS.sourcesUnavailable)).toBeTruthy();
+    expect(within(panel).getByText(DAILY_LIMIT_STRINGS.unavailable)).toBeTruthy();
+    expect(within(panel).queryByText(SUPPLY_STRINGS.empty)).toBeNull();
+    expect(within(panel).queryByText(DAILY_LIMIT_STRINGS.amount("0"))).toBeNull();
+    expect(within(panel).queryByLabelText(DAILY_LIMIT_STRINGS.label)).toBeNull();
+    expect(within(panel).queryByRole("button", { name: DAILY_LIMIT_STRINGS.set })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /Switch (on|off) for this OTA/ })).toBeNull();
+    // An API that answers no sources predates the supply id operations too: no look-up either.
+    expect(within(panel).queryByRole("region", { name: SUPPLY_ID_STRINGS.lookupTitle })).toBeNull();
+  });
+
+  it("[PAD-019] sends the browser only what the supply forms need, whatever else the answer holds", async () => {
+    const leaky = supplySources().map((source) => ({
+      ...source,
+      credentialsCiphertext: "PAD019-SENTINEL-CREDENTIALS",
+      walletBalance: "PAD019-SENTINEL-BALANCE",
+      salesStopReason: "PAD019-SENTINEL-STOP-REASON",
+    }));
+    routes({
+      [`GET ${TENANT_PATH}`]: () =>
+        json(
+          {
+            // The rest of the answer carries PAD-004's sentinels (the OTA's metadata among them), so a form that is
+            // handed the whole OTA or source sends them to the browser and fails here.
+            ...(leakyDetail() as object),
+            supplySources: leaky,
+            supplyDailyLimit: { amount: 0, walletCurrency: "PAD019-SENTINEL-WALLET" },
+          },
+          200,
+        ),
+    });
+    const page = await TenantDetailPage({ params: Promise.resolve({ tenantId: TENANT_ID }) });
+    const payload = JSON.stringify(serverPayload(page));
+    for (const shown of [
+      "ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R",
+      "sup_7K2M9Q4W8X3T6P1N",
+      "amadeus, Test, Velexis",
+    ]) {
+      expect(payload).toContain(shown);
+    }
+    for (const hidden of [
+      ...SENTINELS,
+      "PAD019-SENTINEL-CREDENTIALS",
+      "PAD019-SENTINEL-BALANCE",
+      "PAD019-SENTINEL-STOP-REASON",
+      "PAD019-SENTINEL-WALLET",
+      // The OTA's connection on a source is not shown, so its id goes nowhere either.
+      "sc_01JC9T3A2B4C6D8E0F2G4H6J8K",
+    ]) {
+      expect(payload).not.toContain(hidden);
     }
   });
 

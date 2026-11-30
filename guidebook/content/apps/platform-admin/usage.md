@@ -112,7 +112,7 @@ zeros. See [[admin-dashboard]].
 | Route | What it shows | Try | Should happen |
 |---|---|---|---|
 | `/tenants` | Search ([[tenant-key]], name, or an owner's whole e-mail), Status, Plan; columns OTA, Status, Plan, Owner e-mail ("No active owner"), Created, Set up | Search an owner's e-mail; a retired plan in the filter; `?status=bogus` | URL keeps `q`; retired plans marked "(retired)"; invalid filter → notice, no call |
-| `/tenants/[tenantId]` | Header + **Suspend** / **Resume** / **Migrate**; seven tabs in `?tab=`: Overview, Members and invitations, Subscription and invoices, Connections, Domains, Provisioning jobs, Audit | Switch tabs, reload; `/tenants/ten_garbage` | Tab survives reload without a new API call per switch; an invalid id renders not-found without calling the API |
+| `/tenants/[tenantId]` | Header + **Suspend** / **Resume** / **Migrate**; eight tabs in `?tab=`: Overview, Members and invitations, Subscription and invoices, Connections, Supply, Domains, Provisioning jobs, Audit | Switch tabs, reload; `/tenants/ten_garbage` | Tab survives reload without a new API call per switch; an invalid id renders not-found without calling the API |
 
 Tenant actions (`repo:platform/admin/src/app/(app)/tenants/[tenantId]/actions.ts`):
 
@@ -122,9 +122,13 @@ Tenant actions (`repo:platform/admin/src/app/(app)/tenants/[tenantId]/actions.ts
 | **Resume** → **Resume OTA** | header, suspended OTA only | Reason; a `billing` suspension needs a trialing/active subscription | `active`, `resume` job, e-mail "<name> is active again" |
 | **Migrate** → **Start migration** | header | Optional **Target version** (empty = latest) | A `migrate` job; `409` if one is active or no schema yet ([[tenant-migration]]) |
 | **Edit notes and legal name** → **Save** | Overview | If-Match; empty field clears | `tenants.metadata.notes`, `legal_name`; stale → reload link |
-| **Disable connection** / **Enable connection** | Connections, each Amadeus ([[supplier-connection]]) and payment card | Reason | `supplier_connections.status` or `payment_provider_connections.status`; `409 no_office` when its office was released |
+| **Disable connection** / **Enable connection** | Connections, each Amadeus ([[supplier-connection]]) and payment card | Reason | `supplier_connections.status` or `payment_provider_connections.status`; `409 no_office` when its office was released; the Amadeus dialog says it is the emergency stop: existing bookings lose their servicing too (PAD-019) |
 | **Assign office** | Connections, a `velexis` card waiting for an office | Pick one of up to 200 available offices | Connection `active`; owners e-mailed for live |
 | Payout account (**Reveal bank details**, **Verify**, **Reject**) | Connections | Reveal: reason + step-up; review: If-Match | See [[payout-account-reveal]] and `flow-payout-account` below |
+| **Switch off for this OTA** / **Switch on for this OTA** | Supply, each [[supply-source]] card (supplier id, environment, whose account, supply id, the levels and what stops it) | Reason | `supplier_connections.sales_enabled` of the OTA's connection, audit `supply_source.tenant_state_changed`; existing bookings stay serviced; `409 no_connection` / `other_source` worded |
+| **Set the daily limit** | Supply, Daily limit | Digits only, 0 to 9,007,199,254,740,991 (refused at the field); reason | `tenants.supply_daily_limit_minor`, audit `tenant.supply_daily_limit_changed`; the tab shows the saved value after the reload |
+| **Rotate id** | Supply, each source card | Confirm (no reason) | A new current supply id; the old one keeps its dates and still resolves; audit `supply_source.supply_id_rotated` |
+| **Find a supply id** → **Look up** | Supply | `sup_` and 16 characters | The id's dates and its source (an own source names its OTA); audit `supply_source.supply_id_resolved`; an unknown id says so |
 
 ```diagram
 flow-suspend-resume

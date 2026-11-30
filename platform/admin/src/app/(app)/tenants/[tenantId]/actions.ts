@@ -11,19 +11,26 @@ import { errorMessage } from "@/lib/errors";
 import {
   ASSIGN_OFFICE_STRINGS,
   CONNECTION_STATUS_STRINGS,
+  DAILY_LIMIT_STRINGS,
   LIFECYCLE_STRINGS,
   MIGRATE_STRINGS,
   NOTES_STRINGS,
   REASON_MAX_LENGTH,
   REASON_MIN_LENGTH,
   REASON_STRINGS,
+  SUPPLY_DAILY_LIMIT_MAX,
+  SUPPLY_ID_STRINGS,
+  SUPPLY_STATE_STRINGS,
+  SUPPLY_STRINGS,
   TENANT_ACTION_STRINGS,
 } from "@/lib/strings";
 
 /**
  * The server actions of `/tenants/[tenantId]` (README §2 tenant key actions, §4; PADR-0014, PF-82): suspend and
  * resume (**reason**), migrate, disable or enable a connection (**reason**), edit the internal notes and the legal
- * name (`If-Match`), and assign an office of the pool to an OTA whose Amadeus connection waits for one.
+ * name (`If-Match`), and assign an office of the pool to an OTA whose Amadeus connection waits for one. The supply tab
+ * (PAD-019) adds the per-tenant switch of a supply source (**reason**), the OTA's daily limit (**reason**), the
+ * rotation of a source's supply id and the look-up of any supply id.
  *
  * Every action checks its form with Zod before it calls the platform API, so an action called with made-up fields
  * sends nothing. A reason is checked as `AdminReason` counts it (5 to 500 code points after trimming), as
@@ -143,6 +150,77 @@ export type AssignOfficeState = StepUpFlag &
     | ActionFailure
   );
 
+/** The state of a supply source's per-tenant switch (PAD-019 step 3). */
+export type SupplySourceStateState = StepUpFlag &
+  (
+    | Idle
+    | {
+        readonly status: "done";
+        /** The per-tenant switch after the change. */
+        readonly salesEnabled: boolean;
+        /** Whether the source sells for the OTA now, every level considered. */
+        readonly sells: boolean;
+      }
+    | ActionFailure
+  );
+
+/** The state of the daily limit form (PAD-019 step 4). */
+export type DailyLimitState = StepUpFlag &
+  (
+    | Idle
+    | {
+        readonly status: "done";
+        /** The OTA's daily limit after the change, in minor units of the wallet's currency per UTC day. */
+        readonly amount: number;
+      }
+    | (ActionFailure & {
+        /** A problem with the amount, shown at its field. */
+        readonly fieldError?: string;
+      })
+  );
+
+/** The state of a source's "Rotate id" (PAD-019 step 5). */
+export type RotateSupplyIdState = StepUpFlag &
+  (
+    | Idle
+    | {
+        readonly status: "done";
+        /** The source's new current supply id. */
+        readonly supplyId: string | null;
+        /** The id that was current before, which still resolves; `null` when the source had none. */
+        readonly previousSupplyId: string | null;
+      }
+    | ActionFailure
+  );
+
+/** What the look-up shows of `adminResolveSupplyId`'s answer: the id's dates and its source, without the history. */
+export interface SupplyIdResolution {
+  readonly supplyId: string;
+  readonly current: boolean;
+  readonly issuedAt: string;
+  readonly retiredAt: string | null;
+  readonly source: {
+    readonly id: string;
+    readonly supplierId: string;
+    readonly environment: Schemas["Environment"];
+    readonly credentialSource: Schemas["AdminSupplySource"]["credentialSource"];
+    /** The OTA whose own account it is; `null` for one of Velexis's sources. */
+    readonly tenant: { readonly id: string; readonly key: string; readonly name: string } | null;
+    readonly supplyId: string | null;
+  };
+}
+
+/** The state of the supply id look-up (PAD-019 step 5). */
+export type ResolveSupplyIdState = StepUpFlag &
+  (
+    | Idle
+    | ({ readonly status: "done" } & SupplyIdResolution)
+    | (ActionFailure & {
+        /** A problem with the id typed, shown at its field. */
+        readonly fieldError?: string;
+      })
+  );
+
 // ---- Form fields ------------------------------------------------------------------------------------------------
 
 /** `AdminTenantId`, `AmadeusOfficeRowId` and `TenantMigrationVersion` of the platform document. */
@@ -162,6 +240,13 @@ const VERSION = /^[1-9][0-9]{0,14}$/;
 /** `LegalName` and the notes of `UpdateAdminTenantRequest`. */
 const LEGAL_NAME_MAX = 200;
 const NOTES_MAX = 4000;
+/** `SupplySourceId` and `SupplyId` of the platform document. */
+const SUPPLY_SOURCE_ID = z.string().regex(/^ssr_[0-9A-HJKMNP-TV-Z]{26}$/);
+const SUPPLY_ID = /^sup_[0-9A-HJKMNP-TV-Z]{16}$/;
+/** `SetSupplySourceStateRequest.salesEnabled` as the switch's hidden field carries it. */
+const SALES_ENABLED = z.enum(["true", "false"]);
+/** A daily limit as typed: digits only (`SupplyDailyLimitAmount` is a whole number from 0). */
+const DAILY_LIMIT_DIGITS = /^[0-9]+$/;
 
 /** A text field of the submission; a file or a missing field reads as empty. */
 function text(formData: FormData, name: string): string {
@@ -204,16 +289,28 @@ function tenantPath(tenantId: string): string {
 /** The admin's message for a `CONFLICT` by its `details.reason`, and for other codes of one action. */
 interface FailureMessages {
   readonly conflicts?: Readonly<Record<string, string>>;
+  /**
+   * The `details.reason` of other codes, worded, as PAD-024's `REASONS` of `/admins` word them (the supply tab's
+   * `FORBIDDEN` with `platform_admin_required`, PAD-019).
+   */
+  readonly reasons?: Readonly<Partial<Record<PlatformErrorCode, Readonly<Record<string, string>>>>>;
   readonly codes?: Readonly<Partial<Record<PlatformErrorCode, string>>>;
 }
 
-/** The message for a failed call: the action's own for a known conflict or code, else the catalogue's. */
+/** The message for a failed call: the action's own for a known conflict, reason or code, else the catalogue's. */
 function messageOf(error: ApiError, messages: FailureMessages): string {
   const reason = error.details["reason"];
   if (error.code === "CONFLICT" && typeof reason === "string" && messages.conflicts !== undefined) {
     const conflict = Object.hasOwn(messages.conflicts, reason) ? messages.conflicts[reason] : undefined;
     if (conflict !== undefined) {
       return conflict;
+    }
+  }
+  const reasons = messages.reasons?.[error.code];
+  if (reasons !== undefined && typeof reason === "string" && Object.hasOwn(reasons, reason)) {
+    const worded = reasons[reason];
+    if (worded !== undefined) {
+      return worded;
     }
   }
   if (error.code === "RATE_LIMITED" && error.retryAfterSeconds !== undefined) {
@@ -575,5 +672,221 @@ export async function assignAmadeusOffice(
     status: "done",
     officeId: result.data.office.officeId,
     connectionStatus: result.data.connection.status,
+  };
+}
+
+// ---- Supply sources, the daily limit and supply ids (PAD-019) ---------------------------------------------------
+
+/**
+ * `403 FORBIDDEN` with `details.reason` `platform_admin_required` (PBE-091): the caller holds the reconciliation role
+ * but is no platform admin. Worded as a refusal, as PAD-024's actions of `/admins` word it, with the tab's own text.
+ * Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it.
+ */
+const SUPPLY_REASONS: FailureMessages["reasons"] = {
+  FORBIDDEN: { platform_admin_required: SUPPLY_STRINGS.platformAdminRequired },
+};
+
+const SUPPLY_STATE_FAILURES: FailureMessages = {
+  conflicts: {
+    no_connection: SUPPLY_STATE_STRINGS.noConnection,
+    other_source: SUPPLY_STATE_STRINGS.otherSource,
+  },
+  reasons: SUPPLY_REASONS,
+  codes: { ...COMMON_CODES, NOT_FOUND: SUPPLY_STATE_STRINGS.sourceGone },
+};
+
+/**
+ * Switches one supply source on or off for one OTA (`adminSetSupplySourceState`, PBE-082; plan §4.4) from the fields
+ * `tenantId`, `supplySourceId` (`ssr_…`), `salesEnabled` (`true` or `false`) and `reason` (5–500 characters, kept in
+ * the audit log). Off leaves the source out of the OTA's new searches and refuses its offers at pricing and checkout;
+ * existing bookings stay serviced. The answer is the per-tenant state and whether the source sells now.
+ */
+export async function setSupplySourceState(
+  previous: SupplySourceStateState,
+  formData: FormData,
+): Promise<SupplySourceStateState> {
+  const tenantId = TENANT_ID.safeParse(text(formData, "tenantId"));
+  const supplySourceId = SUPPLY_SOURCE_ID.safeParse(text(formData, "supplySourceId"));
+  const salesEnabled = SALES_ENABLED.safeParse(text(formData, "salesEnabled"));
+  if (!tenantId.success || !supplySourceId.success || !salesEnabled.success) {
+    return invalid(TENANT_ACTION_STRINGS.formExpired);
+  }
+  const reason = text(formData, "reason");
+  const problem = reasonProblem(reason);
+  if (problem !== undefined) {
+    return invalid(problem);
+  }
+
+  const api = await platformApi();
+  const result = await api.POST("/v1/admin/tenants/{tenantId}/supply-sources/{supplySourceId}/state", {
+    params: { path: { tenantId: tenantId.data, supplySourceId: supplySourceId.data } },
+    body: { salesEnabled: salesEnabled.data === "true", reason: reason.trim() },
+  });
+  if (result.error !== undefined) {
+    return failed(previous, result.error, tenantId.data, SUPPLY_STATE_FAILURES);
+  }
+  revalidatePath(tenantPath(tenantId.data));
+  return { status: "done", salesEnabled: result.data.salesEnabled, sells: result.data.sells };
+}
+
+/**
+ * What is wrong with `value` as a daily limit (`SupplyDailyLimitAmount`: a whole number from 0 to
+ * 9007199254740991), or its amount. The same rule as `amountProblem` of `daily-limit-form.tsx`, which a server module
+ * cannot import (it is a client module).
+ */
+function dailyLimitOf(value: string): { readonly amount: number } | { readonly problem: string } {
+  const digits = value.trim();
+  if (!DAILY_LIMIT_DIGITS.test(digits)) {
+    return { problem: DAILY_LIMIT_STRINGS.invalid };
+  }
+  // Compared as a big integer: a longer number loses digits as a JSON number.
+  if (BigInt(digits) > BigInt(SUPPLY_DAILY_LIMIT_MAX)) {
+    return { problem: DAILY_LIMIT_STRINGS.tooLarge };
+  }
+  return { amount: Number(digits) };
+}
+
+const DAILY_LIMIT_FAILURES: FailureMessages = {
+  reasons: SUPPLY_REASONS,
+  codes: { ...COMMON_CODES, NOT_FOUND: TENANT_ACTION_STRINGS.tenantGone },
+};
+
+/**
+ * Sets the OTA's daily limit of tickets paid from Velexis's wallet (`adminSetSupplyDailyLimit`, PBE-082) from the
+ * fields `tenantId`, `amount` (digits only, minor units of the wallet's currency per UTC day) and `reason`. The answer
+ * is the saved amount; the page is revalidated, so it shows the limit after a reload too.
+ */
+export async function setSupplyDailyLimit(
+  previous: DailyLimitState,
+  formData: FormData,
+): Promise<DailyLimitState> {
+  const tenantId = TENANT_ID.safeParse(text(formData, "tenantId"));
+  if (!tenantId.success) {
+    return invalid(TENANT_ACTION_STRINGS.formExpired);
+  }
+  const limit = dailyLimitOf(text(formData, "amount"));
+  if ("problem" in limit) {
+    return { ...invalid(limit.problem), fieldError: limit.problem };
+  }
+  const reason = text(formData, "reason");
+  const problem = reasonProblem(reason);
+  if (problem !== undefined) {
+    return invalid(problem);
+  }
+
+  const api = await platformApi();
+  const result = await api.POST("/v1/admin/tenants/{tenantId}/supply-daily-limit", {
+    params: { path: { tenantId: tenantId.data } },
+    body: { amount: limit.amount, reason: reason.trim() },
+  });
+  if (result.error !== undefined) {
+    const { error } = result;
+    if (error.code === "VALIDATION_FAILED" && error.fieldErrors.some((field) => field.path === "/amount")) {
+      return {
+        status: "failed",
+        code: error.code,
+        message: DAILY_LIMIT_STRINGS.invalid,
+        fieldError: DAILY_LIMIT_STRINGS.invalid,
+      };
+    }
+    return failed(previous, error, tenantId.data, DAILY_LIMIT_FAILURES);
+  }
+  revalidatePath(tenantPath(tenantId.data));
+  return { status: "done", amount: result.data.amount };
+}
+
+const ROTATE_FAILURES: FailureMessages = {
+  reasons: SUPPLY_REASONS,
+  codes: { ...COMMON_CODES, NOT_FOUND: SUPPLY_ID_STRINGS.sourceGone },
+};
+
+/**
+ * Gives one supply source a new supply id (`adminRotateSupplyId`, PBE-080) from the fields `supplySourceId` and
+ * `tenantId` (the page to revalidate and to return to after a new sign-in). The old id keeps its dates and still
+ * resolves. The answer is the new id and the one it replaced.
+ */
+export async function rotateSupplyId(
+  previous: RotateSupplyIdState,
+  formData: FormData,
+): Promise<RotateSupplyIdState> {
+  const tenantId = TENANT_ID.safeParse(text(formData, "tenantId"));
+  const supplySourceId = SUPPLY_SOURCE_ID.safeParse(text(formData, "supplySourceId"));
+  if (!tenantId.success || !supplySourceId.success) {
+    return invalid(TENANT_ACTION_STRINGS.formExpired);
+  }
+
+  const api = await platformApi();
+  const result = await api.POST("/v1/admin/supply-sources/{supplySourceId}/rotate-supply-id", {
+    params: { path: { supplySourceId: supplySourceId.data } },
+  });
+  if (result.error !== undefined) {
+    return failed(previous, result.error, tenantId.data, ROTATE_FAILURES);
+  }
+  revalidatePath(tenantPath(tenantId.data));
+  const { supplyId, supplyIds } = result.data;
+  // The history is newest first: the entry after the current id is the one the rotation retired.
+  const previousSupplyId = supplyIds.find((entry) => entry.supplyId !== supplyId)?.supplyId ?? null;
+  return { status: "done", supplyId, previousSupplyId };
+}
+
+const RESOLVE_FAILURES: FailureMessages = {
+  reasons: SUPPLY_REASONS,
+  codes: { ...COMMON_CODES, NOT_FOUND: SUPPLY_ID_STRINGS.unknownId },
+};
+
+/**
+ * Finds the source of a supply id, current or old (`adminResolveSupplyId`, PBE-080), from the fields `supplyId`
+ * (`sup_` and 16 characters; spaces around it are dropped) and `tenantId` (the page to return to after a new
+ * sign-in). Each answer writes an audit row, so the look-up runs only on the admin's submission and revalidates
+ * nothing. The state carries the id's dates and its source, not the source's whole id history.
+ */
+export async function resolveSupplyId(
+  previous: ResolveSupplyIdState,
+  formData: FormData,
+): Promise<ResolveSupplyIdState> {
+  const tenantId = TENANT_ID.safeParse(text(formData, "tenantId"));
+  if (!tenantId.success) {
+    return invalid(TENANT_ACTION_STRINGS.formExpired);
+  }
+  const supplyId = text(formData, "supplyId").trim();
+  if (!SUPPLY_ID.test(supplyId)) {
+    return { ...invalid(SUPPLY_ID_STRINGS.idInvalid), fieldError: SUPPLY_ID_STRINGS.idInvalid };
+  }
+
+  const api = await platformApi();
+  const result = await api.GET("/v1/admin/supply-ids/{supplyId}", {
+    params: { path: { supplyId } },
+  });
+  if (result.error !== undefined) {
+    const { error } = result;
+    if (error.code === "VALIDATION_FAILED") {
+      // The id is the request's only input, so the API's refusal is about what the admin typed.
+      return {
+        status: "failed",
+        code: error.code,
+        message: SUPPLY_ID_STRINGS.idInvalid,
+        fieldError: SUPPLY_ID_STRINGS.idInvalid,
+      };
+    }
+    return failed(previous, error, tenantId.data, RESOLVE_FAILURES);
+  }
+  const { source } = result.data;
+  return {
+    status: "done",
+    supplyId: result.data.supplyId,
+    current: result.data.current,
+    issuedAt: result.data.issuedAt,
+    retiredAt: result.data.retiredAt,
+    source: {
+      id: source.id,
+      supplierId: source.supplierId,
+      environment: source.environment,
+      credentialSource: source.credentialSource,
+      tenant:
+        source.tenant === null
+          ? null
+          : { id: source.tenant.id, key: source.tenant.key, name: source.tenant.name },
+      supplyId: source.supplyId,
+    },
   };
 }

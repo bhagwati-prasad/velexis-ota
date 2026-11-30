@@ -43,31 +43,44 @@ vi.mock("@/lib/config", () => ({ getConfig: () => settings }));
 import {
   assignAmadeusOffice,
   migrateTenant,
+  resolveSupplyId,
   resumeTenant,
+  rotateSupplyId,
   saveTenantNotes,
   setConnectionStatus,
+  setSupplyDailyLimit,
+  setSupplySourceState,
   suspendTenant,
   type LifecycleState,
   type NotesState,
 } from "@/app/(app)/tenants/[tenantId]/actions";
 import { AssignOfficeForm } from "@/app/(app)/tenants/[tenantId]/assign-office-form";
 import { ConnectionStatusForm } from "@/app/(app)/tenants/[tenantId]/connection-status-form";
+import { DailyLimitForm, amountProblem } from "@/app/(app)/tenants/[tenantId]/daily-limit-form";
 import { NotesForm } from "@/app/(app)/tenants/[tenantId]/notes-form";
 import { PayoutAccountPanel } from "@/app/(app)/tenants/[tenantId]/payout-account";
 import TenantDetailPage from "@/app/(app)/tenants/[tenantId]/page";
+import { RotateSupplyIdForm, SupplyIdLookupForm } from "@/app/(app)/tenants/[tenantId]/supply-id-form";
+import { SupplySourceStateForm } from "@/app/(app)/tenants/[tenantId]/supply-source-form";
 import { MigrateForm, SuspendResumeForm } from "@/app/(app)/tenants/[tenantId]/suspend-form";
 import { TenantTabs } from "@/app/(app)/tenants/[tenantId]/tabs";
 import * as tableComponents from "@/components/ui/table";
 import { BFF_KEY_HEADER, END_USER_AGENT_HEADER, END_USER_IP_HEADER } from "@/lib/end-user";
 import { ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE } from "@/lib/session";
 import {
+  ADMIN_LIST_STRINGS,
   ASSIGN_OFFICE_STRINGS,
   CONNECTION_STATUS_STRINGS,
+  DAILY_LIMIT_STRINGS,
+  ERROR_MESSAGES,
   LIFECYCLE_STRINGS,
   MIGRATE_STRINGS,
   NOTES_STRINGS,
   REASON_STRINGS,
   STEP_UP_STRINGS,
+  SUPPLY_ID_STRINGS,
+  SUPPLY_STATE_STRINGS,
+  SUPPLY_STRINGS,
   TENANT_ACTION_STRINGS,
   TENANT_TAB_LABELS,
 } from "@/lib/strings";
@@ -429,6 +442,11 @@ const CLIENT_COMPONENTS: ReadonlySet<unknown> = new Set<unknown>([
   AssignOfficeForm,
   // PAD-013: the payout account of the connections tab, which loads the masked account itself.
   PayoutAccountPanel,
+  // PAD-019: the forms of the supply tab.
+  SupplySourceStateForm,
+  DailyLimitForm,
+  RotateSupplyIdForm,
+  SupplyIdLookupForm,
 ]);
 
 /** Roughly the React Server Components payload of the page (as in tenants.test.tsx): what reaches the browser. */
@@ -1291,5 +1309,666 @@ describe("assign an office", () => {
     expect(calls("GET", OFFICES_PATH)).toHaveLength(0);
     openTab(TENANT_TAB_LABELS.connections);
     expect(screen.queryByRole("region", { name: ASSIGN_OFFICE_STRINGS.title })).toBeNull();
+  });
+});
+
+// ---- Supply sources, the daily limit and supply ids (PAD-019) -------------------------------------------------------
+
+const SOURCE_ID = "ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R";
+const OWN_SOURCE_ID = "ssr_01JC9T4M8Q2S6V0X4Z8B2D6F0H";
+const SUPPLY_ID_OLD = "sup_3HQ8V1C6ZT9M2K5R";
+const SUPPLY_ID_NEW = "sup_7K2M9Q4W8X3T6P1N";
+const STATE_PATH = `${TENANT_PATH}/supply-sources/${SOURCE_ID}/state`;
+const LIMIT_PATH = `${TENANT_PATH}/supply-daily-limit`;
+const ROTATE_PATH = `/v1/admin/supply-sources/${SOURCE_ID}/rotate-supply-id`;
+const SOURCE_TITLE = "amadeus, Test, Velexis";
+const SWITCH_REASON = "First OTA on the test wallet after the pilot sign-off.";
+
+function supplySource(
+  overrides: Partial<Schemas["AdminTenantSupplySource"]> = {},
+): Schemas["AdminTenantSupplySource"] {
+  return {
+    id: SOURCE_ID,
+    supplierId: "amadeus",
+    environment: "test",
+    credentialSource: "velexis",
+    supplyId: SUPPLY_ID_OLD,
+    salesEnabled: true,
+    connectionId: "sc_01JA2ZB9C3E7G1J5M9Q3S7V1X5",
+    connectionStatus: "active",
+    supplierSalesEnabled: true,
+    salesStop: null,
+    sells: true,
+    ...overrides,
+  };
+}
+
+/** The OTA's detail with its supply sources and daily limit. */
+function supplyDetail(
+  sources: Schemas["AdminTenantSupplySource"][] = [supplySource()],
+  amount = 0,
+): Schemas["AdminTenantDetail"] {
+  return detail({ supplySources: sources, supplyDailyLimit: { amount } });
+}
+
+/** `adminRotateSupplyId`'s and `adminResolveSupplyId`'s source: the new id current, the old one retired. */
+function rotatedSource(overrides: Partial<Schemas["AdminSupplySource"]> = {}): Schemas["AdminSupplySource"] {
+  return {
+    id: SOURCE_ID,
+    supplierId: "amadeus",
+    environment: "test",
+    credentialSource: "velexis",
+    tenant: null,
+    supplyId: SUPPLY_ID_NEW,
+    supplyIds: [
+      { supplyId: SUPPLY_ID_NEW, issuedAt: "2027-04-02T09:15:00Z", retiredAt: null },
+      { supplyId: SUPPLY_ID_OLD, issuedAt: "2026-11-27T07:00:00Z", retiredAt: "2027-04-02T09:15:00Z" },
+    ],
+    ...overrides,
+  };
+}
+
+/** The supply tab and the card of the Velexis test source. */
+function supplyCard(title = SOURCE_TITLE): HTMLElement {
+  return within(openTab(TENANT_TAB_LABELS.supply)).getByRole("region", { name: title });
+}
+
+/** The daily limit's panel of the open supply tab. */
+function limitPanel(): HTMLElement {
+  return within(screen.getByRole("tabpanel")).getByRole("region", { name: DAILY_LIMIT_STRINGS.title });
+}
+
+/** The look-up's panel of the open supply tab. */
+function lookupPanel(): HTMLElement {
+  return within(screen.getByRole("tabpanel")).getByRole("region", { name: SUPPLY_ID_STRINGS.lookupTitle });
+}
+
+describe("the supply tab (PAD-019)", () => {
+  it("[PAD-019 AC2] switching a source off asks for a reason, says what off stops, and shows the new state", async () => {
+    routes({
+      [`GET ${TENANT_PATH}`]: () => json(supplyDetail(), 200),
+      [`POST ${STATE_PATH}`]: () => json(supplySource({ salesEnabled: false, sells: false }), 200),
+    });
+    await openTenant();
+    const card = supplyCard();
+
+    const dialog = await openReasonDialog(
+      `${SUPPLY_STATE_STRINGS.switchOff}${SUPPLY_STATE_STRINGS.of(SOURCE_TITLE)}`,
+      SUPPLY_STATE_STRINGS.offTitle(SOURCE_TITLE, "Acme Travel"),
+    );
+    // What off stops, and that the OTA's existing bookings stay serviced (step 3).
+    const description = within(dialog).getByText(SUPPLY_STATE_STRINGS.offDescription).textContent ?? "";
+    expect(description).toMatch(/leaves this OTA's new searches/);
+    expect(description).toMatch(/refused at pricing and checkout/);
+    expect(description).toMatch(/existing bookings on it are still ticketed, polled, synced and serviced/);
+
+    // No reason, then four characters: refused at the field, nothing is sent.
+    submit(SUPPLY_STATE_STRINGS.offConfirm, dialog);
+    expect(within(dialog).getByText(REASON_STRINGS.required)).toBeTruthy();
+    confirmReason(dialog, "Stop", SUPPLY_STATE_STRINGS.offConfirm);
+    expect(within(dialog).getByText(REASON_STRINGS.tooShort)).toBeTruthy();
+    expect(calls("POST", STATE_PATH)).toHaveLength(0);
+
+    confirmReason(dialog, ` ${SWITCH_REASON} `, SUPPLY_STATE_STRINGS.offConfirm);
+    const notice = await doneNotice(card);
+    expect(within(notice).getByText(SUPPLY_STATE_STRINGS.switchedOff)).toBeTruthy();
+    expect(notice.textContent).toContain(`${SUPPLY_STATE_STRINGS.sellsNow} ${SUPPLY_STRINGS.no}`);
+    expect(await bodies("POST", STATE_PATH)).toEqual([{ salesEnabled: false, reason: SWITCH_REASON }]);
+    expectSessionHeaders(calls("POST", STATE_PATH)[0]);
+    expect(nextCache.revalidatePath).toHaveBeenCalledWith(PAGE_PATH);
+  });
+
+  it("switches a source on, and words its conflicts and the refusal of a role holder with the tab's own text", async () => {
+    let answer: Response = apiError("CONFLICT", 409, { reason: "no_connection" });
+    routes({
+      [`GET ${TENANT_PATH}`]: () =>
+        json(supplyDetail([supplySource({ salesEnabled: false, sells: false })]), 200),
+      [`POST ${STATE_PATH}`]: () => answer,
+    });
+    await openTenant();
+    const card = supplyCard();
+    const name = `${SUPPLY_STATE_STRINGS.switchOn}${SUPPLY_STATE_STRINGS.of(SOURCE_TITLE)}`;
+    const title = SUPPLY_STATE_STRINGS.onTitle(SOURCE_TITLE, "Acme Travel");
+    expect(within(card).queryByRole("button", { name: /Switch off/ })).toBeNull();
+
+    /** Switches on with a reason and waits until the card's refusal reads `expected`. */
+    const attempt = async (expected: string): Promise<void> => {
+      const dialog = await openReasonDialog(name, title);
+      expect(within(dialog).getByText(SUPPLY_STATE_STRINGS.onDescription)).toBeTruthy();
+      confirmReason(dialog, SWITCH_REASON, SUPPLY_STATE_STRINGS.onConfirm);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), UI_WAIT);
+      await waitFor(
+        () => expect(card.querySelector('[data-notice="failed"]')?.textContent).toBe(expected),
+        UI_WAIT,
+      );
+    };
+    await attempt(SUPPLY_STATE_STRINGS.noConnection);
+    answer = apiError("CONFLICT", 409, { reason: "other_source" });
+    await attempt(SUPPLY_STATE_STRINGS.otherSource);
+    answer = apiError("FORBIDDEN", 403, { reason: "platform_admin_required" });
+    await attempt(SUPPLY_STRINGS.platformAdminRequired);
+    expect(card.textContent).not.toContain(ADMIN_LIST_STRINGS.platformAdminRequired);
+    expect(document.body.textContent).not.toContain("The API's own text");
+    expect(await bodies("POST", STATE_PATH)).toEqual([
+      { salesEnabled: true, reason: SWITCH_REASON },
+      { salesEnabled: true, reason: SWITCH_REASON },
+      { salesEnabled: true, reason: SWITCH_REASON },
+    ]);
+    expect(nextCache.revalidatePath).not.toHaveBeenCalled();
+
+    // A FORBIDDEN without that reason keeps the catalogue's words; a source gone is worded for the tab.
+    answer = apiError("FORBIDDEN", 403);
+    const valid = { tenantId: TENANT_ID, supplySourceId: SOURCE_ID, salesEnabled: "true", reason: REASON };
+    expect(await setSupplySourceState({ status: "idle" }, formData(valid))).toEqual({
+      status: "failed",
+      code: "FORBIDDEN",
+      message: ERROR_MESSAGES.FORBIDDEN,
+    });
+    answer = apiError("NOT_FOUND", 404);
+    expect(await setSupplySourceState({ status: "idle" }, formData(valid))).toMatchObject({
+      message: SUPPLY_STATE_STRINGS.sourceGone,
+    });
+
+    // Fields the form never sends that way, and a missing reason, are refused before any call.
+    const sent = calls("POST", STATE_PATH).length;
+    for (const fields of [
+      { ...valid, salesEnabled: "yes" },
+      { ...valid, supplySourceId: SUPPLY_ID_OLD },
+      { ...valid, tenantId: "ten_short" },
+    ]) {
+      expect(await setSupplySourceState({ status: "idle" }, formData(fields))).toEqual({
+        status: "failed",
+        code: "VALIDATION_FAILED",
+        message: TENANT_ACTION_STRINGS.formExpired,
+      });
+    }
+    expect(
+      await setSupplySourceState({ status: "idle" }, formData({ ...valid, reason: "   " })),
+    ).toMatchObject({ message: REASON_STRINGS.required });
+    expect(calls("POST", STATE_PATH)).toHaveLength(sent);
+
+    // The server action itself sends the reason trimmed, as `AdminReason` counts it (the dialog trims it too).
+    answer = json(supplySource({ salesEnabled: true, sells: true }), 200);
+    expect(
+      await setSupplySourceState({ status: "idle" }, formData({ ...valid, reason: `  ${REASON}  ` })),
+    ).toEqual({ status: "done", salesEnabled: true, sells: true });
+    expect((await bodies("POST", STATE_PATH)).at(-1)).toEqual({ salesEnabled: true, reason: REASON });
+  });
+
+  it("asks for a step-up on REAUTH_REQUIRED and switches again with the same reason after the code", async () => {
+    let attempts = 0;
+    routes({
+      [`GET ${TENANT_PATH}`]: () => json(supplyDetail(), 200),
+      [`POST ${STATE_PATH}`]: () => {
+        attempts += 1;
+        return attempts === 1
+          ? apiError("REAUTH_REQUIRED", 401)
+          : json(supplySource({ salesEnabled: false, sells: false }), 200);
+      },
+      "POST /v1/admin/auth/step-up": () =>
+        json(
+          {
+            accessToken: "pad019-stepped-up-access-token",
+            accessTokenExpiresAt: new Date(Date.now() + 900_000).toISOString(),
+            refreshToken: "pad019-stepped-up-refresh-token",
+            refreshTokenExpiresAt: new Date(Date.now() + 7_200_000).toISOString(),
+            admin: {
+              id: "acc_01JA2YQ3M7R1T5W9Z3C7F1H5K9",
+              email: "lena.holm@velexis.example.com",
+              fullName: "Lena Holm",
+              features: {},
+            },
+          },
+          200,
+        ),
+    });
+    await openTenant();
+    const card = supplyCard();
+    const dialog = await openReasonDialog(
+      `${SUPPLY_STATE_STRINGS.switchOff}${SUPPLY_STATE_STRINGS.of(SOURCE_TITLE)}`,
+      SUPPLY_STATE_STRINGS.offTitle(SOURCE_TITLE, "Acme Travel"),
+    );
+    confirmReason(dialog, SWITCH_REASON, SUPPLY_STATE_STRINGS.offConfirm);
+
+    const stepUp = await screen.findByRole("dialog", { name: STEP_UP_STRINGS.title }, UI_WAIT);
+    fireEvent.change(within(stepUp).getByLabelText(STEP_UP_STRINGS.codeLabel), {
+      target: { value: "492039" },
+    });
+    submit(STEP_UP_STRINGS.submit, stepUp);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), UI_WAIT);
+
+    const notice = await doneNotice(card);
+    expect(within(notice).getByText(SUPPLY_STATE_STRINGS.switchedOff)).toBeTruthy();
+    const sent = { salesEnabled: false, reason: SWITCH_REASON };
+    expect(await bodies("POST", STATE_PATH)).toEqual([sent, sent]);
+  });
+
+  it("[PAD-019 AC2] the limit form names the unit and what 0 means, refuses a bad amount or a missing reason before any call, and the saved limit shows after the reload", async () => {
+    let saved = 0;
+    routes({
+      [`GET ${TENANT_PATH}`]: () => json(supplyDetail([supplySource()], saved), 200),
+      [`POST ${LIMIT_PATH}`]: () => {
+        saved = 250_000;
+        return json({ amount: saved }, 200);
+      },
+    });
+    const view = await openTenant();
+    openTab(TENANT_TAB_LABELS.supply);
+    let panel = limitPanel();
+    expect(within(panel).getByText(DAILY_LIMIT_STRINGS.amount("0"))).toBeTruthy();
+
+    // The text at the field: the unit and what 0 means, read with the field; nothing on (45a) or (45b).
+    const field = within(panel).getByLabelText(DAILY_LIMIT_STRINGS.label);
+    const hint = field
+      .getAttribute("aria-describedby")
+      ?.split(" ")
+      .map((id) => document.getElementById(id)?.textContent);
+    expect(hint).toEqual([DAILY_LIMIT_STRINGS.hint]);
+    expect(DAILY_LIMIT_STRINGS.hint).toMatch(/minor units of the currency of Velexis's PKFare wallet/);
+    expect(DAILY_LIMIT_STRINGS.hint).toMatch(/per UTC calendar day/);
+    expect(DAILY_LIMIT_STRINGS.hint).toMatch(
+      /With 0, no ticket is paid from Velexis's wallet for this OTA until staff set a limit above 0\./,
+    );
+    expect(DAILY_LIMIT_STRINGS.hint).not.toMatch(/test|live|search|pric|offer/i);
+
+    // A value that is no amount is refused at the field, and the dialog cannot open.
+    const button = within(panel).getByRole("button", { name: DAILY_LIMIT_STRINGS.set });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    for (const [value, problem] of [
+      ["abc", DAILY_LIMIT_STRINGS.invalid],
+      ["-1", DAILY_LIMIT_STRINGS.invalid],
+      ["1.5", DAILY_LIMIT_STRINGS.invalid],
+      ["2,500", DAILY_LIMIT_STRINGS.invalid],
+      ["1e3", DAILY_LIMIT_STRINGS.invalid],
+      ["9007199254740992", DAILY_LIMIT_STRINGS.tooLarge],
+    ] as const) {
+      fireEvent.change(field, { target: { value } });
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      expect(within(panel).getByText(problem)).toBeTruthy();
+      expect(button.hasAttribute("disabled")).toBe(true);
+    }
+    fireEvent.change(field, { target: { value: "9007199254740991" } });
+    expect(field.getAttribute("aria-invalid")).toBeNull();
+    expect(button.hasAttribute("disabled")).toBe(false);
+
+    // 0 says what it means in the dialog too.
+    fireEvent.change(field, { target: { value: "0" } });
+    let dialog = await openReasonDialog(
+      DAILY_LIMIT_STRINGS.set,
+      DAILY_LIMIT_STRINGS.setTitle("Acme Travel", "0"),
+    );
+    expect(
+      within(dialog).getByText(
+        `${DAILY_LIMIT_STRINGS.setDescription("0")} ${DAILY_LIMIT_STRINGS.zeroDescription}`,
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: REASON_STRINGS.cancel }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), UI_WAIT);
+
+    fireEvent.change(field, { target: { value: " 250000 " } });
+    dialog = await openReasonDialog(
+      DAILY_LIMIT_STRINGS.set,
+      DAILY_LIMIT_STRINGS.setTitle("Acme Travel", "250,000"),
+    );
+    expect(within(dialog).getByText(DAILY_LIMIT_STRINGS.setDescription("250,000"))).toBeTruthy();
+    submit(DAILY_LIMIT_STRINGS.setConfirm, dialog);
+    expect(within(dialog).getByText(REASON_STRINGS.required)).toBeTruthy();
+    expect(calls("POST", LIMIT_PATH)).toHaveLength(0);
+    confirmReason(
+      dialog,
+      "Pilot limit agreed with the OTA for the first live week.",
+      DAILY_LIMIT_STRINGS.setConfirm,
+    );
+
+    const notice = await doneNotice(panel);
+    expect(notice.textContent).toBe(DAILY_LIMIT_STRINGS.saved("250,000"));
+    expect(await bodies("POST", LIMIT_PATH)).toEqual([
+      { amount: 250_000, reason: "Pilot limit agreed with the OTA for the first live week." },
+    ]);
+    expectSessionHeaders(calls("POST", LIMIT_PATH)[0]);
+    expect(nextCache.revalidatePath).toHaveBeenCalledWith(PAGE_PATH);
+
+    // The page Next.js renders again after the revalidation shows the saved limit.
+    await view.rerender();
+    openTab(TENANT_TAB_LABELS.supply);
+    panel = limitPanel();
+    expect(within(panel).getByText(DAILY_LIMIT_STRINGS.amount("250,000"))).toBeTruthy();
+    expect(calls("GET", TENANT_PATH)).toHaveLength(2);
+  });
+
+  it("the limit's server action checks the amount and the reason again, and words the API's refusals", async () => {
+    let answer: Response = apiError("FORBIDDEN", 403, { reason: "platform_admin_required" });
+    routes({ [`POST ${LIMIT_PATH}`]: () => answer });
+    const valid = { tenantId: TENANT_ID, amount: "250000", reason: REASON };
+
+    for (const [amount, problem] of [
+      ["", DAILY_LIMIT_STRINGS.invalid],
+      ["12x", DAILY_LIMIT_STRINGS.invalid],
+      ["-5", DAILY_LIMIT_STRINGS.invalid],
+      ["99999999999999999999", DAILY_LIMIT_STRINGS.tooLarge],
+      ["9007199254740992", DAILY_LIMIT_STRINGS.tooLarge],
+    ] as const) {
+      expect(await setSupplyDailyLimit({ status: "idle" }, formData({ ...valid, amount }))).toEqual({
+        status: "failed",
+        code: "VALIDATION_FAILED",
+        message: problem,
+        fieldError: problem,
+      });
+    }
+    expect(
+      await setSupplyDailyLimit({ status: "idle" }, formData({ ...valid, reason: "abc" })),
+    ).toMatchObject({
+      message: REASON_STRINGS.tooShort,
+    });
+    expect(
+      await setSupplyDailyLimit({ status: "idle" }, formData({ ...valid, tenantId: "acme" })),
+    ).toMatchObject({ message: TENANT_ACTION_STRINGS.formExpired });
+    expect(calls("POST", LIMIT_PATH)).toHaveLength(0);
+
+    expect(await setSupplyDailyLimit({ status: "idle" }, formData(valid))).toEqual({
+      status: "failed",
+      code: "FORBIDDEN",
+      message: SUPPLY_STRINGS.platformAdminRequired,
+    });
+    answer = json(
+      {
+        error: {
+          code: "VALIDATION_FAILED",
+          message: "The API's own text, never shown",
+          status: 400,
+          fieldErrors: [{ path: "/amount", code: "maximum", message: "The API's own text, never shown" }],
+        },
+      },
+      400,
+    );
+    expect(await setSupplyDailyLimit({ status: "idle" }, formData(valid))).toEqual({
+      status: "failed",
+      code: "VALIDATION_FAILED",
+      message: DAILY_LIMIT_STRINGS.invalid,
+      fieldError: DAILY_LIMIT_STRINGS.invalid,
+    });
+    answer = apiError("NOT_FOUND", 404);
+    expect(await setSupplyDailyLimit({ status: "idle" }, formData(valid))).toMatchObject({
+      message: TENANT_ACTION_STRINGS.tenantGone,
+    });
+    // The largest amount a JSON number holds exactly is sent as it is.
+    answer = json({ amount: 9_007_199_254_740_991 }, 200);
+    expect(
+      await setSupplyDailyLimit({ status: "idle" }, formData({ ...valid, amount: "9007199254740991" })),
+    ).toEqual({ status: "done", amount: 9_007_199_254_740_991 });
+    expect((await bodies("POST", LIMIT_PATH)).at(-1)).toEqual({
+      amount: 9_007_199_254_740_991,
+      reason: REASON,
+    });
+    // The server action itself trims the amount and the reason (the dialog trims the reason too).
+    answer = json({ amount: 0 }, 200);
+    expect(
+      await setSupplyDailyLimit(
+        { status: "idle" },
+        formData({ ...valid, amount: " 0 ", reason: `  ${REASON}  ` }),
+      ),
+    ).toEqual({ status: "done", amount: 0 });
+    expect((await bodies("POST", LIMIT_PATH)).at(-1)).toEqual({ amount: 0, reason: REASON });
+
+    // The browser's own check is the same rule.
+    expect(amountProblem("")).toBeUndefined();
+    expect(amountProblem(" 0 ")).toBeUndefined();
+    expect(amountProblem("007")).toBeUndefined();
+    expect(amountProblem("0x10")).toBe(DAILY_LIMIT_STRINGS.invalid);
+    expect(amountProblem("9007199254740991")).toBeUndefined();
+    expect(amountProblem("9007199254740992")).toBe(DAILY_LIMIT_STRINGS.tooLarge);
+  });
+
+  it("shows the API's refusal of the amount at the limit field, until the amount changes", async () => {
+    routes({
+      [`GET ${TENANT_PATH}`]: () => json(supplyDetail(), 200),
+      [`POST ${LIMIT_PATH}`]: () =>
+        json(
+          {
+            error: {
+              code: "VALIDATION_FAILED",
+              message: "The API's own text, never shown",
+              status: 400,
+              fieldErrors: [{ path: "/amount", code: "maximum", message: "The API's own text, never shown" }],
+            },
+          },
+          400,
+        ),
+    });
+    await openTenant();
+    openTab(TENANT_TAB_LABELS.supply);
+    const panel = limitPanel();
+    const field = within(panel).getByLabelText(DAILY_LIMIT_STRINGS.label);
+    fireEvent.change(field, { target: { value: "250000" } });
+    const dialog = await openReasonDialog(
+      DAILY_LIMIT_STRINGS.set,
+      DAILY_LIMIT_STRINGS.setTitle("Acme Travel", "250,000"),
+    );
+    confirmReason(dialog, SWITCH_REASON, DAILY_LIMIT_STRINGS.setConfirm);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), UI_WAIT);
+
+    // At the field, read with it, and not again in a notice; never the API's own text.
+    await waitFor(() => expect(field.getAttribute("aria-invalid")).toBe("true"), UI_WAIT);
+    expect(within(panel).getAllByText(DAILY_LIMIT_STRINGS.invalid)).toHaveLength(1);
+    expect(field.getAttribute("aria-describedby")?.split(" ")).toHaveLength(2);
+    expect(panel.querySelector('[data-notice="failed"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("The API's own text");
+    expect(await bodies("POST", LIMIT_PATH)).toEqual([{ amount: 250_000, reason: SWITCH_REASON }]);
+
+    // A new amount is checked afresh: the answer about the old one goes.
+    fireEvent.change(field, { target: { value: "250001" } });
+    expect(field.getAttribute("aria-invalid")).toBeNull();
+    expect(within(panel).queryByText(DAILY_LIMIT_STRINGS.invalid)).toBeNull();
+  });
+
+  it("[PAD-019 AC3] after a rotation the page shows the new id, and the look-up still finds the old one", async () => {
+    let rotated = false;
+    routes({
+      [`GET ${TENANT_PATH}`]: () =>
+        json(supplyDetail([supplySource({ supplyId: rotated ? SUPPLY_ID_NEW : SUPPLY_ID_OLD })]), 200),
+      [`POST ${ROTATE_PATH}`]: () => {
+        rotated = true;
+        return json(rotatedSource(), 200);
+      },
+      [`GET /v1/admin/supply-ids/${SUPPLY_ID_OLD}`]: () =>
+        json(
+          {
+            supplyId: SUPPLY_ID_OLD,
+            current: false,
+            issuedAt: "2026-11-27T07:00:00Z",
+            retiredAt: "2027-04-02T09:15:00Z",
+            source: rotatedSource(),
+          },
+          200,
+        ),
+    });
+    const view = await openTenant();
+    let card = supplyCard();
+    expect(within(card).getByText(SUPPLY_ID_OLD)).toBeTruthy();
+
+    fireEvent.click(
+      within(card).getByRole("button", {
+        name: `${SUPPLY_ID_STRINGS.rotate}${SUPPLY_ID_STRINGS.of(SOURCE_TITLE)}`,
+      }),
+    );
+    const confirm = await screen.findByRole(
+      "alertdialog",
+      { name: SUPPLY_ID_STRINGS.rotateTitle(SOURCE_TITLE) },
+      UI_WAIT,
+    );
+    // A Velexis source serves every OTA: the dialog says so, and that the old id keeps finding the source.
+    expect(
+      within(confirm).getByText(
+        `${SUPPLY_ID_STRINGS.rotateDescription(SUPPLY_ID_OLD)} ${SUPPLY_ID_STRINGS.rotateShared}`,
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(confirm).getByRole("button", { name: SUPPLY_ID_STRINGS.rotateConfirm }));
+
+    const notice = await doneNotice(card);
+    expect(within(notice).getByText(SUPPLY_ID_STRINGS.rotated(SUPPLY_ID_NEW))).toBeTruthy();
+    expect(within(notice).getByText(SUPPLY_ID_STRINGS.oldStillResolves(SUPPLY_ID_OLD))).toBeTruthy();
+    expect(calls("POST", ROTATE_PATH)).toHaveLength(1);
+    expect(await calls("POST", ROTATE_PATH)[0]?.clone().text()).toBe("");
+    expectSessionHeaders(calls("POST", ROTATE_PATH)[0]);
+    expect(nextCache.revalidatePath).toHaveBeenCalledWith(PAGE_PATH);
+
+    // The page after the revalidation shows the new id on the source.
+    await view.rerender();
+    card = supplyCard();
+    expect(within(card).getByText(SUPPLY_ID_NEW)).toBeTruthy();
+    expect(within(card).queryByText(SUPPLY_ID_OLD)).toBeNull();
+
+    // The look-up still finds the old id, with its dates and its source.
+    const lookup = lookupPanel();
+    fireEvent.change(within(lookup).getByLabelText(SUPPLY_ID_STRINGS.lookupLabel), {
+      target: { value: ` ${SUPPLY_ID_OLD} ` },
+    });
+    submit(SUPPLY_ID_STRINGS.lookup, lookup);
+    const found = await doneNotice(lookup);
+    expect(within(found).getByText(SUPPLY_ID_STRINGS.oldId(SUPPLY_ID_OLD))).toBeTruthy();
+    expect(within(found).getByText(SUPPLY_ID_STRINGS.retired)).toBeTruthy();
+    expect(within(found).getByText(SOURCE_ID)).toBeTruthy();
+    expect(within(found).getByText(SUPPLY_ID_NEW)).toBeTruthy();
+    expect(within(found).getByText("Velexis's account, which serves every OTA")).toBeTruthy();
+    expect(calls("GET", `/v1/admin/supply-ids/${SUPPLY_ID_OLD}`)).toHaveLength(1);
+    expectSessionHeaders(calls("GET", `/v1/admin/supply-ids/${SUPPLY_ID_OLD}`)[0]);
+  });
+
+  it("the look-up refuses a malformed id at its field without a call, words an unknown id, and names the OTA of an own source", async () => {
+    let answer: Response = apiError("NOT_FOUND", 404);
+    routes({
+      [`GET ${TENANT_PATH}`]: () => json(supplyDetail(), 200),
+      [`GET /v1/admin/supply-ids/${SUPPLY_ID_NEW}`]: () => answer,
+    });
+    await openTenant();
+    openTab(TENANT_TAB_LABELS.supply);
+    const lookup = lookupPanel();
+    const field = within(lookup).getByLabelText(SUPPLY_ID_STRINGS.lookupLabel);
+
+    /** Submits the look-up once the previous one has answered (the button reads "Look up" again). */
+    const lookUp = async (): Promise<void> => {
+      await within(lookup).findByRole("button", { name: SUPPLY_ID_STRINGS.lookup }, UI_WAIT);
+      submit(SUPPLY_ID_STRINGS.lookup, lookup);
+      await within(lookup).findByRole("button", { name: SUPPLY_ID_STRINGS.lookup }, UI_WAIT);
+    };
+
+    for (const value of ["sup_short", SUPPLY_ID_NEW.toLowerCase(), SOURCE_ID]) {
+      fireEvent.change(field, { target: { value } });
+      await lookUp();
+      await waitFor(() => expect(field.getAttribute("aria-invalid")).toBe("true"), UI_WAIT);
+      // At the field, read with it, and not again in a notice.
+      expect(within(lookup).getAllByText(SUPPLY_ID_STRINGS.idInvalid)).toHaveLength(1);
+      expect(lookup.querySelector('[data-notice="failed"]')).toBeNull();
+    }
+    expect(fetchMock.mock.calls.filter(([request]) => request.url.includes("/supply-ids/"))).toHaveLength(0);
+
+    fireEvent.change(field, { target: { value: SUPPLY_ID_NEW } });
+    await lookUp();
+    await waitFor(
+      () =>
+        expect(lookup.querySelector('[data-notice="failed"]')?.textContent).toBe(SUPPLY_ID_STRINGS.unknownId),
+      UI_WAIT,
+    );
+    expect(field.getAttribute("aria-invalid")).toBeNull();
+
+    // An OTA's own source names that OTA, with a link to its page; the history of ids is not shown.
+    answer = json(
+      {
+        supplyId: SUPPLY_ID_NEW,
+        current: true,
+        issuedAt: "2027-04-02T09:15:00Z",
+        retiredAt: null,
+        source: rotatedSource({
+          id: OWN_SOURCE_ID,
+          credentialSource: "tenant",
+          tenant: { id: "ten_01JB3K4M8P2R6T0W4Y8A2C6E0G", key: "nordic", name: "Nordic Fares" },
+        }),
+      },
+      200,
+    );
+    await lookUp();
+    const found = await doneNotice(lookup);
+    expect(within(found).getByText(SUPPLY_ID_STRINGS.currentId(SUPPLY_ID_NEW))).toBeTruthy();
+    expect(within(found).queryByText(SUPPLY_ID_STRINGS.retired)).toBeNull();
+    expect(within(found).getByRole("link", { name: "Nordic Fares" }).getAttribute("href")).toBe(
+      "/tenants/ten_01JB3K4M8P2R6T0W4Y8A2C6E0G",
+    );
+    expect(found.textContent).not.toContain(SUPPLY_ID_OLD);
+    // A look-up revalidates nothing: the page is not rendered again for it.
+    expect(nextCache.revalidatePath).not.toHaveBeenCalled();
+
+    // The server actions word a role holder's refusal with the tab's text, and check their fields again.
+    answer = apiError("FORBIDDEN", 403, { reason: "platform_admin_required" });
+    expect(
+      await resolveSupplyId({ status: "idle" }, formData({ tenantId: TENANT_ID, supplyId: SUPPLY_ID_NEW })),
+    ).toEqual({ status: "failed", code: "FORBIDDEN", message: SUPPLY_STRINGS.platformAdminRequired });
+    answer = apiError("VALIDATION_FAILED", 400);
+    expect(
+      await resolveSupplyId({ status: "idle" }, formData({ tenantId: TENANT_ID, supplyId: SUPPLY_ID_NEW })),
+    ).toMatchObject({ fieldError: SUPPLY_ID_STRINGS.idInvalid });
+    expect(
+      await resolveSupplyId({ status: "idle" }, formData({ tenantId: "acme", supplyId: SUPPLY_ID_NEW })),
+    ).toMatchObject({ message: TENANT_ACTION_STRINGS.formExpired });
+  });
+
+  it("the rotation's server action checks its fields and words the API's refusals", async () => {
+    let answer: Response = apiError("FORBIDDEN", 403, { reason: "platform_admin_required" });
+    routes({ [`POST ${ROTATE_PATH}`]: () => answer });
+    const valid = { tenantId: TENANT_ID, supplySourceId: SOURCE_ID };
+
+    for (const fields of [
+      { ...valid, supplySourceId: "ssr_short" },
+      { ...valid, supplySourceId: SUPPLY_ID_OLD },
+      { ...valid, tenantId: "" },
+    ]) {
+      expect(await rotateSupplyId({ status: "idle" }, formData(fields))).toMatchObject({
+        message: TENANT_ACTION_STRINGS.formExpired,
+      });
+    }
+    expect(calls("POST", ROTATE_PATH)).toHaveLength(0);
+
+    expect(await rotateSupplyId({ status: "idle" }, formData(valid))).toEqual({
+      status: "failed",
+      code: "FORBIDDEN",
+      message: SUPPLY_STRINGS.platformAdminRequired,
+    });
+    answer = apiError("NOT_FOUND", 404);
+    expect(await rotateSupplyId({ status: "idle" }, formData(valid))).toMatchObject({
+      message: SUPPLY_ID_STRINGS.sourceGone,
+    });
+    answer = apiError("UNAUTHENTICATED", 401);
+    await expect(rotateSupplyId({ status: "idle" }, formData(valid))).rejects.toThrow(
+      `NEXT_REDIRECT /sign-in?next=%2Ftenants%2F${TENANT_ID}`,
+    );
+    answer = json(rotatedSource(), 200);
+    expect(await rotateSupplyId({ status: "idle" }, formData(valid))).toEqual({
+      status: "done",
+      supplyId: SUPPLY_ID_NEW,
+      previousSupplyId: SUPPLY_ID_OLD,
+    });
+    expect(nextCache.revalidatePath).toHaveBeenCalledTimes(1);
+  });
+
+  it("[PAD-019 AC4] the disable dialog of a connection stays the emergency stop and warns what it stops", async () => {
+    await openTenant();
+    const card = within(openTab(TENANT_TAB_LABELS.connections)).getByRole("region", {
+      name: "Amadeus, Test",
+    });
+    fireEvent.click(
+      within(card).getByRole("button", {
+        name: `${CONNECTION_STATUS_STRINGS.disable}${CONNECTION_STATUS_STRINGS.of("Amadeus, Test")}`,
+      }),
+    );
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: CONNECTION_STATUS_STRINGS.disableTitle("Amadeus, Test") },
+      UI_WAIT,
+    );
+    const warning = within(dialog).getByText(CONNECTION_STATUS_STRINGS.disableAmadeus).textContent ?? "";
+    expect(warning).toMatch(/emergency stop/);
+    expect(warning).toMatch(/servicing of existing bookings/);
+    expect(warning).toMatch(
+      /For a source that tickets later, it also stops the ticketing request and the polling of bookings whose payment is captured\./,
+    );
   });
 });

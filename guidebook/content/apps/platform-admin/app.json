@@ -140,7 +140,7 @@
     {
       "route": "/tenants/[tenantId]",
       "title": "Tenant",
-      "purpose": "Seven tabs (?tab=); suspend, resume, migrate, notes, connection status, assign office, payout account",
+      "purpose": "Eight tabs (?tab=); suspend, resume, migrate, notes, connection status, assign office, payout account; Supply tab: per-OTA switch of each supply source, daily limit, rotate and look up supply ids",
       "code": "platform/admin/src/app/(app)/tenants/[tenantId]/page.tsx"
     },
     {
@@ -372,6 +372,30 @@
       "path": "/v1/admin/tenants/{tenantId}/connections/{kind}/{environment}/status",
       "operationId": "adminSetConnectionStatus",
       "purpose": "Disable or enable an Amadeus or payment connection (reason)"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/tenants/{tenantId}/supply-sources/{supplySourceId}/state",
+      "operationId": "adminSetSupplySourceState",
+      "purpose": "Switch a supply source on or off for the OTA (reason; Supply tab, PAD-019)"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/tenants/{tenantId}/supply-daily-limit",
+      "operationId": "adminSetSupplyDailyLimit",
+      "purpose": "Set the OTA's daily limit (reason; Supply tab, PAD-019)"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/supply-sources/{supplySourceId}/rotate-supply-id",
+      "operationId": "adminRotateSupplyId",
+      "purpose": "Give a supply source a new supply id (confirmation; Supply tab, PAD-019)"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/supply-ids/{supplyId}",
+      "operationId": "adminResolveSupplyId",
+      "purpose": "Find the source of a current or old supply id (Supply tab, PAD-019)"
     },
     {
       "method": "GET",

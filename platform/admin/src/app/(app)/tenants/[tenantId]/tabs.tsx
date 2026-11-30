@@ -27,9 +27,9 @@ export interface TenantTabsProps {
 
 /**
  * The tabs of `/tenants/[tenantId]` (README §2): overview, members and invitations, subscription and invoices,
- * connections, domains, provisioning jobs and audit. The panels are server-rendered from `adminGetTenant` by the page;
- * this component only switches between them. The open tab is in the URL (`?tab=audit`), so a link opens the same
- * tab; switching replaces the history entry without asking the API again.
+ * connections, supply (PAD-019), domains, provisioning jobs and audit. The panels are server-rendered from
+ * `adminGetTenant` by the page; this component only switches between them. The open tab is in the URL (`?tab=audit`),
+ * so a link opens the same tab; switching replaces the history entry without asking the API again.
  */
 export function TenantTabs({ tabs }: TenantTabsProps) {
   const pathname = usePathname() ?? "";

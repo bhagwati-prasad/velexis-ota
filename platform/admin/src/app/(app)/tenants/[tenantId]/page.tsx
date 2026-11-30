@@ -6,8 +6,11 @@ import type { ReactNode } from "react";
 
 import { AssignOfficeForm, type OfficeOption } from "@/app/(app)/tenants/[tenantId]/assign-office-form";
 import { ConnectionStatusForm } from "@/app/(app)/tenants/[tenantId]/connection-status-form";
+import { DailyLimitForm } from "@/app/(app)/tenants/[tenantId]/daily-limit-form";
 import { NotesForm } from "@/app/(app)/tenants/[tenantId]/notes-form";
 import { PayoutAccountPanel } from "@/app/(app)/tenants/[tenantId]/payout-account";
+import { SupplyIdLookupForm, RotateSupplyIdForm } from "@/app/(app)/tenants/[tenantId]/supply-id-form";
+import { SupplySourceStateForm } from "@/app/(app)/tenants/[tenantId]/supply-source-form";
 import { MigrateForm, SuspendResumeForm } from "@/app/(app)/tenants/[tenantId]/suspend-form";
 import { TenantTabs, type TenantTab } from "@/app/(app)/tenants/[tenantId]/tabs";
 import { DateTime } from "@/components/date-time";
@@ -32,6 +35,7 @@ import {
   BILLING_NOTICE_LABELS,
   BILLING_PROVIDER_LABELS,
   CREDENTIAL_SOURCE_LABELS,
+  DAILY_LIMIT_STRINGS,
   DOMAIN_KIND_LABELS,
   DOMAIN_PURPOSE_LABELS,
   JOB_KIND_LABELS,
@@ -40,12 +44,19 @@ import {
   PAYMENT_ACCOUNT_MODE_LABELS,
   PAYMENT_PROVIDER_LABELS,
   ROLE_LABELS,
+  STATUS_LABELS,
   SUBSCRIPTION_BANNER_LABELS,
   SUPPLIER_ENVIRONMENT_LABELS,
+  SUPPLY_ACCOUNT_LABELS,
+  SUPPLY_ACCOUNT_SHORT_LABELS,
+  SUPPLY_ID_STRINGS,
+  SUPPLY_STOP_LABELS,
+  SUPPLY_STRINGS,
   SUSPENSION_REASON_LABELS,
   TENANT_ACTION_STRINGS,
   TENANT_DETAIL_STRINGS as S,
   TENANT_TAB_LABELS,
+  formatCount,
 } from "@/lib/strings";
 
 export const metadata: Metadata = { title: S.title };
@@ -62,6 +73,7 @@ type PendingSubmission = Schemas["PendingCredentialSubmission"];
 type Domain = Schemas["Domain"];
 type Job = Schemas["AdminProvisioningJob"];
 type AuditEntry = Schemas["AuditEntry"];
+type SupplySource = Schemas["AdminTenantSupplySource"];
 
 // Every value of the platform document has a label: a new one fails the type check until it has one.
 const ENVIRONMENTS: Readonly<Record<Schemas["Environment"], string>> = SUPPLIER_ENVIRONMENT_LABELS;
@@ -81,6 +93,12 @@ const DOMAIN_KINDS: Readonly<Record<Domain["kind"], string>> = DOMAIN_KIND_LABEL
 const DOMAIN_PURPOSES: Readonly<Record<Domain["purpose"], string>> = DOMAIN_PURPOSE_LABELS;
 const JOB_KINDS: Readonly<Record<Schemas["ProvisioningJobKind"], string>> = JOB_KIND_LABELS;
 const ACTORS: Readonly<Record<Schemas["AuditActorType"], string>> = AUDIT_ACTOR_LABELS;
+const SUPPLY_ACCOUNTS: Readonly<Record<SupplySource["credentialSource"], string>> = SUPPLY_ACCOUNT_LABELS;
+const SUPPLY_ACCOUNTS_SHORT: Readonly<Record<SupplySource["credentialSource"], string>> =
+  SUPPLY_ACCOUNT_SHORT_LABELS;
+const SUPPLY_STOPS: Readonly<Record<NonNullable<SupplySource["salesStop"]>, string>> = SUPPLY_STOP_LABELS;
+const CONNECTION_STATUSES: Readonly<Record<NonNullable<SupplySource["connectionStatus"]>, string>> =
+  STATUS_LABELS.amadeusConnection;
 
 /** `AdminTenantId` of the platform document; another value is no tenant, and the API is not asked. */
 const TENANT_ID = /^ten_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -661,6 +679,194 @@ function ConnectionsPanel({
   );
 }
 
+// ---- Supply (PAD-019) ---------------------------------------------------------------------------------------------
+
+/**
+ * The levels that keep a source from selling for the OTA, in words, in the order of plan §4.4 (the supplier's switch
+ * in the environment, the switch for this OTA, a stop on the source) and then the OTA's connection. Empty when none
+ * stops it; a source the API says does not sell for a reason none of these names gets one line that says so.
+ */
+function stoppingLevels(source: SupplySource): string[] {
+  const levels: string[] = [];
+  if (!source.supplierSalesEnabled) {
+    levels.push(SUPPLY_STRINGS.levelSupplierOff);
+  }
+  if (!source.salesEnabled) {
+    levels.push(SUPPLY_STRINGS.levelTenantOff);
+  }
+  if (source.salesStop !== null) {
+    levels.push(SUPPLY_STRINGS.levelStop(labelOf(SUPPLY_STOPS, source.salesStop)));
+  }
+  if (source.connectionStatus === null) {
+    levels.push(SUPPLY_STRINGS.levelNoConnection);
+  } else if (source.connectionStatus !== "active") {
+    levels.push(SUPPLY_STRINGS.levelConnection(labelOf(CONNECTION_STATUSES, source.connectionStatus)));
+  }
+  if (levels.length === 0 && !source.sells) {
+    levels.push(SUPPLY_STRINGS.levelOther);
+  }
+  return levels;
+}
+
+function OnOff({ value }: { readonly value: boolean }) {
+  return <>{value ? SUPPLY_STRINGS.on : SUPPLY_STRINGS.off}</>;
+}
+
+/**
+ * One supply source of the OTA: supplier, environment, whose account, the current supply id, the per-tenant state and
+ * the levels above it, whether it sells now and what stops it (PAD-019 step 2); the per-tenant switch (step 3) and
+ * "Rotate id" (step 5). The supplier is shown by its id, as `adminGetTenant` answers it.
+ */
+function SupplySourceCard({
+  tenant,
+  source,
+}: {
+  readonly tenant: AdminTenant;
+  readonly source: SupplySource;
+}) {
+  const environment = labelOf(ENVIRONMENTS, source.environment);
+  const title = SUPPLY_STRINGS.sourceTitle(
+    source.supplierId,
+    environment,
+    labelOf(SUPPLY_ACCOUNTS_SHORT, source.credentialSource),
+  );
+  const levels = stoppingLevels(source);
+  return (
+    <Panel id={`supply-source-${source.id}`} title={title}>
+      <Fields>
+        <Field label={SUPPLY_STRINGS.supplier}>
+          <Mono>{source.supplierId}</Mono>
+        </Field>
+        <Field label={SUPPLY_STRINGS.environment}>{environment}</Field>
+        <Field label={SUPPLY_STRINGS.account}>{labelOf(SUPPLY_ACCOUNTS, source.credentialSource)}</Field>
+        <Field label={SUPPLY_STRINGS.supplyId}>
+          {source.supplyId === null ? (
+            <Muted>{SUPPLY_STRINGS.noSupplyId}</Muted>
+          ) : (
+            <Mono>{source.supplyId}</Mono>
+          )}
+        </Field>
+        <Field label={SUPPLY_STRINGS.tenantState}>
+          <OnOff value={source.salesEnabled} />
+        </Field>
+        <Field label={SUPPLY_STRINGS.connection}>
+          {source.connectionStatus === null ? (
+            <Muted>{SUPPLY_STRINGS.noConnection}</Muted>
+          ) : (
+            <StatusBadge kind="amadeusConnection" status={source.connectionStatus} />
+          )}
+        </Field>
+        <Field label={SUPPLY_STRINGS.supplierState}>
+          <OnOff value={source.supplierSalesEnabled} />
+        </Field>
+        <Field label={SUPPLY_STRINGS.stop}>
+          {source.salesStop === null ? (
+            <Muted>{SUPPLY_STRINGS.noStop}</Muted>
+          ) : (
+            SUPPLY_STRINGS.stoppedBy(labelOf(SUPPLY_STOPS, source.salesStop))
+          )}
+        </Field>
+        <Field label={SUPPLY_STRINGS.sells}>{source.sells ? SUPPLY_STRINGS.yes : SUPPLY_STRINGS.no}</Field>
+        <Field label={SUPPLY_STRINGS.stoppingLevels}>
+          {levels.length === 0 ? (
+            SUPPLY_STRINGS.nothingStops
+          ) : (
+            <ul className="grid gap-1" data-levels={source.id}>
+              {levels.map((level) => (
+                <li key={level}>{level}</li>
+              ))}
+            </ul>
+          )}
+        </Field>
+        <Field label={SUPPLY_STRINGS.sourceId}>
+          <Mono>{source.id}</Mono>
+        </Field>
+      </Fields>
+      <SupplySourceStateForm
+        tenantId={tenant.id}
+        tenantName={tenant.name}
+        supplySourceId={source.id}
+        salesEnabled={source.salesEnabled}
+        sourceLabel={title}
+      />
+      <RotateSupplyIdForm
+        tenantId={tenant.id}
+        supplySourceId={source.id}
+        supplyId={source.supplyId}
+        sharedByEveryOta={source.credentialSource === "velexis"}
+        sourceLabel={title}
+      />
+    </Panel>
+  );
+}
+
+/**
+ * The supply tab (PAD-019): the OTA's supply sources of `adminGetTenant` (an empty state without one), the OTA's daily
+ * limit with its form, and the look-up of any supply id. Both values are optional in the platform document, so that a
+ * client written before them keeps working; when the API answers without them, the tab says so and offers no change
+ * for that value (it is read-only), instead of showing an empty list or a limit of 0 that the API never answered. An
+ * answer without the sources comes from an API older than PBE-082, and the supply id operations (PBE-080) came in the
+ * same wave, so the look-up is offered only with the sources.
+ */
+function SupplyPanel({
+  tenant,
+  sources,
+  limit,
+}: {
+  readonly tenant: AdminTenant;
+  readonly sources: readonly SupplySource[] | undefined;
+  readonly limit: Schemas["AdminSupplyDailyLimit"] | undefined;
+}) {
+  return (
+    <div className="grid gap-6">
+      <p className="text-sm text-muted-foreground">{SUPPLY_STRINGS.intro}</p>
+      {sources === undefined ? (
+        <Panel id="tenant-supply-sources" title={SUPPLY_STRINGS.sourcesTitle}>
+          <p className="text-sm text-muted-foreground" data-read-only="supply-sources">
+            {SUPPLY_STRINGS.sourcesUnavailable}
+          </p>
+        </Panel>
+      ) : sources.length === 0 ? (
+        <Panel id="tenant-supply-sources" title={SUPPLY_STRINGS.sourcesTitle}>
+          <p className="text-sm text-muted-foreground">{SUPPLY_STRINGS.empty}</p>
+        </Panel>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-2">
+          {sources.map((source) => (
+            <SupplySourceCard key={source.id} tenant={tenant} source={source} />
+          ))}
+        </div>
+      )}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Panel id="tenant-supply-daily-limit" title={DAILY_LIMIT_STRINGS.title}>
+          {limit === undefined ? (
+            <p className="text-sm text-muted-foreground" data-read-only="supply-daily-limit">
+              {DAILY_LIMIT_STRINGS.unavailable}
+            </p>
+          ) : (
+            <>
+              <Fields>
+                <Field label={DAILY_LIMIT_STRINGS.current}>
+                  <span className="tabular-nums" data-daily-limit={limit.amount}>
+                    {DAILY_LIMIT_STRINGS.amount(formatCount(limit.amount))}
+                  </span>
+                </Field>
+              </Fields>
+              <DailyLimitForm tenantId={tenant.id} tenantName={tenant.name} />
+            </>
+          )}
+        </Panel>
+        {sources === undefined ? null : (
+          <Panel id="tenant-supply-lookup" title={SUPPLY_ID_STRINGS.lookupTitle}>
+            <p className="text-sm text-muted-foreground">{SUPPLY_ID_STRINGS.lookupIntro}</p>
+            <SupplyIdLookupForm tenantId={tenant.id} />
+          </Panel>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ---- Domains ------------------------------------------------------------------------------------------------------
 
 function DomainsPanel({ domains }: { readonly domains: readonly Domain[] }) {
@@ -877,6 +1083,10 @@ function tabsOf(detail: TenantDetail, offices: AvailableOffices): TenantTab[] {
         />
       ),
     },
+    {
+      id: "supply",
+      content: <SupplyPanel tenant={tenant} sources={detail.supplySources} limit={detail.supplyDailyLimit} />,
+    },
     { id: "domains", content: <DomainsPanel domains={detail.domains} /> },
     { id: "jobs", content: <JobsPanel tenantId={tenant.id} jobs={detail.recentJobs} /> },
     { id: "audit", content: <AuditPanel tenantId={tenant.id} rows={detail.recentAudit} /> },
@@ -933,9 +1143,10 @@ function BackLink() {
 /**
  * `/tenants/[tenantId]` (README §2, PF-81): the control-plane view of one OTA from `adminGetTenant`, in tabs:
  * overview (with the internal notes), members and invitations, subscription and invoices, connections (masked:
- * Stripe account, publishable key and client id show their prefix and last four characters only), domains, the
- * last 20 tenant jobs and the last 50 audit rows. The API answers no secret, ciphertext, hash or token, and the page
- * renders only the fields it names. An id that is no tenant id, and an unknown one, render the not-found page.
+ * Stripe account, publishable key and client id show their prefix and last four characters only), supply (PAD-019),
+ * domains, the last 20 tenant jobs and the last 50 audit rows. The API answers no secret, ciphertext, hash or token,
+ * and the page renders only the fields it names. An id that is no tenant id, and an unknown one, render the not-found
+ * page.
  *
  * The actions (PAD-005, PF-82) are client forms with server actions (`actions.ts`): suspend or resume with a reason
  * and migrate above the tabs, notes and legal name (`If-Match`) in the overview, disable or enable each connection
@@ -946,6 +1157,10 @@ function BackLink() {
  * The connections tab also holds the OTA's payout account (PAD-013, `payout-account.tsx`): masked, with "Reveal bank
  * details" (reason and step-up, 60 seconds in `RevealPanel`) and its review (verify, reject with a note). The panel
  * loads the account when the tab is shown, so this page itself makes no second call.
+ *
+ * The supply tab (PAD-019) shows the OTA's supply sources and daily limit of the same `adminGetTenant` answer, each
+ * source with its per-tenant switch (reason) and "Rotate id", the limit with its form (reason), and the look-up of any
+ * supply id; its forms are in `supply-source-form.tsx`, `daily-limit-form.tsx` and `supply-id-form.tsx`.
  */
 export default async function TenantDetailPage({
   params,
