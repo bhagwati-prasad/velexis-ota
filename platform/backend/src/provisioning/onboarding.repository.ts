@@ -9,6 +9,9 @@
 // consistent read, and the owner of the payout accounts (SettlementsModule, M5) does not exist yet. Every sub-query is
 // bound to the OTA, so another OTA's rows never count. `supply_test` asks whether a supply source of the OTA sells in
 // `test`, by the one rule of supply-selling.ts (PBE-086; PADR-0020 item 15), which go-live and the Suppliers page use too.
+// `live_requested` asks the same in `live` (`supply_live_selling`, the rule of go-live's `supply_live`; PFE-032, the
+// block's note of 2026-11-30: Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where
+// the owner may change it), so a live connection that does not sell, of any supplier, no longer counts.
 import { Injectable } from "@nestjs/common";
 import type { PlatformTransaction } from "../audit/audit.repository";
 import { supplySells } from "../supplier-connections/supply-selling";
@@ -66,8 +69,12 @@ export interface OnboardingRecord {
   readonly testPaymentConnection: { readonly accountMode: string; readonly status: string } | null;
   /** The OTA's `tenant_payout_accounts` row is `verified`. */
   readonly payoutAccountVerified: boolean;
-  /** The OTA has a `live` supplier connection, in any status (`live_requested`). */
-  readonly liveConnectionExists: boolean;
+  /**
+   * At least one supply source of the OTA sells in `live` (`supplySells`, supply-selling.ts; `live_requested`): the
+   * rule of go-live's `supply_live`, so an OTA whose only live connection waits for an office, is disabled, or is of a
+   * supplier switched off in `live` has none (PFE-032).
+   */
+  readonly supplyLiveSelling: boolean;
 }
 
 @Injectable()
@@ -126,15 +133,7 @@ export class OnboardingRepository {
           )
           .as("api_key_created_by_account"),
         supplySells(trx, tenantId, "test").as("supply_test_selling"),
-        eb
-          .exists(
-            eb
-              .selectFrom("platform.supplier_connections as s")
-              .select("s.id")
-              .where("s.tenant_id", "=", tenantId)
-              .where("s.environment", "=", "live"),
-          )
-          .as("live_connection_exists"),
+        supplySells(trx, tenantId, "live").as("supply_live_selling"),
         eb
           .exists(
             eb
@@ -214,7 +213,7 @@ export class OnboardingRepository {
           ? null
           : { accountMode: row.test_payment_mode, status: row.test_payment_status },
       payoutAccountVerified: Boolean(row.payout_account_verified),
-      liveConnectionExists: Boolean(row.live_connection_exists),
+      supplyLiveSelling: Boolean(row.supply_live_selling),
     };
   }
 }

@@ -164,8 +164,7 @@ const SAMPLES: Readonly<Record<EmailTemplateKey, EmailVariables>> = {
       fullName: "Ana Lima",
       tenantName: "Acme Travel",
       tenantKey: "acme",
-      officeId: "OSL1A0101",
-      amadeusUrl: "https://platform.example.com/otas/ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F/amadeus",
+      suppliersUrl: "https://platform.example.com/otas/ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F/suppliers",
     },
     secretData: {},
   },
@@ -330,6 +329,21 @@ describe("e-mail templates", () => {
       expect(definition.variables.filter((name) => definition.secretVariables.includes(name))).toEqual([]);
     },
   );
+
+  it("[PFE-032 AC3] renders amadeus.live_ready, sent for a Velexis source, without a supplier name, an office id or a host", () => {
+    const rendered = templates.render("amadeus.live_ready", SAMPLES["amadeus.live_ready"], BUILT_INS);
+
+    for (const part of [rendered.subject, rendered.html, rendered.text]) {
+      expect(part).not.toMatch(/amadeus|pkfare|office/i);
+      expect(part).not.toMatch(/[A-Z]{3}[A-Z0-9]{2}[0-9]{4}/);
+      expect(part).not.toMatch(/api\.amadeus\.com|travel\.api/i);
+    }
+    expect(rendered.subject).toBe("Live access is ready for Acme Travel");
+    expect(rendered.text).toContain(
+      "https://platform.example.com/otas/ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F/suppliers",
+    );
+    expect(EMAIL_TEMPLATES["amadeus.live_ready"].variables).not.toContain("officeId");
+  });
 
   it("puts every secret variable on the redaction list of @velexis/logger (conventions §7)", () => {
     const secretVariables = [

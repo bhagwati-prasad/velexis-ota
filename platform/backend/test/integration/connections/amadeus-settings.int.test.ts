@@ -9,6 +9,11 @@
 // suspended OTA `409 TENANT_NOT_ACTIVE` (also when the suspension commits while the change waits for the tenant's row);
 // none of them writes, audits or publishes anything. Every answer is checked against the platform document.
 //
+// Since PFE-032 the operation answers for the OTA's own connection only (PADR-0016 item 1, note of 2026-11-30): the
+// fixture's connection is an own one (`credential_source = 'tenant'`) on the same two offices, so every assertion of
+// the change stays, and a Velexis connection answers `404 NOT_FOUND` and writes nothing (its settings are the staff's,
+// adminUpdateAmadeusConnection).
+//
 // OTAs, members, the Velexis test account and the connections are written with the builders; tokens come from the
 // application's TokenService. "Nothing was published" is proved without waiting on time: after the request the test
 // publishes a marker event of its own to the channel, and Redis delivers the channel's messages in the order it
@@ -81,7 +86,7 @@ afterAll(async () => {
   await t?.close();
 }, SETUP_TIMEOUT_MS);
 
-/** An OTA with a member of every role, a stranger, and its `velexis` test connection on NICE and PARIS. */
+/** An OTA with a member of every role, a stranger, and its own test connection on NICE and PARIS (PFE-032). */
 interface Fixture {
   readonly tenant: PlatformRow<"tenants">;
   readonly members: ReadonlyMap<TenantRole | "stranger", string>;
@@ -98,7 +103,6 @@ async function fixture(tenant: OtaOptions["tenant"] = {}): Promise<Fixture> {
   }
   members.set("stranger", (await insertAccount(pool)).id);
   const connection = await insertSupplierConnection(pool, ota.tenant, {
-    ...velexisSource(velexisAccount),
     office_ids: [NICE, PARIS],
     default_office_id: NICE,
     queuing_office_id: NICE,
@@ -225,6 +229,40 @@ const MONITORED_QUEUES = [
 ];
 
 describe("updateAmadeusConnection", () => {
+  it("[PFE-032 AC2] answers 404 NOT_FOUND for a Velexis connection, as if there were none, and writes, audits and publishes nothing", async () => {
+    const f = await fixture();
+    const ota = await insertOta(pool);
+    const owner = await insertAccount(pool);
+    await insertMember(pool, ota.tenant, owner, "owner");
+    const velexis = await insertSupplierConnection(pool, ota.tenant, {
+      ...velexisSource(velexisAccount),
+      office_ids: [NICE, PARIS],
+      default_office_id: NICE,
+      status: "active",
+    });
+    const { token } = await tokens.sign({
+      aud: "portal",
+      sub: owner.id,
+      sid: FAMILY,
+      ev: true,
+      amr: ["pwd"],
+    });
+
+    const res = await t.http
+      .patch(`/v1/tenants/${ota.tenant.id}/amadeus-connections/test`)
+      .set({ Authorization: `Bearer ${token}`, ...t.bffHeaders(PERSON_IP) })
+      .set("If-Match", `"${velexis.version}"`)
+      .send({ monitoredQueues: [{ officeId: NICE, queueId: 8, category: 0 }] });
+
+    expect([res.status, errorOf(res).code]).toEqual([404, "NOT_FOUND"]);
+    expectResponseToMatch("updateAmadeusConnection", res, { document: "platform" });
+    expect(settingsOf(await connectionRow(velexis.id))).toEqual(settingsOf(velexis));
+    expect(await auditRowsOf(ota.tenant.id)).toEqual([]);
+    expect(await eventsSoFarAbout(ota.tenant.id)).toEqual([]);
+    // The OTA's own connection of another OTA is still changed as before.
+    expect((await update(f, "owner", `"${f.connection.version}"`, { monitoredQueues: [] })).status).toBe(200);
+  });
+
   it("[PBE-040 AC1] saves valid settings with If-Match, audits them once and publishes a connection invalidation", async () => {
     const f = await fixture();
     const owner = f.members.get("owner");
@@ -243,13 +281,13 @@ describe("updateAmadeusConnection", () => {
     expect(res.body).toEqual({
       id: f.connection.id,
       environment: "test",
-      credentialSource: "velexis",
+      credentialSource: "tenant",
       status: "active",
       officeIds: [NICE, PARIS],
       defaultOfficeId: PARIS,
       queuingOfficeId: PARIS,
       ownerOfficeId: NICE,
-      clientId: null,
+      clientId: f.connection.client_id,
       ticketingDefaults: TICKETING_DEFAULTS,
       monitoredQueues: MONITORED_QUEUES,
       lastVerifiedAt: "2026-10-14T08:20:15.000Z",
@@ -276,9 +314,10 @@ describe("updateAmadeusConnection", () => {
     expect(types).toEqual([{ ticketing: "object", queues: "array" }]);
     expect(row.updated_at.toISOString()).toBe(t.clock.now().toISOString());
     // Credentials, account, status and offices stay as they were.
-    expect([row.credential_source, row.amadeus_account_id, row.status]).toEqual([
-      "velexis",
-      velexisAccount.id,
+    expect([row.credential_source, row.client_id, row.amadeus_account_id, row.status]).toEqual([
+      "tenant",
+      f.connection.client_id,
+      null,
       "active",
     ]);
 

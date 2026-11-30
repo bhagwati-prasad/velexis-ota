@@ -83,6 +83,18 @@ function storedConnection(overrides: Partial<SupplierConnectionView> = {}): Supp
   };
 }
 
+/** The OTA's own (`tenant`) test connection on the same two offices: what `updateSettings` changes since PFE-032. */
+function ownConnection(overrides: Partial<SupplierConnectionView> = {}): SupplierConnectionView {
+  return storedConnection({
+    credential_source: "tenant",
+    amadeus_account_id: null,
+    base_url: "https://test.travel.api.amadeus.com",
+    client_id: "ota-own-client",
+    encryption_key_id: "local:v1",
+    ...overrides,
+  });
+}
+
 interface Harness {
   readonly service: ConnectionsService;
   readonly clock: FakeClock;
@@ -262,8 +274,20 @@ describe("settingsChanges", () => {
 });
 
 describe("ConnectionsService.updateSettings", () => {
-  it("[PBE-040 AC1] writes a valid change with version + 1, audits it once and publishes the connection invalidation", async () => {
+  it("[PFE-032 AC2] answers NOT_FOUND for a Velexis connection, as if there were none, and writes nothing", async () => {
+    // The default stored connection is a `velexis` one: the portal's change never reaches it (PADR-0016 item 1, note
+    // of 2026-11-30); staff set its ticketing defaults and queues (updateVelexisSettings).
     const h = harness();
+
+    const refusal = await refusalOf(h.service.updateSettings(OWNER, "test", 3, { monitoredQueues: [] }));
+
+    expect(refusal).toMatchObject({ code: "NOT_FOUND" });
+    expect(h.reads).toEqual(["tenant", "connection:tenant"]);
+    expect([h.written, h.audited, h.published]).toEqual([[], [], []]);
+  });
+
+  it("[PBE-040 AC1] writes a valid change with version + 1, audits it once and publishes the connection invalidation", async () => {
+    const h = harness({ connection: ownConnection() });
     const request: UpdateAmadeusConnectionRequest = {
       defaultOfficeId: PARIS,
       ticketingDefaults: {
@@ -276,7 +300,7 @@ describe("ConnectionsService.updateSettings", () => {
 
     const row = await h.service.updateSettings(OWNER, "test", 3, request);
 
-    expect(h.reads).toEqual(["tenant", "connection"]);
+    expect(h.reads).toEqual(["tenant", "connection:tenant"]);
     expect(h.written).toEqual([
       {
         id: CONNECTION_ID,
@@ -310,7 +334,7 @@ describe("ConnectionsService.updateSettings", () => {
   });
 
   it("[PBE-040 AC1] answers VALIDATION_FAILED for a default office outside office_ids, and writes nothing", async () => {
-    const h = harness();
+    const h = harness({ connection: ownConnection() });
 
     const refusal = await refusalOf(h.service.updateSettings(OWNER, "test", 3, { defaultOfficeId: FOREIGN }));
 
@@ -323,7 +347,7 @@ describe("ConnectionsService.updateSettings", () => {
   });
 
   it("[PBE-040 AC1] answers PRECONDITION_FAILED for a stale version, and writes nothing", async () => {
-    const h = harness();
+    const h = harness({ connection: ownConnection() });
 
     for (const version of [2, 4]) {
       const refusal = await refusalOf(
@@ -343,22 +367,26 @@ describe("ConnectionsService.updateSettings", () => {
     const foreign = { defaultOfficeId: FOREIGN };
 
     // A tenant that is gone or that members no longer see, and an environment without a connection.
-    expect(await outcome(harness({ tenantStatus: undefined }), 3, foreign)).toEqual(["NOT_FOUND", undefined]);
-    expect(await outcome(harness({ tenantStatus: "deprovisioning" }), 3, foreign)).toEqual([
-      "NOT_FOUND",
-      undefined,
-    ]);
+    expect(
+      await outcome(harness({ connection: ownConnection(), tenantStatus: undefined }), 3, foreign),
+    ).toEqual(["NOT_FOUND", undefined]);
+    expect(
+      await outcome(harness({ connection: ownConnection(), tenantStatus: "deprovisioning" }), 3, foreign),
+    ).toEqual(["NOT_FOUND", undefined]);
     expect(await outcome(harness({ connection: undefined }), 2, foreign)).toEqual(["NOT_FOUND", undefined]);
     // A stale version before the tenant's status, the status before the offices.
-    const suspended = harness({ tenantStatus: "suspended" });
+    const suspended = harness({ connection: ownConnection(), tenantStatus: "suspended" });
     expect(await outcome(suspended, 2, foreign)).toEqual(["PRECONDITION_FAILED", undefined]);
     expect(await outcome(suspended, 3, foreign)).toEqual(["TENANT_NOT_ACTIVE", { status: "suspended" }]);
-    expect(await outcome(harness(), 3, foreign)).toEqual(["VALIDATION_FAILED", undefined]);
+    expect(await outcome(harness({ connection: ownConnection() }), 3, foreign)).toEqual([
+      "VALIDATION_FAILED",
+      undefined,
+    ]);
     expect([suspended.written, suspended.audited, suspended.published]).toEqual([[], [], []]);
   });
 
   it("answers the connection as it is for settings it already has: no write, no audit row, no invalidation", async () => {
-    const stored = storedConnection({
+    const stored = ownConnection({
       ticketing_defaults: { issue: true, ticketingAgreement: { option: "CONFIRM" } },
     });
     const h = harness({ connection: stored });
@@ -540,14 +568,15 @@ describe("ConnectionsService.updateVelexisSettings", () => {
     });
   });
 
-  it("leaves the portal's change as it was: the account as actor, any row of the environment", async () => {
+  it("leaves the portal's change as it was: the account as actor, the own row of the environment (since PFE-032)", async () => {
     const h = harness({
       connection: storedConnection({ credential_source: "tenant", amadeus_account_id: null }),
     });
 
     await h.service.updateSettings(OWNER, "test", 3, { monitoredQueues: QUEUES });
 
-    expect(h.reads).toEqual(["tenant", "connection"]);
+    // PFE-032: the portal's change locks the OTA's own (`tenant`) row only; a Velexis one is the staff's.
+    expect(h.reads).toEqual(["tenant", "connection:tenant"]);
     expect(h.audited).toEqual([
       expect.objectContaining({ actorType: "account", actorAccountId: ACCOUNT_ID }),
     ]);

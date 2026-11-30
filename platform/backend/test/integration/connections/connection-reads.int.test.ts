@@ -6,6 +6,8 @@
 // records of a custom domain. OTAs, members and connections are written with the builders; tokens come from the
 // application's TokenService. Every answer is checked against the platform document. TenantRoleGuard's `404` for
 // non-members on these routes is tested with every tenant route in test/integration/tenants/tenants.int.test.ts.
+// Since PFE-032 `listAmadeusConnections` lists the OTA's own connections only (PADR-0016 item 1, note of 2026-11-30):
+// the fixture's test connection is an own one, so the mapping assertions stay, and an OTA on Velexis supply gets none.
 import { expectResponseToMatch } from "@velexis/testing";
 import type { Response } from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -38,6 +40,8 @@ let tokens: TokenService;
 
 /** The OTA with every kind of row: its members by role, a stranger, and what was written. */
 let ota: InsertedOta;
+/** The Velexis shared account of the `test` environment. */
+let velexisAccount: Awaited<ReturnType<typeof insertAmadeusAccount>>;
 /** The `api_keys` live connection's id: its webhook URL names it (PBE-057). */
 let liveConnectionId: string;
 const members = new Map<TenantRole | "stranger", string>();
@@ -55,11 +59,11 @@ beforeAll(async () => {
   }
   members.set("stranger", (await insertAccount(pool)).id);
 
-  // Amadeus: the `velexis` test connection through an office of the Velexis account, and a `live` connection with the
-  // OTA's own credentials, whose secret is a ciphertext.
-  const velexisAccount = await insertAmadeusAccount(pool);
+  // Amadeus: the OTA's own test and live connections, whose secrets are ciphertexts (since PFE-032 the portal lists
+  // only own connections; the Velexis one of another OTA is the test "lists no Velexis connection").
+  velexisAccount = await insertAmadeusAccount(pool);
   await insertSupplierConnection(pool, ota.tenant, {
-    ...velexisSource(velexisAccount),
+    client_id: "ota-test-client",
     office_ids: ["NCE1A0042"],
     default_office_id: "NCE1A0042",
     queuing_office_id: "NCE1A0042",
@@ -197,13 +201,13 @@ describe("listAmadeusConnections and listPaymentConnections", () => {
         {
           id: expect.stringMatching(/^sc_/),
           environment: "test",
-          credentialSource: "velexis",
+          credentialSource: "tenant",
           status: "active",
           officeIds: ["NCE1A0042"],
           defaultOfficeId: "NCE1A0042",
           queuingOfficeId: "NCE1A0042",
           ownerOfficeId: "NCE1A0042",
-          clientId: null,
+          clientId: "ota-test-client",
           ticketingDefaults: { ticketingAgreement: { option: "DELAY_TO_CANCEL", delay: "2D" }, issue: false },
           monitoredQueues: [{ officeId: "NCE1A0042", queueId: 50, category: 0 }],
           lastVerifiedAt: null,
@@ -276,6 +280,45 @@ describe("listAmadeusConnections and listPaymentConnections", () => {
       ],
     });
     expectResponseToMatch("listPaymentConnections", res, { document: "platform" });
+  });
+
+  it("[PFE-032 AC2] lists no Velexis connection: an OTA on Velexis supply gets an empty list, and an own one beside it is listed", async () => {
+    const velexisOnly = await insertOta(pool);
+    const owner = await insertAccount(pool);
+    await insertMember(pool, velexisOnly.tenant, owner, "owner");
+    await insertSupplierConnection(pool, velexisOnly.tenant, {
+      ...velexisSource(velexisAccount),
+      office_ids: ["NCE1A0043"],
+      default_office_id: "NCE1A0043",
+      status: "active",
+    });
+    const own = await insertSupplierConnection(pool, velexisOnly.tenant, {
+      environment: "live",
+      client_id: "ota-live-own",
+      status: "active",
+    });
+    const headers = async (): Promise<Record<string, string>> => {
+      const { token } = await tokens.sign({
+        aud: "portal",
+        sub: owner.id,
+        sid: FAMILY,
+        ev: true,
+        amr: ["pwd"],
+      });
+      return { Authorization: `Bearer ${token}`, ...t.bffHeaders(PERSON_IP) };
+    };
+
+    const res = await t.http
+      .get(`/v1/tenants/${velexisOnly.tenant.id}/amadeus-connections`)
+      .set(await headers());
+
+    expect(res.status).toBe(200);
+    expectResponseToMatch("listAmadeusConnections", res, { document: "platform" });
+    const data = (res.body as { data: Array<{ id: string; credentialSource: string }> }).data;
+    expect(data.map((connection) => [connection.id, connection.credentialSource])).toEqual([
+      [own.id, "tenant"],
+    ]);
+    expect(res.text).not.toContain("NCE1A0043");
   });
 
   it("answer an empty list for an OTA without connections", async () => {

@@ -116,7 +116,8 @@ import {
   officeChoices,
   officeIdsOf,
 } from "@/app/(app)/otas/[tenantId]/amadeus/own-credentials-form";
-import AmadeusPage from "@/app/(app)/otas/[tenantId]/amadeus/page";
+import AmadeusRedirect from "@/app/(app)/otas/[tenantId]/amadeus/page";
+import AmadeusPage from "@/app/(app)/otas/[tenantId]/suppliers/page";
 import OtaLayout from "@/app/(app)/otas/[tenantId]/layout";
 import { SUBMISSION_POLL_INTERVAL_MS, SubmissionStatus } from "@/components/submission-status";
 import { BFF_KEY_HEADER, END_USER_AGENT_HEADER, END_USER_IP_HEADER } from "@/lib/end-user";
@@ -124,6 +125,7 @@ import type { MilestoneFeatures, TenantRole } from "@/lib/roles";
 import { ACCESS_TOKEN_COOKIE } from "@/lib/session";
 import {
   AMADEUS_LIVE_STRINGS,
+  SUPPLIERS_STRINGS,
   CONNECTION_STRINGS,
   ERROR_MESSAGES,
   FORM_STRINGS,
@@ -161,7 +163,8 @@ const credentialsPath = (environment: Environment) => `${AMADEUS_PATH}/${environ
 const SUBMISSION_ID = "crs_01JD4Q2S6V0X4Z8B2D6F0H4K8N";
 const OTHER_SUBMISSION_ID = "crs_01JD4R7W1Y5A9C3E7G1J5M9Q3S";
 const submissionPath = (id = SUBMISSION_ID) => `${TENANT_PATH}/credential-submissions/${id}`;
-const AMADEUS_PAGE = `/otas/${TENANT_ID}/amadeus`;
+const AMADEUS_PAGE = `/otas/${TENANT_ID}/suppliers`;
+const SUPPLIERS_PATH = `${TENANT_PATH}/suppliers`;
 /** The text of an API answer; it must never reach the page. */
 const API_TEXT = "The API's own text";
 
@@ -432,6 +435,21 @@ function routes(overrides: Record<string, Route> = {}): void {
     [`GET ${ME_PATH}`]: () => json(account(), 200),
     [`GET ${PLANS_PATH}`]: () => json({ data: [plan("starter", false), plan("growth", true)] }, 200),
     [`GET ${AMADEUS_PATH}`]: () => json({ data: [testConnection()] }, 200),
+    // getSuppliersPage (PFE-032): the live access follows the connections of the test, as the API derives it.
+    [`GET ${SUPPLIERS_PATH}`]: () =>
+      json(
+        {
+          velexis: {
+            environments: [
+              { environment: "test", state: "selling", supplyIds: ["sup_7K2M9Q4W8X3T6P1N"] },
+              { environment: "live", state: "none", supplyIds: [] },
+            ],
+            liveAccess: "unavailable",
+          },
+          ownAccounts: [],
+        },
+        200,
+      ),
     [`POST ${LIVE_REQUEST_PATH}`]: () => json(pendingLiveConnection(), 202),
     [`PUT ${credentialsPath("test")}`]: () => json({ submission: submission() }, 202),
     [`PUT ${credentialsPath("live")}`]: () => json({ submission: submission({ environment: "live" }) }, 202),
@@ -1769,5 +1787,161 @@ describe("the verification read and the page", () => {
       expect(form.getAttribute("action")).toMatch(/^javascript:/);
     }
     act(() => root.unmount());
+  });
+});
+
+// ---- The Suppliers page (PFE-032) ----------------------------------------------------------------------------------
+
+/** A `getSuppliersPage` answer: the states and supply ids of both environments, and the live access. */
+function suppliersPage(
+  test: { state: string; supplyIds: string[] },
+  live: { state: string; supplyIds: string[] },
+  liveAccess: string,
+): unknown {
+  return {
+    velexis: {
+      environments: [
+        { environment: "test", ...test },
+        { environment: "live", ...live },
+      ],
+      liveAccess,
+    },
+    ownAccounts: [],
+  };
+}
+
+/** The routes of an OTA on Velexis supply only: no own connection is listed (PFE-032), `ownAmadeus` off. */
+function velexisOnly(page: unknown, overrides: Record<string, Route> = {}): void {
+  routes({
+    [`GET ${ME_PATH}`]: () => json(account({ ownAmadeus: false }), 200),
+    [`GET ${AMADEUS_PATH}`]: () => json({ data: [] }, 200),
+    [`GET ${SUPPLIERS_PATH}`]: () => json(page, 200),
+    ...overrides,
+  });
+}
+
+/**
+ * The page's text with a space between the texts of its nodes, so that a word next to another element's text stays a
+ * word of its own (`textContent` joins "NCE1A0955" and a following "Live access" into one).
+ */
+function pageWords(): string {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const parts: string[] = [];
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    parts.push(node.textContent ?? "");
+  }
+  return parts.join(" ");
+}
+
+describe("the Suppliers page (PFE-032)", () => {
+  it("[PFE-032 AC1] shows an OTA on Velexis supply its states and supply ids, with no supplier name, office id or host on the whole page", async () => {
+    velexisOnly(
+      suppliersPage(
+        { state: "selling", supplyIds: ["sup_7K2M9Q4W8X3T6P1N"] },
+        { state: "none", supplyIds: [] },
+        "requestable",
+      ),
+    );
+    await openAmadeus();
+
+    const velexis = region(SUPPLIERS_STRINGS.velexisTitle);
+    expect(velexis.querySelector('[data-velexis-environment="test"] [data-velexis-state]')?.textContent).toBe(
+      SUPPLIERS_STRINGS.states["selling"],
+    );
+    expect([...velexis.querySelectorAll("[data-supply-id]")].map((code) => code.textContent)).toEqual([
+      "sup_7K2M9Q4W8X3T6P1N",
+    ]);
+    expect(velexis.querySelector('[data-velexis-environment="live"]')?.textContent).toContain(
+      SUPPLIERS_STRINGS.noSupplyIds,
+    );
+    // The live access request sits in the section, for the owner.
+    expect(
+      within(velexis).getByRole("region", { name: LIVE.title }).querySelector("[data-live-access-form]"),
+    ).not.toBeNull();
+    const text = pageWords();
+    expect(text).not.toMatch(/amadeus|pkfare/i);
+    expect(text).not.toMatch(/\b[A-Z]{3}[A-Z0-9]{2}[0-9]{4}\b/);
+    expect(text).not.toMatch(/api\.amadeus\.com|https?:\/\/(?!platform)/i);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual([
+      SUPPLIERS_STRINGS.title,
+    ]);
+  });
+
+  it.each([
+    ["selling", "off"],
+    ["pending", "none"],
+    ["off", "pending"],
+    ["none", "selling"],
+  ] as const)(
+    "[PFE-032 AC1] shows the state %s in test and %s in live, in the portal's words",
+    async (test, live) => {
+      velexisOnly(
+        suppliersPage(
+          { state: test, supplyIds: [] },
+          { state: live, supplyIds: ["sup_3H8R1Y6C0D5G9J2B"] },
+          "granted",
+        ),
+      );
+      await openAmadeus();
+
+      const velexis = region(SUPPLIERS_STRINGS.velexisTitle);
+      expect(
+        [...velexis.querySelectorAll<HTMLElement>("[data-velexis-state]")].map((element) => [
+          element.dataset["velexisState"],
+          element.textContent,
+        ]),
+      ).toEqual([
+        [test, SUPPLIERS_STRINGS.states[test]],
+        [live, SUPPLIERS_STRINGS.states[live]],
+      ]);
+      expect(document.body.textContent).not.toMatch(/amadeus/i);
+    },
+  );
+
+  it("[PFE-032 AC1] shows the live request as requested, offers nothing once it is granted, and the request still calls requestLiveAmadeus", async () => {
+    velexisOnly(
+      suppliersPage({ state: "selling", supplyIds: [] }, { state: "pending", supplyIds: [] }, "requested"),
+    );
+    await openAmadeus();
+    const requested = within(region(SUPPLIERS_STRINGS.velexisTitle)).getByRole("region", {
+      name: LIVE.title,
+    });
+    expect(requested.querySelector("[data-live-requested]")?.textContent).toContain(LIVE.requestedTitle);
+    expect(requested.querySelector("[data-live-access-form]")).toBeNull();
+    expect(calls("GET", PLANS_PATH)).toEqual([]);
+    cleanup();
+
+    velexisOnly(
+      suppliersPage({ state: "selling", supplyIds: [] }, { state: "selling", supplyIds: [] }, "granted"),
+    );
+    await openAmadeus();
+    expect(screen.queryByRole("region", { name: LIVE.title })).toBeNull();
+    cleanup();
+
+    velexisOnly(
+      suppliersPage({ state: "selling", supplyIds: [] }, { state: "none", supplyIds: [] }, "requestable"),
+    );
+    await openAmadeus();
+    const form = region(LIVE.title).querySelector<HTMLFormElement>("[data-live-access-form]");
+    expect(form).not.toBeNull();
+    act(() => {
+      fireEvent.submit(form as HTMLFormElement);
+    });
+    await waitFor(() => expect(calls("POST", LIVE_REQUEST_PATH)).toHaveLength(1), ACTION_WAIT);
+  });
+
+  it("[PFE-032 AC1] redirects the Amadeus page's address to the Suppliers page, without a call", async () => {
+    await expect(AmadeusRedirect({ params: params() })).rejects.toThrow(`NEXT_REDIRECT ${AMADEUS_PAGE}`);
+    expect(navigation.redirect).toHaveBeenCalledWith(`/otas/${TENANT_ID}/suppliers`);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("[PFE-032 AC1] shows the portal's message when the suppliers cannot be loaded", async () => {
+    velexisOnly(null, { [`GET ${SUPPLIERS_PATH}`]: () => apiError("INTERNAL_ERROR", 500) });
+    await openAmadeus();
+
+    const velexis = region(SUPPLIERS_STRINGS.velexisTitle);
+    expect(within(velexis).getByText(SUPPLIERS_STRINGS.unavailableTitle)).toBeTruthy();
+    expect(document.body.textContent).not.toContain(API_TEXT);
   });
 });

@@ -83,8 +83,8 @@ type Precondition =
 const PRECONDITIONS: Readonly<
   Record<Precondition, { readonly title: string; readonly link: string; readonly path: string }>
 > = {
-  // Names no supplier (PBE-086; PADR-0020 items 3 and 14); the link keeps its target until PFE-032.
-  supply_live: { title: "Live flight supply", link: "Go to flight supply", path: "/amadeus" },
+  // Names no supplier (PBE-086; PADR-0020 items 3 and 14); since PFE-032 the link is the Suppliers page.
+  supply_live: { title: "Live flight supply", link: "Go to flight supply", path: "/suppliers" },
   payments_live: { title: "Live payments", link: "Go to payments", path: "/payments" },
   payout_account: {
     title: "A verified payout account",

@@ -3,10 +3,12 @@
 // found no available test office, so its Velexis test connection waits for one (`pending_verification`). The set-up
 // runs on the OTA worker, so the journey needs `E2E_WITH_OTA=1` (the e2e workflow sets it).
 //
-//   the admin's OTA page and the owner's Amadeus page show the waiting connection → the admin enters the credentials of
+//   the admin's OTA page shows the waiting connection and the owner's Suppliers page (the Amadeus page until PFE-032)
+//   its state, without the office id → the admin enters the credentials of
 //   the Velexis live account, which are verified against Amadeus (the stub), and its empty pool is a warning → adds
 //   offices to the test pool in bulk (a repeated id skipped) → assigns one to the waiting OTA by its key → the OTA's
-//   connection is active with the office, on the admin's page and on the owner's Amadeus page → retires another
+//   connection is active with the office on the admin's page, and the owner's Suppliers page shows the test supply
+//   selling, without the office id → retires another
 //   office with a reason → three live offices end the live pool's warning, on the accounts page and the dashboard
 //
 // Arrangements (PADR-0017 item 5): the platform's `dev:seed` makes sure the Velexis test account exists and is active
@@ -23,7 +25,7 @@
 // `expectNoSeriousA11yViolations` once its title is in place. The live account's client secret is random, typed into
 // its field and never logged.
 import { randomBytes } from "node:crypto";
-import { type BrowserContext, type Page } from "@playwright/test";
+import { type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { expectNoSeriousA11yViolations } from "../support/a11y";
 import {
   addSessionCookies,
@@ -124,19 +126,26 @@ test.afterAll(async () => {
   }
 });
 
-test("the OTA's test connection waits for an office, on the admin's OTA page and the owner's Amadeus page [PAD-010 AC1]", async () => {
+/** The main region of a portal page. */
+function main(page: Page): Locator {
+  return page.getByRole("main");
+}
+
+test("the OTA's test connection waits for an office, on the admin's OTA page and the owner's Suppliers page [PAD-010 AC1]", async () => {
   await adminPage.goto(`/tenants/${ota.id}?tab=connections`);
   const card = adminPage.getByRole("region", { name: "Amadeus, Test" });
   await expect(card).toContainText("Pending");
   await expect(card.getByRole("heading", { name: "Assign an office" })).toBeVisible();
   await expectAccessible(adminPage, "Tenant");
 
-  // PF-50: the owner reads that Velexis assigns an office soon.
-  await ownerPage.goto(`/otas/${ota.id}/amadeus`);
-  const testCard = ownerPage.getByRole("region", { name: "Test environment" });
-  await expect(testCard).toContainText("Velexis test account, no office yet, pending");
-  await expect(testCard).toContainText("Velexis assigns an Amadeus office to your OTA soon.");
-  await expectAccessible(ownerPage, "Amadeus", "portal");
+  // PF-50, PFE-032: the owner's Suppliers page reads the state of the test supply, never the office id.
+  await ownerPage.goto(`/otas/${ota.id}/suppliers`);
+  const velexis = ownerPage.getByRole("region", { name: "Velexis" });
+  await expect(velexis.locator('[data-velexis-environment="test"] [data-velexis-state]')).toHaveText(
+    "Being set up by Velexis",
+  );
+  await expect(main(ownerPage)).not.toContainText(/amadeus/i);
+  await expectAccessible(ownerPage, "Suppliers", "portal");
 });
 
 test("enters the credentials of the Velexis live account, which are verified against Amadeus [PAD-010 AC1]", async () => {
@@ -234,12 +243,15 @@ test("assigns one of the new offices to the waiting OTA by its key [PAD-010 AC1]
   await expectAccessible(adminPage, "Tenant");
 });
 
-test("the owner's Amadeus page shows the office [PAD-010 AC1]", async () => {
+test("the owner's Suppliers page shows the test supply selling, without the office [PAD-010 AC1]", async () => {
   await ownerPage.reload();
-  const testCard = ownerPage.getByRole("region", { name: "Test environment" });
-  await expect(testCard).toContainText(`Velexis test account, office ${testOffices.assign}, active`);
-  await expect(testCard).not.toContainText("Velexis assigns an Amadeus office to your OTA soon.");
-  await expectAccessible(ownerPage, "Amadeus", "portal");
+  const velexis = ownerPage.getByRole("region", { name: "Velexis" });
+  await expect(velexis.locator('[data-velexis-environment="test"] [data-velexis-state]')).toHaveText(
+    "Selling",
+  );
+  await expect(main(ownerPage)).not.toContainText(testOffices.assign);
+  await expect(main(ownerPage)).not.toContainText(/amadeus/i);
+  await expectAccessible(ownerPage, "Suppliers", "portal");
 });
 
 test("retires an available office with a reason [PAD-010 AC1]", async () => {

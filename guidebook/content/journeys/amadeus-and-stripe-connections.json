@@ -13,13 +13,13 @@
     {
       "id": "portal-amadeus",
       "app": "portal",
-      "title": "The OTA's Amadeus page",
-      "url": "http://localhost:3000/otas/ten_…/amadeus",
-      "actions": "Open your OTA → **Amadeus**. Read the test connection. As owner or admin, change one connection setting (default, queuing or owner office, ticketing defaults or monitored queues), save, then reload.",
-      "expect": "The **Amadeus** page shows one card per environment, test first, through the Velexis test account, status active, with the assigned `DEV1A…` office. Owners and admins get the settings form; finance members read the same values without a form. With `FEATURE_LIVE_SWITCH` off (the default) there is no live access section; with it on, an owner on `early_access` (no live mode) gets no request button. Saved settings stay after a reload.",
+      "title": "The OTA's Suppliers page",
+      "url": "http://localhost:3000/otas/ten_…/suppliers",
+      "actions": "Open your OTA → **Suppliers** (`/amadeus` redirects there since PFE-032). Read the section Velexis. An OTA with its own connection: as owner or admin, change one connection setting (default, queuing or owner office, ticketing defaults or monitored queues), save, then reload.",
+      "expect": "The **Suppliers** page shows the section Velexis (`getSuppliersPage`): the test environment Selling with its supply id, live Not set up, and no supplier name, office id or host. Since PFE-032 `listAmadeusConnections` lists the OTA's own connections only, so an OTA on Velexis supply has no card and no settings form; its ticketing defaults and monitored queues are staff settings (`adminUpdateAmadeusConnection`). An own connection shows its card below the section: owners and admins get the settings form; finance members read the same values without a form. With `FEATURE_LIVE_SWITCH` off (the default) there is no live access section; with it on, an owner on `early_access` (no live mode) gets no request button. Saved settings stay after a reload.",
       "data": "`SELECT environment, status, credential_source, office_ids, default_office_id, queuing_office_id, owner_office_id, monitored_queues FROM platform.supplier_connections WHERE tenant_id = 'ten_…';`. A settings change writes the audit row `amadeus.settings_updated` and publishes `vx:invalidate {type: \"connection\"}` (watch with `redis-cli -a dev_redis SUBSCRIBE vx:invalidate`).",
       "code": [
-        "platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/page.tsx",
+        "platform/frontend/src/app/(app)/otas/[tenantId]/suppliers/page.tsx",
         "platform/backend/src/supplier-connections/connections.service.ts"
       ]
     },

@@ -129,6 +129,7 @@ describe("[PBE-035] a new OTA through the real OTA worker", () => {
   let offices: ReadonlyArray<Record<string, unknown>>;
   let testAccountId: string | undefined;
   let connections: Response;
+  let suppliers: Response;
   let keys: Response;
   let keyRows: ReadonlyArray<Record<string, unknown>>;
 
@@ -219,6 +220,7 @@ describe("[PBE-035] a new OTA through the real OTA worker", () => {
     connections = await stack.api.http
       .get(`/v1/tenants/${ota.tenantId}/amadeus-connections`)
       .set(owner.headers);
+    suppliers = await stack.api.http.get(`/v1/tenants/${ota.tenantId}/suppliers`).set(owner.headers);
     keys = await stack.api.http.get(`/v1/tenants/${ota.tenantId}/api-keys`).set(owner.headers);
     keyRows = (
       await pool.query(
@@ -287,7 +289,7 @@ describe("[PBE-035] a new OTA through the real OTA worker", () => {
     });
   });
 
-  it("[PBE-035 AC1] one test office of the Velexis test account is assigned to the OTA", () => {
+  it("[PBE-035 AC1] one test office of the Velexis test account is assigned to the OTA", async () => {
     expect(testAccountId).toBeDefined();
     expect(offices).toHaveLength(1);
     const [office] = offices;
@@ -298,20 +300,33 @@ describe("[PBE-035] a new OTA through the real OTA worker", () => {
     });
     expect(DEV_SEED_OFFICE_IDS).toContain(office?.["office_id"]);
 
-    // The portal sees the test connection on that office, active.
+    // The portal sees the OTA's test supply selling on its Suppliers page, without the office (PFE-032: the portal's
+    // Amadeus connection list holds no Velexis connection).
     expect(outcomeOf(connections)).toBe("200");
     expectResponseToMatch("listAmadeusConnections", connections, { document: "platform" });
-    const { data } = connections.body as {
-      data: Array<{ environment: string; credentialSource: string; status: string; officeIds: string[] }>;
+    expect((connections.body as { data: unknown[] }).data).toEqual([]);
+    expect(outcomeOf(suppliers)).toBe("200");
+    expectResponseToMatch("getSuppliersPage", suppliers, { document: "platform" });
+    const { velexis } = suppliers.body as {
+      velexis: { environments: Array<{ environment: string; state: string; supplyIds: string[] }> };
     };
-    expect(data).toHaveLength(1);
-    expect(data[0]).toMatchObject({
-      environment: "test",
-      credentialSource: "velexis",
-      status: "active",
-      officeIds: [office?.["office_id"]],
-      defaultOfficeId: office?.["office_id"],
-    });
+    expect(velexis.environments[0]).toMatchObject({ environment: "test", state: "selling" });
+    expect(velexis.environments[0]?.supplyIds).toHaveLength(1);
+    expect(suppliers.text).not.toContain(String(office?.["office_id"]));
+    // The test connection itself is on that office, active.
+    const { rows: connectionRows } = await stack.pool.query(
+      "SELECT credential_source, status, office_ids, default_office_id FROM platform.supplier_connections " +
+        "WHERE tenant_id = $1 AND provider = 'amadeus'",
+      [ota.tenantId],
+    );
+    expect(connectionRows).toEqual([
+      {
+        credential_source: "velexis",
+        status: "active",
+        office_ids: [office?.["office_id"]],
+        default_office_id: office?.["office_id"],
+      },
+    ]);
   });
 
   it("[PBE-035 AC1] two test keys exist: one publishable, one secret", () => {

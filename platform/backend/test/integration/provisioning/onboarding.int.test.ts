@@ -377,7 +377,7 @@ describe("getOnboarding: one rule per item", () => {
       id: "supply_test",
       label: "Test flight supply active",
       done: false,
-      href: `/otas/${tenantId}/amadeus`,
+      href: `/otas/${tenantId}/suppliers`,
       milestone: "M1",
     });
     expect(after).toBe(true);
@@ -570,15 +570,23 @@ describe("getOnboarding: one rule per item", () => {
     expect([before, after]).toEqual([false, true]);
   });
 
-  it("[PBE-024 AC1] live_requested flips to done when a live supplier connection exists", async () => {
+  it("[PBE-024 AC1] live_requested flips to done when a live supply source sells, and a live connection that does not sell leaves it open", async () => {
     switches.on.add("live_switch");
     const { tenantId, owner } = await activeOta();
 
     const before = await item(owner, tenantId, "live_requested");
-    // Any status: requesting live credentials is the step, not their verification.
-    await insertSupplierConnection(pool, { id: tenantId }, { environment: "live" });
+    // PFE-032: the rule of go-live's `supply_live`. A live connection waiting for its verification or an office does
+    // not sell, so it no longer makes the item done; once it is active, its source sells in `live`.
+    const connection = await insertSupplierConnection(pool, { id: tenantId }, { environment: "live" });
+    const waiting = await done(owner, tenantId, "live_requested");
+    await update("UPDATE platform.supplier_connections SET status = 'active' WHERE id = $1", [connection.id]);
     const after = await done(owner, tenantId, "live_requested");
+    await update("UPDATE platform.supplier_connections SET status = 'disabled' WHERE id = $1", [
+      connection.id,
+    ]);
+    const disabled = await done(owner, tenantId, "live_requested");
 
+    expect(connection.status).toBe("pending_verification");
     expect(before).toEqual({
       id: "live_requested",
       label: "Go live",
@@ -586,7 +594,42 @@ describe("getOnboarding: one rule per item", () => {
       href: `/otas/${tenantId}/go-live`,
       milestone: "M5",
     });
-    expect(after).toBe(true);
+    expect([waiting, after, disabled]).toEqual([false, true, false]);
+  });
+
+  it("[PFE-032] live_requested stays open while the live source is switched off for the OTA, stopped, or of a supplier switched off in live", async () => {
+    switches.on.add("live_switch");
+    const { tenantId, owner } = await activeOta();
+    const source = await supplySource(tenantId, "live");
+    const connection = await insertSupplierConnection(
+      pool,
+      { id: tenantId },
+      { environment: "live", status: "active", supply_source_id: source },
+    );
+
+    const selling = await done(owner, tenantId, "live_requested");
+    await update("UPDATE platform.supplier_connections SET sales_enabled = false WHERE id = $1", [
+      connection.id,
+    ]);
+    const switchedOff = await done(owner, tenantId, "live_requested");
+    await update("UPDATE platform.supplier_connections SET sales_enabled = true WHERE id = $1", [
+      connection.id,
+    ]);
+    await setStop(source, "wallet_watch");
+    const stopped = await done(owner, tenantId, "live_requested");
+    await setStop(source, null);
+    let globalOff = true;
+    await withGlobalSwitch("amadeus", "live", false, async () => {
+      globalOff = await done(owner, tenantId, "live_requested");
+    });
+    // A selling source in `test` does not count for `live`.
+    const testOnly = await activeOta();
+    await insertSupplierConnection(pool, { id: testOnly.tenantId }, { status: "active" });
+
+    expect([selling, switchedOff, stopped, globalOff]).toEqual([true, false, false, false]);
+    expect(await done(owner, tenantId, "live_requested")).toBe(true);
+    expect(await done(testOnly.owner, testOnly.tenantId, "supply_test")).toBe(true);
+    expect(await done(testOnly.owner, testOnly.tenantId, "live_requested")).toBe(false);
   });
 
   it("[PBE-024 AC1] live_requested flips to done when the storefront is switched to live", async () => {
@@ -653,7 +696,8 @@ describe("getOnboarding: one rule per item", () => {
       revealed_by_account_id: neighbour.owner,
     });
     await insertSupplierConnection(pool, neighbourRef, { status: "active" });
-    await insertSupplierConnection(pool, neighbourRef, { environment: "live" });
+    // PFE-032: `live_requested` asks for a live source that sells, so the neighbour's live connection is active.
+    await insertSupplierConnection(pool, neighbourRef, { environment: "live", status: "active" });
     await invite(neighbour.tenantId, "pending");
     await insertMember(pool, neighbourRef, await insertAccount(pool), "agent");
     await insertSubscription(pool, neighbourRef, { billing_provider: "stripe", status: "active" });
@@ -796,7 +840,7 @@ describe("getOnboarding: supply_test, a supply source that sells in test", () =>
       id: "supply_test",
       label: "Test flight supply active",
       done: true,
-      href: `/otas/${tenantId}/amadeus`,
+      href: `/otas/${tenantId}/suppliers`,
       milestone: "M1",
     });
     expect(supply?.label).not.toMatch(/amadeus|pkfare/i);

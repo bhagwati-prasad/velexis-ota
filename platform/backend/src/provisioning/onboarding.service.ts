@@ -20,6 +20,12 @@
 //   source without a stop (the block's note of 2026-11-28: Proposed (lead), made after the owner's go for wave 72 and
 //   named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73
 //   ("keep the proposals")). Its label names no supplier.
+// - `live_requested` ("Go live") is done when at least one supply source of the OTA sells in `live`, by the same rule
+//   (go-live's `supply_live`), or when the storefront is live (PFE-032, the block's note of 2026-11-30: Proposed (lead),
+//   made after the owner's go for wave 76 and named in the wave's report, where the owner may change it). A live
+//   connection that does not sell (waiting for an office, disabled, or of a supplier switched off in `live`) leaves it
+//   open; before PFE-032 any live connection of any supplier and any status made it done.
+// - The links of `supply_test` go to the portal's Suppliers page (`/otas/<tenantId>/suppliers`, PFE-032).
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { components } from "@velexis/api-types/platform";
@@ -136,12 +142,12 @@ export const ONBOARDING_ITEMS: readonly OnboardingItemRule[] = Object.freeze([
     id: "supply_test",
     // Names no supplier (PADR-0020 items 3 and 14). The words are Proposed (lead), made after the owner's go for wave
     // 72 and named in the wave's report, where the owner may change it. 2026-11-28: accepted with the owner's go for
-    // wave 73 ("keep the proposals"). The link keeps its target until the Suppliers page (PFE-032).
+    // wave 73 ("keep the proposals"). The link goes to the Suppliers page (PFE-032).
     label: "Test flight supply active",
     milestone: "M1",
     switches: [],
     done: (facts) => facts.supplyTestSelling,
-    href: otaPage("amadeus"),
+    href: otaPage("suppliers"),
   }),
   rule({
     id: "team_invited",
@@ -183,7 +189,7 @@ export const ONBOARDING_ITEMS: readonly OnboardingItemRule[] = Object.freeze([
     label: "Go live",
     milestone: "M5",
     switches: ["live_switch"],
-    done: (facts) => facts.liveConnectionExists || facts.storefrontEnvironment === "live",
+    done: (facts) => facts.supplyLiveSelling || facts.storefrontEnvironment === "live",
     href: otaPage("go-live"),
   }),
 ]);

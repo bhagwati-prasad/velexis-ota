@@ -163,7 +163,7 @@ export function LiveAccessForm({
         {state.reload === true ? (
           <p className="text-sm">
             {/* A full reload, so the page shows the connections and the role as they are now. */}
-            <a href={otaPath(tenantId, "/amadeus")} className="font-medium underline underline-offset-4">
+            <a href={otaPath(tenantId, "/suppliers")} className="font-medium underline underline-offset-4">
               {STRINGS.reload}
             </a>
           </p>

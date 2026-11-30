@@ -124,6 +124,7 @@ const ROUTES = Object.freeze({
   "/otas/[tenantId]/api-keys": "every page",
   "/otas/[tenantId]/domains": "every page",
   "/otas/[tenantId]/amadeus": "every page",
+  "/otas/[tenantId]/suppliers": "every page",
   "/otas/[tenantId]/payments": "every page",
   "/otas/[tenantId]/payments/payout-account": "every page",
   "/otas/[tenantId]/payments/settlements": "every page",
@@ -906,11 +907,11 @@ test("the account pages and the OTA's overview, set-up, API keys, domains and te
   }
 });
 
-test("the OTA's Amadeus, payments, payout account, settlements, a statement of no row, billing, settings and go-live answer with the portal's headers and their scripts with the nonce [PFE-028 AC1]", async () => {
+test("the OTA's Suppliers (and the Amadeus page's redirect), payments, payout account, settlements, a statement of no row, billing, settings and go-live answer with the portal's headers and their scripts with the nonce [PFE-028 AC1]", async () => {
   // Eight whole pages without an HTTP cache, in Playwright's default 30 s (2.5 to 5.1 s measured since Playwright
   // 1.65.0, see above).
   const pages: readonly PageVisit[] = [
-    ["/otas/[tenantId]/amadeus", otaPath("/amadeus"), "Amadeus"],
+    ["/otas/[tenantId]/suppliers", otaPath("/suppliers"), "Suppliers"],
     ["/otas/[tenantId]/payments", otaPath("/payments"), "Payments"],
     ["/otas/[tenantId]/payments/payout-account", otaPath("/payments/payout-account"), "Payout account"],
     ["/otas/[tenantId]/payments/settlements", otaPath("/payments/settlements"), "Settlements"],
@@ -927,6 +928,14 @@ test("the OTA's Amadeus, payments, payout account, settlements, a statement of n
   for (const [route, path, title, status] of pages) {
     await visit(route, path, title, status);
   }
+  // PFE-032 step 2: the Amadeus page's address redirects to the Suppliers page; the journey's recorder checks the
+  // headers of the redirect as of every other answer.
+  await answers.settled();
+  const moved = await page.goto(otaPath("/amadeus"));
+  expect(moved?.request().redirectedFrom()?.url()).toBe(`${PORTAL_URL}${otaPath("/amadeus")}`);
+  await expect(page).toHaveURL(`${PORTAL_URL}${otaPath("/suppliers")}`);
+  await expect(page).toHaveTitle("Suppliers · Velexis");
+  visited.add("/otas/[tenantId]/amadeus");
 });
 
 test("the e-mail links answer with no-referrer: the verification link, and the reset and invitation links, which move their token into a SameSite=Strict cookie [PFE-028 AC1]", async ({

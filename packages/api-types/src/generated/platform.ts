@@ -1162,7 +1162,9 @@ export interface paths {
         };
         /**
          * List the Amadeus connections of an OTA
-         * @description Owners, admins and finance members see the `test` and, once requested, `live` Amadeus connection: whose credentials it uses (`velexis`: the Velexis account through an assigned office; `tenant`: the OTA's own, M5), its status, office ids and defaults, ticketing defaults and monitored queues, and the last verification. The OTA's own `clientId` is shown; a client secret or any ciphertext never is. `pendingSubmission` is the latest submission of own credentials while it is open or after it failed (M5); it is `null` until then. Each entry carries the `version` for the M4 update.
+         * @description Owners, admins and finance members see the OTA's own Amadeus connections (`credentialSource: tenant`, M5), at most one per environment, `test` first: its status, office ids and defaults, ticketing defaults and monitored queues, and the last verification. The OTA's own `clientId` is shown; a client secret or any ciphertext never is. `pendingSubmission` is the latest submission of own credentials while it is open or after it failed (M5); it is `null` until then. Each entry carries the `version` for the M4 update.
+         *
+         *     **A Velexis connection is not listed** (since PFE-032, M7; the breaking narrowing that the note of 2026-11-30 under PADR-0016 item 1 approves, in the change log of platform/backend/openapi/README.md §8): a connection of the credential source `velexis` names Velexis's supplier, its offices and its host, which an OTA on Velexis supply never sees (ADR-0030 item 18; PADR-0020 items 3 and 11; multi-supplier plan §4.7, SP-11). The OTA's Velexis supply is on its Suppliers page (`getSuppliersPage`): one state per environment and the supply ids. Its ticketing defaults and monitored queues are staff settings (`adminUpdateAmadeusConnection`, plan A25). An OTA on Velexis supply only gets `{"data": []}`.
          */
         get: operations["listAmadeusConnections"];
         put?: never;
@@ -1199,11 +1201,11 @@ export interface paths {
         head?: never;
         /**
          * Change the office defaults, ticketing defaults and monitored queues of an Amadeus connection
-         * @description Owners and admins change the settings the OTA backend applies to Amadeus calls in one environment: the default office (used when the caller names none), the default `queuingOfficeId` and `ownerOfficeId` of new flight orders, the ticketing defaults of new flight orders, and the queues polled into the queue snapshots. Each field is optional; a field that is sent replaces the stored value (`ticketingDefaults` as a whole object, `{}` to clear it, and `monitoredQueues` as a whole list). The connection's offices themselves (`officeIds`), its credentials and its status are not changed here.
+         * @description Owners and admins change the settings the OTA backend applies to the Amadeus calls of the OTA's own connection (`credentialSource: tenant`) in one environment: the default office (used when the caller names none), the default `queuingOfficeId` and `ownerOfficeId` of new flight orders, the ticketing defaults of new flight orders, and the queues polled into the queue snapshots. Each field is optional; a field that is sent replaces the stored value (`ticketingDefaults` as a whole object, `{}` to clear it, and `monitoredQueues` as a whole list). The connection's offices themselves (`officeIds`), its credentials and its status are not changed here.
          *
-         *     **Rules.** Every office id of the body must be one of the connection's `officeIds`: the three office defaults and, because the OTA backend acts only for the OTA's own offices on the shared Velexis account (ADR-0012, office isolation), the `officeId` of each `ticketingDefaults.automatedProcess` entry and of each monitored queue. Another office answers `400 VALIDATION_FAILED` with a field error on that field. The shapes of `ticketingDefaults` and `monitoredQueues` are those of `listAmadeusConnections`. `{environment}` without a connection answers `404 NOT_FOUND`. A tenant that is not `active` answers `409 TENANT_NOT_ACTIVE`, because a suspended OTA's connections are read-only (PADR-0014 item 5). `If-Match` carries the connection's `version`; a stale one answers `412 PRECONDITION_FAILED`.
+         *     **Rules.** Every office id of the body must be one of the connection's `officeIds`: the three office defaults and, because the OTA backend acts only for the OTA's own offices on the shared Velexis account (ADR-0012, office isolation), the `officeId` of each `ticketingDefaults.automatedProcess` entry and of each monitored queue. Another office answers `400 VALIDATION_FAILED` with a field error on that field. The shapes of `ticketingDefaults` and `monitoredQueues` are those of `listAmadeusConnections`. `{environment}` without a connection of the OTA's own credentials answers `404 NOT_FOUND`: since PFE-032 (M7), a connection of the credential source `velexis` is refused with `404 NOT_FOUND` too, as if there were none, and nothing is written (the breaking narrowing that the note of 2026-11-30 under PADR-0016 item 1 approves; in the change log of platform/backend/openapi/README.md §8). Its ticketing defaults and monitored queues are staff settings (`adminUpdateAmadeusConnection`, PBE-105; plan A25), and its office defaults are those of the office assignment. A tenant that is not `active` answers `409 TENANT_NOT_ACTIVE`, because a suspended OTA's connections are read-only (PADR-0014 item 5). `If-Match` carries the connection's `version`; a stale one answers `412 PRECONDITION_FAILED`.
          *
-         *     Updates the row with `version + 1`, writes the audit row `amadeus.settings_updated` and, after commit, publishes a `connection` invalidation, so the OTA backend reloads the connection within seconds.
+         *     Updates the row with `version + 1`, writes the audit row `amadeus.settings_updated` and, after commit, publishes a `connection` invalidation, so the OTA backend reloads the connection within seconds. The office ids of the examples are an own connection's.
          */
         patch: operations["updateAmadeusConnection"];
         trace?: never;
@@ -8226,7 +8228,7 @@ export interface operations {
                      *           "id": "supply_test",
                      *           "label": "Test flight supply active",
                      *           "done": true,
-                     *           "href": "/otas/ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F/amadeus",
+                     *           "href": "/otas/ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F/suppliers",
                      *           "milestone": "M1"
                      *         },
                      *         {
@@ -9700,15 +9702,15 @@ export interface operations {
                      *         {
                      *           "id": "sc_01JA2ZB9C3E7G1J5M9Q3S7V1X5",
                      *           "environment": "test",
-                     *           "credentialSource": "velexis",
+                     *           "credentialSource": "tenant",
                      *           "status": "active",
                      *           "officeIds": [
-                     *             "NCE1A0955"
+                     *             "OSLN12345"
                      *           ],
-                     *           "defaultOfficeId": "NCE1A0955",
-                     *           "queuingOfficeId": "NCE1A0955",
-                     *           "ownerOfficeId": "NCE1A0955",
-                     *           "clientId": null,
+                     *           "defaultOfficeId": "OSLN12345",
+                     *           "queuingOfficeId": "OSLN12345",
+                     *           "ownerOfficeId": "OSLN12345",
+                     *           "clientId": "ota-own-client-id",
                      *           "ticketingDefaults": {},
                      *           "monitoredQueues": [],
                      *           "lastVerifiedAt": "2026-10-14T08:20:15Z",
@@ -9772,15 +9774,15 @@ export interface operations {
                      * @example {
                      *       "id": "sc_01JA2ZB9C3E7G1J5M9Q3S7V1X5",
                      *       "environment": "test",
-                     *       "credentialSource": "velexis",
+                     *       "credentialSource": "tenant",
                      *       "status": "active",
                      *       "officeIds": [
-                     *         "NCE1A0955"
+                     *         "OSLN12345"
                      *       ],
-                     *       "defaultOfficeId": "NCE1A0955",
-                     *       "queuingOfficeId": "NCE1A0955",
-                     *       "ownerOfficeId": "NCE1A0955",
-                     *       "clientId": null,
+                     *       "defaultOfficeId": "OSLN12345",
+                     *       "queuingOfficeId": "OSLN12345",
+                     *       "ownerOfficeId": "OSLN12345",
+                     *       "clientId": "ota-own-client-id",
                      *       "ticketingDefaults": {
                      *         "ticketingAgreement": {
                      *           "option": "DELAY_TO_CANCEL",
@@ -9793,14 +9795,14 @@ export interface operations {
                      *               "number": "8",
                      *               "category": "0"
                      *             },
-                     *             "officeId": "NCE1A0955"
+                     *             "officeId": "OSLN12345"
                      *           }
                      *         ],
                      *         "issue": false
                      *       },
                      *       "monitoredQueues": [
                      *         {
-                     *           "officeId": "NCE1A0955",
+                     *           "officeId": "OSLN12345",
                      *           "queueId": 8,
                      *           "category": 0
                      *         }

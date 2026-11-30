@@ -81,12 +81,12 @@ describe("OTA navigation", () => {
   it.each<[TenantRole, OtaNavId[], OtaNavId[]]>([
     [
       "owner",
-      ["overview", "apiKeys", "domains", "amadeus", "payments", "team", "billing", "settings"],
+      ["overview", "apiKeys", "domains", "suppliers", "payments", "team", "billing", "settings"],
       [
         "overview",
         "apiKeys",
         "domains",
-        "amadeus",
+        "suppliers",
         "payments",
         "payoutAccount",
         "settlements",
@@ -98,14 +98,14 @@ describe("OTA navigation", () => {
     ],
     [
       "admin",
-      ["overview", "apiKeys", "domains", "amadeus", "payments", "team", "settings"],
-      ["overview", "apiKeys", "domains", "amadeus", "payments", "team", "settings"],
+      ["overview", "apiKeys", "domains", "suppliers", "payments", "team", "settings"],
+      ["overview", "apiKeys", "domains", "suppliers", "payments", "team", "settings"],
     ],
     ["agent", ["overview", "domains"], ["overview", "domains"]],
     [
       "finance",
-      ["overview", "domains", "amadeus", "payments", "billing"],
-      ["overview", "domains", "amadeus", "payments", "payoutAccount", "settlements", "billing"],
+      ["overview", "domains", "suppliers", "payments", "billing"],
+      ["overview", "domains", "suppliers", "payments", "payoutAccount", "settlements", "billing"],
     ],
     ["viewer", ["overview", "domains"], ["overview", "domains"]],
   ])(
@@ -116,7 +116,7 @@ describe("OTA navigation", () => {
     },
   );
 
-  const MANAGEMENT_ENTRIES: OtaNavId[] = ["apiKeys", "team", "billing", "amadeus", "payments"];
+  const MANAGEMENT_ENTRIES: OtaNavId[] = ["apiKeys", "team", "billing", "suppliers", "payments"];
 
   it.each(TENANT_ROLES)(
     "[PFE-003 AC1] shows the %s role API keys, team, billing and connection entries only when the matrix allows",
@@ -126,7 +126,7 @@ describe("OTA navigation", () => {
         expect(entries.includes("apiKeys")).toBe(can(role, "manageApiKeys"));
         expect(entries.includes("team")).toBe(can(role, "manageTeam"));
         expect(entries.includes("billing")).toBe(can(role, "viewBilling"));
-        expect(entries.includes("amadeus")).toBe(can(role, "viewConnections"));
+        expect(entries.includes("suppliers")).toBe(can(role, "viewConnections"));
         expect(entries.includes("payments")).toBe(can(role, "viewConnections"));
       }
     },
@@ -155,7 +155,7 @@ describe("OTA navigation", () => {
       `/otas/${TENANT_ID}`,
       `/otas/${TENANT_ID}/api-keys`,
       `/otas/${TENANT_ID}/domains`,
-      `/otas/${TENANT_ID}/amadeus`,
+      `/otas/${TENANT_ID}/suppliers`,
       `/otas/${TENANT_ID}/payments`,
       `/otas/${TENANT_ID}/payments/payout-account`,
       `/otas/${TENANT_ID}/payments/settlements`,

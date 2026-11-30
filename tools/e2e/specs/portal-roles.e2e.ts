@@ -14,8 +14,9 @@
 //   settings        owners and admins: the profile form; the others the not-allowed page
 //   API keys        owners and admins: the create form; the others the not-allowed page
 //   domains         everyone: the Velexis address; owners and admins also "Add a custom domain"
-//   Amadeus         owners, admins and finance: the connections; the settings form for owners and admins, a note for
-//                   finance; the others the not-allowed page
+//   suppliers       owners, admins and finance: the section "Velexis" without a supplier name (PFE-032; the Amadeus
+//                   page before it); the live access request for owners, the note that an owner requests it for admins
+//                   and finance; the others the not-allowed page
 //   payments        the same rows: the card statement suffix form for owners and admins, a note for finance
 //   payout account  owners and finance: the account; finance with the note that only owners change it
 //   settlements     owners and finance
@@ -83,6 +84,8 @@ const MATRIX = Object.freeze({
   viewSettlements: ["owner", "finance"],
   setPayoutAccount: ["owner"],
   goLive: ["owner"],
+  // PF-51 AC1: an owner requests live access (requestLiveAmadeus), on the Suppliers page since PFE-032.
+  requestLiveAccess: ["owner"],
 } as const satisfies Record<string, readonly Role[]>);
 type Right = keyof typeof MATRIX;
 
@@ -97,7 +100,7 @@ const OTA_ENTRIES = Object.freeze([
   ["Overview", "viewOta"],
   ["API keys", "manageApiKeys"],
   ["Domains", "viewOta"],
-  ["Amadeus", "viewConnections"],
+  ["Suppliers", "viewConnections"],
   ["Payments", "viewConnections"],
   ["Payout account", "viewSettlements"],
   ["Settlements", "viewSettlements"],
@@ -355,16 +358,21 @@ async function everyOtherPage(role: MemberRole): Promise<void> {
   );
 
   // The connections, masked, for owners, admins and finance; their forms for owners and admins.
-  await open(page, "/amadeus", "Amadeus");
+  // PFE-032: the Suppliers page (`/amadeus` redirects there); an OTA on Velexis supply has no settings form of its own,
+  // and only owners get the live access request.
+  await open(page, "/suppliers", "Suppliers");
   if (may(role, "viewConnections")) {
-    await expect(main(page).getByRole("heading", { level: 1, name: "Amadeus" })).toBeVisible();
+    await expect(main(page).getByRole("heading", { level: 1, name: "Suppliers" })).toBeVisible();
+    await expect(main(page).getByRole("region", { name: "Velexis" })).toBeVisible();
+    await expect(main(page)).not.toContainText(/amadeus/i);
+    // The stack turns the live switch on, so the section holds the live access request: owners only.
     await expectShownWhen(
-      main(page).getByRole("button", { name: "Save the settings" }),
-      may(role, "manageConnections"),
+      main(page).getByRole("button", { name: "Request live access" }),
+      may(role, "requestLiveAccess"),
     );
     await expectShownWhen(
-      main(page).getByText("Only owners and admins can change these settings."),
-      !may(role, "manageConnections"),
+      main(page).getByText("Only an owner of this OTA can request live access."),
+      !may(role, "requestLiveAccess"),
     );
   } else {
     await expectNotAllowed(page, role);

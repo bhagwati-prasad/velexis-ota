@@ -169,9 +169,13 @@ export const EMAIL_TEMPLATES: Readonly<Record<EmailTemplateKey, EmailTemplateDef
     "A custom domain was not verified within its 72-hour window, or failed three daily re-checks in a row (to the owners)",
     ["fullName", "tenantName", "tenantKey", "hostname", "failure", "reason", "domainsUrl"],
   ),
+  // Since PFE-032 the e-mail names no supplier and no office (it is sent only for a Velexis source, whose supplier an
+  // OTA never sees: ADR-0030 item 18), and its link is the portal's Suppliers page. The key stays. The words and the
+  // variable `suppliersUrl` are Proposed (lead), made after the owner's go for wave 76 and named in the wave's report,
+  // where the owner may change it.
   "amadeus.live_ready": definition(
-    "A platform admin assigned a live Amadeus office and the live connection is active (to the owners)",
-    ["fullName", "tenantName", "tenantKey", "officeId", "amadeusUrl"],
+    "A platform admin assigned a live office of Velexis's supply and the OTA's live access is ready (to the owners)",
+    ["fullName", "tenantName", "tenantKey", "suppliersUrl"],
   ),
   "domain.removed": definition("A platform admin removed a custom domain (to the owners)", [
     "fullName",

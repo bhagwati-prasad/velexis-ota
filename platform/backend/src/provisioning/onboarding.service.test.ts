@@ -60,7 +60,7 @@ const NOTHING_DONE: OnboardingFacts = Object.freeze({
   customDomainVerified: false,
   testPaymentConnection: null,
   payoutAccountVerified: false,
-  liveConnectionExists: false,
+  supplyLiveSelling: false,
 });
 
 const allOn = (): boolean => true;
@@ -111,15 +111,12 @@ const ITEM_CASES: readonly ItemCase[] = [
   {
     id: "storefront_open",
     becomesDone: [{ change: { tenantStatus: "active" }, alsoDone: ["ota_active"] }],
-    staysOpen: [
-      { tenantStatus: "suspended" },
-      { storefrontEnvironment: "live", liveConnectionExists: false },
-    ],
+    staysOpen: [{ tenantStatus: "suspended" }, { storefrontEnvironment: "live", supplyLiveSelling: false }],
   },
   {
     id: "supply_test",
     becomesDone: [{ change: { supplyTestSelling: true } }],
-    staysOpen: [{ liveConnectionExists: true }],
+    staysOpen: [{ supplyLiveSelling: true }],
   },
   {
     id: "team_invited",
@@ -176,7 +173,7 @@ const ITEM_CASES: readonly ItemCase[] = [
   },
   {
     id: "live_requested",
-    becomesDone: [{ change: { liveConnectionExists: true } }, { change: { storefrontEnvironment: "live" } }],
+    becomesDone: [{ change: { supplyLiveSelling: true } }, { change: { storefrontEnvironment: "live" } }],
     staysOpen: [{ supplyTestSelling: true }],
   },
 ];
@@ -230,7 +227,7 @@ describe("onboardingChecklist", () => {
       ["ota_active", `/otas/${TENANT}/setup`],
       ["api_key", `/otas/${TENANT}/api-keys`],
       ["storefront_open", "https://acme.ota.example.com/"],
-      ["supply_test", `/otas/${TENANT}/amadeus`],
+      ["supply_test", `/otas/${TENANT}/suppliers`],
       ["team_invited", `/otas/${TENANT}/team`],
       ["plan_chosen", `/otas/${TENANT}/billing`],
       ["custom_domain", `/otas/${TENANT}/domains`],
@@ -321,7 +318,7 @@ const FACTS_ROW: FactsRow = {
   initial_keys_revealed: false,
   api_key_created_by_account: true,
   supply_test_selling: true,
-  live_connection_exists: false,
+  supply_live_selling: false,
   invitation_not_revoked: false,
   active_members: "3",
   subscription_provider: null,
@@ -428,7 +425,7 @@ describe("OnboardingService.get", () => {
       ["ota_active", true, `/otas/${TENANT}/setup`],
       ["api_key", true, `/otas/${TENANT}/api-keys`],
       ["storefront_open", true, "https://acme.ota.example.com/"],
-      ["supply_test", true, `/otas/${TENANT}/amadeus`],
+      ["supply_test", true, `/otas/${TENANT}/suppliers`],
       ["team_invited", true, `/otas/${TENANT}/team`],
       ["payments_ready", true, `/otas/${TENANT}/payments`],
     ]);

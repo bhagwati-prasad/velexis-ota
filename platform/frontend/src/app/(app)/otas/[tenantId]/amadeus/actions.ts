@@ -537,7 +537,7 @@ export async function saveAmadeusSettings(
     const { code } = result.error;
     if (code === "UNAUTHENTICATED" || code === "TOKEN_EXPIRED") {
       // The session ended (the middleware renews an access token that is only expired): sign in again.
-      redirect(`/sign-in?${new URLSearchParams({ next: otaPath(tenantId, "/amadeus") }).toString()}`);
+      redirect(`/sign-in?${new URLSearchParams({ next: otaPath(tenantId, "/suppliers") }).toString()}`);
     }
     if (code === "EMAIL_NOT_VERIFIED") {
       redirect("/verify-pending");
@@ -550,7 +550,7 @@ export async function saveAmadeusSettings(
   }
 
   // The card shows the saved offices: render the page again.
-  revalidatePath(otaPath(tenantId, "/amadeus"));
+  revalidatePath(otaPath(tenantId, "/suppliers"));
   return { status: "saved", version: result.data.version, connection: result.data, fieldErrors: {} };
 }
 
@@ -611,7 +611,7 @@ const OWN_PROBLEMS = OWN_CREDENTIALS_STRINGS.problems;
  */
 function leaveOnSessionEnd(error: ApiError, tenantId: string): void {
   if (error.code === "UNAUTHENTICATED" || error.code === "TOKEN_EXPIRED") {
-    redirect(`/sign-in?${new URLSearchParams({ next: otaPath(tenantId, "/amadeus") }).toString()}`);
+    redirect(`/sign-in?${new URLSearchParams({ next: otaPath(tenantId, "/suppliers") }).toString()}`);
   }
   if (error.code === "EMAIL_NOT_VERIFIED") {
     redirect("/verify-pending");
@@ -708,7 +708,7 @@ export async function requestLiveAccess(
     return failed(result.error.code, liveFailure(result.error));
   }
   // The page shows the live connection, waiting for its office.
-  revalidatePath(otaPath(tenantId, "/amadeus"));
+  revalidatePath(otaPath(tenantId, "/suppliers"));
   return { status: "requested", note: "" };
 }
 
@@ -991,7 +991,7 @@ export async function submitOwnCredentials(
 
   const { id, status, errorCode } = result.data.submission;
   // The card shows the submission being verified; the connection keeps its credentials until they are.
-  revalidatePath(otaPath(tenantId, "/amadeus"));
+  revalidatePath(otaPath(tenantId, "/suppliers"));
   return {
     status: "submitted",
     values: { ...values, clientId: parsed.data.clientId },
@@ -1050,7 +1050,7 @@ export async function getSubmissionStatus(tenantId: unknown, submissionId: unkno
   const { id, status, errorCode } = result.data;
   if (FINAL_SUBMISSION_STATUSES.includes(status)) {
     // The connection card shows the credentials the connection uses now, or the ones it kept.
-    revalidatePath(otaPath(tenantId, "/amadeus"));
+    revalidatePath(otaPath(tenantId, "/suppliers"));
   }
   return { status: "ok", submission: { id, status, errorCode } };
 }

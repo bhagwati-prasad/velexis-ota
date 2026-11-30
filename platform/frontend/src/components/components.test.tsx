@@ -166,10 +166,10 @@ afterEach(() => {
 
 describe("SideNav", () => {
   it.each<[TenantRole, string[]]>([
-    ["owner", ["Overview", "API keys", "Domains", "Amadeus", "Payments", "Team", "Billing", "Settings"]],
-    ["admin", ["Overview", "API keys", "Domains", "Amadeus", "Payments", "Team", "Settings"]],
+    ["owner", ["Overview", "API keys", "Domains", "Suppliers", "Payments", "Team", "Billing", "Settings"]],
+    ["admin", ["Overview", "API keys", "Domains", "Suppliers", "Payments", "Team", "Settings"]],
     ["agent", ["Overview", "Domains"]],
-    ["finance", ["Overview", "Domains", "Amadeus", "Payments", "Billing"]],
+    ["finance", ["Overview", "Domains", "Suppliers", "Payments", "Billing"]],
     ["viewer", ["Overview", "Domains"]],
   ])("[PFE-003 AC1] renders the OTA entries of the %s role", (role, expected) => {
     navigation.pathname = `/otas/${TENANT_ID}`;

@@ -58,7 +58,7 @@ export const ERROR_MESSAGES: Readonly<Record<PlatformErrorCode, string>> = Objec
   INVITATION_PENDING: "An invitation for this e-mail address is already waiting to be accepted.",
   DOMAIN_TAKEN: "This domain is already used by another OTA.",
   DOMAIN_NOT_VERIFIED: "Verify this domain first.",
-  AMADEUS_OFFICE_UNAVAILABLE: "No Amadeus office is available right now. Contact Velexis support.",
+  AMADEUS_OFFICE_UNAVAILABLE: "No test flight supply is available right now. Contact Velexis support.",
   STRIPE_ACCOUNT_ALREADY_CONNECTED: "This Stripe account is already connected to another OTA.",
   SETTLEMENT_STATE_INVALID: "This statement does not allow that action in its current status.",
   MFA_ALREADY_ENABLED: "Two-factor authentication is already turned on.",
@@ -98,7 +98,7 @@ export const NAV_LABELS: Readonly<Record<OtaNavId | AccountNavId, string>> = Obj
   overview: "Overview",
   apiKeys: "API keys",
   domains: "Domains",
-  amadeus: "Amadeus",
+  suppliers: "Suppliers",
   payments: "Payments",
   payoutAccount: "Payout account",
   settlements: "Settlements",
@@ -194,7 +194,7 @@ export const TENANT_BANNER_STRINGS = Object.freeze({
     days <= 1 ? "The trial ends within a day." : `The trial ends in ${days} days.`,
   testModeTitle: "Test mode",
   testMode:
-    "The storefront uses the Amadeus test system and Stripe test mode: bookings and payments are not real.",
+    "The storefront uses test flight supply and Stripe test mode: bookings and payments are not real.",
 });
 
 /** `StatusBadge`: one label per status of each kind. */
@@ -456,7 +456,7 @@ export const LANDING_STRINGS = Object.freeze({
   eyebrow: "Velexis",
   title: "Your own online travel agency, ready to sell flights.",
   intro:
-    "Create an OTA, connect Amadeus and Stripe, and open a hosted storefront for your customers, all from one portal.",
+    "Create an OTA, connect flights and Stripe payments, and open a hosted storefront for your customers, all from one portal.",
   getStarted: "Get started",
   seePricing: "See pricing",
   stepsTitle: "From sign-up to your first booking",
@@ -467,7 +467,7 @@ export const LANDING_STRINGS = Object.freeze({
     }),
     Object.freeze({
       title: "Connect flights and payments",
-      text: "Every OTA starts with an Amadeus test office and Stripe test mode, so you can search, book and pay before anything is real.",
+      text: "Every OTA starts with test flight supply and Stripe test mode, so you can search, book and pay before anything is real.",
     }),
     Object.freeze({
       title: "Sell on your storefront",
@@ -477,8 +477,8 @@ export const LANDING_STRINGS = Object.freeze({
   featuresTitle: "What every OTA gets",
   features: Object.freeze([
     Object.freeze({
-      title: "Flights from Amadeus",
-      text: "Flight search, pricing and booking through Amadeus, with your own markups and fees.",
+      title: "Flights from Velexis's supply",
+      text: "Flight search, pricing and booking through Velexis, with your own markups and fees.",
     }),
     Object.freeze({
       title: "Payments with Stripe",
@@ -495,7 +495,7 @@ export const LANDING_STRINGS = Object.freeze({
   ]),
   closingTitle: "Ready to open your OTA?",
   closingText:
-    "Every OTA starts in test mode: the Amadeus test system and Stripe test mode, so no booking or payment is real until you go live.",
+    "Every OTA starts in test mode: test flight supply and Stripe test mode, so no booking or payment is real until you go live.",
 });
 
 /** `/pricing`: the public plans of `listPlans` (PF-70). */
@@ -558,7 +558,7 @@ export const LEGAL_STRINGS = Object.freeze({
     },
     {
       title: "Acceptable use",
-      text: "Placeholder: what an OTA may not do with Velexis, Amadeus and Stripe, and when Velexis may suspend an OTA.",
+      text: "Placeholder: what an OTA may not do with Velexis, its flight supply and Stripe, and when Velexis may suspend an OTA.",
     },
     {
       title: "Liability",
@@ -735,7 +735,7 @@ export const SETUP_STEP_LABELS: Readonly<Record<string, string>> = Object.freeze
   run_migrations: "Build the database tables",
   seed_defaults: "Add the default settings",
   record_migrations: "Record the database version",
-  assign_amadeus_office: "Connect an Amadeus test office",
+  assign_amadeus_office: "Connect the test flight supply",
   create_payment_connection: "Set up Stripe test payments",
   issue_api_keys: "Create the test API keys",
   activate: "Activate the OTA",
@@ -746,7 +746,7 @@ export const SETUP_STEP_LABELS: Readonly<Record<string, string>> = Object.freeze
 export const SETUP_STRINGS = Object.freeze({
   title: "OTA set-up",
   intro:
-    "Velexis builds your OTA: its database, an Amadeus test office, Stripe test payments and its test API keys. This usually takes less than a minute. You can leave this page and come back.",
+    "Velexis builds your OTA: its database, its test flight supply, Stripe test payments and its test API keys. This usually takes less than a minute. You can leave this page and come back.",
   stepsTitle: "Set-up steps",
   stepRunning: "In progress",
   stepWaiting: "Waiting",
@@ -972,8 +972,8 @@ export const STAFF_PERMISSION_LABELS: Readonly<Record<StaffPermission, string>> 
   "customers:read": "Read customers",
   "queues:read": "Read the work queues",
   "supplier_requests:read": "Read the supplier request log",
-  "amadeus:read": "Read the Amadeus settings",
-  "amadeus:write": "Change the Amadeus settings",
+  "amadeus:read": "Read the supplier settings",
+  "amadeus:write": "Change the supplier settings",
   "settings:read": "Read the OTA settings",
   "settings:write": "Change the OTA settings",
   "payments:read": "Read payments",
@@ -1557,7 +1557,34 @@ export const AMADEUS_STRINGS = Object.freeze({
   intro:
     "The Amadeus connection your storefront searches and books flights through, one per environment. Velexis connects the test environment when it sets up your OTA.",
   empty: "This OTA has no Amadeus connection yet.",
-  unavailableTitle: "The Amadeus connections could not be loaded",
+  unavailableTitle: "Your own connections could not be loaded",
+});
+
+/**
+ * `/otas/[tenantId]/suppliers` (PFE-032; PADR-0020 item 11; multi-supplier plan §4.5): the Suppliers page and its
+ * section "Velexis". Names no supplier, office id or host (ADR-0030 item 18; the lead's ruling S9 and the plan's A5,
+ * accepted with the owner's go for wave 76). The words, the state labels included, are Proposed (lead), made after the
+ * owner's go for wave 76 and named in the wave's report, where the owner may change it.
+ */
+export const SUPPLIERS_STRINGS = Object.freeze({
+  title: "Suppliers",
+  intro:
+    "Where your storefront's flights come from, one state per environment. Velexis supplies them and sets up the test environment when it sets up your OTA.",
+  unavailableTitle: "The suppliers could not be loaded",
+  velexisTitle: "Velexis",
+  velexisIntro:
+    "The flight supply Velexis provides to your OTA. Offers and bookings carry its supply ids, so you can ask Velexis about a booking.",
+  environmentTitle: (environment: "test" | "live") =>
+    environment === "test" ? "Test environment" : "Live environment",
+  /** The state of `getSuppliersPage` for one environment. */
+  states: Object.freeze({
+    selling: "Selling",
+    pending: "Being set up by Velexis",
+    off: "Paused",
+    none: "Not set up",
+  }) as Readonly<Record<string, string>>,
+  supplyIdsLabel: (count: number) => (count === 1 ? "Supply id:" : "Supply ids:"),
+  noSupplyIds: "No supply id yet.",
 });
 
 /**
@@ -1710,22 +1737,22 @@ export const AMADEUS_SETTINGS_STRINGS = Object.freeze({
 export const AMADEUS_LIVE_STRINGS = Object.freeze({
   title: "Live access",
   intro:
-    "Your storefront takes real bookings once it is live, through a live Amadeus office. Velexis assigns one on its own Amadeus account once the commercial onboarding is done.",
+    "Your storefront takes real bookings once it is live, through Velexis's live flight supply. Velexis sets it up once the commercial onboarding is done.",
   /** What happens after the request, in order. */
   steps: Object.freeze([
     "You send the request here, and Velexis's operations team gets it at once.",
-    "Velexis completes the commercial onboarding with you outside the portal: the contract and your ticketing agreement with Amadeus.",
-    "Velexis assigns a live office: the live connection becomes active and every owner of the OTA gets an e-mail.",
+    "Velexis completes the commercial onboarding with you outside the portal: the contract and your ticketing agreement.",
+    "Velexis sets up your live supply: it starts selling once your OTA goes live, and every owner of the OTA gets an e-mail.",
   ]),
   stepsLabel: "What happens next",
   noteLabel: "Note for Velexis (optional)",
   noteHint:
-    "For example when you want to start selling, or how far your ticketing agreement with Amadeus is. Never enter a password or another secret. At most 1000 characters.",
+    "For example when you want to start selling, or how far your ticketing agreement is. Never enter a password or another secret. At most 1000 characters.",
   submit: "Request live access",
   submitting: "Sending the request…",
   requestedTitle: "Velexis has your request for live access",
   requested:
-    "Velexis completes the commercial onboarding with you (the contract and your ticketing agreement with Amadeus), then assigns a live office. Every owner of the OTA gets an e-mail when the live connection is ready.",
+    "Velexis completes the commercial onboarding with you (the contract and your ticketing agreement), then sets up your live supply. Every owner of the OTA gets an e-mail when your live access is ready.",
   /** Admins and finance members read the section, without the form. */
   ownerOnly: "Only an owner of this OTA can request live access.",
   /** `listPlans` says the OTA's plan has no live mode: no request is offered. */
@@ -1744,9 +1771,9 @@ export const AMADEUS_LIVE_STRINGS = Object.freeze({
   /** `FEATURE_DISABLED`: live mode is off, or the plan has none. */
   notInPlan:
     "Live access is not available for this OTA: its plan does not include live mode, or Velexis has not opened live mode yet.",
-  exists: "This OTA has a live Amadeus connection already. Reload the page to see it.",
+  exists: "This OTA has live access already. Reload the page to see it.",
   accountMissing:
-    "Velexis cannot connect live Amadeus offices yet. Velexis's operations team knows about your request; try again later.",
+    "Velexis cannot set up live supply yet. Velexis's operations team knows about your request; try again later.",
   notActive: "This OTA is not active any more, so it cannot request live access. Reload the page to see why.",
   forbidden:
     "Only owners can request live access, and your role in this OTA does not allow it. Reload the page.",

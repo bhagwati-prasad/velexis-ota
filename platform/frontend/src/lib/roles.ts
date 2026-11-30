@@ -86,7 +86,7 @@ export const OTA_NAV_IDS = [
   "overview",
   "apiKeys",
   "domains",
-  "amadeus",
+  "suppliers",
   "payments",
   "payoutAccount",
   "settlements",
@@ -110,14 +110,15 @@ interface OtaNavRule {
 
 /**
  * When each entry shows. The team entry is team management (scope §1.2 "Invite and manage members"), so only
- * owners and admins get it; billing is "See subscription, plan and invoices"; Amadeus and payments are the
+ * owners and admins get it; billing is "See subscription, plan and invoices"; suppliers and payments are the
  * connection settings.
  */
 const OTA_NAV_RULES: Readonly<Record<OtaNavId, OtaNavRule>> = {
   overview: { path: "", action: "viewOta" },
   apiKeys: { path: "/api-keys", action: "manageApiKeys" },
   domains: { path: "/domains", action: "viewOta" },
-  amadeus: { path: "/amadeus", action: "viewConnections" },
+  // PFE-032: the Amadeus page became the Suppliers page, for the same roles.
+  suppliers: { path: "/suppliers", action: "viewConnections" },
   payments: { path: "/payments", action: "viewConnections" },
   payoutAccount: { path: "/payments/payout-account", action: "viewSettlements", feature: "settlements" },
   settlements: { path: "/payments/settlements", action: "viewSettlements", feature: "settlements" },

@@ -72,7 +72,7 @@ const settings = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/config", () => ({ getConfig: () => settings }));
 
-import AmadeusPage from "@/app/(app)/otas/[tenantId]/amadeus/page";
+import AmadeusPage from "@/app/(app)/otas/[tenantId]/suppliers/page";
 import BillingPage from "@/app/(app)/otas/[tenantId]/billing/page";
 import DomainsPage from "@/app/(app)/otas/[tenantId]/domains/page";
 import OtaLayout from "@/app/(app)/otas/[tenantId]/layout";
@@ -86,6 +86,7 @@ import type { AccountMembership, MilestoneFeatures, TenantRole } from "@/lib/rol
 import { ACCESS_TOKEN_COOKIE } from "@/lib/session";
 import {
   AMADEUS_STRINGS,
+  SUPPLIERS_STRINGS,
   BILLING_STRINGS,
   CONNECTION_STRINGS,
   DNS_CHECK_ERRORS,
@@ -338,6 +339,21 @@ function routes(overrides: Record<string, Route> = {}): void {
     [`GET ${TENANT_PATH}`]: () => json(tenant(), 200),
     [`GET ${ME_PATH}`]: () => json(account(), 200),
     [`GET ${DOMAINS_PATH}`]: () => json({ data: [subdomain()] }, 200),
+    // getSuppliersPage (PFE-032): the OTA's Velexis supply.
+    [`GET ${TENANT_PATH}/suppliers`]: () =>
+      json(
+        {
+          velexis: {
+            environments: [
+              { environment: "test", state: "selling", supplyIds: ["sup_7K2M9Q4W8X3T6P1N"] },
+              { environment: "live", state: "none", supplyIds: [] },
+            ],
+            liveAccess: "unavailable",
+          },
+          ownAccounts: [],
+        },
+        200,
+      ),
     [`GET ${AMADEUS_PATH}`]: () => json({ data: [amadeusConnection()] }, 200),
     [`GET ${PAYMENTS_PATH}`]: () => json({ data: [paymentConnection()] }, 200),
     [`GET ${SUBSCRIPTION_PATH}`]: () => json(subscription(), 200),
@@ -784,8 +800,9 @@ describe("/otas/[tenantId]/amadeus", () => {
   it("[PFE-013 AC2] shows the assigned test office of the Velexis test account [PF-50 AC1]", async () => {
     await openPage("amadeus");
 
+    // PFE-032: the page is the Suppliers page; the card of a connection the list answers stays below its section.
     expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual([
-      AMADEUS_STRINGS.title,
+      SUPPLIERS_STRINGS.title,
     ]);
     const test = card("test");
     expect(test.querySelector("[data-summary]")?.textContent).toBe(
@@ -810,9 +827,9 @@ describe("/otas/[tenantId]/amadeus", () => {
     expect(screen.queryByRole("region", { name: CONNECTION_STRINGS.title("live") })).toBeNull();
 
     // One listAmadeusConnections with the session, next to the layout's one getTenant and the M5 switches of one getMe
-    // (PFE-023); nothing is written.
+    // (PFE-023), and since PFE-032 one getSuppliersPage; nothing is written.
     expect(calledPaths().sort()).toEqual(
-      [`GET ${TENANT_PATH}`, `GET ${AMADEUS_PATH}`, `GET ${ME_PATH}`].sort(),
+      [`GET ${TENANT_PATH}`, `GET ${AMADEUS_PATH}`, `GET ${TENANT_PATH}/suppliers`, `GET ${ME_PATH}`].sort(),
     );
     expectSessionHeaders(calls("GET", AMADEUS_PATH)[0]);
     expectSessionHeaders(calls("GET", ME_PATH)[0]);
@@ -937,13 +954,16 @@ describe("/otas/[tenantId]/amadeus", () => {
     }
     routes({ [`GET ${AMADEUS_PATH}`]: () => json({ data: [] }, 200) });
     await openPage("amadeus");
-    expect(screen.getByText(AMADEUS_STRINGS.empty)).toBeTruthy();
+    // PFE-032: without an own connection the page names no supplier: the empty list adds no line of its own, and the
+    // section "Velexis" stays.
+    expect(screen.queryByText(AMADEUS_STRINGS.empty)).toBeNull();
+    expect(screen.getByRole("region", { name: SUPPLIERS_STRINGS.velexisTitle })).toBeTruthy();
   });
 
   it("sends an ended session to sign-in and back to the Amadeus page, and a lost membership to the not-found page", async () => {
     routes({ [`GET ${AMADEUS_PATH}`]: () => apiError("UNAUTHENTICATED", 401) });
     await expect(AmadeusPage({ params: params() })).rejects.toThrow(
-      `NEXT_REDIRECT /sign-in?next=%2Fotas%2F${TENANT_ID}%2Famadeus`,
+      `NEXT_REDIRECT /sign-in?next=%2Fotas%2F${TENANT_ID}%2Fsuppliers`,
     );
     routes({ [`GET ${AMADEUS_PATH}`]: () => apiError("EMAIL_NOT_VERIFIED", 403) });
     await expect(AmadeusPage({ params: params() })).rejects.toThrow("NEXT_REDIRECT /verify-pending");
@@ -1249,7 +1269,7 @@ describe("the roles of the Amadeus, payments and billing pages", () => {
     }
     // The navigation never links a viewer to them.
     render(<SideNav memberships={[membership("viewer")]} features={FEATURES_OFF} />);
-    for (const label of ["Amadeus", "Payments", "Billing"]) {
+    for (const label of ["Suppliers", "Payments", "Billing"]) {
       expect(screen.queryByRole("link", { name: label })).toBeNull();
     }
   });
@@ -1277,7 +1297,7 @@ describe("the roles of the Amadeus, payments and billing pages", () => {
       cleanup();
     }
     render(<SideNav memberships={[membership("finance")]} features={FEATURES_OFF} />);
-    for (const label of ["Amadeus", "Payments", "Billing"]) {
+    for (const label of ["Suppliers", "Payments", "Billing"]) {
       expect(screen.getByRole("link", { name: label })).toBeTruthy();
     }
   });

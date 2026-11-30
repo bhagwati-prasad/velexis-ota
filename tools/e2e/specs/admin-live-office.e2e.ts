@@ -1,9 +1,10 @@
 // A live office from the request to its release (PAD-015 step 2; platform/docs/flows/amadeus-connection.md §C and
 // §D item 5, PADR-0012 items 5 and 8; scope PF-51, PF-90), project `platform-admin`:
 //
-//   the owner requests live access on the portal's Amadeus page → the admin's dashboard lists the request and links the
-//   OTA's live connection → the admin assigns a live office: the connection is active and the request leaves the
-//   dashboard → the owner gets the e-mail and sees the live connection active → the OTA's own live credentials are
+//   the owner requests live access on the portal's Suppliers page (the Amadeus page until PFE-032) → the admin's
+//   dashboard lists the request and links the OTA's live connection → the admin assigns a live office: the connection is
+//   active and the request leaves the dashboard → the owner gets the e-mail and sees the live supply selling, without
+//   the office id or the supplier (PFE-032) → the OTA's own live credentials are
 //   applied (support/seed.ts), so the Velexis office is `releasing` in the pool → "Release" asks for the confirmation
 //   that no booking with future travel remains and for a reason, and the office is available again
 //
@@ -243,7 +244,12 @@ test.afterAll(async () => {
   }
 });
 
-/** A connection card of the owner's Amadeus page, by its environment ("Live environment"). */
+/** The state of the live environment in the Suppliers page's section "Velexis" (PFE-032). */
+function liveState(): Locator {
+  return ownerPage.locator('[data-velexis-environment="live"] [data-velexis-state]');
+}
+
+/** A card of the owner's own connections on the Suppliers page, by its environment ("Live environment"). */
 function ownerCard(name: "Live environment"): Locator {
   return ownerPage.getByRole("region", { name, exact: true });
 }
@@ -253,26 +259,26 @@ function officeRow(): Locator {
   return adminPage.getByRole("row").filter({ hasText: liveOfficeId });
 }
 
-test("the owner requests live access on the portal's Amadeus page [PAD-015 AC1]", async () => {
-  await ownerPage.goto(`/otas/${owned.ota.id}/amadeus`);
+test("the owner requests live access on the portal's Suppliers page [PAD-015 AC1]", async () => {
+  await ownerPage.goto(`/otas/${owned.ota.id}/suppliers`);
   const section = ownerPage.getByRole("region", { name: "Live access" });
   await expect(section.getByRole("button", { name: "Request live access" })).toBeVisible();
-  await expectAccessible(ownerPage, portalTitle("Amadeus"));
+  await expectAccessible(ownerPage, portalTitle("Suppliers"));
 
   await section.getByLabel("Note for Velexis (optional)").fill("We want to start selling in December.");
   await section.getByRole("button", { name: "Request live access" }).click();
   await expect(section.getByRole("status")).toContainText("Velexis has your request for live access");
 
-  // The live connection waits for an office on the Velexis live account.
+  // The live connection waits for an office on the Velexis live account; the page shows the state only (PFE-032).
   await ownerPage.reload();
-  await expect(ownerCard("Live environment")).toContainText("Velexis live account, no office yet, pending");
+  await expect(liveState()).toHaveText("Being set up by Velexis");
   expect(await amadeusConnectionOf(owned.ota.id, "live")).toEqual({
     status: "pending_verification",
     credentialSource: "velexis",
     defaultOfficeId: null,
     officeIds: [],
   });
-  await expectAccessible(ownerPage, portalTitle("Amadeus"));
+  await expectAccessible(ownerPage, portalTitle("Suppliers"));
 });
 
 test("the dashboard lists the request and links the OTA's live connection, which waits for an office [PAD-015 AC1]", async () => {
@@ -322,14 +328,15 @@ test("the admin assigns the live office: the connection is active and the reques
 test("the owner gets the e-mail and sees the live connection active [PAD-015 AC1]", async () => {
   const link = await waitForLink({
     to: owned.owner.account.email,
-    subject: `Live Amadeus access is ready for ${owned.ota.name}`,
-    path: `/otas/${owned.ota.id}/amadeus`,
+    subject: `Live access is ready for ${owned.ota.name}`,
+    path: `/otas/${owned.ota.id}/suppliers`,
     origin: PORTAL_URL,
   });
   await ownerPage.goto(link.href);
-  await expect(ownerCard("Live environment")).toContainText(
-    `Velexis live account, office ${liveOfficeId}, active`,
-  );
+  // PFE-032: the state of the live supply, never the office id or the supplier.
+  await expect(liveState()).toHaveText("Selling");
+  await expect(ownerPage.getByRole("main")).not.toContainText(liveOfficeId);
+  await expect(ownerPage.getByRole("main")).not.toContainText(/amadeus/i);
   // Live access is granted: the request section is gone.
   await expect(ownerPage.getByRole("region", { name: "Live access" })).toHaveCount(0);
   expect(await amadeusConnectionOf(owned.ota.id, "live")).toEqual({
@@ -338,7 +345,7 @@ test("the owner gets the e-mail and sees the live connection active [PAD-015 AC1
     defaultOfficeId: liveOfficeId,
     officeIds: [liveOfficeId],
   });
-  await expectAccessible(ownerPage, portalTitle("Amadeus"));
+  await expectAccessible(ownerPage, portalTitle("Suppliers"));
 });
 
 test("once the OTA's own live credentials are applied, the Velexis office is releasing in the pool [PAD-015 AC1]", async () => {
@@ -359,7 +366,7 @@ test("once the OTA's own live credentials are applied, the Velexis office is rel
   await expect(ownerCard("Live environment")).toContainText(
     `Your own Amadeus credentials, office ${ownOfficeId}, active`,
   );
-  await expectAccessible(ownerPage, portalTitle("Amadeus"));
+  await expectAccessible(ownerPage, portalTitle("Suppliers"));
 
   // The office pool's releasing live offices (the address the dashboard and the filters write).
   await adminPage.goto("/amadeus/offices?environment=live&status=releasing");

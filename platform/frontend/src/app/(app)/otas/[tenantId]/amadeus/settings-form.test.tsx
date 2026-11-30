@@ -95,7 +95,7 @@ import {
   type AmadeusSettingsState,
   type AmadeusSettingsValues,
 } from "@/app/(app)/otas/[tenantId]/amadeus/actions";
-import AmadeusPage from "@/app/(app)/otas/[tenantId]/amadeus/page";
+import AmadeusPage from "@/app/(app)/otas/[tenantId]/suppliers/page";
 import {
   AUTOMATED_PROCESS_MAX,
   MONITORED_QUEUES_MAX,
@@ -276,6 +276,21 @@ function routes(overrides: Record<string, Route> = {}): void {
   requestScope.next();
   const table: Record<string, Route> = {
     [`GET ${TENANT_PATH}`]: () => json(tenant(), 200),
+    // getSuppliersPage (PFE-032): the OTA's Velexis supply.
+    [`GET ${TENANT_PATH}/suppliers`]: () =>
+      json(
+        {
+          velexis: {
+            environments: [
+              { environment: "test", state: "selling", supplyIds: ["sup_7K2M9Q4W8X3T6P1N"] },
+              { environment: "live", state: "none", supplyIds: [] },
+            ],
+            liveAccess: "unavailable",
+          },
+          ownAccounts: [],
+        },
+        200,
+      ),
     [`GET ${AMADEUS_PATH}`]: () => json({ data: [testConnection()] }, 200),
     [`PATCH ${TEST_PATH}`]: (request) => updated(request, testConnection()),
     [`PATCH ${LIVE_PATH}`]: (request) => updated(request, liveConnection()),
@@ -590,7 +605,7 @@ function resetPlatformApi(): void {
   actionCalls.count = 0;
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
-  navigation.pathname = `/otas/${TENANT_ID}/amadeus`;
+  navigation.pathname = `/otas/${TENANT_ID}/suppliers`;
   navigation.redirect.mockClear();
   navigation.notFound.mockClear();
   nextCache.revalidatePath.mockReset();
@@ -793,7 +808,7 @@ describe("saving the settings", () => {
     expect(formVersion()).toBe("4");
     expect(savedNotice()?.getAttribute("role")).toBe("status");
     expect(summary()).toBeNull();
-    expect(nextCache.revalidatePath).toHaveBeenCalledWith(`/otas/${TENANT_ID}/amadeus`);
+    expect(nextCache.revalidatePath).toHaveBeenCalledWith(`/otas/${TENANT_ID}/suppliers`);
     expect(writes()).toEqual([`PATCH ${TEST_PATH}`]);
     expect(actionCalls.count).toBe(1);
 
@@ -873,7 +888,7 @@ describe("saving the settings", () => {
     await waitFor(() => expect(document.activeElement).toBe(summary()), ACTION_WAIT);
     const reload = within(form()).getByRole("link", { name: STRINGS.reload });
     // A full reload of the page, which shows the settings someone else saved and their version.
-    expect(reload.getAttribute("href")).toBe(`/otas/${TENANT_ID}/amadeus`);
+    expect(reload.getAttribute("href")).toBe(`/otas/${TENANT_ID}/suppliers`);
     expect(field(STRINGS.defaultOfficeLabel).value).toBe(NICE_2);
     expect(queueRows()).toHaveLength(2);
     expect(rowField(queueRows()[1], STRINGS.queueIdLabel).value).toBe("12");
@@ -1422,7 +1437,7 @@ describe("the answers of updateAmadeusConnection", () => {
     for (const code of ["UNAUTHENTICATED", "TOKEN_EXPIRED"]) {
       routes({ [`PATCH ${TEST_PATH}`]: () => apiError(code, 401) });
       await expect(saveAmadeusSettings(IDLE, formData())).rejects.toThrow(
-        `NEXT_REDIRECT /sign-in?next=%2Fotas%2F${TENANT_ID}%2Famadeus`,
+        `NEXT_REDIRECT /sign-in?next=%2Fotas%2F${TENANT_ID}%2Fsuppliers`,
       );
     }
     routes({ [`PATCH ${TEST_PATH}`]: () => apiError("EMAIL_NOT_VERIFIED", 403) });

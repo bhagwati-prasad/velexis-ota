@@ -449,12 +449,10 @@ describe("PUT /v1/tenants/{tenantId}/amadeus-connections/{environment}/credentia
     });
     const submissionCiphertext = pending["secret_ciphertext"] as Buffer;
     expect(submissionCiphertext).toBeInstanceOf(Buffer);
-    // The portal sees the open submission next to the connection it does not change yet.
-    const [waiting] = await listConnections(ota);
-    expect(waiting).toMatchObject({
-      credentialSource: "velexis",
-      pendingSubmission: { id: submissionId, status: "pending", errorCode: null },
-    });
+    // Since PFE-032 the portal's list holds no Velexis connection (PADR-0016 item 1, note of 2026-11-30), so the open
+    // submission is not shown next to it there; it stays open beside the connection it does not change yet.
+    expect(await listConnections(ota)).toEqual([]);
+    expect(await submissionRow(submissionId)).toMatchObject({ status: "pending", error_code: null });
 
     await connectionsQueue.resume();
     const applied = await waitForStatus(submissionId, "applied");
@@ -621,7 +619,7 @@ describe("PUT /v1/tenants/{tenantId}/amadeus-connections/{environment}/credentia
         connection["credentialSource"],
       ]),
     ).toEqual([
-      ["test", "velexis"],
+      // Since PFE-032 the Velexis test connection is not listed; it is untouched (above).
       ["live", "tenant"],
     ]);
   });
@@ -778,11 +776,15 @@ describe("PUT /v1/tenants/{tenantId}/amadeus-connections/{environment}/credentia
     expect(message.Subject).toBe(`Amadeus credentials not verified for ${ota.tenant.name} (test)`);
     expect(message.Text).toContain("(AMADEUS_CREDENTIALS_INVALID)");
 
-    const [connection] = await listConnections(ota);
-    expect(connection).toMatchObject({
-      credentialSource: "velexis",
+    // Since PFE-032 the Velexis connection is not listed; it stays active, and the submission failed.
+    expect(await listConnections(ota)).toEqual([]);
+    expect(await connectionOf(ota.tenant.id, "test")).toMatchObject({
+      credential_source: "velexis",
       status: "active",
-      pendingSubmission: { id: submissionId, status: "failed", errorCode: "AMADEUS_CREDENTIALS_INVALID" },
+    });
+    expect(await submissionRow(submissionId)).toMatchObject({
+      status: "failed",
+      error_code: "AMADEUS_CREDENTIALS_INVALID",
     });
   });
 

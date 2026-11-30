@@ -45,7 +45,7 @@ export function isLivePrecondition(value: unknown): value is LivePrecondition {
 export function preconditionHref(tenantId: string, precondition: LivePrecondition): string {
   switch (precondition) {
     case "supply_live":
-      return otaPath(tenantId, "/amadeus");
+      return otaPath(tenantId, "/suppliers");
     case "payments_live":
       return otaPath(tenantId, "/payments");
     case "payout_account":

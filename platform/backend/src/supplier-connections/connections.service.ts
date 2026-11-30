@@ -5,7 +5,14 @@
 // the commit (architecture §4).
 //
 // The list of `listAmadeusConnections` (PBE-027) moved to AmadeusCredentialsService.listConnections with PBE-053, which
-// adds each connection's pending credential submission.
+// adds each connection's pending credential submission. Since PFE-032 it lists the OTA's own connections only.
+//
+// Since PFE-032 (multi-supplier plan SP-11; the breaking narrowing that the note of 2026-11-30 under PADR-0016 item 1
+// approves, accepted with the owner's go for wave 76 on 2026-11-30, ADR-0030 item 26) both portal operations answer for
+// an OTA's own connection only: a connection of the credential source `velexis` names Velexis's supplier and offices,
+// which an OTA on Velexis supply never sees (ADR-0030 item 18). `updateSettings` therefore locks the OTA's `tenant`
+// connection of the environment, and a Velexis one answers `404 NOT_FOUND` as if there were none, writing nothing; its
+// ticketing defaults and monitored queues are the staff's (`updateVelexisSettings` below, plan A25).
 //
 // `updateSettings` (`updateAmadeusConnection`, PBE-040; owners and admins, `If-Match`) changes the settings the OTA
 // backend applies to Amadeus calls in one environment: the default, queuing and owner offices, the ticketing defaults
@@ -16,8 +23,9 @@
 // 1. The request validation has checked the body against `UpdateAmadeusConnectionRequest` (shapes, the 9-character
 //    office ids, queue numbers 0–99, at most 20 distinct queues, at least one field).
 // 2. One transaction (`runInTransaction`): the tenant's row with `FOR SHARE` (gone, or not visible to members: `404
-//    NOT_FOUND`), so a suspension waits for this change or this change sees it; then the connection of `environment`,
-//    locked and read without the client secret's ciphertext (`404 NOT_FOUND` without one). A stale `If-Match` answers
+//    NOT_FOUND`), so a suspension waits for this change or this change sees it; then the OTA's own (`tenant`)
+//    connection of `environment`, locked and read without the client secret's ciphertext (`404 NOT_FOUND` without one,
+//    also when the environment's connection is a Velexis one, PFE-032). A stale `If-Match` answers
 //    `412 PRECONDITION_FAILED`, a tenant that is not `active` `409 TENANT_NOT_ACTIVE` with `details.status` (PADR-0014
 //    item 5: a suspended OTA's connections are read-only), in this order, as updatePaymentConnection does.
 // 3. Every office id of the body must be one of the connection's `office_ids` (`officeProblems`): the three office
@@ -177,9 +185,9 @@ export class ConnectionsService {
   ) {}
 
   /**
-   * updateAmadeusConnection: replaces the settings `request` sends on the tenant's Amadeus connection of `environment`
-   * when `expectedVersion` is the connection's version, the tenant is `active` and every office id of the body is one
-   * of the connection's offices (see the file header).
+   * updateAmadeusConnection: replaces the settings `request` sends on the tenant's own (`tenant`) Amadeus connection of
+   * `environment` (a Velexis one answers `404 NOT_FOUND`, PFE-032) when `expectedVersion` is the connection's version,
+   * the tenant is `active` and every office id of the body is one of the connection's offices (see the file header).
    */
   async updateSettings(
     membership: TenantMembership,
@@ -193,7 +201,8 @@ export class ConnectionsService {
       if (tenantStatus === undefined || !VISIBLE_STATUSES.has(tenantStatus)) {
         throw new AppError("NOT_FOUND");
       }
-      const current = await this.connections.lockViewForTenant(trx, tenantId, environment);
+      // Only the OTA's own connection (PFE-032): a Velexis one answers 404 as if there were none.
+      const current = await this.connections.lockViewForTenant(trx, tenantId, environment, "tenant");
       if (current === undefined) {
         throw new AppError("NOT_FOUND");
       }

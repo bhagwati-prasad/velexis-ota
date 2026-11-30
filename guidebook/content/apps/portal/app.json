@@ -129,7 +129,7 @@
     },
     {
       "name": "Admin",
-      "can": "Profile, API keys, domains, Amadeus and payment settings, team (agents, finance, viewers); no billing, payout, settlements or go-live"
+      "can": "Profile, API keys, domains, supplier and payment settings, team (agents, finance, viewers); no billing, payout, settlements or go-live"
     },
     {
       "name": "Agent",
@@ -137,7 +137,7 @@
     },
     {
       "name": "Finance",
-      "can": "Overview, domains, Amadeus and payments (read), billing (read), payout account and settlements (read)"
+      "can": "Overview, domains, suppliers and payments (read), billing (read), payout account and settlements (read)"
     },
     {
       "name": "Viewer",
@@ -278,9 +278,15 @@
       "code": "platform/frontend/src/app/(app)/otas/[tenantId]/domains/page.tsx"
     },
     {
+      "route": "/otas/[tenantId]/suppliers",
+      "title": "Suppliers",
+      "purpose": "Since PFE-032: the section Velexis (one state per environment and the supply ids, never a supplier name, office id or host) with the live access request, then the OTA's own connections, their settings and own credentials",
+      "code": "platform/frontend/src/app/(app)/otas/[tenantId]/suppliers/page.tsx"
+    },
+    {
       "route": "/otas/[tenantId]/amadeus",
-      "title": "Amadeus",
-      "purpose": "Connections per environment, settings, live access request, own credentials",
+      "title": "Amadeus (redirect)",
+      "purpose": "Since PFE-032 redirects to /otas/[tenantId]/suppliers; its forms and actions stay in this folder until PFE-033",
       "code": "platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/page.tsx"
     },
     {

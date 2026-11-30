@@ -454,7 +454,7 @@ export function AmadeusSettingsForm({
       {state.reload === true ? (
         <p className="text-sm">
           {/* A full reload, so the page shows the connection as it is now, with its new version. */}
-          <a href={otaPath(tenantId, "/amadeus")} className="font-medium underline underline-offset-4">
+          <a href={otaPath(tenantId, "/suppliers")} className="font-medium underline underline-offset-4">
             {STRINGS.reload}
           </a>
         </p>

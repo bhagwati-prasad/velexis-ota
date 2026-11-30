@@ -23,6 +23,10 @@
 // A platform admin then completes the commercial onboarding outside the system and assigns a live office
 // (`adminAssignAmadeusOffice`, AmadeusOfficesService), which makes the connection `active` and calls `notifyLiveReady`
 // in its transaction: the e-mail `amadeus.live_ready` to every active owner, once per owner and connection version.
+// The e-mail is sent only for a Velexis source (the assignment refuses an OTA with its own live credentials,
+// `tenant_credentials`), so since PFE-032 it names no supplier and no office (ADR-0030 item 18; multi-supplier plan
+// §4.7) and links the portal's Suppliers page; an own connection's e-mails (`connection.credentials_applied`) stay as
+// they are.
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types/platform";
 import { AppError } from "@velexis/errors";
@@ -200,11 +204,12 @@ export class LiveOfficeService {
 
   /**
    * Queues `amadeus.live_ready` in `trx` to every active owner of the OTA a live office was just assigned to (PBE-054
-   * step 2, flows/amadeus-connection.md §C item 3), once per owner and connection version, with the office and a link
-   * to the portal's Amadeus page. The caller's transaction is the assignment's (AmadeusOfficesService.assign).
+   * step 2, flows/amadeus-connection.md §C item 3), once per owner and connection version, with a link to the portal's
+   * Suppliers page and, since PFE-032, without the office: the e-mail names no supplier and no office id. The caller's
+   * transaction is the assignment's (AmadeusOfficesService.assign).
    */
   async notifyLiveReady(trx: PlatformTransaction, assignment: LiveReadyAssignment): Promise<void> {
-    const amadeusUrl = this.outbox.portalLink(`/otas/${assignment.tenantId}/amadeus`);
+    const suppliersUrl = this.outbox.portalLink(`/otas/${assignment.tenantId}/suppliers`);
     for (const owner of await this.connections.activeOwners(trx, assignment.tenantId)) {
       await this.outbox.queue(trx, {
         templateKey: LIVE_READY_TEMPLATE,
@@ -215,8 +220,7 @@ export class LiveOfficeService {
           fullName: owner.full_name,
           tenantName: assignment.tenantName,
           tenantKey: assignment.tenantKey,
-          officeId: assignment.officeId,
-          amadeusUrl,
+          suppliersUrl,
         },
         idempotencyKey: `amadeus_live_ready:${assignment.connectionId}:${assignment.connectionVersion}`,
       });

@@ -111,6 +111,7 @@ const ROUTES = Object.freeze({
   "/otas/[tenantId]/domains": "OTA pages",
   "/otas/[tenantId]/team": "OTA pages",
   "/otas/[tenantId]/amadeus": "OTA connections and money",
+  "/otas/[tenantId]/suppliers": "OTA connections and money",
   "/otas/[tenantId]/payments": "OTA connections and money",
   "/connect/stripe/callback": "OTA connections and money",
   "/otas/[tenantId]/payments/payout-account": "OTA connections and money",
@@ -602,10 +603,17 @@ test("the OTA's overview, set-up page with the test keys revealed, API keys with
   });
 });
 
-test("the OTA's Amadeus, payments (also with Stripe Connect's outcome), payout account, settlements, statement, billing and settings pass axe [PFE-028 AC1, AC2]", async () => {
-  await visit("/otas/[tenantId]/amadeus", otaPath("/amadeus"), "Amadeus", async (target) => {
-    await expect(main(target).getByRole("button", { name: "Save the settings" }).first()).toBeVisible();
+test("the OTA's Suppliers (and the Amadeus page's redirect), payments (also with Stripe Connect's outcome), payout account, settlements, statement, billing and settings pass axe [PFE-028 AC1, AC2]", async () => {
+  // PFE-032: the Suppliers page of an OTA on Velexis supply: its section "Velexis" and the live access request.
+  await visit("/otas/[tenantId]/suppliers", otaPath("/suppliers"), "Suppliers", async (target) => {
+    await expect(main(target).getByRole("region", { name: "Velexis" })).toBeVisible();
   });
+  // The Amadeus page's address redirects to the Suppliers page, which axe has just checked (PFE-032 step 2).
+  const moved = await page.goto(otaPath("/amadeus"));
+  expect(moved?.request().redirectedFrom()?.url()).toBe(`${PORTAL_URL}${otaPath("/amadeus")}`);
+  await expect(page).toHaveURL(`${PORTAL_URL}${otaPath("/suppliers")}`);
+  await expect(page).toHaveTitle(portalTitle("Suppliers"));
+  visited.add("/otas/[tenantId]/amadeus");
   await visit("/otas/[tenantId]/payments", otaPath("/payments"), "Payments", async (target) => {
     await expectHeading(target, "Payments");
   });

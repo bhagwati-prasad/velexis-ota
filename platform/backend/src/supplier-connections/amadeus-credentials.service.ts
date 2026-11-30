@@ -31,9 +31,11 @@
 //
 // The worker's side, the token request and the switch of the connection, is amadeus-credentials.verifier.ts.
 //
-// `listConnections` (`listAmadeusConnections`, PBE-027) answers the OTA's connections without the client secret's
-// ciphertext (`toAmadeusConnection`), each with its `pendingSubmission`: the latest submission of its environment while
-// it is open or after it failed (CredentialSubmissionsService.pendingByEnvironment), so the portal shows a rejection
+// `listConnections` (`listAmadeusConnections`, PBE-027) answers the OTA's own connections (`credential_source =
+// 'tenant'`; since PFE-032 a Velexis connection is not listed: it names Velexis's supplier and offices, which an OTA on
+// Velexis supply never sees, ADR-0030 item 18; the narrowing that the note of 2026-11-30 under PADR-0016 item 1
+// approves) without the client secret's ciphertext (`toAmadeusConnection`), each with its `pendingSubmission`: the
+// latest submission of its environment while it is open or after it failed (CredentialSubmissionsService.pendingByEnvironment), so the portal shows a rejection
 // next to the connection it left untouched. `connectionOf` maps one connection the same way, for the answer of
 // `updateAmadeusConnection` (FIX-W39-PLATFORM, lead decision (2k) of 2026-11-02: every answered connection carries its
 // `pendingSubmission`).
@@ -154,15 +156,17 @@ export class AmadeusCredentialsService {
   }
 
   /**
-   * listAmadeusConnections: the tenant's Amadeus connections, `test` first, read without the secret's ciphertext, each
-   * with its `pendingSubmission` (see the header).
+   * listAmadeusConnections: the tenant's own Amadeus connections, `test` first, read without the secret's ciphertext,
+   * each with its `pendingSubmission`; never a Velexis connection (PFE-032, see the header).
    */
   async listConnections(tenantId: string): Promise<AmadeusConnection[]> {
     const [rows, pending] = await Promise.all([
       this.connections.listForTenant(tenantId),
       this.submissions.pendingByEnvironment(tenantId, "amadeus"),
     ]);
-    return rows.map((row) => toAmadeusConnection(row, pending));
+    return rows
+      .filter((row) => row.credential_source === "tenant")
+      .map((row) => toAmadeusConnection(row, pending));
   }
 
   /** The tenant's connection `row` as the list maps it, with its `pendingSubmission` read now (see the header). */

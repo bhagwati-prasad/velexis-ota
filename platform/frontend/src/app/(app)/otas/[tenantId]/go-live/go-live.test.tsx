@@ -557,7 +557,7 @@ describe("/otas/[tenantId]/go-live: the checklist and the switch", () => {
       expect(within(itemOf(precondition)).getByText(STRINGS.preconditions[precondition].title)).toBeTruthy();
     }
     expect(linksOfChecklist()).toEqual({
-      supply_live: `/otas/${TENANT_ID}/amadeus`,
+      supply_live: `/otas/${TENANT_ID}/suppliers`,
       payments_live: `/otas/${TENANT_ID}/payments`,
       payout_account: `/otas/${TENANT_ID}/payments/payout-account`,
       plan_live_mode: `/otas/${TENANT_ID}/billing`,
@@ -857,7 +857,7 @@ describe("the preconditions", () => {
     for (const text of [words.title, words.text, words.link]) {
       expect(text).not.toMatch(/amadeus|pkfare/i);
     }
-    expect(preconditionHref(TENANT_ID, "supply_live")).toBe(`/otas/${TENANT_ID}/amadeus`);
+    expect(preconditionHref(TENANT_ID, "supply_live")).toBe(`/otas/${TENANT_ID}/suppliers`);
     expect(Object.keys(STRINGS.preconditions)).not.toContain("amadeus_live");
   });
 

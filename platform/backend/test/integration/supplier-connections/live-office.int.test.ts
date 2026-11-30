@@ -395,8 +395,9 @@ describe("requestLiveAmadeus and the live office assignment", () => {
       { v: 1, type: "connection", tenantId: ota.tenant.id },
       { v: 1, type: "amadeus_account", id: live.id },
     ]);
-    // Both owners get the e-mail, once each; the admin and the agent get none.
-    const amadeusUrl = `${t.config.PUBLIC_PORTAL_URL.replace(/\/+$/, "")}/otas/${ota.tenant.id}/amadeus`;
+    // Both owners get the e-mail, once each; the admin and the agent get none. Since PFE-032 it is the neutral one of
+    // a Velexis source: no supplier name and no office id, and the link is the Suppliers page.
+    const suppliersUrl = `${t.config.PUBLIC_PORTAL_URL.replace(/\/+$/, "")}/otas/${ota.tenant.id}/suppliers`;
     expect(await outboxOf(ota.tenant.id, "amadeus.live_ready")).toEqual(
       [ota.owner, ota.secondOwner]
         .sort((a, b) => (a.email < b.email ? -1 : 1))
@@ -406,26 +407,38 @@ describe("requestLiveAmadeus and the live office assignment", () => {
             fullName: owner.full_name,
             tenantName: ota.tenant.name,
             tenantKey: ota.tenant.key,
-            officeId: "OSL1A0101",
-            amadeusUrl,
+            suppliersUrl,
           },
         })),
     );
     const ready = await waitForMessage({
       to: ota.owner.email,
-      subject: `Live Amadeus access is ready for ${ota.tenant.name}`,
+      subject: `Live access is ready for ${ota.tenant.name}`,
       timeoutMs: WAIT_MS,
     });
-    expect(ready.Text).toContain(`Velexis assigned the live Amadeus office OSL1A0101 to your OTA`);
-    expect(ready.Text).toContain(amadeusUrl);
+    expect(ready.Text).toContain(`Velexis has set up live flight supply for your OTA ${ota.tenant.name}`);
+    expect(ready.Text).toContain(suppliersUrl);
+    // [PFE-032 AC3] The rendered e-mail of a Velexis source holds no supplier name and no office id.
+    for (const part of [ready.Subject, ready.Text, ready.HTML]) {
+      expect(part).not.toMatch(/amadeus|pkfare/i);
+      expect(part).not.toContain("OSL1A0101");
+    }
     await waitForMessage({ to: ota.secondOwner.email, timeoutMs: WAIT_MS });
 
-    // The portal lists the live connection as active.
+    // The portal shows the live access as granted on its Suppliers page; since PFE-032 it lists no Velexis
+    // connection.
+    const page = await t.http.get(`/v1/tenants/${ota.tenant.id}/suppliers`).set(await bearer(ota.admin.id));
+    expect(page.status).toBe(200);
+    expectResponseToMatch("getSuppliersPage", page, { document: "platform" });
+    expect((page.body as { velexis: { liveAccess: string } }).velexis.liveAccess).toBe("granted");
+    expect(JSON.stringify(page.body)).not.toContain("OSL1A0101");
     const list = await t.http
       .get(`/v1/tenants/${ota.tenant.id}/amadeus-connections`)
       .set(await bearer(ota.admin.id));
     expect(list.status).toBe(200);
-    expect((list.body as { data: ConnectionBody[] }).data).toEqual([
+    expect((list.body as { data: ConnectionBody[] }).data).toEqual([]);
+    // The connection itself is active, as the platform admin sees it.
+    expect(await connectionsOf(ota.tenant.id)).toEqual([
       expect.objectContaining({ id: waiting.id, environment: "live", status: "active" }),
     ]);
   });
@@ -1079,22 +1092,49 @@ describe("the pendingSubmission of every answered Amadeus connection (FIX-W39-PL
 
     // A newer submission, still open, is what every answer shows from now on.
     const pending = await ownCredentialsSubmission(ota.tenant.id, "live", "pending");
+    // Since PFE-032 the portal's two Amadeus connection operations never answer a Velexis connection: the list holds
+    // none, and its change answers 404 and writes nothing (the success cases run on an own connection below).
     const listed = await t.http
       .get(`/v1/tenants/${ota.tenant.id}/amadeus-connections`)
       .set(await bearer(ota.owner.id));
     expectResponseToMatch("listAmadeusConnections", listed, { document: "platform" });
-    expect(
-      (listed.body as { data: ConnectionBody[] }).data.map((c) => [c.environment, c.pendingSubmission]),
-    ).toEqual([["live", pending]]);
+    expect((listed.body as { data: ConnectionBody[] }).data).toEqual([]);
 
     const [stored] = await connectionsOf(ota.tenant.id);
-    const updated = await t.http
+    const refused = await t.http
       .patch(`/v1/tenants/${ota.tenant.id}/amadeus-connections/live`)
       .set(await bearer(ota.owner.id))
       .set("If-Match", `"${stored?.version ?? 0}"`)
       .send({ monitoredQueues: [] });
+    expectResponseToMatch("updateAmadeusConnection", refused, { document: "platform" });
+    expect([refused.status, (refused.body as { error: { code: string } }).error.code]).toEqual([
+      404,
+      "NOT_FOUND",
+    ]);
+    expect((await connectionsOf(ota.tenant.id))[0]?.version).toBe(stored?.version);
+
+    // The same answers on an OTA's own live connection carry its pendingSubmission, as before.
+    const own = await liveOta();
+    const ownConnection = await insertSupplierConnection(pool, own.tenant, {
+      environment: "live",
+      base_url: "https://travel.api.amadeus.com",
+      status: "active",
+    });
+    const ownPending = await ownCredentialsSubmission(own.tenant.id, "live", "pending");
+    const ownListed = await t.http
+      .get(`/v1/tenants/${own.tenant.id}/amadeus-connections`)
+      .set(await bearer(own.owner.id));
+    expectResponseToMatch("listAmadeusConnections", ownListed, { document: "platform" });
+    expect(
+      (ownListed.body as { data: ConnectionBody[] }).data.map((c) => [c.environment, c.pendingSubmission]),
+    ).toEqual([["live", ownPending]]);
+    const updated = await t.http
+      .patch(`/v1/tenants/${own.tenant.id}/amadeus-connections/live`)
+      .set(await bearer(own.owner.id))
+      .set("If-Match", `"${ownConnection.version}"`)
+      .send({ monitoredQueues: [] });
     expectResponseToMatch("updateAmadeusConnection", updated, { document: "platform" });
-    expect([updated.status, (updated.body as ConnectionBody).pendingSubmission]).toEqual([200, pending]);
+    expect([updated.status, (updated.body as ConnectionBody).pendingSubmission]).toEqual([200, ownPending]);
 
     const disabled = await t.http
       .post(`/v1/admin/tenants/${ota.tenant.id}/connections/amadeus/live/status`)
@@ -1115,11 +1155,14 @@ describe("the pendingSubmission of every answered Amadeus connection (FIX-W39-PL
   });
 
   it("[FIX-W39-PLATFORM AC7] shows each environment's own latest submission, and none once it was applied", async () => {
-    const test = await velexisAccount("test");
-    const live = await velexisAccount("live");
+    // Since PFE-032 the portal lists the OTA's own connections only, so both are own connections.
     const ota = await liveOta();
-    await insertSupplierConnection(pool, ota.tenant, { ...velexisSource(test), status: "active" });
-    await insertSupplierConnection(pool, ota.tenant, { ...velexisSource(live), status: "active" });
+    await insertSupplierConnection(pool, ota.tenant, { status: "active" });
+    await insertSupplierConnection(pool, ota.tenant, {
+      environment: "live",
+      base_url: "https://travel.api.amadeus.com",
+      status: "active",
+    });
     const testFailed = await ownCredentialsSubmission(ota.tenant.id, "test", "failed");
     await ownCredentialsSubmission(ota.tenant.id, "live", "failed");
     // The latest live submission was applied: nothing is pending there any more.
