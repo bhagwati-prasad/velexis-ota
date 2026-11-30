@@ -267,7 +267,12 @@ follows the roles of `adminGetMe`: a holder who is no platform admin sees the se
 admin without the role every other section, and a person with both all of them. "Reconciliation" has no entry until
 PAD-022 and PAD-023 add its pages, so such a holder's menu is empty and `/` says that the area is not built yet (it will
 go on to the section's first entry). Every other admin call answers such a holder `403 FORBIDDEN`
-(`platform_admin_required`), so a page outside the menu shows "You do not have permission to do this."
+(`platform_admin_required`), so a page outside the menu shows "You do not have permission to do this." The buttons
+"Grant the reconciliation role" and "Revoke the role" are the task block's own words; the other words of the role's
+dialogs, the column "Roles", the caption and refusal texts, the landing page's words, the section's place (last), an
+answer without roles read as a platform admin, the landing found by the dashboard's `403 platform_admin_required` and
+the admin revoke's description for a holder are Proposed (lead), made after the owner's go for wave 75 and named in
+the wave's report, where the owner may change it.
 
 | Action | Reason | Step-up | Refused when |
 |---|---|---|---|

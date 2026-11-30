@@ -161,12 +161,17 @@ connection's [[account-mode]] is `velexis`, `connect_standard` or `api_keys`.
 | Endpoint | Try | Should happen |
 |---|---|---|
 | `GET …/amadeus-connections`, `PATCH …/amadeus-connections/{environment}` | Default office not in `office_ids` | Masked reads (owner/admin/finance); validation of offices and queues |
+| `GET …/suppliers` (`getSuppliersPage`, since PBE-085; the portal page is PFE-032's) | As finance; as a member of another OTA; `FEATURE_OWN_AMADEUS` off, then on; after the live request | Read by owner, admin and finance (the roles of `listAmadeusConnections`; another OTA's member gets `404`); `velexis.environments` holds one entry for `test` and one for `live`, each with a `state` (`selling`, `pending`, `off` or `none`, by the rule of the onboarding item `supply_test` and the go-live precondition `supply_live`, on the OTA's `velexis` connections only) and the current `supplyIds` of their sources; `velexis.liveAccess` is `requestable`, `requested`, `granted` or `unavailable` by the rules of `requestLiveAmadeus`; `ownAccounts` lists Amadeus only while `FEATURE_OWN_AMADEUS` is on; no supplier name, office id, host or account id anywhere in `velexis`; writes nothing |
 | `POST …/amadeus-connections/live/request` | On `early_access`; twice | Owner only, `live_switch`; a plan without `limits.liveMode` (`early_access`) `403 FEATURE_DISABLED`; `202` writes a `pending_verification` live connection that waits for an admin office (dashboard `liveOfficeRequests`); the second request `409 CONFLICT live_connection_exists` |
 | `PUT …/amadeus-connections/{environment}/credentials` | Wrong secret | Step-up, `own_amadeus`; `202` [[credential-submission]] that ends `failed` without touching the working connection |
 | `GET …/credential-submissions/{submissionId}` | Poll | `pending` → `verifying` → `applied`/`failed` |
 | `GET …/payment-connections`, `PATCH …/payment-connections/{environment}` | Descriptor `ab`, `a`, `ACME-TRAVEL`, `ÅSE` | Suffix of 2-22 ASCII letters, digits and spaces, starting with a letter or digit, with at least one letter: `ab` is saved; `a`, `-`, `&`, `.`, accents and `< > \ ' " *` answer `400 VALIDATION_FAILED` (the column CHECK `^[A-Za-z0-9][A-Za-z0-9 .&-]{1,21}$` is looser) |
 | `POST …/stripe-connect/start`, `POST /v1/payment-connections/stripe-connect/callback` | Reuse the `state` | Step-up, `own_stripe`; state kept 10 min in `stripe:oauth:<sha256>`; second use refused |
 | `PUT …/payment-connections/{environment}/api-keys`, `POST …/use-velexis` | Test keys for live | Verified by the worker; webhook URL `<PUBLIC_OTA_API_URL>/webhooks/stripe/c/<ppc_id>`; use-velexis is owner only |
+
+The Suppliers page is PADR-0020 item 11, accepted with the owner's go for wave 75 on 2026-11-29; the path of
+`getSuppliersPage`, its member names, the `state` and `liveAccess` values and the order of the supply ids are
+Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it.
 
 ### Billing and settlements (portal) — `repo:platform/backend/src/billing`, `repo:platform/backend/src/settlements`
 
@@ -299,7 +304,7 @@ Access is decided in this order: [[operation-scope]] guard → [[mandatory-mfa]]
 |---|---|---|---|---|---|
 | Overview, onboarding, members list, open console, leave | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Edit profile, API keys, domains | ✓ | ✓ | | | |
-| See connections (masked) | ✓ | ✓ | ✓ | | |
+| See connections (masked) and, since PBE-085, the Suppliers page (`getSuppliersPage`) | ✓ | ✓ | ✓ | | |
 | Change connections, enter credentials (step-up) | ✓ | ✓ | | | |
 | Invite / manage agent, finance, viewer | ✓ | ✓ | | | |
 | Grant or remove owner/admin (owner grant: step-up) | ✓ | | | | |
@@ -326,7 +331,7 @@ A [[platform-admin-account]] is an account with `is_platform_admin`; the admin g
 on every request, and since PBE-091 the account's current [[reconciliation-role]] row on every request that needs it
 (any caller but a platform admin on a `platform_admin` operation), so a revoke acts on the next request. The new operations' paths, tags, answers, audit actions and refusal reasons of PBE-080, PBE-082, PBE-081
 and PBE-091 are Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner
-may change it.
+may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
 
 ## Bug-hunting checklist
 

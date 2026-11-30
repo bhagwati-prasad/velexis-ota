@@ -38,7 +38,7 @@
     {
       "from": "pending",
       "to": "failed",
-      "label": "supplier error"
+      "label": "no called source answered"
     },
     {
       "from": "completed",

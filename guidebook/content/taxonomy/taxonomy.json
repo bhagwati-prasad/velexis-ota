@@ -243,7 +243,7 @@
         {
           "id": "travel-content",
           "label": "Travel content and Amadeus",
-          "description": "Everything that comes from Amadeus: access and rate limits, flight search and pricing, and the supplier log and queues.",
+          "description": "Everything that comes from Amadeus: access and rate limits, the ingestion engine between business code and the suppliers, flight search and pricing, and the supplier log and queues.",
           "apps": ["ota-api", "storefront", "ota-admin"],
           "children": [
             {
@@ -252,6 +252,13 @@
               "description": "The Amadeus Enterprise operations, cached OAuth tokens, call rate limits and the remark Velexis writes into orders.",
               "apps": ["ota-api"],
               "terms": ["amadeus-enterprise", "amadeus-token-cache", "rate-limit-bucket", "velexis-remark"]
+            },
+            {
+              "id": "supply-engine",
+              "label": "Ingestion engine",
+              "description": "The supply registry, the adapters, the readers of stored offers and snapshots, and the engine that search, pricing and the booking sync go through.",
+              "apps": ["ota-api"],
+              "terms": ["ingestion-engine"]
             },
             {
               "id": "flight-shopping",

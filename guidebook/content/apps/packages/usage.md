@@ -160,7 +160,12 @@ The catalogue is generated: 74 OTA codes plus 29 platform-only codes (52 in the 
 
 Helpers you will meet in every backend test: [[test-roles]] (`db.urlFor("ota")`), [[use-redis]] (Redis database
 `1 + VITEST_POOL_ID % 15`), [[fake-clock]], `defineBuilder`, [[expect-response-to-match]], [[mailpit]]
-(`waitForMessage`, `uniqueEmail`), `startAmadeusStub` + `stubScenario`, [[signed-stripe-event]].
+(`waitForMessage`, `uniqueEmail`), `startAmadeusStub` + `stubScenario`, [[signed-stripe-event]], and since X-075 the
+supply rows (`insertVelexisAmadeusAccount`, `insertConnectionWithSource`, `switchConnectionSource`,
+`insertSupplySource`): no test or end-to-end harness file writes `platform.amadeus_accounts` or
+`platform.supplier_connections` inline any more, so each such row gets its [[supply-source]] and supply id as the
+platform writes them (a platform test that pins a row without a source passes `supply_source_id: null` to its
+builder).
 
 ### Half B — the tools
 

@@ -7,7 +7,7 @@
     {
       "title": "Write the file",
       "actor": "Developer",
-      "body": "The next free number of the right folder: `platform/backend/migrations/platform/NNNN_<name>.sql`, `…/reference/`, or `ota/backend/migrations/tenant/NNNN_<name>.sql` (tenant `0006` is reserved for OBE-105, so the tenant set goes on after `0009`). First line `-- velexis:phase expand|migrate|contract`, then `-- <description>`. No BEGIN/COMMIT. `CREATE INDEX CONCURRENTLY` needs `-- velexis:no-transaction` and `IF NOT EXISTS`.",
+      "body": "The next free number of the right folder: `platform/backend/migrations/platform/NNNN_<name>.sql`, `…/reference/`, or `ota/backend/migrations/tenant/NNNN_<name>.sql` (tenant `0006` is reserved for OBE-105, so the tenant set goes on after `0010` and the next free tenant number is `0011`; the next free platform number is `0010`). First line `-- velexis:phase expand|migrate|contract`, then `-- <description>`. No BEGIN/COMMIT. `CREATE INDEX CONCURRENTLY` needs `-- velexis:no-transaction` and `IF NOT EXISTS`.",
       "expect": "File names match `^\\d{4}_[a-z0-9_]+\\.sql$`."
     },
     {

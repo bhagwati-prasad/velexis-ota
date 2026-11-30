@@ -121,11 +121,11 @@ seq-search-price
 
 | Endpoint | Try | Should happen |
 |---|---|---|
-| `POST /v1/flight-searches` | `mode: simple` MAD→PAR; `ZZZ`; `resultOptions.async: true`; the same search twice within 30 s | `201` [[flight-search]] with up to 150 offers (`search_defaults.maxResults` 1-250 overrides it; console scope always asks for 250); zero offers; `403 FEATURE_DISABLED`; the second answers the same search (single flight `t:…:search:<sha256>`) |
+| `POST /v1/flight-searches` | `mode: simple` MAD→PAR; `ZZZ`; `resultOptions.async: true`; the same search twice within 30 s | Since OBE-115 through the [[ingestion-engine]], one `flight_search_sources` row per source (`SELECT supplier, outcome FROM tenant_demo.flight_search_sources WHERE search_id = 'srch_…';` → `amadeus`, `ok`); `201` [[flight-search]] with up to 150 offers (`search_defaults.maxResults` 1-250 overrides it; console scope always asks for 250); zero offers; `403 FEATURE_DISABLED`; the second answers the same search (single flight `t:…:search:<sha256>`) |
 | `GET /v1/flight-searches/{id}`, `/offers` | Filters `stops`, `carriers`, `maxPrice`, `departureWindow`, `refundable`, `sort`, `cursor` | SQL over stored offers, no Amadeus call; `/offers` answers `409 SEARCH_NOT_COMPLETED` for a pending or failed search and `410 SEARCH_EXPIRED` after `expires_at`, while `GET …/{id}` keeps answering `200` with `status: expired` |
 | `GET /v1/flight-offers/{offerId}` | An expired offer | `200` [[flight-offer]] with selling prices only; `410 OFFER_EXPIRED` |
 | `POST /v1/flight-offers/{offerId}/upsells` | Same body twice | [[branded-fare-upsell]] stored as offers `origin = upsell`; second answer `cached: true`; stub `sold-out` → `409 SOLD_OUT` |
-| `POST /v1/priced-offers` | Two offers of different searches; `X-Stub-Scenario: price-changed` | `201` [[priced-offer]]; `422 OFFER_COMBINATION_INVALID`; `priceChanged: true` with old and new totals |
+| `POST /v1/priced-offers` | Two offers of different searches; two offers of different supply sources; `X-Stub-Scenario: price-changed` | `201` [[priced-offer]]; `422 OFFER_COMBINATION_INVALID` (`details.reason` `different_search`); since OBE-120 `422 OFFER_COMBINATION_INVALID` (`different_source`) before any supplier call; `priceChanged: true` with old and new totals |
 | `GET /v1/priced-offers/{id}`, `/ancillaries`, `/fare-rules` | Ancillaries for an expired priced offer | Bags/services catalogue and fare rules from the stored Flight Offers Price answer (Amadeus only when not stored); `410 OFFER_EXPIRED` |
 
 ### Checkout and payments — `repo:ota/backend/src/checkout/checkout.controller.ts`, `repo:ota/backend/src/payments/payments.controller.ts`
@@ -257,11 +257,11 @@ with the booking's id and stored value only, and one [[staff-alert]] (`staff.man
 supplier) per booking and UTC day. The five lists (`TICKETING_SUPPLIERS`, `BOOKING_SYNC_SUPPLIERS`,
 `RECONCILE_SUPPLIERS`, `CANCELLATION_CHECK_SUPPLIERS`, `ISSUANCE_AFTER_PAYMENT_SUPPLIERS`), `REGISTERED_SUPPLIERS`,
 the log line's name and the alert's kind, key and text are Proposed (lead), made after the owner's go for wave 74 and
-named in the wave's report, where the owner may change it. Since OBE-145 the Amadeus ticketing retries and the
-reconciliation are fenced twice: the ticketing scan's retry branch and the reconcile scan's adoption and bookings to
-decide carry an Amadeus predicate in their SQL, which no supplier list widens, and tenant migration 0010's CHECK
-`bookings_supplier_fence_ck` refuses an Amadeus order id, a retry time or a reconciliation window on a booking of any
-other supplier (`repo:ota/docs/data-model.md` §3.14).
+named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep
+the proposals"). Since OBE-145 the Amadeus ticketing retries and the reconciliation are fenced twice: the ticketing
+scan's retry branch and the reconcile scan's adoption and bookings to decide carry an Amadeus predicate in their SQL,
+which no supplier list widens, and tenant migration 0010's CHECK `bookings_supplier_fence_ck` refuses an Amadeus order
+id, a retry time or a reconciliation window on a booking of any other supplier (`repo:ota/docs/data-model.md` §3.14).
 
 ### CLI — `repo:ota/backend/src/cli.ts`
 
@@ -382,6 +382,17 @@ Payments must keep `amount_refunded ≤ amount_captured ≤ amount`. Airline-car
 the same transaction (`SELECT type, actor_type, status_from, status_to, created_at FROM tenant_demo.booking_events WHERE
 booking_id = 'bkg_…' ORDER BY created_at;`). A booking stuck `pending` without `reconcile_until` for more than 2 minutes
 should be adopted by the scan.
+```
+
+```bug-hunt
+**The supplier fence (OBE-145, tenant migration 0010).** On a local database only, try
+`UPDATE tenant_demo.bookings SET supplier = 'fake' WHERE id = 'bkg_…';` on a booking that has an `amadeus_order_id`, a
+`ticketing_next_attempt_at` or a `reconcile_until`: expect a check violation (`23514`) of `bookings_supplier_fence_ck`
+and no change.
+`SELECT conrelid::regclass, convalidated FROM pg_constraint WHERE conname = 'bookings_supplier_fence_ck';` lists every
+tenant schema's `bookings`, validated. The ticketing scan's retry branch and the reconcile scan's adoption and bookings
+to decide take a booking only when its `supplier` is `amadeus`, whatever list a job passes (the ticketing scan's branch
+of abandoned claims keeps its supplier list alone).
 ```
 
 ```bug-hunt

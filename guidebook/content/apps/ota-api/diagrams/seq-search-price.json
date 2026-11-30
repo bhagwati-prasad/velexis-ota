@@ -2,7 +2,7 @@
   "id": "seq-search-price",
   "type": "sequence",
   "title": "Search, list, upsell and price",
-  "caption": "flights.search → flights.listResults → flights.getOffer → flights.upsell → flights.price (ota/docs/flows/search-and-price.md, src/shopping). Selling prices come from the pricing engine; customer scope never sees net amounts.",
+  "caption": "flights.search → flights.listResults → flights.getOffer → flights.upsell → flights.price (ota/docs/flows/search-and-price.md, src/shopping). Since OBE-115 the search and since OBE-120 the price go through the ingestion engine (src/supply/engine) to the Amadeus adapter; the upsell still calls the Amadeus client. Selling prices come from the pricing engine; customer scope never sees net amounts.",
   "actors": [
     { "id": "c", "label": "Storefront / SDK", "kind": "user" },
     { "id": "api", "label": "OTA API (shopping)", "kind": "api" },
@@ -26,14 +26,14 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "Flight Offers Search (max = search_defaults.maxResults, default 150, 30 s timeout)",
+      "label": "Flight Offers Search through the engine: every source that is on at once, each within its own deadline (Amadeus: the client's 30 s; max = search_defaults.maxResults, default 150)",
       "kind": "call"
     },
     { "from": "ama", "to": "api", "label": "offers + dictionaries", "kind": "return" },
     {
       "from": "api",
       "to": "pg",
-      "label": "supplier_requests row; markup_rules + fee_rules → flight_searches (completed) + flight_offers (net, markup, selling)",
+      "label": "supplier_requests row; markup_rules + fee_rules → flight_searches (completed) + one flight_search_sources row per source + flight_offers (supplier, net, markup, selling)",
       "kind": "call"
     },
     {
@@ -41,7 +41,7 @@
       "to": "c",
       "label": "201 FlightSearch (srch_…, resultCount, facets)",
       "kind": "return",
-      "note": "No offers: 201 with zero. Timeout: 504 SUPPLIER_TIMEOUT, search failed. No connection: 424 SUPPLIER_NOT_CONFIGURED."
+      "note": "No offers: 201 with zero. No called source answered: the first failing source's error (a timeout: 504 SUPPLIER_TIMEOUT), search failed. No connection: 424 SUPPLIER_NOT_CONFIGURED."
     },
     {
       "from": "c",
@@ -74,7 +74,12 @@
       "label": "POST /v1/priced-offers {offerIds, include: bags, creditCardFees, detailedFareRules}",
       "kind": "call"
     },
-    { "from": "api", "to": "ama", "label": "Flight Offers Price", "kind": "call" },
+    {
+      "from": "api",
+      "to": "ama",
+      "label": "Flight Offers Price through the engine's Price action, to the source the offers' rows name (offers of two sources: 422 OFFER_COMBINATION_INVALID, different_source, before any call)",
+      "kind": "call"
+    },
     {
       "from": "api",
       "to": "pg",

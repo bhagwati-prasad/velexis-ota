@@ -63,7 +63,13 @@ components-packages
 - **api-types** holds the generated OpenAPI types, the [[operations-index]] used by route-parity and SDK-parity
   tests and the OTA scope guard, and the hand-written [[job-envelope]] contracts with Ajv validators.
 - **testing** is dev-only: [[test-template-database]], [[test-roles]], [[use-redis]], [[fake-clock]], builders,
-  [[expect-response-to-match]], [[mailpit]], the in-process [[amadeus-stub]] and [[signed-stripe-event]].
+  [[expect-response-to-match]], [[mailpit]], the in-process [[amadeus-stub]] and [[signed-stripe-event]]. Since X-075
+  it also holds the supply rows (`repo:packages/testing/src/supply-rows.ts`: `insertVelexisAmadeusAccount`,
+  `insertConnectionWithSource`, `switchConnectionSource`, `insertSupplySource`), which write a Velexis Amadeus account
+  or a supplier connection with its [[supply-source]] and first supply id in one statement, as the platform writes them
+  and as platform migration `0008`'s triggers allow; both backends' tests, the OTA load test and the e2e harness use
+  them (the two dev seeds write the same rows with their own backend's code). The names are Proposed (lead), made after
+  the owner's go for wave 75 and named in the wave's report, where the owner may change it.
 
 ```diagram
 components-tools
@@ -354,6 +360,7 @@ ADR-0015's levels: unit (`*.test.ts`), integration (`test/integration/**/*.int.t
 | Job fixtures shared by both backends | `repo:packages/api-types/fixtures/jobs` |
 | Test database template, clone, drop | `repo:packages/testing/src/vitest-global-setup.ts`, `repo:packages/testing/src/test-database.ts` |
 | Test role logins (must equal `.env.example`) | `repo:packages/testing/src/roles.ts` |
+| Supplier rows with their supply source in tests and seeds (X-075) | `repo:packages/testing/src/supply-rows.ts`, `repo:platform/backend/test/builders/platform-rows.ts`, `repo:ota/backend/test/builders/platform-rows.ts` |
 | Reference rows of the test template | `REFERENCE_FIXTURE` in `repo:packages/testing/src/test-database.ts` |
 | Response check (Ajv strictness, annotations) | `repo:packages/testing/src/openapi-response.ts` |
 | Mailpit matching / timeouts | `repo:packages/testing/src/mailpit.ts` |

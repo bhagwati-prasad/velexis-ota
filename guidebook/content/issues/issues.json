@@ -12,7 +12,7 @@
       "ota/backend/src/console/console-booking-actions.service.ts:1962-1963",
       "ota/backend/src/console/pnr-import.service.ts:1443",
       "ota/backend/src/console/console-booking-actions.service.ts:947-952",
-      "ota/backend/src/supply/adapters/amadeus/order-reader.ts:304",
+      "ota/backend/src/supply/adapters/amadeus/order-reader.ts:305",
       "ota/backend/src/supply/supplier-requests.repository.ts:379",
       "packages/logger/src/redact-payload.ts:8-19"
     ],

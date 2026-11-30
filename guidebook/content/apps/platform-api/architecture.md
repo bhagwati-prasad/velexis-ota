@@ -43,7 +43,7 @@ Modules are layered; a module imports only lower layers, and cross-module use ca
 | 1 | `MembershipsModule` (`src/memberships/`) | `tenant_memberships`, `tenant_invitations` | Members, role matrix, invitations, console token |
 | 1 | `ApiKeysModule` (`src/api-keys/`) | `api_keys` | Generate, create, roll, revoke, usage flush |
 | 1 | `DomainsModule` (`src/domains/`) | `tenant_domains` | Sub-domain, custom domains, DNS checks, TLS probe, [[on-demand-tls]] ask |
-| 1 | `SupplierConnectionsModule` (`src/supplier-connections/`) | `amadeus_accounts`, `amadeus_offices`, `supplier_connections`, `supply_sources`, `supply_source_ids`, `supplier_environments`, `tenants.supply_daily_limit_minor` | [[velexis-amadeus-account]], [[office-pool]], tenant connections, verification, the staff settings of a Velexis connection (PBE-105); `supply-selling.ts` (PBE-086) holds the rule "a [[supply-source]] of the OTA sells" (connection, `supplier_environments`, `supply_sources`) that the onboarding and go-live repositories put in their queries; the global switch of a supplier and the stop of a Velexis source (PBE-081: `supplier-switches.service.ts`, and `supply-source-stops.ts`, the one stop function that staff, the wallet watch and a balance refusal share); the supply ids (PBE-080: `supply-sources.service.ts` writes a new Velexis Amadeus account's source and an own connection's source, each with its first id, and `supply-ids.service.ts` the rotation and the look-up); the per-tenant switch and the daily limit (PBE-082: `tenant-supply.service.ts`) |
+| 1 | `SupplierConnectionsModule` (`src/supplier-connections/`) | `amadeus_accounts`, `amadeus_offices`, `supplier_connections`, `supply_sources`, `supply_source_ids`, `supplier_environments`, `tenants.supply_daily_limit_minor` | [[velexis-amadeus-account]], [[office-pool]], tenant connections, verification, the staff settings of a Velexis connection (PBE-105); `supply-selling.ts` (PBE-086) holds the rule "a [[supply-source]] of the OTA sells" (connection, `supplier_environments`, `supply_sources`) that the onboarding and go-live repositories put in their queries; the global switch of a supplier and the stop of a Velexis source (PBE-081: `supplier-switches.service.ts`, and `supply-source-stops.ts`, the one stop function that staff, the wallet watch and a balance refusal share); the supply ids (PBE-080: `supply-sources.service.ts` writes a new Velexis Amadeus account's source and an own connection's source, each with its first id, and `supply-ids.service.ts` the rotation and the look-up); the per-tenant switch and the daily limit (PBE-082: `tenant-supply.service.ts`); the server side of the portal's Suppliers page (PBE-085: `suppliers-page.service.ts`, `getSuppliersPage`, a read that writes nothing; PFE-032 builds the page) |
 | 1 | `PaymentConnectionsModule` (`src/payment-connections/`) | `payment_provider_connections` | Velexis mode, [[stripe-connect-standard]], API-key mode, Connect events |
 | 1 | `BillingModule` (`src/billing/`) | `plans`, `billing_customers`, `billing_customer_attempts`, `subscriptions`, `invoices` | Plans, Stripe Billing gateway, Checkout, Customer Portal |
 | 1 | `SettlementsModule` (`src/settlements/`) | `settlements`, `settlement_lines`, `tenant_payout_accounts` | Statement generation, review, payout accounts |
@@ -74,7 +74,8 @@ platform-er
   Velexis's wallet, `tenants.supply_daily_limit_minor`, 0 by default), repeatable `R__ota_read_access.sql`; the next
   free number is `0010`; the four triggers of `0008` with their names and the fixed columns of a source, and the
   column, type and bound of `0009`, are Proposed (lead), made after the owner's go for wave 74 and named in the wave's
-  report, where the owner may change it) and the structure of `reference`
+  report, where the owner may change it; 2026-11-29: accepted with the owner's go for wave 75 ("keep the
+  proposals")) and the structure of `reference`
   (`repo:platform/backend/migrations/reference`; data loaded by `pnpm db:seed:reference`). It reads
   `reference.currencies`, `countries`, `time_zones`. It has **no** privilege on tenant schemas - `tenantTx` belongs to
   the OTA backend. Generated Kysely types:
@@ -312,7 +313,8 @@ settlement-states
   `x-also-scopes: [platform_reconciliation]`) and `platform_reconciliation` operations (none yet), and gets `403
   FORBIDDEN` (`platform_admin_required`) on every other admin operation; a platform admin without the role gets `403`
   (`reconciliation_role_required`) on a `platform_reconciliation` one (the marking and both reasons are Proposed
-  (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it);
+  (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it;
+  2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"));
   `InternalOnlyGuard` answers `404` unless the request is from loopback without `X-Forwarded-For`;
   `StripeSignatureGuard` checks the raw body. Then [[mandatory-mfa]], `TenantRoleGuard` (`404` for non-members),
   `FeatureGuard`, `RecentMfaGuard` ([[step-up]], 15 min). Code: `repo:platform/backend/src/common/auth`. Three step-ups
@@ -410,6 +412,7 @@ and a cached-row mutation needs a row in the invalidation coverage test.
 | Supply ids: the generator, new sources, the rotation, the look-up | `repo:platform/backend/src/common/ids.ts` (`supplyIdOf`, `SUPPLY_ID_PATTERN`), `repo:platform/backend/src/supplier-connections/supply-sources.service.ts`, `repo:platform/backend/src/supplier-connections/supply-ids.service.ts`, `repo:platform/backend/src/admin/admin-supply.controller.ts`; guards `repo:platform/backend/migrations/platform/0008_guard_supply_sources.sql` |
 | The global switch of a supplier, the stop of a Velexis source | `repo:platform/backend/src/supplier-connections/supplier-switches.service.ts`, `repo:platform/backend/src/supplier-connections/supply-source-stops.ts`, `repo:platform/backend/src/admin/admin-suppliers.controller.ts` |
 | The per-tenant switch of a source, the daily limit | `repo:platform/backend/src/supplier-connections/tenant-supply.service.ts`, `repo:platform/backend/src/supplier-connections/tenant-supply.repository.ts`, `repo:platform/backend/src/admin/admin-tenants.controller.ts` |
+| The portal's Suppliers page (`getSuppliersPage`: the Velexis section's state per environment, the supply ids, the live access, the own accounts) | `repo:platform/backend/src/supplier-connections/suppliers-page.service.ts`, `repo:platform/backend/src/supplier-connections/connections.controller.ts`, `repo:platform/backend/src/memberships/tenant-roles.ts` |
 | The reconciliation role: grant, revoke, who may call what | `repo:platform/backend/src/admin/admin-accounts.service.ts`, `repo:platform/backend/src/common/auth/admin-auth.guard.ts`, `repo:platform/backend/src/admin/admin-auth.service.ts` |
 | Admin dashboard, queue views | `repo:platform/backend/src/admin/admin-dashboard.service.ts`, `repo:platform/backend/src/admin/queue-inspector.ts`, `repo:platform/backend/src/admin/admin-jobs.service.ts` |
 | Schedules and queues | `repo:platform/backend/src/common/queues/scheduler.registry.ts`, `repo:platform/backend/src/common/queues/queue-names.ts`, `repo:platform/backend/src/common/queues/maintenance.processor.ts` |
