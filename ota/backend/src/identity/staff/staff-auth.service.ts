@@ -56,6 +56,9 @@
 // `403 FEATURE_DISABLED`, so the answer always agrees with the gate. Read on every answer, through the same cached
 // connection row (`conn:amadeus:<tenantId>:<env>`) as `supplier`; a `503` of the platform tables fails the answer, as
 // the connection's own read does.
+// 2026-11-30 (OBE-138): `AmadeusTools.supplierTools` asks the own-account guard of the Amadeus tools class
+// (src/supply/tools/amadeus-tool-calls.ts, `ownAccount`), the gate's one rule; the connection's parser and the office
+// id pattern of `supplier` come through that file too, so this file imports nothing from the adapter folder (X-060).
 //
 // Permissions follow the role matrix of scope §1.3 (`ROLE_PERMISSIONS`); `environments` is `["test"]`, or
 // `["test", "live"]` for a live tenant (`storefront_environment = live`) and a role other than `viewer` (point 5).
@@ -75,7 +78,6 @@ import { ConfigService } from "@nestjs/config";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { parseAmadeusConnection, AMADEUS_OFFICE_ID } from "../../supply/adapters/amadeus/connection-resolver";
 import { AmadeusTools, type SupplierTool } from "../../console/amadeus-tools.guard";
 import { assertRoleEnvironment, environmentsOf, permissionsOf } from "../../common/auth/roles";
 import { Clock } from "../../common/clock";
@@ -88,6 +90,7 @@ import { IdGenerator } from "../../common/ids";
 import type { SharedConfig } from "../../config";
 import { staffActionRow, type StaffActionActor } from "../../console/staff-actions.writer";
 import { primaryStorefrontHost, storefrontOrigins } from "../../notifications/storefront-host";
+import { AMADEUS_OFFICE_ID, parseAmadeusConnection } from "../../supply/tools/amadeus-tool-calls";
 import { PlatformCache } from "../../tenancy/platform-cache";
 import {
   PlatformReadRepository,

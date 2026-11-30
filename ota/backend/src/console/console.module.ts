@@ -44,6 +44,19 @@
 // request with IdentityModule's StaffTokens (the only reason this module imports IdentityModule); it is exported, as
 // the module is global, so that AmadeusToolsGuard also runs on HttpModule's 501 routes and the staff sessions answer
 // `ConsoleTenant.supplierTools` by the same rule (identity/staff/staff-auth.service.ts).
+//
+// 2026-11-30 (OBE-138): the Amadeus tools class (src/supply/tools/amadeus-tool-calls.ts) is the console's one door to
+// the Amadeus client for the Amadeus-only tools (the raw reads, the PNR lookup and import, console.queues.list) and
+// holds the own-account guard that AmadeusTools asks. SupplyModule provides and exports it; this module imports
+// SupplyModule and re-exports the class beside AmadeusTools (the note of 2026-11-30), so that StaffAuthService in
+// IdentityModule, which imports only `TenancyModule.forApi()`, can get it as it gets AmadeusTools. Today nothing
+// outside this module injects the class: StaffAuthService reaches the guard through `AmadeusTools.supplierTools`, and
+// its constructor is unchanged. Nest re-exports an imported module, not one provider of it, so the re-export is of
+// SupplyModule: its registry is re-exported with the class (no business module injects the registry; it reaches it
+// through the engine). supply-registry.test.ts pins the import and the re-export. Proposed (lead), made after the
+// owner's go for wave 76 and named in the wave's report, where the owner may change it: the re-export of the whole
+// SupplyModule. This file keeps its entry in X-060's list until OBE-141: it still imports AmadeusModule, whose client
+// and resolver the console's booking actions and review closure use.
 import { Global, Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";
@@ -54,6 +67,7 @@ import { QueuesModule } from "../common/queues/queues.module";
 import { PaymentGatewayModule } from "../payments/payment-gateway.module";
 import { PricingModule } from "../pricing/pricing.module";
 import { RefundsRepository } from "../payments/refunds.repository";
+import { SupplyModule } from "../supply/supply.module";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { TicketingRepository } from "../bookings/ticketing.service";
 import { ReconcileRepository } from "../bookings/reconcile.service";
@@ -95,6 +109,8 @@ import { SupplierLogRepository } from "./supplier-log.repository";
     PricingModule,
     // StaffTokens, for the Amadeus tools' gate on the deferred raw writes (OBE-106).
     IdentityModule,
+    // The Amadeus tools class (OBE-138).
+    SupplyModule,
   ],
   controllers: [
     ConsoleBookingsController,
@@ -139,6 +155,8 @@ import { SupplierLogRepository } from "./supplier-log.repository";
     // The Amadeus tools' gate and `ConsoleTenant.supplierTools` (OBE-106).
     AmadeusTools,
   ],
-  exports: [StaffActionsWriter, StaffRefusalAudit, AmadeusTools],
+  // The Amadeus tools class beside AmadeusTools (OBE-138): Nest re-exports an imported module, not one of its
+  // providers, so this module re-exports SupplyModule, whose exports are the registry and the class.
+  exports: [StaffActionsWriter, StaffRefusalAudit, AmadeusTools, SupplyModule],
 })
 export class ConsoleModule {}

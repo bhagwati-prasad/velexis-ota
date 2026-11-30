@@ -30,6 +30,12 @@
 // AmadeusCurrencyEntry require, which Amadeus's maps by code never have: their own first code).
 // Nothing is stored besides `supplier_requests`, `staff_actions` and, for Queue List, `queue_snapshots`.
 //
+// 2026-11-30 (OBE-138): each read reaches the client through the Amadeus tools class
+// (src/supply/tools/amadeus-tool-calls.ts), one method per call line (`rawSearchFlightOffers` to `rawGetQueue`, each
+// returning what the client returns), and the tenant's offices through its `tenantOffices`; this file imports nothing
+// from the adapter folder (X-060). The gate of OBE-106 refuses the eight reads before they run for an OTA without an
+// active Amadeus connection of its own; the class itself refuses nothing.
+//
 // Office isolation on the shared account (ADR-0012, scope OF-09 AC3, lead addition of 2026-10-28). Every OTA's
 // offices answer to the same Velexis credentials, so the order reads can return another OTA's orders. OBE-064's rule
 // decides (pnr-import.service.ts `orderOfficeOf`): an order is the tenant's when the office that holds it, its owner
@@ -80,11 +86,19 @@ import type { components, operations } from "@velexis/api-types";
 import { AppError, isAppError, type OtaErrorCode } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
+import { consoleDictionariesOf } from "../bookings/bookings.mapper";
+import { Clock } from "../common/clock";
+import { IdGenerator } from "../common/ids";
 import {
-  AmadeusClient,
+  AMADEUS_OPERATIONS,
+  AmadeusCallError,
+  AmadeusToolCalls,
+  bookingOrderOffice,
   requestPath,
+  type AmadeusCallContext,
   type AmadeusCallInfo,
   type AmadeusCallOptions,
+  type AmadeusOperationName,
   type AmadeusResponse,
   type GetFlightOffersRequest,
   type GetFlightOrderByReferenceRequest,
@@ -93,15 +107,9 @@ import {
   type QuoteAirOffersRequest,
   type SearchFlightAvailabilitiesRequest,
   type SearchFlightOffersRequest,
+  type TenantOffices,
   type UpsellAirOffersRequest,
-} from "../supply/adapters/amadeus/amadeus.client";
-import { bookingOrderOffice, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
-import { ConnectionResolver, type TenantOffices } from "../supply/adapters/amadeus/connection-resolver";
-import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
-import { AMADEUS_OPERATIONS, type AmadeusOperationName } from "../supply/adapters/amadeus/limits";
-import { consoleDictionariesOf } from "../bookings/bookings.mapper";
-import { Clock } from "../common/clock";
-import { IdGenerator } from "../common/ids";
+} from "../supply/tools/amadeus-tool-calls";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { consoleOrderReplyOf } from "./console-booking-actions.service";
@@ -483,8 +491,7 @@ export class RawAmadeusService {
     private readonly repository: RawAmadeusRepository,
     private readonly pnrImports: PnrImportRepository,
     private readonly snapshots: QueueSnapshotsRepository,
-    private readonly amadeus: AmadeusClient,
-    private readonly connections: ConnectionResolver,
+    private readonly tools: AmadeusToolCalls,
     private readonly audit: StaffActionsWriter,
     private readonly tenants: TenantContext,
     private readonly ids: IdGenerator,
@@ -497,7 +504,7 @@ export class RawAmadeusService {
   /** console.amadeus.searchFlightOffers: Flight Offers Search POST. */
   async searchFlightOffers(body: RawFlightOffersSearchRequest): Promise<RawFlightOffersResult> {
     return (await this.shopping(RAW_READS.searchFlightOffers, body, {}, (context, options) =>
-      this.amadeus.searchFlightOffers(
+      this.tools.rawSearchFlightOffers(
         context,
         { body: body.amadeus as unknown as SearchFlightOffersRequest["body"] },
         options,
@@ -508,7 +515,7 @@ export class RawAmadeusService {
   /** console.amadeus.getFlightOffers: Flight Offers Search GET, the query as given. */
   async getFlightOffers(query: RawGetFlightOffersQuery): Promise<RawFlightOffersResult> {
     return (await this.shopping(RAW_READS.getFlightOffers, {}, query, (context, options) =>
-      this.amadeus.getFlightOffers(
+      this.tools.rawGetFlightOffers(
         context,
         { query: query as unknown as GetFlightOffersRequest["query"] },
         options,
@@ -519,7 +526,7 @@ export class RawAmadeusService {
   /** console.amadeus.searchFlightAvailabilities: Flight Availabilities Search. */
   async searchFlightAvailabilities(body: RawAvailabilitiesRequest): Promise<RawAvailabilitiesResult> {
     return (await this.shopping(RAW_READS.searchFlightAvailabilities, body, {}, (context, options) =>
-      this.amadeus.searchFlightAvailabilities(
+      this.tools.rawSearchFlightAvailabilities(
         context,
         { body: body.amadeus as unknown as SearchFlightAvailabilitiesRequest["body"] },
         options,
@@ -530,7 +537,7 @@ export class RawAmadeusService {
   /** console.amadeus.upsellAirOffers: Branded Fares Upsell. */
   async upsellAirOffers(body: RawUpsellRequest): Promise<RawUpsellResult> {
     return (await this.shopping(RAW_READS.upsellAirOffers, body, {}, (context, options) =>
-      this.amadeus.upsellAirOffers(
+      this.tools.rawUpsellAirOffers(
         context,
         { body: body.amadeus as unknown as UpsellAirOffersRequest["body"] },
         options,
@@ -545,7 +552,7 @@ export class RawAmadeusService {
       ...(query.forceClass === undefined ? {} : { forceClass: query.forceClass }),
     };
     return (await this.shopping(RAW_READS.quoteAirOffers, body, amadeusQuery, (context, options) =>
-      this.amadeus.quoteAirOffers(
+      this.tools.rawQuoteAirOffers(
         context,
         {
           body: body.amadeus as unknown as QuoteAirOffersRequest["body"],
@@ -602,7 +609,7 @@ export class RawAmadeusService {
       tenant,
       read,
       (context, options) =>
-        this.amadeus.getFlightOrder(
+        this.tools.rawGetFlightOrder(
           context,
           {
             flightOrderId,
@@ -665,7 +672,7 @@ export class RawAmadeusService {
       tenant,
       read,
       (context, options) =>
-        this.amadeus.getFlightOrderByReference(
+        this.tools.rawGetFlightOrderByReference(
           context,
           { query: amadeusQuery as unknown as GetFlightOrderByReferenceRequest["query"] },
           options,
@@ -741,7 +748,7 @@ export class RawAmadeusService {
       tenant,
       read,
       (context, options) =>
-        this.amadeus.listQueue(
+        this.tools.rawGetQueue(
           context,
           {
             queueId,
@@ -855,12 +862,13 @@ export class RawAmadeusService {
   }
 
   /**
-   * The tenant's connection and its own offices (`ConnectionResolver.tenantOffices`: the connection's, and its Velexis
-   * offices `assigned` or `releasing`); `424 SUPPLIER_NOT_CONFIGURED` as the client answers it.
+   * The tenant's connection and its own offices (the tools class's `tenantOffices`, ConnectionResolver's: the
+   * connection's, and its Velexis offices `assigned` or `releasing`); `424 SUPPLIER_NOT_CONFIGURED` as the client
+   * answers it.
    */
   private async offices(tenant: RequestTenant, read: RawRead): Promise<TenantOffices> {
     try {
-      return await this.connections.tenantOffices(tenant.tenantId, tenant.environment);
+      return await this.tools.tenantOffices(tenant.tenantId, tenant.environment);
     } catch (error) {
       throw rawErrorOf(read, error, null);
     }

@@ -41,12 +41,31 @@
 // registry stays their one export). That makes no import cycle: the resolver imports tenancy only. Proposed (lead),
 // made after the owner's go for wave 76 and named in the wave's report, where the owner may change it: the resolver
 // unexported.
+//
+// 2026-11-30 (OBE-138): both modules also provide the Amadeus tools class (src/supply/tools/amadeus-tool-calls.ts), the
+// only door from business code to the Amadeus client for the Amadeus-only tools, and export it beside the registry: the
+// global `ConsoleModule` imports this module and re-exports the class, so the console's tool services and the gate of
+// the 15 tool operations reach it (`StaffAuthService` through the gate's `AmadeusTools`); `JobsModule` imports the
+// worker twin for the queue poller. The
+// class takes the client and the connection resolver of its process. In the API both come from `AmadeusModule`. In the
+// worker `AmadeusWorkerModule` exports the client alone, so `SupplyWorkerModule` also imports
+// `AmadeusToolsResolverWorkerModule` below, which provides one more resolver on the worker's tenancy module (stateless:
+// it reads through the worker's `PlatformCache`, as the client's own resolver does); the two modules keep the same
+// providers. That makes no import cycle: the tools class imports the adapter's folder and tenancy only. Proposed
+// (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it: the
+// worker's resolver module and its name (the note of 2026-11-30 left it open; the adapter's folder, whose worker module
+// could export its resolver instead, is not in OBE-138's files).
+//
+// At the merge of OBE-138 (2026-11-30): with both notes above, the modules export the registry and the Amadeus tools
+// class; the supply source resolver stays a provider of both, unexported.
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";
 import { AmadeusModule, AmadeusWorkerModule } from "./adapters/amadeus/amadeus.module";
+import { ConnectionResolver } from "./adapters/amadeus/connection-resolver";
 import { SUPPLIER_ADAPTERS, SupplyRegistry, type RegisteredAdapter } from "./registry/supply-registry";
 import { SupplySourceResolver } from "./registry/supply-source-resolver";
+import { AmadeusToolCalls } from "./tools/amadeus-tool-calls";
 
 /** The registered adapters, one per supplier. */
 export const supplierAdapters: FactoryProvider<readonly RegisteredAdapter[]> = {
@@ -56,22 +75,36 @@ export const supplierAdapters: FactoryProvider<readonly RegisteredAdapter[]> = {
 };
 
 /**
- * The providers of both modules: the adapters, the supply source resolver and the registry, on the process's tenancy
- * module and client.
+ * The providers of both modules: the adapters, the supply source resolver, the registry and the Amadeus tools class
+ * (OBE-138), on the process's tenancy module and client.
  */
-const PROVIDERS = [AmadeusAdapter, supplierAdapters, SupplySourceResolver, SupplyRegistry];
+const PROVIDERS = [AmadeusAdapter, supplierAdapters, SupplySourceResolver, SupplyRegistry, AmadeusToolCalls];
+
+/** What both modules export: the registry and the Amadeus tools class (OBE-138). */
+const EXPORTS = [SupplyRegistry, AmadeusToolCalls];
 
 @Module({
   imports: [TenancyModule.forApi(), AmadeusModule],
   providers: PROVIDERS,
-  exports: [SupplyRegistry],
+  exports: EXPORTS,
 })
 export class SupplyModule {}
 
+/**
+ * The connection resolver of the worker's Amadeus tools class (OBE-138; see the file header): `AmadeusWorkerModule`
+ * exports the client alone. Only `SupplyWorkerModule` imports it.
+ */
+@Module({
+  imports: [TenancyModule.forWorker()],
+  providers: [ConnectionResolver],
+  exports: [ConnectionResolver],
+})
+export class AmadeusToolsResolverWorkerModule {}
+
 /** The worker's supply module (see the file header); only worker modules import it. */
 @Module({
-  imports: [TenancyModule.forWorker(), AmadeusWorkerModule],
+  imports: [TenancyModule.forWorker(), AmadeusWorkerModule, AmadeusToolsResolverWorkerModule],
   providers: PROVIDERS,
-  exports: [SupplyRegistry],
+  exports: EXPORTS,
 })
 export class SupplyWorkerModule {}

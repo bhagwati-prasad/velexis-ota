@@ -25,6 +25,7 @@ import type { SharedConfig } from "../config";
 import type { FeeRule, MarkupRule } from "../pricing/pricing.types";
 import type { RulesRepository } from "../pricing/rules.repository";
 import { AMADEUS_SOURCE } from "../shopping/offers.repository";
+import { AmadeusToolCalls } from "../supply/tools/amadeus-tool-calls";
 import type { RequestTenant, TenantContext } from "../tenancy/tenant-context";
 import type { TenantTransaction, TenantTx } from "../tenancy/tenant-tx";
 import {
@@ -667,8 +668,11 @@ function lookupHarness(answer: { readonly body: unknown } | { readonly error: un
     unreached, // travelerDocuments
     unreached, // recorder
     unreached, // rules
-    { getFlightOrderByReference } as unknown as AmadeusClient,
-    { tenantOffices } as unknown as ConnectionResolver,
+    // The Amadeus tools class (OBE-138) over the fake client and the fake resolver.
+    new AmadeusToolCalls(
+      { getFlightOrderByReference } as unknown as AmadeusClient,
+      { tenantOffices } as unknown as ConnectionResolver,
+    ),
     unreached, // audit: no office refusal here
     unreached, // outbox
     { require: () => TENANT, requestId: () => undefined } as unknown as TenantContext,
@@ -823,18 +827,21 @@ function importHarness() {
     } as unknown as BookingTravelerDocuments,
     unreached, // recorder: after the insert
     { currencyMinorUnits: vi.fn(() => Promise.resolve(2)) } as unknown as RulesRepository,
-    amadeus as unknown as AmadeusClient,
-    {
-      tenantOffices: vi.fn(() =>
-        Promise.resolve({
-          connection: {
-            officeIds: OFFICES,
-            offices: { queuing: OWN, owner: OWN, queue: OWN, retrieval: OWN },
-          },
-          orderOfficeIds: OFFICES,
-        }),
-      ),
-    } as unknown as ConnectionResolver,
+    // The Amadeus tools class (OBE-138) over the fake client and the fake resolver.
+    new AmadeusToolCalls(
+      amadeus as unknown as AmadeusClient,
+      {
+        tenantOffices: vi.fn(() =>
+          Promise.resolve({
+            connection: {
+              officeIds: OFFICES,
+              offices: { queuing: OWN, owner: OWN, queue: OWN, retrieval: OWN },
+            },
+            orderOfficeIds: OFFICES,
+          }),
+        ),
+      } as unknown as ConnectionResolver,
+    ),
     unreached, // audit: no office refusal here
     unreached, // outbox: after the insert
     { require: () => TENANT, requestId: () => undefined } as unknown as TenantContext,

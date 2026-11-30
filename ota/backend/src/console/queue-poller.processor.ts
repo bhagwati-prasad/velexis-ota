@@ -28,17 +28,23 @@
 // an Amadeus outage costs one read per connection and job, not one per queue; the next iteration (or the next job of
 // the run, for the queues of a later batch) tries them again. Log lines carry ids, offices, queue numbers, codes and
 // counts, never a name of a PNR.
+//
+// 2026-11-30 (OBE-138): the Queue List read reaches the worker's client through the Amadeus tools class
+// (src/supply/tools/amadeus-tool-calls.ts, `pollQueue`, provided by `SupplyWorkerModule`, which JobsModule imports),
+// which returns what the client returns and refuses nothing: the own-account guard covers the console's calls only, so
+// the poller keeps storing the snapshots of every OTA's monitored queues, a Velexis OTA's too. This file imports
+// nothing from the adapter folder (X-060).
 import { Injectable } from "@nestjs/common";
 import { isAppError } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import type { Job } from "bullmq";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import { jobRequestId } from "../bookings/ticketing.processor";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import { parseTenantJobData, TenantJob, type TenantJobHandler, type TenantJobOutcome } from "../jobs/fan-out";
 import { JOB_BATCH_LIMITS } from "../jobs/limits";
+import { AmadeusToolCalls } from "../supply/tools/amadeus-tool-calls";
 import {
   PlatformReadRepository,
   type AmadeusEnvironment,
@@ -115,7 +121,7 @@ export interface QueuePollCounts extends Readonly<Record<string, number>> {
 export class QueuePollerProcessor implements TenantJobHandler {
   constructor(
     private readonly platform: PlatformReadRepository,
-    private readonly amadeus: AmadeusClient,
+    private readonly tools: AmadeusToolCalls,
     private readonly tx: TenantTx,
     private readonly snapshots: QueueSnapshotsRepository,
     private readonly ids: IdGenerator,
@@ -204,9 +210,9 @@ export class QueuePollerProcessor implements TenantJobHandler {
       queueId: queue.queueId,
       category: queue.category,
     };
-    let reply: Awaited<ReturnType<AmadeusClient["listQueue"]>>;
+    let reply: Awaited<ReturnType<AmadeusToolCalls["pollQueue"]>>;
     try {
-      reply = await this.amadeus.listQueue(
+      reply = await this.tools.pollQueue(
         {
           tenantId: tenant.id,
           environment: queue.environment,

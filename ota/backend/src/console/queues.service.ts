@@ -25,19 +25,23 @@
 // OADR-0003's follow-up, where staff spot the PNRs that no booking of the OTA owns. The verbatim Amadeus entry is kept
 // in `amadeus`. Neither read writes a `staff_actions` row (OADR-0011 point 8 as decided on 2026-10-21: queues are
 // lists, not one person's data); a refused or failed call has the audit interceptor's row as any console call.
+//
+// 2026-11-30 (OBE-138): the Queue List read reaches the client through the Amadeus tools class
+// (src/supply/tools/amadeus-tool-calls.ts, `consoleQueue`), which returns what the client returns; this file imports
+// nothing from the adapter folder (X-060). The gate of OBE-106 refuses both operations for an OTA without an active
+// Amadeus connection of its own.
 import { Injectable } from "@nestjs/common";
 import type { components, operations } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
-import type { AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
 import { listFingerprint } from "../bookings/bookings.mapper";
 import { queueRecordLocatorOf } from "../bookings/reconcile.service";
 import { StaffContext } from "../common/auth/staff.guard";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import { invalidCursor } from "../reference/reference.mapper";
+import { AmadeusToolCalls, type AmadeusCallContext } from "../supply/tools/amadeus-tool-calls";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { DEFAULT_CONSOLE_PAGE_LIMIT } from "./console-bookings.service";
@@ -328,7 +332,7 @@ export class QueuesService {
   constructor(
     private readonly tx: TenantTx,
     private readonly snapshots: QueueSnapshotsRepository,
-    private readonly amadeus: AmadeusClient,
+    private readonly tools: AmadeusToolCalls,
     private readonly tenants: TenantContext,
     private readonly staff: StaffContext,
     private readonly ids: IdGenerator,
@@ -361,7 +365,7 @@ export class QueuesService {
 
     const category = query.category ?? 0;
     const maxRequested = query.max ?? null;
-    const reply = await this.amadeus.listQueue(this.callContext(tenant), {
+    const reply = await this.tools.consoleQueue(this.callContext(tenant), {
       queueId,
       query: {
         category,

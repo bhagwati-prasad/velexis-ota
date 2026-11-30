@@ -14,6 +14,7 @@ import { APP_DIR } from "../../config";
 import { SUPPLY_ACTIONS, type SearchQuery } from "../interface";
 import { SupplyRegistry, type SupplySource } from "../registry/supply-registry";
 import { SupplyModule, SupplyWorkerModule } from "../supply.module";
+import { AmadeusToolCalls } from "../tools/amadeus-tool-calls";
 import { HOOKS } from "./actions";
 import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS } from "./hooks";
 import { SupplyEngine } from "./supply-engine";
@@ -68,7 +69,8 @@ describe("SupplyEngineModule", () => {
   it("imports the supply module for its registry, provides the engine and exports it alone", () => {
     expect(Reflect.getMetadata("imports", SupplyEngineModule)).toEqual([SupplyModule]);
     expect(Reflect.getMetadata("exports", SupplyEngineModule)).toEqual([SupplyEngine]);
-    expect(Reflect.getMetadata("exports", SupplyModule)).toEqual([SupplyRegistry]);
+    // Ruling T: SupplyModule's exports gain the Amadeus tools class by design (OBE-138's note of 2026-11-30).
+    expect(Reflect.getMetadata("exports", SupplyModule)).toEqual([SupplyRegistry, AmadeusToolCalls]);
   });
 
   it("[OBE-134] has a worker twin on the worker's supply module, with the same providers, exporting the engine", () => {
@@ -77,7 +79,8 @@ describe("SupplyEngineModule", () => {
       Reflect.getMetadata("providers", SupplyEngineModule),
     );
     expect(Reflect.getMetadata("exports", SupplyEngineWorkerModule)).toEqual([SupplyEngine]);
-    expect(Reflect.getMetadata("exports", SupplyWorkerModule)).toEqual([SupplyRegistry]);
+    // Ruling T: SupplyWorkerModule's exports gain the Amadeus tools class by design (OBE-138's note of 2026-11-30).
+    expect(Reflect.getMetadata("exports", SupplyWorkerModule)).toEqual([SupplyRegistry, AmadeusToolCalls]);
   });
 
   it("binds no handler: no hook point of any action has one (step 6)", async () => {

@@ -4,10 +4,12 @@
 import { isAppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
+import type { ConnectionResolver } from "../supply/adapters/amadeus/connection-resolver";
 import type { StaffContext } from "../common/auth/staff.guard";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import type { TenantContext } from "../tenancy/tenant-context";
+import { AmadeusToolCalls } from "../supply/tools/amadeus-tool-calls";
 import type { TenantTx } from "../tenancy/tenant-tx";
 import type { QueueSnapshotRow, QueueSnapshotsRepository } from "./queue-snapshots.repository";
 import {
@@ -314,7 +316,8 @@ describe("QueuesService refusals", () => {
     const queues = new QueuesService(
       tx as unknown as TenantTx,
       repository as unknown as QueueSnapshotsRepository,
-      amadeus as unknown as AmadeusClient,
+      // The Amadeus tools class (OBE-138) over the fake client; these cases never resolve a connection.
+      new AmadeusToolCalls(amadeus as unknown as AmadeusClient, {} as ConnectionResolver),
       { require: () => tenant, requestId: () => tenant.requestId } as unknown as TenantContext,
       { get: () => undefined } as unknown as StaffContext,
       new IdGenerator(new Clock()),

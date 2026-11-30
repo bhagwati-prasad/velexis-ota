@@ -19,6 +19,7 @@ import { mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
 import { Clock } from "../common/clock";
 import type { IdGenerator } from "../common/ids";
 import type { RequestTenant, TenantContext } from "../tenancy/tenant-context";
+import { AmadeusToolCalls } from "../supply/tools/amadeus-tool-calls";
 import type { TenantTransaction, TenantTx } from "../tenancy/tenant-tx";
 import type { PnrImportRepository } from "./pnr-import.service";
 import type { QueueSnapshotsRepository } from "./queue-snapshots.repository";
@@ -449,8 +450,11 @@ function harness(reply: { readonly body: unknown; readonly officeId?: string }) 
         return Promise.resolve();
       }),
     } as unknown as QueueSnapshotsRepository,
-    amadeus as unknown as AmadeusClient,
-    { tenantOffices } as unknown as ConnectionResolver,
+    // The Amadeus tools class (OBE-138) over the fake client and the fake resolver.
+    new AmadeusToolCalls(
+      amadeus as unknown as AmadeusClient,
+      { tenantOffices } as unknown as ConnectionResolver,
+    ),
     audit as unknown as StaffActionsWriter,
     { require: () => TENANT, requestId: () => undefined } as unknown as TenantContext,
     { newId: () => "qsn_01JA4H1A3C5E7G9J1L3N5Q7S9U" } as unknown as IdGenerator,

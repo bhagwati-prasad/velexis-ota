@@ -70,6 +70,13 @@
 // booking access token (a guest finds the booking with bookings.lookup): see the document's descriptions. Neither
 // changes the order at Amadeus either: the import only reads it, so the order gets no `VELEXIS <reference>` remark (the
 // remark Velexis puts on the orders it creates, for the reconciliation of a lost answer, which an import never needs).
+//
+// 2026-11-30 (OBE-138): both Amadeus calls go through the Amadeus tools class (src/supply/tools/amadeus-tool-calls.ts):
+// Get Flight Order By Record Locator, which the lookup and the import share, through `pnrOrdersByReference`, the
+// import's Management GET through `pnrImportOrder`, and the tenant's offices through its `tenantOffices`; this file
+// imports nothing from the adapter folder (X-060). The gate of OBE-106 refuses the import for an OTA without an active
+// Amadeus connection of its own; the lookup stays served for every OTA until OBE-149 refuses it (OBE-138's note of
+// 2026-11-25, the part it builds, accepted with the owner's go for wave 76 on 2026-11-30).
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { components, operations } from "@velexis/api-types";
@@ -77,16 +84,6 @@ import type { Insertable, TenantDatabase } from "@velexis/db";
 import { AppError, isAppError, type OtaErrorCode, type SupplierIssue } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient, requestPath, type AmadeusCallInfo } from "../supply/adapters/amadeus/amadeus.client";
-import type { AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
-import {
-  AMADEUS_OFFICE_ID,
-  ConnectionResolver,
-  type ResolvedAmadeusConnection,
-  type TenantOffices,
-} from "../supply/adapters/amadeus/connection-resolver";
-import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
-import { AMADEUS_OPERATIONS, type AmadeusOperationName } from "../supply/adapters/amadeus/limits";
 import { newBookingReference } from "../bookings/booking-reference";
 import { AIRLINE_CANCEL_REASON } from "../bookings/booking-sync.service";
 import { dictionariesOf } from "../bookings/bookings.mapper";
@@ -129,6 +126,18 @@ import { RulesRepository } from "../pricing/rules.repository";
 import { offerColumns, pricingInputOf, tripTypeOf, type ParsedOffer } from "../shopping/offers.mapper";
 import { AMADEUS_SOURCE } from "../shopping/offers.repository";
 import { warningsOf } from "../shopping/priced-offers.mapper";
+import {
+  AMADEUS_OFFICE_ID,
+  AMADEUS_OPERATIONS,
+  AmadeusCallError,
+  AmadeusToolCalls,
+  requestPath,
+  type AmadeusCallContext,
+  type AmadeusCallInfo,
+  type AmadeusOperationName,
+  type ResolvedAmadeusConnection,
+  type TenantOffices,
+} from "../supply/tools/amadeus-tool-calls";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { contactValuesOf, keptOrderDataOf, orderRemarksOf } from "./console-booking-actions.service";
@@ -1094,8 +1103,7 @@ export class PnrImportService {
     private readonly travelerDocuments: BookingTravelerDocuments,
     private readonly recorder: OrderRecorder,
     private readonly rules: RulesRepository,
-    private readonly amadeus: AmadeusClient,
-    private readonly connections: ConnectionResolver,
+    private readonly tools: AmadeusToolCalls,
     private readonly audit: StaffActionsWriter,
     private readonly outbox: OutboxService,
     private readonly tenants: TenantContext,
@@ -1234,7 +1242,7 @@ export class PnrImportService {
     let full: Reply;
     try {
       full = await this.objectReply(() =>
-        this.amadeus.getFlightOrder(
+        this.tools.pnrImportOrder(
           this.context(tenant, OPERATIONS.import, office),
           { flightOrderId: orderId, query: { include: ["bags"] } },
           // The complete order may name another office than its by-reference answer did: its row withholds it then.
@@ -1825,9 +1833,9 @@ export class PnrImportService {
     query: { readonly reference: string; readonly originSystemCode: string; readonly include?: "bags"[] },
   ): Promise<Reply & TenantOffices> {
     try {
-      const offices = await this.connections.tenantOffices(tenant.tenantId, tenant.environment);
+      const offices = await this.tools.tenantOffices(tenant.tenantId, tenant.environment);
       const reply = await this.objectReply(() =>
-        this.amadeus.getFlightOrderByReference(
+        this.tools.pnrOrdersByReference(
           this.context(tenant, operation, null),
           { query: { ...query, ...(query.include === undefined ? {} : { include: [...query.include] }) } },
           { recordedResponse: withheldResponseOf(offices.orderOfficeIds) },

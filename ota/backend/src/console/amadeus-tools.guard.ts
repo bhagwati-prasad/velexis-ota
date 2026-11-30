@@ -41,17 +41,22 @@
 // The tenant's other console operations are not affected: console.bookings.findByRecordLocator and
 // console.bookings.retrieve are not among the 15 (phase G closes them: OBE-149, OBE-152), and the queue poller
 // (`queues.poll`, a worker job) keeps storing the snapshots of every OTA's monitored queues.
+//
+// 2026-11-30 (OBE-138): the rule's one call is the own-account guard of the Amadeus tools class
+// (src/supply/tools/amadeus-tool-calls.ts, `AmadeusToolCalls.ownAccount`), which asks the resolver as above and answers
+// as above; `AmadeusTools.open` asks it, so the gate and `supplierTools` still agree, and this file imports nothing
+// from the adapter folder (X-060). OBE-149 re-keys the guard to supply sources.
 import { Injectable, type CanActivate, type ExecutionContext } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import type { OtaOperationId } from "@velexis/api-types/operations";
 import { AppError, isAppError } from "@velexis/errors";
 import type { Request } from "express";
-import { ConnectionResolver } from "../supply/adapters/amadeus/connection-resolver";
 import { AUTOMATION_SCOPE } from "../common/auth/scope.guard";
 import { ENVIRONMENT_HEADER } from "../common/auth/tenant.guard";
 import { OPENAPI_OPERATION } from "../common/http/openapi-operation.decorator";
 import { StaffTokens } from "../identity/staff/staff-sessions";
 import { bearerTokenOf } from "../identity/token.service";
+import { AmadeusToolCalls } from "../supply/tools/amadeus-tool-calls";
 import { CallerContext, type Caller } from "../tenancy/caller-resolver";
 import { TenantContext, type TenantEnvironment } from "../tenancy/tenant-context";
 import { StaffActionsWriter } from "./staff-actions.writer";
@@ -104,23 +109,17 @@ export function amadeusToolsRefusal(): AppError {
 @Injectable()
 export class AmadeusTools {
   constructor(
-    private readonly resolver: ConnectionResolver,
+    private readonly calls: AmadeusToolCalls,
     private readonly tokens: StaffTokens,
   ) {}
 
   /**
-   * Whether the OTA `tenantId` may use the Amadeus tools in `environment`: `resolve` without an order office answers
-   * its own credentials (`tenant`). `false` for the resolver's `424`; every other error (a `503`) is thrown.
+   * Whether the OTA `tenantId` may use the Amadeus tools in `environment`: the tools class's own-account guard
+   * (`AmadeusToolCalls.ownAccount`), `resolve` without an order office answering its own credentials (`tenant`).
+   * `false` for the resolver's `424`; every other error (a `503`) is thrown.
    */
   async open(tenantId: string, environment: TenantEnvironment): Promise<boolean> {
-    try {
-      return (await this.resolver.resolve(tenantId, environment)).credentialSource === "tenant";
-    } catch (error) {
-      if (isAppError(error) && error.code === "SUPPLIER_NOT_CONFIGURED") {
-        return false;
-      }
-      throw error;
-    }
+    return await this.calls.ownAccount(tenantId, environment);
   }
 
   /** `["amadeus"]` when the tools are open (`open`), else `[]`: `ConsoleTenant.supplierTools`. */

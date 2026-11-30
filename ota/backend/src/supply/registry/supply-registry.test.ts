@@ -9,10 +9,14 @@
 // change by design (ruling T): the read is `conn:supply:`, `supplier:` and `supply:src:` instead of `conn:amadeus:`,
 // and a source carries its supply id instead of `supplyId: null`; every other assertion holds as it was.
 import { Module, type Provider } from "@nestjs/common";
+import { GLOBAL_MODULE_METADATA } from "@nestjs/common/constants";
 import { NestFactory } from "@nestjs/core";
 import { describe, expect, it, vi } from "vitest";
 import { FakeAdapter } from "../../../test/supply/fake-adapter";
 import { newId } from "../../common/ids";
+import { AmadeusTools } from "../../console/amadeus-tools.guard";
+import { ConsoleModule } from "../../console/console.module";
+import { JobsModule } from "../../jobs/jobs.module";
 import {
   parseSupplierState,
   parseSupplyRows,
@@ -37,7 +41,9 @@ import { AMADEUS_CAPABILITIES, AmadeusAdapter } from "../adapters/amadeus/amadeu
 import { AmadeusClient } from "../adapters/amadeus/amadeus.client";
 import { AmadeusModule, AmadeusWorkerModule } from "../adapters/amadeus/amadeus.module";
 import { AmadeusPriceCall } from "../adapters/amadeus/price-call";
-import { SupplyModule, SupplyWorkerModule } from "../supply.module";
+import { ConnectionResolver } from "../adapters/amadeus/connection-resolver";
+import { AmadeusToolsResolverWorkerModule, SupplyModule, SupplyWorkerModule } from "../supply.module";
+import { AmadeusToolCalls } from "../tools/amadeus-tool-calls";
 import {
   REGISTERED_SUPPLIERS,
   SUPPLIER_ADAPTERS,
@@ -586,29 +592,33 @@ describe("capabilities", () => {
 
 describe("SupplyModule", () => {
   /**
-   * SupplyModule's own providers, on a context whose platform cache and read and Amadeus client are fakes (no
-   * PostgreSQL, Redis or Amadeus): since OBE-115, OBE-120 and OBE-134 the Amadeus adapter takes the client, which
-   * AmadeusModule exports.
+   * SupplyModule's own providers, on a context whose platform cache and read, Amadeus client and connection resolver
+   * are fakes (no PostgreSQL, Redis or Amadeus): since OBE-115, OBE-120 and OBE-134 the Amadeus adapter takes the
+   * client, which AmadeusModule exports; since OBE-138 the Amadeus tools class takes the client and the resolver, which
+   * AmadeusModule exports in the API and AmadeusToolsResolverWorkerModule in the worker.
    */
   async function contextOfSupplyProviders(module: object = SupplyModule) {
     const providers = Reflect.getMetadata("providers", module) as Provider[];
     // Plain objects: Nest looks for lifecycle hooks on every provider, which `only` would refuse.
     const platform = { supplyRows: vi.fn(() => Promise.resolve([])) };
     const cache = { supplyOf: vi.fn(() => Promise.resolve(null)) };
+    const resolver = { resolve: vi.fn(() => Promise.resolve({ credentialSource: "tenant" })) };
     @Module({
       providers: [
         ...providers,
         { provide: PlatformCache, useValue: cache },
         { provide: PlatformReadRepository, useValue: platform },
         { provide: AmadeusClient, useValue: fakeAmadeusClient() },
+        { provide: ConnectionResolver, useValue: resolver },
       ],
     })
     class SupplyProvidersModule {}
     return NestFactory.createApplicationContext(SupplyProvidersModule, { logger: false });
   }
 
-  it("provides the registry, with the Amadeus adapter registered, and exports only the registry", async () => {
-    expect(Reflect.getMetadata("exports", SupplyModule)).toEqual([SupplyRegistry]);
+  it("provides the registry, with the Amadeus adapter registered, and exports the registry and (OBE-138) the Amadeus tools class", async () => {
+    // Ruling T: the exports gain the Amadeus tools class by design (OBE-138's note of 2026-11-30); the registry stays.
+    expect(Reflect.getMetadata("exports", SupplyModule)).toEqual([SupplyRegistry, AmadeusToolCalls]);
     const app = await contextOfSupplyProviders();
     try {
       const registry = app.get(SupplyRegistry);
@@ -674,7 +684,8 @@ describe("SupplyModule", () => {
     expect(Reflect.getMetadata("providers", SupplyWorkerModule)).toEqual(
       Reflect.getMetadata("providers", SupplyModule),
     );
-    expect(Reflect.getMetadata("exports", SupplyWorkerModule)).toEqual([SupplyRegistry]);
+    // Ruling T: the exports gain the Amadeus tools class by design (OBE-138's note of 2026-11-30).
+    expect(Reflect.getMetadata("exports", SupplyWorkerModule)).toEqual([SupplyRegistry, AmadeusToolCalls]);
     const app = await contextOfSupplyProviders(SupplyWorkerModule);
     try {
       expect(app.get(SupplyRegistry).adapter("amadeus")).toBe(app.get(AmadeusAdapter));
@@ -685,6 +696,49 @@ describe("SupplyModule", () => {
     } finally {
       await app.close();
     }
+  });
+
+  it("[OBE-138] provides the Amadeus tools class in both modules, on the context's client and connection resolver", async () => {
+    for (const module of [SupplyModule, SupplyWorkerModule]) {
+      expect(Reflect.getMetadata("providers", module)).toContain(AmadeusToolCalls);
+      expect(Reflect.getMetadata("exports", module)).toContain(AmadeusToolCalls);
+      const app = await contextOfSupplyProviders(module);
+      try {
+        const tools = app.get(AmadeusToolCalls);
+        expect((tools as unknown as { client: unknown }).client).toBe(app.get(AmadeusClient));
+        expect((tools as unknown as { resolver: unknown }).resolver).toBe(app.get(ConnectionResolver));
+        expect(await tools.ownAccount(newId("ten"), "test")).toBe(true);
+      } finally {
+        await app.close();
+      }
+    }
+  });
+
+  it("[OBE-138] gives the worker's tools class a connection resolver on the worker's tenancy module; the API's comes from AmadeusModule", () => {
+    // The API: AmadeusModule exports the resolver, and SupplyModule provides none of its own.
+    expect(Reflect.getMetadata("imports", SupplyModule)).not.toContain(AmadeusToolsResolverWorkerModule);
+    expect(Reflect.getMetadata("providers", SupplyModule)).not.toContain(ConnectionResolver);
+    // The worker: AmadeusWorkerModule exports the client alone, so the resolver module joins it.
+    expect(Reflect.getMetadata("imports", SupplyWorkerModule)).toContain(AmadeusToolsResolverWorkerModule);
+    const imports = Reflect.getMetadata("imports", AmadeusToolsResolverWorkerModule) as unknown[];
+    expect(imports).toEqual([TenancyModule.forWorker()]);
+    expect(Reflect.getMetadata("providers", AmadeusToolsResolverWorkerModule)).toEqual([ConnectionResolver]);
+    expect(Reflect.getMetadata("exports", AmadeusToolsResolverWorkerModule)).toEqual([ConnectionResolver]);
+  });
+
+  it("[OBE-138] is imported by the global ConsoleModule, which re-exports it beside AmadeusTools, and its worker twin by JobsModule", () => {
+    // The API (the note of 2026-11-30): ConsoleModule imports SupplyModule for its tool services and re-exports it,
+    // so the class is visible wherever AmadeusTools is; Nest re-exports a module, not one of its providers. Nothing
+    // outside ConsoleModule injects the class today, so only this pin keeps the re-export.
+    expect(Reflect.getMetadata(GLOBAL_MODULE_METADATA, ConsoleModule)).toBe(true);
+    expect(Reflect.getMetadata("imports", ConsoleModule)).toContain(SupplyModule);
+    expect(Reflect.getMetadata("exports", ConsoleModule)).toEqual(
+      expect.arrayContaining([AmadeusTools, SupplyModule]),
+    );
+    expect(Reflect.getMetadata("imports", ConsoleModule)).not.toContain(SupplyWorkerModule);
+    // The worker: JobsModule imports the twin for the queue poller, never the API's module.
+    expect(Reflect.getMetadata("imports", JobsModule)).toContain(SupplyWorkerModule);
+    expect(Reflect.getMetadata("imports", JobsModule)).not.toContain(SupplyModule);
   });
 
   it("[OBE-126] REGISTERED_SUPPLIERS names exactly the suppliers of the adapters SupplyModule registers", async () => {

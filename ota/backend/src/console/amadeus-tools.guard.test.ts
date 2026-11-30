@@ -1,13 +1,14 @@
 // The gate of the Amadeus tools (OBE-106; amadeus-tools.guard.ts): the rule (`AmadeusTools.open`: the resolver's
 // credential source `tenant` opens, its 424 closes, a 503 stays), the tenant of a console credential on a deferred raw
-// write's route, and the guard on both kinds of route, with fakes for the resolver, the staff tokens, the request
-// context and the audit. The integration test amadeus-tools-own-account.int.test.ts runs the 15 operations through the
-// whole pipeline.
+// write's route, and the guard on both kinds of route, with fakes for the resolver (behind the Amadeus tools class's
+// own-account guard since OBE-138), the staff tokens, the request context and the audit. The integration test
+// amadeus-tools-own-account.int.test.ts runs the 15 operations through the whole pipeline.
 import type { ExecutionContext } from "@nestjs/common";
 import { GUARDS_METADATA } from "@nestjs/common/constants";
 import { Reflector } from "@nestjs/core";
 import { AppError, isAppError } from "@velexis/errors";
 import { describe, expect, it } from "vitest";
+import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import type {
   ConnectionResolver,
   ResolvedAmadeusConnection,
@@ -21,6 +22,7 @@ import {
 import { PENDING_OPERATIONS } from "../common/http/pending-operations";
 import type { StaffTokens } from "../identity/staff/staff-sessions";
 import type { Caller, CallerContext, KeyCaller } from "../tenancy/caller-resolver";
+import { AmadeusToolCalls } from "../supply/tools/amadeus-tool-calls";
 import type { TenantContext } from "../tenancy/tenant-context";
 import {
   AMADEUS_TOOL_OPERATIONS,
@@ -57,9 +59,13 @@ const tokensOf = (tenantId: string | undefined): StaffTokens =>
     tenantOf: (token: string) => Promise.resolve(token === STAFF_TOKEN ? tenantId : undefined),
   }) as unknown as StaffTokens;
 
+/** The Amadeus tools class (OBE-138) over a resolver that answers `answers`; no client call is made here. */
+const callsOf = (resolver: ConnectionResolver): AmadeusToolCalls =>
+  new AmadeusToolCalls({} as AmadeusClient, resolver);
+
 function toolsOf(answers: Record<string, Answer>, staffTenant: string | undefined = TENANT) {
   const { resolver, asked } = resolverOf(answers);
-  return { tools: new AmadeusTools(resolver, tokensOf(staffTenant)), asked };
+  return { tools: new AmadeusTools(callsOf(resolver), tokensOf(staffTenant)), asked };
 }
 
 const key = (overrides: Partial<KeyCaller> = {}): KeyCaller => ({
@@ -147,7 +153,7 @@ describe("AmadeusTools.consoleTenantOf, the caller's tenant on a deferred raw wr
       environment: "test",
     });
     expect(await tools.consoleTenantOf(key({ scopes: ["console"] }), {})).toBeUndefined();
-    const otherTenantsToken = new AmadeusTools(resolverOf({}).resolver, tokensOf(OTHER_TENANT));
+    const otherTenantsToken = new AmadeusTools(callsOf(resolverOf({}).resolver), tokensOf(OTHER_TENANT));
     expect(await otherTenantsToken.consoleTenantOf(key({ scopes: ["console"] }), bearer)).toBeUndefined();
   });
 

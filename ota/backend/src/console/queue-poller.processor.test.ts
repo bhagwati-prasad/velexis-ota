@@ -6,11 +6,13 @@ import { AppError } from "@velexis/errors";
 import type { Job } from "bullmq";
 import { describe, expect, it, vi } from "vitest";
 import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
+import type { ConnectionResolver } from "../supply/adapters/amadeus/connection-resolver";
 import type { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import { JOB_BATCH_LIMITS } from "../jobs/limits";
 import type { PlatformMonitoredQueues, PlatformReadRepository } from "../tenancy/platform-read.repository";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
+import { AmadeusToolCalls } from "../supply/tools/amadeus-tool-calls";
 import type { TenantTx } from "../tenancy/tenant-tx";
 import { pollTargets, QUEUE_POLL_MAX, QUEUES_POLL_JOB, QueuePollerProcessor } from "./queue-poller.processor";
 import type { QueueKey, QueueSnapshotRecord, QueueSnapshotsRepository } from "./queue-snapshots.repository";
@@ -54,7 +56,11 @@ const job = (continuation: number): Job =>
     data: { tenantId: TENANT.id, bucket: BUCKET, continuation },
   }) as unknown as Job;
 
-/** The poller over fakes: the platform's list, an Amadeus client that answers `answer`, and stored snapshots. */
+/**
+ * The poller over fakes: the platform's list, an Amadeus client that answers `answer` behind the Amadeus tools class
+ * (OBE-138), and stored snapshots. The tools class's resolver answers a connection on the Velexis account (a `velexis`
+ * OTA): the poller must never ask it, as the own-account guard covers the console's calls only.
+ */
 function poller(
   connections: readonly PlatformMonitoredQueues[],
   answer: (queue: { queueId: number; environment: string }) => unknown = () => ({
@@ -77,9 +83,16 @@ function poller(
     },
   );
   const logger = { info: vi.fn(), warn: vi.fn() };
+  const resolver = {
+    resolve: vi.fn(() => Promise.resolve({ credentialSource: "velexis" })),
+    tenantOffices: vi.fn(() => Promise.reject(new Error("the poller reads no tenant offices"))),
+  };
   const processor = new QueuePollerProcessor(
     { monitoredQueues: () => Promise.resolve(connections) } as unknown as PlatformReadRepository,
-    { listQueue } as unknown as AmadeusClient,
+    new AmadeusToolCalls(
+      { listQueue } as unknown as AmadeusClient,
+      resolver as unknown as ConnectionResolver,
+    ),
     { run: (work: (trx: unknown) => Promise<unknown>) => work({}) } as unknown as TenantTx,
     {
       polledSince: (_trx: unknown, queue: QueueKey, since: Date, operation: string) => {
@@ -95,7 +108,7 @@ function poller(
     { now: () => DUE } as Clock,
     logger as never,
   );
-  return { processor, listQueue, stored, logger };
+  return { processor, listQueue, stored, logger, resolver };
 }
 
 describe("the queues a run reads", () => {
@@ -156,6 +169,25 @@ describe("QueuePollerProcessor", () => {
       expect.objectContaining({ queueId: 8, itemCount: 0 }),
     ]);
     expect(stored[0]?.id).toMatch(/^qsn_/);
+  });
+
+  it("[OBE-138] polls a Velexis OTA's queues through the tools class: the own-account guard is never asked", async () => {
+    const { processor, listQueue, stored, resolver } = poller([
+      connection("test", [50]),
+      connection("live", [8]),
+    ]);
+
+    const outcome = await processor.run(TENANT, job(0));
+
+    expect(outcome.counts).toMatchObject({ queues: 2, snapshots: 2, failed: 0 });
+    expect(listQueue).toHaveBeenCalledTimes(2);
+    expect(stored.map((record) => [record.environment, record.queueId])).toEqual([
+      ["test", 50],
+      ["live", 8],
+    ]);
+    // The poll refuses nothing for an OTA on the Velexis account: neither the guard's read nor the offices are asked.
+    expect(resolver.resolve).not.toHaveBeenCalled();
+    expect(resolver.tenantOffices).not.toHaveBeenCalled();
   });
 
   it(`reads ${JOB_BATCH_LIMITS.queuePoll} queues per job and asks for the next job while queues are left`, async () => {

@@ -161,17 +161,10 @@ export const ADAPTER_IMPORT_LIST = Object.freeze([
   { file: "src/checkout/checkout.module.ts", removedBy: ["OBE-141"] },
   // The `amadeus:ping` command, a type import and a lazy import.
   { file: "src/cli.ts", removedBy: ["OBE-141"] },
-  // OBE-106's gate, the four tool files and staff-auth.service.ts: OBE-138's tools class (ruling S4).
-  { file: "src/console/amadeus-tools.guard.ts", removedBy: ["OBE-138"] },
   { file: "src/console/console-booking-actions.service.ts", removedBy: ["OBE-137"] },
   { file: "src/console/console.module.ts", removedBy: ["OBE-141"] },
-  { file: "src/console/pnr-import.service.ts", removedBy: ["OBE-138"] },
-  { file: "src/console/queue-poller.processor.ts", removedBy: ["OBE-138"] },
-  { file: "src/console/queues.service.ts", removedBy: ["OBE-138"] },
-  { file: "src/console/raw-amadeus.service.ts", removedBy: ["OBE-138"] },
   // OBE-135's acceptance: the review closure uses Find order.
   { file: "src/console/review-closure.service.ts", removedBy: ["OBE-135"] },
-  { file: "src/identity/staff/staff-auth.service.ts", removedBy: ["OBE-138"] },
   { file: "src/jobs/jobs.module.ts", removedBy: ["OBE-141"] },
   { file: "src/payments/card-fees.ts", removedBy: ["OBE-131"] },
   { file: "src/payments/payments.module.ts", removedBy: ["OBE-141"] },
