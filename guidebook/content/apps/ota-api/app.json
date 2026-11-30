@@ -81,7 +81,7 @@
     "tenant_<key>.notifications, supplier_requests, queue_snapshots, staff_actions (actor platform_staff since 0008), idempotency_keys, schema_migrations",
     "reference.* (airports, airlines, countries, currencies; read only)",
     "platform.tenants, tenant_domains, api_keys, tenant_memberships, accounts, supplier_connections, amadeus_accounts, amadeus_offices, payment_provider_connections, subscriptions, plans (read only)",
-    "Redis: tenant:*, tenantkey:*, host:*, apikey:*, member:*, conn:*, supplier:*, supply:src:*, supplier:acct:*, supply:id:* (the supply registry's caches, X-061; no reader until OBE-146), amadeus:token|tokenlock|badcred:*, rl:amadeus:*, rl:ota_*, t:<tenantId>:<env>:(sf|pages|search|cxq|ac|authfail|cust):*, staffsess:*, staffdeny:*, ptk:*, apikey:used:*, support:handoff:* (GETDEL), support:session:*",
+    "Redis: tenant:*, tenantkey:*, host:*, apikey:*, member:*, conn:*, supplier:*, supply:src:*, supplier:acct:*, supply:id:* (the supply registry's caches, X-061; read since OBE-146 for the selling and servicing rules), amadeus:token|tokenlock|badcred:*, rl:amadeus:*, rl:ota_*, t:<tenantId>:<env>:(sf|pages|search|cxq|ac|authfail|cust):*, staffsess:*, staffdeny:*, ptk:*, apikey:used:*, support:handoff:* (GETDEL), support:session:*",
     "BullMQ (prefix vx): ota-tenant-ops, platform-tenant-events, ota-stripe-events, ota-payments, ota-bookings, ota-ticketing, ota-notifications, ota-documents, ota-maintenance",
     "Storage: STORAGE_DIR/tenant_<key>/… (PDF documents, storefront images)"
   ],

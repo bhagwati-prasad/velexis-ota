@@ -109,7 +109,7 @@ er-customers-settings-ops
   `noeviction`; tenant data keys start with `t:<tenantId>:<env>:`). Main ones: `tenant:*`, `tenantkey:*`, `host:*`,
   `apikey:*`, `member:*`, `conn:*` (60 s); the supply registry's `conn:supply:<tenantId>:<env>`,
   `supplier:<supplierId>:<env>`, `supply:src:<sourceId>`, `supplier:acct:<id>` and `supply:id:<supplyId>` (60 s;
-  X-061; [[vx-invalidate]] deletes them, except `supply:id:`, which only its TTL ends; no code reads them yet, OBE-146;
+  X-061; [[vx-invalidate]] deletes them, except `supply:id:`, which only its TTL ends; since OBE-146 `PlatformCache` reads them for the supply source resolver and the Amadeus connection resolver: a source sells only while its supplier, its row and its source allow it, and serves existing bookings whatever the switches and the stop;
   their key texts are Proposed (lead), made after the owner's go for wave 73 and named in the wave's report, where the
   owner may change it; 2026-11-29: accepted with the owner's go for wave 74 ("keep the proposals"));
   `amadeus:token:<credId>:<env>`, `amadeus:tokenlock:*`, `amadeus:badcred:*`,

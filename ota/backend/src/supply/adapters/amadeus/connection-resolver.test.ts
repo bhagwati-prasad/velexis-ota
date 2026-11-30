@@ -17,6 +17,7 @@ import type {
   PlatformAmadeusConnection,
   PlatformReadRepository,
 } from "../../../tenancy/platform-read.repository";
+import { SUPPLY_SALES_STOPS, type PlatformSupply } from "../../../tenancy/platform-read.types";
 import {
   AMADEUS_OFFICIAL_BASE_URLS,
   AmadeusConnectionUnusableError,
@@ -110,6 +111,11 @@ function ownConnection(
 interface World {
   readonly connections?: readonly PlatformAmadeusConnection[];
   readonly accounts?: readonly PlatformAmadeusAccount[];
+  /**
+   * What `PlatformCache.supplyOf` answers for a tenant and environment (OBE-146): the levels of the selling rule. Without
+   * it, a connection of `connections` sells (`selling`).
+   */
+  readonly supply?: (tenantId: string, environment: AmadeusEnvironment) => PlatformSupply | null;
   readonly overrides?: Partial<Record<"AMADEUS_BASE_URL_TEST" | "AMADEUS_BASE_URL_LIVE", string>>;
 }
 
@@ -151,6 +157,15 @@ function harness(world: World) {
     amadeusAccount: vi.fn(<T>(_id: string, load: () => Promise<T | null>, parse: CacheParser<T>) =>
       throughJson(load, parse),
     ),
+    supplyOf: vi.fn((tenantId: string, environment: AmadeusEnvironment, _supplier: string) => {
+      if (world.supply !== undefined) {
+        return Promise.resolve(world.supply(tenantId, environment));
+      }
+      const row = world.connections?.find(
+        (candidate) => candidate.tenantId === tenantId && candidate.environment === environment,
+      );
+      return Promise.resolve(row === undefined ? null : selling(row));
+    }),
   };
   const config = {
     get: (name: keyof NonNullable<World["overrides"]>) => world.overrides?.[name],
@@ -161,6 +176,49 @@ function harness(world: World) {
     config,
   );
   return { resolver, cache, platform };
+}
+
+/**
+ * The supply levels of `row` as `PlatformCache.supplyOf` answers them (OBE-146): Amadeus on, the row on and with its
+ * status, a Velexis source without a stop, with its current supply id, unless `overrides` say otherwise.
+ */
+function selling(
+  row: PlatformAmadeusConnection,
+  overrides: {
+    readonly supplierSalesEnabled?: boolean;
+    readonly salesEnabled?: boolean;
+    readonly salesStop?: (typeof SUPPLY_SALES_STOPS)[number] | null;
+    readonly source?: null;
+    readonly connectionId?: string;
+  } = {},
+): PlatformSupply {
+  const sourceId = newId("ssr");
+  return Object.freeze({
+    row: Object.freeze({
+      connectionId: overrides.connectionId ?? row.id,
+      tenantId: row.tenantId,
+      environment: row.environment,
+      supplier: "amadeus",
+      credentialSource: row.credentialSource,
+      supplySourceId: sourceId,
+      salesEnabled: overrides.salesEnabled ?? true,
+      status: row.status,
+    }),
+    supplierSalesEnabled: overrides.supplierSalesEnabled ?? true,
+    source:
+      overrides.source === null
+        ? null
+        : Object.freeze({
+            id: sourceId,
+            supplier: "amadeus",
+            environment: row.environment,
+            credentialSource: row.credentialSource,
+            tenantId: row.credentialSource === "tenant" ? row.tenantId : null,
+            salesStop: overrides.salesStop ?? null,
+            supplyId: "sup_0123456789ABCDEF",
+            supplierAccountId: null,
+          }),
+  });
 }
 
 /** The 424 a resolution rejects with, as `[status, code, reason]`. */
@@ -761,6 +819,118 @@ describe("a connection that cannot serve calls", () => {
     cache.connection.mockRejectedValueOnce(new AppError("SERVICE_UNAVAILABLE"));
 
     await expect(resolver.resolve(tenantId, "test")).rejects.toMatchObject({ status: 503 });
+  });
+});
+
+describe("the selling and servicing rules on the call path (OBE-146)", () => {
+  const shared = account();
+
+  it("[OBE-146 AC1] serves a new sale only while the source sells: every level allows it", async () => {
+    const tenantId = newId("ten");
+    const row = connection(tenantId, shared);
+    const { resolver, cache } = harness({ connections: [row], accounts: [shared] });
+
+    const resolved = await resolver.resolve(tenantId, "test", undefined, "sell");
+
+    expect(resolved.connectionId).toBe(row.id);
+    expect(cache.supplyOf).toHaveBeenCalledWith(tenantId, "test", "amadeus");
+  });
+
+  const LEVELS: ReadonlyArray<[string, Parameters<typeof selling>[1], ConnectionUnusableReason]> = [
+    ["the global switch off", { supplierSalesEnabled: false }, "supplier_off"],
+    ["the per-tenant switch off", { salesEnabled: false }, "connection_off"],
+    ["no source on the row", { source: null }, "no_supply_source"],
+    ...SUPPLY_SALES_STOPS.map((stop): [string, Parameters<typeof selling>[1], ConnectionUnusableReason] => [
+      `a stop set by ${stop}`,
+      { salesStop: stop },
+      "source_stopped",
+    ]),
+  ];
+
+  it.each(LEVELS)(
+    "[OBE-146 AC1] with %s a new sale answers 424 and an existing order is still served",
+    async (_name, overrides, reason) => {
+      const tenantId = newId("ten");
+      const row = connection(tenantId, shared);
+      const { resolver } = harness({
+        connections: [row],
+        accounts: [shared],
+        supply: () => selling(row, overrides),
+      });
+
+      expect(await refusal(resolver.resolve(tenantId, "test", undefined, "sell"))).toEqual([
+        424,
+        "SUPPLIER_NOT_CONFIGURED",
+        reason,
+      ]);
+      // Servicing: the order's office, the queue, the retrieval, and `resolve` without a need (checkout.complete's read).
+      expect((await resolver.resolve(tenantId, "test", OFFICE, "serve")).connectionId).toBe(row.id);
+      expect((await resolver.resolve(tenantId, "test", undefined, "serve")).connectionId).toBe(row.id);
+      expect((await resolver.resolve(tenantId, "test")).connectionId).toBe(row.id);
+    },
+  );
+
+  it("[OBE-146 AC1] disabled serves nothing, for a sale or an existing order, whatever the levels say", async () => {
+    const tenantId = newId("ten");
+    const row = connection(tenantId, shared, { status: "disabled" });
+    const { resolver, cache } = harness({ connections: [row], accounts: [shared] });
+
+    for (const need of ["sell", "serve"] as const) {
+      expect(await refusal(resolver.resolve(tenantId, "test", OFFICE, need))).toEqual([
+        424,
+        "SUPPLIER_NOT_CONFIGURED",
+        "connection_not_active",
+      ]);
+    }
+    // Rule 1 refuses first: the supply levels are not read.
+    expect(cache.supplyOf).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-146 AC3] a supply row of another connection, or none, never sells for this one", async () => {
+    const tenantId = newId("ten");
+    const row = connection(tenantId, shared);
+    const other = harness({
+      connections: [row],
+      accounts: [shared],
+      supply: () => selling(row, { connectionId: newId("sc") }),
+    });
+    const none = harness({ connections: [row], accounts: [shared], supply: () => null });
+
+    for (const { resolver } of [other, none]) {
+      expect(await refusal(resolver.resolve(tenantId, "test", undefined, "sell"))).toEqual([
+        424,
+        "SUPPLIER_NOT_CONFIGURED",
+        "no_connection",
+      ]);
+      expect((await resolver.resolve(tenantId, "test")).connectionId).toBe(row.id);
+    }
+  });
+
+  it("[OBE-146 AC2] a test connection never resolves to Amadeus's live host, by its row or by the override", async () => {
+    const tenantId = newId("ten");
+    const onLive = account({ baseUrl: AMADEUS_OFFICIAL_BASE_URLS.live });
+    const byRow = harness({ connections: [connection(tenantId, onLive)], accounts: [onLive] }).resolver;
+    const byOverride = harness({
+      connections: [connection(tenantId, shared)],
+      accounts: [shared],
+      overrides: { AMADEUS_BASE_URL_TEST: `${AMADEUS_OFFICIAL_BASE_URLS.live}/` },
+    }).resolver;
+    const own = harness({
+      connections: [ownConnection(tenantId, shared, { baseUrl: AMADEUS_OFFICIAL_BASE_URLS.live })],
+      accounts: [shared],
+    }).resolver;
+
+    for (const resolver of [byRow, byOverride, own]) {
+      expect(await refusal(resolver.resolve(tenantId, "test"))).toEqual([
+        424,
+        "SUPPLIER_NOT_CONFIGURED",
+        "production_host_for_test",
+      ]);
+    }
+    // A live connection on the live host is served as before.
+    const live = account({ environment: "live", baseUrl: AMADEUS_OFFICIAL_BASE_URLS.live });
+    const liveResolver = harness({ connections: [connection(tenantId, live)], accounts: [live] }).resolver;
+    expect((await liveResolver.resolve(tenantId, "live")).baseUrl).toBe(AMADEUS_OFFICIAL_BASE_URLS.live);
   });
 });
 

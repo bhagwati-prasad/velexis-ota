@@ -34,11 +34,19 @@
 // That makes no import cycle: `AmadeusModule` and `AmadeusWorkerModule` import only the tenancy module of their
 // process. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may
 // change it: the module `SupplyWorkerModule` and its place in this file.
+//
+// 2026-11-30 (OBE-146): the registry takes its sources from the supply source resolver
+// (src/supply/registry/supply-source-resolver.ts), which reads the platform's supply registry through the process's
+// `PlatformCache`; so it is a provider of both modules, beside the registry, and neither module exports it (the
+// registry stays their one export). That makes no import cycle: the resolver imports tenancy only. Proposed (lead),
+// made after the owner's go for wave 76 and named in the wave's report, where the owner may change it: the resolver
+// unexported.
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";
 import { AmadeusModule, AmadeusWorkerModule } from "./adapters/amadeus/amadeus.module";
 import { SUPPLIER_ADAPTERS, SupplyRegistry, type RegisteredAdapter } from "./registry/supply-registry";
+import { SupplySourceResolver } from "./registry/supply-source-resolver";
 
 /** The registered adapters, one per supplier. */
 export const supplierAdapters: FactoryProvider<readonly RegisteredAdapter[]> = {
@@ -47,8 +55,11 @@ export const supplierAdapters: FactoryProvider<readonly RegisteredAdapter[]> = {
   useFactory: (amadeus: AmadeusAdapter): readonly RegisteredAdapter[] => Object.freeze([amadeus]),
 };
 
-/** The providers of both modules: the adapters and the registry, on the process's tenancy module and client. */
-const PROVIDERS = [AmadeusAdapter, supplierAdapters, SupplyRegistry];
+/**
+ * The providers of both modules: the adapters, the supply source resolver and the registry, on the process's tenancy
+ * module and client.
+ */
+const PROVIDERS = [AmadeusAdapter, supplierAdapters, SupplySourceResolver, SupplyRegistry];
 
 @Module({
   imports: [TenancyModule.forApi(), AmadeusModule],

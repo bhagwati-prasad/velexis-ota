@@ -69,3 +69,158 @@ function describe(value: unknown): string {
   }
   return JSON.stringify(value.length > MAX_SHOWN ? `${value.slice(0, MAX_SHOWN)}…` : value);
 }
+
+// ---- The supply registry (OBE-146) ---------------------------------------------------------------------------------
+//
+// What the OTA backend reads of the platform's supply registry (PBE-078, PBE-079; ADR-0030 items 2 and 14, PADR-0020
+// items 7, 9 and 10), column by column as the OTA role's grants of platform migrations 0005 and 0006 allow, and the
+// rules that read it (multi-supplier plan §4.4):
+//
+//   - the selling rule: a source sells only when every level allows it: the supplier is on in that environment
+//     (`supplier_environments.sales_enabled`), the tenant's row is on (`supplier_connections.sales_enabled`) and
+//     `active`, and the source has no stop (`supply_sources.sales_stop`);
+//   - the servicing rule: an existing offer or booking keeps its source whatever the switches and the stop, so a source
+//     that is off or stopped still serves ticketing, polling, sync and servicing; the row's status rules as today
+//     (`active` serves; `disabled`, the emergency stop, serves nothing, nor does a row that is not `active`).
+//
+// Both rules are the one function `supplyRefusal`, here beside the rows they read, so that the supply registry's
+// SupplySourceResolver (src/supply/registry/supply-source-resolver.ts) and the Amadeus connection resolver on the
+// adapter's call path (src/supply/adapters/amadeus/connection-resolver.ts) apply the same function: an adapter imports
+// its own folder, src/supply/interface/, the call log, common, config, tenancy and cli, never the registry (X-060's
+// rule 2), and the registry imports the adapter's folder, so a rule in either folder would make the other import it.
+// Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change
+// it: the place of the rule in this file, the names `supplyRefusal`, `SupplyNeed` (`sell`, `serve`) and
+// `SupplyRefusal` with its values, the shapes of the rows below, the current supply id that a sale needs
+// (`no_supply_source`), and that a row neither `active` nor `disabled` (`pending_verification`, `invalid_credentials`)
+// serves nothing either, as today: OBE-146 step 3 names `disabled` only, and such a row has no verified credentials or
+// no office to serve with.
+
+/** `platform.supply_sources.sales_stop`: who stopped a source's sales for every OTA (PBE-078); `null` = no stop. */
+export const SUPPLY_SALES_STOPS = ["staff", "wallet_watch", "balance_refusal"] as const;
+export type SupplySalesStop = (typeof SUPPLY_SALES_STOPS)[number];
+
+/** A supplier's global state in one environment (`platform.supplier_environments`, the global switch). */
+export interface PlatformSupplierState {
+  readonly supplierId: string;
+  readonly environment: "test" | "live";
+  /** `sales_enabled`: false leaves every source of the supplier in the environment out of new sales. */
+  readonly salesEnabled: boolean;
+}
+
+/**
+ * One of a tenant's supply rows of one environment (`platform.supplier_connections`, any provider): the per-tenant
+ * switch, the row's status and the source it sells through. The credentials stay in the supplier's own read
+ * (`amadeusConnection` for Amadeus).
+ */
+export interface PlatformSupplyRow {
+  /** `sc_` + ULID. */
+  readonly connectionId: string;
+  readonly tenantId: string;
+  readonly environment: "test" | "live";
+  /** `provider`: the supplier of the row. */
+  readonly supplier: string;
+  readonly credentialSource: "velexis" | "tenant";
+  /** `supply_source_id` (`ssr_…`), or `null` for a row written before its writer set it (PBE-106). */
+  readonly supplySourceId: string | null;
+  /** `sales_enabled`: the per-tenant switch. */
+  readonly salesEnabled: boolean;
+  /** `status`: the health of the row's credentials, as `PlatformAmadeusConnection.status`. */
+  readonly status: string;
+}
+
+/**
+ * A supply source with its current supply id and its stop (`platform.supply_sources` and `supply_source_ids`), and
+ * the Velexis supplier account that serves it, if one does (`platform.supplier_accounts.supply_source_id`; Amadeus's
+ * accounts are `amadeus_accounts`, which name no source here). Never who set a stop, when or why: the OTA role reads
+ * none of them.
+ */
+export interface PlatformSupplySource {
+  /** `ssr_` + ULID: never shown to an OTA. */
+  readonly id: string;
+  readonly supplier: string;
+  readonly environment: "test" | "live";
+  readonly credentialSource: "velexis" | "tenant";
+  /** The OTA whose own account this is (`tenant`); `null` for a Velexis source. */
+  readonly tenantId: string | null;
+  readonly salesStop: SupplySalesStop | null;
+  /** The current supply id (`sup_…`, `retired_at` NULL), or `null` while the source has none. */
+  readonly supplyId: string | null;
+  /** `sac_` + ULID: the Velexis supplier account of the source, or `null`. */
+  readonly supplierAccountId: string | null;
+}
+
+/**
+ * A Velexis supplier account of a supplier other than Amadeus (`platform.supplier_accounts`, PBE-079), the columns the
+ * OTA role may read: what an adapter needs to sign a request, the account's status and the wallet's currency. The
+ * ciphertexts stay the platform's envelope ciphertext (base64 text); never the floor, the warning level or a balance.
+ */
+export interface PlatformSupplierAccount {
+  /** `sac_` + ULID. */
+  readonly id: string;
+  readonly supplier: string;
+  readonly environment: "test" | "live";
+  /** The supplier API host (`https://…`), or the loopback fake in development. */
+  readonly host: string;
+  readonly partnerId: string;
+  readonly partnerKeyCiphertext: string | null;
+  readonly signatureKeyId: string | null;
+  readonly signatureSecretCiphertext: string | null;
+  readonly encryptionKeyId: string;
+  readonly status: string;
+  readonly walletCurrency: string | null;
+  readonly supplySourceId: string;
+}
+
+/** The source a supply id names (`platform.supply_source_ids`), current or old. */
+export interface PlatformSupplyIdSource {
+  readonly supplyId: string;
+  readonly supplySourceId: string;
+  /** `retired_at` IS NULL: the source's current id. */
+  readonly current: boolean;
+}
+
+/** What the rules read of one supplier's row of a tenant in one environment. */
+export interface PlatformSupply {
+  readonly row: PlatformSupplyRow;
+  /** The supplier's global switch in the row's environment; `false` when the platform has no state row for it. */
+  readonly supplierSalesEnabled: boolean;
+  /**
+   * The row's source, when it names one that is of the row's supplier, environment, credential source and owner; else
+   * `null`.
+   */
+  readonly source: PlatformSupplySource | null;
+}
+
+/** What a call needs of a source: a new sale (`sell`), or the service of an existing offer or booking (`serve`). */
+export type SupplyNeed = "sell" | "serve";
+
+/** Why a source does not sell (or, for `connection_not_active`, does not serve either). */
+export type SupplyRefusal =
+  "connection_not_active" | "supplier_off" | "connection_off" | "no_supply_source" | "source_stopped";
+
+/**
+ * The selling and servicing rules (see above): `null` when `supply` meets `need`, else the first level that refuses
+ * it. Both need the row `active`; a sale also needs the supplier on, the row on, a source of the row with its current
+ * supply id, and no stop.
+ */
+export function supplyRefusal(supply: PlatformSupply, need: SupplyNeed): SupplyRefusal | null {
+  if (supply.row.status !== "active") {
+    return "connection_not_active";
+  }
+  if (need === "serve") {
+    return null;
+  }
+  if (!supply.supplierSalesEnabled) {
+    return "supplier_off";
+  }
+  if (!supply.row.salesEnabled) {
+    return "connection_off";
+  }
+  if (supply.source === null || supply.source.supplyId === null) {
+    return "no_supply_source";
+  }
+  if (supply.source.salesStop !== null) {
+    return "source_stopped";
+  }
+  return null;
+}

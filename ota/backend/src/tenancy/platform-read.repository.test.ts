@@ -313,3 +313,60 @@ describe("parseMonitoredQueues (OBE-065: the queue poller's list)", () => {
     });
   });
 });
+
+describe("PlatformReadRepository: the reads of the supply registry (OBE-146)", () => {
+  it("[OBE-146] reads a tenant's supply rows in one read-only transaction, the granted columns only", async () => {
+    const fake = fakePool([]);
+    const repository = new PlatformReadRepository(createPlatformDb(fake.pool));
+
+    await expect(repository.supplyRows(TENANT_ID, "test")).resolves.toEqual([]);
+    expect(fake.queries).toEqual([
+      { sql: START_READ_ONLY, parameters: [] },
+      { sql: SET_STATEMENT_TIMEOUT, parameters: [String(PLATFORM_READ_STATEMENT_TIMEOUT_MS)] },
+      {
+        sql: 'select "id", "tenant_id", "environment", "provider", "credential_source", "supply_source_id", "sales_enabled", "status" from "platform"."supplier_connections" where "tenant_id" = $1 and "environment" = $2 order by "provider"',
+        parameters: [TENANT_ID, "test"],
+      },
+      { sql: "commit", parameters: [] },
+    ]);
+  });
+
+  it("[OBE-146] reads a source with its current supply id and its account, and never who stopped it or why", async () => {
+    const fake = fakePool([]);
+    const repository = new PlatformReadRepository(createPlatformDb(fake.pool));
+
+    await expect(repository.supplySource(newId("ssr"))).resolves.toBeNull();
+    const selects = fake.statements().filter((statement) => statement.startsWith("select"));
+    expect(selects).toEqual([
+      'select "id", "supplier_id", "environment", "credential_source", "tenant_id", "sales_stop" from "platform"."supply_sources" where "id" = $1',
+    ]);
+    expect(selects.join(" ")).not.toMatch(/sales_stop_(at|reason|by_account_id)/);
+  });
+
+  it("[OBE-146] reads a supplier account's granted columns, never the floor, the warning level or a balance", async () => {
+    const fake = fakePool([]);
+    const repository = new PlatformReadRepository(createPlatformDb(fake.pool));
+
+    await expect(repository.supplierAccount(newId("sac"))).resolves.toBeNull();
+    const [select] = fake.statements().filter((statement) => statement.startsWith("select"));
+    expect(select).toBe(
+      'select "id", "supplier_id", "environment", "host", "partner_id", "partner_key_ciphertext", "signature_key_id", "signature_secret_ciphertext", "encryption_key_id", "status", "wallet_currency", "supply_source_id" from "platform"."supplier_accounts" where "id" = $1',
+    );
+    expect(select).not.toMatch(/wallet_floor|wallet_warning_level|balance/);
+  });
+
+  it("[OBE-146] answers a value that cannot be an id or an environment as unknown, without a query", async () => {
+    const fake = fakePool([]);
+    const repository = new PlatformReadRepository(createPlatformDb(fake.pool));
+    const injection = "x'; drop table platform.supply_sources; --";
+
+    await expect(repository.supplyRows(injection, "test")).resolves.toEqual([]);
+    await expect(repository.supplyRows(TENANT_ID, "staging" as "test")).resolves.toEqual([]);
+    await expect(repository.supplierState(injection, "test")).resolves.toBeNull();
+    await expect(repository.supplySource(injection)).resolves.toBeNull();
+    await expect(repository.supplierAccount(injection)).resolves.toBeNull();
+    await expect(repository.supplySourceOfId(injection)).resolves.toBeNull();
+    await expect(repository.supplySourceOfId("sup_0123456789abcdef")).resolves.toBeNull();
+    expect(fake.queries).toEqual([]);
+  });
+});

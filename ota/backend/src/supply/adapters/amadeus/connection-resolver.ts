@@ -50,7 +50,21 @@
 //     (ADR-0012, office isolation). A connection without a usable office id answers 424. `officeIds` is the list the
 //     client checks caller-provided offices against (403 OFFICE_NOT_ALLOWED, OBE-018);
 //   - base URL: AMADEUS_BASE_URL_TEST / _LIVE when set (the stub in development and CI), else the account's or the
-//     connection's `base_url`, else the official host of the environment (rule 5).
+//     connection's `base_url`, else the official host of the environment (rule 5). The order is the supplier host
+//     guard's (src/supply/registry/supply-host-guard.ts, OBE-146), and as the guard does, a `test` connection never
+//     resolves to Amadeus's official `live` host: 424, `production_host_for_test`, whichever of the three gave it;
+//   - the selling rule (OBE-146; multi-supplier plan §4.4, PADR-0020 items 9 and 10): a call of a new sale (`need`
+//     `sell`: the office roles `shopping` and `create` of limits.ts, which the client passes) is served only while the
+//     source sells: the supplier on in the environment (the global switch, own accounts included), the tenant's row on
+//     (the per-tenant switch) and `active`, and the row's source without a stop. Otherwise 424, with the level as the
+//     reason (`supplier_off`, `connection_off`, `no_supply_source`, `source_stopped`). A call on an existing offer,
+//     booking or queue (`serve`, the default, as `resolve` without a need is called by checkout.complete, the console
+//     and the commands) applies the servicing rule: the switches and the stop do not refuse it, rule 1 does. The rule
+//     is the one function `supplyRefusal` of tenancy/platform-read.types.ts, read through `PlatformCache.supplyOf`
+//     (`conn:supply:`, `supplier:`, `supply:src:`), the function and the reads the supply registry's
+//     SupplySourceResolver applies too: this folder imports nothing of the registry (X-060's rule 2).
+//   Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change
+//   it: the parameter `need` and its default, the new reasons, and the `test` connection refused on the `live` host.
 //
 // The reason of a 424 is the error's `cause` (`AmadeusConnectionUnusableError`), for the logs only: the response says
 // no more than the catalogue's message.
@@ -60,6 +74,7 @@ import { aadFor } from "@velexis/crypto";
 import { AppError } from "@velexis/errors";
 import type { ApiConfig } from "../../../config";
 import { PlatformCache, type CacheParser } from "../../../tenancy/platform-cache";
+import { supplyRefusal, type SupplyNeed, type SupplyRefusal } from "../../../tenancy/platform-read.types";
 import {
   AMADEUS_CREDENTIAL_STATUSES,
   AMADEUS_ENVIRONMENTS,
@@ -72,6 +87,7 @@ import {
   type PlatformAmadeusAccountOffice,
   type PlatformAmadeusConnection,
 } from "../../../tenancy/platform-read.repository";
+import { AMADEUS_SUPPLIER } from "./supplier";
 
 /** The Amadeus Enterprise hosts, when neither an override nor the row names one (rule 5). */
 export const AMADEUS_OFFICIAL_BASE_URLS: Readonly<Record<AmadeusEnvironment, string>> = Object.freeze({
@@ -150,7 +166,9 @@ export type ConnectionUnusableReason =
   | "no_amadeus_account"
   | "amadeus_account_not_active"
   | "amadeus_account_environment"
-  | "no_office";
+  | "no_office"
+  | "production_host_for_test"
+  | Exclude<SupplyRefusal, "connection_not_active">;
 
 /** Why rule 1 finds no row to serve: none of the tenant and environment, or one that is not `active`. */
 export type ConnectionRowReason = Extract<
@@ -305,14 +323,25 @@ export const parseAmadeusAccount: CacheParser<PlatformAmadeusAccount> = (value) 
   });
 };
 
-/** The base URL of rule 5: the override, else the row's `base_url`, else the official host; no trailing `/`. */
+type Unusable = (reason: ConnectionUnusableReason) => AppError;
+
+/**
+ * The base URL of rule 5: the override, else the row's `base_url`, else the official host; no trailing `/`. A `test`
+ * connection on Amadeus's official `live` host is refused (424, `production_host_for_test`).
+ */
 function baseUrlOf(
   override: string | undefined,
   row: string | null,
   environment: AmadeusEnvironment,
+  unusable: Unusable,
 ): string {
-  const url = override ?? (row === null || row === "" ? AMADEUS_OFFICIAL_BASE_URLS[environment] : row);
-  return url.replace(/\/+$/, "");
+  const url = (
+    override ?? (row === null || row === "" ? AMADEUS_OFFICIAL_BASE_URLS[environment] : row)
+  ).replace(/\/+$/, "");
+  if (environment === "test" && url === AMADEUS_OFFICIAL_BASE_URLS.live) {
+    throw unusable("production_host_for_test");
+  }
+  return url;
 }
 
 /** The first candidate that is an office id of the connection's `officeIds` (an office the tenant may act for). */
@@ -359,7 +388,8 @@ function accountSecret(account: PlatformAmadeusAccount): EncryptedSecret {
  * platform that cannot be read rejects with `503 SERVICE_UNAVAILABLE`, as `PlatformCache` does. Proposed (lead), made
  * after the owner's go for wave 73 and named in the wave's report, where the owner may change it: this one read, shared
  * by the resolver and the registry (OBE-112). 2026-11-29: accepted with the owner's go for wave 74 ("keep the
- * proposals").
+ * proposals"). 2026-11-30 (OBE-146): the registry reads the platform's supply rows instead (its supply source resolver,
+ * through `PlatformCache.supplyOf`); the resolver reads the row here as before, and the supply rows for a sale.
  */
 export async function readConnectionRow(
   cache: PlatformCache,
@@ -382,8 +412,6 @@ export async function readConnectionRow(
   }
   return { active: true, connection };
 }
-
-type Unusable = (reason: ConnectionUnusableReason) => AppError;
 
 /** The `424 SUPPLIER_NOT_CONFIGURED` of `tenantId` in `environment`, its reason as the cause. */
 function unusableFor(tenantId: string, environment: AmadeusEnvironment): Unusable {
@@ -412,16 +440,22 @@ export class ConnectionResolver {
   /**
    * The credential set, base URL and offices that serve `tenantId` in `environment` (see the file header); with
    * `orderOffice`, the office of the existing order a call is about, those that serve that order (the releasing-office
-   * rule). Throws `424 SUPPLIER_NOT_CONFIGURED` when the tenant has no usable connection, and `503 SERVICE_UNAVAILABLE`
-   * when the platform rows cannot be read.
+   * rule). `need` is what the call needs of the tenant's source (see the file header): `sell` for a new sale, `serve`
+   * (the default) for an existing offer, booking or queue. Throws `424 SUPPLIER_NOT_CONFIGURED` when the tenant has no
+   * usable connection or its source does not meet the need, and `503 SERVICE_UNAVAILABLE` when the platform rows
+   * cannot be read.
    */
   async resolve(
     tenantId: string,
     environment: AmadeusEnvironment,
     orderOffice?: string,
+    need: SupplyNeed = "serve",
   ): Promise<ResolvedAmadeusConnection> {
     const unusable = unusableFor(tenantId, environment);
     const connection = await this.activeConnection(tenantId, environment, unusable);
+    if (need === "sell") {
+      await this.checkSells(connection, unusable);
+    }
     if (orderOffice !== undefined) {
       const served = await this.velexisOrderOffice(connection, orderOffice, unusable);
       if (served !== undefined) {
@@ -462,6 +496,22 @@ export class ConnectionResolver {
       throw unusable(read.reason);
     }
     return read.connection;
+  }
+
+  /**
+   * The selling rule for the connection's source (see the file header): through `PlatformCache.supplyOf`, the row of
+   * the connection's tenant and environment must be this connection and its source must sell; else 424 with the level
+   * that refuses it.
+   */
+  private async checkSells(connection: PlatformAmadeusConnection, unusable: Unusable): Promise<void> {
+    const supply = await this.cache.supplyOf(connection.tenantId, connection.environment, AMADEUS_SUPPLIER);
+    if (supply === null || supply.row.connectionId !== connection.id) {
+      throw unusable("no_connection");
+    }
+    const refusal = supplyRefusal(supply, "sell");
+    if (refusal !== null) {
+      throw unusable(refusal);
+    }
   }
 
   /** What serves the connection's new calls: the shared account (`velexis`) or the OTA's own credentials (`tenant`). */
@@ -518,7 +568,12 @@ export class ConnectionResolver {
       credId: account.id,
       clientId: account.clientId,
       encryptedSecret: accountSecret(account),
-      baseUrl: baseUrlOf(this.overrides[connection.environment], account.baseUrl, connection.environment),
+      baseUrl: baseUrlOf(
+        this.overrides[connection.environment],
+        account.baseUrl,
+        connection.environment,
+        unusable,
+      ),
       offices,
       officeIds: connection.officeIds,
     });
@@ -548,7 +603,12 @@ export class ConnectionResolver {
         ciphertext: clientSecretCiphertext,
         aad: aadFor("platform", "supplier_connections", "client_secret_ciphertext", connection.id),
       }),
-      baseUrl: baseUrlOf(this.overrides[connection.environment], connection.baseUrl, connection.environment),
+      baseUrl: baseUrlOf(
+        this.overrides[connection.environment],
+        connection.baseUrl,
+        connection.environment,
+        unusable,
+      ),
       offices,
       officeIds: connection.officeIds,
     });
@@ -593,7 +653,12 @@ export class ConnectionResolver {
       credId: account.id,
       clientId: account.clientId,
       encryptedSecret: accountSecret(account),
-      baseUrl: baseUrlOf(this.overrides[connection.environment], account.baseUrl, connection.environment),
+      baseUrl: baseUrlOf(
+        this.overrides[connection.environment],
+        account.baseUrl,
+        connection.environment,
+        unusable,
+      ),
       offices: Object.freeze({
         queuing: orderOffice,
         owner: orderOffice,

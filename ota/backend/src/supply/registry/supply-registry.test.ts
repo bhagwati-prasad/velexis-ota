@@ -1,28 +1,42 @@
 // The supply registry against the fake adapter and a fake platform read (OBE-112, its step 6; multi-supplier plan
-// §4.1, §4.2 and §4.4): an `active` row gives one source, no row or another status gives none with the resolver's
+// §4.1, §4.2 and §4.4): a row whose source sells gives one source, no row or a level that refuses gives none with its
 // reason, a row of another tenant or environment never serves, the look-up answers the registered adapter and an
-// unknown supplier fails. The fakes of the platform cache and the platform read answer `connection` and
-// `amadeusConnection` only and fail on any other member, so the tests also show that the registry reads through
-// `PlatformCache` alone: no cache of its own and no other platform query.
+// unknown supplier fails. Since OBE-146 (2026-11-30) the registry takes its sources from the supply source resolver,
+// which reads the platform's supply registry: the fake platform cache answers the supply reads (`supplyRows`,
+// `supplierState`, `supplySource`, and `PlatformCache.supplyOf` itself, which puts them together) and the fake platform
+// read their loaders, and both fail on any other member, so the tests also show that the registry reads through
+// `PlatformCache` alone: no cache of its own and no other platform query. The expected values of OBE-112's tests that
+// change by design (ruling T): the read is `conn:supply:`, `supplier:` and `supply:src:` instead of `conn:amadeus:`,
+// and a source carries its supply id instead of `supplyId: null`; every other assertion holds as it was.
 import { Module, type Provider } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { describe, expect, it, vi } from "vitest";
 import { FakeAdapter } from "../../../test/supply/fake-adapter";
 import { newId } from "../../common/ids";
-import { PlatformCache, type CacheParser } from "../../tenancy/platform-cache";
+import {
+  parseSupplierState,
+  parseSupplyRows,
+  parseSupplySource,
+  PlatformCache,
+  type CacheParser,
+} from "../../tenancy/platform-cache";
 import {
   AMADEUS_CREDENTIAL_STATUSES,
   PlatformReadRepository,
   type AmadeusCredentialStatus,
   type AmadeusEnvironment,
-  type PlatformAmadeusConnection,
 } from "../../tenancy/platform-read.repository";
+import {
+  SUPPLY_SALES_STOPS,
+  type PlatformSupplierState,
+  type PlatformSupplyRow,
+  type PlatformSupplySource,
+} from "../../tenancy/platform-read.types";
 import { TenancyModule } from "../../tenancy/tenancy.module";
 import { AMADEUS_CAPABILITIES, AmadeusAdapter } from "../adapters/amadeus/amadeus.adapter";
 import { AmadeusClient } from "../adapters/amadeus/amadeus.client";
 import { AmadeusModule, AmadeusWorkerModule } from "../adapters/amadeus/amadeus.module";
 import { AmadeusPriceCall } from "../adapters/amadeus/price-call";
-import { parseAmadeusConnection } from "../adapters/amadeus/connection-resolver";
 import { SupplyModule, SupplyWorkerModule } from "../supply.module";
 import {
   REGISTERED_SUPPLIERS,
@@ -31,8 +45,7 @@ import {
   UnknownSupplierError,
   type RegisteredAdapter,
 } from "./supply-registry";
-
-const OFFICE = "NCE1A0955";
+import { SupplySourceResolver } from "./supply-source-resolver";
 
 /**
  * A fake of the Amadeus client, the adapter's one constructor parameter (OBE-115, OBE-120 and OBE-134: its search
@@ -43,175 +56,233 @@ const OFFICE = "NCE1A0955";
 function fakeAmadeusClient(): AmadeusClient {
   return { timeoutMsOf: () => 30_000 } as unknown as AmadeusClient;
 }
-const CIPHERTEXT = Buffer.from("an OTA's own envelope, never decrypted here").toString("base64");
 
-/** A tenant's Amadeus connection row on the Velexis account, `active` unless `overrides` say otherwise. */
-function connection(
-  tenantId: string,
-  overrides: Partial<PlatformAmadeusConnection> = {},
-): PlatformAmadeusConnection {
-  const accountId = newId("ama");
+let supplyIds = 0;
+/** A supply id as the CHECK of `supply_source_ids.supply_id` writes it, one per call. */
+function newSupplyId(): string {
+  supplyIds += 1;
+  return `sup_${String(supplyIds).padStart(16, "0")}`;
+}
+
+/** A Velexis source of Amadeus, without a stop, with its current supply id, unless `overrides` say otherwise. */
+function velexisSource(overrides: Partial<PlatformSupplySource> = {}): PlatformSupplySource {
   return Object.freeze({
-    id: newId("sc"),
-    tenantId,
+    id: newId("ssr"),
+    supplier: "amadeus",
     environment: "test",
     credentialSource: "velexis",
-    amadeusAccountId: accountId,
-    velexisAccountId: accountId,
-    baseUrl: null,
-    clientId: null,
-    clientSecretCiphertext: null,
-    officeIds: [OFFICE],
-    defaultOfficeId: OFFICE,
-    queuingOfficeId: OFFICE,
-    ownerOfficeId: OFFICE,
-    status: "active",
+    tenantId: null,
+    salesStop: null,
+    supplyId: newSupplyId(),
+    supplierAccountId: null,
     ...overrides,
   });
 }
 
-/** An object that answers `members` and fails on any other member: a read the registry may not make. */
-function only<T extends object>(name: string, members: T): T {
-  return new Proxy(members, {
-    get(target, property, receiver) {
-      if (typeof property === "string" && !(property in target) && property !== "then") {
+/**
+ * A tenant's Amadeus supply row on `source` (a Velexis one unless given), `active` and switched on unless `overrides`
+ * say otherwise.
+ */
+function connection(
+  tenantId: string,
+  overrides: Partial<PlatformSupplyRow> = {},
+  source: PlatformSupplySource = velexisSource({ environment: overrides.environment ?? "test" }),
+): { readonly row: PlatformSupplyRow; readonly source: PlatformSupplySource } {
+  const row: PlatformSupplyRow = Object.freeze({
+    connectionId: newId("sc"),
+    tenantId,
+    environment: "test",
+    supplier: "amadeus",
+    credentialSource: source.credentialSource,
+    supplySourceId: source.id,
+    salesEnabled: true,
+    status: "active",
+    ...overrides,
+  });
+  return { row, source };
+}
+
+/** Amadeus on in both environments: the platform's state since PBE-078. */
+const AMADEUS_ON: readonly PlatformSupplierState[] = [
+  { supplierId: "amadeus", environment: "test", salesEnabled: true },
+  { supplierId: "amadeus", environment: "live", salesEnabled: true },
+];
+
+/** The members of the fake platform cache the registry may use: the supply reads and `supplyOf`. */
+const CACHE_MEMBERS = new Set(["supplyRows", "supplierState", "supplySource", "supplyOf"]);
+
+/** An object that answers `allowed` members and fails on any other: a read the registry may not make. */
+function only<T extends object>(name: string, target: T, allowed: ReadonlySet<string>): T {
+  return new Proxy(target, {
+    get(object, property, receiver) {
+      if (typeof property === "string" && !allowed.has(property) && property !== "then") {
         throw new Error(`the registry read ${name}.${property}`);
       }
-      return Reflect.get(target, property, receiver) as unknown;
+      return Reflect.get(object, property, receiver) as unknown;
     },
   });
 }
 
 interface World {
-  /** The rows of `platform.supplier_connections` the fake platform read knows. */
-  readonly connections?: readonly PlatformAmadeusConnection[];
-  /** What the fake platform read answers instead of looking the row up (a row of another tenant, say). */
-  readonly answer?: (tenantId: string, environment: AmadeusEnvironment) => PlatformAmadeusConnection | null;
-  /** Entries the fake cache already holds, by `<tenantId>:<env>`: a hit, which never loads. */
-  readonly cached?: Readonly<Record<string, PlatformAmadeusConnection | null>>;
+  /** The rows of `platform.supplier_connections` the fake platform read knows, each with its source. */
+  readonly connections?: ReadonlyArray<{
+    readonly row: PlatformSupplyRow;
+    readonly source: PlatformSupplySource;
+  }>;
+  /** The suppliers' global states the fake platform read knows (Amadeus on in both environments by default). */
+  readonly states?: readonly PlatformSupplierState[];
+  /** What the fake platform read answers instead of looking the rows up (a row of another tenant, say). */
+  readonly answer?: (tenantId: string, environment: AmadeusEnvironment) => readonly PlatformSupplyRow[];
+  /** Rows the fake cache already holds, by `<tenantId>:<env>`: a hit, which never loads. */
+  readonly cached?: Readonly<Record<string, readonly PlatformSupplyRow[]>>;
   readonly adapters?: readonly RegisteredAdapter[];
 }
 
 /**
  * A registry over a fake platform read that knows `world` and a fake platform cache: a hit answers the cached entry,
- * a miss loads through the registry's loader and round-trips the value through JSON and the parser, as Redis would.
+ * a miss loads through the cache's loader and round-trips the value through JSON and the parser, as Redis would. The
+ * cache's `supplyOf` is PlatformCache's own, over the fake's three reads.
  */
 function harness(world: World = {}) {
-  const amadeusConnection = vi.fn((tenantId: string, environment: AmadeusEnvironment) =>
+  const states = world.states ?? AMADEUS_ON;
+  const supplyRows = vi.fn((tenantId: string, environment: AmadeusEnvironment) =>
+    Promise.resolve([
+      ...(world.answer?.(tenantId, environment) ??
+        (world.connections ?? [])
+          .map(({ row }) => row)
+          .filter((row) => row.tenantId === tenantId && row.environment === environment)),
+    ]),
+  );
+  const supplierState = vi.fn((supplierId: string, environment: AmadeusEnvironment) =>
     Promise.resolve(
-      world.answer?.(tenantId, environment) ??
-        world.connections?.find((row) => row.tenantId === tenantId && row.environment === environment) ??
-        null,
+      states.find((state) => state.supplierId === supplierId && state.environment === environment) ?? null,
     ),
   );
-  const cacheConnection = vi.fn(
-    async <T>(
-      _kind: string,
-      tenantId: string,
-      environment: string,
-      load: () => Promise<T | null>,
-      parse: CacheParser<T>,
-    ): Promise<T | null> => {
-      const key = `${tenantId}:${environment}`;
-      if (world.cached !== undefined && key in world.cached) {
-        return (world.cached[key] ?? null) as T | null;
-      }
-      const value = await load();
-      return value === null ? null : (parse(JSON.parse(JSON.stringify(value))) ?? null);
-    },
+  const supplySource = vi.fn((sourceId: string) =>
+    Promise.resolve(world.connections?.find(({ source }) => source.id === sourceId)?.source ?? null),
   );
-  const platform = only("platform", { amadeusConnection });
-  const cache = only("cache", { connection: cacheConnection });
+  const platform = only("platform", { supplyRows, supplierState, supplySource }, CACHE_MEMBERS);
+  const throughJson = async <T>(load: () => Promise<T | null>, parse: CacheParser<T>): Promise<T | null> => {
+    const value = await load();
+    return value === null ? null : (parse(JSON.parse(JSON.stringify(value))) ?? null);
+  };
+  const cacheRows = vi.fn(async (tenantId: string, environment: AmadeusEnvironment) => {
+    const key = `${tenantId}:${environment}`;
+    if (world.cached !== undefined && key in world.cached) {
+      return world.cached[key] ?? [];
+    }
+    return (
+      (await throughJson(async () => {
+        const rows = await platform.supplyRows(tenantId, environment);
+        return rows.length === 0 ? null : rows;
+      }, parseSupplyRows)) ?? []
+    );
+  });
+  const fake = Object.assign(Object.create(PlatformCache.prototype) as PlatformCache, {
+    supplyRows: cacheRows,
+    supplierState: vi.fn((supplierId: string, environment: AmadeusEnvironment) =>
+      throughJson(() => platform.supplierState(supplierId, environment), parseSupplierState),
+    ),
+    supplySource: vi.fn((sourceId: string) =>
+      throughJson(() => platform.supplySource(sourceId), parseSupplySource),
+    ),
+  });
+  const cache = only("cache", fake, CACHE_MEMBERS);
   const adapters = world.adapters ?? [new AmadeusAdapter(fakeAmadeusClient())];
-  const registry = new SupplyRegistry(
-    cache as unknown as PlatformCache,
-    platform as unknown as PlatformReadRepository,
-    adapters,
-  );
-  return { registry, amadeusConnection, cacheConnection };
+  const registry = new SupplyRegistry(cache, platform as unknown as PlatformReadRepository, adapters);
+  return { registry, supplyRows, supplierState, supplySource, cacheRows };
 }
 
 describe("sources", () => {
-  it("an active row gives one source: Amadeus, no supply id, the connection it is read from", async () => {
+  it("a row whose source sells gives one source: Amadeus, its supply id, the connection it is read from", async () => {
     const tenantId = newId("ten");
-    const row = connection(tenantId);
-    const { registry, cacheConnection, amadeusConnection } = harness({ connections: [row] });
+    const sells = connection(tenantId);
+    const { registry, cacheRows, supplyRows, supplierState, supplySource } = harness({
+      connections: [sells],
+    });
 
     const answer = await registry.sources(tenantId, "test");
 
     expect(answer).toEqual({
-      sources: [{ supplier: "amadeus", supplyId: null, tenantId, environment: "test", connectionId: row.id }],
+      sources: [
+        {
+          supplier: "amadeus",
+          supplyId: sells.source.supplyId,
+          tenantId,
+          environment: "test",
+          connectionId: sells.row.connectionId,
+        },
+      ],
       notOn: [],
     });
+    expect(answer.sources[0]?.supplyId).toMatch(/^sup_[0-9A-HJKMNP-TV-Z]{16}$/);
     expect(Object.isFrozen(answer)).toBe(true);
     expect(Object.isFrozen(answer.sources)).toBe(true);
     expect(Object.isFrozen(answer.sources[0])).toBe(true);
-    // As the connection resolver reads it: conn:amadeus:<tenantId>:test, the resolver's loader and parser.
-    expect(cacheConnection).toHaveBeenCalledTimes(1);
-    expect(cacheConnection).toHaveBeenCalledWith(
-      "amadeus",
-      tenantId,
-      "test",
-      expect.any(Function),
-      parseAmadeusConnection,
-    );
-    expect(amadeusConnection).toHaveBeenCalledTimes(1);
-    expect(amadeusConnection).toHaveBeenCalledWith(tenantId, "test");
+    // Through the cache's supply reads (conn:supply:<tenantId>:test, supplier:amadeus:test, supply:src:<id>), each
+    // loaded once by the platform read.
+    expect(cacheRows).toHaveBeenCalledTimes(1);
+    expect(cacheRows).toHaveBeenCalledWith(tenantId, "test");
+    expect(supplyRows).toHaveBeenCalledWith(tenantId, "test");
+    expect(supplierState).toHaveBeenCalledWith("amadeus", "test");
+    expect(supplySource).toHaveBeenCalledWith(sells.source.id);
   });
 
-  it("reads through PlatformCache only: a cached entry is answered without any platform query", async () => {
+  it("reads through PlatformCache only: a cached entry is answered without a platform query of the rows", async () => {
     const tenantId = newId("ten");
-    const row = connection(tenantId);
-    const { registry, cacheConnection, amadeusConnection } = harness({
-      cached: { [`${tenantId}:test`]: row },
+    const sells = connection(tenantId);
+    const { registry, cacheRows, supplyRows } = harness({
+      connections: [sells],
+      cached: { [`${tenantId}:test`]: [sells.row] },
     });
 
     const answer = await registry.sources(tenantId, "test");
 
-    expect(answer.sources.map((source) => source.connectionId)).toEqual([row.id]);
-    expect(cacheConnection).toHaveBeenCalledTimes(1);
-    expect(amadeusConnection).not.toHaveBeenCalled();
+    expect(answer.sources.map((source) => source.connectionId)).toEqual([sells.row.connectionId]);
+    expect(cacheRows).toHaveBeenCalledTimes(1);
+    expect(supplyRows).not.toHaveBeenCalled();
   });
 
   it("keeps no answer of its own: each question reads the platform cache again", async () => {
     const tenantId = newId("ten");
-    const row = connection(tenantId);
-    const cached: Record<string, PlatformAmadeusConnection | null> = { [`${tenantId}:test`]: row };
-    const { registry, cacheConnection } = harness({ cached });
+    const sells = connection(tenantId);
+    const cached: Record<string, readonly PlatformSupplyRow[]> = { [`${tenantId}:test`]: [sells.row] };
+    const { registry, cacheRows } = harness({ connections: [sells], cached });
 
     expect((await registry.sources(tenantId, "test")).sources).toHaveLength(1);
     // The platform disabled the connection; its `connection` invalidation replaced the cache entry.
-    cached[`${tenantId}:test`] = connection(tenantId, { id: row.id, status: "disabled" });
+    cached[`${tenantId}:test`] = [{ ...sells.row, status: "disabled" }];
     expect(await registry.sources(tenantId, "test")).toEqual({
       sources: [],
       notOn: [{ supplier: "amadeus", reason: "connection_not_active" }],
     });
-    expect(cacheConnection).toHaveBeenCalledTimes(2);
+    expect(cacheRows).toHaveBeenCalledTimes(2);
   });
 
-  it("answers a cached 'not found' with no source, without a platform query", async () => {
+  it("answers a cached list without a row of the supplier with no source, without a platform query", async () => {
     const tenantId = newId("ten");
-    const { registry, amadeusConnection } = harness({
+    const other = connection(tenantId, { supplier: "pkfare" });
+    const { registry, supplyRows } = harness({
       connections: [connection(tenantId)],
-      cached: { [`${tenantId}:test`]: null },
+      cached: { [`${tenantId}:test`]: [other.row] },
     });
 
     expect(await registry.sources(tenantId, "test")).toEqual({
       sources: [],
       notOn: [{ supplier: "amadeus", reason: "no_connection" }],
     });
-    expect(amadeusConnection).not.toHaveBeenCalled();
+    expect(supplyRows).not.toHaveBeenCalled();
   });
 
-  it("no row gives none, with the resolver's reason no_connection", async () => {
-    const { registry, amadeusConnection } = harness();
+  it("no row gives none, with the reason no_connection", async () => {
+    const { registry, supplyRows } = harness();
     const tenantId = newId("ten");
 
     const answer = await registry.sources(tenantId, "live");
 
     expect(answer).toEqual({ sources: [], notOn: [{ supplier: "amadeus", reason: "no_connection" }] });
     expect(Object.isFrozen(answer.notOn[0])).toBe(true);
-    expect(amadeusConnection).toHaveBeenCalledWith(tenantId, "live");
+    expect(supplyRows).toHaveBeenCalledWith(tenantId, "live");
   });
 
   const notActive = AMADEUS_CREDENTIAL_STATUSES.filter(
@@ -223,7 +294,7 @@ describe("sources", () => {
   });
 
   it.each(notActive)(
-    "a row with status %s gives none, with the resolver's reason connection_not_active",
+    "a row with status %s gives none, with the reason connection_not_active",
     async (status) => {
       const tenantId = newId("ten");
       const { registry } = harness({ connections: [connection(tenantId, { status })] });
@@ -234,6 +305,116 @@ describe("sources", () => {
       });
     },
   );
+
+  it("[OBE-146 AC1] with the global switch off, the source no longer sells: supplier_off", async () => {
+    const tenantId = newId("ten");
+    const sells = connection(tenantId);
+    const off = harness({
+      connections: [sells],
+      states: [{ supplierId: "amadeus", environment: "test", salesEnabled: false }, AMADEUS_ON[1]!],
+    });
+    expect(await off.registry.sources(tenantId, "test")).toEqual({
+      sources: [],
+      notOn: [{ supplier: "amadeus", reason: "supplier_off" }],
+    });
+    // A supplier the platform has no state row for in the environment is off too.
+    const unknown = harness({ connections: [sells], states: [] });
+    expect((await unknown.registry.sources(tenantId, "test")).notOn).toEqual([
+      { supplier: "amadeus", reason: "supplier_off" },
+    ]);
+  });
+
+  it("[OBE-146 AC1] with the per-tenant switch off, the source no longer sells: connection_off", async () => {
+    const tenantId = newId("ten");
+    const { registry } = harness({ connections: [connection(tenantId, { salesEnabled: false })] });
+
+    expect(await registry.sources(tenantId, "test")).toEqual({
+      sources: [],
+      notOn: [{ supplier: "amadeus", reason: "connection_off" }],
+    });
+  });
+
+  it.each(SUPPLY_SALES_STOPS)(
+    "[OBE-146 AC1] with a stop set by %s, the source no longer sells: source_stopped",
+    async (stop) => {
+      const tenantId = newId("ten");
+      const { registry } = harness({
+        connections: [connection(tenantId, {}, velexisSource({ salesStop: stop }))],
+      });
+
+      expect(await registry.sources(tenantId, "test")).toEqual({
+        sources: [],
+        notOn: [{ supplier: "amadeus", reason: "source_stopped" }],
+      });
+    },
+  );
+
+  it("[OBE-146 AC1] switched on again, the source sells after its cache entry ends", async () => {
+    const tenantId = newId("ten");
+    const sells = connection(tenantId);
+    const cached: Record<string, readonly PlatformSupplyRow[]> = {
+      [`${tenantId}:test`]: [{ ...sells.row, salesEnabled: false }],
+    };
+    const { registry } = harness({ connections: [sells], cached });
+
+    expect((await registry.sources(tenantId, "test")).notOn).toEqual([
+      { supplier: "amadeus", reason: "connection_off" },
+    ]);
+    // The platform switched the row on; after its `connection` event (or the 60 s lifetime) the entry holds the row
+    // as it is now.
+    cached[`${tenantId}:test`] = [sells.row];
+    expect((await registry.sources(tenantId, "test")).sources.map((source) => source.supplyId)).toEqual([
+      sells.source.supplyId,
+    ]);
+  });
+
+  it("[OBE-146] a row without a source, or whose source has no current id, does not sell: no_supply_source", async () => {
+    const tenantId = newId("ten");
+    const withoutSource = connection(tenantId, { supplySourceId: null });
+    expect(
+      (await harness({ connections: [withoutSource] }).registry.sources(tenantId, "test")).notOn,
+    ).toEqual([{ supplier: "amadeus", reason: "no_supply_source" }]);
+    const withoutId = connection(tenantId, {}, velexisSource({ supplyId: null }));
+    expect((await harness({ connections: [withoutId] }).registry.sources(tenantId, "test")).notOn).toEqual([
+      { supplier: "amadeus", reason: "no_supply_source" },
+    ]);
+  });
+
+  it("[OBE-146 AC3] a source of another tenant, environment or supplier never sells for the row", async () => {
+    const [mine, other] = [newId("ten"), newId("ten")];
+    const sources = [
+      // Another OTA's own source.
+      velexisSource({ credentialSource: "tenant", tenantId: other }),
+      // A source of the other environment.
+      velexisSource({ environment: "live" }),
+      // A source of another supplier.
+      velexisSource({ supplier: "pkfare" }),
+    ];
+    for (const source of sources) {
+      const row = connection(mine, { credentialSource: "velexis", supplySourceId: source.id }, source);
+      const { registry } = harness({ connections: [row] });
+      expect((await registry.sources(mine, "test")).notOn).toEqual([
+        { supplier: "amadeus", reason: "no_supply_source" },
+      ]);
+    }
+    // The OTA's own source sells for its own row.
+    const own = connection(mine, {}, velexisSource({ credentialSource: "tenant", tenantId: mine }));
+    expect((await harness({ connections: [own] }).registry.sources(mine, "test")).sources).toHaveLength(1);
+  });
+
+  it("[OBE-146] a row of a supplier without a registered adapter is left out", async () => {
+    const tenantId = newId("ten");
+    const pkfare = connection(tenantId, { supplier: "pkfare" }, velexisSource({ supplier: "pkfare" }));
+    const amadeus = connection(tenantId);
+    const { registry } = harness({
+      connections: [pkfare, amadeus],
+      states: [...AMADEUS_ON, { supplierId: "pkfare", environment: "test", salesEnabled: true }],
+    });
+
+    expect((await registry.sources(tenantId, "test")).sources.map((source) => source.supplier)).toEqual([
+      "amadeus",
+    ]);
+  });
 
   it("a row of another tenant never serves, even when the read answers it", async () => {
     const [mine, other] = [newId("ten"), newId("ten")];
@@ -246,12 +427,12 @@ describe("sources", () => {
       notOn: [{ supplier: "amadeus", reason: "no_connection" }],
     });
     // A read (or a cache entry) that answers the other tenant's row for this tenant still serves nothing.
-    const misread = harness({ answer: () => otherRow });
+    const misread = harness({ connections: [otherRow], answer: () => [otherRow.row] });
     expect(await misread.registry.sources(mine, "test")).toEqual({
       sources: [],
       notOn: [{ supplier: "amadeus", reason: "no_connection" }],
     });
-    const miscached = harness({ cached: { [`${mine}:test`]: otherRow } });
+    const miscached = harness({ connections: [otherRow], cached: { [`${mine}:test`]: [otherRow.row] } });
     expect(await miscached.registry.sources(mine, "test")).toEqual({
       sources: [],
       notOn: [{ supplier: "amadeus", reason: "no_connection" }],
@@ -260,10 +441,10 @@ describe("sources", () => {
     expect((await known.registry.sources(other, "test")).sources).toEqual([
       {
         supplier: "amadeus",
-        supplyId: null,
+        supplyId: otherRow.source.supplyId,
         tenantId: other,
         environment: "test",
-        connectionId: otherRow.id,
+        connectionId: otherRow.row.connectionId,
       },
     ]);
   });
@@ -277,12 +458,12 @@ describe("sources", () => {
       sources: [],
       notOn: [{ supplier: "amadeus", reason: "no_connection" }],
     });
-    const misread = harness({ answer: () => testRow });
+    const misread = harness({ connections: [testRow], answer: () => [testRow.row] });
     expect(await misread.registry.sources(tenantId, "live")).toEqual({
       sources: [],
       notOn: [{ supplier: "amadeus", reason: "no_connection" }],
     });
-    const miscached = harness({ cached: { [`${tenantId}:live`]: testRow } });
+    const miscached = harness({ connections: [testRow], cached: { [`${tenantId}:live`]: [testRow.row] } });
     expect(await miscached.registry.sources(tenantId, "live")).toEqual({
       sources: [],
       notOn: [{ supplier: "amadeus", reason: "no_connection" }],
@@ -292,25 +473,29 @@ describe("sources", () => {
 
   it("reports the connection whatever its credential source, and checks no account or office", async () => {
     const own = newId("ten");
-    const ownRow = connection(own, {
-      credentialSource: "tenant",
-      amadeusAccountId: null,
-      velexisAccountId: null,
-      baseUrl: "https://own.amadeus.example.net",
-      clientId: "own-client-id",
-      clientSecretCiphertext: CIPHERTEXT,
-    });
-    // A Velexis connection whose account the resolver would refuse (none named) and with no usable office: the
-    // registry asks only whether the row is active; the resolver refuses the call later with its reason.
+    const ownRow = connection(own, {}, velexisSource({ credentialSource: "tenant", tenantId: own }));
+    // The supply rows carry no credentials, account or offices: the connection resolver checks them at the call.
     const bare = newId("ten");
-    const bareRow = connection(bare, { amadeusAccountId: null, officeIds: [], defaultOfficeId: null });
+    const bareRow = connection(bare);
     const { registry } = harness({ connections: [ownRow, bareRow] });
 
     expect((await registry.sources(own, "test")).sources).toEqual([
-      { supplier: "amadeus", supplyId: null, tenantId: own, environment: "test", connectionId: ownRow.id },
+      {
+        supplier: "amadeus",
+        supplyId: ownRow.source.supplyId,
+        tenantId: own,
+        environment: "test",
+        connectionId: ownRow.row.connectionId,
+      },
     ]);
     expect((await registry.sources(bare, "test")).sources).toEqual([
-      { supplier: "amadeus", supplyId: null, tenantId: bare, environment: "test", connectionId: bareRow.id },
+      {
+        supplier: "amadeus",
+        supplyId: bareRow.source.supplyId,
+        tenantId: bare,
+        environment: "test",
+        connectionId: bareRow.row.connectionId,
+      },
     ]);
   });
 
@@ -387,10 +572,14 @@ describe("capabilities", () => {
 
   it("of a source whose supplier has no adapter fails with the typed failure", async () => {
     const tenantId = newId("ten");
+    // Today's source as a registry with the Amadeus adapter answers it (since OBE-146 a registry without that adapter
+    // reads no Amadeus row at all).
+    const [source] = (
+      await harness({ connections: [connection(tenantId)] }).registry.sources(tenantId, "test")
+    ).sources;
     const { registry } = harness({ connections: [connection(tenantId)], adapters: [new FakeAdapter()] });
 
-    const [source] = (await registry.sources(tenantId, "test")).sources;
-
+    expect(source).toBeDefined();
     expect(() => registry.capabilities(source!)).toThrow(UnknownSupplierError);
   });
 });
@@ -404,8 +593,8 @@ describe("SupplyModule", () => {
   async function contextOfSupplyProviders(module: object = SupplyModule) {
     const providers = Reflect.getMetadata("providers", module) as Provider[];
     // Plain objects: Nest looks for lifecycle hooks on every provider, which `only` would refuse.
-    const platform = { amadeusConnection: vi.fn(() => Promise.resolve(null)) };
-    const cache = { connection: vi.fn(() => Promise.resolve(null)) };
+    const platform = { supplyRows: vi.fn(() => Promise.resolve([])) };
+    const cache = { supplyOf: vi.fn(() => Promise.resolve(null)) };
     @Module({
       providers: [
         ...providers,
@@ -423,6 +612,10 @@ describe("SupplyModule", () => {
     const app = await contextOfSupplyProviders();
     try {
       const registry = app.get(SupplyRegistry);
+      // [OBE-146] The supply source resolver is a provider of the module, on the process's platform cache, and the
+      // registry takes its sources from that provider, not from one of its own.
+      expect(app.get(SupplySourceResolver)).toBeInstanceOf(SupplySourceResolver);
+      expect((registry as unknown as { resolver: unknown }).resolver).toBe(app.get(SupplySourceResolver));
       expect(app.get<readonly RegisteredAdapter[]>(SUPPLIER_ADAPTERS)).toEqual([app.get(AmadeusAdapter)]);
       expect(registry.adapter("amadeus")).toBe(app.get(AmadeusAdapter));
       expect(registry.capabilities({ supplier: "amadeus" })).toBe(AMADEUS_CAPABILITIES);
@@ -485,6 +678,10 @@ describe("SupplyModule", () => {
     const app = await contextOfSupplyProviders(SupplyWorkerModule);
     try {
       expect(app.get(SupplyRegistry).adapter("amadeus")).toBe(app.get(AmadeusAdapter));
+      expect(app.get(SupplySourceResolver)).toBeInstanceOf(SupplySourceResolver);
+      expect((app.get(SupplyRegistry) as unknown as { resolver: unknown }).resolver).toBe(
+        app.get(SupplySourceResolver),
+      );
     } finally {
       await app.close();
     }

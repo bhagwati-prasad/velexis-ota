@@ -101,6 +101,8 @@ let alphaSk: string;
 let alphaConsole: string;
 /** Beta's secret key: beta has no Amadeus connection. */
 let betaSk: string;
+/** The current supply id of alpha's source, which the search stores on its rows since OBE-146. */
+let alphaSupplyId: string;
 
 /** Issues a secret test key of a tenant as the platform does. */
 async function issueKey(tenantId: string, scopes: readonly string[] = []): Promise<string> {
@@ -155,6 +157,16 @@ async function writePlatformRows(clientId: string, secret: string): Promise<void
     { migrator, publisher: redis.client },
     { tenantId: tenantIds.alpha, source: "velexis", amadeusAccountId: accountId, officeIds: [office] },
   );
+  // Since OBE-146 the registry gives each source its current supply id, which the search stores (ruling T: only the
+  // expected `supply_id` values of this file change, from `null` to this id).
+  const { supply_id } = await migrator
+    .selectFrom("platform.supplier_connections as c")
+    .innerJoin("platform.supply_source_ids as i", "i.supply_source_id", "c.supply_source_id")
+    .select("i.supply_id")
+    .where("c.tenant_id", "=", tenantIds.alpha)
+    .where("i.retired_at", "is", null)
+    .executeTakeFirstOrThrow();
+  alphaSupplyId = supply_id;
   alphaSk = await issueKey(tenantIds.alpha);
   alphaConsole = await issueKey(tenantIds.alpha, ["console:automation", "queues:read"]);
   betaSk = await issueKey(tenantIds.beta);
@@ -323,7 +335,7 @@ describe("flights.search through the engine [OBE-115]", () => {
     expect(rows.sources.map(withoutIdAndDuration)).toEqual([
       {
         supplier: "amadeus",
-        supply_id: null,
+        supply_id: alphaSupplyId,
         outcome: "ok",
         skip_reason: null,
         offers_received: 5,
@@ -336,7 +348,9 @@ describe("flights.search through the engine [OBE-115]", () => {
       true,
     );
     expect(rows.offers).toHaveLength(5);
-    expect(rows.offers.every((offer) => offer.supplier === "amadeus" && offer.supply_id === null)).toBe(true);
+    expect(
+      rows.offers.every((offer) => offer.supplier === "amadeus" && offer.supply_id === alphaSupplyId),
+    ).toBe(true);
     // The rank of each offer in the answer, as before the engine.
     expect(rows.offers.map((offer) => offer.position)).toEqual([0, 1, 2, 3, 4]);
   });
@@ -377,7 +391,7 @@ describe("flights.search through the engine [OBE-115]", () => {
     expect(rows.sources.map(withoutIdAndDuration)).toEqual([
       {
         supplier: "amadeus",
-        supply_id: null,
+        supply_id: alphaSupplyId,
         outcome: "empty",
         skip_reason: null,
         offers_received: 0,
@@ -397,7 +411,7 @@ describe("flights.search through the engine [OBE-115]", () => {
     expect(rows.sources.map(withoutIdAndDuration)).toEqual([
       {
         supplier: "amadeus",
-        supply_id: null,
+        supply_id: alphaSupplyId,
         outcome: "failed",
         skip_reason: null,
         offers_received: 0,
@@ -424,7 +438,7 @@ describe("flights.search through the engine [OBE-115]", () => {
     expect(rows.sources.map(withoutIdAndDuration)).toEqual([
       {
         supplier: "amadeus",
-        supply_id: null,
+        supply_id: alphaSupplyId,
         outcome: "timed_out",
         skip_reason: null,
         offers_received: 0,

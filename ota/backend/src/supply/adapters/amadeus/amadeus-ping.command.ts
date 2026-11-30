@@ -15,7 +15,10 @@
 //   3. read: one cheap read as the tenant, through AmadeusClient (its rate limits, timeout, retry, error mapping and
 //      `supplier_requests` row): Flight Offers Search GET for one adult MAD-BCN 30 days after today, one offer at most.
 //      It reads no booking and no personal data. The row (operation `support.amadeusPing`) and the log lines carry the
-//      printed request id.
+//      printed request id. 2026-11-30 (OBE-146): the read is of the office role `shopping`, a new sale, so while the
+//      tenant's source does not sell it fails with the level that refuses it (`SUPPLIER_NOT_CONFIGURED (supplier_off)`,
+//      `(connection_off)`, `(no_supply_source)`, `(source_stopped)`); step 1 resolves the connection as a call on an
+//      existing order would, which the switches and the stop do not refuse.
 //
 // Every step prints its status and duration; the last line is `ok` (exit 0). The first step that fails prints the
 // error code on stderr, with the reason when the code has one (`SUPPLIER_NOT_CONFIGURED (credentials_refused)`), and

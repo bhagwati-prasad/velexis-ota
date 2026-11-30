@@ -5,19 +5,26 @@
 // in both processes (`ShoppingModule` and `BookingsModule` import `SupplyEngineModule`, `BookingsWorkerModule` imports
 // `SupplyEngineWorkerModule`); business code still reaches it only through the engine.
 //
-// Sources. Today there is one: the tenant's Amadeus connection of the environment (`platform.supplier_connections`),
-// on exactly when its row is `active`. The registry reads the row with the connection resolver's own read
-// (`readConnectionRow` of adapters/amadeus/connection-resolver.ts, rule 1): through `PlatformCache`
-// (`conn:amadeus:<tenantId>:<env>`, 60 s, dropped on the `connection` invalidation), with no cache and no platform
-// query of its own. So a source is on exactly when the resolver would serve the row, and a source that is not on keeps
-// the resolver's reason: `no_connection` (no row, or a row of another tenant or environment) or `connection_not_active`
-// (`pending_verification`, `invalid_credentials`, `disabled`). A platform that cannot be read rejects with
-// `503 SERVICE_UNAVAILABLE`, as the resolver does.
+// Sources. Today there is one: the tenant's Amadeus connection of the environment (`platform.supplier_connections`).
+// OBE-112 read it with the connection resolver's own read (`readConnectionRow`), on exactly when its row was `active`.
+// Since OBE-146 (2026-11-30) the registry takes its sources from the supply source resolver (supply-source-resolver.ts),
+// which reads the platform's supply registry through `PlatformCache`: a source is on exactly when it sells (the
+// supplier on in the environment, the tenant's row on and `active`, the source without a stop), and each source
+// carries its current supply id. A source that does not sell is in `notOn` with the level that refuses it:
+// `no_connection` (no row of the supplier for the tenant and environment), `connection_not_active`
+// (`pending_verification`, `invalid_credentials`, `disabled`), `supplier_off`, `connection_off`, `no_supply_source` or
+// `source_stopped`. A platform that cannot be read rejects with `503 SERVICE_UNAVAILABLE`, as the resolver does. A
+// source that does not sell still serves its existing offers and bookings: the engine routes those by row
+// (routing.ts), and the adapter's connection applies the servicing rule at the call.
 //   - The registry reports the connection whatever its `credential_source` (the Velexis account or the OTA's own): the
-//     credential set, account and offices are the resolver's checks, at the call.
-//   - One source per supplier. Nothing is built for a second account of an OTA: that is milestone M8.
-//   - A source names its supplier and has no supply id yet (`supplyId: null`): OBE-146 reads the platform's supply
-//     sources, gives each source its id and replaces this read.
+//     credential set, account and offices are the connection resolver's checks, at the call.
+//   - One source per supplier, for the suppliers whose adapter is registered. Nothing is built for a second account of
+//     an OTA: that is milestone M8.
+//   - OBE-112's `supplyId: null` ends here: a source that sells has its supply id (`sup_…`), which flights.search
+//     stores on its source and offer rows (searches.service.ts).
+// Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
+// the resolver as an optional fourth constructor parameter (built from the cache when a unit test passes three), and
+// `SourceNotOn.reason` widened to the resolver's reasons.
 //
 // Adapters. `SUPPLIER_ADAPTERS` holds each adapter once, under its `supplier` (two adapters of one supplier stop the
 // start). `adapter(supplier)` answers the adapter registered for that supplier; for any other supplier it throws
@@ -38,13 +45,13 @@
 // SupplyModule registers. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where
 // the owner may change it: the export's name and form. 2026-11-29: accepted with the owner's go for wave 75 ("keep the
 // proposals").
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { PlatformCache } from "../../tenancy/platform-cache";
 import { PlatformReadRepository } from "../../tenancy/platform-read.repository";
 import type { TenantEnvironment } from "../../tenancy/tenant-context";
 import { AMADEUS_SUPPLIER } from "../adapters/amadeus/amadeus.adapter";
-import { readConnectionRow, type ConnectionRowReason } from "../adapters/amadeus/connection-resolver";
 import type { SupplierAdapter, SupplierCapabilities } from "../interface";
+import { SupplySourceResolver, type SourceRefusal } from "./supply-source-resolver";
 
 /** Injection token of the registered adapters (`readonly RegisteredAdapter[]`, supply.module.ts). */
 export const SUPPLIER_ADAPTERS = "SUPPLIER_ADAPTERS";
@@ -65,7 +72,10 @@ export type RegisteredAdapter = Pick<SupplierAdapter, "supplier" | "capabilities
 export interface SupplySource {
   /** The supplier whose adapter serves the source (the value a row's `supplier` holds). */
   readonly supplier: string;
-  /** `sup_…` once OBE-146 reads the platform's supply sources; `null` until then. */
+  /**
+   * The source's current supply id (`sup_…`): since OBE-146 every source the registry answers has one; the type keeps
+   * `null` for the sources that the engine's callers build from a row without one.
+   */
   readonly supplyId: string | null;
   readonly tenantId: string;
   readonly environment: TenantEnvironment;
@@ -73,10 +83,10 @@ export interface SupplySource {
   readonly connectionId: string;
 }
 
-/** A source that is not on, with the reason of the read that left it out. */
+/** A source that is not on, with the level that left it out (supply-source-resolver.ts). */
 export interface SourceNotOn {
   readonly supplier: string;
-  readonly reason: ConnectionRowReason;
+  readonly reason: SourceRefusal;
 }
 
 /** The sources of a tenant in one environment: those that are on, and those that are not with their reason. */
@@ -97,12 +107,17 @@ export class UnknownSupplierError extends Error {
 @Injectable()
 export class SupplyRegistry {
   private readonly adapters: ReadonlyMap<string, RegisteredAdapter>;
+  private readonly resolver: SupplySourceResolver;
 
   constructor(
-    private readonly cache: PlatformCache,
-    private readonly platform: PlatformReadRepository,
+    cache: PlatformCache,
+    // Kept for the providers and the unit tests that build the registry with three parameters; the resolver reads
+    // through the cache, which loads through the repository.
+    readonly platform: PlatformReadRepository,
     @Inject(SUPPLIER_ADAPTERS) adapters: readonly RegisteredAdapter[],
+    @Optional() resolver?: SupplySourceResolver,
   ) {
+    this.resolver = resolver ?? new SupplySourceResolver(cache);
     const bySupplier = new Map<string, RegisteredAdapter>();
     for (const adapter of adapters) {
       if (bySupplier.has(adapter.supplier)) {
@@ -113,24 +128,26 @@ export class SupplyRegistry {
     this.adapters = bySupplier;
   }
 
-  /** The sources of `tenantId` in `environment` (see the file header). */
+  /** The sources of `tenantId` in `environment` (see the file header): those that sell, and the others. */
   async sources(tenantId: string, environment: TenantEnvironment): Promise<TenantSources> {
-    const read = await readConnectionRow(this.cache, this.platform, tenantId, environment);
-    if (!read.active) {
-      return Object.freeze({
-        sources: Object.freeze([]),
-        notOn: Object.freeze([Object.freeze({ supplier: AMADEUS_SUPPLIER, reason: read.reason })]),
-      });
-    }
-    const { connection } = read;
-    const source: SupplySource = Object.freeze({
-      supplier: AMADEUS_SUPPLIER,
-      supplyId: null,
-      tenantId: connection.tenantId,
-      environment: connection.environment,
-      connectionId: connection.id,
+    const { sources, notOn } = await this.resolver.sources(tenantId, environment, [...this.adapters.keys()]);
+    return Object.freeze({
+      // A source that sells has its current supply id (`supplyRefusal` refuses a source without one).
+      sources: Object.freeze(
+        sources.map((source): SupplySource =>
+          Object.freeze({
+            supplier: source.supplier,
+            supplyId: source.supplyId,
+            tenantId: source.tenantId,
+            environment: source.environment,
+            connectionId: source.connectionId,
+          }),
+        ),
+      ),
+      notOn: Object.freeze(
+        notOn.map((entry) => Object.freeze({ supplier: entry.supplier, reason: entry.reason })),
+      ),
     });
-    return Object.freeze({ sources: Object.freeze([source]), notOn: Object.freeze([]) });
   }
 
   /** The adapter registered for `supplier`; `UnknownSupplierError` for any other supplier. */

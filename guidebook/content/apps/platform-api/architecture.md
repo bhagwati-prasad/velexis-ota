@@ -86,8 +86,8 @@ platform-er
   supply registry (`supplier_environments`, `supply_sources`, `supply_source_ids`; nothing of `suppliers`, `0005`) and
   the twelve columns of `supplier_accounts` an adapter needs, with the wallet's currency (never the floor, the warning
   level or a balance, and nothing of `supplier_wallet_readings`, `0006`); nothing else (billing, settlements,
-  sessions, tokens, outbox, events, submissions and the reconciliation tables of `0007` stay private). The OTA
-  backend reads none of the registry and account columns yet (OBE-146).
+  sessions, tokens, outbox, events, submissions and the reconciliation tables of `0007` stay private). Since
+  OBE-146 the OTA backend reads them through its platform caches, for the selling and servicing rules of a source.
 - **Conventions.** Ids are `<prefix>_<ULID>` (`acc_`, `ten_`, `job_`, `key_`, `eml_`, `stl_`, `ssr_`, `sac_`, `swr_`,
   and since PBE-090 `psr_`, `sld_`, `scs_` and `sce_` of the reconciliation tables…,
   `repo:platform/backend/src/common/ids.ts`; `swr_` is Proposed (lead), made after the owner's go for wave 72 and

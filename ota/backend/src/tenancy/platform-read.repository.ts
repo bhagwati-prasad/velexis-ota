@@ -34,8 +34,14 @@ import {
 import {
   BILLING_NOTICES,
   STOREFRONT_ENVIRONMENTS,
+  SUPPLY_SALES_STOPS,
   TENANT_STATUSES,
   UnexpectedPlatformValueError,
+  type PlatformSupplierAccount,
+  type PlatformSupplierState,
+  type PlatformSupplyIdSource,
+  type PlatformSupplyRow,
+  type PlatformSupplySource,
   type PlatformTenant,
   type TenantStatus,
 } from "./platform-read.types";
@@ -517,6 +523,14 @@ const TENANT_ID_PATTERN = /^ten_[0-9A-Za-z]{1,60}$/;
 const ACCOUNT_ID_PATTERN = /^acc_[0-9A-Za-z]{1,60}$/;
 /** A shared Amadeus account id (`ama_` and a ULID). */
 const AMADEUS_ACCOUNT_ID_PATTERN = /^ama_[0-9A-Za-z]{1,60}$/;
+/** A supplier id, as the CHECK `suppliers_id_ck` of platform migration 0005 writes it (`amadeus`, `pkfare`). */
+const SUPPLIER_ID_PATTERN = /^[a-z][a-z0-9]{1,31}$/;
+/** A supply source id (`ssr_` and a ULID, PBE-078). */
+const SUPPLY_SOURCE_ID_PATTERN = /^ssr_[0-9A-Za-z]{1,60}$/;
+/** A supplier account id (`sac_` and a ULID, PBE-079). */
+const SUPPLIER_ACCOUNT_ID_PATTERN = /^sac_[0-9A-Za-z]{1,60}$/;
+/** A supply id, as the CHECK of `platform.supply_source_ids.supply_id` writes it. */
+const SUPPLY_ID_PATTERN = /^sup_[0-9A-HJKMNP-TV-Z]{16}$/;
 /** A payment connection id (`ppc_` and a ULID). */
 const PAYMENT_CONNECTION_ID_PATTERN = /^ppc_[0-9A-Za-z]{1,60}$/;
 /** A Stripe account (`acct_` and letters and digits, the platform's CHECK `payment_provider_connections_mode_ck`). */
@@ -1026,6 +1040,217 @@ export class PlatformReadRepository {
         .execute(),
     );
     return rows.map((row) => Object.freeze({ accountId: row.account_id, email: row.email }));
+  }
+
+  // ---- The supply registry (OBE-146) -------------------------------------------------------------------------------
+  // The columns the OTA role may read (platform migrations 0005 and 0006), each in one read-only transaction, for the
+  // caches of platform-cache.ts. A value that cannot be an id of its kind, or an environment, is unknown without a
+  // query; a value outside a CHECK list throws `UnexpectedPlatformValueError`.
+
+  /** A supplier's global state in `environment` (`platform.supplier_environments`), or `null` when it has none. */
+  async supplierState(
+    supplierId: string,
+    environment: AmadeusEnvironment,
+  ): Promise<PlatformSupplierState | null> {
+    if (!SUPPLIER_ID_PATTERN.test(supplierId) || !isOneOf(environment, AMADEUS_ENVIRONMENTS)) {
+      return null;
+    }
+    const row = await this.read((trx) =>
+      trx
+        .selectFrom("platform.supplier_environments")
+        .select(["supplier_id", "environment", "sales_enabled"])
+        .where("supplier_id", "=", supplierId)
+        .where("environment", "=", environment)
+        .executeTakeFirst(),
+    );
+    if (row === undefined) {
+      return null;
+    }
+    const rowId = `${row.supplier_id}:${row.environment}`;
+    return Object.freeze({
+      supplierId: row.supplier_id,
+      environment: oneOf(
+        row.environment,
+        AMADEUS_ENVIRONMENTS,
+        "platform.supplier_environments.environment",
+        rowId,
+      ),
+      salesEnabled: row.sales_enabled,
+    });
+  }
+
+  /**
+   * The tenant's supply rows of `environment` (`platform.supplier_connections`, every provider), in provider order:
+   * the per-tenant switch, the status and the source of each, and nothing of its credentials. An empty list when the
+   * tenant has none.
+   */
+  async supplyRows(tenantId: string, environment: AmadeusEnvironment): Promise<PlatformSupplyRow[]> {
+    if (!TENANT_ID_PATTERN.test(tenantId) || !isOneOf(environment, AMADEUS_ENVIRONMENTS)) {
+      return [];
+    }
+    const rows = await this.read((trx) =>
+      trx
+        .selectFrom("platform.supplier_connections")
+        .select([
+          "id",
+          "tenant_id",
+          "environment",
+          "provider",
+          "credential_source",
+          "supply_source_id",
+          "sales_enabled",
+          "status",
+        ])
+        .where("tenant_id", "=", tenantId)
+        .where("environment", "=", environment)
+        .orderBy("provider")
+        .execute(),
+    );
+    return rows.map((row) => {
+      const column = (name: string) => `platform.supplier_connections.${name}`;
+      return Object.freeze({
+        connectionId: row.id,
+        tenantId: row.tenant_id,
+        environment: oneOf(row.environment, AMADEUS_ENVIRONMENTS, column("environment"), row.id),
+        supplier: row.provider,
+        credentialSource: oneOf(
+          row.credential_source,
+          CREDENTIAL_SOURCES,
+          column("credential_source"),
+          row.id,
+        ),
+        supplySourceId: row.supply_source_id,
+        salesEnabled: row.sales_enabled,
+        status: oneOf(row.status, AMADEUS_CREDENTIAL_STATUSES, column("status"), row.id),
+      });
+    });
+  }
+
+  /**
+   * The supply source `sourceId` (`platform.supply_sources`) with its current supply id (`supply_source_ids`,
+   * `retired_at` NULL) and the id of the Velexis supplier account that serves it (`supplier_accounts`), read in one
+   * read-only transaction, or `null` when there is none.
+   */
+  async supplySource(sourceId: string): Promise<PlatformSupplySource | null> {
+    if (!SUPPLY_SOURCE_ID_PATTERN.test(sourceId)) {
+      return null;
+    }
+    const found = await this.read(async (trx) => {
+      const source = await trx
+        .selectFrom("platform.supply_sources")
+        .select(["id", "supplier_id", "environment", "credential_source", "tenant_id", "sales_stop"])
+        .where("id", "=", sourceId)
+        .executeTakeFirst();
+      if (source === undefined) {
+        return undefined;
+      }
+      const current = await trx
+        .selectFrom("platform.supply_source_ids")
+        .select("supply_id")
+        .where("supply_source_id", "=", sourceId)
+        .where("retired_at", "is", null)
+        .executeTakeFirst();
+      const account = await trx
+        .selectFrom("platform.supplier_accounts")
+        .select("id")
+        .where("supply_source_id", "=", sourceId)
+        .executeTakeFirst();
+      return { source, supplyId: current?.supply_id ?? null, accountId: account?.id ?? null };
+    });
+    if (found === undefined) {
+      return null;
+    }
+    const { source } = found;
+    const column = (name: string) => `platform.supply_sources.${name}`;
+    return Object.freeze({
+      id: source.id,
+      supplier: source.supplier_id,
+      environment: oneOf(source.environment, AMADEUS_ENVIRONMENTS, column("environment"), source.id),
+      credentialSource: oneOf(
+        source.credential_source,
+        CREDENTIAL_SOURCES,
+        column("credential_source"),
+        source.id,
+      ),
+      tenantId: source.tenant_id,
+      salesStop:
+        source.sales_stop === null
+          ? null
+          : oneOf(source.sales_stop, SUPPLY_SALES_STOPS, column("sales_stop"), source.id),
+      supplyId: found.supplyId,
+      supplierAccountId: found.accountId,
+    });
+  }
+
+  /**
+   * The Velexis supplier account `accountId` (`platform.supplier_accounts`, PBE-079), the columns the OTA role may
+   * read, or `null` when there is none. The ciphertexts become base64 text; nothing is decrypted.
+   */
+  async supplierAccount(accountId: string): Promise<PlatformSupplierAccount | null> {
+    if (!SUPPLIER_ACCOUNT_ID_PATTERN.test(accountId)) {
+      return null;
+    }
+    const row = await this.read((trx) =>
+      trx
+        .selectFrom("platform.supplier_accounts")
+        .select([
+          "id",
+          "supplier_id",
+          "environment",
+          "host",
+          "partner_id",
+          "partner_key_ciphertext",
+          "signature_key_id",
+          "signature_secret_ciphertext",
+          "encryption_key_id",
+          "status",
+          "wallet_currency",
+          "supply_source_id",
+        ])
+        .where("id", "=", accountId)
+        .executeTakeFirst(),
+    );
+    if (row === undefined) {
+      return null;
+    }
+    const column = (name: string) => `platform.supplier_accounts.${name}`;
+    return Object.freeze({
+      id: row.id,
+      supplier: row.supplier_id,
+      environment: oneOf(row.environment, AMADEUS_ENVIRONMENTS, column("environment"), row.id),
+      host: row.host,
+      partnerId: row.partner_id,
+      partnerKeyCiphertext:
+        row.partner_key_ciphertext === null ? null : row.partner_key_ciphertext.toString("base64"),
+      signatureKeyId: row.signature_key_id,
+      signatureSecretCiphertext:
+        row.signature_secret_ciphertext === null ? null : row.signature_secret_ciphertext.toString("base64"),
+      encryptionKeyId: row.encryption_key_id,
+      status: oneOf(row.status, AMADEUS_CREDENTIAL_STATUSES, column("status"), row.id),
+      walletCurrency: row.wallet_currency,
+      supplySourceId: row.supply_source_id,
+    });
+  }
+
+  /** The source of the supply id `supplyId`, current or old (`platform.supply_source_ids`), or `null` for none. */
+  async supplySourceOfId(supplyId: string): Promise<PlatformSupplyIdSource | null> {
+    if (!SUPPLY_ID_PATTERN.test(supplyId)) {
+      return null;
+    }
+    const row = await this.read((trx) =>
+      trx
+        .selectFrom("platform.supply_source_ids")
+        .select(["supply_id", "supply_source_id", "retired_at"])
+        .where("supply_id", "=", supplyId)
+        .executeTakeFirst(),
+    );
+    return row === undefined
+      ? null
+      : Object.freeze({
+          supplyId: row.supply_id,
+          supplySourceId: row.supply_source_id,
+          current: row.retired_at === null,
+        });
   }
 
   /**

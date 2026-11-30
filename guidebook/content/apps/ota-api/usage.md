@@ -269,7 +269,7 @@ id, a retry time or a reconciliation window on a booking of any other supplier (
 |---|---|
 | `node dist/cli.js help` | Lists the commands; unknown command exit 1 |
 | `pnpm --filter @velexis/ota-backend dev:seed` | Demo OTA and the second test OTA (above); `APP_ENV=production` exits 1 and writes nothing |
-| `node dist/cli.js amadeus:ping --tenant demo --env test` | Resolves the connection, gets a token, one MAD-BCN search; last line `ok`, exit 0; failure prints the code (`SUPPLIER_NOT_CONFIGURED (credentials_refused)`) |
+| `node dist/cli.js amadeus:ping --tenant demo --env test` | Resolves the connection, gets a token, one MAD-BCN search; last line `ok`, exit 0; failure prints the code (`SUPPLIER_NOT_CONFIGURED (credentials_refused)`; since OBE-146 the search also fails with `(supplier_off)`, `(connection_off)`, `(no_supply_source)` or `(source_stopped)` while the source does not sell) |
 | `node dist/cli.js tenants:report-migrations --report <file>` | Publishes `tenant.migrated` / `tenant.migration_failed` per schema of a fan-out report |
 | `node dist/cli.js secrets:rewrap [--tenant <key> \| --all] [--dry-run]` | Re-wraps every tenant ciphertext to `MASTER_KEY_CURRENT` (key rotation runbook) |
 | `node dist/cli.js tenants:scrub-card-copies (--tenant <key> \| --all) [--batch-size <n>]` | One-off: drops the card holder and expiry from card copies stored before 2026-10-24 |
@@ -479,7 +479,7 @@ bookings and searches stay readable.
 | Process exits at start with `ConfigError` naming variables | Missing or invalid env value or key file (mode must be 0400/0600) | Compare `ota/backend/.env.local` with `.env.example`; rerun `pnpm dev:keys` |
 | Every call `401 INVALID_API_KEY` | Key printed by a different seed run, or revoked | Delete the `dev:seed` key rows of `demo` locally and seed again (keys print only when created) |
 | `403 TENANT_SUSPENDED` everywhere | Tenant not `active` (still `provisioning`, or suspended) | Check `platform.tenants.status`; rerun the OTA `dev:seed`; resume in the platform admin |
-| Searches answer `424 SUPPLIER_NOT_CONFIGURED` | No active Amadeus connection, or credentials refused (`amadeus:badcred:<credId>` for 5 min) | Start the stub (`pnpm stub:amadeus`); `node dist/cli.js amadeus:ping --tenant demo --env test` |
+| Searches answer `424 SUPPLIER_NOT_CONFIGURED` | No active Amadeus connection, credentials refused (`amadeus:badcred:<credId>` for 5 min), or, since OBE-146, a source that does not sell: the supplier's global switch or the OTA's switch off, a stop, or no current supply id (the reason is in the log line's cause) | Start the stub (`pnpm stub:amadeus`); `node dist/cli.js amadeus:ping --tenant demo --env test` |
 | `503 SERVICE_UNAVAILABLE` on searches, sign-in, console | Redis down (limits and Amadeus buckets cannot be counted) | Start Redis with the `dev_redis` password |
 | Card method missing on the storefront | No Stripe test keys (empty, absent or the `_replace_me` dummies of `.env.example`), or `424 PAYMENT_PROVIDER_NOT_CONFIGURED` | Set the three `STRIPE_*_TEST` variables to your own test keys and restart both processes |
 | Airline card missing | `AIRLINE_CARD_ENABLED` false, switch `airline_card_enabled_test` off, or suspended after 20 declines (`t:…:ac:suspended`, 1 h) | See the airline-card flow; delete the suspension key locally |

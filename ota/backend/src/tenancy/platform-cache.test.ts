@@ -311,3 +311,192 @@ describe("invalidatedKeys: the supply registry (X-061)", () => {
     );
   });
 });
+
+// The readers of the supply registry (OBE-146 step 1): each row under its X-061 key for 60 s, a miss loaded through
+// PlatformReadRepository, no "not found" cached (a tenant without supply rows included), ciphertexts kept as the
+// repository answers them, and `supplyOf` checking that a row's source is of its supplier, environment and owner.
+describe("PlatformCache: the readers of the supply registry (OBE-146)", () => {
+  const ROW = Object.freeze({
+    connectionId: "sc_01M4TAC0000000000000000001",
+    tenantId: ALPHA,
+    environment: "test" as const,
+    supplier: "amadeus",
+    credentialSource: "velexis" as const,
+    supplySourceId: SOURCE,
+    salesEnabled: true,
+    status: "active",
+  });
+  const SOURCE_ROW = Object.freeze({
+    id: SOURCE,
+    supplier: "amadeus",
+    environment: "test" as const,
+    credentialSource: "velexis" as const,
+    tenantId: null,
+    salesStop: null,
+    supplyId: SUPPLY_ID,
+    supplierAccountId: null,
+  });
+  const STATE = Object.freeze({ supplierId: "amadeus", environment: "test" as const, salesEnabled: true });
+  const CIPHERTEXT = Buffer.from("an envelope, never decrypted here").toString("base64");
+  const ACCOUNT_ROW = Object.freeze({
+    id: SUPPLIER_ACCOUNT,
+    supplier: "pkfare",
+    environment: "test" as const,
+    host: "http://127.0.0.1:4950",
+    partnerId: "partner-made-up",
+    partnerKeyCiphertext: CIPHERTEXT,
+    signatureKeyId: null,
+    signatureSecretCiphertext: null,
+    encryptionKeyId: "kek-local-1",
+    status: "active",
+    walletCurrency: "USD",
+    supplySourceId: OTHER_SOURCE,
+  });
+
+  function supplyHarness(
+    entries: Readonly<Record<string, string>> = {},
+    world: {
+      rows?: readonly unknown[];
+      source?: unknown;
+      state?: unknown;
+      account?: unknown;
+      idSource?: unknown;
+    } = {},
+  ) {
+    const { redis, store } = memoryRedis(entries);
+    const platform = {
+      supplyRows: vi.fn(() => Promise.resolve(world.rows ?? [ROW])),
+      supplySource: vi.fn(() => Promise.resolve(world.source === undefined ? SOURCE_ROW : world.source)),
+      supplierState: vi.fn(() => Promise.resolve(world.state === undefined ? STATE : world.state)),
+      supplierAccount: vi.fn(() =>
+        Promise.resolve(world.account === undefined ? ACCOUNT_ROW : world.account),
+      ),
+      supplySourceOfId: vi.fn(() =>
+        Promise.resolve(
+          world.idSource === undefined
+            ? { supplyId: SUPPLY_ID, supplySourceId: SOURCE, current: true }
+            : world.idSource,
+        ),
+      ),
+    };
+    const logger = { setContext: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+    const cache = new PlatformCache(
+      redis as unknown as Redis,
+      platform as unknown as PlatformReadRepository,
+      logger as unknown as PinoLogger,
+    );
+    return { cache, store, redis, platform };
+  }
+
+  const stored = (value: unknown): string => JSON.stringify({ v: PLATFORM_CACHE_FORMAT, value });
+
+  it("[OBE-146] keeps each row under its X-061 key for 60 s and answers it again without a platform read", async () => {
+    const { cache, store, redis, platform } = supplyHarness();
+
+    expect(await cache.supplyRows(ALPHA, "test")).toEqual([ROW]);
+    expect(await cache.supplySource(SOURCE)).toEqual(SOURCE_ROW);
+    expect(await cache.supplierState("amadeus", "test")).toEqual(STATE);
+    expect(await cache.supplierAccount(SUPPLIER_ACCOUNT)).toEqual(ACCOUNT_ROW);
+    expect(await cache.supplySourceOfId(SUPPLY_ID)).toEqual({
+      supplyId: SUPPLY_ID,
+      supplySourceId: SOURCE,
+      current: true,
+    });
+    expect([...store.keys()].sort()).toEqual(
+      [
+        redisKeys.connSupply(ALPHA, "test").key,
+        redisKeys.supplySource(SOURCE).key,
+        redisKeys.supplier("amadeus", "test").key,
+        redisKeys.supplierAccount(SUPPLIER_ACCOUNT).key,
+        redisKeys.supplyId(SUPPLY_ID).key,
+      ].sort(),
+    );
+    for (const call of redis.set.mock.calls) {
+      expect(call.slice(2)).toEqual(["EX", 60]);
+    }
+    // The account's ciphertext stays as the repository answered it: nothing is decrypted to be cached.
+    expect(store.get(redisKeys.supplierAccount(SUPPLIER_ACCOUNT).key)).toContain(CIPHERTEXT);
+
+    await cache.supplyRows(ALPHA, "test");
+    await cache.supplySource(SOURCE);
+    await cache.supplierState("amadeus", "test");
+    await cache.supplierAccount(SUPPLIER_ACCOUNT);
+    await cache.supplySourceOfId(SUPPLY_ID);
+    for (const read of Object.values(platform)) {
+      expect(read).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("[OBE-146] caches no 'not found', a tenant without supply rows included", async () => {
+    const { cache, store, platform } = supplyHarness(
+      {},
+      { rows: [], source: null, state: null, account: null, idSource: null },
+    );
+
+    expect(await cache.supplyRows(ALPHA, "test")).toEqual([]);
+    expect(await cache.supplySource(SOURCE)).toBeNull();
+    expect(await cache.supplierState("amadeus", "test")).toBeNull();
+    expect(await cache.supplierAccount(SUPPLIER_ACCOUNT)).toBeNull();
+    expect(await cache.supplySourceOfId(SUPPLY_ID)).toBeNull();
+    expect(store.size).toBe(0);
+    await cache.supplyRows(ALPHA, "test");
+    expect(platform.supplyRows).toHaveBeenCalledTimes(2);
+  });
+
+  it("[OBE-146] reads an entry that does not parse as a miss and replaces it", async () => {
+    const key = redisKeys.connSupply(ALPHA, "test").key;
+    const { cache, store, platform } = supplyHarness({
+      [key]: stored([{ ...ROW, salesEnabled: "yes" }]),
+      [redisKeys.supplySource(SOURCE).key]: stored({ ...SOURCE_ROW, salesStop: "someone" }),
+    });
+
+    expect(await cache.supplyRows(ALPHA, "test")).toEqual([ROW]);
+    expect(await cache.supplySource(SOURCE)).toEqual(SOURCE_ROW);
+    expect(platform.supplyRows).toHaveBeenCalledTimes(1);
+    expect(store.get(key)).toBe(stored([ROW]));
+  });
+
+  it("[OBE-146] supplyOf puts the row, the global switch and the row's source together", async () => {
+    const { cache } = supplyHarness();
+
+    expect(await cache.supplyOf(ALPHA, "test", "amadeus")).toEqual({
+      row: ROW,
+      supplierSalesEnabled: true,
+      source: SOURCE_ROW,
+    });
+    expect(await cache.supplyOf(ALPHA, "test", "pkfare")).toBeNull();
+    // A supplier without a state row in the environment is off.
+    expect(
+      (await supplyHarness({}, { state: null }).cache.supplyOf(ALPHA, "test", "amadeus"))
+        ?.supplierSalesEnabled,
+    ).toBe(false);
+  });
+
+  it("[OBE-146 AC3] supplyOf never answers a row of another tenant or environment, nor a source not of the row", async () => {
+    // A read that answers another tenant's row, or a row of the other environment.
+    for (const row of [
+      { ...ROW, tenantId: BETA },
+      { ...ROW, environment: "live" },
+    ]) {
+      expect(await supplyHarness({}, { rows: [row] }).cache.supplyOf(ALPHA, "test", "amadeus")).toBeNull();
+    }
+    // A source of another supplier, environment, credential source or owner, or another source than the row's.
+    for (const source of [
+      { ...SOURCE_ROW, supplier: "pkfare" },
+      { ...SOURCE_ROW, environment: "live" },
+      { ...SOURCE_ROW, credentialSource: "tenant", tenantId: ALPHA },
+      { ...SOURCE_ROW, tenantId: BETA },
+      { ...SOURCE_ROW, id: OTHER_SOURCE },
+    ]) {
+      const supply = await supplyHarness({}, { source }).cache.supplyOf(ALPHA, "test", "amadeus");
+      expect(supply?.source).toBeNull();
+    }
+    // The OTA's own source serves its own row.
+    const own = { ...SOURCE_ROW, credentialSource: "tenant" as const, tenantId: ALPHA };
+    const ownRow = { ...ROW, credentialSource: "tenant" as const };
+    expect(
+      (await supplyHarness({}, { rows: [ownRow], source: own }).cache.supplyOf(ALPHA, "test", "amadeus"))
+        ?.source,
+    ).toEqual(own);
+  });
+});

@@ -33,8 +33,8 @@
 // `tenantkey:` and `host:` hold a tenant id, never the row, so the `tenant` invalidation of a status change reaches
 // every way to a tenant through one key. `invalidate(event)` deletes exactly the keys of an event (`invalidatedKeys`).
 //
-// The supply registry's keys (X-061; redis.keys.ts) have no read-through here yet: OBE-146 adds the readers, which keep
-// each row under its own key so that one event reaches it.
+// The supply registry's keys (X-061; redis.keys.ts) and their readers (OBE-146), each row under its own key so that one
+// event reaches it:
 //
 //   Key                              Holds                                                      Deleted by
 //   conn:supply:<tenantId>:<env>     a tenant's supply rows of one environment                  connection (both envs)
@@ -44,7 +44,16 @@
 //   supply:id:<supplyId>             the source of a supply id, current or old                  never (its 60 s TTL)
 //
 // `supply:id:` is never invalidated: a supply id belongs to one source for ever (a rotation adds an id and keeps the
-// old one resolving), so a `supply_source` event deletes only `supply:src:`. The key texts are Proposed (lead), made
+// old one resolving), so a `supply_source` event deletes only `supply:src:`. OBE-146's readers load each entry through
+// PlatformReadRepository (`supplierState`, `supplyRows`, `supplySource`, `supplierAccount`, `supplySourceOfId`), 60 s,
+// and cache no "not found" (a tenant without supply rows included), as `conn:` does; `supplier:acct:` keeps the
+// account's ciphertexts as the platform stored them (base64 text). `supply:src:` also names the Velexis supplier
+// account that serves the source, which never changes (one account per source, PBE-079). `supplyOf` puts together
+// what the selling and servicing rules read of one supplier's row (`supplyRefusal` of platform-read.types.ts): the
+// row, the supplier's global switch and the row's source, which must be of the row's supplier, environment, credential
+// source and owner, or the row has none. Proposed (lead), made after the owner's go for wave 76 and named in the
+// wave's report, where the owner may change it: the readers' names and answers, and the account id in `supply:src:`.
+// The key texts are Proposed (lead), made
 // after the owner's go for wave 73 and named in the wave's report, where the owner may change it (redis.keys.ts).
 // 2026-11-29: accepted with the owner's go for wave 74 ("keep the proposals").
 //
@@ -84,16 +93,26 @@ import {
 } from "../common/redis/redis.keys";
 import { REDIS_CLIENT } from "../common/redis/redis.module";
 import {
+  AMADEUS_CREDENTIAL_STATUSES,
+  AMADEUS_ENVIRONMENTS,
   API_KEY_ENVIRONMENTS,
   API_KEY_KINDS,
+  CREDENTIAL_SOURCES,
   PlatformReadRepository,
   type PlatformApiKey,
 } from "./platform-read.repository";
 import {
   BILLING_NOTICES,
   STOREFRONT_ENVIRONMENTS,
+  SUPPLY_SALES_STOPS,
   TENANT_STATUSES,
   UnexpectedPlatformValueError,
+  type PlatformSupplierAccount,
+  type PlatformSupplierState,
+  type PlatformSupply,
+  type PlatformSupplyIdSource,
+  type PlatformSupplyRow,
+  type PlatformSupplySource,
   type PlatformTenant,
 } from "./platform-read.types";
 
@@ -271,6 +290,192 @@ export const parseApiKey: CacheParser<PlatformApiKey> = (value) => {
   });
 };
 
+/** base64 text, as `Buffer#toString("base64")` writes it (a ciphertext as the repository returns it). */
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+const nullableCiphertext = (value: unknown): value is string | null =>
+  value === null || (typeof value === "string" && value !== "" && BASE64.test(value));
+
+/** A cached `PlatformSupplierState` (`supplier:<supplierId>:<env>`). */
+export const parseSupplierState: CacheParser<PlatformSupplierState> = (value) => {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const { supplierId, environment, salesEnabled } = value;
+  if (
+    typeof supplierId !== "string" ||
+    !isOneOf(environment, AMADEUS_ENVIRONMENTS) ||
+    typeof salesEnabled !== "boolean"
+  ) {
+    return undefined;
+  }
+  return Object.freeze({ supplierId, environment, salesEnabled });
+};
+
+/** One cached `PlatformSupplyRow`, or `undefined`. */
+function parseSupplyRow(value: unknown): PlatformSupplyRow | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const {
+    connectionId,
+    tenantId,
+    environment,
+    supplier,
+    credentialSource,
+    supplySourceId,
+    salesEnabled,
+    status,
+  } = value;
+  if (
+    typeof connectionId !== "string" ||
+    typeof tenantId !== "string" ||
+    !isOneOf(environment, AMADEUS_ENVIRONMENTS) ||
+    typeof supplier !== "string" ||
+    !isOneOf(credentialSource, CREDENTIAL_SOURCES) ||
+    !nullableString(supplySourceId) ||
+    typeof salesEnabled !== "boolean" ||
+    !isOneOf(status, AMADEUS_CREDENTIAL_STATUSES)
+  ) {
+    return undefined;
+  }
+  return Object.freeze({
+    connectionId,
+    tenantId,
+    environment,
+    supplier,
+    credentialSource,
+    supplySourceId,
+    salesEnabled,
+    status,
+  });
+}
+
+/** A cached list of a tenant's supply rows (`conn:supply:<tenantId>:<env>`); one row that does not parse is a miss. */
+export const parseSupplyRows: CacheParser<readonly PlatformSupplyRow[]> = (value) => {
+  if (!Array.isArray(value) || value.length === 0) {
+    return undefined;
+  }
+  const rows = (value as readonly unknown[]).map(parseSupplyRow);
+  return rows.some((row) => row === undefined) ? undefined : Object.freeze(rows as PlatformSupplyRow[]);
+};
+
+/** A cached `PlatformSupplySource` (`supply:src:<sourceId>`). */
+export const parseSupplySource: CacheParser<PlatformSupplySource> = (value) => {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const { id, supplier, environment, credentialSource, tenantId, salesStop, supplyId, supplierAccountId } =
+    value;
+  if (
+    typeof id !== "string" ||
+    typeof supplier !== "string" ||
+    !isOneOf(environment, AMADEUS_ENVIRONMENTS) ||
+    !isOneOf(credentialSource, CREDENTIAL_SOURCES) ||
+    !nullableString(tenantId) ||
+    !(salesStop === null || isOneOf(salesStop, SUPPLY_SALES_STOPS)) ||
+    !nullableString(supplyId) ||
+    // An entry without the account's id is a miss, read again with it.
+    !nullableString(supplierAccountId)
+  ) {
+    return undefined;
+  }
+  return Object.freeze({
+    id,
+    supplier,
+    environment,
+    credentialSource,
+    tenantId,
+    salesStop,
+    supplyId,
+    supplierAccountId,
+  });
+};
+
+/** A cached `PlatformSupplierAccount` (`supplier:acct:<id>`), the ciphertexts as base64 text. */
+export const parseSupplierAccount: CacheParser<PlatformSupplierAccount> = (value) => {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const {
+    id,
+    supplier,
+    environment,
+    host,
+    partnerId,
+    partnerKeyCiphertext,
+    signatureKeyId,
+    signatureSecretCiphertext,
+    encryptionKeyId,
+    status,
+    walletCurrency,
+    supplySourceId,
+  } = value;
+  if (
+    typeof id !== "string" ||
+    typeof supplier !== "string" ||
+    !isOneOf(environment, AMADEUS_ENVIRONMENTS) ||
+    typeof host !== "string" ||
+    typeof partnerId !== "string" ||
+    !nullableCiphertext(partnerKeyCiphertext) ||
+    !nullableString(signatureKeyId) ||
+    !nullableCiphertext(signatureSecretCiphertext) ||
+    typeof encryptionKeyId !== "string" ||
+    !isOneOf(status, AMADEUS_CREDENTIAL_STATUSES) ||
+    !nullableString(walletCurrency) ||
+    typeof supplySourceId !== "string"
+  ) {
+    return undefined;
+  }
+  return Object.freeze({
+    id,
+    supplier,
+    environment,
+    host,
+    partnerId,
+    partnerKeyCiphertext,
+    signatureKeyId,
+    signatureSecretCiphertext,
+    encryptionKeyId,
+    status,
+    walletCurrency,
+    supplySourceId,
+  });
+};
+
+/** A cached `PlatformSupplyIdSource` (`supply:id:<supplyId>`). */
+export const parseSupplyIdSource: CacheParser<PlatformSupplyIdSource> = (value) => {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const { supplyId, supplySourceId, current } = value;
+  if (typeof supplyId !== "string" || typeof supplySourceId !== "string" || typeof current !== "boolean") {
+    return undefined;
+  }
+  return Object.freeze({ supplyId, supplySourceId, current });
+};
+
+/**
+ * `source` when it is the source `row` names and of the row's supplier, environment, credential source and owner (a
+ * Velexis source has none), else `null`: nothing of another tenant or environment serves the row.
+ */
+function sourceOfRow(
+  row: PlatformSupplyRow,
+  source: PlatformSupplySource | null,
+): PlatformSupplySource | null {
+  if (
+    source === null ||
+    source.id !== row.supplySourceId ||
+    source.supplier !== row.supplier ||
+    source.environment !== row.environment ||
+    source.credentialSource !== row.credentialSource ||
+    source.tenantId !== (row.credentialSource === "tenant" ? row.tenantId : null)
+  ) {
+    return null;
+  }
+  return source;
+}
+
 /** The key `build` returns, or `undefined` when a part cannot be a key part (the lookup then skips the cache). */
 function keyOf<K extends RedisKey>(build: () => K): K | undefined {
   try {
@@ -390,6 +595,87 @@ export class PlatformCache {
       load,
       parse,
     );
+  }
+
+  /** A supplier's global state in one environment (`supplier:<supplierId>:<env>`), or `null` when it has none. */
+  async supplierState(
+    supplierId: string,
+    environment: KeyEnvironment,
+  ): Promise<PlatformSupplierState | null> {
+    return this.readThrough(
+      keyOf(() => redisKeys.supplier(supplierId, environment)),
+      () => this.platform.supplierState(supplierId, environment),
+      parseSupplierState,
+    );
+  }
+
+  /** The tenant's supply rows of one environment (`conn:supply:<tenantId>:<env>`); none is not cached. */
+  async supplyRows(tenantId: string, environment: KeyEnvironment): Promise<readonly PlatformSupplyRow[]> {
+    const rows = await this.readThrough(
+      keyOf(() => redisKeys.connSupply(tenantId, environment)),
+      async () => {
+        const found = await this.platform.supplyRows(tenantId, environment);
+        return found.length === 0 ? null : found;
+      },
+      parseSupplyRows,
+    );
+    return rows ?? [];
+  }
+
+  /** A supply source with its current id, its stop and its account (`supply:src:<sourceId>`), or `null`. */
+  async supplySource(sourceId: string): Promise<PlatformSupplySource | null> {
+    return this.readThrough(
+      keyOf(() => redisKeys.supplySource(sourceId)),
+      () => this.platform.supplySource(sourceId),
+      parseSupplySource,
+    );
+  }
+
+  /** A Velexis supplier account (`supplier:acct:<id>`), its ciphertexts encrypted, or `null`. */
+  async supplierAccount(accountId: string): Promise<PlatformSupplierAccount | null> {
+    return this.readThrough(
+      keyOf(() => redisKeys.supplierAccount(accountId)),
+      () => this.platform.supplierAccount(accountId),
+      parseSupplierAccount,
+    );
+  }
+
+  /** The source of a supply id, current or old (`supply:id:<supplyId>`), or `null`. */
+  async supplySourceOfId(supplyId: string): Promise<PlatformSupplyIdSource | null> {
+    return this.readThrough(
+      keyOf(() => redisKeys.supplyId(supplyId)),
+      () => this.platform.supplySourceOfId(supplyId),
+      parseSupplyIdSource,
+    );
+  }
+
+  /**
+   * What the selling and servicing rules read of `supplier`'s row of the tenant in one environment (see the file
+   * header), or `null` when the tenant has no row of that supplier there.
+   */
+  async supplyOf(
+    tenantId: string,
+    environment: KeyEnvironment,
+    supplier: string,
+  ): Promise<PlatformSupply | null> {
+    const row = (await this.supplyRows(tenantId, environment)).find(
+      (candidate) =>
+        candidate.supplier === supplier &&
+        candidate.tenantId === tenantId &&
+        candidate.environment === environment,
+    );
+    if (row === undefined) {
+      return null;
+    }
+    const [state, source] = await Promise.all([
+      this.supplierState(supplier, environment),
+      row.supplySourceId === null ? Promise.resolve(null) : this.supplySource(row.supplySourceId),
+    ]);
+    return Object.freeze({
+      row,
+      supplierSalesEnabled: state !== null && state.environment === environment && state.salesEnabled,
+      source: sourceOfRow(row, source),
+    });
   }
 
   /**

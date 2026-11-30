@@ -9,7 +9,9 @@
 //   2. resolves the tenant's connection (connection-resolver.ts: 424 SUPPLIER_NOT_CONFIGURED without one), for a call
 //      on an existing order with the order's office, so a Velexis office `assigned` or `releasing` for the tenant is
 //      still served by the Velexis account after a switch to the OTA's own credentials (the releasing-office rule,
-//      OBE-079; `existingOrderOffice`);
+//      OBE-079; `existingOrderOffice`), and with what the call needs of the tenant's source (OBE-146; `supplyNeedOf`):
+//      a call of the office roles `shopping` and `create` is a new sale, which a source that does not sell refuses
+//      with the same 424, and the other roles serve existing orders and queues whatever the switches and the stop;
 //   3. applies the offices (OADR-0001 point 10): a caller-provided office outside the connection's `officeIds` (an
 //      order office, `queuingOfficeId`/`ownerOfficeId`/`automatedProcess[].officeId` of an order, Queue List's
 //      `officeId`) answers 403 OFFICE_NOT_ALLOWED before any call; missing ones are filled from the connection;
@@ -41,6 +43,7 @@ import { CLS_REQ, ClsService } from "nestjs-cls";
 import { PinoLogger } from "nestjs-pino";
 import { IdGenerator } from "../../../common/ids";
 import type { ApiConfig } from "../../../config";
+import type { SupplyNeed } from "../../../tenancy/platform-read.types";
 import { NoTenantContextError, TenantContext } from "../../../tenancy/tenant-context";
 import { TenantTx } from "../../../tenancy/tenant-tx";
 import {
@@ -545,6 +548,7 @@ export class AmadeusClient {
       context.tenantId,
       context.environment,
       existingOrderOffice(spec, context, request),
+      supplyNeedOf(spec),
     );
     const prepared = prepareOffices(spec, connection, context, request, options.redactedRequest);
     const path = requestPath(spec.path, request.pathParams, prepared.query);
@@ -856,6 +860,18 @@ function parse(attempt: Attempt): Result {
     correlationId,
     durationMs,
   };
+}
+
+/**
+ * What a call needs of the tenant's source (the selling and servicing rules of connection-resolver.ts, OBE-146): a new
+ * sale (`sell`) for the office roles `shopping` (search, availability, upsell, price) and `create` (Flight Create
+ * Orders), the service of an existing order or queue (`serve`) for `order`, `retrieval` and `queue`. So a source that is
+ * off or stopped still tickets, polls, syncs and services, and a new sale of it answers 424 SUPPLIER_NOT_CONFIGURED.
+ * Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
+ * this function and its name.
+ */
+export function supplyNeedOf(spec: Pick<AmadeusOperationSpec, "office">): SupplyNeed {
+  return spec.office === "shopping" || spec.office === "create" ? "sell" : "serve";
 }
 
 /**

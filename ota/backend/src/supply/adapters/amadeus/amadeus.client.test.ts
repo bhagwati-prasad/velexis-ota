@@ -21,6 +21,7 @@ import {
   AmadeusOfficeNotAllowedError,
   AmadeusTenantMismatchError,
   requestPath,
+  supplyNeedOf,
   type AmadeusResponse,
 } from "./amadeus.client";
 import {
@@ -763,6 +764,54 @@ describe("offices", () => {
     });
     // Queue List: the office whose queue it reads; a by-reference read without an office (a PNR lookup): none.
     expect(resolver.resolve.mock.calls.map((call) => call[2])).toEqual([OFFICE, undefined, undefined]);
+  });
+
+  it("[OBE-146 AC1] asks for a source that sells on a new sale, and for one that serves on an existing order or queue", async () => {
+    context = { ...context, orderOffice: SECOND_OFFICE };
+    const needs: Partial<Record<AmadeusOperationName, unknown>> = {};
+    for (const name of OPERATION_NAMES) {
+      resolver.resolve.mockClear();
+      await CALLS[name](client());
+      needs[name] = resolver.resolve.mock.calls[0]?.[3];
+    }
+
+    // The office roles `shopping` and `create` of limits.ts are new sales; `order`, `retrieval` and `queue` serve.
+    expect(needs).toEqual({
+      searchFlightOffers: "sell",
+      getFlightOffers: "sell",
+      searchFlightAvailabilities: "sell",
+      upsellAirOffers: "sell",
+      quoteAirOffers: "sell",
+      createFlightOrders: "sell",
+      issueFlightOrder: "serve",
+      getFlightOrder: "serve",
+      patchFlightOrder: "serve",
+      cancelFlightOrder: "serve",
+      getFlightOrderByReference: "serve",
+      listQueue: "serve",
+    });
+    for (const name of OPERATION_NAMES) {
+      const role = AMADEUS_OPERATIONS[name].office;
+      expect(supplyNeedOf(AMADEUS_OPERATIONS[name])).toBe(
+        role === "shopping" || role === "create" ? "sell" : "serve",
+      );
+    }
+  });
+
+  it("[OBE-146 AC1] a new sale that the resolver refuses answers its 424 before any token or call", async () => {
+    // The resolver refuses the search's sale (the need of each call is the test above's).
+    resolver.resolve.mockRejectedValueOnce(new AppError("SUPPLIER_NOT_CONFIGURED"));
+    const error = await CALLS.searchFlightOffers(client()).then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(AppError);
+    expect([(error as AppError).status, (error as AppError).code]).toEqual([424, "SUPPLIER_NOT_CONFIGURED"]);
+    expect([tokens.getToken.mock.calls.length, fetchMock.mock.calls.length]).toEqual([0, 0]);
+    // An existing order of the same source is still served.
+    context = { ...context, orderOffice: SECOND_OFFICE };
+    await CALLS.getFlightOrder(client());
+    expect(fetchMock.mock.calls.length).toBe(1);
   });
 
   it("lists the tenant's queue office, or another of its offices, and records the order office", async () => {
