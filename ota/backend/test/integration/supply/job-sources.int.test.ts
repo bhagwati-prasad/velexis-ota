@@ -14,6 +14,16 @@
 // Every booking is inserted through tenantTx as velexis_ota_app, in the state each query selects; a query that writes
 // (the adoption, the issuance) runs in a transaction that is rolled back, so every test reads the same rows. The file
 // runs on its own clone of the @velexis/testing template, with schemas of its own.
+// 2026-11-29 (OBE-145): tenant migration 0010 adds the CHECK bookings_supplier_fence_ck, which refuses an Amadeus order
+// id, a ticketing retry time or a reconciliation window on a booking of another supplier, the states that the fake
+// source's and the unknown source's bookings of these tests hold. So the schemas of this file are provisioned at the
+// version before 0010 (the release's files before it), as a schema is during the deploy fan-out, and every row and
+// assertion stays. Three queries carry an Amadeus predicate since OBE-145 (the ticketing scan's retry branch, the
+// adoption and the bookings to decide), so a list that names the fake source takes none of its bookings there: that
+// expected answer changed by design (`expected`). job-fence.int.test.ts tests the fence itself.
+import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   createPool,
   createTenantDb,
@@ -82,6 +92,7 @@ const ROLLBACK = new Error("rolled back by the test");
 
 let db: TestDatabase;
 let otaPool: ReturnType<typeof createPool>;
+const folders: string[] = [];
 /** velexis_ota_app through tenantTx: the application's access to tenant rows. */
 let app: TenantDb;
 
@@ -103,12 +114,28 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await otaPool?.end();
+  await Promise.all(folders.map((dir) => rm(dir, { recursive: true, force: true })));
   await db?.drop();
 }, TEST_DATABASE_DROP_BUDGET_MS);
 
-/** Provisions `schema` as the OTA worker does (velexis_provisioner, `create`), with this release's files. */
-const provision = (schema: string) =>
-  migrateTenantSchema({ schema, dir: TENANT_MIGRATIONS_DIR, url: db.urlFor("provisioner"), create: true });
+/** The release's tenant files before 0010 (OBE-145): a schema without the CHECK bookings_supplier_fence_ck. */
+async function folderBefore0010(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "velexis-obe126-before-0010-"));
+  folders.push(dir);
+  for (const file of await readdir(TENANT_MIGRATIONS_DIR)) {
+    if (file.endsWith(".sql") && file < "0010_") {
+      await copyFile(join(TENANT_MIGRATIONS_DIR, file), join(dir, file));
+    }
+  }
+  return dir;
+}
+
+/**
+ * Provisions `schema` as the OTA worker does (velexis_provisioner, `create`), with the release's files before 0010
+ * (see the file header).
+ */
+const provision = async (schema: string) =>
+  migrateTenantSchema({ schema, dir: await folderBefore0010(), url: db.urlFor("provisioner"), create: true });
 
 /** `fn` in a tenant transaction of `schema` that is rolled back: a query that writes leaves the rows as they were. */
 async function rolledBack<T>(schema: string, fn: (trx: TenantTransaction) => Promise<T>): Promise<T> {
@@ -355,9 +382,20 @@ describe("the five booking job queries select by supplier (OBE-126)", () => {
     },
   };
 
+  /**
+   * The queries with an Amadeus predicate since OBE-145 (the ticketing scan's retry branch, which the seeded confirmed
+   * bookings are in, the adoption and the bookings to decide): they take Amadeus bookings only, whatever the list.
+   */
+  const fenced = new Set([
+    "the ticketing scan",
+    "the reconcile scan's adoption of stale claims",
+    "the reconcile scan's bookings to decide",
+  ]);
+
   /** What each query takes of the seeded bookings of `supplier` (by its rule; an Amadeus booking may be legacy). */
   const expected = (name: string, suppliers: readonly string[]): string[] => {
-    const takes = (supplier: string) => suppliers.includes(supplier);
+    const takes = (supplier: string) =>
+      suppliers.includes(supplier) && (supplier === "amadeus" || !fenced.has(name));
     if (name === "the reconcile scan's adoption of stale claims") {
       return [
         ...(takes("amadeus") ? [seeded.stale.amadeus] : []),

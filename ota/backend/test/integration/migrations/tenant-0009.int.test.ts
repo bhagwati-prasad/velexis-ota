@@ -10,7 +10,7 @@
 //   - `hasSupplierOrder` as a row (BookingsRepository.booking's columns) and as a query fragment
 //     (`hasSupplierOrderSql`): true for an Amadeus booking that holds only `amadeus_order_id` and for a booking that
 //     holds only `supplier_order_ref`, false for one that holds neither and for another supplier's that holds only
-//     `amadeus_order_id`;
+//     `amadeus_order_id` (on a schema at 0009: OBE-145's 0010 refuses that row, tenant-0010.int.test.ts);
 //   - BookingsRepository.insertBooking writes the source it is given and refuses one without a supplier.
 // 0006 is reserved for OBE-105. The file runs on its own clone of the @velexis/testing template. Tenant rows are
 // written and read as velexis_ota_app through tenantTx, the application's path; the catalogue is read as
@@ -58,6 +58,13 @@ const PREVIOUS_RELEASE_FILES = [
   "0008_allow_platform_staff_actor.sql",
 ];
 const PREVIOUS_VERSION = "0008_allow_platform_staff_actor";
+/**
+ * The release's file after 0009: OBE-145's supplier fence of the bookings (the CHECK bookings_supplier_fence_ck), which
+ * provisioning and the deploy fan-out apply after it.
+ */
+const SUPPLIER_FENCE_ID = "0010_add_booking_supplier_fence";
+/** The files of a schema at 0009, before OBE-145's 0010: the previous release's and 0009. */
+const FILES_UP_TO_0009 = [...PREVIOUS_RELEASE_FILES, MIGRATION_FILE];
 /** SQLSTATE check_violation. */
 const CHECK_VIOLATION = "23514";
 const DEPARTURE = new Date("2027-01-15T08:15:00.000Z");
@@ -106,11 +113,14 @@ afterAll(async () => {
 
 // ---- Schemas ----------------------------------------------------------------------------------------------------
 
-/** A tenant migrations folder as the previous release ships it: schema version N-1. */
-async function previousReleaseFolder(): Promise<string> {
+/**
+ * A tenant migrations folder as the previous release ships it: schema version N-1 (or, with `files`, the folder of
+ * those files).
+ */
+async function previousReleaseFolder(files: readonly string[] = PREVIOUS_RELEASE_FILES): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "velexis-obe125-n-minus-1-"));
   folders.push(dir);
-  for (const file of PREVIOUS_RELEASE_FILES) {
+  for (const file of files) {
     await copyFile(join(TENANT_MIGRATIONS_DIR, file), join(dir, file));
   }
   return dir;
@@ -269,7 +279,9 @@ async function refusal(promise: Promise<unknown>): Promise<{ code: string | unde
 describe("tenant migration 0009 on PostgreSQL (OBE-125)", () => {
   it("[OBE-125 AC1] applies 0009 to an empty schema, phase expand: supplier, supply_id and supplier_order_ref on bookings, each with its comment, no CHECK of the suppliers", async () => {
     const schema = "tenant_m9_scratch";
-    const result = await provision(schema);
+    // The release's files up to 0009: OBE-145's 0010 follows with a CHECK that names Amadeus (no list of suppliers),
+    // which tenant-0010.int.test.ts checks; this test is about 0009's own columns and CHECKs.
+    const result = await provision(schema, await previousReleaseFolder(FILES_UP_TO_0009));
 
     expect(result.created).toBe(true);
     expect(result.applied.at(-1)).toMatchObject({ id: MIGRATION_ID, phase: "expand", status: "applied" });
@@ -348,7 +360,7 @@ describe("tenant migration 0009 on PostgreSQL (OBE-125)", () => {
       expect(fanOut.report?.failed).toEqual([]);
       expect(
         fanOut.report?.applied.find((entry) => entry.schema === schema)?.files.map((file) => file.id),
-      ).toEqual([MIGRATION_ID]);
+      ).toEqual([MIGRATION_ID, SUPPLIER_FENCE_ID]);
       // No table was rewritten and no row either: the file node and every row's xmin are kept.
       expect(await fileNode(schema)).toBe(nodeBefore);
       expect(await xmins()).toEqual(before);
@@ -403,7 +415,10 @@ describe("tenant migration 0009 on PostgreSQL (OBE-125)", () => {
 
     beforeAll(async () => {
       setUp = (async () => {
-        await provision(schema);
+        // A schema at 0009: since OBE-145's 0010 the CHECK bookings_supplier_fence_ck refuses another supplier's
+        // booking that holds amadeus_order_id, so the rule meets such a row only on a schema that the deploy fan-out
+        // has not brought to 0010 yet (tenant-0010.int.test.ts shows the refusal).
+        await provision(schema, await previousReleaseFolder(FILES_UP_TO_0009));
         await tenantTx(app, schema, async (trx) => {
           await bookings.insertBooking(trx, AMADEUS_SOURCE, rows.amadeusOrderIdOnly);
           await bookings.insertBooking(trx, { supplier: "fake", supplyId: null }, rows.supplierOrderRefOnly);

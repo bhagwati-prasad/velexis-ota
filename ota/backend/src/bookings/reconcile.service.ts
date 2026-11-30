@@ -681,8 +681,10 @@ export class ReconcileRepository {
    * adopted: lead decision of 2026-10-22, OADR-0014 point 6), get `reconcile_until = now + RECONCILE_WINDOW_MS`. A
    * claim is adopted once: an adopted booking has its `reconcile_until`, and a concurrent scan skips the rows this one
    * holds. Answers what it adopted; the caller writes their events in the same transaction. Bookings of
-   * `query.suppliers` only (a query parameter, RECONCILE_SUPPLIERS unless a test passes another; OBE-126).
-   * `bookings_status_idx` (environment, status) serves it.
+   * `query.suppliers` only (a query parameter, RECONCILE_SUPPLIERS unless a test passes another; OBE-126), and of
+   * Amadeus only whatever the list (the supplier fence, OBE-145: a predicate of its own, so no caller widens it; the
+   * CHECK `bookings_supplier_fence_ck` of tenant migration 0010 refuses `reconcile_until` on another supplier's
+   * booking). `bookings_status_idx` (environment, status) serves it.
    */
   async adoptStaleClaims(
     trx: TenantTransaction,
@@ -695,6 +697,8 @@ export class ReconcileRepository {
       .where("environment", "in", ["test", "live"])
       .where("status", "=", "pending")
       .where(sql<boolean>`supplier = ANY(${suppliers}::text[])`)
+      // The supplier fence (OBE-145): Amadeus bookings only, whatever the caller's list.
+      .where("supplier", "=", AMADEUS_SUPPLIER)
       .where("reconcile_until", "is", null)
       .where("reconcile_outcome", "is", null)
       .where("create_order_started_at", "<", staleClaimBefore(query.now))
@@ -735,8 +739,9 @@ export class ReconcileRepository {
   /**
    * The ids of the bookings the reconciliation still has to decide at `now` (`pending`, `reconcile_until` set, no
    * outcome, the order sent at least RECONCILE_FIRST_DELAY_MS ago), the earliest deadline first, at most `limit`:
-   * bookings of `query.suppliers` only (a query parameter, RECONCILE_SUPPLIERS unless a test passes another; OBE-126).
-   * The partial index `bookings_reconcile_idx` serves it.
+   * bookings of `query.suppliers` only (a query parameter, RECONCILE_SUPPLIERS unless a test passes another; OBE-126),
+   * and of Amadeus only whatever the list (the supplier fence, OBE-145, as in `adoptStaleClaims`). The partial index
+   * `bookings_reconcile_idx` serves it.
    */
   async dueBookingIds(
     trx: TenantTransaction,
@@ -749,6 +754,8 @@ export class ReconcileRepository {
       .select("id")
       .where("status", "=", "pending")
       .where(sql<boolean>`supplier = ANY(${suppliers}::text[])`)
+      // The supplier fence (OBE-145): Amadeus bookings only, whatever the caller's list.
+      .where("supplier", "=", AMADEUS_SUPPLIER)
       .where("reconcile_until", "is not", null)
       .where("reconcile_outcome", "is", null)
       .where("create_order_started_at", "<=", sentBefore)

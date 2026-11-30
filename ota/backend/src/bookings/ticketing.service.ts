@@ -162,6 +162,14 @@ export class TicketingRepository {
    * waiting first, at most `limit`: bookings of `query.suppliers` only (TICKETING_SUPPLIERS by default, OBE-126), with
    * a supplier order by the rule of supplier-order.ts (`hasSupplierOrderSql`). The partial index
    * `bookings_ticketing_retry_idx` serves the first branch.
+   *
+   * The supplier fence (OBE-145; multi-supplier plan §4.9, plan key BM3-04): the first branch, the retries whose time
+   * has come, takes Amadeus bookings only, a predicate of its own beside `query.suppliers`, so no list a caller passes
+   * widens it. The CHECK `bookings_supplier_fence_ck` of tenant migration 0010 holds the same fence in the table: a
+   * booking of another supplier has no `ticketing_next_attempt_at`. The second branch, an abandoned claim, keeps the
+   * list of OBE-126 alone (the block's step 1 names the retry branch). That reading and the predicate as the bound
+   * value AMADEUS_SUPPLIER are Proposed (lead), made after the owner's go for wave 75 and named in the wave's report,
+   * where the owner may change it.
    */
   async dueBookingIds(trx: TenantTransaction, query: DueBookingsQuery): Promise<string[]> {
     const abandonedBefore = new Date(query.now.getTime() - TICKETING_CLAIM_TTL_MS);
@@ -175,6 +183,8 @@ export class TicketingRepository {
       .where((eb) =>
         eb.or([
           eb.and([
+            // The retry branch is Amadeus's alone (OBE-145): no caller's list widens it.
+            eb("bookings.supplier", "=", AMADEUS_SUPPLIER),
             eb("bookings.ticketing_status", "in", ["pending", "failed"]),
             eb("bookings.ticketing_next_attempt_at", "is not", null),
             eb("bookings.ticketing_next_attempt_at", "<=", query.now),

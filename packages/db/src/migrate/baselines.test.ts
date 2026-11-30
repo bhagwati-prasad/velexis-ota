@@ -138,6 +138,9 @@ describe("the baseline migrations", () => {
               ["0008_allow_platform_staff_actor", "numbered", "expand", false],
               // The source columns of bookings (OBE-125): supplier, supply id and the supplier's order reference.
               ["0009_add_booking_source_columns", "numbered", "expand", false],
+              // The supplier fence of bookings (OBE-145): the CHECK bookings_supplier_fence_ck, added NOT VALID and then
+              // validated.
+              ["0010_add_booking_supplier_fence", "numbered", "expand", false],
             ]
           : []),
       ]);

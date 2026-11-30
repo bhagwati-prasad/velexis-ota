@@ -257,7 +257,11 @@ with the booking's id and stored value only, and one [[staff-alert]] (`staff.man
 supplier) per booking and UTC day. The five lists (`TICKETING_SUPPLIERS`, `BOOKING_SYNC_SUPPLIERS`,
 `RECONCILE_SUPPLIERS`, `CANCELLATION_CHECK_SUPPLIERS`, `ISSUANCE_AFTER_PAYMENT_SUPPLIERS`), `REGISTERED_SUPPLIERS`,
 the log line's name and the alert's kind, key and text are Proposed (lead), made after the owner's go for wave 74 and
-named in the wave's report, where the owner may change it.
+named in the wave's report, where the owner may change it. Since OBE-145 the Amadeus ticketing retries and the
+reconciliation are fenced twice: the ticketing scan's retry branch and the reconcile scan's adoption and bookings to
+decide carry an Amadeus predicate in their SQL, which no supplier list widens, and tenant migration 0010's CHECK
+`bookings_supplier_fence_ck` refuses an Amadeus order id, a retry time or a reconciliation window on a booking of any
+other supplier (`repo:ota/docs/data-model.md` §3.14).
 
 ### CLI — `repo:ota/backend/src/cli.ts`
 

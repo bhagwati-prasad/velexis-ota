@@ -90,7 +90,9 @@ er-customers-settings-ops
   existing schema it applies after `0007` and the later files), `0007` the supply source of offers and priced offers
   and the table `flight_search_sources` (OBE-113), `0008` the `staff_actions` actor `platform_staff` of the support
   interface (OBE-196: both actor CHECKs replaced, added `NOT VALID` and then validated), `0009` the supply source of a
-  booking (`supplier`, `supply_id`, `supplier_order_ref`; OBE-125). Each schema keeps its own
+  booking (`supplier`, `supply_id`, `supplier_order_ref`; OBE-125), `0010` the supplier fence of the bookings (the CHECK
+  `bookings_supplier_fence_ck`: a booking of any supplier but Amadeus holds no `amadeus_order_id`,
+  `ticketing_next_attempt_at` or `reconcile_until`; OBE-145). Each schema keeps its own
   `schema_migrations`; the platform mirrors it from `tenant.provisioned` / `tenant.migrated`.
 - **Ids** are [[prefixed-id]]s with a CSPRNG ULID (`bkg_`, `chk_`, `pay_`, …); `srch_`, `off_`, `prc_`, `chk_`, `pay_`
   are capability ids for guests. **Money** is `numeric(12,2)` + `char(3)`, computed with decimal.js

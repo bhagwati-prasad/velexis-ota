@@ -143,7 +143,8 @@ describe("createTestDatabase", () => {
     // theirs (OBE-008) and the booking sync's claim column of 0003 (FIX-W27-SYNC), the card fee's lines of 0004
     // (FIX-W28-CANCEL), the cancellation's claim column and calling-code CHECKs of 0005 (FIX-W31-OTA), the source
     // columns of the offers and the table flight_search_sources of 0007 (OBE-113; 0006 is reserved for OBE-105), the
-    // staff_actions actor platform_staff of 0008 (OBE-196) and the source columns of the bookings of 0009 (OBE-125).
+    // staff_actions actor platform_staff of 0008 (OBE-196), the source columns of the bookings of 0009 (OBE-125) and
+    // the supplier fence of the bookings of 0010 (OBE-145).
     const ledgers: Record<string, string[]> = {
       platform: [
         "0001_baseline",
@@ -167,6 +168,7 @@ describe("createTestDatabase", () => {
         "0007_add_offer_source_columns",
         "0008_allow_platform_staff_actor",
         "0009_add_booking_source_columns",
+        "0010_add_booking_supplier_fence",
       ],
       tenant_beta: [
         "0001_baseline",
@@ -177,6 +179,7 @@ describe("createTestDatabase", () => {
         "0007_add_offer_source_columns",
         "0008_allow_platform_staff_actor",
         "0009_add_booking_source_columns",
+        "0010_add_booking_supplier_fence",
       ],
     };
     for (const [schema, ids] of Object.entries(ledgers)) {

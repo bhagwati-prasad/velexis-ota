@@ -164,10 +164,11 @@ describe("tenant migration 0008 on PostgreSQL (OBE-196)", () => {
 
     const result = await migrate(schema);
 
-    // The release's folder also holds 0009 (OBE-125), which follows 0008.
+    // The release's folder also holds 0009 (OBE-125) and 0010 (OBE-145), which follow 0008.
     expect(result.applied.map((file) => [file.id, file.phase, file.transaction, file.status])).toEqual([
       [MIGRATION_ID, "expand", true, "applied"],
       ["0009_add_booking_source_columns", "expand", true, "applied"],
+      ["0010_add_booking_supplier_fence", "expand", true, "applied"],
     ]);
     expect(result.applied[0]?.checksum).toBe(
       createHash("sha256")
