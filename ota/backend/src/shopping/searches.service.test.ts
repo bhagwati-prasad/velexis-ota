@@ -1,17 +1,23 @@
-// Unit tests of the two offer readers of SearchesService (OBE-118): `page` reads each stored offer of a page through
-// the reader of its row's supplier, and `complete` reads an Amadeus answer through the Amadeus reader behind its guard,
-// which checks the source the answer is stored under. Both are private steps; the tests call them directly with fakes
-// of the services they use, because no other unit reaches them without a database.
+// Unit tests of the two offer steps of SearchesService (OBE-118): `page` reads each stored offer of a page through the
+// reader of its row's supplier. Both are private steps; the tests call them directly with fakes of the services they
+// use, because no other unit reaches them without a database. 2026-11-29 (OBE-115): `complete` no longer reads an
+// Amadeus answer (the Amadeus adapter's search call reads its own answer with its reader, src/supply/adapters/amadeus/
+// search-call.ts), so its test of the Amadeus reader's guard gave way to a test of what it does now: it stores the
+// engine's merged offers, each under the source that answered it, and one `flight_search_sources` row per source. The
+// single-flight hash of a fixed request is pinned too (OBE-115 step 4).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
-import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
+import { FAKE_SUPPLIER, fakeOffer } from "../../test/supply/fake-adapter";
 import { APP_DIR } from "../config";
+import { buildAmadeusSearch } from "../supply/adapters/amadeus/search-request";
+import type { SearchAnswer } from "../supply/engine";
+import type { SupplySource } from "../supply/registry/supply-registry";
 import type { RequestTenant } from "../tenancy/tenant-context";
-import type { OfferScope } from "./offers.mapper";
-import { AMADEUS_SOURCE, type SupplySourceRef } from "./offers.repository";
-import type { ListedOffer, SearchRow } from "./searches.repository";
-import { SearchesService } from "./searches.service";
+import { parseSearchDefaults, type FlightSearchCreateRequest, type OfferScope } from "./offers.mapper";
+import type { ListedOffer, SearchRow, SearchSourceRecord } from "./searches.repository";
+import { SearchesService, singleFlightHashOf } from "./searches.service";
 
 const FIXTURES = join(APP_DIR, "..", "..", "tools", "amadeus-stub", "fixtures");
 
@@ -29,23 +35,23 @@ interface Steps {
     tenant: RequestTenant,
     searchId: string,
     prepared: unknown,
-    reply: unknown,
-    source: SupplySourceRef,
+    answer: Extract<SearchAnswer, { kind: "searched" }>,
   ): Promise<void>;
   page(trx: unknown, search: SearchRow, scope: OfferScope, options: unknown): Promise<unknown>;
 }
 
-function searches(fakes: { repository?: object; tx?: object } = {}): Steps {
+function searches(fakes: { repository?: object; tx?: object; rules?: object } = {}): Steps {
   const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  let next = 0;
   const service = new SearchesService(
     (fakes.tx ?? {}) as never,
     {} as never,
     {} as never,
     (fakes.repository ?? {}) as never,
-    {} as never,
+    (fakes.rules ?? {}) as never,
     {} as never,
     { now: () => NOW } as never,
-    {} as never,
+    { newId: (prefix: string) => `${prefix}_${String((next += 1)).padStart(26, "0")}` } as never,
     {} as never,
     logger as never,
   );
@@ -114,20 +120,192 @@ describe("a page of stored offers", () => {
   });
 });
 
+/** A source of the engine's answer. */
+function source(supplier: string): SupplySource {
+  return Object.freeze({
+    supplier,
+    supplyId: null,
+    tenantId: TENANT.tenantId,
+    environment: "test",
+    connectionId: `sc_${supplier}`,
+  });
+}
+
 describe("the offers of a search answer", () => {
-  it("reads an Amadeus answer only for an Amadeus source, and refuses the fake supplier's [OBE-118 AC1]", async () => {
-    const complete = (source: SupplySourceRef): Promise<void> =>
-      searches({ tx: { run: vi.fn(() => Promise.reject(new Error("the transaction"))) } }).complete(
-        TENANT,
-        SEARCH.id,
-        { currency: "EUR", offerTtlMinutes: 20, minorUnits: 2 },
-        { body: SEARCH_ANSWER, call: { durationMs: 1 } },
-        source,
-      );
-    // An Amadeus source reads the answer and goes on to store its offers.
-    await expect(complete(AMADEUS_SOURCE)).rejects.toThrow("the transaction");
-    await expect(complete({ supplier: FAKE_SUPPLIER, supplyId: null })).rejects.toThrow(
-      'the data of the supplier "fake" is not read as Amadeus data',
+  it("stores each offer under the source that answered it, and one flight_search_sources row per source [OBE-115]", async () => {
+    const a = source(FAKE_SUPPLIER);
+    const b = source("fake-b");
+    const c = source("fake-c");
+    const offerA = fakeOffer();
+    const offerB = fakeOffer();
+    const call = { supplierRequestId: null, durationMs: 7 };
+    const answer: Extract<SearchAnswer, { kind: "searched" }> = {
+      kind: "searched",
+      sources: [
+        {
+          source: a,
+          outcome: "ok",
+          offers: [{ payload: { a: 1 }, offer: offerA, position: 3 }],
+          unreadable: 1,
+          cityOfAirport: {},
+          call,
+          dropped: 0,
+          elapsedMs: 9,
+          dictionaries: { carriers: { ZZ: "Zed Air" } },
+          warnings: [{ title: "A" }],
+          // Another source's offer is never named by this source's combinations, even by its reference.
+          oneWayCombinations: [
+            {
+              originDestinationId: "1",
+              offerRefs: [offerA.supplierOfferRef, offerB.supplierOfferRef, "gone"],
+            },
+          ],
+        },
+        {
+          source: b,
+          outcome: "ok",
+          offers: [{ payload: { b: 1 }, offer: offerB }],
+          unreadable: 0,
+          cityOfAirport: {},
+          call: { supplierRequestId: null, durationMs: 11 },
+          dropped: 1,
+          elapsedMs: 12,
+        },
+        {
+          source: c,
+          outcome: "timed_out",
+          error: new AppError("SUPPLIER_TIMEOUT"),
+          call: null,
+          elapsedMs: 30,
+        },
+      ],
+      offers: [
+        { payload: { a: 1 }, offer: offerA, position: 3, source: a },
+        { payload: { b: 1 }, offer: offerB, source: b },
+      ],
+    };
+    const insertOffers = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const insertSearchSources = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const completeSearch = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const none = () => Promise.resolve([]);
+    await searches({
+      tx: { run: (work: (trx: unknown) => Promise<unknown>) => work({}) },
+      rules: { loadActiveRules: () => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] }) },
+      repository: {
+        airports: none,
+        cities: none,
+        airlines: none,
+        aircraft: none,
+        currencies: none,
+        insertOffers,
+        insertSearchSources,
+        completeSearch,
+      },
+    }).complete(
+      TENANT,
+      SEARCH.id,
+      { currency: "EUR", offerTtlMinutes: 20, minorUnits: 2, channel: "storefront" },
+      answer,
+    );
+
+    // One insert per source, each with its own supplier: no offer is stored under another source.
+    expect(
+      insertOffers.mock.calls.map(([, ref, rows]) => [
+        ref,
+        (rows as Array<{ payload: string }>).map((row) => row.payload),
+      ]),
+    ).toEqual([
+      [{ supplier: FAKE_SUPPLIER, supplyId: null }, [JSON.stringify({ a: 1 })]],
+      [{ supplier: "fake-b", supplyId: null }, [JSON.stringify({ b: 1 })]],
+    ]);
+    const [stored] = (insertOffers.mock.calls[0]?.[2] ?? []) as Array<{
+      id: string;
+      position: number | null;
+    }>;
+    expect(stored?.position).toBe(3);
+    expect((insertOffers.mock.calls[1]?.[2] as Array<{ position: number | null }>)[0]?.position).toBeNull();
+    const records = insertSearchSources.mock.calls[0]?.[2] as SearchSourceRecord[];
+    expect(records.map(({ id: _id, ...record }) => record)).toEqual([
+      {
+        source: { supplier: FAKE_SUPPLIER, supplyId: null },
+        outcome: "ok",
+        skipReason: null,
+        offersReceived: 2,
+        offersKept: 1,
+        offersDropped: 1,
+        durationMs: 9,
+      },
+      {
+        source: { supplier: "fake-b", supplyId: null },
+        outcome: "ok",
+        skipReason: null,
+        offersReceived: 2,
+        offersKept: 1,
+        offersDropped: 1,
+        durationMs: 12,
+      },
+      {
+        source: { supplier: "fake-c", supplyId: null },
+        outcome: "timed_out",
+        skipReason: null,
+        offersReceived: 0,
+        offersKept: 0,
+        offersDropped: 0,
+        durationMs: 30,
+      },
+    ]);
+    expect(completeSearch.mock.calls[0]?.[2]).toMatchObject({
+      resultCount: 2,
+      dictionaries: { carriers: { ZZ: "Zed Air" } },
+      warnings: [{ title: "A" }],
+      oneWayCombinations: [{ originDestinationId: "1", offerIds: [stored?.id] }],
+      // The longest call of the sources that answered.
+      durationMs: 11,
+    });
+  });
+});
+
+describe("the single-flight key [OBE-115]", () => {
+  it("covers the same value as before the engine for a fixed request, so the Redis key does not change", () => {
+    const simple = {
+      mode: "simple",
+      originLocationCode: "MAD",
+      destinationLocationCode: "ORY",
+      departureDate: "2027-01-15",
+      adults: 1,
+    } as FlightSearchCreateRequest;
+    const advanced = {
+      mode: "advanced",
+      query: {
+        originDestinations: [
+          {
+            id: "1",
+            originLocationCode: "MAD",
+            destinationLocationCode: "PAR",
+            departureDateTimeRange: { date: "2027-01-15" },
+          },
+        ],
+        travelers: [{ id: "1", travelerType: "ADULT" }],
+        sources: ["GDS"],
+      },
+    } as FlightSearchCreateRequest;
+    const prepared = (request: FlightSearchCreateRequest, scope: OfferScope) => [
+      {
+        kind: "prepared" as const,
+        request: buildAmadeusSearch(request, "EUR", parseSearchDefaults({}), scope),
+      },
+    ];
+    // The hashes of the code before OBE-115 (sha256 of `canonicalJson({ amadeus, channel, customerId })`).
+    expect(singleFlightHashOf(prepared(simple, "customer"), "storefront", null)).toBe(
+      "bf27dfa14a87617bf5ed4cc8f7375c43bb30261929b63b2bbc2adc32c68fa622",
+    );
+    expect(
+      singleFlightHashOf(prepared(advanced, "console"), "console", "cus_01JA4C8Q0D5N7R2T6V9X3Z1B4F"),
+    ).toBe("abb050c397ffadc60d2978422dbe1541e58bf167c2f908318c7fb2483c0de089");
+    // Two sources, one of them skipped: another value, which covers both.
+    const two = [...prepared(simple, "customer"), { kind: "skipped" as const, reason: "currency" as const }];
+    expect(singleFlightHashOf(two, "storefront", null)).not.toBe(
+      "bf27dfa14a87617bf5ed4cc8f7375c43bb30261929b63b2bbc2adc32c68fa622",
     );
   });
 });

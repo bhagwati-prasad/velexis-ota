@@ -37,8 +37,6 @@ import type { components } from "@velexis/api-types";
 import { AppError, isErrorCode, toErrorEnvelope, type ErrorCode } from "@velexis/errors";
 import type { Redis } from "ioredis";
 import { PinoLogger } from "nestjs-pino";
-import { AmadeusClient, type AmadeusResponse } from "../supply/adapters/amadeus/amadeus.client";
-import type { AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
 import { Clock } from "../common/clock";
 import { RequestContext } from "../common/http/request-context";
 import { IdGenerator } from "../common/ids";
@@ -67,7 +65,6 @@ import {
   type ResultSort,
 } from "./facets";
 import {
-  buildAmadeusSearch,
   codesOf,
   criteriaRequestOf,
   leadPricing,
@@ -90,14 +87,26 @@ import {
   type OfferView,
   type ParsedOffer,
 } from "./offers.mapper";
-import { amadeusOfferReader, readStoredOffer } from "../supply/readers";
-import { AMADEUS_SOURCE, type SupplySourceRef } from "./offers.repository";
+import {
+  answered,
+  searchFailureOf,
+  SupplyEngine,
+  type PlannedPreparation,
+  type SearchAnswer,
+  type SearchPlan,
+  type SearchSourceAnswer,
+} from "../supply/engine";
+import type { SearchQuery, SearchRequestProblem, SupplyCallContext } from "../supply/interface";
+import { readStoredOffer } from "../supply/readers";
+import type { SupplySource } from "../supply/registry/supply-registry";
+import type { SupplySourceRef } from "./offers.repository";
 import {
   SearchesRepository,
   sortKeysOf,
   validCursorKeys,
   type ListedOffer,
   type SearchRow,
+  type SearchSourceRecord,
 } from "./searches.repository";
 
 type Schemas = components["schemas"];
@@ -261,7 +270,7 @@ export class SearchesService {
     private readonly requestContext: RequestContext,
     private readonly repository: SearchesRepository,
     private readonly rules: RulesRepository,
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
@@ -307,7 +316,10 @@ export class SearchesService {
     return { search, location: `/v1/flight-searches/${searchId}` };
   }
 
-  /** The request, checked, with its settings, currency, Amadeus request and single-flight hash. */
+  /**
+   * The request, checked, with its settings, currency, the engine's plan (what each source prepared) and the
+   * single-flight hash.
+   */
   private async prepare(
     tenant: RequestTenant,
     body: FlightSearchCreateRequest,
@@ -348,35 +360,24 @@ export class SearchesService {
       });
     }
     const defaults = parseSearchDefaults(settings.searchDefaults);
-    const amadeus = buildAmadeusSearch(body, currency, defaults, scope);
-    if ("kind" in amadeus) {
-      if (amadeus.kind === "sources") {
-        throw new AppError("FEATURE_DISABLED", { message: amadeus.message, details: { feature: "sources" } });
-      }
-      if (amadeus.kind === "negotiated") {
-        throw new AppError("SCOPE_NOT_ALLOWED", {
-          message: amadeus.message,
-          details: { reason: "negotiated_fares" },
-        });
-      }
-      throw new AppError("VALIDATION_FAILED", {
-        fieldErrors: [{ path: amadeus.path, code: amadeus.code, message: amadeus.message }],
-      });
+    const query: SearchQuery = { request: body, currency, defaults, scope };
+    const plan = await this.engine.prepareSearch(tenant, query);
+    if (plan.kind === "problem") {
+      throw problemError(plan.problem);
     }
     const channel = scope === "console" ? "console" : "storefront";
     const customerId = tenant.actor.type === "customer" ? tenant.actor.id : null;
-    const criteriaHash = createHash("sha256")
-      .update(canonicalJson({ amadeus, channel, customerId }))
-      .digest("hex");
     return {
       request: criteriaRequestOf(body),
-      amadeus,
+      query,
+      plan,
+      storedRequest: plan.preparations.find(isPrepared)?.request ?? null,
       currency,
       minorUnits,
       offerTtlMinutes: settings.offerTtlMinutes,
       channel,
       customerId,
-      criteriaHash,
+      criteriaHash: singleFlightHashOf(plan.preparations, channel, customerId),
       maxPrice: body.mode === "simple" ? body.maxPrice : undefined,
     };
   }
@@ -441,7 +442,11 @@ export class SearchesService {
     }
   }
 
-  /** Inserts the pending search, calls Amadeus and stores the results; returns the search id. */
+  /**
+   * Inserts the pending search, searches its sources through the engine and stores the results; returns the search id.
+   * The search fails only when no called source answers (`searchFailureOf`), with the error of today when it has one
+   * source.
+   */
   private async run(tenant: RequestTenant, prepared: PreparedSearch): Promise<string> {
     const searchId = this.ids.newId("srch");
     const createdAt = this.clock.now();
@@ -456,7 +461,7 @@ export class SearchesService {
         channel: prepared.channel,
         customer_id: prepared.customerId,
         criteria: JSON.stringify(prepared.request),
-        amadeus_request: JSON.stringify(prepared.amadeus),
+        amadeus_request: prepared.storedRequest === null ? null : JSON.stringify(prepared.storedRequest),
         origin_iata: outbound?.originCode ?? null,
         destination_iata: outbound?.destinationCode ?? null,
         departure_date: outbound?.departureDate ?? null,
@@ -472,88 +477,151 @@ export class SearchesService {
         updated_at: createdAt,
       }),
     );
-    const context: AmadeusCallContext = {
+    const context: SupplyCallContext = {
       tenantId: tenant.tenantId,
       environment: tenant.environment,
       operation: "flights.search",
       requestId: this.tenants.requestId() ?? tenant.requestId,
       searchId,
+      // Nothing cancels a search but its sources' deadlines, which the engine owns.
+      signal: new AbortController().signal,
     };
     const started = performance.now();
-    let reply: AmadeusResponse<unknown>;
+    let answer: SearchAnswer;
     try {
-      reply =
-        prepared.amadeus.operationId === "getFlightOffers"
-          ? await this.amadeus.getFlightOffers(context, {
-              query: prepared.amadeus.query as Parameters<AmadeusClient["getFlightOffers"]>[1]["query"],
-            })
-          : await this.amadeus.searchFlightOffers(context, {
-              // The body was validated against FlightSearchAdvancedQuery, the document's copy of the Amadeus
-              // getFlightOffersQuery; the generated Amadeus type differs only in how it spells the same fields.
-              body: prepared.amadeus.body as unknown as Parameters<
-                AmadeusClient["searchFlightOffers"]
-              >[1]["body"],
-            });
+      answer = await this.engine.search(context, prepared.query, prepared.plan);
     } catch (error) {
-      await this.fail(searchId, error, Math.round(performance.now() - started), "search.failed");
+      await this.fail(searchId, error, Math.round(performance.now() - started), "search.failed", []);
       throw error;
     }
+    if (answer.kind === "problem") {
+      // A planned search answers no problem: its sources' preparations are the plan's.
+      const error = problemError(answer.problem);
+      await this.fail(searchId, error, Math.round(performance.now() - started), "search.failed", []);
+      throw error;
+    }
+    const failure = searchFailureOf(answer.sources);
+    if (failure !== undefined) {
+      await this.fail(
+        searchId,
+        failure,
+        Math.round(performance.now() - started),
+        "search.failed",
+        answer.sources,
+      );
+      throw failure;
+    }
     try {
-      await this.complete(tenant, searchId, prepared, reply, AMADEUS_SOURCE);
+      await this.complete(tenant, searchId, prepared, answer);
     } catch (error) {
       // The offers could not be priced or stored (their transaction rolled back): the search must not stay `pending`.
-      await this.fail(searchId, error, reply.call.durationMs, "search.store_failed");
+      await this.fail(searchId, error, durationOf(answer.sources), "search.store_failed", answer.sources);
       throw error;
     }
     return searchId;
   }
 
-  /** Marks a pending search `failed` with the public code of `error` (its own transaction; never throws). */
-  private async fail(searchId: string, error: unknown, durationMs: number, event: string): Promise<void> {
+  /**
+   * Marks a pending search `failed` with the public code of `error`, with one `flight_search_sources` row per source of
+   * the engine's answer, none of them with a stored offer (its own transaction; never throws).
+   */
+  private async fail(
+    searchId: string,
+    error: unknown,
+    durationMs: number,
+    event: string,
+    sources: readonly SearchSourceAnswer[],
+  ): Promise<void> {
     const code = error instanceof AppError ? error.code : "INTERNAL_ERROR";
+    const now = this.clock.now();
     await this.tx
-      .run((trx) => this.repository.failSearch(trx, searchId, code, durationMs, this.clock.now()))
+      .run(async (trx) => {
+        await this.repository.failSearch(trx, searchId, code, durationMs, now);
+        await this.repository.insertSearchSources(trx, searchId, this.sourceRecords(sources, new Map()), now);
+      })
       .catch((failure: unknown) => this.logger.error({ err: failure, searchId }, "search.fail_not_recorded"));
     this.logger.warn({ searchId, errorCode: code, durationMs }, event);
   }
 
+  /** One `flight_search_sources` row per source of the answer, with the offers the search stored of each (`kept`). */
+  private sourceRecords(
+    sources: readonly SearchSourceAnswer[],
+    kept: ReadonlyMap<SupplySource, number>,
+  ): SearchSourceRecord[] {
+    return sources.map((answer): SearchSourceRecord => {
+      const record = {
+        id: this.ids.newId("fss"),
+        source: sourceRefOf(answer.source),
+        outcome: answer.outcome,
+      };
+      if (answer.outcome === "skipped") {
+        return { ...record, skipReason: answer.reason, ...NO_OFFERS, durationMs: null };
+      }
+      if (!answered(answer)) {
+        return { ...record, skipReason: null, ...NO_OFFERS, durationMs: answer.elapsedMs ?? null };
+      }
+      const received =
+        (answer.outcome === "ok" ? answer.offers.length : 0) + answer.unreadable + answer.dropped;
+      const stored = kept.get(answer.source) ?? 0;
+      return {
+        ...record,
+        skipReason: null,
+        offersReceived: received,
+        offersKept: stored,
+        offersDropped: received - stored,
+        durationMs: answer.elapsedMs,
+      };
+    });
+  }
+
   /**
-   * Prices and stores the offers of an Amadeus answer under `source`, the source that answered, and completes the
-   * search, in one transaction. The Amadeus reader reads the answer behind its guard: the answer of a source of
-   * another supplier is an internal error, never read as Amadeus data (OBE-118).
+   * Prices and stores the merged offers of the engine's answer, each under the source that answered it (OBE-113's
+   * insert helper), writes one `flight_search_sources` row per source and completes the search, in one transaction.
+   * The offers are read: the adapter of each source read its answer into neutral offers.
    */
   private async complete(
     tenant: RequestTenant,
     searchId: string,
     prepared: PreparedSearch,
-    reply: AmadeusResponse<unknown>,
-    source: SupplySourceRef,
+    answer: Extract<SearchAnswer, { kind: "searched" }>,
   ): Promise<void> {
-    const reader = amadeusOfferReader(source.supplier);
-    const body = isRecord(reply.body) ? reply.body : {};
-    const amadeusDictionary = amadeusDictionaries(body["dictionaries"]);
-    const cityOf = (code: string): string | null => amadeusDictionary.locations[code]?.cityCode ?? null;
-    const data: unknown[] = Array.isArray(body["data"]) ? body["data"] : [];
-    const seen = new Set<string>();
+    const answering = answer.sources.filter(answered);
+    const dictionaries = mergedDictionaries(answering);
+    const amadeusDictionary = amadeusDictionaries(dictionaries);
+    const cities = new Map(
+      answering.flatMap((entry) =>
+        entry.outcome === "ok" ? [[entry.source, entry.cityOfAirport] as const] : [],
+      ),
+    );
+    const seen = new Map<SupplySource, Set<string>>();
     const offers: Array<{
       readonly payload: unknown;
       readonly parsed: ParsedOffer;
-      readonly position: number;
+      readonly position: number | null;
+      readonly source: SupplySource;
     }> = [];
-    let unreadable = 0;
-    data.forEach((payload, position) => {
-      const parsed = reader.readOffer(payload);
-      if (
-        parsed === undefined ||
-        seen.has(parsed.supplierOfferRef) ||
-        parsed.price.currency !== prepared.currency
-      ) {
+    // Offers that could not be read, that came twice from one source, or in another currency (no conversion).
+    let unreadable = answering.reduce((count, entry) => count + entry.unreadable, 0);
+    for (const offer of answer.offers) {
+      const refs = seen.get(offer.source) ?? new Set<string>();
+      seen.set(offer.source, refs);
+      if (refs.has(offer.offer.supplierOfferRef) || offer.offer.price.currency !== prepared.currency) {
         unreadable += 1;
-        return;
+        continue;
       }
-      seen.add(parsed.supplierOfferRef);
-      offers.push({ payload, parsed, position });
-    });
+      refs.add(offer.offer.supplierOfferRef);
+      offers.push({
+        payload: offer.payload,
+        parsed: offer.offer,
+        position: offer.position ?? null,
+        source: offer.source,
+      });
+    }
+    const received = answering.reduce(
+      (count, entry) => count + (entry.outcome === "ok" ? entry.offers.length : 0) + entry.unreadable,
+      0,
+    );
+    const durationMs = durationOf(answer.sources);
     const now = this.clock.now();
     const expiresAt = addMinutes(now, prepared.offerTtlMinutes);
     const stored = await this.tx.run(async (trx) => {
@@ -573,8 +641,9 @@ export class SearchesService {
       const countryOf = (code: string): string | null => nameSet.names.location(code)?.countryCode ?? null;
       const rows: StoredCandidate[] = [];
       let unpriced = 0;
-      for (const { payload, parsed, position } of offers) {
-        const columns = offerColumns(parsed, cityOf);
+      for (const { payload, parsed, position, source } of offers) {
+        const cityOfAirport = cities.get(source) ?? {};
+        const columns = offerColumns(parsed, (code) => cityOfAirport[code] ?? null);
         const netTotal = netTotalOf(parsed, prepared.minorUnits);
         if (netTotal === undefined) {
           unpriced += 1;
@@ -604,7 +673,7 @@ export class SearchesService {
         if (prepared.maxPrice !== undefined && exceedsMaxPrice(parsed, result, prepared)) {
           continue;
         }
-        rows.push({ id: this.ids.newId("off"), payload, parsed, position, columns, result });
+        rows.push({ id: this.ids.newId("off"), payload, parsed, position, source, columns, result });
         if (rows.length === MAX_OFFERS_PER_SEARCH) {
           break;
         }
@@ -643,65 +712,68 @@ export class SearchesService {
         facetRows.map((row) => ({ ...row, bestScore: scores.get(row.id) ?? "1" })),
         money,
       );
-      const amadeusIds = new Map(rows.map((row) => [row.parsed.supplierOfferRef, row.id]));
-      await this.repository.insertOffers(
-        trx,
-        source,
-        rows.map((row) => ({
-          id: row.id,
-          environment: tenant.environment,
-          origin: "search",
-          search_id: searchId,
-          amadeus_offer_id: row.parsed.supplierOfferRef,
-          source: row.parsed.source,
-          position: row.position,
-          payload: JSON.stringify(row.payload),
-          currency: prepared.currency,
-          net_total: row.result.net,
-          markup_amount: row.result.markupTotal,
-          selling_total: row.result.selling,
-          markup_rule_id: row.result.markupRuleId,
-          validating_carrier: row.columns.validatingCarrier,
-          marketing_carriers: [...row.columns.marketingCarriers],
-          origin_iata: row.columns.originIata,
-          destination_iata: row.columns.destinationIata,
-          first_departure_local: row.columns.firstDepartureLocal,
-          last_arrival_local: row.columns.lastArrivalLocal,
-          itinerary_departure_minutes: [...row.columns.departureMinutes],
-          itinerary_arrival_minutes: [...row.columns.arrivalMinutes],
-          itinerary_duration_minutes: [...row.columns.durationMinutes],
-          max_stops: row.columns.maxStops,
-          total_duration_minutes: row.columns.totalDurationMinutes,
-          main_cabin: row.columns.mainCabin,
-          min_checked_bags: row.columns.minCheckedBags,
-          refundable: row.columns.refundable,
-          changeable: row.columns.changeable,
-          branded_fares: [...row.columns.brandedFares],
-          best_score: scores.get(row.id) ?? null,
-          bookable_seats: row.columns.bookableSeats,
-          last_ticketing_date: row.columns.lastTicketingDate,
-          instant_ticketing_required: row.columns.instantTicketingRequired,
-          expires_at: expiresAt,
-          created_at: now,
-          updated_at: now,
-        })),
-      );
-      const meta = isRecord(body["meta"]) ? body["meta"] : {};
+      const kept = new Map<SupplySource, number>();
+      for (const [source, group] of bySource(rows)) {
+        kept.set(source, group.length);
+        await this.repository.insertOffers(
+          trx,
+          sourceRefOf(source),
+          group.map((row) => ({
+            id: row.id,
+            environment: tenant.environment,
+            origin: "search",
+            search_id: searchId,
+            amadeus_offer_id: row.parsed.supplierOfferRef,
+            source: row.parsed.source,
+            position: row.position,
+            payload: JSON.stringify(row.payload),
+            currency: prepared.currency,
+            net_total: row.result.net,
+            markup_amount: row.result.markupTotal,
+            selling_total: row.result.selling,
+            markup_rule_id: row.result.markupRuleId,
+            validating_carrier: row.columns.validatingCarrier,
+            marketing_carriers: [...row.columns.marketingCarriers],
+            origin_iata: row.columns.originIata,
+            destination_iata: row.columns.destinationIata,
+            first_departure_local: row.columns.firstDepartureLocal,
+            last_arrival_local: row.columns.lastArrivalLocal,
+            itinerary_departure_minutes: [...row.columns.departureMinutes],
+            itinerary_arrival_minutes: [...row.columns.arrivalMinutes],
+            itinerary_duration_minutes: [...row.columns.durationMinutes],
+            max_stops: row.columns.maxStops,
+            total_duration_minutes: row.columns.totalDurationMinutes,
+            main_cabin: row.columns.mainCabin,
+            min_checked_bags: row.columns.minCheckedBags,
+            refundable: row.columns.refundable,
+            changeable: row.columns.changeable,
+            branded_fares: [...row.columns.brandedFares],
+            best_score: scores.get(row.id) ?? null,
+            bookable_seats: row.columns.bookableSeats,
+            last_ticketing_date: row.columns.lastTicketingDate,
+            instant_ticketing_required: row.columns.instantTicketingRequired,
+            expires_at: expiresAt,
+            created_at: now,
+            updated_at: now,
+          })),
+        );
+      }
+      await this.repository.insertSearchSources(trx, searchId, this.sourceRecords(answer.sources, kept), now);
       await this.repository.completeSearch(trx, searchId, {
         resultCount: rows.length,
-        dictionaries: isRecord(body["dictionaries"]) ? body["dictionaries"] : {},
-        warnings: Array.isArray(body["warnings"]) ? body["warnings"] : [],
+        dictionaries,
+        warnings: answering.flatMap((entry) => (Array.isArray(entry.warnings) ? entry.warnings : [])),
         facets,
         highlights,
-        oneWayCombinations: oneWayCombinationsOf(meta["oneWayCombinations"], amadeusIds),
-        durationMs: reply.call.durationMs,
+        oneWayCombinations: oneWayCombinationsOf(answering, rows),
+        durationMs,
         expiresAt,
         completedAt: now,
       });
       return rows.length;
     });
     this.logger.info(
-      { searchId, resultCount: stored, amadeusCount: data.length, durationMs: reply.call.durationMs },
+      { searchId, resultCount: stored, offersReceived: received, durationMs },
       "search.completed",
     );
   }
@@ -1148,7 +1220,12 @@ export class SearchesService {
 /** A search request checked and completed with what the search needs. */
 interface PreparedSearch {
   readonly request: FlightSearchCreateRequest;
-  readonly amadeus: AmadeusSearchRequest;
+  /** What the engine's sources prepare from (`SearchQuery`). */
+  readonly query: SearchQuery;
+  /** The engine's plan: what each source prepared. */
+  readonly plan: Extract<SearchPlan, { kind: "planned" }>;
+  /** The request the search row stores (`flight_searches.amadeus_request`): the first prepared, or `null`. */
+  readonly storedRequest: unknown;
   readonly currency: string;
   readonly minorUnits: number;
   readonly offerTtlMinutes: number;
@@ -1159,14 +1236,101 @@ interface PreparedSearch {
   readonly maxPrice: number | undefined;
 }
 
-/** An offer about to be stored. */
+/** An offer about to be stored, with the source that answered it. */
 interface StoredCandidate {
   readonly id: string;
   readonly payload: unknown;
   readonly parsed: ParsedOffer;
-  readonly position: number;
+  /** Its rank in its source's answer; `null` when the adapter gives none. */
+  readonly position: number | null;
+  readonly source: SupplySource;
   readonly columns: ReturnType<typeof offerColumns>;
   readonly result: PricingResult;
+}
+
+/** The offer counts of a source the search did not call, or that answered no offer. */
+const NO_OFFERS = Object.freeze({ offersReceived: 0, offersKept: 0, offersDropped: 0 });
+
+/** The public error of a request problem that a source's `prepare` found (today's codes, paths and messages). */
+function problemError(problem: SearchRequestProblem): AppError {
+  if (problem.kind === "sources") {
+    return new AppError("FEATURE_DISABLED", { message: problem.message, details: { feature: "sources" } });
+  }
+  if (problem.kind === "negotiated") {
+    return new AppError("SCOPE_NOT_ALLOWED", {
+      message: problem.message,
+      details: { reason: "negotiated_fares" },
+    });
+  }
+  return new AppError("VALIDATION_FAILED", {
+    fieldErrors: [{ path: problem.path, code: problem.code, message: problem.message }],
+  });
+}
+
+const isPrepared = (
+  preparation: PlannedPreparation,
+): preparation is Extract<PlannedPreparation, { kind: "prepared" }> => preparation.kind === "prepared";
+
+/**
+ * The single-flight hash of a search (OADR-0002 point 2): SHA-256 of the canonical JSON of what the sources of the
+ * registry prepared, the channel and the customer. With one source the member `amadeus` holds that source's one
+ * preparation, its prepared request, as before the engine (OBE-115): the Redis key of a search does not change. With
+ * several it holds the list of their preparations in the plan's order, a skipped source as `{ skipped: reason }`.
+ * Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change
+ * it: the value of a search with no source or several.
+ */
+export function singleFlightHashOf(
+  preparations: readonly PlannedPreparation[],
+  channel: "storefront" | "console",
+  customerId: string | null,
+): string {
+  const prepared = preparations.map((preparation) =>
+    isPrepared(preparation) ? preparation.request : { skipped: preparation.reason },
+  );
+  return createHash("sha256")
+    .update(canonicalJson({ amadeus: prepared.length === 1 ? prepared[0] : prepared, channel, customerId }))
+    .digest("hex");
+}
+
+/** The source a stored row names (OBE-113): its supplier and supply id. */
+function sourceRefOf(source: SupplySource): SupplySourceRef {
+  return { supplier: source.supplier, supplyId: source.supplyId };
+}
+
+/** The search's duration: the longest call of the sources that answered (the one source's call, as before). */
+function durationOf(sources: readonly SearchSourceAnswer[]): number {
+  return sources.filter(answered).reduce((longest, entry) => Math.max(longest, entry.call.durationMs), 0);
+}
+
+/**
+ * The dictionaries the search stores and names its offers from: those of the one source that answered, as it gave
+ * them; with several, their members merged, a code's first entry in the registry's order kept. Proposed (lead), made
+ * after the owner's go for wave 75 and named in the wave's report, where the owner may change it: the merge.
+ */
+function mergedDictionaries(
+  sources: ReadonlyArray<Extract<SearchSourceAnswer, { outcome: "ok" | "empty" }>>,
+): JsonObject {
+  const given = sources.map(({ dictionaries }) => (isRecord(dictionaries) ? dictionaries : {}));
+  if (given.length === 1) {
+    return given[0] as JsonObject;
+  }
+  const merged: Record<string, unknown> = {};
+  for (const dictionary of given) {
+    for (const [member, entries] of Object.entries(dictionary)) {
+      const known = merged[member];
+      merged[member] = isRecord(known) && isRecord(entries) ? { ...entries, ...known } : (known ?? entries);
+    }
+  }
+  return merged;
+}
+
+/** The stored rows of the search grouped by their source, in the order of the rows. */
+function bySource(rows: readonly StoredCandidate[]): Map<SupplySource, StoredCandidate[]> {
+  const groups = new Map<SupplySource, StoredCandidate[]>();
+  for (const row of rows) {
+    groups.set(row.source, [...(groups.get(row.source) ?? []), row]);
+  }
+  return groups;
 }
 
 function addMinutes(at: Date, minutes: number): Date {
@@ -1218,21 +1382,22 @@ function exceedsMaxPrice(offer: ParsedOffer, result: PricingResult, prepared: Pr
   );
 }
 
-/** Amadeus `meta.oneWayCombinations` with offer ids (combinations naming an offer that was not stored are cut). */
-function oneWayCombinationsOf(value: unknown, offerIds: ReadonlyMap<string, string>): OneWayCombination[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.flatMap((entry: unknown) => {
-    if (!isRecord(entry) || typeof entry["originDestinationId"] !== "string") {
-      return [];
-    }
-    const ids = Array.isArray(entry["flightOfferIds"])
-      ? entry["flightOfferIds"].flatMap((id: unknown) =>
-          typeof id === "string" ? (offerIds.get(id) ?? []) : [],
-        )
-      : [];
-    return [{ originDestinationId: entry["originDestinationId"], offerIds: ids }];
+/**
+ * The one-way combinations of the answering sources with offer ids: each source's combinations name its own offers by
+ * their supplier offer reference, and an offer that was not stored is cut.
+ */
+function oneWayCombinationsOf(
+  sources: ReadonlyArray<Extract<SearchSourceAnswer, { outcome: "ok" | "empty" }>>,
+  rows: readonly StoredCandidate[],
+): OneWayCombination[] {
+  return sources.flatMap((entry) => {
+    const ids = new Map(
+      rows.filter((row) => row.source === entry.source).map((row) => [row.parsed.supplierOfferRef, row.id]),
+    );
+    return (entry.oneWayCombinations ?? []).map(({ originDestinationId, offerRefs }) => ({
+      originDestinationId,
+      offerIds: offerRefs.flatMap((ref) => ids.get(ref) ?? []),
+    }));
   });
 }
 

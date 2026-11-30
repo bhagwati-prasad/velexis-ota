@@ -33,6 +33,27 @@
 // (`hook`, `action`, `source`, `supplyId`, `handler`, `failure`, `closed`, `tenantId`, `environment`, `operation`),
 // and an adapter without the call of an action, or a step answering an outcome outside the action's set, as a plain
 // `Error`.
+//
+// Search through the engine (OBE-115; plan §4.1, plan key E2-08), flights.search being its first user:
+//   - The plan (`prepareSearch`): the request prepared for each source of the registry, before anything else, so the
+//     caller answers a request problem first, keys its single flight and stores the request it sends. `prepare` is pure,
+//     so it runs for the sources that are not on too: their adapters are never called, and the request a search answers
+//     a problem for does not depend on whether the tenant's connection is on (as before the engine). `search` takes the
+//     plan and calls no `prepare` again; without one it prepares as before.
+//   - The deadline: each source's search runs with its own deadline, the one its adapter's search call declares
+//     (`deadlineMs`; for Amadeus the client's timeout of today), else DEFAULT_SEARCH_DEADLINE_MS. At the deadline the
+//     engine aborts the call's signal and the source answers `timed_out` with `504 SUPPLIER_TIMEOUT`, whatever the
+//     adapter answers after it. Each called source's answer carries how long the engine waited for it (`elapsedMs`).
+//   - The failure rule (`searchFailureOf`): a search fails only when no called source answers (`ok` or `empty`); it then
+//     answers the error of the first source in the registry's order that failed or timed out, or `424
+//     SUPPLIER_NOT_CONFIGURED` when no source was called at all (none is on, or every one was skipped).
+//   - What an answer carries beside the interface's members (`SearchSupplement`, an offer's `position`) is passed on
+//     with the source's answer, through the post-action hooks too.
+// Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it:
+// `prepareSearch`, `SearchPlan` and the plan's preparation of the sources that are not on; `deadlineMs`,
+// DEFAULT_SEARCH_DEADLINE_MS (30 s) and the engine's own `timed_out` at the deadline; `elapsedMs`; `searchFailureOf`
+// with the error of the first failing source and `424 SUPPLIER_NOT_CONFIGURED` when no source was called;
+// `SearchSupplement`, `OneWayCombinationRefs` and `RankedOffer`.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -45,6 +66,7 @@ import type {
   PriceQuery,
   SearchCall,
   SearchCallResult,
+  SearchPreparation,
   SearchQuery,
   SearchRequestProblem,
   SearchSkipReason,
@@ -88,39 +110,91 @@ export type HookFailure = "threw" | "outside_row";
 /** Why a source was not called: its adapter's reason, or a pre-action hook removed it. */
 export type SourceSkipReason = SearchSkipReason | "pre_action";
 
+/** The deadline of a source's search that declares none (see the file header). */
+export const DEFAULT_SEARCH_DEADLINE_MS = 30_000;
+
+/** A search call as the engine reads it: the interface's, with the deadline it may declare (milliseconds). */
+export type TimedSearchCall = SearchCall<unknown> & { readonly deadlineMs?: number };
+
+/** A one-way combination of a source's answer, by the supplier offer references of its offers. */
+export interface OneWayCombinationRefs {
+  readonly originDestinationId: string;
+  readonly offerRefs: readonly string[];
+}
+
+/**
+ * What a source's Search answer may carry beside the interface's members (see the file header): the answer's
+ * dictionaries and warnings as the supplier gave them, which the search stores, and its one-way combinations. Opaque to
+ * the engine, which passes them on; an adapter that has none leaves them out.
+ */
+export interface SearchSupplement {
+  readonly dictionaries?: unknown;
+  readonly warnings?: unknown;
+  readonly oneWayCombinations?: readonly OneWayCombinationRefs[];
+}
+
+/** An offer of a source's answer, with its rank in that answer when the adapter gives one. */
+export type RankedOffer = SearchedOffer & { readonly position?: number };
+
 /** What one source of a search answered, after its post-action hooks. */
 export type SearchSourceAnswer =
-  | {
+  | ({
       readonly source: SupplySource;
       readonly outcome: "ok";
       /** The kept offers in the order of the source's answer, never empty. */
-      readonly offers: readonly SearchedOffer[];
+      readonly offers: readonly RankedOffer[];
       readonly unreadable: number;
       readonly cityOfAirport: Readonly<Record<string, string>>;
       readonly call: SupplyCallRecord;
       /** Offers the post-action hooks dropped. */
       readonly dropped: number;
-    }
-  | {
+      /** How long the engine waited for the source's answer (milliseconds). */
+      readonly elapsedMs: number;
+    } & SearchSupplement)
+  | ({
       readonly source: SupplySource;
       /** The source answered no offer, or the post-action hooks dropped all of them. */
       readonly outcome: "empty";
       readonly unreadable: number;
       readonly call: SupplyCallRecord;
       readonly dropped: number;
-    }
+      readonly elapsedMs: number;
+    } & SearchSupplement)
   | {
       readonly source: SupplySource;
       readonly outcome: "failed" | "timed_out";
       readonly error: AppError;
       readonly call: SupplyCallRecord | null;
+      /** How long the engine waited for the source; absent when the search closed before the source was called. */
+      readonly elapsedMs?: number;
     }
   | { readonly source: SupplySource; readonly outcome: "skipped"; readonly reason: SourceSkipReason };
 
 /** One offer of the merged list, with its source. */
-export interface MergedOffer extends SearchedOffer {
+export type MergedOffer = RankedOffer & {
   readonly source: SupplySource;
-}
+};
+
+/** What `prepare` answered for one source of the plan: the request to send, or why the source is not called. */
+export type PlannedPreparation = Exclude<SearchPreparation<unknown>, { kind: "problem" }>;
+
+/** The plan of a search (`prepareSearch`, see the file header). */
+export type SearchPlan =
+  | {
+      /** A source's `prepare` found a problem of the request: the caller answers it, and nothing is sent. */
+      readonly kind: "problem";
+      readonly problem: SearchRequestProblem;
+    }
+  | {
+      readonly kind: "planned";
+      /** The sources that are on, in the registry's order, each with what its `prepare` answered. */
+      readonly sources: readonly {
+        readonly source: SupplySource;
+        readonly preparation: PlannedPreparation;
+      }[];
+      /** What `prepare` answered for every source of the registry, on or not, in the registry's order. */
+      readonly preparations: readonly PlannedPreparation[];
+    };
 
 /** The answer of Search. */
 export type SearchAnswer =
@@ -158,7 +232,7 @@ export type BookingSteps = { readonly [A in BookingAction]?: BookingStep<A> };
 
 /** What the engine calls on a registered adapter beside its declaration. */
 export interface EngineCalls {
-  readonly search?: SearchCall<unknown>;
+  readonly search?: TimedSearchCall;
   readonly price?: PriceCall;
   readonly steps?: BookingSteps;
 }
@@ -247,9 +321,45 @@ export class SupplyEngine {
 
   // ---- Search ----------------------------------------------------------------------------------------------------
 
-  /** Search: every source of the registry that is on, each through its pre-action, step and post-action hooks. */
-  async search(context: SupplyCallContext, query: SearchQuery): Promise<SearchAnswer> {
-    const { sources } = await this.directory.sources(context.tenantId, context.environment);
+  /**
+   * The plan of a search (see the file header): what `prepare` answers for each source of the registry, on or not, or
+   * the first problem of the request. Pure but for the registry's read; nothing is sent.
+   */
+  async prepareSearch(
+    tenant: Pick<SupplyCallContext, "tenantId" | "environment">,
+    query: SearchQuery,
+  ): Promise<SearchPlan> {
+    const { sources, notOn } = await this.directory.sources(tenant.tenantId, tenant.environment);
+    const planned: Array<{ source: SupplySource; preparation: PlannedPreparation }> = [];
+    const preparations: PlannedPreparation[] = [];
+    for (const source of [...sources, ...notOn]) {
+      const preparation = this.searchCallOf(source).prepare(query);
+      if (preparation.kind === "problem") {
+        return { kind: "problem", problem: preparation.problem };
+      }
+      preparations.push(preparation);
+      if (sources.includes(source as SupplySource)) {
+        planned.push({ source: source as SupplySource, preparation });
+      }
+    }
+    return { kind: "planned", sources: planned, preparations };
+  }
+
+  /**
+   * Search: every source of the registry that is on, each through its pre-action, step and post-action hooks, each
+   * with its own deadline. With a `plan` (`prepareSearch`) the plan's sources and preparations are used, and no
+   * `prepare` runs again.
+   */
+  async search(
+    context: SupplyCallContext,
+    query: SearchQuery,
+    plan?: Extract<SearchPlan, { kind: "planned" }>,
+  ): Promise<SearchAnswer> {
+    const sources =
+      plan === undefined
+        ? (await this.directory.sources(context.tenantId, context.environment)).sources
+        : plan.sources.map(({ source }) => source);
+    const planned = new Map(plan?.sources.map(({ source, preparation }) => [source, preparation]) ?? []);
     const calls = new Map(sources.map((source) => [source, this.searchCallOf(source)]));
     const call = hookCall(context);
     const queryView = once(() => readOnlyCopy(query));
@@ -260,14 +370,14 @@ export class SupplyEngine {
     }
 
     const answers = new Map<SupplySource, SearchSourceAnswer>();
-    const toSend: Array<{ source: SupplySource; search: SearchCall<unknown>; request: unknown }> = [];
+    const toSend: Array<{ source: SupplySource; search: TimedSearchCall; request: unknown }> = [];
     for (const source of sources) {
       if (!pre.value.includes(source)) {
         answers.set(source, { source, outcome: "skipped", reason: "pre_action" });
         continue;
       }
-      const search = calls.get(source) as SearchCall<unknown>;
-      const preparation = search.prepare(query);
+      const search = calls.get(source) as TimedSearchCall;
+      const preparation = planned.get(source) ?? search.prepare(query);
       if (preparation.kind === "problem") {
         return { kind: "problem", source, problem: preparation.problem };
       }
@@ -278,15 +388,22 @@ export class SupplyEngine {
       toSend.push({ source, search, request: preparation.request });
     }
 
-    // Every source at once; a source's post-action runs when its answer comes. All settle before the answer.
+    // Every source at once, each within its deadline; a source's post-action runs when its answer comes. All settle
+    // before the answer.
     const settled = await Promise.allSettled(
       toSend.map(async ({ source, search, request }) => {
-        const result = await search.send(context, request);
+        const started = performance.now();
+        const result = await this.sendWithin(context, search, request);
+        const elapsedMs = Math.round(performance.now() - started);
         // `skipped` is `prepare`'s answer, never a call's.
         if (!isOutcomeOf("search", result.outcome) || (result.outcome as string) === "skipped") {
           throw new Error(`The search of ${JSON.stringify(source.supplier)} answered no search outcome`);
         }
-        return { source, result, after: await this.searchPostAction(call, queryView, source, result) };
+        return {
+          source,
+          result,
+          after: await this.searchPostAction(call, queryView, source, result, elapsedMs),
+        };
       }),
     );
     const sent: Array<{
@@ -351,23 +468,49 @@ export class SupplyEngine {
     };
   }
 
+  /**
+   * A source's search within its deadline (see the file header): at the deadline the call's signal aborts and the
+   * source answers `timed_out`, whatever the adapter answers after it.
+   */
+  private async sendWithin(
+    context: SupplyCallContext,
+    search: TimedSearchCall,
+    request: unknown,
+  ): Promise<SearchCallResult> {
+    const deadline = new AbortController();
+    const signal = AbortSignal.any([context.signal, deadline.signal]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<SearchCallResult>((resolve) => {
+      timer = setTimeout(() => {
+        deadline.abort();
+        resolve({ outcome: "timed_out", error: new AppError("SUPPLIER_TIMEOUT"), call: null });
+      }, deadlineOf(search));
+    });
+    try {
+      return await Promise.race([search.send({ ...context, signal }, request), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** One source's answer after the post-action hooks, or the closing of the search. */
   private async searchPostAction(
     call: HookCall,
     query: () => DeepReadonly<SearchQuery>,
     source: SupplySource,
     result: SearchCallResult,
+    elapsedMs: number,
   ): Promise<Applied<SearchSourceAnswer>> {
     if (result.outcome !== "ok") {
       return applied(
         result.outcome === "empty"
-          ? { source, outcome: "empty", unreadable: result.unreadable, call: result.call, dropped: 0 }
-          : { source, outcome: result.outcome, error: result.error, call: result.call },
+          ? { ...result, source, dropped: 0, elapsedMs }
+          : { source, outcome: result.outcome, error: result.error, call: result.call, elapsedMs },
       );
     }
     const bindings = this.handlersAt("search", "post-action");
     if (bindings.length === 0) {
-      return applied({ ...result, source, dropped: 0 });
+      return applied({ ...result, source, dropped: 0, elapsedMs });
     }
     const view = sourceView(source);
     const given = Object.freeze(result.offers.map(({ offer }) => readOnlyCopy(offer)));
@@ -385,22 +528,31 @@ export class SupplyEngine {
       }
     }
     // Back to the source's offers: the same payload, and the hooks' reading where they changed a price.
-    const offers: SearchedOffer[] = [];
+    const offers: RankedOffer[] = [];
     let next = 0;
     for (const kept of current) {
       // The check made `current` a subsequence of `given`, so each kept offer is found after the one before it.
       while (next < given.length && given[next]?.supplierOfferRef !== kept.supplierOfferRef) {
         next += 1;
       }
-      const original = result.offers[next] as SearchedOffer;
-      offers.push(kept === given[next] ? original : { payload: original.payload, offer: asOffer(kept) });
+      const original = result.offers[next] as RankedOffer;
+      // The source's offer with the hooks' reading: its payload and rank stay.
+      offers.push(kept === given[next] ? original : { ...original, offer: asOffer(kept) });
       next += 1;
     }
     const dropped = result.offers.length - offers.length;
     return applied(
       offers.length === 0
-        ? { source, outcome: "empty", unreadable: result.unreadable, call: result.call, dropped }
-        : { ...result, source, offers, dropped },
+        ? {
+            ...supplementOf(result),
+            source,
+            outcome: "empty",
+            unreadable: result.unreadable,
+            call: result.call,
+            dropped,
+            elapsedMs,
+          }
+        : { ...result, source, offers, dropped, elapsedMs },
     );
   }
 
@@ -442,7 +594,7 @@ export class SupplyEngine {
     return applied(current.map((kept) => merged[indexOf.get(kept) as number] as MergedOffer));
   }
 
-  private searchCallOf(source: SupplySource): SearchCall<unknown> {
+  private searchCallOf(source: Pick<SupplySource, "supplier">): TimedSearchCall {
     const { search } = this.directory.adapter(source.supplier) as RegisteredAdapter & EngineCalls;
     if (typeof search?.prepare !== "function" || typeof search.send !== "function") {
       throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no search call`);
@@ -680,6 +832,48 @@ function closedSearch(
     })),
     offers: [],
   };
+}
+
+/** The deadline of a source's search: the one its search call declares, else DEFAULT_SEARCH_DEADLINE_MS. */
+function deadlineOf(search: TimedSearchCall): number {
+  const declared = search.deadlineMs;
+  return typeof declared === "number" && Number.isFinite(declared) && declared > 0
+    ? declared
+    : DEFAULT_SEARCH_DEADLINE_MS;
+}
+
+/** The supplement of a source's answer (SearchSupplement), as the adapter gave it. */
+function supplementOf(result: SearchCallResult): SearchSupplement {
+  const { dictionaries, warnings, oneWayCombinations } = result as SearchCallResult & SearchSupplement;
+  return {
+    ...(dictionaries === undefined ? {} : { dictionaries }),
+    ...(warnings === undefined ? {} : { warnings }),
+    ...(oneWayCombinations === undefined ? {} : { oneWayCombinations }),
+  };
+}
+
+/** True for a source's answer that came: `ok` or `empty`. */
+export function answered(
+  answer: SearchSourceAnswer,
+): answer is Extract<SearchSourceAnswer, { outcome: "ok" | "empty" }> {
+  return answer.outcome === "ok" || answer.outcome === "empty";
+}
+
+/**
+ * The failure rule of a search (see the file header): `undefined` when a called source answered (`ok` or `empty`);
+ * else the error of the first source in the registry's order that failed or timed out, or `424
+ * SUPPLIER_NOT_CONFIGURED` when no source was called.
+ */
+export function searchFailureOf(sources: readonly SearchSourceAnswer[]): AppError | undefined {
+  if (sources.some(answered)) {
+    return undefined;
+  }
+  for (const answer of sources) {
+    if (answer.outcome === "failed" || answer.outcome === "timed_out") {
+      return answer.error;
+    }
+  }
+  return new AppError("SUPPLIER_NOT_CONFIGURED");
 }
 
 /** The outcome of a closed Price: the table never closes it as `priced`. */

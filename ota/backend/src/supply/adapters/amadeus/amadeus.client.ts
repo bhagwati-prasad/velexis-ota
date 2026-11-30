@@ -181,6 +181,14 @@ export interface AmadeusCallOptions {
    * `amadeus.recorded_response_failed`), never with the answer it was given. Default: the answer as Amadeus sent it.
    */
   readonly recordedResponse?: (body: unknown) => unknown;
+  /**
+   * The caller's deadline (OBE-115): the ingestion engine aborts it when the source's deadline passes. An aborted call
+   * sends no further request and is not retried, and the request in flight is cut off: the call answers
+   * `504 SUPPLIER_TIMEOUT`, and that request's row its `timeout` outcome, as for the client's own timeout. Proposed
+   * (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it: this
+   * option and its name.
+   */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** The facts of a call: what the console's raw calls return in `call`. */
@@ -341,6 +349,13 @@ function isRetryableTokenFailure(error: unknown): boolean {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 
+/** A call whose caller's deadline has passed (AmadeusCallOptions `signal`) sends nothing more: 504 SUPPLIER_TIMEOUT. */
+function abortedCall(name: AmadeusOperationName, signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) {
+    throw mapAmadeusError(name, { kind: "timeout" });
+  }
+}
+
 @Injectable()
 export class AmadeusClient {
   private readonly limits: AmadeusLimits;
@@ -363,6 +378,14 @@ export class AmadeusClient {
     logger.setContext(AmadeusClient.name);
     this.appEnv = config.get("APP_ENV", { infer: true });
     this.limits = limits ?? DEFAULT_AMADEUS_LIMITS;
+  }
+
+  /**
+   * The timeout of one request of `name` (limits.ts): the Amadeus adapter's search deadline is the client's timeout of
+   * Flight Offers Search (OBE-115).
+   */
+  timeoutMsOf(name: AmadeusOperationName): number {
+    return this.limits.timeoutMs[name];
   }
 
   // ---- Shopping ------------------------------------------------------------------------------------------------------
@@ -532,12 +555,16 @@ export class AmadeusClient {
     let retried = false;
     for (;;) {
       attempts += 1;
+      abortedCall(name, options.signal);
       await this.rateLimiter.take(
         { credId: connection.credId, tenantId: context.tenantId, environment: context.environment },
         priority,
       );
       const token = await this.token(connection);
-      const result = parse(await this.send(spec, connection, path, token, prepared.body, scenario));
+      abortedCall(name, options.signal);
+      const result = parse(
+        await this.send(spec, connection, path, token, prepared.body, scenario, options.signal),
+      );
       const supplierRequestId = await this.record(context, spec, prepared, path, result, options);
       this.logCall(context, spec, prepared.officeId, result, attempts, supplierRequestId);
 
@@ -561,7 +588,7 @@ export class AmadeusClient {
         await this.tokens.dropToken(connection, token);
         continue;
       }
-      if (!retried && isRetryable(spec) && isTransient(failure)) {
+      if (!retried && isRetryable(spec) && isTransient(failure) && options.signal?.aborted !== true) {
         retried = true;
         await sleep(retryDelayMs(this.limits, Math.random));
         continue;
@@ -619,6 +646,7 @@ export class AmadeusClient {
     token: string,
     body: unknown,
     scenario: string | undefined,
+    deadline: AbortSignal | undefined,
   ): Promise<Attempt> {
     const headers: Record<string, string> = {
       accept: `${AMADEUS_JSON}, application/json`,
@@ -647,7 +675,7 @@ export class AmadeusClient {
         headers,
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         redirect: "error",
-        signal: controller.signal,
+        signal: deadline === undefined ? controller.signal : AbortSignal.any([controller.signal, deadline]),
       });
       const text = await response.text();
       return {
@@ -658,9 +686,10 @@ export class AmadeusClient {
         durationMs: elapsed(),
       };
     } catch (error) {
-      const failure: AmadeusFailure = timedOut
-        ? { kind: "timeout" }
-        : { kind: "network", code: networkCode(error) };
+      const failure: AmadeusFailure =
+        timedOut || deadline?.aborted === true
+          ? { kind: "timeout" }
+          : { kind: "network", code: networkCode(error) };
       return { kind: "failure", failure, durationMs: elapsed() };
     } finally {
       clearTimeout(timer);

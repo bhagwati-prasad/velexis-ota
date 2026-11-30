@@ -617,6 +617,46 @@ describe("the limits of flow §4", () => {
   });
 });
 
+describe("the caller's deadline (OBE-115)", () => {
+  const query = {
+    originLocationCode: "MAD",
+    destinationLocationCode: "PAR",
+    departureDate: "2027-01-15",
+    adults: 1,
+  };
+
+  it("cuts the request off when the caller's signal aborts, records a timeout and sends no retry", async () => {
+    fetchMock.mockImplementation(hang);
+    const deadline = new AbortController();
+    // Long enough that only the caller's signal can end the request.
+    const patient = client({ ...LIMITS, timeoutMs: { ...LIMITS.timeoutMs, getFlightOffers: 60_000 } });
+    const call = patient.getFlightOffers(context, { query }, { signal: deadline.signal });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    deadline.abort();
+
+    const error = await rejection(call);
+    expect([error.status, error.code]).toEqual([504, "SUPPLIER_TIMEOUT"]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(rows.map((row) => [row.httpStatus, row.outcome])).toEqual([[null, "timeout"]]);
+  });
+
+  it("sends nothing for a caller whose deadline has passed", async () => {
+    fetchMock.mockResolvedValue(json({ data: [] }));
+    const deadline = new AbortController();
+    deadline.abort();
+
+    const error = await rejection(client().getFlightOffers(context, { query }, { signal: deadline.signal }));
+    expect(error.code).toBe("SUPPLIER_TIMEOUT");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(rows).toEqual([]);
+  });
+
+  it("answers the timeout of each operation, the deadline of the Amadeus search call", () => {
+    expect(client().timeoutMsOf("getFlightOffers")).toBe(LIMITS.timeoutMs.getFlightOffers);
+    expect(client(DEFAULT_AMADEUS_LIMITS).timeoutMsOf("searchFlightOffers")).toBe(30_000);
+  });
+});
+
 describe("offices", () => {
   it("fills the queuing and owner offices of a new order from the connection, and keeps the tenant's own", async () => {
     await CALLS.createFlightOrders(client());

@@ -1,7 +1,7 @@
 // The Amadeus adapter's declaration (OBE-112, its step 4; multi-supplier plan §4.2): a value for every row of the plan's
 // capability table, each the value of today's code that the file header names; the checks below read that code's facts
 // where they are data (the OTA document, the route-parity list). And no file of the adapters imports a business module
-// (X-060 step 2).
+// (X-060 step 2). The search call that the adapter has since OBE-115 has its own tests (search-call.test.ts).
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
@@ -20,6 +20,8 @@ import {
   type SupplierCapabilities,
 } from "../../interface";
 import { AMADEUS_CAPABILITIES, AMADEUS_SUPPLIER, AmadeusAdapter } from "./amadeus.adapter";
+import type { AmadeusClient } from "./amadeus.client";
+import { AmadeusSearchCall } from "./search-call";
 
 /** The business modules of the OTA backend (X-060 step 2), which no adapter file imports. */
 const BUSINESS_MODULES = ["shopping", "checkout", "bookings", "payments", "console", "pricing"];
@@ -35,13 +37,16 @@ function deepFrozen(value: unknown): boolean {
 }
 
 describe("the Amadeus adapter", () => {
-  it("serves the supplier `amadeus` and has its declaration only, for now", () => {
-    const adapter = new AmadeusAdapter();
+  it("serves the supplier `amadeus` with its declaration and, since OBE-115, its search call on the client", () => {
+    const client = { timeoutMsOf: () => 30_000 } as unknown as AmadeusClient;
+    const adapter = new AmadeusAdapter(client);
 
     expect(AMADEUS_SUPPLIER).toBe("amadeus");
     expect(adapter.supplier).toBe(AMADEUS_SUPPLIER);
     expect(adapter.capabilities).toBe(AMADEUS_CAPABILITIES);
-    expect(Object.keys(adapter).sort()).toEqual(["capabilities", "supplier"]);
+    // OBE-112's declaration, the client (the one constructor parameter) and the search call: nothing else yet.
+    expect(Object.keys(adapter).sort()).toEqual(["capabilities", "client", "search", "supplier"]);
+    expect(adapter.search).toBeInstanceOf(AmadeusSearchCall);
   });
 
   it("declares a value for every row of plan §4.2, each one of the row's values", () => {

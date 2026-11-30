@@ -3,8 +3,12 @@
 // (AmadeusModule), stored in the tenant's `flight_searches` and `flight_offers` through the tenancy module's `TenantTx`;
 // one offer and its Branded Fares Upsell alternatives (`offer_upsells`, OBE-022); priced offers from Flight Offers
 // Price with their ancillary catalogue and fare rules (`priced_offers`, OBE-023). API only; the worker never imports it.
+// 2026-11-29 (OBE-115): flights.search runs through the ingestion engine (`SupplyEngineModule`, src/supply/engine/),
+// the engine's first user, so the engine joins the API's module graph here; the upsell and the pricing keep calling
+// `AmadeusClient` of `AmadeusModule` until OBE-121 and OBE-120.
 import { Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
+import { SupplyEngineModule } from "../supply/engine/supply-engine.module";
 import { RequestContext } from "../common/http/request-context";
 import { PricingModule } from "../pricing/pricing.module";
 import { TenancyModule } from "../tenancy/tenancy.module";
@@ -20,7 +24,7 @@ import { SearchesService } from "./searches.service";
 import { UpsellService } from "./upsell.service";
 
 @Module({
-  imports: [TenancyModule.forApi(), AmadeusModule, PricingModule],
+  imports: [TenancyModule.forApi(), AmadeusModule, SupplyEngineModule, PricingModule],
   controllers: [SearchesController, OffersController, PricedOffersController],
   // RequestContext only reads the request context (nestjs-cls): this module's instance sees the scope the guards set.
   providers: [

@@ -18,6 +18,8 @@ import {
   type PlatformAmadeusConnection,
 } from "../../tenancy/platform-read.repository";
 import { AMADEUS_CAPABILITIES, AmadeusAdapter } from "../adapters/amadeus/amadeus.adapter";
+import { AmadeusClient } from "../adapters/amadeus/amadeus.client";
+import { AmadeusModule } from "../adapters/amadeus/amadeus.module";
 import { parseAmadeusConnection } from "../adapters/amadeus/connection-resolver";
 import { SupplyModule } from "../supply.module";
 import {
@@ -29,6 +31,14 @@ import {
 } from "./supply-registry";
 
 const OFFICE = "NCE1A0955";
+
+/**
+ * A fake of the Amadeus client, the adapter's one constructor parameter (OBE-115): the registry never calls it, and a
+ * call that reached it would fail.
+ */
+function fakeAmadeusClient(): AmadeusClient {
+  return { timeoutMsOf: () => 30_000 } as unknown as AmadeusClient;
+}
 const CIPHERTEXT = Buffer.from("an OTA's own envelope, never decrypted here").toString("base64");
 
 /** A tenant's Amadeus connection row on the Velexis account, `active` unless `overrides` say otherwise. */
@@ -108,7 +118,7 @@ function harness(world: World = {}) {
   );
   const platform = only("platform", { amadeusConnection });
   const cache = only("cache", { connection: cacheConnection });
-  const adapters = world.adapters ?? [new AmadeusAdapter()];
+  const adapters = world.adapters ?? [new AmadeusAdapter(fakeAmadeusClient())];
   const registry = new SupplyRegistry(
     cache as unknown as PlatformCache,
     platform as unknown as PlatformReadRepository,
@@ -315,7 +325,7 @@ describe("sources", () => {
 describe("adapter look-up", () => {
   it("answers the adapter registered for a supplier", () => {
     const fake = new FakeAdapter();
-    const amadeus = new AmadeusAdapter();
+    const amadeus = new AmadeusAdapter(fakeAmadeusClient());
     const { registry } = harness({ adapters: [fake, amadeus] });
 
     expect(registry.adapter("fake")).toBe(fake);
@@ -382,7 +392,10 @@ describe("capabilities", () => {
 });
 
 describe("SupplyModule", () => {
-  /** SupplyModule's own providers, on a context whose platform cache and read are fakes (no PostgreSQL or Redis). */
+  /**
+   * SupplyModule's own providers, on a context whose platform cache and read and Amadeus client are fakes (no
+   * PostgreSQL, Redis or Amadeus): since OBE-115 the Amadeus adapter takes the client, which AmadeusModule exports.
+   */
   async function contextOfSupplyProviders() {
     const providers = Reflect.getMetadata("providers", SupplyModule) as Provider[];
     // Plain objects: Nest looks for lifecycle hooks on every provider, which `only` would refuse.
@@ -393,6 +406,7 @@ describe("SupplyModule", () => {
         ...providers,
         { provide: PlatformCache, useValue: cache },
         { provide: PlatformReadRepository, useValue: platform },
+        { provide: AmadeusClient, useValue: fakeAmadeusClient() },
       ],
     })
     class SupplyProvidersModule {}
@@ -411,6 +425,18 @@ describe("SupplyModule", () => {
         sources: [],
         notOn: [{ supplier: "amadeus", reason: "no_connection" }],
       });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("[OBE-115] imports AmadeusModule, whose client the Amadeus adapter's search call takes", async () => {
+    const imports = Reflect.getMetadata("imports", SupplyModule) as unknown[];
+    expect(imports).toContain(AmadeusModule);
+    const app = await contextOfSupplyProviders();
+    try {
+      const adapter = app.get(AmadeusAdapter);
+      expect(adapter.search.deadlineMs).toBe(30_000);
     } finally {
       await app.close();
     }

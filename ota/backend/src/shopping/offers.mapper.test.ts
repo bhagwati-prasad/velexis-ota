@@ -2,13 +2,15 @@
 // summary columns and the engine's input, stored offers as the API's FlightOffer in customer scope (selling amounts
 // only) and console scope (net and markup), and flights.search bodies as Amadeus requests. The tests of the offer
 // reader and its helpers moved with them to the Amadeus adapter's offer-reader.test.ts (OBE-118). 2026-11-29 (OBE-119):
-// the mapper no longer exports `parseOffer`, so the test offers are read with the adapter's own reader.
+// the mapper no longer exports `parseOffer`, so the test offers are read with the adapter's own reader. 2026-11-29
+// (OBE-115): `buildAmadeusSearch` became the Amadeus adapter's `prepare` step, and its tests moved unchanged to the
+// adapter's search-request.test.ts; the search defaults, the trip summary and the criteria echo stay here.
 import { describe, expect, it } from "vitest";
 import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
+import { buildAmadeusSearch } from "../supply/adapters/amadeus/search-request";
 import {
-  buildAmadeusSearch,
   codesOf,
   criteriaRequestOf,
   DEFAULT_OFFERS_PER_SEARCH,
@@ -16,7 +18,6 @@ import {
   MAX_OFFERS_PER_SEARCH,
   netTotalOf,
   offerColumns,
-  offersBoundOf,
   parseSearchDefaults,
   pricingInputOf,
   searchCriteriaOf,
@@ -24,13 +25,10 @@ import {
   toFlightOffer,
   type DisplayNames,
   type FlightSearchAdvancedRequest,
-  type FlightSearchCreateRequest,
   type FlightSearchSimpleRequest,
   type LocationInfo,
   type OfferMappingContext,
-  type OfferScope,
   type ParsedOffer,
-  type SearchDefaults,
   type StoredOffer,
 } from "./offers.mapper";
 
@@ -567,7 +565,7 @@ describe("toFlightOffer", () => {
   });
 });
 
-describe("buildAmadeusSearch", () => {
+describe("search requests", () => {
   const DEFAULTS = parseSearchDefaults({});
   const SIMPLE: FlightSearchSimpleRequest = {
     mode: "simple",
@@ -580,45 +578,6 @@ describe("buildAmadeusSearch", () => {
     includedAirlineCodes: ["AF", "KL"],
     max: 300,
   };
-
-  it("builds the GET query of a SIMPLE search with the currency and the storefront's limit", () => {
-    expect(buildAmadeusSearch(SIMPLE, "EUR", DEFAULTS, "customer")).toEqual({
-      operationId: "getFlightOffers",
-      query: {
-        originLocationCode: "PAR",
-        destinationLocationCode: "NYC",
-        departureDate: "2027-01-15",
-        returnDate: "2027-01-22",
-        adults: 2,
-        children: 1,
-        includedAirlineCodes: "AF,KL",
-        currencyCode: "EUR",
-        max: DEFAULT_OFFERS_PER_SEARCH,
-      },
-    });
-    const defaults = parseSearchDefaults({ maxResults: 50, nonStop: true, cabin: "BUSINESS" });
-    const { max: _max, ...withoutMax } = SIMPLE;
-    expect(buildAmadeusSearch(withoutMax, "GBP", defaults, "customer")).toMatchObject({
-      query: { travelClass: "BUSINESS", nonStop: true, currencyCode: "GBP", max: 50 },
-    });
-    expect(
-      buildAmadeusSearch({ ...SIMPLE, nonStop: false, travelClass: "ECONOMY" }, "EUR", defaults, "customer"),
-    ).toMatchObject({ query: { travelClass: "ECONOMY", nonStop: false } });
-  });
-
-  it("refuses SIMPLE criteria Amadeus would reject", () => {
-    const problem = (request: FlightSearchCreateRequest) =>
-      buildAmadeusSearch(request, "EUR", DEFAULTS, "customer") as { path?: string; kind?: string };
-    expect(problem({ ...SIMPLE, adults: 5, children: 5 })).toMatchObject({
-      path: "/children",
-      kind: "validation",
-    });
-    expect(problem({ ...SIMPLE, adults: 1, children: 0, infants: 2 })).toMatchObject({ path: "/infants" });
-    expect(problem({ ...SIMPLE, excludedAirlineCodes: ["IB"] })).toMatchObject({
-      path: "/excludedAirlineCodes",
-    });
-    expect(problem({ ...SIMPLE, returnDate: "2027-01-14" })).toMatchObject({ path: "/returnDate" });
-  });
 
   const ADVANCED: FlightSearchAdvancedRequest = {
     mode: "advanced",
@@ -656,83 +615,6 @@ describe("buildAmadeusSearch", () => {
     resultOptions: { limit: 5 },
   };
 
-  it("fills the POST body of an ADVANCED search: currency, sources, cap and information flags", () => {
-    const built = buildAmadeusSearch(ADVANCED, "EUR", parseSearchDefaults({ sources: ["GDS"] }), "customer");
-    expect(built).toMatchObject({
-      operationId: "searchFlightOffers",
-      body: {
-        currencyCode: "EUR",
-        sources: ["GDS"],
-        searchCriteria: {
-          maxFlightOffers: DEFAULT_OFFERS_PER_SEARCH,
-          additionalInformation: { brandedFares: true, chargeableCheckedBags: true, fareRules: false },
-        },
-      },
-    });
-  });
-
-  it("refuses sources the storefront does not allow, and negotiated fares in customer scope", () => {
-    expect(
-      buildAmadeusSearch(ADVANCED, "EUR", parseSearchDefaults({ sources: ["EAC"] }), "customer"),
-    ).toMatchObject({
-      kind: "sources",
-      path: "/query/sources",
-    });
-    const negotiated: FlightSearchCreateRequest = {
-      mode: "advanced",
-      query: {
-        ...ADVANCED.query,
-        searchCriteria: { pricingOptions: { fareType: ["NEGOTIATED"] } },
-      },
-    };
-    expect(buildAmadeusSearch(negotiated, "EUR", DEFAULTS, "customer")).toMatchObject({ kind: "negotiated" });
-    expect(buildAmadeusSearch(negotiated, "EUR", DEFAULTS, "console")).toMatchObject({
-      operationId: "searchFlightOffers",
-    });
-    const noOrigin: FlightSearchCreateRequest = {
-      mode: "advanced",
-      query: {
-        originDestinations: [{ id: "1", destinationLocationCode: "NYC" }],
-        travelers: [],
-        sources: ["GDS"],
-      },
-    };
-    expect(buildAmadeusSearch(noOrigin, "EUR", DEFAULTS, "console")).toMatchObject({
-      kind: "validation",
-      path: "/query/originDestinations/0/originLocationCode",
-    });
-  });
-
-  it("refuses ADVANCED travellers Amadeus would refuse: more than 9 over two years old, more infants than adults", () => {
-    const withTravelers = (types: readonly string[]): FlightSearchCreateRequest =>
-      ({
-        mode: "advanced",
-        query: {
-          ...ADVANCED.query,
-          travelers: types.map((travelerType, index) => ({ id: String(index + 1), travelerType })),
-        },
-      }) as FlightSearchCreateRequest;
-    const nine = Array.from({ length: 9 }, () => "ADULT");
-    expect(
-      buildAmadeusSearch(withTravelers([...nine, "HELD_INFANT"]), "EUR", DEFAULTS, "console"),
-    ).toMatchObject({
-      operationId: "searchFlightOffers",
-    });
-    expect(buildAmadeusSearch(withTravelers([...nine, "CHILD"]), "EUR", DEFAULTS, "console")).toMatchObject({
-      kind: "validation",
-      path: "/query/travelers",
-      code: "range",
-    });
-    expect(
-      buildAmadeusSearch(
-        withTravelers(["ADULT", "HELD_INFANT", "SEATED_INFANT"]),
-        "EUR",
-        DEFAULTS,
-        "console",
-      ),
-    ).toMatchObject({ kind: "validation", path: "/query/travelers", code: "range" });
-  });
-
   it("reads search_defaults leniently", () => {
     expect(parseSearchDefaults(null)).toEqual({
       maxResults: DEFAULT_OFFERS_PER_SEARCH,
@@ -769,65 +651,6 @@ describe("buildAmadeusSearch", () => {
       nonStop: true,
       cabin: "BUSINESS",
       sources: undefined,
-    });
-  });
-
-  describe("the offers a search asks for, per scope [OBE-096 AC2] [FIX-W48-OTA AC2]", () => {
-    const { max: _max, ...withoutMax } = SIMPLE;
-    const simpleMax = (request: FlightSearchCreateRequest, defaults: SearchDefaults, scope: OfferScope) =>
-      (buildAmadeusSearch(request, "EUR", defaults, scope) as { query?: { max?: number } }).query?.max;
-    const advancedMax = (asked: number | undefined, defaults: SearchDefaults, scope: OfferScope) => {
-      const criteria = { additionalInformation: { fareRules: false } };
-      const request: FlightSearchCreateRequest = {
-        mode: "advanced",
-        query: {
-          ...ADVANCED.query,
-          searchCriteria: asked === undefined ? criteria : { ...criteria, maxFlightOffers: asked },
-        },
-      };
-      const built = buildAmadeusSearch(request, "EUR", defaults, scope) as {
-        body?: { searchCriteria?: { maxFlightOffers?: number } };
-      };
-      return built.body?.searchCriteria?.maxFlightOffers;
-    };
-    const byDefault = parseSearchDefaults({});
-    const own250 = parseSearchDefaults({ maxResults: 250 });
-    const own40 = parseSearchDefaults({ maxResults: 40 });
-
-    it("[FIX-W48-OTA AC2] bounds a customer-scope search by the storefront's limit, the default of 150 or its own", () => {
-      expect(offersBoundOf(byDefault, "customer")).toBe(150);
-      // No storefront limit of its own: 150, and a search may ask for fewer, never for more.
-      expect(simpleMax(withoutMax, byDefault, "customer")).toBe(150);
-      expect(simpleMax({ ...SIMPLE, max: 250 }, byDefault, "customer")).toBe(150);
-      expect(simpleMax({ ...SIMPLE, max: 60 }, byDefault, "customer")).toBe(60);
-      expect(advancedMax(undefined, byDefault, "customer")).toBe(150);
-      expect(advancedMax(250, byDefault, "customer")).toBe(150);
-      expect(advancedMax(60, byDefault, "customer")).toBe(60);
-      // A storefront that sets 250 keeps it: 250 by default and at most.
-      expect(simpleMax(withoutMax, own250, "customer")).toBe(250);
-      expect(simpleMax({ ...SIMPLE, max: 300 }, own250, "customer")).toBe(250);
-      expect(simpleMax({ ...SIMPLE, max: 200 }, own250, "customer")).toBe(200);
-      expect(advancedMax(undefined, own250, "customer")).toBe(250);
-      expect(advancedMax(400, own250, "customer")).toBe(250);
-      // A lower limit of its own bounds both modes as before.
-      expect(simpleMax(withoutMax, own40, "customer")).toBe(40);
-      expect(simpleMax({ ...SIMPLE, max: 150 }, own40, "customer")).toBe(40);
-      expect(advancedMax(undefined, own40, "customer")).toBe(40);
-      expect(advancedMax(150, own40, "customer")).toBe(40);
-    });
-
-    it("[FIX-W48-OTA AC2] bounds a console-scope search by 250 whatever the storefront's limit, and asks for 250 when it names none", () => {
-      for (const defaults of [byDefault, own250, own40]) {
-        expect(offersBoundOf(defaults, "console")).toBe(MAX_OFFERS_PER_SEARCH);
-        expect(simpleMax(withoutMax, defaults, "console")).toBe(250);
-        expect(simpleMax({ ...SIMPLE, max: 300 }, defaults, "console")).toBe(250);
-        expect(simpleMax({ ...SIMPLE, max: 200 }, defaults, "console")).toBe(200);
-        // The OTA admin's shopping page asks for 50.
-        expect(simpleMax({ ...SIMPLE, max: 50 }, defaults, "console")).toBe(50);
-        expect(advancedMax(undefined, defaults, "console")).toBe(250);
-        expect(advancedMax(400, defaults, "console")).toBe(250);
-        expect(advancedMax(175, defaults, "console")).toBe(175);
-      }
     });
   });
 

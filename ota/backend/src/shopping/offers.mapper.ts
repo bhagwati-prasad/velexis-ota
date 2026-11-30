@@ -3,10 +3,11 @@
 // `now`), money in decimal.js (`Money` of the pricing context), never a JavaScript number.
 //
 // Request side:
-//   flights.search body → the Amadeus Flight Offers Search request: SIMPLE mode becomes the GET query (airline lists
-//   comma-separated), ADVANCED mode the POST body, both with the storefront defaults (`search_defaults`) and the
-//   currency (body → X-Currency → default currency) filled in (`buildAmadeusSearch`), and the normalised trip
-//   description of FlightSearchSummary (`searchSummaryOf`).
+//   the storefront defaults (`search_defaults`, `parseSearchDefaults`) and the normalised trip description of
+//   FlightSearchSummary (`searchSummaryOf`). Since OBE-115 the Amadeus adapter's `prepare` step builds the Flight Offers
+//   Search request from a flights.search body (src/supply/adapters/amadeus/search-request.ts `buildAmadeusSearch`:
+//   SIMPLE mode the GET query, ADVANCED mode the POST body, both with these defaults and the currency filled in); the
+//   mapper keeps the type of the request a search row stores (`AmadeusSearchRequest`), which `searchCriteriaOf` echoes.
 //
 // Storage side:
 //   an offer → the reader of its supplier (src/supply/readers/, OBE-118: a checked, normalised reading of the verbatim
@@ -38,6 +39,7 @@ import type {
   NeutralPrice,
   NeutralSegment,
   NeutralTravellerPricing,
+  SearchRequestProblem as InterfaceSearchRequestProblem,
 } from "../supply/interface";
 import { readStoredOffer } from "../supply/readers";
 import { tagsOf, type FacetRow, type FlightSearchHighlights } from "./facets";
@@ -154,7 +156,6 @@ const strings = (value: unknown): string[] =>
 const DECIMAL = /^-?\d+(?:\.\d+)?$/;
 const decimal = (value: unknown): string | undefined =>
   typeof value === "string" && DECIMAL.test(value) ? value : undefined;
-const IATA_LOCATION = /^[A-Z]{3}$/;
 const CARRIER = /^[A-Z0-9]{2}$/;
 
 const distinctSorted = (values: Iterable<string>): string[] =>
@@ -944,7 +945,7 @@ export interface SearchDefaults {
   /**
    * The storefront limit of `max` / `maxFlightOffers` (1–250): the offers a customer-scope search asks Amadeus for
    * when it names more or none; DEFAULT_OFFERS_PER_SEARCH when `search_defaults` sets no valid `maxResults`. Console
-   * scope is bounded by MAX_OFFERS_PER_SEARCH instead (`offersBoundOf`).
+   * scope is bounded by MAX_OFFERS_PER_SEARCH instead (the Amadeus adapter's `offersBoundOf`, since OBE-115).
    */
   readonly maxResults: number;
   /** `nonStop` of a SIMPLE search that does not send it. */
@@ -957,7 +958,8 @@ export interface SearchDefaults {
 
 /**
  * The most offers a search stores (OADR-0002 point 1, `maxFlightOffers` ≤ 250), the largest storefront limit a
- * storefront's `search_defaults` can set, and the bound of a console-scope search (`offersBoundOf`).
+ * storefront's `search_defaults` can set, and the bound of a console-scope search (the Amadeus adapter's
+ * `offersBoundOf` and its own copy of this number, `MAX_FLIGHT_OFFERS`, since OBE-115).
  */
 export const MAX_OFFERS_PER_SEARCH = 250;
 
@@ -993,17 +995,11 @@ export function parseSearchDefaults(value: unknown): SearchDefaults {
 }
 
 /**
- * The most offers a search of `scope` asks Amadeus for, and what it asks for when it names none (`max` of SIMPLE,
- * `searchCriteria.maxFlightOffers` of ADVANCED): in customer scope (the storefront, key callers) the storefront limit,
- * `defaults.maxResults` (DEFAULT_OFFERS_PER_SEARCH unless `search_defaults` sets 1 to 250); in console scope (the OTA
- * admin, a `console:automation` key) MAX_OFFERS_PER_SEARCH, whatever the storefront limit (lead decision (15i) of
- * 2026-11-11, FIX-W48-OTA: console searches keep 250 as their bound).
+ * The Amadeus request a search stored (`flight_searches.amadeus_request`), which the criteria echo reads
+ * (`searchCriteriaOf`): the GET query (SIMPLE) or the POST body (ADVANCED), defaults applied. Since OBE-115 the Amadeus
+ * adapter builds it in its `prepare` step (src/supply/adapters/amadeus/search-request.ts `buildAmadeusSearch`, with its
+ * own copy of this type, which its test holds equal to this one).
  */
-export function offersBoundOf(defaults: SearchDefaults, scope: OfferScope): number {
-  return scope === "console" ? MAX_OFFERS_PER_SEARCH : defaults.maxResults;
-}
-
-/** The Amadeus request of a search: the GET query (SIMPLE) or the POST body (ADVANCED), defaults applied. */
 export type AmadeusSearchRequest =
   | {
       readonly operationId: "getFlightOffers";
@@ -1011,191 +1007,11 @@ export type AmadeusSearchRequest =
     }
   | { readonly operationId: "searchFlightOffers"; readonly body: FlightSearchAdvancedQuery };
 
-/** Why a search request cannot be sent, as a field error of the body (pointer into the request body). */
-export interface SearchRequestProblem {
-  readonly path: string;
-  readonly code: string;
-  readonly message: string;
-  /** `403 FEATURE_DISABLED` (no allowed source) or `403 SCOPE_NOT_ALLOWED` (negotiated fares) instead of a 400. */
-  readonly kind: "validation" | "sources" | "negotiated";
-}
-
-/** The most travellers older than two years one search may hold (Amadeus; SIMPLE `adults + children`). */
-const MAX_SEATED_TRAVELERS = 9;
-
-/** The fare types and codes a customer-scope ADVANCED search may not send (negotiated fares are not enabled). */
-const NEGOTIATED_FARE_TYPES: ReadonlySet<string> = new Set(["NEGOTIATED", "CORPORATE"]);
-
 /**
- * The Amadeus request of `request` in `currency`, or the first problem: SIMPLE checks the traveller counts, the
- * airline lists and the dates; ADVANCED fills `currencyCode`, intersects `sources` with the storefront's, and defaults
- * the three `additionalInformation` flags to `true`; customer scope may not send corporate codes or negotiated fare
- * types. Both modes cap `max` / `maxFlightOffers` by the scope's bound and fill it when absent (`offersBoundOf`).
+ * Why a search request cannot be sent: the interface's `SearchRequestProblem`, which the adapter's `prepare` answers
+ * since OBE-115 (src/supply/interface/offers.test.ts holds the two names equal).
  */
-export function buildAmadeusSearch(
-  request: FlightSearchCreateRequest,
-  currency: string,
-  defaults: SearchDefaults,
-  scope: OfferScope,
-): AmadeusSearchRequest | SearchRequestProblem {
-  if (request.mode === "simple") {
-    return simpleQuery(request, currency, defaults, scope);
-  }
-  return advancedBody(request.query, currency, defaults, scope);
-}
-
-function problem(path: string, code: string, message: string): SearchRequestProblem {
-  return { path, code, message, kind: "validation" };
-}
-
-function simpleQuery(
-  request: FlightSearchSimpleRequest,
-  currency: string,
-  defaults: SearchDefaults,
-  scope: OfferScope,
-): AmadeusSearchRequest | SearchRequestProblem {
-  const children = request.children ?? 0;
-  const infants = request.infants ?? 0;
-  if (request.adults + children > MAX_SEATED_TRAVELERS) {
-    return problem("/children", "range", "Adults and children together may be at most 9.");
-  }
-  if (infants > request.adults) {
-    return problem(
-      "/infants",
-      "range",
-      "Each infant travels on the lap of an adult: no more infants than adults.",
-    );
-  }
-  if (request.includedAirlineCodes !== undefined && request.excludedAirlineCodes !== undefined) {
-    return problem(
-      "/excludedAirlineCodes",
-      "conflict",
-      "includedAirlineCodes and excludedAirlineCodes cannot be combined.",
-    );
-  }
-  if (request.returnDate !== undefined && request.returnDate < request.departureDate) {
-    return problem("/returnDate", "range", "The return date must be on or after the departure date.");
-  }
-  const query: Record<string, string | number | boolean> = {
-    originLocationCode: request.originLocationCode,
-    destinationLocationCode: request.destinationLocationCode,
-    departureDate: request.departureDate,
-    adults: request.adults,
-  };
-  if (request.returnDate !== undefined) {
-    query["returnDate"] = request.returnDate;
-  }
-  if (children > 0) {
-    query["children"] = children;
-  }
-  if (infants > 0) {
-    query["infants"] = infants;
-  }
-  const travelClass = request.travelClass ?? defaults.cabin;
-  if (travelClass !== undefined) {
-    query["travelClass"] = travelClass;
-  }
-  if (request.includedAirlineCodes !== undefined) {
-    query["includedAirlineCodes"] = request.includedAirlineCodes.join(",");
-  }
-  if (request.excludedAirlineCodes !== undefined) {
-    query["excludedAirlineCodes"] = request.excludedAirlineCodes.join(",");
-  }
-  const nonStop = request.nonStop ?? defaults.nonStop;
-  if (nonStop !== undefined) {
-    query["nonStop"] = nonStop;
-  }
-  query["currencyCode"] = currency;
-  if (request.maxPrice !== undefined) {
-    query["maxPrice"] = request.maxPrice;
-  }
-  const bound = offersBoundOf(defaults, scope);
-  query["max"] = Math.min(request.max ?? bound, bound);
-  return { operationId: "getFlightOffers", query };
-}
-
-function advancedBody(
-  query: FlightSearchAdvancedQuery,
-  currency: string,
-  defaults: SearchDefaults,
-  scope: OfferScope,
-): AmadeusSearchRequest | SearchRequestProblem {
-  for (const [index, od] of query.originDestinations.entries()) {
-    const date = od.departureDateTimeRange?.date ?? od.arrivalDateTimeRange?.date;
-    for (const field of ["originLocationCode", "destinationLocationCode"] as const) {
-      const code = od[field];
-      if (code === undefined || !IATA_LOCATION.test(code)) {
-        return problem(`/query/originDestinations/${index}/${field}`, "required", `${field} is required.`);
-      }
-    }
-    if (date === undefined) {
-      return problem(
-        `/query/originDestinations/${index}/departureDateTimeRange`,
-        "required",
-        "Each origin and destination needs a departure (or arrival) date.",
-      );
-    }
-  }
-  // Amadeus: at most 9 travellers older than two, and one infant per adult (the 18 of `maxItems`). The search row's
-  // traveller counts (`smallint`, 0–9 each) hold every request that passes.
-  const infants = query.travelers.filter((traveler) => INFANT_TYPES.has(traveler.travelerType)).length;
-  const adults = query.travelers.filter((traveler) => ADULT_TYPES.has(traveler.travelerType)).length;
-  if (query.travelers.length - infants > MAX_SEATED_TRAVELERS) {
-    return problem("/query/travelers", "range", "At most 9 travellers older than two years.");
-  }
-  if (infants > adults) {
-    return problem(
-      "/query/travelers",
-      "range",
-      "Each infant travels with an adult: no more infants than adults.",
-    );
-  }
-  const criteria = query.searchCriteria ?? {};
-  const pricing = criteria.pricingOptions;
-  if (
-    scope === "customer" &&
-    ((pricing?.corporateCodes?.length ?? 0) > 0 ||
-      (pricing?.fareType ?? []).some((type) => NEGOTIATED_FARE_TYPES.has(type)))
-  ) {
-    return {
-      path: "/query/searchCriteria/pricingOptions",
-      code: "not_allowed",
-      message: "Negotiated and corporate fares are not enabled for this storefront.",
-      kind: "negotiated",
-    };
-  }
-  const allowed = defaults.sources;
-  const sources =
-    allowed === undefined ? query.sources : query.sources.filter((source) => allowed.includes(source));
-  if (sources.length === 0) {
-    return {
-      path: "/query/sources",
-      code: "not_allowed",
-      message: "None of the requested sources is enabled.",
-      kind: "sources",
-    };
-  }
-  const information = criteria.additionalInformation ?? {};
-  const bound = offersBoundOf(defaults, scope);
-  return {
-    operationId: "searchFlightOffers",
-    body: {
-      ...query,
-      currencyCode: query.currencyCode ?? currency,
-      sources,
-      searchCriteria: {
-        ...criteria,
-        maxFlightOffers: Math.min(criteria.maxFlightOffers ?? bound, bound),
-        additionalInformation: {
-          ...information,
-          brandedFares: information.brandedFares ?? true,
-          chargeableCheckedBags: information.chargeableCheckedBags ?? true,
-          fareRules: information.fareRules ?? true,
-        },
-      },
-    },
-  };
-}
+export type SearchRequestProblem = InterfaceSearchRequestProblem;
 
 /** The request without `resultOptions` (FlightSearchCriteria.request: "re-submit it to search again"). */
 export function criteriaRequestOf(request: FlightSearchCreateRequest): FlightSearchCreateRequest {

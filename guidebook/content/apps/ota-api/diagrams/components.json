@@ -110,14 +110,14 @@
       "label": "amadeus",
       "group": "integr",
       "kind": "lib",
-      "detail": "`src/supply/adapters/amadeus`: the only Amadeus caller: connection resolver, token provider, rate limiter, call context, error mapper; the adapter's capability declaration (`amadeus.adapter.ts`, OBE-112), its offer reader (`offer-reader.ts`, `parseOffer`, OBE-118), its priced-offer reader (`priced-offer-reader.ts`, OBE-119) and its order reader (`order-reader.ts`, `readCreatedOrder` and the neutral order of the record step, OBE-127); its calls go to the `supplier_requests` log through the common call log of `src/supply` (OBE-111)."
+      "detail": "`src/supply/adapters/amadeus`: the only Amadeus caller: connection resolver, token provider, rate limiter, call context, error mapper; the adapter's capability declaration (`amadeus.adapter.ts`, OBE-112), its offer reader (`offer-reader.ts`, `parseOffer`, OBE-118), its priced-offer reader (`priced-offer-reader.ts`, OBE-119), its Search request and call (`search-request.ts`, `search-call.ts`, OBE-115) and its order reader (`order-reader.ts`, `readCreatedOrder` and the neutral order of the record step, OBE-127); its calls go to the `supplier_requests` log through the common call log of `src/supply` (OBE-111)."
     },
     {
       "id": "supply",
       "label": "supply",
       "group": "integr",
       "kind": "lib",
-      "detail": "`src/supply`: the ingestion engine's first parts. The supply registry (`registry/`, OBE-112: the sources that are on for a tenant and an environment, a supplier's adapter and its capabilities), provided by `SupplyModule`, which no module imports yet, `app.module.ts` included; the offer readers (`readers/`, OBE-118), through which shopping, bookings and payments read a stored offer by its row's supplier without importing the adapter (the three arrows into this node are those imports); the interface's types (`interface/`), the common call log, and the engine core (`engine/`, OBE-114: the action table, the hooks and routing by row), provided by `SupplyEngineModule` with no handler bound, which no module imports yet."
+      "detail": "`src/supply`: the ingestion engine's first parts. The supply registry (`registry/`, OBE-112: the sources that are on for a tenant and an environment, a supplier's adapter and its capabilities), provided by `SupplyModule`, which only `SupplyEngineModule` imports; the offer readers (`readers/`, OBE-118), through which shopping, bookings and payments read a stored offer by its row's supplier without importing the adapter (the three arrows into this node are those imports); the interface's types (`interface/`), the common call log, and the engine core (`engine/`, OBE-114: the action table, the hooks and routing by row), provided by `SupplyEngineModule` with no handler bound. Since OBE-115 `ShoppingModule` imports it and `flights.search` runs through it: every source at once, each within its own deadline, a search failing only when no called source answers."
     },
     {
       "id": "console",
@@ -196,11 +196,11 @@
     {
       "from": "supply",
       "to": "amadeus",
-      "label": "declaration, connection read, offer reader",
+      "label": "declaration, connection read, offer reader, search call",
       "kind": "sync"
     },
     { "from": "supply", "to": "tenancy", "label": "platform cache", "kind": "sync" },
-    { "from": "shopping", "to": "supply", "label": "offer readers", "kind": "sync" },
+    { "from": "shopping", "to": "supply", "label": "offer readers, search", "kind": "sync" },
     { "from": "bookings", "to": "supply", "label": "offer readers", "kind": "sync" },
     { "from": "payments", "to": "supply", "label": "offer readers", "kind": "sync" },
     { "from": "common", "to": "tenancy", "label": "guards", "kind": "sync" }

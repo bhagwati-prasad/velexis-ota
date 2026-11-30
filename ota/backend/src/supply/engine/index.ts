@@ -40,7 +40,10 @@ export {
 } from "./hooks";
 export { UnknownSourceError, type RowSource, type SourceDirectory } from "./routing";
 export {
+  answered,
+  DEFAULT_SEARCH_DEADLINE_MS,
   HOOK_FAILED_EVENT,
+  searchFailureOf,
   SupplyEngine,
   type BookingAnswer,
   type BookingStep,
@@ -48,7 +51,13 @@ export {
   type EngineCalls,
   type HookFailure,
   type MergedOffer,
+  type OneWayCombinationRefs,
+  type PlannedPreparation,
+  type RankedOffer,
   type SearchAnswer,
+  type SearchPlan,
   type SearchSourceAnswer,
+  type SearchSupplement,
   type SourceSkipReason,
+  type TimedSearchCall,
 } from "./supply-engine";

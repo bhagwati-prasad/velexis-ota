@@ -40,7 +40,14 @@ import type {
   SearchPreActionResult,
 } from "./hooks";
 import { UnknownSourceError, type SourceDirectory } from "./routing";
-import { HOOK_FAILED_EVENT, SupplyEngine, type SearchAnswer } from "./supply-engine";
+import {
+  DEFAULT_SEARCH_DEADLINE_MS,
+  HOOK_FAILED_EVENT,
+  searchFailureOf,
+  SupplyEngine,
+  type SearchAnswer,
+  type SearchSourceAnswer,
+} from "./supply-engine";
 
 const A = "fake-a";
 const B = "fake-b";
@@ -1236,5 +1243,162 @@ describe("hook-failure-never-blocks-servicing", () => {
     expect(h.b.calls).toEqual([]);
     release();
     expect(await pending).toEqual({ outcome: "order" });
+  });
+});
+
+// ---- Search through the engine (OBE-115) -----------------------------------------------------------------------------
+
+/** `adapter` with a search call that declares `deadlineMs`; the fake's own calls are kept. */
+function withDeadline(adapter: FakeAdapter, deadlineMs: number): FakeAdapter {
+  Object.defineProperty(adapter.search, "deadlineMs", { value: deadlineMs });
+  return adapter;
+}
+
+describe("search through the engine [OBE-115]", () => {
+  it("plans a search: each source on or not prepares, nothing is sent, and the plan's sources are those that are on", async () => {
+    const h = harness();
+    const plan = await h.engine.prepareSearch({ tenantId: "ten_fake", environment: "test" }, QUERY);
+    if (plan.kind !== "planned") {
+      throw new Error("expected a plan");
+    }
+    expect(plan.sources.map(({ source: { supplier } }) => supplier)).toEqual([A, B]);
+    expect(plan.preparations).toHaveLength(3);
+    expect(h.off.callsOf("search.prepare")).toHaveLength(1);
+    expect([
+      ...h.a.callsOf("search.send"),
+      ...h.b.callsOf("search.send"),
+      ...h.off.callsOf("search.send"),
+    ]).toEqual([]);
+    // A problem of any source's prepare, the one not on included, is the plan's answer.
+    const problem = { path: "/adults", code: "too_many", message: "Too many.", kind: "validation" as const };
+    h.off.scriptPrepare({ kind: "problem", problem });
+    expect(await h.engine.prepareSearch({ tenantId: "ten_fake", environment: "test" }, QUERY)).toEqual({
+      kind: "problem",
+      problem,
+    });
+  });
+
+  it("searches with the plan's preparations: no prepare again, no registry read again, the sources not on never called", async () => {
+    const h = harness();
+    const plan = await h.engine.prepareSearch({ tenantId: "ten_fake", environment: "test" }, QUERY);
+    if (plan.kind !== "planned") {
+      throw new Error("expected a plan");
+    }
+    h.a.scriptSearch({ outcome: "ok", offers: [fakeOffer()] });
+    const answer = searched(await h.engine.search(fakeCallContext(), QUERY, plan));
+    expect(answer.sources.map(({ outcome }) => outcome)).toEqual(["ok", "empty"]);
+    expect(h.a.callsOf("search.prepare")).toHaveLength(1);
+    expect(h.a.callsOf("search.send")[0]?.request).toBe(
+      (plan.sources[0]?.preparation as { request: unknown }).request,
+    );
+    expect(h.off.callsOf("search.send")).toEqual([]);
+  });
+
+  it("gives each source its own deadline: a late source answers timed_out and the other source's offers stay", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness();
+      withDeadline(h.a, 50);
+      withDeadline(h.b, 500);
+      const offerB = fakeOffer();
+      h.a.scriptSearch({ outcome: "ok", offers: [fakeOffer()], delayMs: 200 });
+      h.b.scriptSearch({ outcome: "ok", offers: [offerB], delayMs: 200 });
+      const pending = h.engine.search(fakeCallContext(), QUERY);
+      await vi.advanceTimersByTimeAsync(200);
+      const answer = searched(await pending);
+
+      expect(answer.sources.map(({ outcome }) => outcome)).toEqual(["timed_out", "ok"]);
+      const late = answer.sources[0] as Extract<SearchSourceAnswer, { outcome: "failed" | "timed_out" }>;
+      expect(late.error.code).toBe("SUPPLIER_TIMEOUT");
+      expect(late.elapsedMs).toBeGreaterThanOrEqual(0);
+      expect(answer.offers.map(({ offer }) => offer)).toEqual([offerB]);
+      // The late call's signal was aborted at its deadline; the other's never was.
+      expect(h.a.callsOf("search.send")[0]?.aborted).toBe(true);
+      expect(h.b.callsOf("search.send")[0]?.aborted).toBe(false);
+      expect(searchFailureOf(answer.sources)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("answers timed_out at the deadline even for an adapter that ignores the signal", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness();
+      const stuck = new Promise<never>(() => undefined);
+      vi.spyOn(h.a.search, "send").mockReturnValue(stuck);
+      h.b.scriptSearch({ outcome: "empty" });
+      const pending = h.engine.search(fakeCallContext(), QUERY);
+      await vi.advanceTimersByTimeAsync(DEFAULT_SEARCH_DEADLINE_MS - 1);
+      let settled = false;
+      void pending.then(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const answer = searched(await pending);
+      expect(answer.sources.map(({ outcome }) => outcome)).toEqual(["timed_out", "empty"]);
+      expect(DEFAULT_SEARCH_DEADLINE_MS).toBe(30_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails a search only when no called source answers: the first failing source's error, or 424 with none called", async () => {
+    const h = harness();
+    h.a.scriptSearch({ outcome: "failed", error: new AppError("SUPPLIER_ERROR") });
+    h.b.scriptSearch({ outcome: "timed_out" });
+    const both = searched(await h.engine.search(fakeCallContext(), QUERY));
+    expect(searchFailureOf(both.sources)?.code).toBe("SUPPLIER_ERROR");
+
+    h.a.scriptSearch({ outcome: "failed" });
+    h.b.scriptSearch({ outcome: "empty" });
+    const one = searched(await h.engine.search(fakeCallContext(), QUERY));
+    expect(one.sources.map(({ outcome }) => outcome)).toEqual(["failed", "empty"]);
+    expect(searchFailureOf(one.sources)).toBeUndefined();
+
+    h.a.scriptPrepare({ kind: "skipped", reason: "journeys" });
+    h.b.scriptPrepare({ kind: "skipped", reason: "currency" });
+    const none = searched(await h.engine.search(fakeCallContext(), QUERY));
+    expect(none.sources.map(({ outcome }) => outcome)).toEqual(["skipped", "skipped"]);
+    expect(searchFailureOf(none.sources)?.code).toBe("SUPPLIER_NOT_CONFIGURED");
+    expect(searchFailureOf([])?.code).toBe("SUPPLIER_NOT_CONFIGURED");
+  });
+
+  it("passes on what an answer carries beside the interface's members, through the post-action hooks too", async () => {
+    const supplement = {
+      dictionaries: { carriers: { ZZ: "Zed" } },
+      warnings: [{ title: "W" }],
+      oneWayCombinations: [{ originDestinationId: "1", offerRefs: ["r"] }],
+    };
+    const kept = fakeOffer();
+    const dropped = fakeOffer();
+    for (const bindings of [[], [searchPost(({ offers }) => ({ offers: offers.slice(0, 1) }))]]) {
+      const h = harness(bindings);
+      vi.spyOn(h.a.search, "send").mockResolvedValue({
+        outcome: "ok",
+        offers: [
+          { payload: { p: 1 }, offer: kept, position: 4 },
+          { payload: { p: 2 }, offer: dropped, position: 6 },
+        ],
+        unreadable: 0,
+        cityOfAirport: {},
+        call: { supplierRequestId: null, durationMs: 1 },
+        ...supplement,
+      } as never);
+      const answer = searched(await h.engine.search(fakeCallContext(), QUERY));
+      expect(answer.sources[0]).toMatchObject({ outcome: "ok", ...supplement });
+      expect(answer.offers[0]).toMatchObject({ payload: { p: 1 }, position: 4, source: source(A) });
+    }
+    const h = harness([searchPost(() => ({ offers: [] }))]);
+    vi.spyOn(h.a.search, "send").mockResolvedValue({
+      outcome: "ok",
+      offers: [{ payload: {}, offer: kept }],
+      unreadable: 0,
+      cityOfAirport: {},
+      call: { supplierRequestId: null, durationMs: 1 },
+      ...supplement,
+    } as never);
+    const emptied = searched(await h.engine.search(fakeCallContext(), QUERY));
+    expect(emptied.sources[0]).toMatchObject({ outcome: "empty", dropped: 1, ...supplement });
   });
 });

@@ -1854,7 +1854,7 @@
     "term": "Flight search",
     "aliases": ["flight_searches", "srch_", "flight_search_sources"],
     "category": "travel",
-    "definition": "One Amadeus Flight Offers Search stored in `tenant_<key>.flight_searches` (id `srch_…`) with its criteria, status (`pending`, `completed` or `failed`) and expiry; its offers are then filtered and sorted in SQL without calling Amadeus again. Since tenant migration `0007` (OBE-113) the table `flight_search_sources` holds one row per search and supply source (`fss_…`: outcome `ok`, `empty`, `failed`, `timed_out` or `skipped`, the offers received, kept and dropped, the duration); no service writes it yet (OBE-115 step 5 will). Identical requests within 30 s share one search, and the storefront keeps `search=srch_…` in the address so a reload never searches again.",
+    "definition": "One Amadeus Flight Offers Search stored in `tenant_<key>.flight_searches` (id `srch_…`) with its criteria, status (`pending`, `completed` or `failed`) and expiry; its offers are then filtered and sorted in SQL without calling Amadeus again. Since tenant migration `0007` (OBE-113) the table `flight_search_sources` holds one row per search and supply source (`fss_…`: outcome `ok`, `empty`, `failed`, `timed_out` or `skipped`, the offers received, kept and dropped, the duration); since OBE-115 the transaction that completes or fails a search writes them, one per source the ingestion engine called or skipped, and a search fails only when no called source answers. Identical requests within 30 s share one search, and the storefront keeps `search=srch_…` in the address so a reload never searches again.",
     "apps": ["ota-api", "storefront", "sdk"],
     "related": [
       "flight-offer",

@@ -8,7 +8,7 @@
       "id": "pending",
       "label": "pending",
       "kind": "initial",
-      "detail": "Row written before Flight Offers Search."
+      "detail": "Row written before the sources are called (since OBE-115 through the ingestion engine, each source within its own deadline)."
     },
     {
       "id": "completed",
@@ -20,7 +20,7 @@
       "id": "failed",
       "label": "failed",
       "kind": "error",
-      "detail": "Amadeus timeout / 5xx / refusal (`error_code`)."
+      "detail": "No called source answered: the first failing source's timeout / 5xx / refusal (`error_code`), or `SUPPLIER_NOT_CONFIGURED` when no source was on. One `flight_search_sources` row per source the engine called or skipped (OBE-115)."
     },
     {
       "id": "purged",
@@ -33,7 +33,7 @@
     {
       "from": "pending",
       "to": "completed",
-      "label": "Amadeus answered"
+      "label": "a source answered"
     },
     {
       "from": "pending",
