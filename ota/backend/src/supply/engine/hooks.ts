@@ -69,7 +69,11 @@ export interface HookCall {
   readonly requestId: string;
 }
 
-/** A supply source as a hook sees it: its supplier and its supply id (`null` until OBE-146 gives sources one). */
+/**
+ * A supply source as a hook sees it: its supplier and its supply id (`null` until OBE-146 gives sources one;
+ * 2026-11-30, wave-76 records: since OBE-146 every source the registry answers has one, and `null` stays for a source
+ * built from a row without one, as `SupplySource.supplyId` says).
+ */
 export interface HookSource {
   readonly supplier: string;
   readonly supplyId: string | null;

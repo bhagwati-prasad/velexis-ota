@@ -15,7 +15,8 @@ type PlatformAdmin = components["schemas"]["PlatformAdmin"];
 /**
  * The roles of a row (PBE-091). The API always answers `roles`; a row without them comes from an API before PBE-091,
  * whose list held platform admins only (Proposed (lead), made after the owner's go for wave 75 and named in the wave's
- * report, where the owner may change it).
+ * report, where the owner may change it; 2026-11-30: accepted with the owner's go for wave 76 ("start the next
+ * development wave")).
  */
 function rolesOf(admin: PlatformAdmin): readonly AdminRole[] {
   return admin.roles ?? ["platform_admin"];

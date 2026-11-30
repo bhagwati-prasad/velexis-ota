@@ -18,7 +18,7 @@
 // the owner may change it: the names `ReadOrderCall` and its `read`, `ReadOrderContext` with `bookingId` and
 // `priority`, `ReadOrderQuery` and its members, `ReadOrderCallResult` with `cancelled`, `bags`, `fareRules` and
 // `retryAfterMs`, `StoredOrderReader` with `readOffers` and `orderRefOf`, `StoredOrderOffer`, and the readers' member
-// `order`.
+// `order`. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
 //
 // 2026-11-30 (OBE-121; plan key E2-14): Upsell joins the calls, as an optional member: an adapter whose declaration
 // says `upsell: true` (capabilities.ts) has it, and only such an adapter's upsell call is ever made. Like Search it

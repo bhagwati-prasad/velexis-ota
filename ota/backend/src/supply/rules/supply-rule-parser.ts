@@ -14,7 +14,8 @@
 // repeats a stored value.
 //
 // Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change
-// it: the wording of the reasons, and the choices listed in the header of supply-rules.types.ts.
+// it: the wording of the reasons, and the choices listed in the header of supply-rules.types.ts. 2026-11-30: accepted
+// with the owner's go for wave 76 ("start the next development wave").
 import { Money, type DecimalString } from "../../pricing/pricing.types";
 import { isScopeListField, keyName, parseCodeList } from "../../pricing/rule-matcher";
 import { isHook } from "../engine/actions";

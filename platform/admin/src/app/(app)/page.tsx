@@ -418,7 +418,8 @@ function DashboardView({ dashboard }: { readonly dashboard: Dashboard }) {
  * first entry of the section "Reconciliation" instead, or, while the section has none, on the page that says the area
  * is not built yet (`ReconciliationLanding`, PAD-024 step 4); no other call tells the page who the caller is. Taking
  * the landing from this `403` is Proposed (lead), made after the owner's go for wave 75 and named in the wave's report,
- * where the owner may change it.
+ * where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development
+ * wave").
  */
 export default async function DashboardPage() {
   const api = await platformApi();

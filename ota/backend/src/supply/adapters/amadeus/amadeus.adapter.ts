@@ -75,7 +75,8 @@
 //     (`AmadeusSearchSupplement`, `AmadeusSearchedOffer`); the engine passes them on (supply-engine.ts).
 // Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it:
 // the class `AmadeusSearchCall`, the names of the supplement, the deadline as the client's timeout of the operation,
-// and `SUPPLIER_TIMEOUT` as the one error that answers `timed_out`.
+// and `SUPPLIER_TIMEOUT` as the one error that answers `timed_out`. 2026-11-30: accepted with the owner's go for wave
+// 76 ("start the next development wave").
 //
 // Price (OBE-120; plan §4.1, plan key E2-13). The adapter gets its price call, `AmadeusPriceCall` of price-call.ts, and
 // with it its one constructor parameter, the client (`AmadeusModule`'s `AmadeusClient`). The engine
@@ -100,7 +101,7 @@
 // the class `AmadeusPriceCall`, the file's name, the supplement and its member `storedRequest`, the answer's type
 // (`AmadeusPriceAnswer`), the booking id on the call's context (`AmadeusPriceContext`), the outcome of each client error
 // (`failedPrice`), an answer that does not confirm every offer as `unavailable`, and the client's timeout as Price's
-// only deadline.
+// only deadline. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
 //
 // Read order (OBE-134; plan §4.1, the row "Read order", plan key E3-11). The adapter gets its Read order call,
 // `AmadeusReadOrderCall` of read-order-call.ts, and with it its one constructor parameter, the client (`AmadeusModule`'s

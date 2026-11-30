@@ -331,9 +331,10 @@ export interface LivePoolArrangement {
  * empty pool, as in a run without this journey, and counts its offices exactly. No API removes an account or an
  * office (the admin retires an office, which keeps it in the pool's counts): these rows are the journey's own.
  * The account's supply source and its supply id stay (X-075; the block's note of 2026-11-29, Proposed (lead), made
- * after the owner's go for wave 75 and named in the wave's report, where the owner may change it): since migration
- * 0008 a source that has a supply id is never deleted, and velexis_platform_app may not delete a supply id.
- * Resolves to the number of rows deleted. The caller publishes the `amadeus_account` and `connection` invalidations.
+ * after the owner's go for wave 75 and named in the wave's report, where the owner may change it; 2026-11-30: accepted
+ * with the owner's go for wave 76 ("start the next development wave")): since migration 0008 a source that has a supply
+ * id is never deleted, and velexis_platform_app may not delete a supply id. Resolves to the number of rows deleted. The
+ * caller publishes the `amadeus_account` and `connection` invalidations.
  */
 export async function restoreVelexisLivePool(arrangement: LivePoolArrangement): Promise<number> {
   return await withDatabase("platform", async (client) => {

@@ -14,6 +14,10 @@
 //
 // 2026-11-30 (the merges of OBE-115 and OBE-120): the search and the pricing both run through the engine, with one
 // import of `SupplyEngineModule`; only the upsell keeps calling `AmadeusClient` of `AmadeusModule`, until OBE-121.
+//
+// 2026-11-30 (wave-76 records, after the merge of OBE-121): the upsell runs through the engine too (upsell.service.ts
+// imports nothing from src/supply/adapters/), so no provider of this module calls `AmadeusClient` any more; the
+// `AmadeusModule` import stays, and with it this file's entry in X-060's list, until OBE-141 removes it.
 import { Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { SupplyEngineModule } from "../supply/engine/supply-engine.module";

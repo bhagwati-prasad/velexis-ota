@@ -36,7 +36,8 @@
 //
 // The path, the member names, the state and `liveAccess` values, the order of the supply ids and that Velexis's live
 // account is not looked at: Proposed (lead), made after the owner's go for wave 75 and named in the wave's report,
-// where the owner may change it. Platform tables only, and only read: no tenant schema is touched (ADR-0003).
+// where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development
+// wave"). Platform tables only, and only read: no tenant schema is touched (ADR-0003).
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types/platform";
 import { AppError } from "@velexis/errors";

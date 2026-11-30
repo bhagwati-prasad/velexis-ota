@@ -8,14 +8,17 @@
 // registry alone and its providers keep resolving without a logger (src/supply/registry/supply-registry.test.ts). The
 // logger is nestjs-pino's `PinoLogger` of the global `LoggerModule`. Proposed (lead), made after the owner's go for
 // wave 74 and named in the wave's report, where the owner may change it: the module `SupplyEngineModule` and its
-// place. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
+// place. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). 2026-11-30 (wave-76 records): the
+// supply module no longer exports the registry alone: since OBE-138 it exports the Amadeus tools class beside it
+// (src/supply/supply.module.ts); the engine keeps its own module.
 //
 // 2026-11-29 (OBE-134): the booking sync, which runs in both processes, reads orders through the engine, so the engine
 // module gets a worker twin as the supply module does: `SupplyEngineWorkerModule`, on `SupplyWorkerModule`, with the
 // same providers and exporting the engine alone. `BookingsModule` imports `SupplyEngineModule` and
 // `BookingsWorkerModule` imports `SupplyEngineWorkerModule` (src/bookings/bookings.module.ts). Proposed (lead), made
 // after the owner's go for wave 75 and named in the wave's report, where the owner may change it: the module
-// `SupplyEngineWorkerModule` and its place in this file.
+// `SupplyEngineWorkerModule` and its place in this file. 2026-11-30: accepted with the owner's go for wave 76 ("start
+// the next development wave").
 import { Module } from "@nestjs/common";
 import { SupplyModule, SupplyWorkerModule } from "../supply.module";
 import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS } from "./hooks";

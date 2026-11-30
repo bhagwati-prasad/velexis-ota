@@ -151,8 +151,8 @@ export interface AdminListProps {
  *
  * A row offers the admin Revoke only to a platform admin, and the role's revoke only to a holder of the role
  * (Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change
- * it). The outcome of the last action stays above the table while the revalidated page shows the people as they are
- * now.
+ * it; 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave")). The outcome of the
+ * last action stays above the table while the revalidated page shows the people as they are now.
  */
 export function AdminList({ admins }: AdminListProps) {
   const grant = useStepUpAction(grantAdmin, IDLE);

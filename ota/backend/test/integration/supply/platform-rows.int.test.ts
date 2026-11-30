@@ -6,7 +6,8 @@
 // `velexis` connection on its account's source, a `tenant` one on its own, and no source ever changed by a switch
 // (migration 0008). The other integration files only write through the builders; this file checks what they write.
 // Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change
-// it: this file and its place in test/integration/supply/.
+// it: this file and its place in test/integration/supply/. 2026-11-30: accepted with the owner's go for wave 76 ("start
+// the next development wave").
 import { randomBytes } from "node:crypto";
 import { createPlatformDb, createPool, type Kysely, type PlatformDatabase } from "@velexis/db";
 import { createTestDatabase, type TestDatabase } from "@velexis/testing";

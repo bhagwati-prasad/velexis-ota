@@ -26,7 +26,8 @@ export type AdminRole = components["schemas"]["AdminRole"];
 /**
  * The roles of an `adminGetMe` answer without `roles`. The API always answers them since PBE-091; an answer without
  * them comes from an API before PBE-091, when only a platform admin could sign in here (Proposed (lead), made after the
- * owner's go for wave 75 and named in the wave's report, where the owner may change it).
+ * owner's go for wave 75 and named in the wave's report, where the owner may change it; 2026-11-30: accepted with the
+ * owner's go for wave 76 ("start the next development wave")).
  */
 export const ROLES_BEFORE_PBE_091: readonly AdminRole[] = Object.freeze(["platform_admin"]);
 
@@ -158,7 +159,7 @@ export const NavigationContext = createContext<readonly NavSection[]>([]);
  * `adminGetDashboard` answers `403 platform_admin_required`): it sends them on to the first entry of the section
  * "Reconciliation" of their menu, or, while the section has no entry yet, says that the area is not built yet. The
  * words of that page are Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where
- * the owner may change it.
+ * the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
  */
 export function ReconciliationLanding() {
   const landing = reconciliationLanding(useContext(NavigationContext));

@@ -39,12 +39,13 @@
 // reconcile scan of the bookings module reads it (ReconcileRepository.unknownSourceBookings) without the Nest module,
 // which no app or worker module imports yet (OBE-112's merge note; 2026-11-30: the API loads it through
 // `SupplyEngineModule`, and the worker its twin `SupplyWorkerModule` through `SupplyEngineWorkerModule`, and the scan
-// still reads the plain export). A booking whose `supplier` it does not name has no adapter: no job query returns it,
-// and the reconcile scan reports it (reconcile.processor.ts). The job queries' own lists name registered suppliers only
-// (job-sources.int.test.ts). supply-registry.test.ts holds the list equal to the suppliers of the adapters that
-// SupplyModule registers. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where
-// the owner may change it: the export's name and form. 2026-11-29: accepted with the owner's go for wave 75 ("keep the
-// proposals").
+// still reads the plain export; 2026-11-30, wave-76 records: since OBE-138 `ConsoleModule` imports `SupplyModule`, and
+// `JobsModule` `SupplyWorkerModule`, directly too). A booking whose `supplier` it does not name has no adapter: no job
+// query returns it, and the reconcile scan reports it (reconcile.processor.ts). The job queries' own lists name
+// registered suppliers only (job-sources.int.test.ts). supply-registry.test.ts holds the list equal to the suppliers of
+// the adapters that SupplyModule registers. Proposed (lead), made after the owner's go for wave 74 and named in the
+// wave's report, where the owner may change it: the export's name and form. 2026-11-29: accepted with the owner's go
+// for wave 75 ("keep the proposals").
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { PlatformCache } from "../../tenancy/platform-cache";
 import { PlatformReadRepository } from "../../tenancy/platform-read.repository";

@@ -22,7 +22,8 @@
 //   - Any other error is a defect and is thrown.
 // Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it:
 // the class `AmadeusReadOrderCall`, this file's name, the name `rateLimitWaitMs`, an unreadable answer as `unavailable`
-// with `502 SUPPLIER_ERROR` and its call record, and the bags as `{}` when the answer includes none.
+// with `502 SUPPLIER_ERROR` and its call record, and the bags as `{}` when the answer includes none. 2026-11-30:
+// accepted with the owner's go for wave 76 ("start the next development wave").
 import { AppError, isAppError } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import type {

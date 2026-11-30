@@ -61,6 +61,7 @@
 // Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it:
 // the refusal's message, the refusal after `different_search` and by the rows' `supplier`, a load's answer that does
 // not confirm the offers answered as `502 SUPPLIER_ERROR` like flights.price's, and no deadline of Price's own.
+// 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";

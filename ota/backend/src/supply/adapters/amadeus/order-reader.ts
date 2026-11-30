@@ -322,7 +322,8 @@ export function neutralOrderOf(order: CreatedOrder): NeutralOrder {
 // (`orderSnapshotReaderOf`; OBE-134 step 4). Its offers are the entries of `flightOffers`, each read by the adapter's
 // offer reader; the order it names is its `id`. A snapshot that is not of that form (another supplier's) has no offers
 // and names no order. Pure. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report,
-// where the owner may change it: the name `AMADEUS_ORDER_SNAPSHOT_READER` and its place in this file.
+// where the owner may change it: the name `AMADEUS_ORDER_SNAPSHOT_READER` and its place in this file. 2026-11-30:
+// accepted with the owner's go for wave 76 ("start the next development wave").
 
 /** The reader of an Amadeus booking's stored order snapshot (see above): a `StoredOrderReader` of the interface. */
 export const AMADEUS_ORDER_SNAPSHOT_READER = Object.freeze({

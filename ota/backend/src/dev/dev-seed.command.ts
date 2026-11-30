@@ -36,10 +36,11 @@
 //    without a source gets one), and an `sk_test_…` console automation key with the demo console key's scopes
 //    (DEV_SEED_KEY_SCOPES.console), each only when it is missing. Proposed (lead), made after the owner's go for wave
 //    75 and named in the wave's report, where the owner may change it: that a run gives a connection of these two OTAs
-//    that has no source its source (steps 3 and 6), and the name of the supply id helper (`newDevSupplyId`). The
-//    Amadeus tools (the 12 `console.amadeus.*` operations, two queue operations and PNR import) are for an OTA with its
-//    own active Amadeus connection, and since OBE-106 the API refuses them to every other OTA (`403 FEATURE_DISABLED`),
-//    the demo OTA included, so the SDK's server-mode smoke test makes its raw Amadeus reads with this key
+//    that has no source its source (steps 3 and 6), and the name of the supply id helper (`newDevSupplyId`).
+//    2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave"). The Amadeus tools (the
+//    12 `console.amadeus.*` operations, two queue operations and PNR import) are for an OTA with its own active Amadeus
+//    connection, and since OBE-106 the API refuses them to every other OTA (`403 FEATURE_DISABLED`), the demo OTA
+//    included, so the SDK's server-mode smoke test makes its raw Amadeus reads with this key
 //    (SDK_SMOKE_OWN_CONSOLE_KEY). FEATURE_OWN_AMADEUS stays off: dev:seed writes the applied state, as it writes the
 //    demo OTA's.
 //

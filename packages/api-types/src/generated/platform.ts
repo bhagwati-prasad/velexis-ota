@@ -1136,7 +1136,7 @@ export interface paths {
          *
          *     `ownAccounts` lists the suppliers an OTA may connect with its own account, from the supplier registry, each with its id and name. Until milestone M8 it holds the Amadeus entry while `FEATURE_OWN_AMADEUS` is on (PADR-0015; `features.ownAmadeus` of `getMe`), and nothing while it is off; it never holds a PKFare entry, and it holds no selection (PBE-102, PBE-104). The OTA's own connections stay with `listAmadeusConnections`.
          *
-         *     The member names, the path, the state values, the `liveAccess` values and that Velexis's live account is not looked at: Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it.
+         *     The member names, the path, the state values, the `liveAccess` values and that Velexis's live account is not looked at: Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
          */
         get: operations["getSuppliersPage"];
         put?: never;
@@ -4626,13 +4626,13 @@ export interface components {
             /** @description Optimistic-locking version for the M4 update. */
             version: number;
         };
-        /** @description The answer of `getSuppliersPage` (M7, PBE-085; PADR-0020 item 11): the OTA's Velexis supply and the suppliers it may connect with its own account. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. */
+        /** @description The answer of `getSuppliersPage` (M7, PBE-085; PADR-0020 item 11): the OTA's Velexis supply and the suppliers it may connect with its own account. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave"). */
         SuppliersPage: {
             velexis: components["schemas"]["VelexisSupply"];
             /** @description The suppliers an OTA may connect with its own account, ordered by id: the Amadeus entry while `FEATURE_OWN_AMADEUS` is on, and none while it is off. No PKFare entry and no selection before milestone M8. */
             ownAccounts: components["schemas"]["OwnSupplierAccount"][];
         };
-        /** @description The OTA's Velexis supply: one state per environment and the current supply ids, never a supplier name, an office id, a host, an account id or a client id (PADR-0020 items 3 and 11). Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. */
+        /** @description The OTA's Velexis supply: one state per environment and the current supply ids, never a supplier name, an office id, a host, an account id or a client id (PADR-0020 items 3 and 11). Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave"). */
         VelexisSupply: {
             /** @description `test`, then `live`. */
             environments: components["schemas"]["VelexisSupplyEnvironment"][];
@@ -4642,7 +4642,7 @@ export interface components {
              */
             liveAccess: "requestable" | "requested" | "granted" | "unavailable";
         };
-        /** @description The OTA's Velexis supply in one environment. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. */
+        /** @description The OTA's Velexis supply in one environment. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave"). */
         VelexisSupplyEnvironment: {
             environment: components["schemas"]["Environment"];
             /**
@@ -4653,7 +4653,7 @@ export interface components {
             /** @description The current supply ids of the OTA's Velexis sources here, ordered; empty without one. Offers, priced offers and bookings of these sources carry them. */
             supplyIds: components["schemas"]["SupplyId"][];
         };
-        /** @description A supplier that an OTA may connect with its own account, from the supplier registry (`platform.suppliers`). Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. */
+        /** @description A supplier that an OTA may connect with its own account, from the supplier registry (`platform.suppliers`). Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave"). */
         OwnSupplierAccount: {
             /** @description The supplier (`platform.suppliers.id`), for example `amadeus`. */
             supplierId: string;

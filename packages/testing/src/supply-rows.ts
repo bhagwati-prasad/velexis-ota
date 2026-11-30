@@ -36,7 +36,8 @@
 // (the CHECK `supply_source_ids_supply_id_ck` of 0005, `^sup_[0-9A-HJKMNP-TV-Z]{16}$`). The random bits come from
 // node:crypto. No supplier_accounts row is written here: Velexis's PKFare account and its source are X-065's.
 // Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change
-// it: the names of this module's functions and types.
+// it: the names of this module's functions and types. 2026-11-30: accepted with the owner's go for wave 76 ("start the
+// next development wave").
 import { randomBytes } from "node:crypto";
 import type { Insertable, PlatformDatabase, Selectable } from "@velexis/db";
 

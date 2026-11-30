@@ -189,7 +189,7 @@ export interface AmadeusCallOptions {
    * sends no further request and is not retried, and the request in flight is cut off: the call answers
    * `504 SUPPLIER_TIMEOUT`, and that request's row its `timeout` outcome, as for the client's own timeout. Proposed
    * (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it: this
-   * option and its name.
+   * option and its name. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
    */
   readonly signal?: AbortSignal | undefined;
 }

@@ -33,7 +33,8 @@
 // exporting the registry alone; `SupplyEngineWorkerModule` (src/supply/engine/supply-engine.module.ts) builds on it.
 // That makes no import cycle: `AmadeusModule` and `AmadeusWorkerModule` import only the tenancy module of their
 // process. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may
-// change it: the module `SupplyWorkerModule` and its place in this file.
+// change it: the module `SupplyWorkerModule` and its place in this file. 2026-11-30: accepted with the owner's go for
+// wave 76 ("start the next development wave").
 //
 // 2026-11-30 (OBE-146): the registry takes its sources from the supply source resolver
 // (src/supply/registry/supply-source-resolver.ts), which reads the platform's supply registry through the process's
@@ -46,18 +47,23 @@
 // only door from business code to the Amadeus client for the Amadeus-only tools, and export it beside the registry: the
 // global `ConsoleModule` imports this module and re-exports the class, so the console's tool services and the gate of
 // the 15 tool operations reach it (`StaffAuthService` through the gate's `AmadeusTools`); `JobsModule` imports the
-// worker twin for the queue poller. The
-// class takes the client and the connection resolver of its process. In the API both come from `AmadeusModule`. In the
-// worker `AmadeusWorkerModule` exports the client alone, so `SupplyWorkerModule` also imports
-// `AmadeusToolsResolverWorkerModule` below, which provides one more resolver on the worker's tenancy module (stateless:
-// it reads through the worker's `PlatformCache`, as the client's own resolver does); the two modules keep the same
-// providers. That makes no import cycle: the tools class imports the adapter's folder and tenancy only. Proposed
-// (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it: the
-// worker's resolver module and its name (the note of 2026-11-30 left it open; the adapter's folder, whose worker module
-// could export its resolver instead, is not in OBE-138's files).
+// worker twin for the queue poller. The class takes the client and the connection resolver of its process. In the API
+// both come from `AmadeusModule`. In the worker `AmadeusWorkerModule` exports the client alone, so `SupplyWorkerModule`
+// also imports `AmadeusToolsResolverWorkerModule` below, which provides one more resolver on the worker's tenancy
+// module (stateless: it reads through the worker's `PlatformCache`, as the client's own resolver does); the two modules
+// keep the same providers. That makes no import cycle: the tools class imports the adapter's folder and tenancy only.
+// Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
+// the worker's resolver module and its name (the note of 2026-11-30 left it open; the adapter's folder, whose worker
+// module could export its resolver instead, is not in OBE-138's files).
 //
 // At the merge of OBE-138 (2026-11-30): with both notes above, the modules export the registry and the Amadeus tools
 // class; the supply source resolver stays a provider of both, unexported.
+//
+// 2026-11-30 (wave-76 records): so the first paragraph's "no business module imports it yet" and "keeps exporting the
+// registry alone" no longer hold. `ConsoleModule` (global) imports this module directly and, as Nest re-exports an
+// imported module and not one of its providers, re-exports the whole module (console.module.ts), not the class alone
+// as the OBE-138 note above says: the registry is injectable in the whole API graph, though nothing injects it outside
+// the engine. `JobsModule` imports `SupplyWorkerModule` directly (jobs/jobs.module.ts).
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";

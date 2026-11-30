@@ -34,7 +34,8 @@
 // without a reader is an internal error, never read with another reader, and a reader reads no other supplier's
 // snapshot: one that is not of its form has no offers and names no order. Proposed (lead), made after the owner's go
 // for wave 75 and named in the wave's report, where the owner may change it: the name `orderSnapshotReaderOf` and its
-// refusal as a plain `Error` with the message below.
+// refusal as a plain `Error` with the message below. 2026-11-30: accepted with the owner's go for wave 76 ("start the
+// next development wave").
 import { AMADEUS_OFFER_READER } from "../adapters/amadeus/offer-reader";
 import { AMADEUS_ORDER_SNAPSHOT_READER } from "../adapters/amadeus/order-reader";
 import { AMADEUS_PRICED_OFFER_READER } from "../adapters/amadeus/priced-offer-reader";

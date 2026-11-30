@@ -21,7 +21,8 @@
 // - a switch changes the connection's credential source and its supply source, never a source (migration 0008).
 // Outside this file no OTA test writes `platform.supplier_connections` or `platform.amadeus_accounts` (the grep of
 // X-075's Verify). Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the
-// owner may change it: the names of this file's functions and types.
+// owner may change it: the names of this file's functions and types. 2026-11-30: accepted with the owner's go for wave
+// 76 ("start the next development wave").
 import {
   sql,
   type Kysely,

@@ -187,7 +187,8 @@ export const NAV_SECTION_LABELS = Object.freeze({
   /**
    * The section of the reconciliation role (PAD-022 to PAD-024, PADR-0021 item 4): the only one that a holder who is
    * no platform admin sees. Its place, last, is Proposed (lead), made after the owner's go for wave 75 and named in
-   * the wave's report, where the owner may change it.
+   * the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the
+   * next development wave").
    */
   reconciliation: "Reconciliation",
 });
@@ -1318,7 +1319,8 @@ export const ADMIN_ROLE_LABELS = Object.freeze({
  * `/admins`: the platform admins and the holders of the reconciliation role of `adminListAdmins`, granted and revoked
  * here (PF-86; PAD-024 for the role). The words of the role's dialogs and their refusals, the column "Roles" and the
  * new caption are Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the
- * owner may change it; "Grant the reconciliation role" and "Revoke the role" are the block's own.
+ * owner may change it; "Grant the reconciliation role" and "Revoke the role" are the block's own. 2026-11-30: accepted
+ * with the owner's go for wave 76 ("start the next development wave").
  */
 export const ADMIN_LIST_STRINGS = Object.freeze({
   title: "Platform admins",
@@ -1405,7 +1407,8 @@ export const ADMIN_LIST_STRINGS = Object.freeze({
 /**
  * `/` for a holder of the reconciliation role who is no platform admin (PAD-024 step 4), while the section
  * "Reconciliation" has no entry yet. Proposed (lead), made after the owner's go for wave 75 and named in the wave's
- * report, where the owner may change it.
+ * report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next
+ * development wave").
  */
 export const RECONCILIATION_LANDING_STRINGS = Object.freeze({
   title: "Reconciliation",

@@ -11,7 +11,8 @@
 // keeps those it still needs for the trip summary (`searchSummaryOf`) and the price shares. The mapper keeps its own
 // `AmadeusSearchRequest` too, the type of the request a search row stores, which `searchCriteriaOf` echoes; the two are
 // equal (search-request.test.ts). Proposed (lead), made after the owner's go for wave 75 and named in the wave's
-// report, where the owner may change it: the file's name and the name `MAX_FLIGHT_OFFERS`.
+// report, where the owner may change it: the file's name and the name `MAX_FLIGHT_OFFERS`. 2026-11-30: accepted with
+// the owner's go for wave 76 ("start the next development wave").
 import type { components } from "@velexis/api-types";
 import type { SearchDefaults, SearchRequestProblem, SearchScope } from "../../interface";
 

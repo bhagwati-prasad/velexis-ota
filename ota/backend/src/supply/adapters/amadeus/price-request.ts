@@ -12,7 +12,8 @@
 //
 // Pure: no I/O, no clock, no injection. It imports the contract's types and nothing else of the app: no business module
 // (X-060 step 2). Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the
-// owner may change it: the file's name.
+// owner may change it: the file's name. 2026-11-30: accepted with the owner's go for wave 76 ("start the next
+// development wave").
 import type { components } from "@velexis/api-types";
 
 type Schemas = components["schemas"];

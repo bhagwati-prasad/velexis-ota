@@ -18,6 +18,7 @@
 //   of its own OTA for `tenant`. A row that gives `supply_source_id` is written as given; `null` writes it as a writer
 //   that sets no source does (the column left out, so also before migration 0005). Proposed (lead), made after the
 //   owner's go for wave 75 and named in the wave's report, where the owner may change it: that `null` meaning.
+//   2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
 //
 //   const tenant = await insertTenant(platformApp, { status: "suspended", suspension_reason: "billing" });
 //   await insertSubscription(platformApp, tenant, { status: "past_due" });

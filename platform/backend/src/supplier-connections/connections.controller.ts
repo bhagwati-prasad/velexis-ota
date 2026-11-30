@@ -6,7 +6,11 @@
 // - `listAmadeusConnections`: owners, admins and finance members see the OTA's `test` and `live` connections. The rows
 //   are read without the client secret's ciphertext and mapped by `toAmadeusConnection`, which answers the OTA's own
 //   `clientId` but never a secret; `pendingSubmission` is the latest submission of own credentials of the environment
-//   while it is open or after it failed (AmadeusCredentialsService.listConnections, PBE-053).
+//   while it is open or after it failed (AmadeusCredentialsService.listConnections, PBE-053). 2026-11-30 (wave-76
+//   records): since PFE-032 they see the OTA's own connections only (`credential_source = 'tenant'`), not the Velexis
+//   one, and `updateAmadeusConnection` answers `404 NOT_FOUND` for a Velexis connection and writes nothing
+//   (connections.service.ts): the breaking narrowing of the note of 2026-11-30 under PADR-0016 item 1, accepted with
+//   the owner's go for wave 76.
 // - `updateAmadeusConnection` (`PATCH …/amadeus-connections/{environment}`, `If-Match`): owners and admins change the
 //   office defaults, the ticketing defaults and the monitored queues (connections.service.ts); the answer is the
 //   connection as the list maps it, with its `pendingSubmission` (AmadeusCredentialsService.connectionOf;
@@ -26,7 +30,8 @@
 // Velexis supply. Owners, admins and finance members, the roles of `listAmadeusConnections`, read the OTA's Velexis
 // supply (one state per environment, the current supply ids and the live access) and the suppliers it may connect
 // with its own account (suppliers-page.service.ts). The path and the class are Proposed (lead), made after the owner's
-// go for wave 75 and named in the wave's report, where the owner may change it.
+// go for wave 75 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's
+// go for wave 76 ("start the next development wave").
 import { Controller, Get, HttpCode, Patch, Post, Put, Res } from "@nestjs/common";
 import type { components } from "@velexis/api-types/platform";
 import { CurrentMembership, TenantRoles, type TenantMembership } from "../common/auth/tenant-role.guard";

@@ -19,12 +19,13 @@
 //    new source and first supply id, in a transaction of its own that writes no audit row (no admin changed the
 //    account); one that has a source keeps it. Proposed (lead), made after the owner's go for wave 75 and named in the
 //    wave's report, where the owner may change it: that a run gives the seed's own account a missing source, without
-//    an audit row. The command then verifies it as the `amadeus_account.verify` job does (amadeus-oauth.gateway.ts:
-//    a token request to `{baseUrl}/v1/security/oauth2/token`, the token discarded): a token makes it `active` with
-//    `last_verified_at`; a refusal `invalid_credentials`; no answer (the stub is not running) leaves it
-//    `pending_verification` with `last_error`, and the command exits 1 asking to start the stub and run it again. A run
-//    verifies an account it created whenever it is not `active` (and not `disabled`), so the second run after starting
-//    the stub completes the seed. A test account that an admin configured is left as it is.
+//    an audit row. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave"). The
+//    command then verifies it as the `amadeus_account.verify` job does (amadeus-oauth.gateway.ts: a token request to
+//    `{baseUrl}/v1/security/oauth2/token`, the token discarded): a token makes it `active` with `last_verified_at`; a
+//    refusal `invalid_credentials`; no answer (the stub is not running) leaves it `pending_verification` with
+//    `last_error`, and the command exits 1 asking to start the stub and run it again. A run verifies an account it
+//    created whenever it is not `active` (and not `disabled`), so the second run after starting the stub completes the
+//    seed. A test account that an admin configured is left as it is.
 // 3. Forty test offices (DEV_SEED_OFFICE_IDS: DEV1A0001 to DEV1A0040) in that account's pool, `available`; an office
 //    id the pool holds already is skipped, whatever its status, so a run on a pool of an earlier size adds only the
 //    new ids. Forty since 2026-11-05 (lead decision (5m), PAD-015; twenty since 2026-10-30, lead decision (2f),

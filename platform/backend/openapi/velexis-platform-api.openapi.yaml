@@ -4468,7 +4468,7 @@ paths:
 
         The member names, the path, the state values, the `liveAccess` values and that Velexis's live account is not
         looked at: Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the
-        owner may change it.
+        owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
       tags:
         - Connections
       security:
@@ -18688,7 +18688,8 @@ components:
       description: >-
         The answer of `getSuppliersPage` (M7, PBE-085; PADR-0020 item 11): the OTA's Velexis supply and the suppliers
         it may connect with its own account. Proposed (lead), made after the owner's go for wave 75 and named in the
-        wave's report, where the owner may change it.
+        wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the
+        next development wave").
       required:
         - velexis
         - ownAccounts
@@ -18708,7 +18709,8 @@ components:
       description: >-
         The OTA's Velexis supply: one state per environment and the current supply ids, never a supplier name, an
         office id, a host, an account id or a client id (PADR-0020 items 3 and 11). Proposed (lead), made after the
-        owner's go for wave 75 and named in the wave's report, where the owner may change it.
+        owner's go for wave 75 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with
+        the owner's go for wave 76 ("start the next development wave").
       required:
         - environments
         - liveAccess
@@ -18736,7 +18738,8 @@ components:
       additionalProperties: false
       description: >-
         The OTA's Velexis supply in one environment. Proposed (lead), made after the owner's go for wave 75 and named
-        in the wave's report, where the owner may change it.
+        in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76
+        ("start the next development wave").
       required:
         - environment
         - state
@@ -18770,7 +18773,7 @@ components:
       description: >-
         A supplier that an OTA may connect with its own account, from the supplier registry (`platform.suppliers`).
         Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may
-        change it.
+        change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
       required:
         - supplierId
         - name

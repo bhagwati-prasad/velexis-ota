@@ -44,7 +44,8 @@
 // key, the values of each effect and their names); the bounds (`RULE_BOUNDS`, the patterns of the amounts and the
 // ids); the item patterns of the condition lists (those of the OTA contract's markup scope, with the content types
 // of `FlightOffer.source`) and their length of at most 250; `block_carrier` refused without the condition
-// `carriers`; and the names of the types and functions of this folder.
+// `carriers`; and the names of the types and functions of this folder. 2026-11-30: accepted with the owner's go for
+// wave 76 ("start the next development wave").
 import {
   PRICING_CHANNELS,
   SCOPE_LIST_FIELDS,

@@ -55,7 +55,8 @@
 // `prepareSearch`, `SearchPlan` and the plan's preparation of the sources that are not on; `deadlineMs`,
 // DEFAULT_SEARCH_DEADLINE_MS (30 s) and the engine's own `timed_out` at the deadline; `elapsedMs`; `searchFailureOf`
 // with the error of the first failing source and `424 SUPPLIER_NOT_CONFIGURED` when no source was called;
-// `SearchSupplement`, `OneWayCombinationRefs` and `RankedOffer`.
+// `SearchSupplement`, `OneWayCombinationRefs` and `RankedOffer`. 2026-11-30: accepted with the owner's go for wave 76
+// ("start the next development wave").
 //
 // Price through the engine (OBE-120; plan §4.1, plan key E2-13): flights.price, the re-price of checkout.complete and
 // the later loads of a priced offer (priced-offers.service.ts) call `price` with the source they read from the offer or
@@ -68,7 +69,8 @@
 //   - The engine gives Price no deadline of its own: the adapter's (for Amadeus the client's timeout) applies.
 // Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it:
 // `PriceSupplement` and its member `storedRequest`, `PriceAnswer`, `PriceCallContext` with `bookingId`, and no deadline
-// of the engine's own for Price.
+// of the engine's own for Price. 2026-11-30: accepted with the owner's go for wave 76 ("start the next development
+// wave").
 //
 // Read order through the engine (OBE-134; plan §4.1, the row "Read order", plan key E3-11): Read order joined the
 // adapter interface (`readOrder`), and `readOrder` here runs it for the booking sync and the refreshes
@@ -80,6 +82,7 @@
 // still runs the step of an adapter that gives one (`steps`; the fake's), for OBE-114's tests. Proposed (lead), made
 // after the owner's go for wave 75 and named in the wave's report, where the owner may change it: the method
 // `readOrder`, the hooks' input of the query as the booking action's `request`, and no deadline of the engine's own.
+// 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
 //
 // The merge of a search (OBE-116; plan §4.1, plan key E2-09; merge.ts says how it works):
 //   - The one-currency rule before any call: a source whose adapter declares currencies (`searchLimits.currencies`,

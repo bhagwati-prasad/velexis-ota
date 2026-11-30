@@ -91,7 +91,8 @@
 // the owner's go for wave 75 and named in the wave's report, where the owner may change it: the claim's `supplier` and
 // offices passed to Read order as its row and query, a read the engine throws on (a row without a known source, a
 // defect) recorded as `INTERNAL_ERROR` as before, and the log line `bookings.sync_order_unreadable` for an answer the
-// adapter could not read (`unavailable` with a call record).
+// adapter could not read (`unavailable` with a call record). 2026-11-30: accepted with the owner's go for wave 76
+// ("start the next development wave").
 //
 // The sync does not clean the booking queue (lead decision (5) of 2026-10-22: Queue List has no removal among the 12
 // operations; since lead decision (5) of 2026-10-23 the reconciler alerts staff when it nears the 500 one Queue List

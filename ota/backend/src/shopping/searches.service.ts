@@ -1283,7 +1283,8 @@ const isPrepared = (
  * preparation, its prepared request, as before the engine (OBE-115): the Redis key of a search does not change. With
  * several it holds the list of their preparations in the plan's order, a skipped source as `{ skipped: reason }`.
  * Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change
- * it: the value of a search with no source or several.
+ * it: the value of a search with no source or several. 2026-11-30: accepted with the owner's go for wave 76 ("start the
+ * next development wave").
  */
 export function singleFlightHashOf(
   preparations: readonly PlannedPreparation[],
@@ -1334,6 +1335,7 @@ function durationOf(sources: readonly SearchSourceAnswer[]): number {
  * The dictionaries the search stores and names its offers from: those of the one source that answered, as it gave
  * them; with several, their members merged, a code's first entry in the registry's order kept. Proposed (lead), made
  * after the owner's go for wave 75 and named in the wave's report, where the owner may change it: the merge.
+ * 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
  */
 function mergedDictionaries(
   sources: ReadonlyArray<Extract<SearchSourceAnswer, { outcome: "ok" | "empty" }>>,
