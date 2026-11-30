@@ -1,8 +1,10 @@
 // The Amadeus adapter (OBE-112; multi-supplier plan §4.2, ADR-0030 items 1 and 13, OADR-0019 items 1 and 9): the class
-// that implements the supplier interface of src/supply/interface/ for Amadeus. It started with its declaration only: the
-// supplier it serves and its capabilities. Its readers (OBE-118) and its calls (phases D and E of the plan) join it
-// later, each from a file of its own in this folder; its search call joined with OBE-115 ("Search" below) and its price call with OBE-120 ("Price" below). Like every file of the folder it imports no business module
-// (`shopping`, `checkout`, `bookings`, `payments`, `console`, `pricing`; X-060 step 2), only the interface.
+// that implements the supplier interface of src/supply/interface/ for Amadeus. It started with its declaration only:
+// the supplier it serves and its capabilities. Its readers (OBE-118) and its calls (phases D and E of the plan) join it
+// later, each from a file of its own in this folder; its search call joined with OBE-115 ("Search" below), its price
+// call with OBE-120 ("Price" below) and its Read order call with OBE-134 ("Read order" below). Like every file of the
+// folder it imports no business module (`shopping`, `checkout`, `bookings`, `payments`, `console`, `pricing`; X-060
+// step 2), only the interface.
 //
 // The declaration states what the code does today, one value per row of plan §4.2, with the code behind each value
 // (amadeus.adapter.test.ts pins them). Proposed (lead), made after the owner's go for wave 73 and named in the wave's
@@ -97,15 +99,27 @@
 // (`AmadeusPriceAnswer`), the booking id on the call's context (`AmadeusPriceContext`), the outcome of each client error
 // (`failedPrice`), an answer that does not confirm every offer as `unavailable`, and the client's timeout as Price's
 // only deadline.
+//
+// Read order (OBE-134; plan §4.1, the row "Read order", plan key E3-11). The adapter gets its Read order call,
+// `AmadeusReadOrderCall` of read-order-call.ts, and with it its one constructor parameter, the client (`AmadeusModule`'s
+// `AmadeusClient`, `AmadeusWorkerModule`'s in the worker), as OBE-115 gives the adapter its search call. The engine
+// (src/supply/engine/) calls it for the booking sync and the refreshes (bookings/booking-sync.service.ts); no business
+// module does. It reads the order with Flight Order Management GET and answers `order` (the neutral order of
+// order-reader.ts `neutralOrderOf`, redacted, and whether every segment is cancelled), `not_found` for Amadeus's `404`
+// and `unavailable` for any other client error, with the buckets' wait when they refused the read (read-order-call.ts).
+// The constant `AMADEUS_SUPPLIER` moved into supplier.ts, so that order-reader.ts does not import this file, which
+// imports it through the call; this file exports it as before.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";
 import { AmadeusPriceCall } from "./price-call";
+import { AmadeusReadOrderCall } from "./read-order-call";
 import { AmadeusSearchCall } from "./search-call";
 import type { AmadeusSearchRequest } from "./search-request";
+import { AMADEUS_SUPPLIER } from "./supplier";
 
 /** The supplier this adapter serves: the value of a row's `supplier` (and of `supplier_requests.provider`). */
-export const AMADEUS_SUPPLIER = "amadeus";
+export { AMADEUS_SUPPLIER };
 
 /** What Amadeus does through today's code, one value per row of plan §4.2 (see the file header). */
 export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
@@ -116,19 +130,21 @@ export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
   servicing: Object.freeze({ cancel: "api", void: "api", refund: "request", change: "none" }),
 });
 
-/** The Amadeus adapter: its declaration, its search call and its price call (see the file header). */
+/** The Amadeus adapter: its declaration, its search call, its price call and its Read order call (see the file header). */
 @Injectable()
 export class AmadeusAdapter implements Pick<
   SupplierAdapter<AmadeusSearchRequest>,
-  "supplier" | "capabilities" | "search" | "price"
+  "supplier" | "capabilities" | "search" | "price" | "readOrder"
 > {
   readonly supplier = AMADEUS_SUPPLIER;
   readonly capabilities = AMADEUS_CAPABILITIES;
   readonly search: AmadeusSearchCall;
   readonly price: AmadeusPriceCall;
+  readonly readOrder: AmadeusReadOrderCall;
 
   constructor(private readonly client: AmadeusClient) {
     this.search = new AmadeusSearchCall(this.client);
     this.price = new AmadeusPriceCall(this.client);
+    this.readOrder = new AmadeusReadOrderCall(this.client);
   }
 }

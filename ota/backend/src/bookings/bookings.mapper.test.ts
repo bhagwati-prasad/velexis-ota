@@ -6,7 +6,7 @@ import { isAppError } from "@velexis/errors";
 import { describe, expect, it } from "vitest";
 import { buildCreatedOrderBody } from "../../test/builders/bookings";
 import { newDocumentNumber } from "../../test/builders/checkouts";
-import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
+import { FAKE_SUPPLIER, FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
 import { AMADEUS_SUPPLIER } from "../supply/readers";
 import type {
   BookingEventRow,
@@ -101,17 +101,20 @@ describe("the Amadeus order in customer scope", () => {
   const cardNumber = "4111111111111111";
 
   it("folds the markup into the prices and drops offices, commissions, cards, staff remarks and full numbers", () => {
-    const amadeus = customerOrderOf({
-      snapshot: snapshotWith(documentNumber, cardNumber),
-      dictionaries: {
-        locations: { MAD: { cityCode: "MAD", countryCode: "ES" } },
-        carriers: { IB: "IBERIA" },
-        currencies: { EUR: "EURO" },
+    const amadeus = customerOrderOf(
+      {
+        snapshot: snapshotWith(documentNumber, cardNumber),
+        dictionaries: {
+          locations: { MAD: { cityCode: "MAD", countryCode: "ES" } },
+          carriers: { IB: "IBERIA" },
+          currencies: { EUR: "EURO" },
+        },
+        markupAmount: "12.00",
+        minorUnits: 2,
+        visibleRemarks: ["Vegetarian meal please"],
       },
-      markupAmount: "12.00",
-      minorUnits: 2,
-      visibleRemarks: ["Vegetarian meal please"],
-    });
+      AMADEUS_SUPPLIER,
+    );
 
     expect(amadeus).not.toBeNull();
     const order = amadeus?.order as unknown as JsonObject;
@@ -147,26 +150,23 @@ describe("the Amadeus order in customer scope", () => {
     (snapshot["flightOffers"] as JsonObject[]).push({ id: "3", price: { total: "10.00" } });
 
     expect(
-      customerOrderOf({
-        snapshot,
-        dictionaries: null,
-        markupAmount: "1.00",
-        minorUnits: 2,
-        visibleRemarks: [],
-      }),
+      customerOrderOf(
+        { snapshot, dictionaries: null, markupAmount: "1.00", minorUnits: 2, visibleRemarks: [] },
+        AMADEUS_SUPPLIER,
+      ),
     ).toBeNull();
     expect(
-      customerOrderOf({
-        snapshot: {},
-        dictionaries: null,
-        markupAmount: "0",
-        minorUnits: 2,
-        visibleRemarks: [],
-      }),
+      customerOrderOf(
+        { snapshot: {}, dictionaries: null, markupAmount: "0", minorUnits: 2, visibleRemarks: [] },
+        AMADEUS_SUPPLIER,
+      ),
     ).toBeNull();
   });
 });
 
+// 2026-11-29 (OBE-134): the snapshot is read by the snapshot reader of the booking's supplier (supply/readers
+// `orderSnapshotReaderOf`), so the fake supplier, which has no reader in the look-up, is refused with the look-up's
+// message instead of the Amadeus-only guard's (ruling T: the expected message changes by design; the refusal stays).
 describe("the offers of a stored order, read for their caller's supplier", () => {
   const snapshot = buildCreatedOrderBody()["data"];
   const input = { snapshot, dictionaries: null, markupAmount: "0.00", minorUnits: 2, visibleRemarks: [] };
@@ -174,7 +174,7 @@ describe("the offers of a stored order, read for their caller's supplier", () =>
   it("customer scope reads an Amadeus order, and refuses the fake supplier's [OBE-118 AC1]", () => {
     expect(customerOrderOf(input, AMADEUS_SUPPLIER)).not.toBeNull();
     expect(() => customerOrderOf(input, FAKE_SUPPLIER)).toThrow(
-      'the data of the supplier "fake" is not read as Amadeus data',
+      'no order snapshot reader reads the supplier "fake"',
     );
   });
 
@@ -183,8 +183,23 @@ describe("the offers of a stored order, read for their caller's supplier", () =>
       "2",
     ]);
     expect(() => snapshotOffersOf(snapshot, FAKE_SUPPLIER)).toThrow(
-      'the data of the supplier "fake" is not read as Amadeus data',
+      'no order snapshot reader reads the supplier "fake"',
     );
+  });
+
+  it("[OBE-134] reads an Amadeus booking's snapshot through the Amadeus reader and refuses another supplier's", () => {
+    // The fake source's snapshot under an Amadeus booking: the Amadeus reader finds no order and no offer in it.
+    const fake = new FakeAdapter();
+    const fakeSnapshot = fake.snapshotOf("fake-order-1", [fakeOffer()]);
+    expect(snapshotOffersOf(fakeSnapshot, AMADEUS_SUPPLIER)).toEqual([]);
+    expect(customerOrderOf({ ...input, snapshot: fakeSnapshot }, AMADEUS_SUPPLIER)).toBeNull();
+    // An unknown supplier is refused whatever its snapshot, never read with the Amadeus reader.
+    for (const supplier of ["pkfare", "", "Amadeus"]) {
+      expect(() => snapshotOffersOf(snapshot, supplier)).toThrow(
+        `no order snapshot reader reads the supplier ${JSON.stringify(supplier)}`,
+      );
+      expect(() => customerOrderOf(input, supplier)).toThrow("no order snapshot reader");
+    }
   });
 });
 
@@ -201,7 +216,7 @@ describe("the fare rules of a booking", () => {
     const rules = toBookingFareRules({
       booking: { id: "bkg_01JA4CG3S8W1Z4C7F0H3L6P9T2", currency: "EUR" },
       stored,
-      offers: snapshotOffersOf(snapshot),
+      offers: snapshotOffersOf(snapshot, AMADEUS_SUPPLIER),
       minorUnits: 2,
     });
 

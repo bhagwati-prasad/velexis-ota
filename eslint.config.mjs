@@ -149,7 +149,6 @@ export const ADAPTER_IMPORT_LIST = Object.freeze([
   // Create order (OBE-128), the price with extras (OBE-130) and the issue step (OBE-132) each take some of the
   // orchestrator's call lines away; no block names the task that takes the last import away.
   { file: "src/bookings/booking-orchestrator.service.ts", removedBy: ["OBE-128", "OBE-130", "OBE-132"] },
-  { file: "src/bookings/booking-sync.service.ts", removedBy: ["OBE-134"] },
   // The Nest modules and cli.ts: ruling S4 and OBE-141 step 2.
   { file: "src/bookings/bookings.module.ts", removedBy: ["OBE-141"] },
   { file: "src/bookings/cancellation.service.ts", removedBy: ["OBE-136"] },

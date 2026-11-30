@@ -7,14 +7,32 @@
 // logger is nestjs-pino's `PinoLogger` of the global `LoggerModule`. Proposed (lead), made after the owner's go for
 // wave 74 and named in the wave's report, where the owner may change it: the module `SupplyEngineModule` and its
 // place.
+//
+// 2026-11-29 (OBE-134): the booking sync, which runs in both processes, reads orders through the engine, so the engine
+// module gets a worker twin as the supply module does: `SupplyEngineWorkerModule`, on `SupplyWorkerModule`, with the
+// same providers and exporting the engine alone. `BookingsModule` imports `SupplyEngineModule` and
+// `BookingsWorkerModule` imports `SupplyEngineWorkerModule` (src/bookings/bookings.module.ts). Proposed (lead), made
+// after the owner's go for wave 75 and named in the wave's report, where the owner may change it: the module
+// `SupplyEngineWorkerModule` and its place in this file.
 import { Module } from "@nestjs/common";
-import { SupplyModule } from "../supply.module";
+import { SupplyModule, SupplyWorkerModule } from "../supply.module";
 import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS } from "./hooks";
 import { SupplyEngine } from "./supply-engine";
 
+/** The providers of both modules: the bound handlers (none) and the engine. */
+const PROVIDERS = [{ provide: SUPPLY_HOOK_BINDINGS, useValue: NO_HOOK_BINDINGS }, SupplyEngine];
+
 @Module({
   imports: [SupplyModule],
-  providers: [{ provide: SUPPLY_HOOK_BINDINGS, useValue: NO_HOOK_BINDINGS }, SupplyEngine],
+  providers: PROVIDERS,
   exports: [SupplyEngine],
 })
 export class SupplyEngineModule {}
+
+/** The worker's engine module (see the file header); only worker modules import it. */
+@Module({
+  imports: [SupplyWorkerModule],
+  providers: PROVIDERS,
+  exports: [SupplyEngine],
+})
+export class SupplyEngineWorkerModule {}

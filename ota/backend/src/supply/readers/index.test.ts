@@ -3,18 +3,22 @@
 // other supplier. The fake supplier (test/supply/fake-adapter.ts) has no reader in the look-up. The module is pure:
 // it imports the interface's types and the adapters' pure readers only. 2026-11-29 (OBE-119): the priced-offer readers
 // joined the look-up (`pricedOfferReaderOf`), so the module imports the Amadeus priced-offer reader too (ruling T: the
-// expected import list changes by design).
+// expected import list changes by design). 2026-11-29 (OBE-134): the readers of booking snapshots joined the look-up
+// (`orderSnapshotReaderOf`), so the module imports the Amadeus order reader too (ruling T again).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FakeAdapter, FAKE_SUPPLIER } from "../../../test/supply/fake-adapter";
 import { APP_DIR } from "../../config";
+import { buildCreatedOrderBody } from "../../../test/builders/bookings";
 import { AMADEUS_OFFER_READER } from "../adapters/amadeus/offer-reader";
+import { AMADEUS_ORDER_SNAPSHOT_READER } from "../adapters/amadeus/order-reader";
 import { AMADEUS_PRICED_OFFER_READER } from "../adapters/amadeus/priced-offer-reader";
 import {
   AMADEUS_SUPPLIER,
   amadeusOfferReader,
   offerReaderOf,
+  orderSnapshotReaderOf,
   pricedOfferReaderOf,
   readStoredOffer,
 } from "./index";
@@ -70,6 +74,50 @@ describe("the look-up from a priced offer's supplier to its priced-offer reader"
   });
 });
 
+describe("the look-up from a booking's supplier to its snapshot reader [OBE-134 AC2]", () => {
+  /** An Amadeus booking's stored snapshot: the order's `data`, as the record step stores it. */
+  const snapshot = buildCreatedOrderBody()["data"];
+
+  it("answers the Amadeus snapshot reader for an Amadeus booking, which reads the order and its offers", () => {
+    const reader = orderSnapshotReaderOf(AMADEUS_SUPPLIER);
+    expect(reader).toBe(AMADEUS_ORDER_SNAPSHOT_READER);
+    const data = snapshot as { id: string; flightOffers: unknown[] };
+    expect(reader.orderRefOf(snapshot)).toBe(data.id);
+    const offers = reader.readOffers(snapshot);
+    expect(offers.map(({ payload }) => payload)).toEqual(data.flightOffers);
+    expect(offers.map(({ offer }) => offer?.supplierOfferRef)).toEqual(["2"]);
+    expect(offers[0]?.offer).toEqual(AMADEUS_OFFER_READER.readOffer(data.flightOffers[0]));
+  });
+
+  it("the Amadeus reader refuses another supplier's snapshot: no order and no offer in it", () => {
+    const fake = new FakeAdapter();
+    const offer = readStoredOffer({ supplier: "amadeus", payload: AMADEUS_PAYLOAD }) ?? fail();
+    const fakeSnapshot = fake.snapshotOf("fake-order-1", [offer]);
+    const reader = orderSnapshotReaderOf(AMADEUS_SUPPLIER);
+    expect(reader.orderRefOf(fakeSnapshot)).toBeUndefined();
+    expect(reader.readOffers(fakeSnapshot)).toEqual([]);
+    // And the fake's own reader reads its snapshot, but never the Amadeus one.
+    expect(fake.readers.order.orderRefOf(fakeSnapshot)).toBe("fake-order-1");
+    expect(fake.readers.order.readOffers(fakeSnapshot).map((entry) => entry.offer)).toEqual([offer]);
+    expect(fake.readers.order.orderRefOf(snapshot)).toBeUndefined();
+    expect(fake.readers.order.readOffers(snapshot)).toEqual([]);
+    for (const nothing of [undefined, null, "x", [], {}]) {
+      expect(reader.orderRefOf(nothing)).toBeUndefined();
+      expect(reader.readOffers(nothing)).toEqual([]);
+    }
+  });
+
+  it("refuses a supplier without a snapshot reader, whatever the snapshot: never another supplier's reader", () => {
+    const fake = new FakeAdapter();
+    for (const supplier of [FAKE_SUPPLIER, "pkfare", "", "Amadeus"]) {
+      expect(() => orderSnapshotReaderOf(supplier)).toThrow(
+        `no order snapshot reader reads the supplier ${JSON.stringify(supplier)}`,
+      );
+    }
+    expect(() => orderSnapshotReaderOf(fake.supplier)).toThrow("no order snapshot reader");
+  });
+});
+
 describe("the guard of the Amadeus-only sites", () => {
   it("answers the Amadeus reader for Amadeus data and refuses any other supplier's [OBE-118 AC1]", () => {
     expect(amadeusOfferReader(AMADEUS_SUPPLIER)).toBe(AMADEUS_OFFER_READER);
@@ -90,6 +138,7 @@ describe("the module", () => {
     ]);
     expect(imports).toEqual([
       ["value", "../adapters/amadeus/offer-reader"],
+      ["value", "../adapters/amadeus/order-reader"],
       ["value", "../adapters/amadeus/priced-offer-reader"],
       ["type", "../interface"],
     ]);

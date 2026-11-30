@@ -31,7 +31,7 @@
 import type { components } from "@velexis/api-types";
 import { redactPayload } from "@velexis/logger";
 import type { NeutralOffer, NeutralOrder, NeutralOrderTicket, NeutralPayBy } from "../../interface";
-import { AMADEUS_SUPPLIER } from "./amadeus.adapter";
+import { AMADEUS_SUPPLIER } from "./supplier";
 import { AMADEUS_OFFER_READER } from "./offer-reader";
 
 type Warning = components["schemas"]["Warning"];
@@ -313,3 +313,24 @@ export function neutralOrderOf(order: CreatedOrder): NeutralOrder {
     dictionaries: order.dictionaries,
   };
 }
+
+// ---- The stored snapshot (OBE-134) ---------------------------------------------------------------------------------
+//
+// The reader of an Amadeus booking's stored order snapshot (`bookings.order_snapshot`: the order's `data` as the record
+// step and the synchronisations store it, redacted), which src/supply/readers/ looks up by a booking's `supplier`
+// (`orderSnapshotReaderOf`; OBE-134 step 4). Its offers are the entries of `flightOffers`, each read by the adapter's
+// offer reader; the order it names is its `id`. A snapshot that is not of that form (another supplier's) has no offers
+// and names no order. Pure. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report,
+// where the owner may change it: the name `AMADEUS_ORDER_SNAPSHOT_READER` and its place in this file.
+
+/** The reader of an Amadeus booking's stored order snapshot (see above): a `StoredOrderReader` of the interface. */
+export const AMADEUS_ORDER_SNAPSHOT_READER = Object.freeze({
+  readOffers: (
+    snapshot: unknown,
+  ): Array<{ readonly payload: unknown; readonly offer: NeutralOffer | undefined }> =>
+    (isRecord(snapshot) && Array.isArray(snapshot["flightOffers"]) ? snapshot["flightOffers"] : []).map(
+      (payload: unknown) => ({ payload, offer: AMADEUS_OFFER_READER.readOffer(payload) }),
+    ),
+  orderRefOf: (snapshot: unknown): string | undefined =>
+    isRecord(snapshot) ? text(snapshot["id"]) : undefined,
+});

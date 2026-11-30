@@ -53,8 +53,13 @@
 // so every path records a fetched order through the same diff. Its staff alerts (StaffAlerts, also the reconciler's)
 // take the process's options: STAFF_ALERT_OPTIONS from `apiStaffAlertOptions` here, `workerStaffAlertOptions` in the
 // worker.
+//
+// Since OBE-134 the sync reads an order through the ingestion engine's Read order (src/supply/engine/), in both
+// processes: `BookingsModule` imports `SupplyEngineModule` and `BookingsWorkerModule` its worker twin
+// `SupplyEngineWorkerModule` (src/supply/engine/supply-engine.module.ts), each on the Amadeus client of its process.
 import { Module } from "@nestjs/common";
 import { AmadeusModule, AmadeusWorkerModule } from "../supply/adapters/amadeus/amadeus.module";
+import { SupplyEngineModule, SupplyEngineWorkerModule } from "../supply/engine/supply-engine.module";
 import { CheckoutRepository } from "../checkout/checkout.repository";
 import { checkoutKeyProvider, TravelerDocuments } from "../checkout/traveler-documents";
 import { BookingAccessContext, BookingAccessGuard } from "../common/auth/booking-access.guard";
@@ -101,6 +106,7 @@ import { TicketingRepository, TicketingService } from "./ticketing.service";
     TenancyModule.forApi(),
     PaymentGatewayModule,
     AmadeusModule,
+    SupplyEngineModule,
     ShoppingModule,
     IdentityModule,
     QueuesModule,
@@ -161,7 +167,7 @@ import { TicketingRepository, TicketingService } from "./ticketing.service";
 export class BookingsModule {}
 
 @Module({
-  imports: [TenancyModule.forWorker(), AmadeusWorkerModule, QueuesModule],
+  imports: [TenancyModule.forWorker(), AmadeusWorkerModule, SupplyEngineWorkerModule, QueuesModule],
   providers: [
     BookingsRepository,
     OrderRecorder,

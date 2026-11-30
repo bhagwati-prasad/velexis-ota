@@ -17,6 +17,12 @@
 // The booking actions (OBE-114). The adapter interface has no member for them until phase E, so the fake also supplies
 // the step of each one in `steps`, which the engine calls (src/supply/engine/supply-engine.ts): an outcome scripted
 // with `scriptStep`, used in order, else the first outcome of the action's set. Each step records its request.
+//
+// Read order (OBE-134) has its member of the interface since: `readOrder.read` answers the outcomes scripted with
+// `scriptReadOrder`, used in order, else `order` with a `fakeOrder` of the query's reference (its snapshot the fake's
+// own, `{ supplier, order }`), not cancelled; each read is recorded as `readOrder.read` (`readOrder.send` stays the
+// step's). The reader of a stored snapshot (`readers.order`) reads the fake's snapshots only: their `order`, and the
+// fake's offer payloads in `offers`; another supplier's snapshot has no offers and names no order.
 import { AppError } from "@velexis/errors";
 import type { BookingAction } from "../../src/supply/engine/actions";
 import type { BookingRequest } from "../../src/supply/engine/hooks";
@@ -31,6 +37,11 @@ import type {
   PriceCall,
   PriceCallResult,
   PriceQuery,
+  OrderOfferFareRules,
+  ReadOrderCall,
+  ReadOrderCallResult,
+  ReadOrderContext,
+  ReadOrderQuery,
   RequestedOffer,
   SearchCall,
   SearchCallResult,
@@ -89,6 +100,19 @@ export type FakePriceStep = Delayed &
     | { readonly outcome: "sold_out" | "refused" | "unavailable"; readonly error?: AppError }
   );
 
+/** One scripted Read order answer (OBE-134). */
+export type FakeReadOrderStep =
+  | {
+      readonly outcome: "order";
+      /** The order answered; a `fakeOrder` of the query's reference by default. */
+      readonly order?: NeutralOrder;
+      readonly cancelled?: boolean;
+      readonly bags?: unknown;
+      readonly fareRules?: readonly OrderOfferFareRules[];
+    }
+  | { readonly outcome: "not_found"; readonly error?: AppError }
+  | { readonly outcome: "unavailable"; readonly error?: AppError; readonly retryAfterMs?: number };
+
 /** One scripted answer of a booking action's step. */
 export interface FakeActionStep<A extends BookingAction> {
   readonly outcome: OutcomeOf<A>;
@@ -111,6 +135,14 @@ export type FakeStepCall = {
 /** One call the fake received, in order. */
 export type FakeCall =
   | FakeStepCall
+  | {
+      readonly action: "readOrder.read";
+      readonly context: ReadOrderContext;
+      readonly query: ReadOrderQuery;
+      readonly outcome: ReadOrderCallResult["outcome"];
+      /** A read answers at once, so nothing aborts it. */
+      readonly aborted: false;
+    }
   | { readonly action: "search.prepare"; readonly query: SearchQuery }
   | {
       readonly action: "search.send";
@@ -139,6 +171,7 @@ const DEFAULT_ERRORS = {
   sold_out: "SOLD_OUT",
   refused: "SUPPLIER_REJECTED",
   unavailable: "SUPPLIER_UNAVAILABLE",
+  not_found: "NOT_FOUND",
 } as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -170,6 +203,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
   readonly readers: SupplierReaders;
   readonly search: SearchCall<FakePreparedSearch>;
   readonly price: PriceCall;
+  readonly readOrder: ReadOrderCall;
   /** The step of each booking action (see the file header). */
   readonly steps: Required<BookingSteps>;
   /** Every call received, in order. */
@@ -179,6 +213,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
   private preparation: (query: SearchQuery) => SearchPreparation<FakePreparedSearch>;
   private readonly searchSteps: FakeSearchStep[] = [];
   private readonly priceSteps: FakePriceStep[] = [];
+  private readonly readOrderSteps: FakeReadOrderStep[] = [];
   private readonly actionSteps = new Map<BookingAction, unknown[]>();
 
   constructor(options: FakeAdapterOptions = {}) {
@@ -192,6 +227,10 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
         readPricingReply: (body) => this.readPricingReply(body),
         confirmedOffers: (requested, reply) => this.confirmedOffers(requested, reply),
       },
+      order: {
+        readOffers: (snapshot) => this.snapshotOffers(snapshot),
+        orderRefOf: (snapshot) => this.snapshotOrderRef(snapshot),
+      },
     };
     this.search = {
       prepare: (query) => {
@@ -201,6 +240,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
       send: (context, request) => this.sendSearch(context, request),
     };
     this.price = { send: (context, query) => this.sendPrice(context, query) };
+    this.readOrder = { read: (context, query) => this.sendReadOrder(context, query) };
     this.steps = {
       createOrder: (context, request) => this.sendStep("createOrder", context, request),
       findOrder: (context, request) => this.sendStep("findOrder", context, request),
@@ -244,6 +284,17 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
     return this;
   }
 
+  /** Adds Read order answers, used in order. */
+  scriptReadOrder(...steps: FakeReadOrderStep[]): this {
+    this.readOrderSteps.push(...steps);
+    return this;
+  }
+
+  /** The fake's snapshot of `order` with the fake's payloads of `offers` (as `readers.order` reads it). */
+  snapshotOf(order: string, offers: readonly NeutralOffer[] = []): Record<string, unknown> {
+    return { supplier: this.supplier, order, offers: offers.map((offer) => this.payloadOf(offer)) };
+  }
+
   /** Adds answers of a booking action's step, used in order. */
   scriptStep<A extends BookingAction>(action: A, ...steps: FakeActionStep<A>[]): this {
     this.actionSteps.set(action, [...(this.actionSteps.get(action) ?? []), ...steps]);
@@ -266,6 +317,55 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
     }
     const offer = payload["offer"];
     return typeof offer["supplierOfferRef"] === "string" ? (offer as unknown as NeutralOffer) : undefined;
+  }
+
+  /** The fake's own snapshot, or `undefined` for another supplier's. */
+  private ownSnapshot(snapshot: unknown): Record<string, unknown> | undefined {
+    return isRecord(snapshot) && snapshot["supplier"] === this.supplier ? snapshot : undefined;
+  }
+
+  private snapshotOffers(snapshot: unknown): Array<{ payload: unknown; offer: NeutralOffer | undefined }> {
+    const offers = this.ownSnapshot(snapshot)?.["offers"];
+    return (Array.isArray(offers) ? offers : []).map((payload: unknown) => ({
+      payload,
+      offer: this.readOffer(payload),
+    }));
+  }
+
+  private snapshotOrderRef(snapshot: unknown): string | undefined {
+    const order = this.ownSnapshot(snapshot)?.["order"];
+    return typeof order === "string" && order !== "" ? order : undefined;
+  }
+
+  private sendReadOrder(context: ReadOrderContext, query: ReadOrderQuery): Promise<ReadOrderCallResult> {
+    const step = this.readOrderSteps.shift() ?? { outcome: "order" };
+    const call = { supplierRequestId: null, durationMs: 0 };
+    let result: ReadOrderCallResult;
+    if (step.outcome === "order") {
+      const order = step.order ?? {
+        ...fakeOrder({ supplierOrderRef: query.supplierOrderRef }),
+        snapshot: this.snapshotOf(query.supplierOrderRef),
+      };
+      result = {
+        outcome: "order",
+        order,
+        cancelled: step.cancelled ?? false,
+        ...(step.bags === undefined ? {} : { bags: step.bags }),
+        ...(step.fareRules === undefined ? {} : { fareRules: step.fareRules }),
+        call,
+      };
+    } else if (step.outcome === "not_found") {
+      result = { outcome: "not_found", error: step.error ?? new AppError(DEFAULT_ERRORS.not_found), call };
+    } else {
+      result = {
+        outcome: "unavailable",
+        error: step.error ?? new AppError(DEFAULT_ERRORS.unavailable),
+        ...(step.retryAfterMs === undefined ? {} : { retryAfterMs: step.retryAfterMs }),
+        call: null,
+      };
+    }
+    this.calls.push({ action: "readOrder.read", context, query, outcome: result.outcome, aborted: false });
+    return Promise.resolve(result);
   }
 
   private readPricingReply(body: unknown): NeutralPricingReply {

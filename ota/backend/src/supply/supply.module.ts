@@ -22,10 +22,20 @@
 // exports the client, as OBE-115 does for the search call (the integrator keeps one constructor and one import). That
 // makes no import cycle: `AmadeusModule` imports only `TenancyModule.forApi()`. The engine joins the API's module graph
 // through `ShoppingModule`, whose pricing goes through it.
+//
+// 2026-11-29 (OBE-134): the Amadeus adapter has its Read order call, which calls Amadeus through `AmadeusClient`, its
+// one constructor parameter (as OBE-115 gives it for the search call); so this module imports `AmadeusModule`
+// (src/supply/adapters/amadeus/amadeus.module.ts), which exports the client. And the booking sync runs in both
+// processes (bookings/bookings.module.ts): so, as `AmadeusModule` has `AmadeusWorkerModule`, this module gets a worker
+// twin, `SupplyWorkerModule`, on `TenancyModule.forWorker()` and `AmadeusWorkerModule`, with the same providers and
+// exporting the registry alone; `SupplyEngineWorkerModule` (src/supply/engine/supply-engine.module.ts) builds on it.
+// That makes no import cycle: `AmadeusModule` and `AmadeusWorkerModule` import only the tenancy module of their
+// process. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may
+// change it: the module `SupplyWorkerModule` and its place in this file.
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";
-import { AmadeusModule } from "./adapters/amadeus/amadeus.module";
+import { AmadeusModule, AmadeusWorkerModule } from "./adapters/amadeus/amadeus.module";
 import { SUPPLIER_ADAPTERS, SupplyRegistry, type RegisteredAdapter } from "./registry/supply-registry";
 
 /** The registered adapters, one per supplier. */
@@ -35,9 +45,20 @@ export const supplierAdapters: FactoryProvider<readonly RegisteredAdapter[]> = {
   useFactory: (amadeus: AmadeusAdapter): readonly RegisteredAdapter[] => Object.freeze([amadeus]),
 };
 
+/** The providers of both modules: the adapters and the registry, on the process's tenancy module and client. */
+const PROVIDERS = [AmadeusAdapter, supplierAdapters, SupplyRegistry];
+
 @Module({
   imports: [TenancyModule.forApi(), AmadeusModule],
-  providers: [AmadeusAdapter, supplierAdapters, SupplyRegistry],
+  providers: PROVIDERS,
   exports: [SupplyRegistry],
 })
 export class SupplyModule {}
+
+/** The worker's supply module (see the file header); only worker modules import it. */
+@Module({
+  imports: [TenancyModule.forWorker(), AmadeusWorkerModule],
+  providers: PROVIDERS,
+  exports: [SupplyRegistry],
+})
+export class SupplyWorkerModule {}

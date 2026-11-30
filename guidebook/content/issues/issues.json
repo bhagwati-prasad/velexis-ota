@@ -12,11 +12,11 @@
       "ota/backend/src/console/console-booking-actions.service.ts:1962-1963",
       "ota/backend/src/console/pnr-import.service.ts:1443",
       "ota/backend/src/console/console-booking-actions.service.ts:947-952",
-      "ota/backend/src/bookings/booking-sync.service.ts:1000",
+      "ota/backend/src/supply/adapters/amadeus/order-reader.ts:304",
       "ota/backend/src/supply/supplier-requests.repository.ts:379",
       "packages/logger/src/redact-payload.ts:8-19"
     ],
-    "summary": "Free text that Amadeus sends is kept as Amadeus sends it. The OTA API refuses a card number in the free text that staff and customers type (`card_data`, FIX-W67-KI001 and FIX-W68-CARDTEXT), but a remark a terminal agent typed into the order, or the remarks of an imported or resynced order, are copied into `booking_remarks` (`orderRemarksOf` keeps each `text`), into `bookings.order_snapshot` and into the supplier log (`supplier_requests`). Those copies pass only the shared [[redact-payload]], which masks by key name (`cardNumber`, `pan`, a card's `number`), never by what a text holds. A card number in such a remark therefore reaches the tenant database and its backups. Accepted for now by lead decision (37e) and recorded as a residual risk in the PCI pack (`ota/docs/pci/README.md` §8 item 8).",
+    "summary": "Free text that Amadeus sends is kept as Amadeus sends it. The OTA API refuses a card number in the free text that staff and customers type (`card_data`, FIX-W67-KI001 and FIX-W68-CARDTEXT), but a remark a terminal agent typed into the order, or the remarks of an imported or resynced order, are copied into `booking_remarks` (`orderRemarksOf` keeps each `text`), into `bookings.order_snapshot` (since OBE-134 the sync stores the snapshot that the Amadeus adapter redacted when it read the order, `neutralOrderOf`) and into the supplier log (`supplier_requests`). Those copies pass only the shared [[redact-payload]], which masks by key name (`cardNumber`, `pan`, a card's `number`), never by what a text holds. A card number in such a remark therefore reaches the tenant database and its backups. Accepted for now by lead decision (37e) and recorded as a residual risk in the PCI pack (`ota/docs/pci/README.md` §8 item 8).",
     "reproduce": [
       "With the Amadeus stub, give an order a general remark whose text holds a test card number, for example `PAX CARD 4111 1111 1111 1111`.",
       "Import it in the OTA admin (PNR import), or resync a booking whose order now carries that remark.",
@@ -24,11 +24,11 @@
     ],
     "expected": "A card number in supplier text never reaches the database whole: it is masked on receipt (as `holdsCardNumber` finds it) or the text is not stored.",
     "actual": "The remark text, the order snapshot and the supplier log keep the number as Amadeus sent it.",
-    "fix": "A later decision (37e): mask card numbers in supplier free text on receipt with a `holdsCardNumber`-like masker in `orderRemarksOf`, `keptOrderDataOf`, the sync's snapshot and the supplier log, or refuse to store such a text. No code now; until then staff never type card data into an order at the airline's or Amadeus's terminal (PCI responsibility matrix row 3).",
+    "fix": "A later decision (37e): mask card numbers in supplier free text on receipt with a `holdsCardNumber`-like masker in `orderRemarksOf`, `keptOrderDataOf`, the adapter's snapshot (the Amadeus adapter's `neutralOrderOf`, which the sync stores since OBE-134) and the supplier log, or refuse to store such a text. No code now; until then staff never type card data into an order at the airline's or Amadeus's terminal (PCI responsibility matrix row 3).",
     "files": [
       "ota/backend/src/console/console-booking-actions.service.ts",
       "ota/backend/src/console/pnr-import.service.ts",
-      "ota/backend/src/bookings/booking-sync.service.ts",
+      "ota/backend/src/supply/adapters/amadeus/order-reader.ts",
       "ota/backend/src/supply/supplier-requests.repository.ts",
       "packages/logger/src/redact-payload.ts"
     ],

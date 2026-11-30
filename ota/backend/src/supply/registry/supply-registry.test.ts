@@ -17,12 +17,13 @@ import {
   type AmadeusEnvironment,
   type PlatformAmadeusConnection,
 } from "../../tenancy/platform-read.repository";
+import { TenancyModule } from "../../tenancy/tenancy.module";
 import { AMADEUS_CAPABILITIES, AmadeusAdapter } from "../adapters/amadeus/amadeus.adapter";
 import { AmadeusClient } from "../adapters/amadeus/amadeus.client";
-import { AmadeusModule } from "../adapters/amadeus/amadeus.module";
+import { AmadeusModule, AmadeusWorkerModule } from "../adapters/amadeus/amadeus.module";
 import { AmadeusPriceCall } from "../adapters/amadeus/price-call";
 import { parseAmadeusConnection } from "../adapters/amadeus/connection-resolver";
-import { SupplyModule } from "../supply.module";
+import { SupplyModule, SupplyWorkerModule } from "../supply.module";
 import {
   REGISTERED_SUPPLIERS,
   SUPPLIER_ADAPTERS,
@@ -34,9 +35,10 @@ import {
 const OFFICE = "NCE1A0955";
 
 /**
- * A fake of the Amadeus client, the adapter's one constructor parameter (OBE-115 and OBE-120: its search call and its
- * price call take it): the registry never calls it, and a call to Amadeus that reached it would fail. The search call
- * reads only the timeout of its operations (`timeoutMsOf`), when the engine asks for its deadline.
+ * A fake of the Amadeus client, the adapter's one constructor parameter (OBE-115, OBE-120 and OBE-134: its search
+ * call, its price call and its Read order call take it): the registry never calls it, and a call to Amadeus that
+ * reached it would fail. The search call reads only the timeout of its operations (`timeoutMsOf`), when the engine
+ * asks for its deadline.
  */
 function fakeAmadeusClient(): AmadeusClient {
   return { timeoutMsOf: () => 30_000 } as unknown as AmadeusClient;
@@ -396,11 +398,11 @@ describe("capabilities", () => {
 describe("SupplyModule", () => {
   /**
    * SupplyModule's own providers, on a context whose platform cache and read and Amadeus client are fakes (no
-   * PostgreSQL, Redis or Amadeus): since OBE-115 and OBE-120 the Amadeus adapter takes the client, which AmadeusModule
-   * exports.
+   * PostgreSQL, Redis or Amadeus): since OBE-115, OBE-120 and OBE-134 the Amadeus adapter takes the client, which
+   * AmadeusModule exports.
    */
-  async function contextOfSupplyProviders() {
-    const providers = Reflect.getMetadata("providers", SupplyModule) as Provider[];
+  async function contextOfSupplyProviders(module: object = SupplyModule) {
+    const providers = Reflect.getMetadata("providers", module) as Provider[];
     // Plain objects: Nest looks for lifecycle hooks on every provider, which `only` would refuse.
     const platform = { amadeusConnection: vi.fn(() => Promise.resolve(null)) };
     const cache = { connection: vi.fn(() => Promise.resolve(null)) };
@@ -445,6 +447,16 @@ describe("SupplyModule", () => {
     }
   });
 
+  it("[OBE-134] imports AmadeusModule, whose client the Amadeus adapter's Read order call takes", async () => {
+    expect(Reflect.getMetadata("imports", SupplyModule)).toContain(AmadeusModule);
+    const app = await contextOfSupplyProviders();
+    try {
+      expect(app.get(AmadeusAdapter).readOrder).toBeDefined();
+    } finally {
+      await app.close();
+    }
+  });
+
   it("[OBE-120] imports AmadeusModule, whose client the Amadeus adapter's price call takes", async () => {
     const imports = Reflect.getMetadata("imports", SupplyModule) as unknown[];
     expect(imports).toContain(AmadeusModule);
@@ -455,6 +467,24 @@ describe("SupplyModule", () => {
       // The client the price call takes is the one of the context (AmadeusModule's in the app).
       expect((adapter as unknown as { client: unknown }).client).toBe(app.get(AmadeusClient));
       expect((adapter.price as unknown as { client: unknown }).client).toBe(app.get(AmadeusClient));
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("[OBE-134] has a worker twin on the worker's tenancy module and Amadeus client, with the same providers", async () => {
+    const imports = Reflect.getMetadata("imports", SupplyWorkerModule) as unknown[];
+    expect(imports).toContain(AmadeusWorkerModule);
+    expect(imports).not.toContain(AmadeusModule);
+    expect(imports).toContain(TenancyModule.forWorker());
+    expect(imports).not.toContain(TenancyModule.forApi());
+    expect(Reflect.getMetadata("providers", SupplyWorkerModule)).toEqual(
+      Reflect.getMetadata("providers", SupplyModule),
+    );
+    expect(Reflect.getMetadata("exports", SupplyWorkerModule)).toEqual([SupplyRegistry]);
+    const app = await contextOfSupplyProviders(SupplyWorkerModule);
+    try {
+      expect(app.get(SupplyRegistry).adapter("amadeus")).toBe(app.get(AmadeusAdapter));
     } finally {
       await app.close();
     }

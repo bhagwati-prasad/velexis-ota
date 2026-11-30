@@ -270,7 +270,7 @@ export class ConsoleBookingsService {
       }
     }
     const documents = await this.bookings.currentDocuments(trx, bookingId);
-    const offers = snapshotOffersOf(stored.orderSnapshot);
+    const offers = snapshotOffersOf(stored.orderSnapshot, booking.supplier);
     const storedRules = storedFareRulesOf(stored.orderIncluded);
     const wantsFareRules = options.fareRules !== undefined && options.fareRules.length > 0;
     // The cancellation block and canCancel follow the cancellation's state (FIX-W28-CANCEL).
@@ -315,7 +315,7 @@ export class ConsoleBookingsService {
       cancellationFacts,
       // Console scope: a staff member's cancellation reason is shown too.
       scope: "console",
-      amadeus: consoleOrderOf(stored.orderSnapshot, stored.orderDictionaries),
+      amadeus: consoleOrderOf(stored.orderSnapshot, stored.orderDictionaries, booking.supplier),
       fareConditions:
         offers.length === 0 ? null : fareConditionsOf(storedRules?.offers ?? [], offers, booking.currency),
       fareRules:

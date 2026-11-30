@@ -1402,3 +1402,130 @@ describe("search through the engine [OBE-115]", () => {
     expect(emptied.sources[0]).toMatchObject({ outcome: "empty", dropped: 1, ...supplement });
   });
 });
+
+// ---- Read order (OBE-134) --------------------------------------------------------------------------------------------
+
+describe("Read order through the engine [OBE-134]", () => {
+  const QUERY_READ = Object.freeze({
+    supplierOrderRef: "fake-order-7",
+    ownerOfficeId: null,
+    queuingOfficeId: null,
+    include: Object.freeze(["bags"] as const),
+    fareRules: Object.freeze([] as const),
+  });
+  const readContext = () => ({ ...fakeCallContext({ operation: "booking.sync" }), bookingId: "bkg_1" });
+
+  it("goes to the row's source only and answers each outcome of the adapter as it came", async () => {
+    for (const step of [
+      { outcome: "order" as const, cancelled: true },
+      { outcome: "not_found" as const },
+      { outcome: "unavailable" as const, retryAfterMs: 120 },
+    ]) {
+      const h = harness();
+      h.b.scriptReadOrder(step);
+      const context = readContext();
+      const answer = await h.engine.readOrder(context, { supplier: B }, QUERY_READ);
+      expect(answer.outcome).toBe(step.outcome);
+      if (answer.outcome === "order") {
+        expect(answer.cancelled).toBe(true);
+        expect(answer.order.supplierOrderRef).toBe("fake-order-7");
+      } else if (answer.outcome === "unavailable") {
+        expect(answer.retryAfterMs).toBe(120);
+      }
+      expect(h.a.calls).toEqual([]);
+      expect(h.b.callsOf("readOrder.read")).toEqual([
+        { action: "readOrder.read", context, query: QUERY_READ, outcome: step.outcome, aborted: false },
+      ]);
+    }
+  });
+
+  it("refuses a row without a known source before any hook and any call (unknown-source-refused)", async () => {
+    const seen = vi.fn();
+    const h = harness([
+      { name: "seen", hook: "pre-action", action: "readOrder", run: seen },
+      { name: "seen", hook: "post-action", action: "readOrder", run: seen },
+    ]);
+    for (const supplier of [null, undefined, "", "amadeus"]) {
+      await expect(h.engine.readOrder(readContext(), { supplier }, QUERY_READ)).rejects.toBeInstanceOf(
+        UnknownSourceError,
+      );
+    }
+    expect(seen).not.toHaveBeenCalled();
+    expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+  });
+
+  it("refuses an adapter without the call, and a call answering an outcome outside Read order's set", async () => {
+    const h = harness();
+    const bare = { supplier: A, capabilities: h.a.capabilities };
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [], notOn: [] }), adapter: () => bare },
+      [],
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    await expect(engine.readOrder(readContext(), { supplier: A }, QUERY_READ)).rejects.toThrow(
+      "has no read order call",
+    );
+    vi.spyOn(h.b.readOrder, "read").mockResolvedValueOnce({ outcome: "created" } as never);
+    await expect(h.engine.readOrder(readContext(), { supplier: B }, QUERY_READ)).rejects.toThrow(
+      "answered no readOrder outcome",
+    );
+  });
+
+  it("lets its hooks observe the query and the outcome, read-only, and applies nothing they return", async () => {
+    const inputs: unknown[] = [];
+    const h = harness([
+      {
+        name: "pre",
+        hook: "pre-action",
+        action: "readOrder",
+        run: (input) => {
+          inputs.push(input);
+          return { refuse: new AppError("SERVICE_UNAVAILABLE") } as never;
+        },
+      },
+      {
+        name: "post",
+        hook: "post-action",
+        action: "readOrder",
+        run: (input) => {
+          inputs.push(input);
+          return { outcome: "not_found" } as never;
+        },
+      },
+    ]);
+    const answer = await h.engine.readOrder(readContext(), { supplier: B, supplyId: "sup_b" }, QUERY_READ);
+    expect(answer.outcome).toBe("order");
+    expect(inputs).toEqual([
+      {
+        call: { tenantId: "ten_fake", environment: "test", operation: "booking.sync", requestId: "req_fake" },
+        action: "readOrder",
+        source: { supplier: B, supplyId: "sup_b" },
+        request: QUERY_READ,
+      },
+      {
+        call: { tenantId: "ten_fake", environment: "test", operation: "booking.sync", requestId: "req_fake" },
+        action: "readOrder",
+        source: { supplier: B, supplyId: "sup_b" },
+        request: QUERY_READ,
+        outcome: "order",
+      },
+    ]);
+    expect(inputs.every((input) => Object.isFrozen(input))).toBe(true);
+    expect(Object.isFrozen((inputs[0] as { request: unknown }).request)).toBe(true);
+    expect(h.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("goes on when a hook fails (hook-failure-never-blocks-servicing), and writes supply.hook_failed", async () => {
+    for (const hook of ["pre-action", "post-action"] as const) {
+      const h = harness([failing(hook, "readOrder")]);
+      h.b.scriptReadOrder({ outcome: "not_found" });
+      const answer = await h.engine.readOrder(readContext(), { supplier: B }, QUERY_READ);
+      expect(answer.outcome, hook).toBe("not_found");
+      expect(h.b.callsOf("readOrder.read")).toHaveLength(1);
+      expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ hook, action: "readOrder", source: B, failure: "threw", closed: false }),
+        HOOK_FAILED_EVENT,
+      );
+    }
+  });
+});

@@ -2296,7 +2296,7 @@ export class CancellationService {
         : toBookingFareRules({
             booking,
             stored,
-            offers: snapshotOffersOf(details.orderSnapshot),
+            offers: snapshotOffersOf(details.orderSnapshot, booking.supplier),
             minorUnits,
           }).rules.filter((rule) => QUOTE_CONDITION_CATEGORIES.has(rule.category));
     const currency = booking.currency;

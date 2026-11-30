@@ -259,7 +259,7 @@ export class CustomerBookingsService {
         }
       }
       const documents = await this.repository.currentDocuments(trx, bookingId);
-      const offers = snapshotOffersOf(details.orderSnapshot);
+      const offers = snapshotOffersOf(details.orderSnapshot, booking.supplier);
       const storedRules = storedFareRulesOf(details.orderIncluded);
       const wantsFareRules = options.fareRules !== undefined && options.fareRules.length > 0;
       // The cancellation block and canCancel follow the cancellation's state (FIX-W28-CANCEL).
@@ -290,13 +290,17 @@ export class CustomerBookingsService {
         cancelledBy: details.cancelledBy,
         cancelReason: details.cancelReason,
         cancellationFacts,
-        amadeus: customerOrderOf({
-          snapshot: details.orderSnapshot,
-          dictionaries: details.orderDictionaries,
-          markupAmount: booking.markupAmount,
-          minorUnits,
-          visibleRemarks: children.remarks.filter((row) => row.visibleToCustomer).map((row) => row.text),
-        }),
+        // The booking's supplier picks the snapshot's reader (OBE-134).
+        amadeus: customerOrderOf(
+          {
+            snapshot: details.orderSnapshot,
+            dictionaries: details.orderDictionaries,
+            markupAmount: booking.markupAmount,
+            minorUnits,
+            visibleRemarks: children.remarks.filter((row) => row.visibleToCustomer).map((row) => row.text),
+          },
+          booking.supplier,
+        ),
         fareConditions:
           offers.length === 0 ? null : fareConditionsOf(storedRules?.offers ?? [], offers, booking.currency),
         fareRules:
@@ -401,7 +405,7 @@ export class CustomerBookingsService {
       return toBookingFareRules({
         booking,
         stored,
-        offers: snapshotOffersOf(details.orderSnapshot),
+        offers: snapshotOffersOf(details.orderSnapshot, booking.supplier),
         minorUnits,
       });
     });
@@ -420,7 +424,7 @@ export class CustomerBookingsService {
       return toBookingFareRules({
         booking,
         stored,
-        offers: snapshotOffersOf(details.orderSnapshot),
+        offers: snapshotOffersOf(details.orderSnapshot, booking.supplier),
         minorUnits,
       });
     };

@@ -15,12 +15,20 @@
 // The staff actions of a booking (`toConsoleStaffAction`, OBE-196): a row of the support interface (actor
 // `platform_staff`) shows the role holder's platform account under the name of Velexis support, with no e-mail and no
 // role, so the OTA sees who of Velexis acted (PADR-0021 item 4).
+//
+// The stored order as staff see it (`consoleOrderOf`, OBE-134): the snapshot is read by the snapshot reader of the
+// booking's supplier (supply/readers `orderSnapshotReaderOf`); another supplier's snapshot shows no order, and a
+// supplier without a reader is refused, never read with the Amadeus reader.
 import { describe, expect, it } from "vitest";
+import { buildCreatedOrderBody } from "../../test/builders/bookings";
+import { FAKE_SUPPLIER, FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
 import { CANCEL_CUTOFF_MS } from "../bookings/allowed-actions";
 import { localDayOf, type ModeTicket } from "../bookings/cancellation-mode";
+import { AMADEUS_SUPPLIER } from "../supply/readers";
 import {
   consoleActionsOf,
   consoleCancellationModeOf,
+  consoleOrderOf,
   reviewClosureRefusalOf,
   toConsoleStaffAction,
   VELEXIS_SUPPORT_NAME,
@@ -377,5 +385,24 @@ describe("toConsoleStaffAction (OBE-196)", () => {
       email: null,
       role: null,
     });
+  });
+});
+
+describe("consoleOrderOf: the snapshot read by its booking's supplier (OBE-134)", () => {
+  const snapshot = buildCreatedOrderBody()["data"] as { id: string };
+
+  it("[OBE-134 AC2] reads an Amadeus booking's snapshot through the Amadeus reader, which names its order", () => {
+    expect(consoleOrderOf(snapshot, null, AMADEUS_SUPPLIER)).toMatchObject({ flightOrderId: snapshot.id });
+  });
+
+  it("[OBE-134 AC2] shows no order for another supplier's snapshot, and refuses a supplier without a reader", () => {
+    const fakeSnapshot = new FakeAdapter().snapshotOf("fake-order-1", [fakeOffer()]);
+    expect(consoleOrderOf(fakeSnapshot, null, AMADEUS_SUPPLIER)).toBeNull();
+    for (const supplier of [FAKE_SUPPLIER, "", "Amadeus"]) {
+      expect(() => consoleOrderOf(snapshot, null, supplier)).toThrow(
+        `no order snapshot reader reads the supplier ${JSON.stringify(supplier)}`,
+      );
+      expect(() => consoleOrderOf(null, null, supplier)).toThrow("no order snapshot reader");
+    }
   });
 });

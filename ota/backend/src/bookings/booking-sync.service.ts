@@ -80,6 +80,19 @@
 //      `version` moves (and with it the ETag) when tickets, a status or the segments changed, the changes documents and
 //      answers follow (lead decision (6a) of 2026-10-22); an `isFlown`, a record or the snapshot alone keep it.
 //
+// Read order (OBE-134; multi-supplier plan §4.1, the row "Read order", plan key E3-11): step 2 goes through the
+// ingestion engine (`SupplyEngine.readOrder`, src/supply/engine/) with the supplier of the claimed row, so this file
+// imports no adapter; the engine's hooks observe the read and change nothing. The adapter of the booking's supplier
+// classifies the read: `order` (the neutral order of src/supply/interface/orders.ts, already redacted, and whether the
+// supplier cancelled it, which is the cancellation by the airline of step 3), `not_found` (`ORDER_NOT_FOUND`) or
+// `unavailable` (its public error, and the buckets' wait the sync waits when they refused the read). The record step
+// stores the snapshot, the forms of identification and the extras as the adapter redacted them, and redacts no order
+// itself. The claim, the diff, the events and the e-mails are those of before the engine. Proposed (lead), made after
+// the owner's go for wave 75 and named in the wave's report, where the owner may change it: the claim's `supplier` and
+// offices passed to Read order as its row and query, a read the engine throws on (a row without a known source, a
+// defect) recorded as `INTERNAL_ERROR` as before, and the log line `bookings.sync_order_unreadable` for an answer the
+// adapter could not read (`unavailable` with a call record).
+//
 // The sync does not clean the booking queue (lead decision (5) of 2026-10-22: Queue List has no removal among the 12
 // operations; since lead decision (5) of 2026-10-23 the reconciler alerts staff when it nears the 500 one Queue List
 // answer carries, reconcile.service.ts). Log lines carry ids, codes and counts, never an Amadeus body, a ticket number or
@@ -88,12 +101,7 @@ import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AppError, isAppError, type OtaErrorCode } from "@velexis/errors";
 import { sql, type Insertable, type TenantDatabase, type Updateable } from "@velexis/db";
-import { redactPayload } from "@velexis/logger";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
-import { bookingOrderOffice, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
-import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
-import { AmadeusRateLimitedError } from "../supply/adapters/amadeus/rate-limiter";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import type { SharedConfig } from "../config";
@@ -101,16 +109,16 @@ import { InvalidNotificationError, OutboxService } from "../notifications/outbox
 import { storefrontUrl } from "../notifications/renderer";
 import { AIRLINE_PROVIDER } from "../payments/airline-card/airline-card.gateway";
 import { Money } from "../pricing/pricing.types";
-import { warningsOf } from "../shopping/priced-offers.mapper";
+import { SupplyEngine } from "../supply/engine";
+import type {
+  NeutralOrder,
+  ReadOrderCallResult,
+  ReadOrderContext,
+  ReadOrderQuery,
+} from "../supply/interface";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
-import {
-  offerFareRulesOf,
-  orderRecordsOf,
-  ticketingFinal,
-  type FareRuleType,
-  type StoredFareRules,
-} from "./bookings.mapper";
+import { orderRecordsOf, ticketingFinal, type FareRuleType, type StoredFareRules } from "./bookings.mapper";
 import {
   BookingsRepository,
   type BookingChildren,
@@ -118,9 +126,7 @@ import {
   type BookingSegmentRow,
   type BookingSettingsRow,
 } from "./bookings.repository";
-import { maskedIdentifications } from "./identifications";
 import {
-  cancelledByAirline,
   diffSegments,
   diffTickets,
   orderSegmentsOf,
@@ -130,7 +136,7 @@ import {
   type OrderSegment,
   type SegmentDiff,
 } from "./order-diff";
-import { OrderRecorder, readCreatedOrder, type CreatedOrder, type Warning } from "./order-recorder";
+import { OrderRecorder, type OrderTicket, type Warning } from "./order-recorder";
 import { StaffAlerts } from "./staff-alerts";
 import {
   AWAITING_TICKETS_STATUSES,
@@ -557,21 +563,19 @@ interface SyncClaim {
   readonly id: string;
   readonly environment: "test" | "live";
   readonly orderId: string;
-  /** The office its order is read for (`bookingOrderOffice`: the owner office, else the queuing office). */
-  readonly office: string | null;
+  /** `bookings.supplier`: the source Read order goes to (OBE-134). */
+  readonly supplier: string;
+  /** The offices of its order, which the adapter reads it for (for Amadeus the owner office, else the queuing one). */
+  readonly ownerOfficeId: string | null;
+  readonly queuingOfficeId: string | null;
   /** The booking's `version` at the claim. */
   readonly version: number;
 }
 
-/** A read of the order. */
+/** A read of the order: Read order's `order`, or why it failed (and the buckets' wait when they refused it). */
 type OrderRead =
-  | {
-      readonly ok: true;
-      readonly order: CreatedOrder;
-      readonly body: Record<string, unknown>;
-      readonly supplierRequestId: string | null;
-    }
-  | { readonly ok: false; readonly code: string; readonly error?: Error };
+  | { readonly ok: true; readonly answer: Extract<ReadOrderCallResult, { outcome: "order" }> }
+  | { readonly ok: false; readonly code: string; readonly error?: Error; readonly retryAfterMs?: number };
 
 /** What the record step writes for (the path's operation, the job's or request's id, what was read). */
 interface RecordRequest {
@@ -615,45 +619,37 @@ export function syncClaimSkip(
   return undefined;
 }
 
-/** True for an Amadeus `404` (an order Amadeus no longer has). */
-const isOrderNotFound = (error: unknown): boolean =>
-  isAppError(error) && error.cause instanceof AmadeusCallError && error.cause.httpStatus === 404;
-
 /**
- * The wait before the sync asks again when `error` is a refusal of the Amadeus buckets (the rate limiter's
- * `429 RATE_LIMITED`, whose cause says how long until a token is free): the buckets' own wait in milliseconds, not the
- * whole seconds of `Retry-After`, and at least BOOKING_SYNC_MIN_RATE_LIMIT_WAIT_MS. `undefined` for anything else,
- * Amadeus's own `429` included (an answer of Amadeus, recorded as before).
+ * The wait before the sync asks again after a read the supplier's rate limit refused: the wait Read order answers
+ * with `unavailable` (`retryAfterMs`; for Amadeus the buckets' own wait in milliseconds, not the whole seconds of
+ * `Retry-After`, of the rate limiter's `429 RATE_LIMITED`), at least BOOKING_SYNC_MIN_RATE_LIMIT_WAIT_MS. `undefined`
+ * when the read failed otherwise, Amadeus's own `429` included (an answer of Amadeus, recorded as before). Since
+ * OBE-134 the adapter reads the refusal (read-order-call.ts `rateLimitWaitMs`); the sync keeps its shortest wait.
  */
-export function bucketWaitMs(error: unknown): number | undefined {
-  if (
-    !isAppError(error) ||
-    error.code !== "RATE_LIMITED" ||
-    !(error.cause instanceof AmadeusRateLimitedError)
-  ) {
-    return undefined;
-  }
-  return Math.max(BOOKING_SYNC_MIN_RATE_LIMIT_WAIT_MS, Math.ceil(error.cause.retryAfterMs));
+export function bucketWaitMs(retryAfterMs: number | undefined): number | undefined {
+  return retryAfterMs === undefined
+    ? undefined
+    : Math.max(BOOKING_SYNC_MIN_RATE_LIMIT_WAIT_MS, Math.ceil(retryAfterMs));
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 
-/** The API code of a failed read: an AppError's code (404 as ORDER_NOT_FOUND), `INTERNAL_ERROR` for anything else. */
-function readFailureCode(error: unknown): string {
-  if (isOrderNotFound(error)) {
-    return ORDER_NOT_FOUND;
-  }
-  return error instanceof AppError ? error.code : "INTERNAL_ERROR";
-}
+/** A signal nothing aborts: the engine gives Read order no deadline of its own (the adapter's applies). */
+const NO_DEADLINE: AbortSignal = new AbortController().signal;
 
-/** The Amadeus query of `query` (empty lists left out). */
-function amadeusQueryOf(query: RefreshQuery): { include?: "bags"[]; fareRules?: FareRuleType[] } {
-  return {
-    ...(query.include !== undefined && query.include.length > 0 ? { include: [...query.include] } : {}),
-    ...(query.fareRules !== undefined && query.fareRules.length > 0
-      ? { fareRules: [...query.fareRules] }
-      : {}),
-  };
+/**
+ * The neutral order's tickets in the form of the diff and the ticket rows (order-diff.ts, order-recorder.ts
+ * `ticketRows`): each ticket's details, which the adapter redacted, as its document.
+ */
+function ticketsOf(order: NeutralOrder): OrderTicket[] {
+  return order.tickets.map((ticket) => ({
+    documentType: ticket.documentType,
+    documentNumber: ticket.documentNumber,
+    documentStatus: ticket.documentStatus,
+    travelerId: ticket.travelerId,
+    segmentIds: ticket.segmentIds,
+    raw: ticket.details,
+  }));
 }
 
 /** A segment row to write, with its instants. */
@@ -673,7 +669,7 @@ export class BookingSyncService {
     private readonly repository: BookingSyncRepository,
     private readonly bookings: BookingsRepository,
     private readonly recorder: OrderRecorder,
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     private readonly outbox: OutboxService,
     private readonly alerts: StaffAlerts,
     private readonly ids: IdGenerator,
@@ -697,15 +693,15 @@ export class BookingSyncService {
       this.logger.debug({ bookingId, reason: claim }, "bookings.sync_skipped");
       return { outcome: "skipped", reason: claim };
     }
-    const context: AmadeusCallContext = {
+    const context: ReadOrderContext = {
       tenantId: tenant.id,
       environment: claim.environment,
       operation: BOOKING_SYNC_OPERATION,
       requestId,
       bookingId,
-      ...(claim.office === null ? {} : { orderOffice: claim.office }),
       // The sync can wait: it leaves the buckets' reserve to the calls a person waits for (step 2 of the header).
       priority: "background",
+      signal: NO_DEADLINE,
     };
     const request: RecordRequest = {
       operation: BOOKING_SYNC_OPERATION,
@@ -754,14 +750,14 @@ export class BookingSyncService {
    * this adds to, every round of the attempt together) past BOOKING_SYNC_RATE_LIMIT_BUDGET_MS; then answers the refusal.
    */
   private async readWaiting(
-    context: AmadeusCallContext,
+    context: ReadOrderContext,
     claim: SyncClaim,
     query: RefreshQuery,
     waits: { count: number; ms: number },
   ): Promise<OrderRead> {
     for (;;) {
       const read = await this.read(context, claim, query);
-      const wait = read.ok ? undefined : bucketWaitMs(read.error);
+      const wait = read.ok ? undefined : bucketWaitMs(read.retryAfterMs);
       if (wait === undefined || waits.ms + wait > BOOKING_SYNC_RATE_LIMIT_BUDGET_MS) {
         return read;
       }
@@ -793,7 +789,9 @@ export class BookingSyncService {
         id: row.id,
         environment: row.environment,
         orderId,
-        office: bookingOrderOffice(row),
+        supplier: row.supplier,
+        ownerOfficeId: row.ownerOfficeId,
+        queuingOfficeId: row.queuingOfficeId,
         version: row.version,
       };
     });
@@ -839,7 +837,9 @@ export class BookingSyncService {
           id: bookingId,
           environment: request.environment,
           orderId,
-          office: bookingOrderOffice(row),
+          supplier: row.supplier,
+          ownerOfficeId: row.ownerOfficeId,
+          queuingOfficeId: row.queuingOfficeId,
           version: row.version,
         } satisfies SyncClaim,
       } as const;
@@ -847,14 +847,14 @@ export class BookingSyncService {
     if (claim.kind !== "claimed") {
       return claim;
     }
-    const context: AmadeusCallContext = {
+    const context: ReadOrderContext = {
       tenantId: tenant.id,
       environment: request.environment,
       operation: request.operation,
       requestId: request.requestId,
       bookingId,
       ...(request.staffId === null || request.staffId === undefined ? {} : { staffId: request.staffId }),
-      ...(claim.claim.office === null ? {} : { orderOffice: claim.claim.office }),
+      signal: NO_DEADLINE,
     };
     const read = await this.read(context, claim.claim, request.query);
     if (!read.ok) {
@@ -884,35 +884,58 @@ export class BookingSyncService {
       return { kind: "superseded" };
     }
     this.logger.info({ bookingId, operation: request.operation, ...result.changes }, "bookings.refreshed");
-    return { kind: "refreshed", warnings: warningsOf(read.body["warnings"]) };
+    return { kind: "refreshed", warnings: read.answer.order.warnings };
   }
 
   // ---- Step 2: the read --------------------------------------------------------------------------------------------
 
-  private async read(context: AmadeusCallContext, claim: SyncClaim, query: RefreshQuery): Promise<OrderRead> {
+  /**
+   * Read order through the engine, with the claimed row's supplier as its source and the claim's order and offices as
+   * its query (OBE-134). The engine's answer is the outcome: `order`, `not_found` (`ORDER_NOT_FOUND`) or `unavailable`
+   * (its error's code, and the buckets' wait when they refused the read). What the engine throws (a row without a
+   * known source, a defect) is recorded as `INTERNAL_ERROR`, as a failed read was before the engine.
+   */
+  private async read(context: ReadOrderContext, claim: SyncClaim, query: RefreshQuery): Promise<OrderRead> {
+    const readQuery: ReadOrderQuery = {
+      supplierOrderRef: claim.orderId,
+      ownerOfficeId: claim.ownerOfficeId,
+      queuingOfficeId: claim.queuingOfficeId,
+      include: query.include ?? [],
+      fareRules: query.fareRules ?? [],
+    };
+    let answer: ReadOrderCallResult;
     try {
-      const reply = await this.amadeus.getFlightOrder(context, {
-        flightOrderId: claim.orderId,
-        query: amadeusQueryOf(query),
-      });
-      const body: unknown = reply.body;
-      const order = readCreatedOrder(body);
-      if (order === undefined || !isRecord(body)) {
-        this.logger.warn({ bookingId: claim.id }, "bookings.sync_order_unreadable");
-        return { ok: false, code: "SUPPLIER_ERROR" };
-      }
-      return { ok: true, order, body, supplierRequestId: reply.call.supplierRequestId };
+      answer = await this.engine.readOrder(context, { supplier: claim.supplier }, readQuery);
     } catch (error) {
-      const code = readFailureCode(error);
       if (!(error instanceof AppError)) {
-        // A bug, not an Amadeus answer: its name only (a message could quote what was read).
+        // A bug, not a supplier's answer: its name only (a message could quote what was read).
         this.logger.error(
           { bookingId: claim.id, error: error instanceof Error ? error.name : typeof error },
           "bookings.sync_read_error",
         );
       }
-      return { ok: false, code, ...(error instanceof Error ? { error } : {}) };
+      return {
+        ok: false,
+        code: error instanceof AppError ? error.code : "INTERNAL_ERROR",
+        ...(error instanceof Error ? { error } : {}),
+      };
     }
+    if (answer.outcome === "order") {
+      return { ok: true, answer };
+    }
+    if (answer.outcome === "not_found") {
+      return { ok: false, code: ORDER_NOT_FOUND, error: answer.error };
+    }
+    if (answer.call !== null) {
+      // The supplier answered, but not with an order the adapter could read.
+      this.logger.warn({ bookingId: claim.id }, "bookings.sync_order_unreadable");
+    }
+    return {
+      ok: false,
+      code: answer.error.code,
+      error: answer.error,
+      ...(answer.retryAfterMs === undefined ? {} : { retryAfterMs: answer.retryAfterMs }),
+    };
   }
 
   /** Records a failed read in `sync_error` (Booking.syncStatus `failed`), in a short transaction of its own. */
@@ -952,18 +975,20 @@ export class BookingSyncService {
       return { kind: "gone", reason: "not_claimable" };
     }
     const children = await this.bookings.children(trx, claim.id);
-    const { order } = read;
-    const orderSegments = orderSegmentsOf(order);
+    // The order as the adapter read and redacted it (OBE-134); the diff reads the statuses of its segments in the
+    // snapshot, and the cancellation by the airline is the adapter's word (`cancelled`).
+    const { order, cancelled } = read.answer;
+    const orderTickets = ticketsOf(order);
+    const orderSegments = orderSegmentsOf({ offers: order.offers, data: order.snapshot });
     const segments = diffSegments(children.segments, orderSegments);
-    const tickets = diffTickets(children.tickets, order.tickets);
-    const cancelled = cancelledByAirline(orderSegments);
+    const tickets = diffTickets(children.tickets, orderTickets);
     const upgrade = cancelled
       ? undefined
       : ticketUpgradeOf(
           booking.status,
           children.travelers.map((traveler) => traveler.amadeusTravelerId),
           children.tickets,
-          order.tickets,
+          orderTickets,
         );
 
     // Tickets.
@@ -985,7 +1010,7 @@ export class BookingSyncService {
 
     // Segments.
     const trip = await this.applySegments(trx, booking, segments, now);
-    await this.applyAssociatedRecords(trx, booking, children, order, now);
+    await this.applyAssociatedRecords(trx, booking, children, order.snapshot, now);
 
     // The booking.
     const scheduleChange = scheduleChangeOf(segments);
@@ -999,14 +1024,18 @@ export class BookingSyncService {
       scheduleChange !== undefined;
     const included = isRecord(details.orderIncluded) ? { ...details.orderIncluded } : {};
     if (request.query.include !== undefined && request.query.include.length > 0) {
-      included["bags"] = isRecord(read.body["included"]) ? (read.body["included"]["bags"] ?? {}) : {};
+      // The extra bags as the adapter redacted them (`{}` when the answer has none).
+      included["bags"] = read.answer.bags ?? {};
       included["bagsLoadedAt"] = now.toISOString();
     }
     if (request.query.fareRules !== undefined && request.query.fareRules.length > 0) {
       const fareRules: StoredFareRules = {
         loadedAt: now.toISOString(),
         types: [...request.query.fareRules],
-        offers: offerFareRulesOf(order.data),
+        offers: (read.answer.fareRules ?? []).map((offer) => ({
+          flightOfferId: offer.supplierOfferRef,
+          fareRules: offer.fareRules,
+        })),
       };
       included["fareRules"] = fareRules;
     }
@@ -1024,12 +1053,14 @@ export class BookingSyncService {
       trx,
       booking.id,
       {
-        order_snapshot: JSON.stringify(redactPayload(order.data)),
+        // The snapshot, the forms of identification (numbers cut to their last 4) and the extras as the adapter
+        // redacted them (OBE-134): this step redacts no order.
+        order_snapshot: JSON.stringify(order.snapshot),
         ...(order.dictionaries === undefined
           ? {}
           : { order_dictionaries: JSON.stringify(order.dictionaries) }),
-        order_included: JSON.stringify(redactPayload(included)),
-        form_of_identifications: JSON.stringify(maskedIdentifications(order.data["formOfIdentifications"])),
+        order_included: JSON.stringify(included),
+        form_of_identifications: JSON.stringify(order.formsOfIdentification ?? []),
         sync_changes: JSON.stringify(changes),
         last_synced_at: now,
         sync_error: null,
@@ -1080,7 +1111,7 @@ export class BookingSyncService {
         summary: "E-tickets issued.",
         data: { tickets: tickets.added.map((ticket) => ticket.documentNumber), via: request.operation },
         visibleToCustomer: true,
-        supplierRequestId: read.supplierRequestId,
+        supplierRequestId: read.answer.call.supplierRequestId,
       });
     }
     if (cancelled) {
@@ -1092,7 +1123,7 @@ export class BookingSyncService {
         summary: `The airline cancelled booking ${booking.reference}.`,
         data: { cancelledBy: "airline", via: request.operation },
         visibleToCustomer: true,
-        supplierRequestId: read.supplierRequestId,
+        supplierRequestId: read.answer.call.supplierRequestId,
       });
       const settings = await this.bookings.settings(trx);
       await this.cancellationEmail(trx, tenant, booking, children, settings);
@@ -1116,7 +1147,7 @@ export class BookingSyncService {
         summary: scheduleChange.summary,
         data: { ...scheduleChange.data, via: request.operation },
         visibleToCustomer: scheduleChange.visibleToCustomer,
-        supplierRequestId: read.supplierRequestId,
+        supplierRequestId: read.answer.call.supplierRequestId,
       });
     }
     return {
@@ -1274,12 +1305,15 @@ export class BookingSyncService {
     };
   }
 
-  /** The order's associated records the booking does not have yet (an airline locator that appeared after booking). */
+  /**
+   * The order's associated records the booking does not have yet (an airline locator that appeared after booking), as
+   * the snapshot holds them (`orderRecordsOf`, with the stored records' rules).
+   */
   private async applyAssociatedRecords(
     trx: TenantTransaction,
     booking: BookingRow,
     children: BookingChildren,
-    order: CreatedOrder,
+    snapshot: NeutralOrder["snapshot"],
     now: Date,
   ): Promise<void> {
     const key = (record: { readonly reference: string; readonly originSystemCode: string }) =>
@@ -1288,7 +1322,7 @@ export class BookingSyncService {
     const hasPrimary = children.associatedRecords.some((record) => record.isPrimary);
     await this.bookings.insertAssociatedRecords(
       trx,
-      orderRecordsOf(order.data)
+      orderRecordsOf(snapshot)
         .filter((record) => !known.has(key(record)))
         .map((record) => ({
           id: this.ids.newId("bar"),

@@ -52,6 +52,7 @@ import type { Booking } from "../bookings/order-recorder";
 import type { StaffPermission } from "../common/auth/roles";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import { invalidCursor } from "../reference/reference.mapper";
+import { orderSnapshotReaderOf } from "../supply/readers";
 import type {
   ConsoleBookingDetailsRow,
   ConsoleBookingFilters,
@@ -429,14 +430,22 @@ export { maskedIdentifications };
 
 /**
  * The stored order as staff see it (see the file header): the snapshot through the shared redactor, net prices and
- * every element kept, form of identification numbers cut; `null` without a snapshot with an order id.
+ * every element kept, form of identification numbers cut; `null` without a snapshot that names an order. `supplier`
+ * is the booking's (`bookings.supplier`): the snapshot reader of that supplier names the order (supply/readers
+ * `orderSnapshotReaderOf`; OBE-134). A supplier without a reader is an internal error, never read with another reader,
+ * and a snapshot that reader cannot read (another supplier's) shows no order.
  */
-export function consoleOrderOf(snapshot: unknown, dictionaries: unknown): BookingAmadeus | null {
+export function consoleOrderOf(
+  snapshot: unknown,
+  dictionaries: unknown,
+  supplier: string,
+): BookingAmadeus | null {
+  const reader = orderSnapshotReaderOf(supplier);
   if (!isRecord(snapshot)) {
     return null;
   }
   const data = structuredClone(redactPayload(snapshot));
-  const flightOrderId = text(data["id"]);
+  const flightOrderId = reader.orderRefOf(data);
   if (flightOrderId === undefined) {
     return null;
   }

@@ -9,6 +9,17 @@
 // - The calls, one member per action: Search, with its pure `prepare` step (a prepared request, `skipped` with a
 //   reason, or a request problem) and `send`; and Price. The booking actions get their members in phase E (plan §6).
 //
+// 2026-11-29 (OBE-134; plan key E3-11): Read order joins the calls, for the booking sync and the refreshes: `read`
+// answers `order` with the neutral order of orders.ts, already redacted, and whether the supplier cancelled it;
+// `not_found` when the supplier no longer has the order; `unavailable` for any other failure, with the public error
+// and, when the supplier's rate limit refused the read, how long until it lets one through. And the readers gain the
+// reader of a booking's stored order snapshot (`bookings.order_snapshot`), which src/supply/readers/ looks up by the
+// booking's supplier. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where
+// the owner may change it: the names `ReadOrderCall` and its `read`, `ReadOrderContext` with `bookingId` and
+// `priority`, `ReadOrderQuery` and its members, `ReadOrderCallResult` with `cancelled`, `bags`, `fareRules` and
+// `retryAfterMs`, `StoredOrderReader` with `readOffers` and `orderRefOf`, `StoredOrderOffer`, and the readers' member
+// `order`.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -26,7 +37,8 @@ import type {
   NeutralPricingReply,
   OfferContentType,
 } from "./offers";
-import type { PriceOutcome, SearchOutcome } from "./outcomes";
+import type { NeutralOrder } from "./orders";
+import type { PriceOutcome, ReadOrderOutcome, SearchOutcome } from "./outcomes";
 
 type Schemas = components["schemas"];
 
@@ -62,12 +74,33 @@ export interface StoredPricedOfferReader {
   ): NeutralConfirmedOffer[] | undefined;
 }
 
+/** One offer of a stored order snapshot: the snapshot's own entry, and its reading. */
+export interface StoredOrderOffer {
+  /** The entry as the snapshot holds it, opaque. */
+  readonly payload: unknown;
+  /** The neutral offer of the entry; `undefined` when it cannot be read. */
+  readonly offer: NeutralOffer | undefined;
+}
+
+/**
+ * Reads a booking's stored order snapshot (`bookings.order_snapshot`) back. A reader never reads another supplier's
+ * snapshot: one that is not of its supplier's form has no offers and names no order.
+ */
+export interface StoredOrderReader {
+  /** The snapshot's offers in its order, each with its reading; none when the snapshot holds none. */
+  readOffers(snapshot: unknown): readonly StoredOrderOffer[];
+  /** The supplier's order reference that the snapshot names, or `undefined` when it names none. */
+  orderRefOf(snapshot: unknown): string | undefined;
+}
+
 /** The pure readers of one supplier's stored data, usable without injection. */
 export interface SupplierReaders {
   /** The supplier whose rows these readers read (the rows' `supplier`). */
   readonly supplier: string;
   readonly offer: StoredOfferReader;
   readonly pricedOffer: StoredPricedOfferReader;
+  /** The reader of a booking's stored order snapshot (OBE-134). */
+  readonly order: StoredOrderReader;
 }
 
 // ---- Calls ---------------------------------------------------------------------------------------------------------
@@ -225,10 +258,76 @@ export interface PriceCall {
   send(context: SupplyCallContext, query: PriceQuery): Promise<PriceCallResult>;
 }
 
+/** Who reads an order: the interface's context, the booking it belongs to, and whether a person waits for it. */
+export interface ReadOrderContext extends SupplyCallContext {
+  /** `bkg_…`: the booking whose order is read; the call log names it. */
+  readonly bookingId: string;
+  /**
+   * `background` for a read that can wait (the booking sync's): it leaves the supplier's rate reserve to the calls a
+   * person waits for. `interactive` when absent.
+   */
+  readonly priority?: "interactive" | "background" | undefined;
+}
+
+/** What Read order reads: the booking's order and what its answer must include. */
+export interface ReadOrderQuery {
+  /** The supplier's reference of the order (`bookings.supplier_order_ref`). */
+  readonly supplierOrderRef: string;
+  /** The booking's offices of the order (`bookings.owner_office_id`, `queuing_office_id`); `null` when unknown. */
+  readonly ownerOfficeId: string | null;
+  readonly queuingOfficeId: string | null;
+  /** The extras whose options the answer includes: the extra bags. */
+  readonly include: readonly "bags"[];
+  /** The fare rules the answer includes, of these types (the contract's rebooking and refund rules). */
+  readonly fareRules: readonly ("rebooks" | "refunds")[];
+}
+
+/** The fare rules of one offer of an order, as the supplier gives them, redacted. */
+export interface OrderOfferFareRules {
+  readonly supplierOfferRef: string;
+  readonly fareRules: Readonly<Record<string, unknown>>;
+}
+
+/** The answer of Read order. */
+export type ReadOrderCallResult =
+  | {
+      readonly outcome: Extract<ReadOrderOutcome, "order">;
+      /** The order, redacted by the adapter: what the booking stores of it. */
+      readonly order: NeutralOrder;
+      /** True when the supplier cancelled the order: every segment of it is cancelled. */
+      readonly cancelled: boolean;
+      /** The options of extra bags, as the supplier gives them, redacted, when the query asked for them. */
+      readonly bags?: unknown;
+      /** The fare rules of the order's offers, when the query asked for them; none for an offer without. */
+      readonly fareRules?: readonly OrderOfferFareRules[] | undefined;
+      readonly call: SupplyCallRecord;
+    }
+  | {
+      readonly outcome: Extract<ReadOrderOutcome, "not_found">;
+      /** The supplier's answer as the public error. */
+      readonly error: AppError;
+      readonly call: SupplyCallRecord | null;
+    }
+  | {
+      readonly outcome: Extract<ReadOrderOutcome, "unavailable">;
+      /** The public error the caller answers when it must fail. */
+      readonly error: AppError;
+      /** How long until the supplier's rate limit lets a read through, when it is what refused this one. */
+      readonly retryAfterMs?: number | undefined;
+      readonly call: SupplyCallRecord | null;
+    };
+
+/** Read order: one read of a booking's order at its supplier. */
+export interface ReadOrderCall {
+  read(context: ReadOrderContext, query: ReadOrderQuery): Promise<ReadOrderCallResult>;
+}
+
 /** The calls of an adapter, one member per action. */
 export interface SupplierCalls<Prepared> {
   readonly search: SearchCall<Prepared>;
   readonly price: PriceCall;
+  /** Read order (OBE-134). */
+  readonly readOrder: ReadOrderCall;
 }
 
 /** An adapter: the supplier it serves, its capability declaration, its readers and its calls. */

@@ -67,6 +67,17 @@
 // Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it:
 // `PriceSupplement` and its member `storedRequest`, `PriceAnswer`, `PriceCallContext` with `bookingId`, and no deadline
 // of the engine's own for Price.
+//
+// Read order through the engine (OBE-134; plan §4.1, the row "Read order", plan key E3-11): Read order joined the
+// adapter interface (`readOrder`), and `readOrder` here runs it for the booking sync and the refreshes
+// (bookings/booking-sync.service.ts) with the source its caller read from the booking row, so a row without a known
+// source is refused before any hook or call (`unknown-source-refused`). Its hooks observe at both points, as `run`'s
+// do: they get the query and, after the call, the outcome, read-only; nothing they return is applied, and a failing
+// hook writes `supply.hook_failed` while the read goes on. The engine gives the read no deadline of its own: the
+// adapter's (for Amadeus the client's timeout) applies, and the caller's signal is never aborted. `run("readOrder")`
+// still runs the step of an adapter that gives one (`steps`; the fake's), for OBE-114's tests. Proposed (lead), made
+// after the owner's go for wave 75 and named in the wave's report, where the owner may change it: the method
+// `readOrder`, the hooks' input of the query as the booking action's `request`, and no deadline of the engine's own.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -77,6 +88,10 @@ import type {
   PriceCall,
   PriceCallResult,
   PriceQuery,
+  ReadOrderCall,
+  ReadOrderCallResult,
+  ReadOrderContext,
+  ReadOrderQuery,
   SearchCall,
   SearchCallResult,
   SearchPreparation,
@@ -262,6 +277,8 @@ export type BookingSteps = { readonly [A in BookingAction]?: BookingStep<A> };
 export interface EngineCalls {
   readonly search?: TimedSearchCall;
   readonly price?: PriceCall;
+  /** Read order (OBE-134). */
+  readonly readOrder?: ReadOrderCall;
   readonly steps?: BookingSteps;
 }
 
@@ -683,6 +700,37 @@ export class SupplyEngine {
       ),
     };
     return { ...result, pricedOffer };
+  }
+
+  // ---- Read order ------------------------------------------------------------------------------------------------
+
+  /** Read order: the source of the booking's row, its observing hooks and the adapter's Read order call. */
+  async readOrder(
+    context: ReadOrderContext,
+    row: RowSource,
+    query: ReadOrderQuery,
+  ): Promise<ReadOrderCallResult> {
+    const { source, adapter } = routeByRow(this.directory, row);
+    const { readOrder } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof readOrder?.read !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no read order call`);
+    }
+    const action = "readOrder" as const;
+    const call = hookCall(context);
+    const requestView = once(() => readOnlyCopy(query) as DeepReadonly<BookingRequest>);
+    await this.observe(action, "pre-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView() }),
+    );
+    const answer = await readOrder.read(context, query);
+    if (!isOutcomeOf(action, answer?.outcome)) {
+      throw new Error(
+        `The read order call of ${JSON.stringify(source.supplier)} answered no readOrder outcome`,
+      );
+    }
+    await this.observe(action, "post-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView(), outcome: answer.outcome }),
+    );
+    return answer;
   }
 
   // ---- Booking actions -------------------------------------------------------------------------------------------

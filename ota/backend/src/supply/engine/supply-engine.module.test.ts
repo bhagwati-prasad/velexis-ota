@@ -13,11 +13,11 @@ import { FakeAdapter, fakeCallContext, fakeOffer } from "../../../test/supply/fa
 import { APP_DIR } from "../../config";
 import { SUPPLY_ACTIONS, type SearchQuery } from "../interface";
 import { SupplyRegistry, type SupplySource } from "../registry/supply-registry";
-import { SupplyModule } from "../supply.module";
+import { SupplyModule, SupplyWorkerModule } from "../supply.module";
 import { HOOKS } from "./actions";
 import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS } from "./hooks";
 import { SupplyEngine } from "./supply-engine";
-import { SupplyEngineModule } from "./supply-engine.module";
+import { SupplyEngineModule, SupplyEngineWorkerModule } from "./supply-engine.module";
 
 const ENGINE_DIR = join(APP_DIR, "src", "supply", "engine");
 
@@ -69,6 +69,15 @@ describe("SupplyEngineModule", () => {
     expect(Reflect.getMetadata("imports", SupplyEngineModule)).toEqual([SupplyModule]);
     expect(Reflect.getMetadata("exports", SupplyEngineModule)).toEqual([SupplyEngine]);
     expect(Reflect.getMetadata("exports", SupplyModule)).toEqual([SupplyRegistry]);
+  });
+
+  it("[OBE-134] has a worker twin on the worker's supply module, with the same providers, exporting the engine", () => {
+    expect(Reflect.getMetadata("imports", SupplyEngineWorkerModule)).toEqual([SupplyWorkerModule]);
+    expect(Reflect.getMetadata("providers", SupplyEngineWorkerModule)).toEqual(
+      Reflect.getMetadata("providers", SupplyEngineModule),
+    );
+    expect(Reflect.getMetadata("exports", SupplyEngineWorkerModule)).toEqual([SupplyEngine]);
+    expect(Reflect.getMetadata("exports", SupplyWorkerModule)).toEqual([SupplyRegistry]);
   });
 
   it("binds no handler: no hook point of any action has one (step 6)", async () => {

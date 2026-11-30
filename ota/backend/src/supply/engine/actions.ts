@@ -67,7 +67,11 @@ export interface ActionPolicy<A extends SupplyAction> {
   readonly money: boolean;
 }
 
-/** The actions whose step has no member in the adapter interface yet (phase E adds them): all but Search and Price. */
+/**
+ * The actions whose step has no member in the adapter interface yet (phase E adds them): all but Search and Price.
+ * 2026-11-29 (OBE-134): Read order has its member since (`readOrder`, run by the engine's `readOrder`); it stays in
+ * this list, the money and servicing actions of the table, and `run` still takes an adapter's step for it.
+ */
 export const BOOKING_ACTIONS = Object.freeze([
   "createOrder",
   "findOrder",

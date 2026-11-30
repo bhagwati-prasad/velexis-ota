@@ -681,7 +681,7 @@
     "term": "Booking sync",
     "aliases": ["booking.sync", "bookings.sync_scan"],
     "category": "travel",
-    "definition": "The OTA worker's periodic re-read of live bookings from Amadeus Flight Order Management (`bookings.sync_scan`, then one `booking.sync` per booking): a booking is due when last synced 6 hours ago or more, or 1 hour when it still waits for tickets within 24 hours of its ticketing deadline, oldest first. It records schedule changes, issued tickets and airline cancellations. Since OBE-126 the scan takes only the bookings of the suppliers it serves (`BOOKING_SYNC_SUPPLIERS`, Amadeus alone today), so a booking of a supplier without an adapter is never synced.",
+    "definition": "The OTA worker's periodic re-read of live bookings from Amadeus Flight Order Management (`bookings.sync_scan`, then one `booking.sync` per booking): a booking is due when last synced 6 hours ago or more, or 1 hour when it still waits for tickets within 24 hours of its ticketing deadline, oldest first. It records schedule changes, issued tickets and airline cancellations. Since OBE-126 the scan takes only the bookings of the suppliers it serves (`BOOKING_SYNC_SUPPLIERS`, Amadeus alone today), so a booking of a supplier without an adapter is never synced. Since OBE-134 it reads the order through the ingestion engine's Read order (`order`, `not_found`, `unavailable`) with the booking's supplier, and stores the snapshot the adapter redacted.",
     "apps": ["ota-api"],
     "related": ["booking", "fan-out", "reconciliation", "ota-queue", "ticketing-status"],
     "see": ["ota/backend/src/bookings/booking-sync.service.ts"],

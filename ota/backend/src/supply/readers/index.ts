@@ -26,9 +26,24 @@
 // a reader is an internal error, never read with another reader. Proposed (lead), made after the owner's go for wave 74
 // and named in the wave's report, where the owner may change it: the name `pricedOfferReaderOf` and its refusal as a
 // plain `Error` with the message below.
+//
+// 2026-11-29 (OBE-134): the readers of booking snapshots joined. A booking's stored order snapshot
+// (`bookings.order_snapshot`) is read by the snapshot reader of the booking's `supplier` (`orderSnapshotReaderOf`):
+// `snapshotOffersOf` and `customerOrderOf` of bookings/bookings.mapper.ts and `consoleOrderOf` of
+// console/console-bookings.mapper.ts take the booking's supplier from their callers, with no default. A supplier
+// without a reader is an internal error, never read with another reader, and a reader reads no other supplier's
+// snapshot: one that is not of its form has no offers and names no order. Proposed (lead), made after the owner's go
+// for wave 75 and named in the wave's report, where the owner may change it: the name `orderSnapshotReaderOf` and its
+// refusal as a plain `Error` with the message below.
 import { AMADEUS_OFFER_READER } from "../adapters/amadeus/offer-reader";
+import { AMADEUS_ORDER_SNAPSHOT_READER } from "../adapters/amadeus/order-reader";
 import { AMADEUS_PRICED_OFFER_READER } from "../adapters/amadeus/priced-offer-reader";
-import type { NeutralOffer, StoredOfferReader, StoredPricedOfferReader } from "../interface";
+import type {
+  NeutralOffer,
+  StoredOfferReader,
+  StoredOrderReader,
+  StoredPricedOfferReader,
+} from "../interface";
 
 /** The supplier an Amadeus row names: the default of the rows' `supplier` (OBE-113). */
 export const AMADEUS_SUPPLIER = "amadeus";
@@ -41,6 +56,11 @@ const OFFER_READERS: ReadonlyMap<string, StoredOfferReader> = new Map([
 /** Supplier → the pure reader of its priced offers' answers. */
 const PRICED_OFFER_READERS: ReadonlyMap<string, StoredPricedOfferReader> = new Map([
   [AMADEUS_SUPPLIER, AMADEUS_PRICED_OFFER_READER],
+]);
+
+/** Supplier → the pure reader of its bookings' stored order snapshots. */
+const ORDER_SNAPSHOT_READERS: ReadonlyMap<string, StoredOrderReader> = new Map([
+  [AMADEUS_SUPPLIER, AMADEUS_ORDER_SNAPSHOT_READER],
 ]);
 
 /** The offer reader of `supplier`; a supplier without one is an internal error, never read with another reader. */
@@ -83,6 +103,18 @@ export function pricedOfferReaderOf(supplier: string): StoredPricedOfferReader {
   const reader = PRICED_OFFER_READERS.get(supplier);
   if (reader === undefined) {
     throw new Error(`no priced-offer reader reads the supplier ${JSON.stringify(supplier)}`);
+  }
+  return reader;
+}
+
+/**
+ * The reader of the stored order snapshots of `supplier`'s bookings (`bookings.supplier`); a supplier without one is
+ * an internal error, never read with another reader.
+ */
+export function orderSnapshotReaderOf(supplier: string): StoredOrderReader {
+  const reader = ORDER_SNAPSHOT_READERS.get(supplier);
+  if (reader === undefined) {
+    throw new Error(`no order snapshot reader reads the supplier ${JSON.stringify(supplier)}`);
   }
   return reader;
 }

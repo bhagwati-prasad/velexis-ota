@@ -26,7 +26,7 @@ import { invalidCursor } from "../reference/reference.mapper";
 import type { CancellationFacts } from "./cancellation-state";
 import { distribute, sellingAmadeusOffer, type ParsedOffer } from "../shopping/offers.mapper";
 import { fareRuleSummaryOf } from "../shopping/priced-offers.mapper";
-import { AMADEUS_SUPPLIER, amadeusOfferReader } from "../supply/readers";
+import { orderSnapshotReaderOf } from "../supply/readers";
 import type {
   BookingAncillaryRow,
   BookingDocumentRow,
@@ -320,34 +320,32 @@ function withoutRefundingPreview(fareRules: unknown): unknown {
 
 /**
  * The stored order as customer scope sees it (see the file header), or `null` when there is none or one of its offers
- * cannot be read (its markup could not be folded in). `supplier` is the booking's, as the caller knows it: the Amadeus
- * offer reader reads the offers behind its guard, and another supplier's order is an internal error (OBE-118). A caller
- * that names none reads an Amadeus order, until bookings carry their source (OBE-125) and OBE-134 reads a snapshot
- * through the reader of its booking's supplier. Proposed (lead), made after the owner's go for wave 73 and named in
- * the wave's report, where the owner may change it: `amadeus` as the default. 2026-11-29: accepted with the owner's go
- * for wave 74 ("keep the proposals").
+ * cannot be read (its markup could not be folded in). `supplier` is the booking's (`bookings.supplier`), as the caller
+ * knows it: the snapshot is read by the snapshot reader of that supplier (supply/readers `orderSnapshotReaderOf`;
+ * OBE-134), which names its order and reads its offers. A supplier without a reader is an internal error, never read
+ * with another reader, and a snapshot that reader cannot read (another supplier's) shows no order. Until OBE-134 a
+ * caller that named no supplier read an Amadeus order (OBE-118's default); the callers name the booking's now, and
+ * the default is gone.
  */
-export function customerOrderOf(
-  input: CustomerOrderInput,
-  supplier: string = AMADEUS_SUPPLIER,
-): BookingAmadeus | null {
-  const reader = amadeusOfferReader(supplier);
+export function customerOrderOf(input: CustomerOrderInput, supplier: string): BookingAmadeus | null {
+  const reader = orderSnapshotReaderOf(supplier);
   if (!isRecord(input.snapshot)) {
     return null;
   }
   const data = structuredClone(redactPayload(input.snapshot));
-  const flightOrderId = text(data["id"]);
-  const offers = Array.isArray(data["flightOffers"]) ? data["flightOffers"] : [];
-  if (flightOrderId === undefined || offers.length === 0) {
+  const flightOrderId = reader.orderRefOf(data);
+  const read = reader.readOffers(data);
+  if (flightOrderId === undefined || read.length === 0) {
     return null;
   }
+  const offers: unknown[] = [];
   const parsed: ParsedOffer[] = [];
-  for (const offer of offers) {
-    const reading = reader.readOffer(offer);
-    if (reading === undefined) {
+  for (const { payload, offer } of read) {
+    if (offer === undefined) {
       return null;
     }
-    parsed.push(reading);
+    offers.push(payload);
+    parsed.push(offer);
   }
   const shares = distribute(
     new Money(input.markupAmount),
@@ -676,18 +674,16 @@ export function orderRecordsOf(data: unknown): OrderRecord[] {
 }
 
 /**
- * The offers of a stored order snapshot that can be read. `supplier` is the booking's, as the caller knows it: the
- * Amadeus offer reader reads them behind its guard, and another supplier's snapshot is an internal error (OBE-118). A
- * caller that names none reads an Amadeus snapshot, until bookings carry their source (OBE-125) and OBE-134 reads a
- * snapshot through the reader of its booking's supplier. Proposed (lead), made after the owner's go for wave 73 and
- * named in the wave's report, where the owner may change it: `amadeus` as the default. 2026-11-29: accepted with the
- * owner's go for wave 74 ("keep the proposals").
+ * The offers of a stored order snapshot that can be read, in its order. `supplier` is the booking's
+ * (`bookings.supplier`), as the caller knows it: the snapshot reader of that supplier reads them (supply/readers
+ * `orderSnapshotReaderOf`; OBE-134). A supplier without a reader is an internal error, never read with another reader,
+ * and a snapshot that reader cannot read (another supplier's) has no offers. Until OBE-134 a caller that named no
+ * supplier read an Amadeus snapshot (OBE-118's default); the callers name the booking's now, and the default is gone.
  */
-export function snapshotOffersOf(snapshot: unknown, supplier: string = AMADEUS_SUPPLIER): ParsedOffer[] {
-  const reader = amadeusOfferReader(supplier);
-  return (isRecord(snapshot) ? records(snapshot["flightOffers"]) : []).flatMap(
-    (offer) => reader.readOffer(offer) ?? [],
-  );
+export function snapshotOffersOf(snapshot: unknown, supplier: string): ParsedOffer[] {
+  return orderSnapshotReaderOf(supplier)
+    .readOffers(snapshot)
+    .flatMap(({ offer }) => offer ?? []);
 }
 
 // ---- Tickets, ancillaries, refunds, documents, cancellation --------------------------------------------------------
