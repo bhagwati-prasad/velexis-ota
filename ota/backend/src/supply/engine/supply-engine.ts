@@ -11,6 +11,8 @@
 //   4. Post-action hooks, once per supplier result.
 //   5. For Search, post-merge hooks, once on the merged list: every source's kept offers, the sources in the
 //      registry's order. The merge itself (shares, limit, duplicates) is OBE-116's and OBE-117's, at this point.
+//      2026-11-30 (OBE-116): the merge (merge.ts: one currency, the shares and the limit) runs at this point before
+//      the post-merge hooks, which get the merged list.
 //
 // The action table (actions.ts) says what each hook point may do; hooks.ts types the inputs and results, and checks.ts
 // checks each result against its row. With no handler bound at a point the engine builds no hook input and changes
@@ -78,6 +80,21 @@
 // still runs the step of an adapter that gives one (`steps`; the fake's), for OBE-114's tests. Proposed (lead), made
 // after the owner's go for wave 75 and named in the wave's report, where the owner may change it: the method
 // `readOrder`, the hooks' input of the query as the booking action's `request`, and no deadline of the engine's own.
+//
+// The merge of a search (OBE-116; plan §4.1, plan key E2-09; merge.ts says how it works):
+//   - The one-currency rule before any call: a source whose adapter declares currencies (`searchLimits.currencies`,
+//     read through the registry's adapter look-up) without the search's currency is not prepared and not called; the
+//     plan holds it as `skipped` with the reason `currency` (the interface's skip reason), and the search answers it
+//     so, with no call record. A source that declares `any` (Amadeus, the fake) is prepared as before.
+//   - The merge at post-merge: the sources that answered, each with its kept offers, are merged under the limit that
+//     the caller gives `search` (SearchesService: what the search asks for, bounded as the adapter's request is) with
+//     the settings' defaults (equal shares). The post-merge hooks get the merged list, and the answer carries what the
+//     merge kept and dropped of each source that answered (`merge`). The sources' own answers keep what they answered,
+//     so a source's offers received are still counted from its answer. Without a limit the merge keeps every offer in
+//     the search's currency.
+// Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
+// the skip for the currency in the plan, before `prepare` (so a source that is not called answers no request problem
+// either); `search`'s fourth parameter `limit`; the answer's member `merge`; the merge before the post-merge hooks.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -125,6 +142,7 @@ import {
   type MergedHookOffer,
   type PriceRequestView,
 } from "./hooks";
+import { DEFAULT_MERGE_SETTINGS, mergeOffers, quotesCurrency, type SourceMerge } from "./merge";
 import { routeByRow, type RowSource, type SourceDirectory } from "./routing";
 
 /** The error log event of a failing hook (the lead's ruling S12). */
@@ -238,6 +256,11 @@ export type SearchAnswer =
       readonly sources: readonly SearchSourceAnswer[];
       /** The merged offers after the post-merge hooks. */
       readonly offers: readonly MergedOffer[];
+      /**
+       * What the merge kept and dropped of each source that answered, in the registry's order (merge.ts), before the
+       * post-merge hooks; absent in a search refused or failed closed.
+       */
+      readonly merge?: readonly SourceMerge[];
     };
 
 /**
@@ -378,7 +401,7 @@ export class SupplyEngine {
     const planned: Array<{ source: SupplySource; preparation: PlannedPreparation }> = [];
     const preparations: PlannedPreparation[] = [];
     for (const source of [...sources, ...notOn]) {
-      const preparation = this.searchCallOf(source).prepare(query);
+      const preparation = this.preparationOf(source, this.searchCallOf(source), query);
       if (preparation.kind === "problem") {
         return { kind: "problem", problem: preparation.problem };
       }
@@ -392,13 +415,15 @@ export class SupplyEngine {
 
   /**
    * Search: every source of the registry that is on, each through its pre-action, step and post-action hooks, each
-   * with its own deadline. With a `plan` (`prepareSearch`) the plan's sources and preparations are used, and no
+   * with its own deadline, then the merge under `limit` (merge.ts; every offer in the search's currency without one)
+   * and the post-merge hooks. With a `plan` (`prepareSearch`) the plan's sources and preparations are used, and no
    * `prepare` runs again.
    */
   async search(
     context: SupplyCallContext,
     query: SearchQuery,
     plan?: Extract<SearchPlan, { kind: "planned" }>,
+    limit: number = Number.POSITIVE_INFINITY,
   ): Promise<SearchAnswer> {
     const sources =
       plan === undefined
@@ -422,7 +447,7 @@ export class SupplyEngine {
         continue;
       }
       const search = calls.get(source) as TimedSearchCall;
-      const preparation = planned.get(source) ?? search.prepare(query);
+      const preparation = planned.get(source) ?? this.preparationOf(source, search, query);
       if (preparation.kind === "problem") {
         return { kind: "problem", source, problem: preparation.problem };
       }
@@ -474,14 +499,36 @@ export class SupplyEngine {
     }
 
     const ordered = sources.map((source) => answers.get(source) as SearchSourceAnswer);
-    const merged: MergedOffer[] = ordered.flatMap((answer) =>
-      answer.outcome === "ok" ? answer.offers.map((offer) => ({ ...offer, source: answer.source })) : [],
+    // The merge (merge.ts) of the sources that answered: a source that failed, timed out or was skipped gets no share.
+    const merged = mergeOffers(
+      ordered.filter(answered).map((answer) => ({
+        source: answer.source,
+        offers: answer.outcome === "ok" ? answer.offers : [],
+      })),
+      { limit, currency: query.currency },
+      DEFAULT_MERGE_SETTINGS,
     );
-    const merge = await this.searchPostMerge(call, queryView, merged);
+    const merge = await this.searchPostMerge(call, queryView, merged.offers);
     if (merge.kind === "closed") {
       return closedSearch(sources, merge.closing, callRecords);
     }
-    return { kind: "searched", sources: ordered, offers: merge.value };
+    return { kind: "searched", sources: ordered, offers: merge.value, merge: merged.counts };
+  }
+
+  /**
+   * What a source's `prepare` answers for `query`, or `skipped` with the reason `currency`, without `prepare`, when the
+   * source's adapter declares currencies without the search's (the one-currency rule, merge.ts).
+   */
+  private preparationOf(
+    source: Pick<SupplySource, "supplier">,
+    search: TimedSearchCall,
+    query: SearchQuery,
+  ): SearchPreparation<unknown> {
+    const { capabilities } = this.directory.adapter(source.supplier);
+    if (!quotesCurrency(capabilities.searchLimits, query.currency)) {
+      return { kind: "skipped", reason: "currency" };
+    }
+    return search.prepare(query);
   }
 
   private async searchPreAction(

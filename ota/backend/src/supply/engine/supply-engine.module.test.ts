@@ -158,6 +158,7 @@ describe("the engine's imports (X-060)", () => {
       "checks.ts",
       "hooks.ts",
       "index.ts",
+      "merge.ts",
       "routing.ts",
       "supply-engine.module.ts",
       "supply-engine.ts",

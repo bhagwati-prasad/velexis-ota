@@ -19,7 +19,9 @@
 //      `maxPrice` per traveller (selling) and offers that cannot be read or priced, keeps at most 250, computes the
 //      best scores, facets and highlights, inserts the `flight_offers` rows with their source (Amadeus, OBE-113) and
 //      completes the search (`expires_at = now + offer_ttl_minutes`). When it fails the row is marked `failed` too:
-//      none stays `pending`;
+//      none stays `pending`. 2026-11-30 (OBE-116): the offers it prices are the engine's merged list, which holds
+//      offers in the search's currency only and at most the search's limit (`mergeLimitOf`), each source within its
+//      share; with one source that is the source's list cut at the limit, as before;
 //   5. the answer is the search with the first page (resultOptions: limit, sort, view) read back like listResults.
 //
 // Reads: a search is readable in the request's environment only; a search bound to a customer only by that customer
@@ -489,7 +491,7 @@ export class SearchesService {
     const started = performance.now();
     let answer: SearchAnswer;
     try {
-      answer = await this.engine.search(context, prepared.query, prepared.plan);
+      answer = await this.engine.search(context, prepared.query, prepared.plan, mergeLimitOf(prepared.query));
     } catch (error) {
       await this.fail(searchId, error, Math.round(performance.now() - started), "search.failed", []);
       throw error;
@@ -600,12 +602,16 @@ export class SearchesService {
       readonly position: number | null;
       readonly source: SupplySource;
     }> = [];
-    // Offers that could not be read, that came twice from one source, or in another currency (no conversion).
-    let unreadable = answering.reduce((count, entry) => count + entry.unreadable, 0);
+    // Offers that could not be read, that came twice from one source, or in another currency (no conversion). Since
+    // OBE-116 the engine's merge drops an offer in another currency and counts it for its source (`answer.merge`), so
+    // every merged offer is in the search's currency; this count still holds it.
+    let unreadable =
+      answering.reduce((count, entry) => count + entry.unreadable, 0) +
+      (answer.merge ?? []).reduce((count, entry) => count + entry.otherCurrency, 0);
     for (const offer of answer.offers) {
       const refs = seen.get(offer.source) ?? new Set<string>();
       seen.set(offer.source, refs);
-      if (refs.has(offer.offer.supplierOfferRef) || offer.offer.price.currency !== prepared.currency) {
+      if (refs.has(offer.offer.supplierOfferRef)) {
         unreadable += 1;
         continue;
       }
@@ -1290,6 +1296,28 @@ export function singleFlightHashOf(
   return createHash("sha256")
     .update(canonicalJson({ amadeus: prepared.length === 1 ? prepared[0] : prepared, channel, customerId }))
     .digest("hex");
+}
+
+/**
+ * The limit of a search's merged list (OBE-116, its step 2): what the search asks for (`max` of SIMPLE,
+ * `searchCriteria.maxFlightOffers` of ADVANCED), bounded by the storefront limit (`defaults.maxResults`) in customer
+ * scope and by MAX_OFFERS_PER_SEARCH in console scope, or that bound when the search names none; never above
+ * MAX_OFFERS_PER_SEARCH. The rule of the Amadeus adapter's `offersBoundOf`, which this module may not import (X-060's
+ * rule 1), from what the search already holds. The document lets ADVANCED's `maxFlightOffers` be any number: a
+ * fraction counts as its whole part, and a number below 1 as none (the adapter's request still sends it as it came).
+ * Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change
+ * it: the function's name and the reading of a `maxFlightOffers` that is not a whole number of at least 1.
+ */
+export function mergeLimitOf(query: SearchQuery): number {
+  const bound = Math.min(
+    query.scope === "console" ? MAX_OFFERS_PER_SEARCH : query.defaults.maxResults,
+    MAX_OFFERS_PER_SEARCH,
+  );
+  const named =
+    query.request.mode === "simple" ? query.request.max : query.request.query.searchCriteria?.maxFlightOffers;
+  const asked =
+    typeof named === "number" && Number.isFinite(named) && named >= 1 ? Math.floor(named) : undefined;
+  return Math.min(asked ?? bound, bound);
 }
 
 /** The source a stored row names (OBE-113): its supplier and supply id. */

@@ -1,6 +1,7 @@
 // The ingestion engine (OBE-114; multi-supplier plan §4.1 and §4.3; OADR-0019 items 3, 4, 8, 11, 12 and 14): the action
-// table, the hooks, routing by row and the pipeline. Business code imports the engine from here and the module from
-// supply-engine.module.ts; no file of this folder imports a business module (X-060; supply-engine.module.test.ts).
+// table, the hooks, routing by row and the pipeline; the merge of a search since OBE-116 (merge.ts). Business code
+// imports the engine from here and the module from supply-engine.module.ts; no file of this folder imports a business
+// module (X-060; supply-engine.module.test.ts).
 export {
   ACTION_POLICIES,
   BOOKING_ACTIONS,
@@ -38,6 +39,18 @@ export {
   type SearchPreActionInput,
   type SearchPreActionResult,
 } from "./hooks";
+export {
+  DEFAULT_MERGE_SETTINGS,
+  equalShares,
+  mergeOffers,
+  quotesCurrency,
+  type MergeResult,
+  type MergeSettings,
+  type MergeSource,
+  type MergeTerms,
+  type ShareRule,
+  type SourceMerge,
+} from "./merge";
 export { UnknownSourceError, type RowSource, type SourceDirectory } from "./routing";
 export {
   answered,
