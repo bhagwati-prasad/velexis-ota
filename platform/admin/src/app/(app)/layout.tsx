@@ -19,10 +19,10 @@ const SESSION_ENDED: ReadonlySet<PlatformErrorCode> = new Set<PlatformErrorCode>
 /**
  * The signed-in console: every page of README §2 except the sign-in steps (README §3 and §4). The middleware has
  * already sent requests without an admin session to `/sign-in` and refreshed an expiring access token; this layout
- * loads the admin once per request (`adminGetMe`: name, e-mail address and the milestone switches of PADR-0015) and
- * renders `AdminShell` around the page with `APP_ENV`. A session the API no longer accepts goes to `/sign-in`; any
- * other failure (the API unreachable, the account no longer an admin) shows the admin's message for its code instead
- * of the shell.
+ * loads the admin once per request (`adminGetMe`: name, e-mail address, the roles of PBE-091 and the milestone switches
+ * of PADR-0015) and renders `AdminShell` around the page with `APP_ENV`; the shell shows the menu of the roles
+ * (PAD-024). A session the API no longer accepts goes to `/sign-in`; any other failure (the API unreachable, the
+ * account no longer an admin) shows the admin's message for its code instead of the shell.
  */
 export default async function ConsoleLayout({ children }: Readonly<{ children: ReactNode }>) {
   const api = await platformApi();
@@ -55,6 +55,7 @@ export default async function ConsoleLayout({ children }: Readonly<{ children: R
     <AdminShell
       admin={{ fullName: admin.fullName, email: admin.email }}
       features={admin.features}
+      roles={admin.roles}
       environment={getConfig().APP_ENV}
     >
       {children}

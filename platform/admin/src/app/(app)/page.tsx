@@ -4,6 +4,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
+import { ReconciliationLanding } from "@/components/admin-shell";
 import { DateTime } from "@/components/date-time";
 import { toneClasses } from "@/components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -411,6 +412,13 @@ function DashboardView({ dashboard }: { readonly dashboard: Dashboard }) {
  * of the same answer follow (`liveOfficeRequests`, FIX-W41-PLATFORM): each OTA whose live connection waits for an
  * office, oldest first, links to its connections, where "Assign office" serves it. The page makes this one call. While
  * Redis is down the API answers `SERVICE_UNAVAILABLE` and the page says so.
+ *
+ * The sign-in sends a person without a `next` path here. A holder of the reconciliation role who is no platform admin
+ * gets `403 FORBIDDEN` with `details.reason = platform_admin_required` from this one call (PBE-091), and lands on the
+ * first entry of the section "Reconciliation" instead, or, while the section has none, on the page that says the area
+ * is not built yet (`ReconciliationLanding`, PAD-024 step 4); no other call tells the page who the caller is. Taking
+ * the landing from this `403` is Proposed (lead), made after the owner's go for wave 75 and named in the wave's report,
+ * where the owner may change it.
  */
 export default async function DashboardPage() {
   const api = await platformApi();
@@ -420,6 +428,9 @@ export default async function DashboardPage() {
     (result.error.code === "UNAUTHENTICATED" || result.error.code === "TOKEN_EXPIRED")
   ) {
     redirect("/sign-in");
+  }
+  if (result.error?.code === "FORBIDDEN" && result.error.details["reason"] === "platform_admin_required") {
+    return <ReconciliationLanding />;
   }
   return (
     <div className="mx-auto grid max-w-6xl gap-8">

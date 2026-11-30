@@ -20,6 +20,16 @@
       "title": "Revoke",
       "body": "**Revoke the admin rights of <name>** → **Revoke admin rights** (+ code, no reason).",
       "expect": "'<name> is no longer a platform admin.'; their next console request goes to sign-in; their password step is refused like a wrong password."
+    },
+    {
+      "title": "Grant the role",
+      "body": "**Grant the reconciliation role** → 'E-mail address of the account' + reason → **Grant the reconciliation role** (+ code).",
+      "expect": "'<name> now holds the reconciliation role.'; the row shows 'Reconciliation role'; a reason under 5 characters is refused before any call; refusals worded: holds it already, no account, not active, e-mail not verified, MFA not enabled."
+    },
+    {
+      "title": "Revoke the role",
+      "body": "**Revoke the role of <name>** (only on a holder's row) → reason → **Revoke the role** (+ code).",
+      "expect": "The dialog says the area goes with the next request and an open handoff stops working; '<name> no longer holds the reconciliation role.'; a holder who is no platform admin is signed out of the admin."
     }
   ]
 }

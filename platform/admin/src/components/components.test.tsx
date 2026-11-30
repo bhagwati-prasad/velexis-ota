@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import type { ColumnDef } from "@tanstack/react-table";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useContext } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---- Mocks: the request scope and navigation of Next.js, the configuration and the platform API ---------------
@@ -36,12 +37,19 @@ const api = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({ platformApi: vi.fn(() => Promise.resolve(api)) }));
 
 import ConsoleLayout from "@/app/(app)/layout";
+import DashboardPage from "@/app/(app)/page";
 import { stepUp } from "@/app/(app)/step-up-actions";
 import {
   AdminShell,
+  NavigationContext,
+  ReconciliationLanding,
   adminNavigation,
   currentNavEntry,
+  reconciliationLanding,
+  sectionsFor,
+  type AdminRole,
   type MilestoneFeatures,
+  type NavSection,
 } from "@/components/admin-shell";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTable, listHref } from "@/components/data-table";
@@ -61,10 +69,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ApiError } from "@/lib/api";
 import { ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE, type AdminSession } from "@/lib/session";
 import {
+  DASHBOARD_STRINGS,
   ERROR_MESSAGES,
   FILTER_STRINGS,
   JSON_STRINGS,
+  NAV_SECTION_LABELS,
   REASON_STRINGS,
+  RECONCILIATION_LANDING_STRINGS,
   REVEAL_STRINGS,
   SHELL_STRINGS,
   STEP_UP_STRINGS,
@@ -405,6 +416,171 @@ describe("(app) layout and AdminShell", () => {
     expect(
       screen.getByRole("button", { name: SHELL_STRINGS.signOut }).closest("form")?.getAttribute("action"),
     ).toBe("/sign-out");
+  });
+});
+
+// ---- The menu and the landing by role (PAD-024) -------------------------------------------------------------------
+
+describe("the menu and the landing by role [PAD-024]", () => {
+  /** Every section of the platform admin, in display order: all but "Reconciliation". */
+  const PLATFORM_ADMIN_SECTIONS = ["overview", "tenants", "billing", "amadeus", "payments", "people"];
+
+  /** The headings of the menu's sections and its entries; none when the menu is empty. */
+  function menu(): { sections: string[]; entries: [string, string][] } {
+    const nav = screen.getByRole("navigation", { name: SHELL_STRINGS.navigationLabel });
+    return {
+      sections: within(nav)
+        .queryAllByRole("heading")
+        .map((heading) => heading.textContent ?? ""),
+      entries: within(nav)
+        .queryAllByRole("link")
+        .map((link) => [link.textContent ?? "", link.getAttribute("href") ?? ""]),
+    };
+  }
+
+  function meWith(roles: AdminRole[]) {
+    return { ...adminMe(), roles };
+  }
+
+  it("[PAD-024 AC3] shows each kind of person exactly its sections, read from adminGetMe", async () => {
+    const m1Sections = ["Overview", "OTAs", "Plans and billing", "Amadeus", "People and audit"];
+
+    // A platform admin without the role: every other section, never "Reconciliation".
+    api.GET.mockResolvedValueOnce({ data: meWith(["platform_admin"]) });
+    render(await ConsoleLayout({ children: <p>Page</p> }));
+    expect(menu()).toEqual({ sections: m1Sections, entries: M1_ENTRIES });
+    cleanup();
+
+    // A holder who is no platform admin: "Reconciliation" only, which has no entry yet (PAD-022 and PAD-023 add
+    // them), so no area of the platform admin is offered at all.
+    api.GET.mockResolvedValueOnce({ data: meWith(["reconciliation"]) });
+    render(await ConsoleLayout({ children: <p>Page</p> }));
+    expect(menu()).toEqual({ sections: [], entries: [] });
+    expect(screen.getByText("Page")).toBeTruthy();
+    cleanup();
+
+    // Both roles: all of them.
+    api.GET.mockResolvedValueOnce({ data: meWith(["platform_admin", "reconciliation"]) });
+    render(await ConsoleLayout({ children: <p>Page</p> }));
+    expect(menu()).toEqual({ sections: m1Sections, entries: M1_ENTRIES });
+    expect(api.GET).toHaveBeenCalledTimes(3);
+
+    // The rule is keyed by section, whether or not a section has an entry yet.
+    expect(sectionsFor(["platform_admin"])).toEqual(PLATFORM_ADMIN_SECTIONS);
+    expect(sectionsFor(["reconciliation"])).toEqual(["reconciliation"]);
+    expect(sectionsFor(["platform_admin", "reconciliation"])).toEqual([
+      ...PLATFORM_ADMIN_SECTIONS,
+      "reconciliation",
+    ]);
+    expect(sectionsFor([])).toEqual([]);
+    expect(NAV_SECTION_LABELS.reconciliation).toBe("Reconciliation");
+  });
+
+  it("keeps the M5 switches inside the platform admin's sections, and gives a holder none of them", () => {
+    const allOn: MilestoneFeatures = {
+      stripeBilling: true,
+      ownStripe: true,
+      settlements: true,
+      ownAmadeus: true,
+      customDomains: true,
+      liveSwitch: true,
+    };
+    expect(adminNavigation(allOn, ["reconciliation"])).toEqual([]);
+    expect(adminNavigation(allOn, ["platform_admin"]).map((section) => section.id)).toEqual(
+      PLATFORM_ADMIN_SECTIONS,
+    );
+    // An adminGetMe answer without `roles` comes from an API before PBE-091, when only a platform admin signed in.
+    expect(adminNavigation(FEATURES_OFF)).toEqual(adminNavigation(FEATURES_OFF, ["platform_admin"]));
+  });
+
+  it("[PAD-024 step 4] lands a holder who is no platform admin on the page that says the area is not built yet", async () => {
+    api.GET.mockResolvedValue(apiError("FORBIDDEN", 403, { details: { reason: "platform_admin_required" } }));
+    render(
+      <AdminShell admin={ADMIN} features={FEATURES_OFF} roles={["reconciliation"]} environment="test">
+        {await DashboardPage()}
+      </AdminShell>,
+    );
+    expect(api.GET).toHaveBeenCalledWith("/v1/admin/dashboard");
+    expect(
+      screen.getByRole("heading", { level: 1, name: RECONCILIATION_LANDING_STRINGS.title }),
+    ).toBeTruthy();
+    expect(screen.getByText(RECONCILIATION_LANDING_STRINGS.notBuilt)).toBeTruthy();
+    expect(screen.queryByText(DASHBOARD_STRINGS.unavailableTitle)).toBeNull();
+    expect(screen.queryByText(ERROR_MESSAGES.FORBIDDEN)).toBeNull();
+    expect(navigation.redirect).not.toHaveBeenCalled();
+  });
+
+  it("shows a platform admin's dashboard, and any other 403 as the dashboard's failure, not the landing", async () => {
+    for (const details of [{}, { reason: "reconciliation_role_required" }]) {
+      api.GET.mockResolvedValueOnce(apiError("FORBIDDEN", 403, { details }));
+      render(
+        <AdminShell admin={ADMIN} features={FEATURES_OFF} roles={["platform_admin"]} environment="test">
+          {await DashboardPage()}
+        </AdminShell>,
+      );
+      expect(screen.getByText(DASHBOARD_STRINGS.unavailableTitle)).toBeTruthy();
+      expect(screen.getByText(ERROR_MESSAGES.FORBIDDEN)).toBeTruthy();
+      expect(screen.queryByText(RECONCILIATION_LANDING_STRINGS.notBuilt)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("hands the pages inside the shell the same navigation as its menu", () => {
+    function Probe() {
+      return (
+        <p data-probe="">
+          {useContext(NavigationContext)
+            .map((section) => section.id)
+            .join(" ")}
+        </p>
+      );
+    }
+    for (const roles of [
+      ["platform_admin"],
+      ["reconciliation"],
+      ["platform_admin", "reconciliation"],
+    ] as AdminRole[][]) {
+      render(
+        <AdminShell admin={ADMIN} features={FEATURES_OFF} roles={roles} environment="test">
+          <Probe />
+        </AdminShell>,
+      );
+      expect(document.querySelector("[data-probe]")?.textContent, roles.join()).toBe(
+        adminNavigation(FEATURES_OFF, roles)
+          .map((section) => section.id)
+          .join(" "),
+      );
+      cleanup();
+    }
+    expect(document.body.textContent).toBe("");
+    render(<Probe />);
+    expect(document.querySelector("[data-probe]")?.textContent).toBe("");
+  });
+
+  it("[PAD-024 step 4] sends a holder on to the first entry of the section Reconciliation once it has one", () => {
+    // The section as PAD-022 and PAD-023 will fill it (the ids are stand-ins: no such entry exists yet).
+    const sections: NavSection[] = [
+      { id: "people", entries: [{ id: "admins", href: "/admins" }] },
+      {
+        id: "reconciliation",
+        entries: [
+          { id: "accounts", href: "/reconciliation/cases" },
+          { id: "audit", href: "/reconciliation/ledger" },
+        ],
+      },
+    ];
+    expect(reconciliationLanding(sections)?.href).toBe("/reconciliation/cases");
+    expect(reconciliationLanding(sections.slice(0, 1))).toBeUndefined();
+    expect(reconciliationLanding(adminNavigation(FEATURES_OFF, ["reconciliation"]))).toBeUndefined();
+
+    navigation.redirect.mockImplementationOnce(() => undefined as never);
+    render(
+      <NavigationContext.Provider value={sections}>
+        <ReconciliationLanding />
+      </NavigationContext.Provider>,
+    );
+    expect(navigation.redirect).toHaveBeenCalledTimes(1);
+    expect(navigation.redirect).toHaveBeenCalledWith("/reconciliation/cases");
   });
 });
 

@@ -101,7 +101,7 @@
     },
     {
       "name": "Reconciliation role holder (PBE-091)",
-      "can": "Signs in with password + TOTP and gets the shell; every page's call answers 403 FORBIDDEN (You do not have permission to do this.) until PAD-022 to PAD-024 add the Reconciliation area and the menu by role"
+      "can": "Signs in with password + TOTP and gets the shell with the menu of the role (PAD-024): the section Reconciliation only, which has no entry until PAD-022 and PAD-023, so / says the area is not built yet; every other page's call answers 403 FORBIDDEN (You do not have permission to do this.)"
     },
     {
       "name": "Platform admin without MFA",
@@ -254,7 +254,7 @@
     {
       "route": "/admins",
       "title": "Platform admins",
-      "purpose": "List admins; grant (reason, step-up), revoke (step-up)",
+      "purpose": "List admins and reconciliation role holders with their roles; grant admin rights (reason, step-up), revoke them (step-up); grant the reconciliation role (reason, step-up), revoke it (reason, step-up) (PAD-024)",
       "code": "platform/admin/src/app/(app)/admins/page.tsx"
     },
     {
@@ -674,6 +674,18 @@
       "path": "/v1/admin/admins/{accountId}",
       "operationId": "adminRevokeAdmin",
       "purpose": "Revoke admin rights (step-up; the console sends no reason)"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/reconciliation-role",
+      "operationId": "adminGrantReconciliationRole",
+      "purpose": "Grant the reconciliation role (reason, step-up; PAD-024)"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/reconciliation-role/{accountId}/revoke",
+      "operationId": "adminRevokeReconciliationRole",
+      "purpose": "Revoke the reconciliation role (reason, step-up; PAD-024)"
     },
     {
       "method": "GET",

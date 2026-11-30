@@ -206,9 +206,10 @@ account-states
 - **Authentication.** Password + TOTP (or one recovery code) on **every** sign-in ([[mfa]], [[totp]],
   [[recovery-code]]). Non-admins get the same `INVALID_CREDENTIALS` as a wrong password, except, since PBE-091, a
   holder of the [[reconciliation-role]], who signs in and gets `403 FORBIDDEN` on every page's call but `adminGetMe`,
-  `adminStepUp` and `adminSignOut` until PAD-022 to PAD-024. Admin tokens have audience
-  `platform_admin`; portal sessions do not open the console and admin sessions do not open the portal
-  (`admin-headers.e2e.ts`).
+  `adminStepUp` and `adminSignOut` until PAD-022 and PAD-023 add the "Reconciliation" area. Since PAD-024 the menu
+  shows such a holder that section only, and `/` goes on to its first entry or, while it has none, says that the area is
+  not built yet; the menu only shows, the API decides. Admin tokens have audience `platform_admin`; portal sessions do
+  not open the console and admin sessions do not open the portal (`admin-headers.e2e.ts`).
 - **Sessions.** HttpOnly `__Host-` cookies only; the token never reaches browser JavaScript or a client component's
   props. The middleware reads `exp`/`aud` without verifying the signature: the API verifies it on every call.
 - **Deny by default.** Any path that is not exactly `/sign-in`, `/sign-in/mfa` or `/sign-out` needs a session, even

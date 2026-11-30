@@ -1,9 +1,16 @@
 "use client";
 
+import type { components } from "@velexis/api-types/platform";
 import Link from "next/link";
 import { useId, useState } from "react";
 
-import { grantAdmin, revokeAdmin, type AdminActionState } from "@/app/(app)/admins/actions";
+import {
+  grantAdmin,
+  grantReconciliationRole,
+  revokeAdmin,
+  revokeReconciliationRole,
+  type AdminActionState,
+} from "@/app/(app)/admins/actions";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DateTime } from "@/components/date-time";
 import { ReasonDialog } from "@/components/reason-dialog";
@@ -22,22 +29,42 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { ADMIN_LIST_STRINGS as S } from "@/lib/strings";
+import { ADMIN_LIST_STRINGS as S, ADMIN_ROLE_LABELS } from "@/lib/strings";
 
-/** Whether a row's rights can be revoked here: never one's own, never the last admin's (PF-86). */
+/** A role on the admin surface (PBE-091): `platform_admin` or `reconciliation`. */
+export type AdminRole = components["schemas"]["AdminRole"];
+
+/** Whether a row's admin rights can be revoked here: never one's own, never the last admin's (PF-86). */
 export type RevokeRule = "allowed" | "self" | "last_admin";
 
-/** One platform admin as the list shows it. */
+/** One platform admin or holder of the reconciliation role as the list shows it. */
 export interface AdminRow {
   readonly accountId: string;
   readonly email: string;
   readonly fullName: string;
   readonly mfaEnabled: boolean;
   readonly lastLoginAt: string | null;
+  /** The person's roles in the API's order (PBE-091): the row offers each role's own revoke. */
+  readonly roles: readonly AdminRole[];
+  /**
+   * Whether the admin rights can be revoked here; read only for a platform admin, since a row offers the admin
+   * Revoke only to one (PAD-024).
+   */
   readonly revoke: RevokeRule;
 }
 
+/** What the list's last action was: one of the four of `actions.ts`. */
+type ActionKind = Extract<AdminActionState, { status: "done" }>["action"];
+
 const IDLE: AdminActionState = { status: "idle" };
+
+/** The outcome of a done action, in the admin's words. */
+const DONE_MESSAGES: Readonly<Record<ActionKind, (name: string) => string>> = {
+  grant: S.granted,
+  revoke: S.revoked,
+  grant_role: S.roleGranted,
+  revoke_role: S.roleRevoked,
+};
 
 function Outcome({ state }: { readonly state: AdminActionState | undefined }) {
   if (state === undefined || state.status === "idle") {
@@ -57,7 +84,7 @@ function Outcome({ state }: { readonly state: AdminActionState | undefined }) {
       data-account={state.accountId}
       className="rounded-lg border px-4 py-3 text-sm font-medium"
     >
-      {state.action === "grant" ? S.granted(state.name) : S.revoked(state.name)}
+      {DONE_MESSAGES[state.action](state.name)}
     </p>
   );
 }
@@ -91,27 +118,51 @@ const REVOKE_NOTES: Readonly<Record<Exclude<RevokeRule, "allowed">, string>> = {
   last_admin: S.lastAdminNote,
 };
 
+/** A person's roles in words, in the API's order. */
+function Roles({ roles }: { readonly roles: readonly AdminRole[] }) {
+  return (
+    <ul className="grid gap-1">
+      {roles.map((role) => (
+        <li key={role} data-role={role}>
+          {ADMIN_ROLE_LABELS[role]}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export interface AdminListProps {
-  /** The platform admins, by name, each with whether it can be revoked here. */
+  /**
+   * The platform admins and the holders of the reconciliation role, by name, each with its roles and whether its admin
+   * rights can be revoked here.
+   */
   readonly admins: readonly AdminRow[];
 }
 
 /**
- * The platform admins and their two actions (README §2 `/admins`, PF-86):
+ * The platform admins, the holders of the reconciliation role and their four actions (README §2 `/admins`, PF-86;
+ * PAD-024 for the role, PADR-0021 item 4):
  *
- * - **Grant admin rights** (`ReasonDialog` with the account's e-mail address; the API asks for the step-up, so
- *   `StepUpDialog` follows and the same address and reason go again);
- * - **Revoke** per row (`ConfirmDialog`, then the step-up the API asks for). The button is disabled, with a note, on
- *   the admin's own row and on the last admin's: revoking oneself is not offered.
+ * - **Grant admin rights** and **Grant the reconciliation role** (`ReasonDialog` with the account's e-mail address;
+ *   the API asks for the step-up, so `StepUpDialog` follows and the same address and reason go again);
+ * - **Revoke** per platform admin (`ConfirmDialog`, then the step-up the API asks for). The button is disabled, with a
+ *   note, on the admin's own row and on the last admin's: revoking oneself is not offered;
+ * - **Revoke the role** per holder of the role (`ReasonDialog`, which says what a revoke does, then the step-up).
  *
- * The outcome of the last action stays above the table while the revalidated page shows the admins as they are now.
+ * A row offers the admin Revoke only to a platform admin, and the role's revoke only to a holder of the role
+ * (Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change
+ * it). The outcome of the last action stays above the table while the revalidated page shows the people as they are
+ * now.
  */
 export function AdminList({ admins }: AdminListProps) {
   const grant = useStepUpAction(grantAdmin, IDLE);
   const revoke = useStepUpAction(revokeAdmin, IDLE);
-  const [latest, setLatest] = useState<"grant" | "revoke" | undefined>(undefined);
-  const pending = grant.isPending || revoke.isPending;
-  const outcome = latest === "grant" ? grant.state : latest === "revoke" ? revoke.state : undefined;
+  const grantRole = useStepUpAction(grantReconciliationRole, IDLE);
+  const revokeRole = useStepUpAction(revokeReconciliationRole, IDLE);
+  const actions = { grant, revoke, grant_role: grantRole, revoke_role: revokeRole } as const;
+  const [latest, setLatest] = useState<ActionKind | undefined>(undefined);
+  const pending = Object.values(actions).some((action) => action.isPending);
+  const outcome = latest === undefined ? undefined : actions[latest].state;
 
   return (
     <div className="grid gap-4">
@@ -129,6 +180,23 @@ export function AdminList({ admins }: AdminListProps) {
         >
           <EmailField />
         </ReasonDialog>
+        <ReasonDialog
+          trigger={
+            <Button variant="outline" disabled={pending}>
+              {S.grantRole}
+            </Button>
+          }
+          title={S.grantRoleTitle}
+          description={S.grantRoleDescription}
+          confirmLabel={S.grantRoleConfirm}
+          destructive={false}
+          onConfirm={(formData) => {
+            setLatest("grant_role");
+            grantRole.dispatch(formData);
+          }}
+        >
+          <EmailField />
+        </ReasonDialog>
         {pending ? <span className="text-sm text-muted-foreground">{S.working}</span> : null}
       </div>
       <Outcome state={outcome} />
@@ -141,6 +209,7 @@ export function AdminList({ admins }: AdminListProps) {
             <TableRow>
               <TableHead scope="col">{S.columnName}</TableHead>
               <TableHead scope="col">{S.columnEmail}</TableHead>
+              <TableHead scope="col">{S.columnRoles}</TableHead>
               <TableHead scope="col">{S.columnMfa}</TableHead>
               <TableHead scope="col">{S.columnLastLogin}</TableHead>
               <TableHead scope="col">{S.columnAction}</TableHead>
@@ -149,6 +218,8 @@ export function AdminList({ admins }: AdminListProps) {
           <TableBody>
             {admins.map((admin) => {
               const noteId = `revoke-note-${admin.accountId}`;
+              const platformAdmin = admin.roles.includes("platform_admin");
+              const holder = admin.roles.includes("reconciliation");
               return (
                 <TableRow key={admin.accountId} className="align-top" data-admin={admin.accountId}>
                   <TableCell>
@@ -164,6 +235,9 @@ export function AdminList({ admins }: AdminListProps) {
                   </TableCell>
                   <TableCell className="break-all">{admin.email}</TableCell>
                   <TableCell>
+                    <Roles roles={admin.roles} />
+                  </TableCell>
+                  <TableCell>
                     {admin.mfaEnabled ? S.mfaOn : <span className="text-muted-foreground">{S.mfaOff}</span>}
                   </TableCell>
                   <TableCell>
@@ -174,39 +248,61 @@ export function AdminList({ admins }: AdminListProps) {
                     )}
                   </TableCell>
                   <TableCell>
-                    {admin.revoke === "allowed" ? (
-                      <ConfirmDialog
-                        trigger={
-                          <Button variant="outline" size="sm" disabled={pending}>
+                    <span className="grid justify-items-start gap-2">
+                      {!platformAdmin ? null : admin.revoke === "allowed" ? (
+                        <ConfirmDialog
+                          trigger={
+                            <Button variant="outline" size="sm" disabled={pending}>
+                              {S.revoke}
+                              <span className="sr-only">{S.revokeSuffix(admin.fullName)}</span>
+                            </Button>
+                          }
+                          title={S.revokeTitle(admin.fullName)}
+                          description={holder ? S.revokeDescriptionHolder : S.revokeDescription}
+                          confirmLabel={S.revokeConfirm}
+                          onConfirm={() => {
+                            const formData = new FormData();
+                            formData.set("accountId", admin.accountId);
+                            formData.set("name", admin.fullName);
+                            setLatest("revoke");
+                            revoke.dispatch(formData);
+                          }}
+                        />
+                      ) : (
+                        <span className="grid gap-1">
+                          <Button variant="outline" size="sm" disabled aria-describedby={noteId}>
                             {S.revoke}
                             <span className="sr-only">{S.revokeSuffix(admin.fullName)}</span>
                           </Button>
-                        }
-                        title={S.revokeTitle(admin.fullName)}
-                        description={S.revokeDescription}
-                        confirmLabel={S.revokeConfirm}
-                        onConfirm={() => {
-                          const formData = new FormData();
-                          formData.set("accountId", admin.accountId);
-                          formData.set("name", admin.fullName);
-                          setLatest("revoke");
-                          revoke.dispatch(formData);
-                        }}
-                      />
-                    ) : (
-                      <span className="grid gap-1">
-                        <Button variant="outline" size="sm" disabled aria-describedby={noteId}>
-                          {S.revoke}
-                          <span className="sr-only">{S.revokeSuffix(admin.fullName)}</span>
-                        </Button>
-                        <span
-                          id={noteId}
-                          className="max-w-48 text-xs whitespace-normal text-muted-foreground"
-                        >
-                          {REVOKE_NOTES[admin.revoke]}
+                          <span
+                            id={noteId}
+                            className="max-w-48 text-xs whitespace-normal text-muted-foreground"
+                          >
+                            {REVOKE_NOTES[admin.revoke]}
+                          </span>
                         </span>
-                      </span>
-                    )}
+                      )}
+                      {holder ? (
+                        <ReasonDialog
+                          trigger={
+                            <Button variant="outline" size="sm" disabled={pending}>
+                              {S.revokeRole}
+                              <span className="sr-only">{S.revokeRoleSuffix(admin.fullName)}</span>
+                            </Button>
+                          }
+                          title={S.revokeRoleTitle(admin.fullName)}
+                          description={S.revokeRoleDescription}
+                          confirmLabel={S.revokeRoleConfirm}
+                          onConfirm={(formData) => {
+                            setLatest("revoke_role");
+                            revokeRole.dispatch(formData);
+                          }}
+                        >
+                          <input type="hidden" name="accountId" value={admin.accountId} />
+                          <input type="hidden" name="name" value={admin.fullName} />
+                        </ReasonDialog>
+                      ) : null}
+                    </span>
                   </TableCell>
                 </TableRow>
               );
@@ -216,6 +312,8 @@ export function AdminList({ admins }: AdminListProps) {
       )}
       {grant.stepUpDialog}
       {revoke.stepUpDialog}
+      {grantRole.stepUpDialog}
+      {revokeRole.stepUpDialog}
     </div>
   );
 }

@@ -61,7 +61,13 @@ import {
 import AccountPage from "@/app/(app)/accounts/[accountId]/page";
 import { AccountTable } from "@/app/(app)/accounts/account-table";
 import AccountsPage from "@/app/(app)/accounts/page";
-import { grantAdmin, revokeAdmin, type AdminActionState } from "@/app/(app)/admins/actions";
+import {
+  grantAdmin,
+  grantReconciliationRole,
+  revokeAdmin,
+  revokeReconciliationRole,
+  type AdminActionState,
+} from "@/app/(app)/admins/actions";
 import { AdminList } from "@/app/(app)/admins/admin-list";
 import AdminsPage from "@/app/(app)/admins/page";
 import { AUDIT_ACTIONS, AUDIT_TARGET_TYPES } from "@/app/(app)/audit/audit-filters";
@@ -78,7 +84,9 @@ import {
   ACCOUNT_DETAIL_STRINGS,
   ACCOUNT_LIST_STRINGS,
   ADMIN_LIST_STRINGS,
+  ADMIN_ROLE_LABELS,
   AUDIT_STRINGS,
+  CONFIRM_STRINGS,
   ERROR_MESSAGES,
   REASON_STRINGS,
   STATUS_LABELS,
@@ -99,6 +107,8 @@ const USER_AGENT = "Mozilla/5.0 (PAD-009 test)";
 /** The signed-in admin. */
 const SELF_ID = "acc_01JA2YQ3M7R1T5W9Z3C7F1H5K9";
 const OTHER_ADMIN_ID = "acc_01JB0F5G9J3M7Q1T5W9Z3C7F1H";
+/** A holder of the reconciliation role who is no platform admin (PBE-091, PAD-024). */
+const HOLDER_ID = "acc_01JB0H7K1M5Q9T3W7Z1C5F9H3K";
 /** The account of the support case. */
 const ACCOUNT_ID = "acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X";
 const TENANT_ID = "ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F";
@@ -1194,6 +1204,8 @@ describe("admins/page.tsx and admins/actions.ts: grant and revoke platform admin
         fullName: "Lena Holm",
         mfaEnabled: true,
         lastLoginAt: "2026-10-21T07:41:03Z",
+        // PAD-024: each row carries its roles; a row without `roles` comes from an API before PBE-091 (admins only).
+        roles: ["platform_admin"],
         revoke: "self",
       },
     ]);
@@ -1367,6 +1379,404 @@ describe("admins/page.tsx and admins/actions.ts: grant and revoke platform admin
       });
     }
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+// ---- The reconciliation role on the Admins page (PAD-024) --------------------------------------------------------
+
+describe("admins/page.tsx and admins/actions.ts: the reconciliation role, granted and revoked [PAD-024]", () => {
+  const A = ADMIN_LIST_STRINGS;
+  const ROLE_PATH = "/v1/admin/reconciliation-role";
+  const REVOKE_PATH = `${ROLE_PATH}/${HOLDER_ID}/revoke`;
+
+  /** The holder of the role who is no platform admin. */
+  function holder(overrides: Partial<PlatformAdmin> = {}): PlatformAdmin {
+    return platformAdmin({
+      accountId: HOLDER_ID,
+      email: "mira.berg@velexis.example.com",
+      fullName: "Mira Berg",
+      lastLoginAt: "2026-11-27T10:14:52Z",
+      roles: ["reconciliation"],
+      ...overrides,
+    });
+  }
+
+  /**
+   * The three kinds of person by name: Jonas Dahl, a platform admin who holds the role too; the signed-in Lena Holm, a
+   * platform admin without it; Mira Berg, a holder who is no platform admin.
+   */
+  function people(): PlatformAdmin[] {
+    return [
+      platformAdmin({ roles: ["platform_admin", "reconciliation"] }),
+      platformAdmin({
+        accountId: SELF_ID,
+        email: "lena.holm@velexis.example.com",
+        fullName: "Lena Holm",
+        lastLoginAt: "2026-10-21T07:41:03Z",
+        roles: ["platform_admin"],
+      }),
+      holder(),
+    ];
+  }
+
+  function row(accountId: string): HTMLElement {
+    const element = document.querySelector<HTMLElement>(`[data-admin="${accountId}"]`);
+    if (element === null) {
+      throw new Error(`no row of ${accountId}`);
+    }
+    return element;
+  }
+
+  /** The names of the buttons of a row, as a screen reader reads them. */
+  function buttonsOf(accountId: string): string[] {
+    return within(row(accountId))
+      .queryAllByRole("button")
+      .map((button) => button.textContent ?? "");
+  }
+
+  /** The roles a row shows, in words. */
+  function rolesOf(accountId: string): string[] {
+    return [...row(accountId).querySelectorAll("[data-role]")].map((item) => item.textContent ?? "");
+  }
+
+  const revokeAdminName = (name: string) => `${A.revoke}${A.revokeSuffix(name)}`;
+  const revokeRoleName = (name: string) => `${A.revokeRole}${A.revokeRoleSuffix(name)}`;
+
+  it("shows each person's roles, the admin Revoke only for a platform admin and the role's revoke only for a holder [PAD-024 AC2]", async () => {
+    routes({ "GET /v1/admin/admins": () => json({ data: people() }, 200) });
+    await openAdmins();
+
+    expect(screen.getByRole("columnheader", { name: A.columnRoles })).toBeTruthy();
+    // Both roles, so both revokes; the admin revoke says that the role stays.
+    expect(rolesOf(OTHER_ADMIN_ID)).toEqual([
+      ADMIN_ROLE_LABELS.platform_admin,
+      ADMIN_ROLE_LABELS.reconciliation,
+    ]);
+    expect(buttonsOf(OTHER_ADMIN_ID)).toEqual([revokeAdminName("Jonas Dahl"), revokeRoleName("Jonas Dahl")]);
+    fireEvent.click(within(row(OTHER_ADMIN_ID)).getByRole("button", { name: revokeAdminName("Jonas Dahl") }));
+    const confirm = await screen.findByRole("alertdialog", { name: A.revokeTitle("Jonas Dahl") }, UI_WAIT);
+    expect(within(confirm).getByText(A.revokeDescriptionHolder)).toBeTruthy();
+    expect(within(confirm).queryByText(A.revokeDescription)).toBeNull();
+    fireEvent.click(within(confirm).getByRole("button", { name: CONFIRM_STRINGS.cancel }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull(), UI_WAIT);
+
+    // A platform admin without the role: the admin revoke only (one's own, so disabled), no role revoke.
+    expect(rolesOf(SELF_ID)).toEqual([ADMIN_ROLE_LABELS.platform_admin]);
+    expect(buttonsOf(SELF_ID)).toEqual([revokeAdminName("Lena Holm")]);
+    expect((within(row(SELF_ID)).getByRole("button") as HTMLButtonElement).disabled).toBe(true);
+
+    // A holder who is no platform admin: the role's revoke only, never the admin revoke that would answer 404.
+    expect(rolesOf(HOLDER_ID)).toEqual([ADMIN_ROLE_LABELS.reconciliation]);
+    expect(buttonsOf(HOLDER_ID)).toEqual([revokeRoleName("Mira Berg")]);
+    expect(within(row(HOLDER_ID)).queryByText(A.lastAdminNote)).toBeNull();
+    expect(fetchMock.mock.calls.filter(([request]) => request.method !== "GET")).toHaveLength(0);
+
+    // The client component gets each row's roles as the API answered them.
+    const payload = serverPayload(await AdminsPage());
+    const [list] = payloadElements(payload, (props) => Array.isArray(props["admins"]));
+    expect(
+      (list?.props["admins"] as { accountId: string; roles: string[] }[]).map((admin) => [
+        admin.accountId,
+        admin.roles,
+      ]),
+    ).toEqual([
+      [OTHER_ADMIN_ID, ["platform_admin", "reconciliation"]],
+      [SELF_ID, ["platform_admin"]],
+      [HOLDER_ID, ["reconciliation"]],
+    ]);
+  });
+
+  it("counts only the platform admins for the last admin, not the holders of the role [PAD-024 AC2]", async () => {
+    // The signed-in admin's rights were revoked meanwhile: Jonas Dahl is the last platform admin of two rows.
+    routes({
+      "GET /v1/admin/admins": () =>
+        json({ data: [platformAdmin({ roles: ["platform_admin"] }), holder()] }, 200),
+    });
+    await openAdmins();
+    const only = within(row(OTHER_ADMIN_ID)).getByRole("button", { name: revokeAdminName("Jonas Dahl") });
+    expect((only as HTMLButtonElement).disabled).toBe(true);
+    expect(only.getAttribute("aria-describedby")).toBe(
+      within(row(OTHER_ADMIN_ID)).getByText(A.lastAdminNote).id,
+    );
+    expect(buttonsOf(HOLDER_ID)).toEqual([revokeRoleName("Mira Berg")]);
+  });
+
+  it("grants the role by e-mail address with the trimmed reason, after the step-up [PAD-024 AC1]", async () => {
+    let attempts = 0;
+    routes({
+      [`POST ${ROLE_PATH}`]: () => {
+        attempts += 1;
+        return attempts === 1 ? apiError("REAUTH_REQUIRED", 401) : json(holder(), 201);
+      },
+    });
+    await openAdmins();
+    fireEvent.click(screen.getByRole("button", { name: A.grantRole }));
+    const dialog = await screen.findByRole("dialog", { name: A.grantRoleTitle }, UI_WAIT);
+    expect(within(dialog).getByText(A.grantRoleDescription)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText(A.emailLabel), {
+      target: { value: " mira.berg@velexis.example.com " },
+    });
+    fireEvent.change(within(dialog).getByLabelText(REASON_STRINGS.label), {
+      target: { value: `  ${REASON}\n` },
+    });
+    submit(A.grantRoleConfirm, dialog);
+    await answerStepUp();
+
+    const done = await notice("done");
+    expect(done.textContent).toBe(A.roleGranted("Mira Berg"));
+    expect(done.getAttribute("data-account")).toBe(HOLDER_ID);
+    const sent = { email: "mira.berg@velexis.example.com", reason: REASON };
+    expect(await bodies("POST", ROLE_PATH)).toEqual([sent, sent]);
+    expectSessionHeaders(calls("POST", ROLE_PATH)[0]);
+    expect(calls("POST", "/v1/admin/admins")).toHaveLength(0);
+    expect(nextCache.revalidatePath).toHaveBeenCalledWith("/admins");
+    expect(nextCache.revalidatePath).toHaveBeenCalledWith(`/accounts/${HOLDER_ID}`);
+  });
+
+  it("holds every action of the list while a role action runs, as while an admin action runs [PAD-024]", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    routes({
+      [`POST ${ROLE_PATH}`]: () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    });
+    await openAdmins();
+    const enabledButtons = () =>
+      screen
+        .queryAllByRole("button")
+        .filter((button) => !(button as HTMLButtonElement).disabled)
+        .map((button) => button.textContent ?? "");
+    const before = enabledButtons();
+    expect(before).toContain(A.grantRole);
+    expect(before).toContain(A.grant);
+
+    fireEvent.click(screen.getByRole("button", { name: A.grantRole }));
+    const dialog = await screen.findByRole("dialog", { name: A.grantRoleTitle }, UI_WAIT);
+    fireEvent.change(within(dialog).getByLabelText(A.emailLabel), {
+      target: { value: "mira.berg@velexis.example.com" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(REASON_STRINGS.label), { target: { value: REASON } });
+    submit(A.grantRoleConfirm, dialog);
+
+    // While the grant waits for the API, no other grant or revoke can start.
+    expect(await screen.findByText(A.working, {}, UI_WAIT)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(enabledButtons()).toEqual([]);
+
+    answer(json(holder(), 201));
+    expect((await notice("done")).textContent).toBe(A.roleGranted("Mira Berg"));
+    await waitFor(() => expect(screen.queryByText(A.working)).toBeNull(), UI_WAIT);
+    expect(enabledButtons()).toEqual(before);
+  });
+
+  it("refuses an empty or too short reason and an invalid address before any call [PAD-024 AC1]", async () => {
+    await openAdmins();
+    fetchMock.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: A.grantRole }));
+    const dialog = await screen.findByRole("dialog", { name: A.grantRoleTitle }, UI_WAIT);
+    fireEvent.change(within(dialog).getByLabelText(A.emailLabel), {
+      target: { value: "mira.berg@velexis.example.com" },
+    });
+    submit(A.grantRoleConfirm, dialog);
+    expect(await within(dialog).findByText(REASON_STRINGS.required, {}, UI_WAIT)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText(REASON_STRINGS.label), { target: { value: " abcd " } });
+    submit(A.grantRoleConfirm, dialog);
+    expect(await within(dialog).findByText(REASON_STRINGS.tooShort, {}, UI_WAIT)).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // The server action checks the form again, so made-up fields send nothing either.
+    const idle: AdminActionState = { status: "idle" };
+    const grant = (email: string, reason: string) =>
+      grantReconciliationRole(idle, formData({ email, reason }));
+    expect(await grant("mira.berg@velexis.example.com", "")).toEqual({
+      status: "failed",
+      code: "VALIDATION_FAILED",
+      message: REASON_STRINGS.required,
+    });
+    expect(await grant("mira.berg@velexis.example.com", "   abcd   ")).toMatchObject({
+      message: REASON_STRINGS.tooShort,
+    });
+    expect(await grant("mira.berg@velexis.example.com", "x".repeat(501))).toMatchObject({
+      message: REASON_STRINGS.tooLong,
+    });
+    expect(await grant("mira.berg", REASON)).toMatchObject({ message: A.emailInvalid });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // A reason that is valid only once trimmed is sent trimmed.
+    routes({ [`POST ${ROLE_PATH}`]: () => json(holder(), 201) });
+    expect(await grant(" mira.berg@velexis.example.com", `\t${REASON}  `)).toEqual({
+      status: "done",
+      action: "grant_role",
+      accountId: HOLDER_ID,
+      name: "Mira Berg",
+    });
+    expect(await bodies("POST", ROLE_PATH)).toEqual([
+      { email: "mira.berg@velexis.example.com", reason: REASON },
+    ]);
+  });
+
+  it("words the grant's refusals by reason, never with the API's text [PAD-024]", async () => {
+    const idle: AdminActionState = { status: "idle" };
+    const answers: Record<string, () => Response> = {
+      held: () => apiError("CONFLICT", 409, { reason: "already_holds_role" }),
+      mfa: () => apiError("UNPROCESSABLE", 422, { reason: "mfa_not_enabled" }),
+      verified: () => apiError("UNPROCESSABLE", 422, { reason: "email_not_verified" }),
+      active: () => apiError("UNPROCESSABLE", 422, { reason: "account_not_active" }),
+      none: () => apiError("NOT_FOUND", 404),
+      holderCaller: () => apiError("FORBIDDEN", 403, { reason: "platform_admin_required" }),
+      address: () =>
+        json(
+          {
+            error: {
+              code: "VALIDATION_FAILED",
+              message: "The API's own text, never shown",
+              status: 400,
+              fieldErrors: [{ path: "/email", code: "format", message: "The API's own text, never shown" }],
+            },
+          },
+          400,
+        ),
+    };
+    let answer = "held";
+    routes({ [`POST ${ROLE_PATH}`]: () => (answers[answer] ?? (() => apiError("INTERNAL_ERROR", 500)))() });
+    const grant = () =>
+      grantReconciliationRole(idle, formData({ email: "mira.berg@velexis.example.com", reason: REASON }));
+    const expected: [string, string, string][] = [
+      ["held", "CONFLICT", A.alreadyHoldsRole],
+      ["mfa", "UNPROCESSABLE", A.mfaNotEnabled],
+      ["verified", "UNPROCESSABLE", A.emailNotVerified],
+      ["active", "UNPROCESSABLE", A.accountNotActive],
+      ["none", "NOT_FOUND", A.noAccount],
+      ["holderCaller", "FORBIDDEN", A.platformAdminRequired],
+      ["address", "VALIDATION_FAILED", A.emailInvalid],
+    ];
+    for (const [name, code, message] of expected) {
+      answer = name;
+      expect(await grant(), name).toEqual({ status: "failed", code, message });
+    }
+    expect(calls("POST", ROLE_PATH)).toHaveLength(expected.length);
+    expect(nextCache.revalidatePath).not.toHaveBeenCalled();
+
+    // An ended session goes to sign-in and back to the page.
+    routes({ [`POST ${ROLE_PATH}`]: () => apiError("TOKEN_EXPIRED", 401) });
+    await expect(grant()).rejects.toThrow("NEXT_REDIRECT /sign-in?next=%2Fadmins");
+  });
+
+  it("revokes the role with one call and a trimmed reason, after a dialog that says what happens [PAD-024 AC2]", async () => {
+    let list = people();
+    routes({
+      "GET /v1/admin/admins": () => json({ data: list }, 200),
+      [`POST ${REVOKE_PATH}`]: () => {
+        list = list.filter((admin) => admin.accountId !== HOLDER_ID);
+        return new Response(null, { status: 204 });
+      },
+    });
+    const view = await openAdmins();
+    fireEvent.click(within(row(HOLDER_ID)).getByRole("button", { name: revokeRoleName("Mira Berg") }));
+    const dialog = await screen.findByRole("dialog", { name: A.revokeRoleTitle("Mira Berg") }, UI_WAIT);
+    // Step 2: the area goes with the next request, and an open handoff to a booking stops working.
+    expect(within(dialog).getByText(A.revokeRoleDescription)).toBeTruthy();
+
+    // No reason, no call.
+    submit(A.revokeRoleConfirm, dialog);
+    expect(await within(dialog).findByText(REASON_STRINGS.required, {}, UI_WAIT)).toBeTruthy();
+    expect(calls("POST", REVOKE_PATH)).toHaveLength(0);
+
+    fireEvent.change(within(dialog).getByLabelText(REASON_STRINGS.label), {
+      target: { value: ` ${REASON} ` },
+    });
+    submit(A.revokeRoleConfirm, dialog);
+    const done = await notice("done");
+    expect(done.textContent).toBe(A.roleRevoked("Mira Berg"));
+    expect(await bodies("POST", REVOKE_PATH)).toEqual([{ reason: REASON }]);
+    expectSessionHeaders(calls("POST", REVOKE_PATH)[0]);
+    expect(calls("DELETE", `/v1/admin/admins/${HOLDER_ID}`)).toHaveLength(0);
+    expect(nextCache.revalidatePath).toHaveBeenCalledWith("/admins");
+    expect(nextCache.revalidatePath).toHaveBeenCalledWith(`/accounts/${HOLDER_ID}`);
+
+    await view.rerender();
+    expect(document.querySelector(`[data-admin="${HOLDER_ID}"]`)).toBeNull();
+  });
+
+  it("asks for the step-up when the API answers REAUTH_REQUIRED and revokes the role with the same reason [PAD-024]", async () => {
+    let attempts = 0;
+    routes({
+      "GET /v1/admin/admins": () => json({ data: people() }, 200),
+      [`POST ${ROLE_PATH}/${OTHER_ADMIN_ID}/revoke`]: () => {
+        attempts += 1;
+        return attempts === 1 ? apiError("REAUTH_REQUIRED", 401) : new Response(null, { status: 204 });
+      },
+    });
+    await openAdmins();
+    fireEvent.click(within(row(OTHER_ADMIN_ID)).getByRole("button", { name: revokeRoleName("Jonas Dahl") }));
+    const dialog = await screen.findByRole("dialog", { name: A.revokeRoleTitle("Jonas Dahl") }, UI_WAIT);
+    fireEvent.change(within(dialog).getByLabelText(REASON_STRINGS.label), { target: { value: REASON } });
+    submit(A.revokeRoleConfirm, dialog);
+    await answerStepUp();
+    expect((await notice("done")).textContent).toBe(A.roleRevoked("Jonas Dahl"));
+    expect(await bodies("POST", `${ROLE_PATH}/${OTHER_ADMIN_ID}/revoke`)).toEqual([
+      { reason: REASON },
+      { reason: REASON },
+    ]);
+    expect(calls("DELETE", `/v1/admin/admins/${OTHER_ADMIN_ID}`)).toHaveLength(0);
+  });
+
+  it("checks the revoke before calling the API and words its refusals [PAD-024]", async () => {
+    const idle: AdminActionState = { status: "idle" };
+    const revoke = (values: Record<string, string>) => revokeReconciliationRole(idle, formData(values));
+    expect(await revoke({ accountId: "acc_1", name: "Mira Berg", reason: REASON })).toEqual({
+      status: "failed",
+      code: "VALIDATION_FAILED",
+      message: A.formExpired,
+    });
+    expect(await revoke({ accountId: HOLDER_ID, name: " ", reason: REASON })).toMatchObject({
+      message: A.formExpired,
+    });
+    expect(await revoke({ accountId: HOLDER_ID, name: "Mira Berg", reason: "" })).toMatchObject({
+      message: REASON_STRINGS.required,
+    });
+    expect(await revoke({ accountId: HOLDER_ID, name: "Mira Berg", reason: " abc " })).toMatchObject({
+      message: REASON_STRINGS.tooShort,
+    });
+    expect(await revoke({ accountId: HOLDER_ID, name: "Mira Berg" })).toMatchObject({
+      message: REASON_STRINGS.required,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    let answer: () => Response = () => apiError("NOT_FOUND", 404);
+    routes({ [`POST ${REVOKE_PATH}`]: () => answer() });
+    const valid = { accountId: HOLDER_ID, name: "Mira Berg", reason: `${REASON}\n` };
+    expect(await revoke(valid)).toEqual({ status: "failed", code: "NOT_FOUND", message: A.notHolder });
+    answer = () => apiError("FORBIDDEN", 403, { reason: "platform_admin_required" });
+    expect(await revoke(valid)).toMatchObject({ code: "FORBIDDEN", message: A.platformAdminRequired });
+    answer = () => apiError("REAUTH_REQUIRED", 401);
+    expect(await revoke(valid)).toEqual({ status: "idle", stepUp: true });
+    answer = () => apiError("RATE_LIMITED", 429, undefined, { "retry-after": "30" });
+    expect(await revoke(valid)).toMatchObject({ code: "RATE_LIMITED", message: A.rateLimitedFor(30) });
+    answer = () => new Response(null, { status: 204 });
+    expect(await revoke(valid)).toEqual({
+      status: "done",
+      action: "revoke_role",
+      accountId: HOLDER_ID,
+      name: "Mira Berg",
+    });
+    expect(await bodies("POST", REVOKE_PATH)).toEqual(Array.from({ length: 5 }, () => ({ reason: REASON })));
+    answer = () => apiError("UNAUTHENTICATED", 401);
+    await expect(revoke(valid)).rejects.toThrow("NEXT_REDIRECT /sign-in?next=%2Fadmins");
+  });
+
+  it("shows a holder who is no platform admin the admin's 'not allowed' text for the API's 403 [PAD-024 step 4]", async () => {
+    routes({
+      "GET /v1/admin/me": () => json({ ...me(), id: HOLDER_ID, roles: ["reconciliation"] }, 200),
+      "GET /v1/admin/admins": () => apiError("FORBIDDEN", 403, { reason: "platform_admin_required" }),
+    });
+    await openAdmins();
+    expect(screen.getByText(A.unavailableTitle)).toBeTruthy();
+    expect(screen.getByText(ERROR_MESSAGES.FORBIDDEN)).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("button", { name: A.grantRole })).toBeNull();
+    expect(document.body.textContent).not.toContain("The API's own text");
   });
 });
 

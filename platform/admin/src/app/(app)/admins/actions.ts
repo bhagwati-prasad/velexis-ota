@@ -10,13 +10,16 @@ import { errorMessage } from "@/lib/errors";
 import { ADMIN_LIST_STRINGS, REASON_MAX_LENGTH, REASON_MIN_LENGTH, REASON_STRINGS } from "@/lib/strings";
 
 /**
- * The server actions of `/admins` (README §2, §4; PADR-0006 items 4 and 5, PF-86):
+ * The server actions of `/admins` (README §2, §4; PADR-0006 items 4 and 5, PF-86; PAD-024 for the role):
  *
  * - `grantAdmin` (`adminGrantAdmin`): the e-mail address of an existing account and a **reason**, with a **step-up**;
  * - `revokeAdmin` (`adminRevokeAdmin`): a **step-up** and no reason (the API's reason is optional, and PADR-0006 item
- *   5 asks for none).
+ *   5 asks for none);
+ * - `grantReconciliationRole` (`adminGrantReconciliationRole`, PBE-091): the e-mail address of an existing account and
+ *   a **reason**, with a **step-up**;
+ * - `revokeReconciliationRole` (`adminRevokeReconciliationRole`, PBE-091): a **reason** and a **step-up**.
  *
- * Both operations are `x-mfa-step-up`: without a TOTP verification in the last 15 minutes the API answers
+ * All four operations are `x-mfa-step-up`: without a TOTP verification in the last 15 minutes the API answers
  * `REAUTH_REQUIRED`, the action returns `stepUp: true`, and `useStepUpAction` asks for a code and runs it again with
  * the same form data. Each action checks its form before it calls the API, so an action called with made-up fields
  * sends nothing. An ended session goes to `/sign-in` and back to `/admins`. A success revalidates `/admins` and the
@@ -36,7 +39,8 @@ export type AdminActionState = { readonly stepUp?: true } & (
   | { readonly status: "idle" }
   | {
       readonly status: "done";
-      readonly action: "grant" | "revoke";
+      /** What changed: the admin rights (`grant`, `revoke`) or the reconciliation role (`grant_role`, `revoke_role`). */
+      readonly action: "grant" | "revoke" | "grant_role" | "revoke_role";
       /** The account whose rights changed, as the page names it. */
       readonly accountId: string;
       readonly name: string;
@@ -85,8 +89,16 @@ function invalid(message: string): AdminActionFailure {
 
 /** The `details.reason` of each code, worded. */
 const REASONS: Readonly<Partial<Record<PlatformErrorCode, Readonly<Record<string, string>>>>> = {
-  FORBIDDEN: { self: ADMIN_LIST_STRINGS.self, last_admin: ADMIN_LIST_STRINGS.lastAdmin },
-  CONFLICT: { already_admin: ADMIN_LIST_STRINGS.alreadyAdmin },
+  FORBIDDEN: {
+    self: ADMIN_LIST_STRINGS.self,
+    last_admin: ADMIN_LIST_STRINGS.lastAdmin,
+    // A caller who holds the reconciliation role but is no platform admin (PBE-091); the page is not in their menu.
+    platform_admin_required: ADMIN_LIST_STRINGS.platformAdminRequired,
+  },
+  CONFLICT: {
+    already_admin: ADMIN_LIST_STRINGS.alreadyAdmin,
+    already_holds_role: ADMIN_LIST_STRINGS.alreadyHoldsRole,
+  },
   UNPROCESSABLE: {
     account_not_active: ADMIN_LIST_STRINGS.accountNotActive,
     email_not_verified: ADMIN_LIST_STRINGS.emailNotVerified,
@@ -94,7 +106,7 @@ const REASONS: Readonly<Partial<Record<PlatformErrorCode, Readonly<Record<string
   },
 };
 
-/** The admin's message for a failed call; `notFound` words `NOT_FOUND`, which differs between the two actions. */
+/** The admin's message for a failed call; `notFound` words `NOT_FOUND`, which differs between the actions. */
 function messageOf(error: ApiError, notFound: string): string {
   const reason = error.details["reason"];
   const reasons = REASONS[error.code];
@@ -178,4 +190,75 @@ export async function revokeAdmin(previous: AdminActionState, formData: FormData
   revalidatePath(ADMINS_PATH);
   revalidatePath(`/accounts/${accountId}`);
   return { status: "done", action: "revoke", accountId, name };
+}
+
+/**
+ * Gives the account of the field `email` the reconciliation role, with the field `reason`
+ * (`adminGrantReconciliationRole`, PBE-091; PADR-0021 item 4). The account must be active, with a verified address and
+ * MFA on (`UNPROCESSABLE` by reason otherwise, as for admin rights); no account with the address answers `NOT_FOUND`,
+ * a holder of the role already `CONFLICT` (`already_holds_role`). A platform admin may hold the role too.
+ */
+export async function grantReconciliationRole(
+  previous: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const email = EMAIL.safeParse(text(formData, "email"));
+  if (!email.success) {
+    return invalid(ADMIN_LIST_STRINGS.emailInvalid);
+  }
+  const reason = text(formData, "reason");
+  const problem = reasonProblem(reason);
+  if (problem !== undefined) {
+    return invalid(problem);
+  }
+
+  const api = await platformApi();
+  const result = await api.POST("/v1/admin/reconciliation-role", {
+    body: { email: email.data, reason: reason.trim() },
+  });
+  if (result.error !== undefined) {
+    return failed(previous, result.error, ADMIN_LIST_STRINGS.noAccount);
+  }
+  revalidatePath(ADMINS_PATH);
+  revalidatePath(`/accounts/${result.data.accountId}`);
+  return {
+    status: "done",
+    action: "grant_role",
+    accountId: result.data.accountId,
+    name: result.data.fullName,
+  };
+}
+
+/**
+ * Takes the reconciliation role away from the account of the field `accountId`, with the field `reason`
+ * (`adminRevokeReconciliationRole`, PBE-091); the field `name` only words the outcome. The holder loses the area with
+ * the next request, and the OTA cut-off ends an open handoff to a booking. An account that holds no current role
+ * answers `NOT_FOUND`.
+ */
+export async function revokeReconciliationRole(
+  previous: AdminActionState,
+  formData: FormData,
+): Promise<AdminActionState> {
+  const accountId = text(formData, "accountId");
+  const name = text(formData, "name").trim();
+  if (!ACCOUNT_ID.test(accountId) || name === "" || [...name].length > NAME_MAX_LENGTH) {
+    return invalid(ADMIN_LIST_STRINGS.formExpired);
+  }
+  const reason = text(formData, "reason");
+  const problem = reasonProblem(reason);
+  if (problem !== undefined) {
+    return invalid(problem);
+  }
+
+  const api = await platformApi();
+  const result = await api.POST("/v1/admin/reconciliation-role/{accountId}/revoke", {
+    params: { path: { accountId } },
+    body: { reason: reason.trim() },
+  });
+  if (result.error !== undefined) {
+    return failed(previous, result.error, ADMIN_LIST_STRINGS.notHolder);
+  }
+  revalidatePath(ADMINS_PATH);
+  revalidatePath(`/accounts/${accountId}`);
+  return { status: "done", action: "revoke_role", accountId, name };
 }

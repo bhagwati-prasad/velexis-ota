@@ -208,7 +208,7 @@ flow-domains
 |---|---|---|---|
 | `/accounts` | Search (e-mail or name), Status (Not verified, Active, Locked, Disabled; Locked finds the accounts locked out now and shows them with a Locked badge); e-mail, status, two-factor, platform admin, last sign-in, created | Search part of an e-mail | Newest first, URL keeps `q` |
 | `/accounts/[accountId]` | Fields, active session count, memberships (OTA, status, role), last 50 audit rows, links to the audit log by actor and by target; **Unlock**, **Disable**, **Enable**, **Reset two-factor** | Disable yourself; reset MFA of a platform admin | No Disable on your own account (note says why); no reset for admins (note: revoke first or `admin:reset-mfa`) |
-| `/admins` | Name, e-mail, two-factor, last sign-in; **Grant admin rights**, **Revoke** per row | Revoke yourself; grant an account without MFA; a [[reconciliation-role]] holder's row | Your row and the last admin's button disabled with a description; `422 mfa_not_enabled` worded. Since PBE-091 `adminListAdmins` also lists the role holders, and the page shows them like admins (no role column until PAD-024): **Revoke** on a holder who is no platform admin gets the API's `404` and shows "This account is no longer a platform admin. Reload the page." |
+| `/admins` | Name, e-mail, roles ("Platform admin", "Reconciliation role"), two-factor, last sign-in; **Grant admin rights**, **Grant the reconciliation role**; **Revoke** on a platform admin's row, **Revoke the role** on a [[reconciliation-role]] holder's row (PAD-024) | Revoke yourself; grant an account without MFA; grant the role with a reason of 4 characters; revoke the role of a holder | Your row and the last admin's button disabled with a description (the last admin counts platform admins only); `422 mfa_not_enabled` worded; a holder who is no platform admin has no admin **Revoke**; the role's dialogs refuse an empty or too short reason before any call and send it trimmed, ask for a code, and word `409 already_holds_role` and `404`; the revoke dialog says that the person loses the area with the next request and that an open handoff to a booking stops working |
 | `/audit` | OTA id, actor account id, actor type, action and target type (selects of the backend's lists), target id, from/to days; table "Audit rows, newest first"; export panel | A period longer than a year; from after to | Export link hidden with the reason; notice and no call |
 | `/audit/export.csv` | Streams the CSV with the same filters | Click twice | Two `audit.exported` rows ([[audit-export]]) |
 
@@ -261,11 +261,13 @@ Each task has a stepper above in the [Tour](#tour); here is the short version wi
 
 There is one role in the console, platform admin, and every admin can do everything. The API re-reads
 `accounts.is_platform_admin` and `status` on every call, so revoked rights or a disabled account stop working at the
-next request. Since PBE-091 a holder of the [[reconciliation-role]] (granted and revoked through the API,
-`adminGrantReconciliationRole` and `adminRevokeReconciliationRole`; the console's dialogs come with PAD-024) signs in
-here too: the shell loads (`adminGetMe`), but every other admin call answers `403 FORBIDDEN`
-(`platform_admin_required`), so its pages show "You do not have permission to do this." until PAD-022 to PAD-024 add
-the "Reconciliation" area and the menu by role.
+next request. Since PBE-091 a holder of the [[reconciliation-role]] (granted and revoked on `/admins` since PAD-024,
+through `adminGrantReconciliationRole` and `adminRevokeReconciliationRole`) signs in here too. Since PAD-024 the menu
+follows the roles of `adminGetMe`: a holder who is no platform admin sees the section "Reconciliation" only, a platform
+admin without the role every other section, and a person with both all of them. "Reconciliation" has no entry until
+PAD-022 and PAD-023 add its pages, so such a holder's menu is empty and `/` says that the area is not built yet (it will
+go on to the section's first entry). Every other admin call answers such a holder `403 FORBIDDEN`
+(`platform_admin_required`), so a page outside the menu shows "You do not have permission to do this."
 
 | Action | Reason | Step-up | Refused when |
 |---|---|---|---|
@@ -285,6 +287,8 @@ the "Reconciliation" area and the menu by role.
 | Reset two-factor | yes | yes | a platform admin (`403 platform_admin`), MFA off (`409`) |
 | Grant admin | yes | yes | not found, already admin, not active, e-mail not verified, MFA off |
 | Revoke admin | — (none sent) | yes | yourself, the last admin |
+| Grant the reconciliation role | yes | yes | not found, holds it already (`409 already_holds_role`), not active, e-mail not verified, MFA off |
+| Revoke the role | yes | yes | no current role (`404`) |
 | Plans, prices, resync, reprocess, re-check, generate drafts, unlock, notes, assign | — | — | see each screen |
 
 A forbidden or refused action never shows the API's own text: it shows the admin's sentence for the

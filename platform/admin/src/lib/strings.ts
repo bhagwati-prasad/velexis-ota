@@ -184,6 +184,12 @@ export const NAV_SECTION_LABELS = Object.freeze({
   amadeus: "Amadeus",
   payments: "Payments",
   people: "People and audit",
+  /**
+   * The section of the reconciliation role (PAD-022 to PAD-024, PADR-0021 item 4): the only one that a holder who is
+   * no platform admin sees. Its place, last, is Proposed (lead), made after the owner's go for wave 75 and named in
+   * the wave's report, where the owner may change it.
+   */
+  reconciliation: "Reconciliation",
 });
 
 /** One entry per area of README §2. */
@@ -1297,15 +1303,27 @@ export const ACCOUNT_ACTION_STRINGS = Object.freeze({
   rateLimitedFor: (seconds: number) => `Too many attempts. Try again in ${waitTime(seconds)}.`,
 });
 
-/** `/admins`: the platform admins of `adminListAdmins`, granted and revoked here (PF-86). */
+/** The roles of `AdminRole` (PBE-091), as the Admins page names them. */
+export const ADMIN_ROLE_LABELS = Object.freeze({
+  platform_admin: "Platform admin",
+  reconciliation: "Reconciliation role",
+});
+
+/**
+ * `/admins`: the platform admins and the holders of the reconciliation role of `adminListAdmins`, granted and revoked
+ * here (PF-86; PAD-024 for the role). The words of the role's dialogs and their refusals, the column "Roles" and the
+ * new caption are Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the
+ * owner may change it; "Grant the reconciliation role" and "Revoke the role" are the block's own.
+ */
 export const ADMIN_LIST_STRINGS = Object.freeze({
   title: "Platform admins",
   intro:
     "The accounts that can sign in to this admin, by name. Every admin uses two-factor authentication on every sign-in; granting and revoking ask for a code from your authenticator app.",
-  caption: "Platform admins, by name",
+  caption: "Platform admins and holders of the reconciliation role, by name",
   empty: "No platform admin.",
   columnName: "Name",
   columnEmail: "E-mail address",
+  columnRoles: "Roles",
   columnMfa: "Two-factor",
   columnLastLogin: "Last sign-in",
   columnAction: "Action",
@@ -1330,8 +1348,31 @@ export const ADMIN_LIST_STRINGS = Object.freeze({
   revokeTitle: (name: string) => `Revoke the admin rights of ${name}?`,
   revokeDescription:
     "Their admin sessions end at once and they can no longer sign in here. Their portal account and its sessions stay as they are. You confirm with a code from your authenticator app.",
+  /** The revoke of a platform admin who also holds the reconciliation role, which stays (PBE-091). */
+  revokeDescriptionHolder:
+    "Their admin sessions end at once. They keep the reconciliation role, so they can sign in here again for its area only. Their portal account and its sessions stay as they are. You confirm with a code from your authenticator app.",
   revokeConfirm: "Revoke admin rights",
   revoked: (name: string) => `${name} is no longer a platform admin.`,
+  // The reconciliation role (PAD-024; adminGrantReconciliationRole and adminRevokeReconciliationRole of PBE-091)
+  grantRole: "Grant the reconciliation role",
+  grantRoleTitle: "Grant the reconciliation role",
+  grantRoleDescription:
+    "The account must already exist, be active, have a verified e-mail address and use two-factor authentication. The holder signs in on this admin's own address and sees the Reconciliation area only, unless they are a platform admin too. Their portal sessions stay as they are. You confirm with a code from your authenticator app.",
+  grantRoleConfirm: "Grant the reconciliation role",
+  roleGranted: (name: string) => `${name} now holds the reconciliation role.`,
+  revokeRole: "Revoke the role",
+  /** The rest of the role's revoke button's accessible name, after "Revoke the role", for screen readers. */
+  revokeRoleSuffix: (name: string) => ` of ${name}`,
+  revokeRoleTitle: (name: string) => `Revoke the reconciliation role of ${name}?`,
+  /** What a revoke does (PAD-024 step 2): the area goes with the next request, an open handoff stops working. */
+  revokeRoleDescription:
+    "They lose the Reconciliation area with their next request, and a booking they opened through a handoff that is still open stops working. A person who is no platform admin is signed out of this admin; a platform admin keeps their admin rights and sessions. You confirm with a code from your authenticator app.",
+  revokeRoleConfirm: "Revoke the role",
+  roleRevoked: (name: string) => `${name} no longer holds the reconciliation role.`,
+  /** `NOT_FOUND` of the role's revoke: the account holds no current role. */
+  notHolder: "This account no longer holds the reconciliation role. Reload the page.",
+  /** `CONFLICT` (`already_holds_role`). */
+  alreadyHoldsRole: "This account holds the reconciliation role already.",
   /** Why the revoke button is disabled. */
   selfNote: "You cannot revoke your own admin rights.",
   lastAdminNote: "The last platform admin cannot be revoked.",
@@ -1350,7 +1391,21 @@ export const ADMIN_LIST_STRINGS = Object.freeze({
   /** `FORBIDDEN` by its `details.reason`. */
   self: "You cannot revoke your own admin rights.",
   lastAdmin: "This is the last active platform admin, so the rights cannot be revoked.",
+  /** `platform_admin_required` (PBE-091): the caller holds the reconciliation role but is no platform admin. */
+  platformAdminRequired:
+    "Only a platform admin can grant or revoke admin rights and the reconciliation role.",
   rateLimitedFor: (seconds: number) => `Too many attempts. Try again in ${waitTime(seconds)}.`,
+});
+
+/**
+ * `/` for a holder of the reconciliation role who is no platform admin (PAD-024 step 4), while the section
+ * "Reconciliation" has no entry yet. Proposed (lead), made after the owner's go for wave 75 and named in the wave's
+ * report, where the owner may change it.
+ */
+export const RECONCILIATION_LANDING_STRINGS = Object.freeze({
+  title: "Reconciliation",
+  notBuilt:
+    "The Reconciliation area is not built yet. Its pages come with a later version of this admin; until then there is nothing to work on here.",
 });
 
 /** `/audit`: the search of `adminListAudit` and the CSV export (PF-85). */
