@@ -13,7 +13,7 @@ summary: How the NestJS control plane is built - processes, layered modules, the
 | Framework | NestJS 11 on Express 5, `nestjs-pino`, `nestjs-cls`, `@nestjs/bullmq`, `@nestjs/throttler` |
 | Entry points | API `repo:platform/backend/src/main.ts` (`AppModule`, `repo:platform/backend/src/app.module.ts`); worker `repo:platform/backend/src/worker.ts` (`WorkerModule`, `repo:platform/backend/src/worker.module.ts`); CLI `repo:platform/backend/src/cli.ts` |
 | Ports | API `127.0.0.1:3100`; worker health `127.0.0.1:3101`; public host `https://api.platform.example.com` through Caddy (`/internal/*` blocked) |
-| Contract | `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml` (OpenAPI 3.1, 154 operations, validated at runtime) |
+| Contract | `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml` (OpenAPI 3.1, 155 operations, validated at runtime) |
 | Data | PostgreSQL 16 schemas `platform` (owned) and `reference` (read), role `velexis_platform_app`; Redis 7 |
 | systemd | `velexis-platform-api.service`, `velexis-platform-worker.service` |
 | Build / test | `pnpm --filter @velexis/platform-backend build` · `test` · `test:int` · `test:xb` (after building the OTA backend) |

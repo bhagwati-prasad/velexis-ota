@@ -24,6 +24,9 @@
 //   refusal in ProvisioningModule (X-066) set and lift a stop through it, with its audit row and `supply_source`
 //   invalidation. `forApi()` adds SupplierSwitchesService, exported for AdminSuppliersController: the list of the
 //   suppliers, the global switch of a supplier in one environment (`adminSetSupplierState`) and the staff stop.
+// - Since PBE-085 `forApi()` also carries the portal's Suppliers page (SuppliersPageController, `getSuppliersPage`,
+//   over SuppliersPageService, which reads the supplier registry through SupplierRegistryRepository and the rule of
+//   supply-selling.ts); it writes nothing and is not exported.
 // - `SupplierConnectionsModule.forWorker()` (WorkerModule) adds the worker's side: the Amadeus token check
 //   (AmadeusOAuthGateway), the one processor of `platform-connections` (VerificationProcessor, which runs
 //   `credentials.verify` with CredentialsVerifyProcessor of `CredentialSubmissionsModule.forWorker()`, PBE-052), the
@@ -47,12 +50,13 @@ import { AmadeusCredentialsVerifier } from "./amadeus-credentials.verifier";
 import { AmadeusOAuthGateway } from "./amadeus-oauth.gateway";
 import { AmadeusOfficesRepository } from "./amadeus-offices.repository";
 import { AmadeusOfficesService } from "./amadeus-offices.service";
-import { ConnectionsController } from "./connections.controller";
+import { ConnectionsController, SuppliersPageController } from "./connections.controller";
 import { ConnectionsService } from "./connections.service";
 import { LiveOfficeService } from "./live-office.service";
 import { PoolLevelScheduler } from "./pool-level.scheduler";
 import { SupplierConnectionsRepository } from "./supplier-connections.repository";
 import { SupplierRegistryRepository } from "./supplier-registry.repository";
+import { SuppliersPageService } from "./suppliers-page.service";
 import { SupplierSwitchesService } from "./supplier-switches.service";
 import { SupplyIdsService } from "./supply-ids.service";
 import { SupplySourceStops } from "./supply-source-stops";
@@ -108,7 +112,7 @@ export class SupplierConnectionsModule {
     return {
       module: SupplierConnectionsModule,
       imports: [AuditModule, NotificationsModule, QueuesModule, CredentialSubmissionsModule],
-      controllers: [ConnectionsController],
+      controllers: [ConnectionsController, SuppliersPageController],
       providers: [
         AmadeusAccountsService,
         AmadeusOfficesService,
@@ -118,6 +122,7 @@ export class SupplierConnectionsModule {
         SupplyIdsService,
         TenantSupplyService,
         SupplierSwitchesService,
+        SuppliersPageService,
       ],
       exports: [
         AmadeusAccountsService,

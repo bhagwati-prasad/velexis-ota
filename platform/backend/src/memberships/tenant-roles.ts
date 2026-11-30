@@ -116,6 +116,8 @@ export const TENANT_OPERATION_ROLES = Object.freeze({
   checkDomain: rolesFor("manageDomains"),
   makeDomainPrimary: rolesFor("manageDomains"),
   removeDomain: rolesFor("manageDomains"),
+  // The Suppliers page (PBE-085) is read by the roles that see the connections, as listAmadeusConnections.
+  getSuppliersPage: rolesFor("viewConnections"),
   listAmadeusConnections: rolesFor("viewConnections"),
   updateAmadeusConnection: rolesFor("changeConnections"),
   requestLiveAmadeus: OWNER_ONLY,

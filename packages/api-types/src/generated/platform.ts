@@ -1115,6 +1115,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tenants/{tenantId}/suppliers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The OTA; callers without an active membership get `404 NOT_FOUND`.
+                 * @example ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+                 */
+                tenantId: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the Suppliers page of an OTA
+         * @description The server side of the portal's Suppliers page (M7, PBE-085; PADR-0020 item 11, multi-supplier plan §4.5 and §4.7). Owners, admins and finance members, the roles of `listAmadeusConnections`, read two parts. It is computed on every call, in one read-only transaction, and writes nothing.
+         *
+         *     `velexis` is the OTA's Velexis supply. It names no supplier, office id, host, account id or client id (PADR-0020 items 3 and 11): `environments` holds one entry for `test` and one for `live`, each with one state and the current supply ids of the OTA's Velexis sources in that environment (the sources of its `velexis` supplier connections, `supply_source_ids` with no retirement date; an own source, the OTA's or another OTA's, is never among them). The state comes from the one rule "a supply source sells in an environment" of `getOnboarding`'s `supply_test` and `goLive`'s `supply_live` (PBE-086), on the OTA's Velexis rows only: `selling` when one of them sells (an `active` connection switched on for the OTA, its supplier switched on in the environment, no stop on its source); otherwise `pending` while one of them waits for Velexis (`pending_verification`: an office of the pool, or the live access the OTA requested); otherwise `off` when the OTA has Velexis rows there but a level stops each of them; and `none` without a Velexis row in the environment. `liveAccess` says whether the live access of `requestLiveAmadeus` can be requested, is requested or is there, by the rules that operation applies: `requested` while the OTA's live Velexis Amadeus connection waits (`pending_verification`, no office yet), `granted` once it has another status (`active`, or `disabled` by a platform admin); without one, `requestable` when the live switch is on, the plan has `limits.liveMode`, the OTA is `active` and it has no live Amadeus connection of its own credentials either, and `unavailable` otherwise. Velexis's own live account is not looked at: without one, the request still answers `409 CONFLICT` (`live_account_missing`) and alerts ops. The answer is the same for every role; only owners make the request.
+         *
+         *     `ownAccounts` lists the suppliers an OTA may connect with its own account, from the supplier registry, each with its id and name. Until milestone M8 it holds the Amadeus entry while `FEATURE_OWN_AMADEUS` is on (PADR-0015; `features.ownAmadeus` of `getMe`), and nothing while it is off; it never holds a PKFare entry, and it holds no selection (PBE-102, PBE-104). The OTA's own connections stay with `listAmadeusConnections`.
+         *
+         *     The member names, the path, the state values, the `liveAccess` values and that Velexis's live account is not looked at: Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it.
+         */
+        get: operations["getSuppliersPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tenants/{tenantId}/amadeus-connections": {
         parameters: {
             query?: never;
@@ -4591,6 +4623,40 @@ export interface components {
             pendingSubmission: components["schemas"]["PendingCredentialSubmission"] | null;
             /** @description Optimistic-locking version for the M4 update. */
             version: number;
+        };
+        /** @description The answer of `getSuppliersPage` (M7, PBE-085; PADR-0020 item 11): the OTA's Velexis supply and the suppliers it may connect with its own account. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. */
+        SuppliersPage: {
+            velexis: components["schemas"]["VelexisSupply"];
+            /** @description The suppliers an OTA may connect with its own account, ordered by id: the Amadeus entry while `FEATURE_OWN_AMADEUS` is on, and none while it is off. No PKFare entry and no selection before milestone M8. */
+            ownAccounts: components["schemas"]["OwnSupplierAccount"][];
+        };
+        /** @description The OTA's Velexis supply: one state per environment and the current supply ids, never a supplier name, an office id, a host, an account id or a client id (PADR-0020 items 3 and 11). Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. */
+        VelexisSupply: {
+            /** @description `test`, then `live`. */
+            environments: components["schemas"]["VelexisSupplyEnvironment"][];
+            /**
+             * @description Whether live access can be requested (`requestable`), is requested (`requested`) or is there (`granted`), by the rules of `requestLiveAmadeus`; `unavailable` when it cannot be requested now (the live switch off, a plan without live mode, an OTA that is not `active`, or a live connection of the OTA's own credentials).
+             * @enum {string}
+             */
+            liveAccess: "requestable" | "requested" | "granted" | "unavailable";
+        };
+        /** @description The OTA's Velexis supply in one environment. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. */
+        VelexisSupplyEnvironment: {
+            environment: components["schemas"]["Environment"];
+            /**
+             * @description `selling`: a Velexis source of the OTA sells here, by the rule of `supply_test` and `supply_live`. `pending`: none sells and one waits for Velexis (`pending_verification`). `off`: the OTA has Velexis rows here, and a level stops each of them (the per-tenant switch, the supplier's global switch, a stop of the source, or a connection a platform admin disabled). `none`: the OTA has no Velexis row here.
+             * @enum {string}
+             */
+            state: "selling" | "pending" | "off" | "none";
+            /** @description The current supply ids of the OTA's Velexis sources here, ordered; empty without one. Offers, priced offers and bookings of these sources carry them. */
+            supplyIds: components["schemas"]["SupplyId"][];
+        };
+        /** @description A supplier that an OTA may connect with its own account, from the supplier registry (`platform.suppliers`). Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. */
+        OwnSupplierAccount: {
+            /** @description The supplier (`platform.suppliers.id`), for example `amadeus`. */
+            supplierId: string;
+            /** @description The supplier's name, the title of its section of the page. */
+            name: string;
         };
         AmadeusConnectionList: {
             data: components["schemas"]["AmadeusConnection"][];
@@ -9569,6 +9635,39 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getSuppliersPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The OTA; callers without an active membership get `404 NOT_FOUND`.
+                 * @example ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+                 */
+                tenantId: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Suppliers page. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuppliersPage"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["TenantRoleForbidden"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };

@@ -502,6 +502,12 @@
     },
     {
       "method": "GET",
+      "path": "/v1/tenants/{tenantId}/suppliers",
+      "operationId": "getSuppliersPage",
+      "purpose": "Read the Suppliers page of an OTA: the state and supply ids of its Velexis supply per environment, the live access, and the suppliers it may connect with its own account [Connections; portal]"
+    },
+    {
+      "method": "GET",
       "path": "/v1/tenants/{tenantId}/amadeus-connections",
       "operationId": "listAmadeusConnections",
       "purpose": "List the Amadeus connections of an OTA [Connections; portal]"

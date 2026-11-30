@@ -20,6 +20,13 @@
 //   an office, with its `pendingSubmission` (live-office.service.ts). The optional body holds a note for ops.
 //
 // TenantRoleGuard answers `404` to non-members and `403` to the other roles before a handler runs.
+//
+// `getSuppliersPage` (`GET …/suppliers`, since PBE-085) has a controller of its own below, SuppliersPageController,
+// because its path is not under `amadeus-connections`: the portal's Suppliers page names no supplier for an OTA on
+// Velexis supply. Owners, admins and finance members, the roles of `listAmadeusConnections`, read the OTA's Velexis
+// supply (one state per environment, the current supply ids and the live access) and the suppliers it may connect
+// with its own account (suppliers-page.service.ts). The path and the class are Proposed (lead), made after the owner's
+// go for wave 75 and named in the wave's report, where the owner may change it.
 import { Controller, Get, HttpCode, Patch, Post, Put, Res } from "@nestjs/common";
 import type { components } from "@velexis/api-types/platform";
 import { CurrentMembership, TenantRoles, type TenantMembership } from "../common/auth/tenant-role.guard";
@@ -34,6 +41,7 @@ import {
 } from "./amadeus-credentials.service";
 import { ConnectionsService, type UpdateAmadeusConnectionRequest } from "./connections.service";
 import { LiveOfficeService, type RequestLiveAmadeusRequest } from "./live-office.service";
+import { SuppliersPageService, type SuppliersPage } from "./suppliers-page.service";
 import type { AmadeusConnection } from "./supplier-connections.repository";
 
 export type AmadeusConnectionList = components["schemas"]["AmadeusConnectionList"];
@@ -101,5 +109,18 @@ export class ConnectionsController {
     @Validated("body") body: RequestLiveAmadeusRequest | undefined,
   ): Promise<AmadeusConnection> {
     return this.liveOffices.requestLive(membership, body);
+  }
+}
+
+/** The portal's Suppliers page of an OTA (PBE-085, see the file header). */
+@Controller("v1/tenants/:tenantId/suppliers")
+export class SuppliersPageController {
+  constructor(private readonly page: SuppliersPageService) {}
+
+  @Get()
+  @OpenApiOperation("getSuppliersPage")
+  @TenantRoles(...tenantRolesOf("getSuppliersPage"))
+  getSuppliersPage(@CurrentMembership() membership: TenantMembership): Promise<SuppliersPage> {
+    return this.page.get(membership);
   }
 }

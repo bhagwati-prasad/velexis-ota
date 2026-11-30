@@ -818,6 +818,40 @@ describe("the auth matrix of the platform API", () => {
     expect([observed["owner"], observed["admin"]]).toEqual(["401 UNAUTHENTICATED", "401 UNAUTHENTICATED"]);
   });
 
+  it("[PBE-085 AC4] lets the owners, admins and finance members of the OTA read the Suppliers page, and refuses every other caller as listAmadeusConnections does", () => {
+    // getSuppliersPage (api-inventory-resources.md §3): a portal read of the roles of listAmadeusConnections, without a
+    // step-up. Written out here rather than taken from expectedAnswer, so the row cannot pass by a change of the
+    // matrix's own rules.
+    const row = ROWS.find((each) => each.operation.operationId === "getSuppliersPage");
+    expect([row?.operation.scope, row?.gate, row?.stepUp]).toEqual([
+      "portal",
+      { kind: "portal", verified: true, roles: ["owner", "admin", "finance"] },
+      false,
+    ]);
+
+    const observed = Object.fromEntries(
+      CALLERS.map((caller) => [caller, answers.get("getSuppliersPage")?.get(caller)]),
+    );
+    const listed = Object.fromEntries(
+      CALLERS.map((caller) => [caller, answers.get("listAmadeusConnections")?.get(caller)]),
+    );
+
+    expect(observed).toEqual(listed);
+    // Finance members read it; a non-member is not told that the OTA exists; agents and viewers are told they may not.
+    expect(ROLES.map((role) => observed[role])).toEqual([
+      "allowed",
+      "allowed",
+      "403 FORBIDDEN",
+      "allowed",
+      "403 FORBIDDEN",
+    ]);
+    expect(observed["portal"]).toBe("404 NOT_FOUND");
+    expect([observed["noToken"], observed["platformAdmin"]]).toEqual([
+      "401 UNAUTHENTICATED",
+      "401 UNAUTHENTICATED",
+    ]);
+  });
+
   it.each(["adminSetSupplySourceState", "adminSetSupplyDailyLimit"] as const)(
     "[PBE-082 AC1] lets only an active platform admin call %s: every other caller is refused with 401, a reconciliation role holder with 403 (PBE-091)",
     (operationId) => {

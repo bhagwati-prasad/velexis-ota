@@ -148,7 +148,7 @@ The catalogue is generated: 74 OTA codes plus 29 platform-only codes (52 in the 
 | Lint the documents | `pnpm contracts:lint` | No errors; no network calls (telemetry off) |
 | Regenerate | `pnpm contracts:generate` | `unchanged` for every generated file on a clean tree |
 | Tests | `pnpm --filter @velexis/api-types test` | Generator determinism, 96 frozen SDK operations present, job fixtures valid |
-| Counts | `grep -c '^  { operationId' packages/api-types/src/generated/operations.ts` | 291 (137 OTA + 154 platform) since wave 74 (PBE-080, PBE-082, PBE-081 and PBE-091 added 9 platform operations; 282 after OBE-196 and PBE-105, 280 at HEAD a68a8cd8); the file's header comment names both counts |
+| Counts | `grep -c '^  { operationId' packages/api-types/src/generated/operations.ts` | 292 (137 OTA + 155 platform) since PBE-085 (291 after wave 74: PBE-080, PBE-082, PBE-081 and PBE-091 added 9 platform operations; 282 after OBE-196 and PBE-105, 280 at HEAD a68a8cd8); the file's header comment names both counts |
 
 #### `@velexis/testing` — test support (dev only)
 
