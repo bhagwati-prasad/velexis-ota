@@ -41,6 +41,7 @@ import {
 import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
 import { runCli } from "../../../src/cli";
 import { Clock } from "../../../src/common/clock";
 import { newId } from "../../../src/common/ids";
@@ -167,19 +168,16 @@ async function insertAccount(clientId: string, secret: string): Promise<string> 
     aad: `platform.amadeus_accounts.client_secret_ciphertext:${id}`,
     keys,
   });
-  await migrator
-    .insertInto("platform.amadeus_accounts")
-    .values({
-      id,
-      name: "Velexis test",
-      environment: "test",
-      base_url: "https://test.travel.api.amadeus.com",
-      client_id: clientId,
-      client_secret_ciphertext: ciphertext,
-      encryption_key_id: kekId,
-      status: "active",
-    })
-    .execute();
+  await insertAmadeusAccountRow(migrator, {
+    id,
+    name: "Velexis test",
+    environment: "test",
+    base_url: "https://test.travel.api.amadeus.com",
+    client_id: clientId,
+    client_secret_ciphertext: ciphertext,
+    encryption_key_id: kekId,
+    status: "active",
+  });
   return id;
 }
 
@@ -229,21 +227,18 @@ async function insertTenant(tenant: Tenant): Promise<void> {
       verification_status: "verified",
     })
     .execute();
-  await migrator
-    .insertInto("platform.supplier_connections")
-    .values({
-      id: newId("sc"),
-      tenant_id: tenant.id,
-      environment: "test",
-      credential_source: "velexis",
-      amadeus_account_id: accountId,
-      office_ids: [tenant.office],
-      default_office_id: tenant.office,
-      queuing_office_id: tenant.office,
-      owner_office_id: tenant.office,
-      status: "active",
-    })
-    .execute();
+  await insertSupplierConnectionRow(migrator, {
+    id: newId("sc"),
+    tenant_id: tenant.id,
+    environment: "test",
+    credential_source: "velexis",
+    amadeus_account_id: accountId,
+    office_ids: [tenant.office],
+    default_office_id: tenant.office,
+    queuing_office_id: tenant.office,
+    owner_office_id: tenant.office,
+    status: "active",
+  });
   tenant.sk = await issueKey(tenant, "sk");
   tenant.pk = await issueKey(tenant, "pk");
   await tenantTx(tenantDb, tenant.schema, async (trx) => {

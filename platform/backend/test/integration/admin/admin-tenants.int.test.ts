@@ -64,7 +64,7 @@ beforeAll(async () => {
   pool = t.app.get<PlatformPool>(PLATFORM_POOL);
   tokens = t.app.get(TokenService);
   admin = await insertAccount(pool, { is_platform_admin: true, mfa_enabled: true });
-  velexisTest = await insertAmadeusAccount(pool);
+  velexisTest = await insertAmadeusAccount(pool, { supply_source_id: null });
 
   subscriber = new Redis(t.redis.url, { lazyConnect: true });
   subscriber.on("message", (_channel: string, message: string) => {
@@ -382,7 +382,11 @@ describe("adminGetTenant", () => {
       default_office_id: "NCE1A0955",
       status: "active",
     });
-    await insertSupplierConnection(pool, tenant, { environment: "live", client_id: "acme-live-client" });
+    await insertSupplierConnection(pool, tenant, {
+      environment: "live",
+      client_id: "acme-live-client",
+      supply_source_id: null,
+    });
     await insertPaymentConnection(pool, tenant, { statement_descriptor_suffix: "ACME TRAVEL" });
     const apiKeysConnection = await insertPaymentConnection(pool, tenant, {
       environment: "live",
@@ -882,6 +886,7 @@ describe("adminGetDashboard", () => {
     const live = await insertAmadeusAccount(pool, {
       environment: "live",
       base_url: "https://travel.api.amadeus.com",
+      supply_source_id: null,
     });
     const { tenant } = await insertOta(pool);
     for (const status of ["available", "available", "available", "assigned", "retired"] as const) {

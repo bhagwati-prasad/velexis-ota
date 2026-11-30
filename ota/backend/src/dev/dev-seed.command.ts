@@ -12,7 +12,9 @@
 // 2. its storefront sub-domain `demo.<STOREFRONT_BASE_DOMAIN>` (verified, primary), as `createTenant` inserts it;
 // 3. its Amadeus `test` connection through the Velexis shared test account: the office the tenant holds in the account's
 //    pool, else the oldest available one, assigned to it (`velexis`, the office as default, queuing and owner office,
-//    `active`), as the `assign_amadeus_office` post-step does;
+//    `active`, switched on), as the `assign_amadeus_office` post-step does, on the account's supply source (X-075: the
+//    platform's `dev:seed` writes the account with its source; a `velexis` connection shares it, PBE-078). A demo
+//    connection on that account without a source (one written before X-075) is pointed at it;
 // 4. its Stripe `test` payment connection in `velexis` mode (manual capture, `active`, default), no secret;
 // 5. a `pk_test_…` key without origins, an `sk_test_…` key scoped `storefront` and, since FIX-W37-OTA (lead decision
 //    (2f) of 2026-10-31), an `sk_test_…` console automation key (`console:automation` with the least permissions the
@@ -28,13 +30,18 @@
 //    is unset the Velexis test account's `base_url` (the stub's, as the platform's dev:seed writes it), a made-up
 //    client id, a random client secret envelope-encrypted with the KEKs of MASTER_KEY_DIR for the row's own associated
 //    data (`platform.supplier_connections.client_secret_ciphertext:<id>`; the stub accepts any non-empty pair, and the
-//    secret is never printed), its own office DEV_OWN_AMADEUS_TENANT.officeId (no office of the Velexis pool), and an
-//    `sk_test_…` console automation key with the demo console key's scopes (DEV_SEED_KEY_SCOPES.console), each only
-//    when it is missing. The Amadeus tools (the 12 `console.amadeus.*` operations, two queue operations and PNR import)
-//    are for an OTA with its own active Amadeus connection, and since OBE-106 the API refuses them to every other OTA
-//    (`403 FEATURE_DISABLED`), the demo OTA included, so the SDK's server-mode smoke test makes its raw Amadeus reads
-//    with this key (SDK_SMOKE_OWN_CONSOLE_KEY). FEATURE_OWN_AMADEUS stays off: dev:seed writes the applied state,
-//    as it writes the demo OTA's.
+//    secret is never printed), its own office DEV_OWN_AMADEUS_TENANT.officeId (no office of the Velexis pool), on a
+//    supply source of its own (X-075: a `tenant` source of `amadeus` in `test` for the OTA, with its first supply id,
+//    `sup_` and 16 random Crockford base-32 characters, as the platform's verifier's apply gives one; an own connection
+//    without a source gets one), and an `sk_test_…` console automation key with the demo console key's scopes
+//    (DEV_SEED_KEY_SCOPES.console), each only when it is missing. Proposed (lead), made after the owner's go for wave
+//    75 and named in the wave's report, where the owner may change it: that a run gives a connection of these two OTAs
+//    that has no source its source (steps 3 and 6), and the name of the supply id helper (`newDevSupplyId`). The
+//    Amadeus tools (the 12 `console.amadeus.*` operations, two queue operations and PNR import) are for an OTA with its
+//    own active Amadeus connection, and since OBE-106 the API refuses them to every other OTA (`403 FEATURE_DISABLED`),
+//    the demo OTA included, so the SDK's server-mode smoke test makes its raw Amadeus reads with this key
+//    (SDK_SMOKE_OWN_CONSOLE_KEY). FEATURE_OWN_AMADEUS stays off: dev:seed writes the applied state, as it writes the
+//    demo OTA's.
 //
 // Then it provisions `tenant_demo` and `tenant_demoown` with `ProvisioningService.provisionTenant`, the worker's real
 // provisioning function (velexis_provisioner, DATABASE_PROVISIONER_URL; the platform rows read back as velexis_ota_app,
@@ -48,9 +55,9 @@
 //
 // A second run changes nothing: two tenants, two schemas, three keys of the demo OTA and one of the second. Exit codes
 // (cli.ts): 0 when both OTAs are active with their schemas, connections and keys; 1 after the production refusal, an
-// invalid configuration or KEK folder, a missing platform seed (no test Amadeus account, no free test office), a tenant
-// `demo` or `demoown` in another state, or a failed provisioning (its code and message on stderr). It never prints a
-// DSN, the pepper or a client secret.
+// invalid configuration or KEK folder, a missing platform seed (no test Amadeus account, an account without its supply
+// source, no free test office), a tenant `demo` or `demoown` in another state, or a failed provisioning (its code and
+// message on stderr). It never prints a DSN, the pepper or a client secret.
 import { randomBytes } from "node:crypto";
 import {
   ConfigError,
@@ -389,6 +396,51 @@ async function seedSubdomain(
   return false;
 }
 
+/** Crockford's base-32 alphabet (no I, L, O or U), as ULIDs and supply ids use it. */
+const CROCKFORD_BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/**
+ * A new supply id: `sup_` and 16 Crockford base-32 characters of 80 random bits from the CSPRNG, no time part (the
+ * CHECK `supply_source_ids_supply_id_ck` of platform migration 0005), as the platform's SupplyIdGenerator draws one.
+ */
+export function newDevSupplyId(): string {
+  let bits = 0n;
+  for (const byte of randomBytes(10)) {
+    bits = (bits << 8n) | BigInt(byte);
+  }
+  let text = "";
+  for (let index = 0; index < 16; index += 1) {
+    text = `${CROCKFORD_BASE32[Number(bits & 31n)] ?? "0"}${text}`;
+    bits >>= 5n;
+  }
+  return `sup_${text}`;
+}
+
+/**
+ * The OTA's own source of Amadeus in `test` (step 6): a new `tenant` source (`ssr_` and a ULID) with its first supply
+ * id, as the platform's verifier's apply writes one (SupplySources.ensureOwnSource, PBE-080). Answers its id.
+ */
+async function insertOwnSupplySource(trx: MigratorTx, tenantId: string, now: Date): Promise<string> {
+  const id = newId("ssr", now);
+  await trx
+    .insertInto("platform.supply_sources")
+    .values({
+      id,
+      supplier_id: "amadeus",
+      environment: ENVIRONMENT,
+      credential_source: "tenant",
+      tenant_id: tenantId,
+      created_at: now,
+      updated_at: now,
+    })
+    .execute();
+  await trx
+    .insertInto("platform.supply_source_ids")
+    .values({ supply_id: newDevSupplyId(), supply_source_id: id, issued_at: now })
+    .execute();
+  return id;
+}
+
 /** The Amadeus test connection (step 3 of the file header). */
 async function seedAmadeusConnection(
   trx: MigratorTx,
@@ -397,7 +449,7 @@ async function seedAmadeusConnection(
 ): Promise<{ officeId: string | null; created: boolean; accountStatus: string }> {
   const account = await trx
     .selectFrom("platform.amadeus_accounts")
-    .select(["id", "status"])
+    .select(["id", "status", "supply_source_id"])
     .where("environment", "=", ENVIRONMENT)
     .executeTakeFirst();
   if (account === undefined) {
@@ -406,14 +458,34 @@ async function seedAmadeusConnection(
         "(pnpm --filter @velexis/platform-backend dev:seed), then this one again.",
     );
   }
+  // The account's supply source, which the demo OTA's connection shares (X-075).
+  const sourceId = account.supply_source_id;
+  if (sourceId === null) {
+    throw new DevSeedRefusal(
+      "The Velexis test Amadeus account has no supply source: run the platform's dev:seed first " +
+        "(pnpm --filter @velexis/platform-backend dev:seed), then this one again.",
+    );
+  }
   const existing = await trx
     .selectFrom("platform.supplier_connections")
-    .select(["default_office_id"])
+    .select(["id", "default_office_id", "credential_source", "amadeus_account_id", "supply_source_id"])
     .where("tenant_id", "=", tenantId)
     .where("provider", "=", "amadeus")
     .where("environment", "=", ENVIRONMENT)
     .executeTakeFirst();
   if (existing !== undefined) {
+    if (
+      existing.supply_source_id === null &&
+      existing.credential_source === "velexis" &&
+      existing.amadeus_account_id === account.id
+    ) {
+      await trx
+        .updateTable("platform.supplier_connections")
+        .set({ supply_source_id: sourceId })
+        .where("id", "=", existing.id)
+        .where("supply_source_id", "is", null)
+        .execute();
+    }
     return { officeId: existing.default_office_id, created: false, accountStatus: account.status };
   }
   let office = await trx
@@ -464,6 +536,8 @@ async function seedAmadeusConnection(
       environment: ENVIRONMENT,
       credential_source: "velexis",
       amadeus_account_id: account.id,
+      supply_source_id: sourceId,
+      sales_enabled: true,
       office_ids: [office.office_id],
       default_office_id: office.office_id,
       queuing_office_id: office.office_id,
@@ -640,12 +714,22 @@ async function seedOwnAmadeusConnection(
 ): Promise<{ credentialSource: string; officeId: string | null; created: boolean }> {
   const existing = await trx
     .selectFrom("platform.supplier_connections")
-    .select(["credential_source", "default_office_id"])
+    .select(["id", "credential_source", "default_office_id", "supply_source_id"])
     .where("tenant_id", "=", tenantId)
     .where("provider", "=", "amadeus")
     .where("environment", "=", ENVIRONMENT)
     .executeTakeFirst();
   if (existing !== undefined) {
+    if (existing.supply_source_id === null && existing.credential_source === "tenant") {
+      // An own connection written before X-075: it gets its own source now.
+      const sourceId = await insertOwnSupplySource(trx, tenantId, options.now);
+      await trx
+        .updateTable("platform.supplier_connections")
+        .set({ supply_source_id: sourceId })
+        .where("id", "=", existing.id)
+        .where("supply_source_id", "is", null)
+        .execute();
+    }
     return {
       credentialSource: existing.credential_source,
       officeId: existing.default_office_id,
@@ -661,6 +745,7 @@ async function seedOwnAmadeusConnection(
     aad: aadFor("platform", "supplier_connections", "client_secret_ciphertext", id),
     keys: options.keys,
   });
+  const sourceId = await insertOwnSupplySource(trx, tenantId, now);
   await trx
     .insertInto("platform.supplier_connections")
     .values({
@@ -669,6 +754,8 @@ async function seedOwnAmadeusConnection(
       provider: "amadeus",
       environment: ENVIRONMENT,
       credential_source: "tenant",
+      supply_source_id: sourceId,
+      sales_enabled: true,
       base_url: baseUrl,
       client_id: DEV_OWN_AMADEUS_TENANT.clientId,
       client_secret_ciphertext: ciphertext,

@@ -38,6 +38,7 @@ import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import type { Queue } from "bullmq";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { insertAmadeusAccountRow } from "../../builders/platform-rows";
 import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import {
   SupplierRequestsRepository,
@@ -103,19 +104,16 @@ async function insertAmadeusAccount(clientId: string, secret: string): Promise<s
     aad: `platform.amadeus_accounts.client_secret_ciphertext:${id}`,
     keys,
   });
-  await migrator
-    .insertInto("platform.amadeus_accounts")
-    .values({
-      id,
-      name: "Velexis test",
-      environment: "test",
-      base_url: "https://test.travel.api.amadeus.com",
-      client_id: clientId,
-      client_secret_ciphertext: ciphertext,
-      encryption_key_id: kekId,
-      status: "active",
-    })
-    .execute();
+  await insertAmadeusAccountRow(migrator, {
+    id,
+    name: "Velexis test",
+    environment: "test",
+    base_url: "https://test.travel.api.amadeus.com",
+    client_id: clientId,
+    client_secret_ciphertext: ciphertext,
+    encryption_key_id: kekId,
+    status: "active",
+  });
   return id;
 }
 

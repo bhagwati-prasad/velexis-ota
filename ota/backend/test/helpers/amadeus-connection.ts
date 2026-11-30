@@ -9,19 +9,22 @@
 //     own: { baseUrl: stub.url, clientId, clientSecret },
 //   });
 //
-// One function, two sources. `velexis` is the row 43 integration files insert inline: the Velexis account of the
-// environment, no host, client id or secret of its own. `tenant` is the row of own-credentials.int.test.ts's
+// One function, two sources. `velexis` is the row the integration files write through the builders: the Velexis account
+// of the environment, no host, client id or secret of its own. `tenant` is the row of own-credentials.int.test.ts's
 // `switchToOwn`, as the platform applies a verified submission (PBE-053): no account, the OTA's own `base_url`, client
 // id and client secret (sealed with the test KEK for the row's own associated data,
 // `platform.supplier_connections.client_secret_ciphertext:<sc_id>`, as the platform re-encrypts it), its own offices,
 // `active` and verified now. The first office is the default, queuing and owner office, as provisioning leaves them.
 //
 // The row is written as velexis_migrator (the owner of the platform tables, which the test plays): inserted when the
-// tenant has no connection of that environment, else updated in place (same id, `version + 1`), so a test can switch
-// a connection and back. Columns the source does not decide (`monitored_queues`, `ticketing_defaults`) are kept on an
-// update unless given. Then the platform's `connection` invalidation is published on `vx:invalidate`, so a running API
-// or worker reads the row again at once (its PlatformCache drops `conn:amadeus:<tenantId>:<env>`). The Velexis offices
-// of the pool are not touched: a test that needs one `releasing` writes it itself.
+// tenant has no connection of that environment, else updated in place (same id, `version + 1`), so a test can switch a
+// connection and back. Columns the source does not decide (`monitored_queues`, `ticketing_defaults`) are kept on an
+// update unless given. Since X-075 the row goes through test/builders/platform-rows.ts and has its supply source, as
+// the platform writes it: a `velexis` row its account's, a `tenant` row one of its own OTA (kept when the row is a
+// `tenant` row already, new when it was `velexis`); a switch changes the row's source, never a source. Then the
+// platform's `connection` invalidation is published on `vx:invalidate`, so a running API or worker reads the row again
+// at once (its PlatformCache drops `conn:amadeus:<tenantId>:<env>`). The Velexis offices of the pool are not touched: a
+// test that needs one `releasing` writes it itself.
 //
 // Why: the 15 Amadeus-only operations (the 12 `console.amadeus.*`, two queue operations and PNR import) are for an OTA
 // with its own active Amadeus connection (ADR-0030 item 21; OBE-106 refuses them to every other OTA). The suites of
@@ -30,8 +33,10 @@
 import { INVALIDATION_CHANNEL, type ConnectionInvalidation } from "@velexis/api-types/jobs";
 import { encryptValue, type KeyProvider } from "@velexis/crypto";
 import type { Kysely, PlatformDatabase } from "@velexis/db";
+import type { SupplierConnectionInsert } from "@velexis/testing";
 import { newId } from "../../src/common/ids";
 import type { AmadeusEnvironment } from "../../src/tenancy/platform-read.repository";
+import { insertSupplierConnectionRow, switchSupplierConnection } from "../builders/platform-rows";
 
 /** What writes the row and publishes the invalidation. */
 export interface AmadeusConnectionWriter {
@@ -75,19 +80,8 @@ export interface OwnAmadeusConnection extends AmadeusConnectionBase {
 
 export type AmadeusConnectionInput = VelexisAmadeusConnection | OwnAmadeusConnection;
 
-/** The columns each source decides; `null` where the CHECK `supplier_connections_source_ck` wants none. */
-async function sourceColumns(writer: AmadeusConnectionWriter, input: AmadeusConnectionInput, id: string) {
-  if (input.source === "velexis") {
-    return {
-      credential_source: "velexis",
-      amadeus_account_id: input.amadeusAccountId,
-      base_url: null,
-      client_id: null,
-      client_secret_ciphertext: null,
-      encryption_key_id: null,
-      last_verified_at: null,
-    } as const;
-  }
+/** The credentials an own connection holds: the client secret sealed for the row's own associated data. */
+async function ownCredentials(writer: AmadeusConnectionWriter, input: OwnAmadeusConnection, id: string) {
   if (writer.keys === undefined) {
     throw new TypeError("setAmadeusConnection: an own connection needs the KEKs that seal its client secret");
   }
@@ -96,14 +90,11 @@ async function sourceColumns(writer: AmadeusConnectionWriter, input: AmadeusConn
     keys: writer.keys,
   });
   return {
-    credential_source: "tenant",
-    amadeus_account_id: null,
     base_url: input.own.baseUrl,
     client_id: input.own.clientId,
     client_secret_ciphertext: ciphertext,
     encryption_key_id: kekId,
-    last_verified_at: new Date(),
-  } as const;
+  };
 }
 
 /**
@@ -128,28 +119,46 @@ export async function setAmadeusConnection(
       .executeTakeFirst();
     const connectionId = existing?.id ?? newId("sc");
     const columns = {
-      ...(await sourceColumns(writer, input, connectionId)),
       office_ids: [...input.officeIds],
       default_office_id: office,
       queuing_office_id: office,
       owner_office_id: office,
       last_error: null,
       status: "active",
+      last_verified_at: input.source === "velexis" ? null : new Date(),
       ...(input.monitoredQueues === undefined
         ? {}
-        : { monitored_queues: JSON.stringify(input.monitoredQueues) }),
+        : { monitored_queues: [...input.monitoredQueues] as SupplierConnectionInsert["monitored_queues"] }),
     };
+    const credentials =
+      input.source === "tenant" ? await ownCredentials(writer, input, connectionId) : undefined;
     if (existing === undefined) {
-      await trx
-        .insertInto("platform.supplier_connections")
-        .values({ id: connectionId, tenant_id: input.tenantId, provider: "amadeus", environment, ...columns })
-        .execute();
-    } else {
-      await trx
-        .updateTable("platform.supplier_connections")
-        .set((eb) => ({ ...columns, version: eb("version", "+", 1), updated_at: new Date() }))
-        .where("id", "=", connectionId)
-        .execute();
+      await insertSupplierConnectionRow(trx, {
+        id: connectionId,
+        tenant_id: input.tenantId,
+        provider: "amadeus",
+        environment,
+        ...columns,
+        ...(credentials === undefined
+          ? {
+              credential_source: "velexis",
+              amadeus_account_id: input.source === "velexis" ? input.amadeusAccountId : null,
+              base_url: null,
+              client_id: null,
+              client_secret_ciphertext: null,
+              encryption_key_id: null,
+            }
+          : { credential_source: "tenant", amadeus_account_id: null, ...credentials }),
+      });
+    } else if (input.source === "velexis") {
+      await switchSupplierConnection(trx, {
+        connectionId,
+        to: "velexis",
+        amadeusAccountId: input.amadeusAccountId,
+        set: columns,
+      });
+    } else if (credentials !== undefined) {
+      await switchSupplierConnection(trx, { connectionId, to: "tenant", credentials, set: columns });
     }
     return connectionId;
   });

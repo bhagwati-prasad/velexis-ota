@@ -271,7 +271,9 @@ describe("migration 0008 on an empty database", () => {
     // A tenant connection without a source yet (the verifier gives it one) and a velexis connection on its account's
     // source are not this check's business.
     await rolledBack(platformApp, async (tx) => {
-      await expect(insertSupplierConnection(tx, tenants.b, { environment: "live" })).resolves.toMatchObject({
+      await expect(
+        insertSupplierConnection(tx, tenants.b, { environment: "live", supply_source_id: null }),
+      ).resolves.toMatchObject({
         supply_source_id: null,
       });
       await expect(
@@ -548,6 +550,7 @@ describe("migration 0008 as an upgrade from 0007 holding the rows written since 
       environment: "live",
       base_url: "https://travel.api.amadeus.com",
       status: "pending_verification",
+      supply_source_id: null,
     });
     const newVelexis = await insertSupplierConnection(platformApp, demo, {
       ...velexisSource(liveAccount),
@@ -559,6 +562,7 @@ describe("migration 0008 as an upgrade from 0007 holding the rows written since 
       base_url: "https://travel.api.amadeus.com",
       status: "active",
       version: 3,
+      supply_source_id: null,
     });
     rows = {
       testAccount,

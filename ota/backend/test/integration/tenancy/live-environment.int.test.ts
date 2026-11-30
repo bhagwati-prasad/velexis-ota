@@ -48,6 +48,7 @@ import {
 import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
 import { newId } from "../../../src/common/ids";
 import { redisKeys } from "../../../src/common/redis/redis.keys";
 import { TokenService } from "../../../src/identity/token.service";
@@ -148,20 +149,17 @@ async function insertAmadeusAccount(environment: Environment): Promise<string> {
     aad: `platform.amadeus_accounts.client_secret_ciphertext:${id}`,
     keys,
   });
-  await migrator
-    .insertInto("platform.amadeus_accounts")
-    .values({
-      id,
-      name: `Velexis ${environment}`,
-      environment,
-      base_url:
-        environment === "test" ? "https://test.travel.api.amadeus.com" : "https://travel.api.amadeus.com",
-      client_id: AMADEUS_CREDENTIALS[environment].clientId,
-      client_secret_ciphertext: ciphertext,
-      encryption_key_id: kekId,
-      status: "active",
-    })
-    .execute();
+  await insertAmadeusAccountRow(migrator, {
+    id,
+    name: `Velexis ${environment}`,
+    environment,
+    base_url:
+      environment === "test" ? "https://test.travel.api.amadeus.com" : "https://travel.api.amadeus.com",
+    client_id: AMADEUS_CREDENTIALS[environment].clientId,
+    client_secret_ciphertext: ciphertext,
+    encryption_key_id: kekId,
+    status: "active",
+  });
   return id;
 }
 
@@ -184,21 +182,18 @@ async function insertAlpha(accounts: Record<Environment, string>): Promise<strin
     .execute();
   for (const environment of ["test", "live"] as const) {
     const office = OFFICES[environment];
-    await migrator
-      .insertInto("platform.supplier_connections")
-      .values({
-        id: newId("sc"),
-        tenant_id: id,
-        environment,
-        credential_source: "velexis",
-        amadeus_account_id: accounts[environment],
-        office_ids: [office],
-        default_office_id: office,
-        queuing_office_id: office,
-        owner_office_id: office,
-        status: "active",
-      })
-      .execute();
+    await insertSupplierConnectionRow(migrator, {
+      id: newId("sc"),
+      tenant_id: id,
+      environment,
+      credential_source: "velexis",
+      amadeus_account_id: accounts[environment],
+      office_ids: [office],
+      default_office_id: office,
+      queuing_office_id: office,
+      owner_office_id: office,
+      status: "active",
+    });
   }
   await insertPaymentConnection(id, "test");
   await migrator

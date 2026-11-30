@@ -1255,19 +1255,18 @@ export async function seedTenants(packages, run, count, extra = {}) {
       aad: `platform.amadeus_accounts.client_secret_ciphertext:${accountId}`,
       keys,
     });
-    await platform
-      .insertInto("platform.amadeus_accounts")
-      .values({
-        id: accountId,
-        name: "Velexis test (load test)",
-        environment: "test",
-        base_url: extra.amadeusBaseUrl ?? "https://test.travel.api.amadeus.com",
-        client_id: `velexis-load-${randomBytes(4).toString("hex")}`,
-        client_secret_ciphertext: ciphertext,
-        encryption_key_id: kekId,
-        status: "active",
-      })
-      .execute();
+    // The account with its supply source and first supply id, as the platform writes it (X-075: @velexis/testing's
+    // supply rows).
+    await packages.testing.insertVelexisAmadeusAccount(migratorPool, {
+      id: accountId,
+      name: "Velexis test (load test)",
+      environment: "test",
+      base_url: extra.amadeusBaseUrl ?? "https://test.travel.api.amadeus.com",
+      client_id: `velexis-load-${randomBytes(4).toString("hex")}`,
+      client_secret_ciphertext: ciphertext,
+      encryption_key_id: kekId,
+      status: "active",
+    });
     const tenants = [];
     for (const [index, key] of TENANT_KEYS.slice(0, count).entries()) {
       const tenant = Object.freeze({
@@ -1281,21 +1280,19 @@ export async function seedTenants(packages, run, count, extra = {}) {
         .insertInto("platform.tenants")
         .values({ id: tenant.id, key, name: `${key} Travel`, status: "active", plan_code: "early_access" })
         .execute();
-      await platform
-        .insertInto("platform.supplier_connections")
-        .values({
-          id: newId("sc"),
-          tenant_id: tenant.id,
-          environment: "test",
-          credential_source: "velexis",
-          amadeus_account_id: accountId,
-          office_ids: [tenant.office],
-          default_office_id: tenant.office,
-          queuing_office_id: tenant.office,
-          owner_office_id: tenant.office,
-          status: "active",
-        })
-        .execute();
+      // Its connection on the account's source, `amadeus`, switched on.
+      await packages.testing.insertConnectionWithSource(migratorPool, {
+        id: newId("sc"),
+        tenant_id: tenant.id,
+        environment: "test",
+        credential_source: "velexis",
+        amadeus_account_id: accountId,
+        office_ids: [tenant.office],
+        default_office_id: tenant.office,
+        queuing_office_id: tenant.office,
+        owner_office_id: tenant.office,
+        status: "active",
+      });
       await extra.platformRows?.(platform, tenant);
       await tenantTx(tenantDb, tenant.schema, async (trx) => {
         await packages.seeds.seedStorefrontSettings(trx, {

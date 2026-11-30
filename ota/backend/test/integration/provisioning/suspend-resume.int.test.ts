@@ -49,6 +49,7 @@ import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import type { Job, JobsOptions, Queue } from "bullmq";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
 import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { readCreatedOrder } from "../../../src/bookings/order-recorder";
@@ -161,19 +162,16 @@ async function insertAmadeusAccount(clientId: string, secret: string): Promise<s
     aad: `platform.amadeus_accounts.client_secret_ciphertext:${id}`,
     keys: await testKeyProvider(),
   });
-  await migrator
-    .insertInto("platform.amadeus_accounts")
-    .values({
-      id,
-      name: "Velexis test",
-      environment: "test",
-      base_url: stub.url,
-      client_id: clientId,
-      client_secret_ciphertext: ciphertext,
-      encryption_key_id: kekId,
-      status: "active",
-    })
-    .execute();
+  await insertAmadeusAccountRow(migrator, {
+    id,
+    name: "Velexis test",
+    environment: "test",
+    base_url: stub.url,
+    client_id: clientId,
+    client_secret_ciphertext: ciphertext,
+    encryption_key_id: kekId,
+    status: "active",
+  });
   return id;
 }
 
@@ -203,21 +201,18 @@ async function insertTenant(key: TenantKey): Promise<string> {
 /** Alpha's Amadeus connection of the test environment on the stub's account, with an office of its own. */
 async function insertAmadeusConnection(tenantId: string, accountId: string): Promise<void> {
   office = `NCE1A${randomBytes(2).toString("hex").toUpperCase()}`;
-  await migrator
-    .insertInto("platform.supplier_connections")
-    .values({
-      id: newId("sc"),
-      tenant_id: tenantId,
-      environment: "test",
-      credential_source: "velexis",
-      amadeus_account_id: accountId,
-      office_ids: [office],
-      default_office_id: office,
-      queuing_office_id: office,
-      owner_office_id: office,
-      status: "active",
-    })
-    .execute();
+  await insertSupplierConnectionRow(migrator, {
+    id: newId("sc"),
+    tenant_id: tenantId,
+    environment: "test",
+    credential_source: "velexis",
+    amadeus_account_id: accountId,
+    office_ids: [office],
+    default_office_id: office,
+    queuing_office_id: office,
+    owner_office_id: office,
+    status: "active",
+  });
 }
 
 /** A secret test key of the tenant scoped `console`: the OTA admin's service key. */

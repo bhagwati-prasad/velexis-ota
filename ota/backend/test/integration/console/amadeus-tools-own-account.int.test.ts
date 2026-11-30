@@ -47,6 +47,7 @@ import {
   AmadeusConnectionUnusableError,
   ConnectionResolver,
 } from "../../../src/supply/adapters/amadeus/connection-resolver";
+import { insertAmadeusAccountRow } from "../../builders/platform-rows";
 import { newId } from "../../../src/common/ids";
 import { OTA_QUEUE } from "../../../src/common/queues/queue-names";
 import { redisKeys } from "../../../src/common/redis/redis.keys";
@@ -113,19 +114,16 @@ async function insertAmadeusAccount(): Promise<string> {
     aad: `platform.amadeus_accounts.client_secret_ciphertext:${id}`,
     keys,
   });
-  await migrator
-    .insertInto("platform.amadeus_accounts")
-    .values({
-      id,
-      name: "Velexis test",
-      environment: "test",
-      base_url: stub.url,
-      client_id: stubCredentials.clientId,
-      client_secret_ciphertext: ciphertext,
-      encryption_key_id: kekId,
-      status: "active",
-    })
-    .execute();
+  await insertAmadeusAccountRow(migrator, {
+    id,
+    name: "Velexis test",
+    environment: "test",
+    base_url: stub.url,
+    client_id: stubCredentials.clientId,
+    client_secret_ciphertext: ciphertext,
+    encryption_key_id: kekId,
+    status: "active",
+  });
   return id;
 }
 

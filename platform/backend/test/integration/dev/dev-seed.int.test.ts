@@ -138,8 +138,60 @@ async function offices(db: Queryable = pool): Promise<Array<PlatformRow<"amadeus
   return rows as Array<PlatformRow<"amadeus_offices">>;
 }
 
-async function auditRows(): Promise<Array<Record<string, unknown>>> {
-  const { rows } = await pool.query(
+/** A supply source with its supply ids (X-075), or `undefined`. */
+interface SourceWithIds {
+  readonly source: Record<string, unknown>;
+  readonly ids: readonly { supply_id: string; current: boolean }[];
+}
+
+async function sourceWithIds(
+  id: string | null | undefined,
+  db: Queryable = pool,
+): Promise<SourceWithIds | undefined> {
+  const { rows } = await db.query(
+    "SELECT id, supplier_id, environment, credential_source, tenant_id, sales_stop, version " +
+      "FROM platform.supply_sources WHERE id = $1",
+    [id ?? ""],
+  );
+  const source = rows[0] as Record<string, unknown> | undefined;
+  if (source === undefined) {
+    return undefined;
+  }
+  const ids = await db.query(
+    "SELECT supply_id, retired_at IS NULL AS current FROM platform.supply_source_ids WHERE supply_source_id = $1",
+    [id],
+  );
+  return { source, ids: ids.rows as Array<{ supply_id: string; current: boolean }> };
+}
+
+/** The sources and supply ids of the registry, counted. */
+async function sourceCounts(db: Queryable = pool): Promise<{ sources: number; ids: number }> {
+  const { rows } = await db.query(
+    "SELECT (SELECT count(*)::int FROM platform.supply_sources) AS sources, " +
+      "(SELECT count(*)::int FROM platform.supply_source_ids) AS ids",
+  );
+  return rows[0] as { sources: number; ids: number };
+}
+
+/** What the test account's source must be: a `velexis` source of `amadeus` in `test`, with one current supply id. */
+function expectVelexisTestSource(found: SourceWithIds | undefined, id: string | null | undefined): void {
+  expect(id).toMatch(/^ssr_[0-9A-HJKMNP-TV-Z]{26}$/);
+  expect(found?.source).toEqual({
+    id,
+    supplier_id: "amadeus",
+    environment: "test",
+    credential_source: "velexis",
+    tenant_id: null,
+    sales_stop: null,
+    version: 1,
+  });
+  expect(found?.ids).toEqual([
+    { supply_id: expect.stringMatching(/^sup_[0-9A-HJKMNP-TV-Z]{16}$/) as unknown, current: true },
+  ]);
+}
+
+async function auditRows(db: Queryable = pool): Promise<Array<Record<string, unknown>>> {
+  const { rows } = await db.query(
     "SELECT actor_type, actor_account_id, actor_label, action, target_type, target_id, details " +
       "FROM platform.platform_audit_log ORDER BY id",
   );
@@ -338,6 +390,37 @@ describe("dev:seed", () => {
     );
     // The change of status reaches the OTA backend's caches, as the verification job's does.
     expect(invalidatedAfterFirst, "the amadeus_account invalidation of the account").toBe(true);
+  });
+
+  it("[X-075 AC1] [X-075 AC4] writes the test account with its velexis source of amadeus and first supply id, which a later run keeps", async () => {
+    const account = await testAmadeusAccount();
+    const source = await sourceWithIds(account?.supply_source_id);
+    expectVelexisTestSource(source, account?.supply_source_id);
+    // Written in the transaction that inserted the account (step 4 of X-075, as PBE-080's insertVelexisAmadeusAccount
+    // writes a new account), the one of its audit row `amadeus_account.created`: the source and its supply id carry
+    // that transaction's id, which a later repair of a missing source would not.
+    const { rows: written } = await pool.query<{
+      source_tx: string;
+      supply_id_tx: string;
+      created_tx: string;
+    }>(
+      "SELECT s.xmin::text AS source_tx, i.xmin::text AS supply_id_tx, l.xmin::text AS created_tx " +
+        "FROM platform.supply_sources AS s JOIN platform.supply_source_ids AS i ON i.supply_source_id = s.id " +
+        "JOIN platform.platform_audit_log AS l ON l.action = 'amadeus_account.created' AND l.target_id = $2 " +
+        "WHERE s.id = $1",
+      [account?.supply_source_id, account?.id],
+    );
+    expect(written).toHaveLength(1);
+    expect(written[0]?.source_tx).toBe(written[0]?.created_tx);
+    expect(written[0]?.supply_id_tx).toBe(written[0]?.created_tx);
+    // The source is the only one of this clone (the account's), and a later run writes none.
+    const before = await sourceCounts();
+    expect(before).toEqual({ sources: 1, ids: 1 });
+    const again = await cli(["dev:seed"]);
+    expect(again.code, again.stderr).toBe(EXIT_OK);
+    expect(await sourceCounts()).toEqual(before);
+    expect((await testAmadeusAccount())?.supply_source_id).toBe(account?.supply_source_id);
+    expect(await sourceWithIds(account?.supply_source_id)).toEqual(source);
   });
 
   it("[PBE-034 AC2] [PAD-015] adds the 40 test offices DEV1A0001 to DEV1A0040 to the test account's pool", async () => {
@@ -603,5 +686,77 @@ describe("dev:seed with an admin@example.com account and a test Amadeus account 
     expect(run.stdout).toContain("Test offices DEV1A0001 to DEV1A0040: 20 added, 20 in the pool already.");
     expect(officesAfter).toHaveLength(DEV_SEED_OFFICE_IDS.length);
     expect(officesAfter.find((office) => office.office_id === RETIRED_OFFICE)?.status).toBe("retired");
+  });
+});
+
+describe("dev:seed with its own test Amadeus account written before the account's source (X-075)", () => {
+  let fourth: TestDatabase;
+  let fourthPool: PlatformPool;
+  let unsourced: PlatformRow<"amadeus_accounts">;
+  let first: CliRun;
+  let afterFirst: PlatformRow<"amadeus_accounts"> | undefined;
+  let countsAfterFirst: Counts;
+  let sourcesAfterFirst: { sources: number; ids: number };
+  let auditAfterFirst: Array<Record<string, unknown>>;
+  let second: CliRun;
+  let afterSecond: PlatformRow<"amadeus_accounts"> | undefined;
+  let countsAfterSecond: Counts;
+  let sourcesAfterSecond: { sources: number; ids: number };
+
+  beforeAll(async () => {
+    // A clone of its own holding the seed's account as this command wrote it before X-075: its own client id, active,
+    // without a supply source.
+    fourth = await createTestDatabase();
+    fourthPool = createPool(fourth.urlFor("platform"), {
+      applicationName: "platform-dev-seed-test",
+      logger: createLogger({ app: "platform-test", env: "test", destination: new LogSink() }),
+      max: 2,
+    });
+    unsourced = await insertAmadeusAccount(fourthPool, {
+      base_url: stub.url,
+      client_id: DEV_SEED_AMADEUS_CLIENT_ID,
+      status: "active",
+      supply_source_id: null,
+    });
+    const env = { ...cliEnv, DATABASE_URL: fourth.urlFor("platform") };
+    first = await cli(["dev:seed"], env);
+    afterFirst = await testAmadeusAccount(fourthPool);
+    countsAfterFirst = await counts(fourthPool);
+    sourcesAfterFirst = await sourceCounts(fourthPool);
+    auditAfterFirst = await auditRows(fourthPool);
+    second = await cli(["dev:seed"], env);
+    afterSecond = await testAmadeusAccount(fourthPool);
+    countsAfterSecond = await counts(fourthPool);
+    sourcesAfterSecond = await sourceCounts(fourthPool);
+  }, GROUP_SETUP_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await fourthPool?.end();
+    await fourth?.drop();
+  }, SETUP_TIMEOUT_MS);
+
+  it("[X-075 AC1] gives its own account the missing source and first supply id, and changes nothing else of it", async () => {
+    expect(first.code, first.stderr).toBe(EXIT_OK);
+    expect(unsourced.supply_source_id).toBeNull();
+    expectVelexisTestSource(
+      await sourceWithIds(afterFirst?.supply_source_id, fourthPool),
+      afterFirst?.supply_source_id,
+    );
+    expect(afterFirst).toEqual({ ...unsourced, supply_source_id: afterFirst?.supply_source_id });
+    expect(sourcesAfterFirst).toEqual({ sources: 1, ids: 1 });
+    // No audit row for the source: the run's rows are the new admin's and the offices' only.
+    expect(auditAfterFirst.filter((row) => row["target_id"] === unsourced.id)).toEqual(
+      auditAfterFirst.filter((row) => row["action"] === "amadeus_office.added"),
+    );
+    expect(auditAfterFirst.map((row) => row["action"])).not.toContainEqual(
+      expect.stringMatching(/^amadeus_account\./),
+    );
+  });
+
+  it("[X-075 AC4] keeps that source on the next run and writes nothing", () => {
+    expect(second.code, second.stderr).toBe(EXIT_OK);
+    expect(afterSecond).toEqual(afterFirst);
+    expect(sourcesAfterSecond).toEqual(sourcesAfterFirst);
+    expect(countsAfterSecond).toEqual(countsAfterFirst);
   });
 });

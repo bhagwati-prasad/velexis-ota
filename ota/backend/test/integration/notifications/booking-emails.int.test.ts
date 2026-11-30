@@ -47,6 +47,7 @@ import { mailpit, uniqueEmail, waitForMessage, type MailpitMessage } from "@vele
 import type { Job, Queue } from "bullmq";
 import type { PinoLogger } from "nestjs-pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
 import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { neutralOrderOf } from "../../../src/supply/adapters/amadeus/order-reader";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
@@ -155,19 +156,16 @@ async function insertAccount(clientId: string, secret: string): Promise<string> 
     aad: `platform.amadeus_accounts.client_secret_ciphertext:${id}`,
     keys: await testKeyProvider(),
   });
-  await migrator
-    .insertInto("platform.amadeus_accounts")
-    .values({
-      id,
-      name: "Velexis test",
-      environment: "test",
-      base_url: stub.url,
-      client_id: clientId,
-      client_secret_ciphertext: ciphertext,
-      encryption_key_id: kekId,
-      status: "active",
-    })
-    .execute();
+  await insertAmadeusAccountRow(migrator, {
+    id,
+    name: "Velexis test",
+    environment: "test",
+    base_url: stub.url,
+    client_id: clientId,
+    client_secret_ciphertext: ciphertext,
+    encryption_key_id: kekId,
+    status: "active",
+  });
   return id;
 }
 
@@ -178,21 +176,18 @@ async function insertTenant(key: TenantKey, amadeusAccountId: string): Promise<v
     .insertInto("platform.tenants")
     .values({ id, key, name: `${key} Travel`, status: "active", plan_code: "early_access" })
     .execute();
-  await migrator
-    .insertInto("platform.supplier_connections")
-    .values({
-      id: newId("sc"),
-      tenant_id: id,
-      environment: "test",
-      credential_source: "velexis",
-      amadeus_account_id: amadeusAccountId,
-      office_ids: [office],
-      default_office_id: office,
-      queuing_office_id: office,
-      owner_office_id: office,
-      status: "active",
-    })
-    .execute();
+  await insertSupplierConnectionRow(migrator, {
+    id: newId("sc"),
+    tenant_id: id,
+    environment: "test",
+    credential_source: "velexis",
+    amadeus_account_id: amadeusAccountId,
+    office_ids: [office],
+    default_office_id: office,
+    queuing_office_id: office,
+    owner_office_id: office,
+    status: "active",
+  });
   tenants[key] = { id, office };
 }
 

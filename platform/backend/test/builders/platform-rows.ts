@@ -11,6 +11,13 @@
 //   it, read through the Velexis type parsers (numeric as a decimal string, timestamptz as a Date, jsonb parsed).
 // - `insertRow(db, table, row)` writes any row of any platform table the same way. Table and column names are checked
 //   and quoted (`platformTable(table)` gives `platform."<table>"` for a test's own SQL); values are bind parameters.
+// - Since X-075 (the lead's rulings S14 and S18), `insertAmadeusAccount` and `insertSupplierConnection` write through
+//   the supply rows of @velexis/testing (packages/testing/src/supply-rows.ts), as the platform writes them since
+//   PBE-078 and PBE-080: an account with a new `velexis` source of `amadeus` and its first supply id; a connection
+//   named `amadeus` unless the row says otherwise, switched on, on its account's source for `velexis` and a new source
+//   of its own OTA for `tenant`. A row that gives `supply_source_id` is written as given; `null` writes it as a writer
+//   that sets no source does (the column left out, so also before migration 0005). Proposed (lead), made after the
+//   owner's go for wave 75 and named in the wave's report, where the owner may change it: that `null` meaning.
 //
 //   const tenant = await insertTenant(platformApp, { status: "suspended", suspension_reason: "billing" });
 //   await insertSubscription(platformApp, tenant, { status: "past_due" });
@@ -21,7 +28,13 @@
 // that are not an envelope of @velexis/crypto: a test that decrypts writes a real `encryptValue` result instead. No
 // value here is a secret.
 import type { Insertable, PlatformDatabase, Selectable } from "@velexis/db";
-import { defineBuilder, type Builder, type BuilderOverrides } from "@velexis/testing";
+import {
+  defineBuilder,
+  insertConnectionWithSource,
+  insertVelexisAmadeusAccount,
+  type Builder,
+  type BuilderOverrides,
+} from "@velexis/testing";
 
 type Unqualified<K> = K extends `platform.${infer T}` ? T : never;
 
@@ -239,7 +252,17 @@ export function insertAmadeusAccount(
   db: Queryable,
   overrides?: BuilderOverrides<AmadeusAccountRow>,
 ): Promise<PlatformRow<"amadeus_accounts">> {
-  return insertRow(db, "amadeus_accounts", buildAmadeusAccount(overrides));
+  const row = buildAmadeusAccount(overrides);
+  if (row.supply_source_id === undefined) {
+    return insertVelexisAmadeusAccount(db, row);
+  }
+  // `null`: the account as a writer that sets no source writes it, the column left out (also before migration 0005).
+  if (row.supply_source_id === null) {
+    const withoutSource = { ...row };
+    delete withoutSource.supply_source_id;
+    return insertRow(db, "amadeus_accounts", withoutSource);
+  }
+  return insertRow(db, "amadeus_accounts", row);
 }
 
 type AmadeusAccountRef = Pick<PlatformRow<"amadeus_accounts">, "id">;
@@ -290,10 +313,7 @@ export function insertSupplierConnection(
   tenant: TenantRef,
   overrides?: BuilderOverrides<SupplierConnectionRow>,
 ): Promise<PlatformRow<"supplier_connections">> {
-  return insertRow(db, "supplier_connections", {
-    ...buildSupplierConnection(overrides),
-    tenant_id: tenant.id,
-  });
+  return insertConnectionWithSource(db, { ...buildSupplierConnection(overrides), tenant_id: tenant.id });
 }
 
 /**

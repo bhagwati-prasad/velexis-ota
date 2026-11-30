@@ -808,7 +808,11 @@ describe("getOnboarding: supply_test, a supply source that sells in test", () =>
     // proposals")): a row written after migration 0005 by a writer that sets no source (every row of a fresh database
     // until PBE-080 and X-075, and this builder's) keeps the checklist as it was at the merge.
     const { tenantId, owner } = await activeOta();
-    const connection = await insertSupplierConnection(pool, { id: tenantId }, { status: "active" });
+    const connection = await insertSupplierConnection(
+      pool,
+      { id: tenantId },
+      { status: "active", supply_source_id: null },
+    );
 
     expect(connection.supply_source_id).toBeNull();
     expect(await done(owner, tenantId, "supply_test")).toBe(true);
@@ -906,7 +910,7 @@ describe("getOnboarding: supply_test, a supply source that sells in test", () =>
     // named in the wave's report, where the owner may change it; 2026-11-28: accepted with the owner's go for wave 73
     // ("keep the proposals")). Then the account and its connections get their source, as PBE-080 and X-075 will write
     // it, and the source's stop covers both OTAs.
-    const account = await insertAmadeusAccount(pool, { environment: "test" });
+    const account = await insertAmadeusAccount(pool, { environment: "test", supply_source_id: null });
     const first = await activeOta();
     const second = await activeOta();
     for (const ota of [first, second]) {

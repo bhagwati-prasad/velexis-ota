@@ -34,6 +34,11 @@ import { AppError } from "@velexis/errors";
 import { createTestDatabase, useRedis, type TestDatabase, type TestRedis } from "@velexis/testing";
 import { startAmadeusStub, TOKEN_OPERATION, type AmadeusStub } from "@velexis/testing/amadeus";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  insertAmadeusAccountRow,
+  insertSupplierConnectionRow,
+  switchSupplierConnection,
+} from "../../builders/platform-rows";
 import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import type { AmadeusCallContext } from "../../../src/supply/adapters/amadeus/call-context";
 import { ConnectionResolver } from "../../../src/supply/adapters/amadeus/connection-resolver";
@@ -170,28 +175,26 @@ async function insertOffice(
 async function insertVelexisConnection(tenantId: string, officeIds: readonly string[]): Promise<string> {
   const id = newId("sc");
   const [first] = officeIds;
-  await migrator
-    .insertInto("platform.supplier_connections")
-    .values({
-      id,
-      tenant_id: tenantId,
-      environment: "test",
-      credential_source: "velexis",
-      amadeus_account_id: velexis.accountId,
-      office_ids: [...officeIds],
-      default_office_id: first,
-      queuing_office_id: first,
-      owner_office_id: first,
-      status: "active",
-    })
-    .execute();
+  await insertSupplierConnectionRow(migrator, {
+    id,
+    tenant_id: tenantId,
+    environment: "test",
+    credential_source: "velexis",
+    amadeus_account_id: velexis.accountId,
+    office_ids: [...officeIds],
+    default_office_id: first,
+    queuing_office_id: first,
+    owner_office_id: first,
+    status: "active",
+  });
   return id;
 }
 
 /**
  * Switches a connection to the OTA's own credentials as the platform applies a verified submission (PBE-053): `tenant`,
- * no account, the OTA's host, client id, secret re-encrypted for the connection's row and offices, `version + 1`; the
- * tenant's assigned Velexis offices become `releasing`; then the `connection` and `amadeus_account` invalidations.
+ * no account, the OTA's host, client id, secret re-encrypted for the connection's row and offices, `version + 1`, and
+ * a supply source of its own (the builders' switch, X-075); the tenant's assigned Velexis offices become `releasing`;
+ * then the `connection` and `amadeus_account` invalidations.
  */
 async function switchToOwn(
   tenantId: string,
@@ -201,24 +204,23 @@ async function switchToOwn(
 ): Promise<void> {
   const { ciphertext, kekId } = await sealed(own.secret, "supplier_connections", connectionId);
   await migrator.transaction().execute(async (trx) => {
-    await trx
-      .updateTable("platform.supplier_connections")
-      .set((eb) => ({
-        credential_source: "tenant",
-        amadeus_account_id: null,
+    await switchSupplierConnection(trx, {
+      connectionId,
+      to: "tenant",
+      credentials: {
         base_url: ownStub.url,
         client_id: own.clientId,
         client_secret_ciphertext: ciphertext,
         encryption_key_id: kekId,
+      },
+      set: {
         office_ids: [...ownOffices],
         default_office_id: ownOffices[0],
         queuing_office_id: ownOffices[0],
         owner_office_id: ownOffices[0],
         last_verified_at: new Date(),
-        version: eb("version", "+", 1),
-      }))
-      .where("id", "=", connectionId)
-      .execute();
+      },
+    });
     await trx
       .updateTable("platform.amadeus_offices")
       .set({ status: "releasing", release_requested_at: new Date() })
@@ -520,20 +522,17 @@ beforeAll(async () => {
     startAmadeusStub({ credentials: { clientId: alphaOwn.clientId, clientSecret: alphaOwn.secret } }),
   ]);
   const account = await sealed(velexis.secret, "amadeus_accounts", velexis.accountId);
-  await migrator
-    .insertInto("platform.amadeus_accounts")
-    .values({
-      id: velexis.accountId,
-      name: "Velexis test",
-      environment: "test",
-      // The stub, as dev:seed writes it in development: no AMADEUS_BASE_URL_TEST in this file.
-      base_url: velexisStub.url,
-      client_id: velexis.clientId,
-      client_secret_ciphertext: account.ciphertext,
-      encryption_key_id: account.kekId,
-      status: "active",
-    })
-    .execute();
+  await insertAmadeusAccountRow(migrator, {
+    id: velexis.accountId,
+    name: "Velexis test",
+    environment: "test",
+    // The stub, as dev:seed writes it in development: no AMADEUS_BASE_URL_TEST in this file.
+    base_url: velexisStub.url,
+    client_id: velexis.clientId,
+    client_secret_ciphertext: account.ciphertext,
+    encryption_key_id: account.kekId,
+    status: "active",
+  });
   const [alphaId, betaId] = [await insertTenant("alpha"), await insertTenant("beta")];
   await insertOffice(offices.a1, "assigned", alphaId);
   await insertOffice(offices.a2, "releasing", alphaId);

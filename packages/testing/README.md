@@ -10,6 +10,7 @@ Shared test support for every package and app ([ADR-0022](../../docs/mvp/adr/002
 - **Mailpit** (`@velexis/testing/mailpit`): `waitForMessage`, `uniqueEmail` and `extractLinks` over Mailpit's API, for the e-mails the code under test sends ([ADR-0015](../../docs/mvp/adr/0015-testing-strategy.md) "E-mail", [ADR-0017](../../docs/mvp/adr/0017-email-documents-storage.md));
 - **Amadeus stub** (`@velexis/testing/amadeus`): `startAmadeusStub` runs the stub of [`tools/amadeus-stub`](../../tools/amadeus-stub/README.md) in the test's own process on a free port, and `stubScenario` builds the header that picks a scenario ([ADR-0022](../../docs/mvp/adr/0022-shared-test-support-package.md) item 5);
 - **Stripe** (`@velexis/testing/stripe`): `signedStripeEvent` signs a synthetic webhook event fixture, with the test's overrides, exactly as Stripe signs a delivery, for the webhook endpoints of both backends ([ADR-0015](../../docs/mvp/adr/0015-testing-strategy.md) "Stripe").
+- **supply rows**: `insertVelexisAmadeusAccount`, `insertConnectionWithSource` and `switchConnectionSource` write the platform's Velexis Amadeus accounts and supplier connections with their supply source and supply id, as the platform writes them since PBE-078 and PBE-080, for both backends' tests, the load test and the end-to-end harness ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) items 3, 11 and 15; [Supply rows](#supply-rows)).
 
 > **devDependency only.** List `@velexis/testing` under `devDependencies`, never under `dependencies` or `peerDependencies` ([ADR-0022](../../docs/mvp/adr/0022-shared-test-support-package.md) item 2). [`tools/ci/check-package-json.mjs`](../../tools/ci/check-package-json.mjs) fails CI otherwise (X-019), and `pnpm deploy --prod` would leave it out of a release anyway. Nothing in an app's `src/` outside its tests may import it.
 
@@ -19,6 +20,7 @@ Shared test support for every package and app ([ADR-0022](../../docs/mvp/adr/002
 | `@velexis/testing/mailpit` | [X-025](../../docs/mvp/plans/foundation-tasks.md) | Done (this page) |
 | `@velexis/testing/amadeus` (starts `tools/amadeus-stub` in-process) | [X-027](../../docs/mvp/plans/foundation-tasks.md) | Done (this page) |
 | `@velexis/testing/stripe` (signed webhook events) and the fixtures of [`fixtures/stripe/`](fixtures/README.md) | [X-028](../../docs/mvp/plans/foundation-tasks.md) | Done (this page) |
+| The supply rows of [`src/supply-rows.ts`](src/supply-rows.ts) (accounts, connections and switches with their supply source) | [X-075](../../docs/mvp/plans/foundation-tasks.md) | Done (this page) |
 
 ## Use it in a package or app
 
@@ -168,6 +170,32 @@ buildPlan.reset();                             // the sequence starts at 1 again
 ```
 
 Defaults are a value (deep-copied with `structuredClone` on every build) or a function of the sequence number. Builders only build values; inserting them, as the right role and through `tenantTx` for tenant tables, is the test's job.
+
+## Supply rows
+
+Since PBE-078 every supplier connection sells through a supply source (`platform.supply_sources`, an `ssr_` id) and every source has a current supply id (`platform.supply_source_ids`, a `sup_` id); since PBE-080 a Velexis Amadeus account has its own `velexis` source, and migration `0008_guard_supply_sources` guards them with four triggers. [`src/supply-rows.ts`](src/supply-rows.ts) writes the rows of a test as the platform writes them, on a `pg` pool or client of the caller's role (`velexis_platform_app` in the platform's tests, `velexis_migrator` in the OTA backend's, the load test and the end-to-end harness), so no test writes a connection or an account without its source (the lead's ruling S18; the grep of X-075's Verify):
+
+```ts
+import { insertConnectionWithSource, insertVelexisAmadeusAccount, switchConnectionSource } from "@velexis/testing";
+
+const account = await insertVelexisAmadeusAccount(pool, { id, name: "Velexis test", environment: "test", base_url, client_id,
+  client_secret_ciphertext, encryption_key_id, status: "active" });
+await insertConnectionWithSource(pool, { id: connectionId, tenant_id, environment: "test", credential_source: "velexis",
+  amadeus_account_id: account.id, office_ids: [office], default_office_id: office, status: "active" });
+await switchConnectionSource(pool, { connectionId, to: "tenant",
+  credentials: { base_url, client_id, client_secret_ciphertext, encryption_key_id }, set: { last_verified_at: new Date() } });
+```
+
+| Export | Does |
+|---|---|
+| `insertVelexisAmadeusAccount(db, row)` | Writes the account `row` (as `platform.amadeus_accounts` takes it, without `supply_source_id`) on a new `velexis` source of `amadeus` in its environment with the source's first supply id, in one statement, and returns the stored row. Throws a `TypeError`, before it writes anything, for a row that names a source or has no environment |
+| `insertConnectionWithSource(db, row)` | Writes the connection `row` on its source and returns the stored row: `provider` is `amadeus` and `sales_enabled` true unless the row says otherwise; a `velexis` row with an `amadeus_account_id` shares its account's source (read in the same statement); a `tenant` row gets a new `tenant` source of its OTA, supplier and environment with its first supply id, in the same statement. A `velexis` row without an account is written as it is, for the database's CHECKs to answer. A row that gives `supply_source_id` is written exactly as given and no source is written; `null` leaves the column out (a row as a writer that sets no source writes it, also on a database before migration `0005`) |
+| `switchConnectionSource(db, change)` | Switches the connection `change.connectionId` in one `UPDATE` with `change.set`, `version + 1` and `updated_at = now()`: `to: "velexis"` points it at the account `amadeusAccountId` and its source; `to: "tenant"` sets the `credentials` and keeps the row's own source when it is a `tenant` row with one, else writes a new `tenant` source and supply id in the same statement. `ifVersion` and `ifCredentialSource` make it a no-op on any other row. Returns the row, or `undefined` when no row matched (nothing is written). A switch changes the connection's source, never a source |
+| `insertSupplySource(db, { supplierId, environment, credentialSource, tenantId })` | A source and its first supply id in one statement, for a test that names the source of its row itself; returns `{ sourceId, supplyId }` |
+| `newSupplySourceId(time)`, `newSupplyId()`, `SUPPLY_SOURCE_ID_PATTERN`, `SUPPLY_ID_PATTERN` | The ids: `ssr_` and a ULID (the contract's `SupplySourceId`, `^ssr_[0-9A-HJKMNP-TV-Z]{26}$`, stricter than the CHECK `ssr\_%` of migration `0005`) and `sup_` and 16 Crockford base-32 characters (`0005`'s CHECK `^sup_[0-9A-HJKMNP-TV-Z]{16}$`), with random bits from `node:crypto`. This package cannot import the platform's id generator or `PLATFORM_ID_PREFIXES` |
+| `SupplyQueryable`, `AmadeusAccountInsert`, `AmadeusAccountRecord`, `SupplierConnectionInsert`, `SupplierConnectionRecord`, `SupplyCredentialSource`, `SupplySourceInput`, `WrittenSupplySource`, `OwnConnectionCredentials`, `ConnectionSwitchColumns`, `SwitchToVelexis`, `SwitchToTenant`, `ConnectionSwitch` | The types: a `pg`-style client (`query(text, values)`), and the rows as the generated table types of `@velexis/db` take and return them |
+
+Every value is a bind parameter, table and column names are checked and quoted, `undefined` leaves a column out and the `jsonb` columns are sent as JSON text. Each function writes its source, the source's supply id and the row that points at it in one statement, so a refused row leaves nothing behind on a pool. What the rows respect is migration `0008`'s: a `tenant` connection sells through its own OTA's source; an account's source is a `velexis` source of `amadeus`; a source never changes its supplier, environment, credential source or OTA; the id history only grows (nothing here deletes or updates a supply id, and a source that has one is never deleted, so a test or the harness that deletes an account keeps its source). No `supplier_accounts` row is written here: Velexis's PKFare account and its source are X-065's. The builders over these functions are the platform's [`test/builders/platform-rows.ts`](../../platform/backend/test/builders/platform-rows.ts) (`insertAmadeusAccount`, `insertSupplierConnection`, with defaults) and the OTA backend's [`test/builders/platform-rows.ts`](../../ota/backend/test/builders/platform-rows.ts) (`insertAmadeusAccountRow`, `insertSupplierConnectionRow`, `switchSupplierConnection`, on `velexis_migrator`'s pool, Kysely or transaction). Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it: the names of these functions and types.
 
 ## `expectResponseToMatch`
 
@@ -346,8 +374,8 @@ All are read through [`@velexis/config`](../config/README.md); values are never 
 | Command | Does |
 |---|---|
 | `pnpm --filter @velexis/testing build` | `tsc -b` to `dist/` |
-| `pnpm --filter @velexis/testing test` | Unit tests (no PostgreSQL, Redis or Mailpit): the response check on the OTA document and on fixtures, `schemas.sql`, roles, clock, builders, Redis indexes, the Mailpit client against a fake Mailpit and a fake timer, the signed Stripe fixtures and their scan |
-| `pnpm --filter @velexis/testing test:int` | Integration tests on PostgreSQL 16, Redis 7, Mailpit and the in-process Amadeus stub (`vitest.int.config.ts`, with the package's own global setup). Build the workspace first (`pnpm build`): the tests load `@velexis/db` and `@velexis/amadeus-stub` from their `dist/` (`pnpm test:int` at the root builds them through Turborepo) |
+| `pnpm --filter @velexis/testing test` | Unit tests (no PostgreSQL, Redis or Mailpit): the response check on the OTA document and on fixtures, `schemas.sql`, roles, clock, builders, Redis indexes, the Mailpit client against a fake Mailpit and a fake timer, the signed Stripe fixtures and their scan, the supply rows' ids and statements against a recording client |
+| `pnpm --filter @velexis/testing test:int` | Integration tests on PostgreSQL 16, Redis 7, Mailpit and the in-process Amadeus stub (`vitest.int.config.ts`, with the package's own global setup), and the supply rows on a clone as `velexis_platform_app` and `velexis_migrator`. Build the workspace first (`pnpm build`): the tests load `@velexis/db` and `@velexis/amadeus-stub` from their `dist/` (`pnpm test:int` at the root builds them through Turborepo) |
 | `pnpm --filter @velexis/testing typecheck` / `lint` | `tsc --noEmit` (sources and `test/`) / ESLint |
 
 `turbo.json` gives this package's `test` task its own inputs (`@velexis/testing#test`): the OpenAPI documents, `redocly.yaml`, `deploy/postgres/*.sql`, the `.env.example` files, the migration folders and `docs/mvp/architecture.md` (the webhook table the Stripe fixtures must cover), so a change there reruns the tests instead of replaying a cached pass.
@@ -392,6 +420,15 @@ The same file also checks `setDefaultScenario` (token requests included, and the
 | AC3: `shellcheck -S style tools/dev/stripe-listen.sh` is clean | Run by hand with ShellCheck 0.9.0 (the CI runner's version) and 0.11.0; no CI job runs it yet ([`local-development.md`](../../docs/mvp/local-development.md) §7) |
 
 The same file also checks the signature scheme against an independent HMAC-SHA256, the deep merge (siblings kept, arrays and scalars replaced, an expanded object over an id, `null` over an object, `undefined` removes, `__proto__` stays data), that the fixture never changes, the timestamp option and fake timers, the errors, the override types (`@ts-expect-error`), that every fixture is a test-mode event of `Stripe.API_VERSION` whose ids are all `<prefix>_test_…`, where each fixture carries its tenant, and the `./stripe` export.
+
+## Tests of X-075
+
+| Acceptance criterion | Test |
+|---|---|
+| AC1: every connection and Velexis Amadeus account that a test, the load test or a seed writes has its supply source (an `ssr_` id) and a `sup_` supply id, and every such connection names its `provider`; a `velexis` connection shares its account's source, a `tenant` one has its own | [`supply-rows.test.ts`](src/supply-rows.test.ts): `newSupplySourceId` against the contract's `SupplySourceId` pattern and `0005`'s CHECK `ssr\_%`, `newSupplyId` against `0005`'s CHECK `^sup_[0-9A-HJKMNP-TV-Z]{16}$` (each pattern also read from the platform document and from `0005` itself, so a changed source fails the test), and the statement of each function; [`supply-rows.int.test.ts`](test/integration/supply-rows.int.test.ts): the account's `velexis` source of `amadeus` and its one current supply id (as both roles, and live), a `velexis` connection on its account's source, a `tenant` one on a new source of its own OTA, the switches `velexis` → `tenant` → `tenant` → `velexis` → `tenant` with no source ever changed, nothing written for a refused row, and what `0008` keeps (a source with a supply id is never deleted, supply ids are never deleted, a source keeps its owner, an account's source is a `velexis` source of `amadeus`, a `tenant` row on another OTA's source is refused). The OTA backend's builders: [`ota/backend/test/integration/supply/platform-rows.int.test.ts`](../../ota/backend/test/integration/supply/platform-rows.int.test.ts). The seeds' and the harness's own tests: [`platform/backend/test/integration/dev/dev-seed.int.test.ts`](../../platform/backend/test/integration/dev/dev-seed.int.test.ts) (the account's source and supply id written in the transaction of its audit row `amadeus_account.created`), [`ota/backend/test/integration/dev/dev-seed.int.test.ts`](../../ota/backend/test/integration/dev/dev-seed.int.test.ts), [`tools/e2e/test/seed.test.ts`](../../tools/e2e/test/seed.test.ts) and [`tools/e2e/test/ota.test.ts`](../../tools/e2e/test/ota.test.ts) |
+| AC2: outside the two row builders, no test or end-to-end harness file inserts a `platform.supplier_connections` or `platform.amadeus_accounts` row | The `! grep` clause of X-075's Verify over `ota/backend/test`, `platform/backend/test` and `tools/e2e/support` |
+| AC3: no assertion of a moved file changes | The OTA integration files and the load test change setup lines only; both backends' `test:int` run the same tests |
+| AC4: a second run of each `dev:seed` changes nothing | Both `dev-seed.int.test.ts` files: the sources and supply ids are counted after a second run |
 
 ## Dependencies
 

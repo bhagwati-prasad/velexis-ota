@@ -82,6 +82,7 @@ import {
   type EncryptedValue,
   type KeyProvider,
 } from "@velexis/crypto";
+import { insertConnectionWithSource, type SupplierConnectionInsert } from "@velexis/testing";
 import Redis from "ioredis";
 import { expectNoSeriousA11yViolations } from "./a11y";
 import type { components as PlatformComponents } from "@velexis/api-types/platform";
@@ -2197,6 +2198,39 @@ export async function activateLivePlan(
 }
 
 /**
+ * The OTA `tenantId`'s own live Amadeus connection `connectionId` of `meetLivePreconditions` (supply_live), as
+ * `platform.supplier_connections` takes it: `amadeus`, `live`, `tenant`, `active`, verified at `verifiedAt`, the
+ * stack's stub, the made-up client id and the sealed secret, `officeId` as its only, default, queuing and owner office.
+ * No `supply_source_id`: `insertConnectionWithSource` gives it a source of its own.
+ */
+export function ownLiveConnectionRow(
+  connectionId: string,
+  tenantId: string,
+  officeId: string,
+  sealed: EncryptedValue,
+  clientId: string,
+  verifiedAt: Date,
+): SupplierConnectionInsert {
+  return {
+    id: connectionId,
+    tenant_id: tenantId,
+    provider: "amadeus",
+    environment: "live",
+    credential_source: "tenant",
+    base_url: AMADEUS_STUB_URL,
+    client_id: clientId,
+    client_secret_ciphertext: sealed.ciphertext,
+    encryption_key_id: sealed.kekId,
+    office_ids: [officeId],
+    default_office_id: officeId,
+    queuing_office_id: officeId,
+    owner_office_id: officeId,
+    status: "active",
+    last_verified_at: verifiedAt,
+  };
+}
+
+/**
  * Meets the go-live preconditions the stack cannot reach for real: the plan and the subscription through the platform
  * admin API as `admin` (`activateLivePlan`; a platform admin of the journey's own, `newHarnessAdmin`), the rest, which
  * no API reaches, as velexis_migrator fixtures in one transaction (the way OBE-083's cross-backend test meets them),
@@ -2208,14 +2242,13 @@ export async function activateLivePlan(
  *                    outside Stripe): Stripe Billing is off in the stack, and goLive takes an active manual
  *                    subscription (FIX-W40-PLATFORM);
  *   supply_live      a fixture: the OTA's own live Amadeus connection as the platform worker leaves verified own
- *                    credentials (PBE-053's apply): `credential_source = 'tenant'`, `active`, the stack's Amadeus stub
- *                    as its host, a made-up client id and a random client secret sealed with the stack's KEK
- *                    (`sealedClientSecret`), `liveOfficeId` as its only, default, queuing and owner office; it has no
- *                    supply source, which goLive counts as a source without a stop (PBE-086's note of 2026-11-28:
- *                    Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the
- *                    owner may change it; 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals")),
- *                    and Amadeus is switched on in `live` (migration 0005), so it is a live source that sells
- *                    (PBE-086);
+ *                    credentials (PBE-053's apply; `ownLiveConnectionRow`): `credential_source = 'tenant'`, `active`,
+ *                    the stack's Amadeus stub as its host, a made-up client id and a random client secret sealed with
+ *                    the stack's KEK (`sealedClientSecret`), `liveOfficeId` as its only, default, queuing and owner
+ *                    office, written through `insertConnectionWithSource` of @velexis/testing (X-075) with a supply
+ *                    source of its own (a `tenant` source of the OTA, its first supply id, no stop), as the verifier's
+ *                    apply gives one, and Amadeus is switched on in `live` (migration 0005), so it is a live source
+ *                    that sells (PBE-086);
  *   payout_account   a fixture: not needed once the OTA's test payment connection is `connect_standard` with a
  *                    connected account, as the platform's Connect callback leaves it (`active`, charges and payouts
  *                    enabled): goLive copies it to live, and only `velexis` payments need a verified payout account
@@ -2249,21 +2282,16 @@ export async function meetLivePreconditions(
   await withDatabase("migrator", async (client) => {
     await client.query("BEGIN");
     try {
-      await client.query(
-        `INSERT INTO platform.supplier_connections (id, tenant_id, provider, environment, credential_source, base_url,
-                                                    client_id, client_secret_ciphertext, encryption_key_id, office_ids,
-                                                    default_office_id, queuing_office_id, owner_office_id, status,
-                                                    last_verified_at)
-         VALUES ($1, $2, 'amadeus', 'live', 'tenant', $3, $4, $5, $6, ARRAY[$7::text], $7, $7, $7, 'active', now())`,
-        [
+      await insertConnectionWithSource(
+        client,
+        ownLiveConnectionRow(
           fixtures.liveConnectionId,
           tenantId,
-          AMADEUS_STUB_URL,
-          `e2e-live-${randomBytes(6).toString("hex")}`,
-          sealed.ciphertext,
-          sealed.kekId,
           liveOfficeId,
-        ],
+          sealed,
+          `e2e-live-${randomBytes(6).toString("hex")}`,
+          new Date(),
+        ),
       );
       const connection = await client.query(
         `UPDATE platform.payment_provider_connections

@@ -57,6 +57,7 @@ import { AppError } from "@velexis/errors";
 import type { Job, Queue } from "bullmq";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
 import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { OrderRecorder, readCreatedOrder } from "../../../src/bookings/order-recorder";
@@ -173,20 +174,17 @@ async function insertAccount(
     aad: `platform.amadeus_accounts.client_secret_ciphertext:${id}`,
     keys,
   });
-  await migrator
-    .insertInto("platform.amadeus_accounts")
-    .values({
-      id,
-      name: `Velexis ${environment}`,
-      environment,
-      // The stub, as dev:seed writes it in development: the worker reads the account's base URL.
-      base_url: stub.url,
-      client_id: clientId,
-      client_secret_ciphertext: ciphertext,
-      encryption_key_id: kekId,
-      status: "active",
-    })
-    .execute();
+  await insertAmadeusAccountRow(migrator, {
+    id,
+    name: `Velexis ${environment}`,
+    environment,
+    // The stub, as dev:seed writes it in development: the worker reads the account's base URL.
+    base_url: stub.url,
+    client_id: clientId,
+    client_secret_ciphertext: ciphertext,
+    encryption_key_id: kekId,
+    status: "active",
+  });
   return id;
 }
 
@@ -197,21 +195,18 @@ async function insertTenant(accountId: string): Promise<string> {
     .insertInto("platform.tenants")
     .values({ id, key: "alpha", name: "alpha Travel", status: "active", plan_code: "early_access" })
     .execute();
-  await migrator
-    .insertInto("platform.supplier_connections")
-    .values({
-      id: newId("sc"),
-      tenant_id: id,
-      environment: "test",
-      credential_source: "velexis",
-      amadeus_account_id: accountId,
-      office_ids: [office],
-      default_office_id: office,
-      queuing_office_id: office,
-      owner_office_id: office,
-      status: "active",
-    })
-    .execute();
+  await insertSupplierConnectionRow(migrator, {
+    id: newId("sc"),
+    tenant_id: id,
+    environment: "test",
+    credential_source: "velexis",
+    amadeus_account_id: accountId,
+    office_ids: [office],
+    default_office_id: office,
+    queuing_office_id: office,
+    owner_office_id: office,
+    status: "active",
+  });
   await migrator
     .insertInto("platform.payment_provider_connections")
     .values({
@@ -2348,21 +2343,18 @@ describe("a booking queue that is nearly full (FIX-W27-SYNC, lead decision (5) o
  */
 async function insertLiveConnection(): Promise<void> {
   const accountId = await insertAccount(stubCredentials.clientId, stubCredentials.secret, "live");
-  await migrator
-    .insertInto("platform.supplier_connections")
-    .values({
-      id: newId("sc"),
-      tenant_id: alphaId,
-      environment: "live",
-      credential_source: "velexis",
-      amadeus_account_id: accountId,
-      office_ids: [office],
-      default_office_id: office,
-      queuing_office_id: office,
-      owner_office_id: office,
-      status: "active",
-    })
-    .execute();
+  await insertSupplierConnectionRow(migrator, {
+    id: newId("sc"),
+    tenant_id: alphaId,
+    environment: "live",
+    credential_source: "velexis",
+    amadeus_account_id: accountId,
+    office_ids: [office],
+    default_office_id: office,
+    queuing_office_id: office,
+    owner_office_id: office,
+    status: "active",
+  });
 }
 
 describe("a nearly full booking queue in test and in live on the same day (FIX-W28-NOTIFY, lead decision (5) of 2026-10-23)", () => {

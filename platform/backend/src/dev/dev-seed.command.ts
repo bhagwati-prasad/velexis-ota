@@ -12,7 +12,14 @@
 // 2. The Velexis test Amadeus account (`amadeus_accounts`, environment `test`), pointing at AMADEUS_BASE_URL_TEST (the
 //    Amadeus stub `http://127.0.0.1:4900` by default), client id DEV_SEED_AMADEUS_CLIENT_ID and a new random client
 //    secret (envelope-encrypted with `platform.amadeus_accounts.client_secret_ciphertext:<id>`; the stub accepts any
-//    non-empty pair). The command then verifies it as the `amadeus_account.verify` job does (amadeus-oauth.gateway.ts:
+//    non-empty pair), with its supply source, in the transaction that inserts it: a `velexis` source of `amadeus` in
+//    `test` and its first supply id, as adminCreateAmadeusAccount writes a new account (SupplySources.
+//    insertVelexisAmadeusAccount, PBE-080; X-075). The OTA backend's dev:seed points the demo OTA's connection at that
+//    source. An account of the seed's own client id that has no source (one this command wrote before X-075) gets a
+//    new source and first supply id, in a transaction of its own that writes no audit row (no admin changed the
+//    account); one that has a source keeps it. Proposed (lead), made after the owner's go for wave 75 and named in the
+//    wave's report, where the owner may change it: that a run gives the seed's own account a missing source, without
+//    an audit row. The command then verifies it as the `amadeus_account.verify` job does (amadeus-oauth.gateway.ts:
 //    a token request to `{baseUrl}/v1/security/oauth2/token`, the token discarded): a token makes it `active` with
 //    `last_verified_at`; a refusal `invalid_credentials`; no answer (the stub is not running) leaves it
 //    `pending_verification` with `last_error`, and the command exits 1 asking to start the stub and run it again. A run
@@ -26,14 +33,16 @@
 //
 // Every change writes its audit row in its transaction (actor `system`, label `cli dev:seed by <operator>`, the user of
 // the process): `admin.granted` for the new admin, `amadeus_account.created`, `amadeus_account.verified` or
-// `amadeus_account.verification_failed`, `amadeus_office.added`; a run that changes nothing writes none. A changed
-// account status publishes `vx:invalidate {type: "amadeus_account", id}` after the commit, as the verification job does.
+// `amadeus_account.verification_failed`, `amadeus_office.added`; a run that changes nothing writes none, and neither
+// does the missing source of step 2. A changed account status publishes `vx:invalidate {type: "amadeus_account", id}`
+// after the commit, as the verification job does.
 //
 // Exit codes are those of cli.ts: 0 when the admin (an active platform admin with MFA), the active test account and the
 // forty offices are in place, 1 when the command refused (production, an invalid configuration) or something is still
 // missing (each said on stderr), 2 for an argument (the command takes none; it is never echoed). It runs in a Nest
-// application context of its own (DevSeedModule: the CLI's common providers, the audit, the Amadeus repositories and
-// the token check); log lines go to stderr. cli.ts loads this file only when the command runs.
+// application context of its own (DevSeedModule: the CLI's common providers, the audit, the Amadeus repositories, the
+// supply sources' writer and the token check); log lines go to stderr. cli.ts loads this file only when the command
+// runs.
 import { randomBytes } from "node:crypto";
 import { Inject, Injectable, Module, type DynamicModule } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
@@ -51,7 +60,7 @@ import { Clock } from "../common/clock";
 import { CommonModule } from "../common/common.module";
 import { EnvelopeService } from "../common/crypto.provider";
 import { PLATFORM_DB, type PlatformDb } from "../common/database";
-import { IdGenerator } from "../common/ids";
+import { IdGenerator, SupplyIdGenerator } from "../common/ids";
 import { InvalidationPublisher, runInTransaction } from "../common/redis/invalidation.publisher";
 import {
   configModule,
@@ -67,6 +76,8 @@ import {
 } from "../supplier-connections/amadeus-accounts.repository";
 import { AmadeusOAuthGateway, type AmadeusTokenCheck } from "../supplier-connections/amadeus-oauth.gateway";
 import { AmadeusOfficesRepository } from "../supplier-connections/amadeus-offices.repository";
+import { SupplySourcesRepository } from "../supplier-connections/supply-sources.repository";
+import { SupplySources } from "../supplier-connections/supply-sources.service";
 import { clientSecretPlace, verificationOutcome } from "../supplier-connections/verification.processor";
 
 /** The command word. */
@@ -151,6 +162,10 @@ export interface AmadeusSeedOutcome {
   readonly status: string;
   readonly lastError: string | null;
   readonly created: boolean;
+  /** The account's supply source (`ssr_…`): written with the account, or by this run for the seed's own account. */
+  readonly supplySourceId: string | null;
+  /** True when this run gave an existing account of the seed its missing supply source. */
+  readonly sourced: boolean;
   /** True when the account was created by dev:seed (its client id), so dev:seed verifies it. */
   readonly ownedBySeed: boolean;
   /** What the token request of this run answered, `undefined` when none was sent. */
@@ -178,6 +193,7 @@ export class DevSeedService {
   constructor(
     private readonly amadeusAccounts: AmadeusAccountsRepository,
     private readonly amadeusOffices: AmadeusOfficesRepository,
+    private readonly supplySources: SupplySources,
     private readonly gateway: AmadeusOAuthGateway,
     private readonly passwords: PasswordPolicy,
     private readonly envelope: EnvelopeService,
@@ -291,7 +307,8 @@ export class DevSeedService {
       const encrypted = await this.envelope.encrypt(randomSecret(24), clientSecretPlace(id));
       const now = this.clock.now();
       const inserted = await runInTransaction(this.db, async (trx) => {
-        const row = await this.amadeusAccounts.insertIfNew(trx, {
+        // The account with its supply source and first supply id, in this transaction (PBE-080; X-075).
+        const row = await this.supplySources.insertVelexisAmadeusAccount(trx, {
           id,
           name: DEV_SEED_AMADEUS_NAME,
           environment: "test",
@@ -329,6 +346,28 @@ export class DevSeedService {
       }
     }
     const ownedBySeed = account.client_id === DEV_SEED_AMADEUS_CLIENT_ID;
+    let sourced = false;
+    if (ownedBySeed && account.supply_source_id === null) {
+      const missing = account;
+      account = await runInTransaction(this.db, async (trx) => {
+        const locked = await this.amadeusAccounts.lock(trx, missing.id);
+        if (locked === undefined || locked.supply_source_id !== null) {
+          return locked ?? missing;
+        }
+        const source = await this.supplySources.create(
+          trx,
+          {
+            supplierId: "amadeus",
+            environment: locked.environment,
+            credentialSource: "velexis",
+            tenantId: null,
+          },
+          this.clock.now(),
+        );
+        sourced = true;
+        return this.amadeusAccounts.setSupplySource(trx, locked.id, source.sourceId);
+      });
+    }
     let check: AmadeusSeedOutcome["check"];
     if (ownedBySeed && account.status !== "active" && account.status !== "disabled") {
       const verified = await this.verify(account, label);
@@ -341,6 +380,8 @@ export class DevSeedService {
       status: account.status,
       lastError: account.last_error,
       created,
+      supplySourceId: account.supply_source_id,
+      sourced,
       ownedBySeed,
       check,
     };
@@ -481,6 +522,9 @@ export class DevSeedModule {
       providers: [
         AmadeusAccountsRepository,
         AmadeusOfficesRepository,
+        SupplySourcesRepository,
+        SupplyIdGenerator,
+        SupplySources,
         AmadeusOAuthGateway,
         { provide: PasswordPolicy, useFactory: () => PasswordPolicy.load() },
         DevSeedService,

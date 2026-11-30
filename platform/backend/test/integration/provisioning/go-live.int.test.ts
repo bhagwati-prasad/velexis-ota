@@ -592,8 +592,8 @@ describe("goLive: the preconditions", () => {
     // PBE-080 and X-075, and of this file's builder. That is the OTA's own connection here, and the `velexis`
     // connection on Velexis's live Amadeus account (one per environment), which no writer gives a source before
     // PBE-080, as a live office assignment leaves it.
-    const withoutSource = await readyOta();
-    const liveAccount = await insertAmadeusAccount(pool, { environment: "live" });
+    const withoutSource = await readyOta({ liveConnection: { supply_source_id: null } });
+    const liveAccount = await insertAmadeusAccount(pool, { environment: "live", supply_source_id: null });
     const onVelexisAccount = await readyOta({ liveConnection: velexisSource(liveAccount) });
     const { rows } = await pool.query<{ credential_source: string; supply_source_id: string | null }>(
       "SELECT credential_source, supply_source_id FROM platform.supplier_connections " +

@@ -24,6 +24,7 @@ import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import type { PinoLogger } from "nestjs-pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { insertAmadeusAccountRow } from "../../builders/platform-rows";
 import { runCli } from "../../../src/cli";
 import { ConnectionResolver } from "../../../src/supply/adapters/amadeus/connection-resolver";
 import type { ApiConfig } from "../../../src/config";
@@ -110,20 +111,17 @@ function devSeedEnv(db: TestDatabase, appEnv = "test"): Record<string, string> {
 /** What the platform's dev:seed leaves: the Velexis test Amadeus account and its pool of available offices. */
 async function platformDevSeed(migrator: Kysely<PlatformDatabase>): Promise<string> {
   const accountId = newId("ama");
-  await migrator
-    .insertInto("platform.amadeus_accounts")
-    .values({
-      id: accountId,
-      name: "Velexis test account (dev:seed)",
-      environment: "test",
-      base_url: "http://127.0.0.1:4900",
-      client_id: "velexis-dev-seed",
-      // A placeholder: dev:seed never reads the secret.
-      client_secret_ciphertext: Buffer.from("not-a-real-ciphertext"),
-      encryption_key_id: "local:v1",
-      status: "active",
-    })
-    .execute();
+  await insertAmadeusAccountRow(migrator, {
+    id: accountId,
+    name: "Velexis test account (dev:seed)",
+    environment: "test",
+    base_url: "http://127.0.0.1:4900",
+    client_id: "velexis-dev-seed",
+    // A placeholder: dev:seed never reads the secret.
+    client_secret_ciphertext: Buffer.from("not-a-real-ciphertext"),
+    encryption_key_id: "local:v1",
+    status: "active",
+  });
   for (const officeId of OFFICES) {
     await migrator
       .insertInto("platform.amadeus_offices")
@@ -139,6 +137,99 @@ async function count(
 ): Promise<number> {
   const { rows } = await query.execute(db);
   return Number(rows[0]?.n ?? 0);
+}
+
+/** A tenant's Amadeus test connection with its supply source and the source's ids (X-075). */
+interface SourcedConnection {
+  readonly provider: string;
+  readonly credential_source: string;
+  readonly sales_enabled: boolean;
+  readonly supply_source_id: string | null;
+  readonly source: Record<string, unknown> | undefined;
+  readonly ids: readonly { supply_id: string; current: boolean }[];
+}
+
+async function sourcedConnection(db: Kysely<PlatformDatabase>, tenantId: string): Promise<SourcedConnection> {
+  const connection = await db
+    .selectFrom("platform.supplier_connections")
+    .select(["provider", "credential_source", "sales_enabled", "supply_source_id"])
+    .where("tenant_id", "=", tenantId)
+    .where("environment", "=", "test")
+    .executeTakeFirstOrThrow();
+  const source = await db
+    .selectFrom("platform.supply_sources")
+    .select(["id", "supplier_id", "environment", "credential_source", "tenant_id", "sales_stop"])
+    .where("id", "=", connection.supply_source_id ?? "")
+    .executeTakeFirst();
+  const ids = await db
+    .selectFrom("platform.supply_source_ids")
+    .select(["supply_id", sql<boolean>`retired_at IS NULL`.as("current")])
+    .where("supply_source_id", "=", connection.supply_source_id ?? "")
+    .execute();
+  return { ...connection, source, ids };
+}
+
+/** The supply sources and supply ids of the registry, counted. */
+async function sourceCounts(db: Kysely<PlatformDatabase>): Promise<{ sources: string; ids: string }> {
+  const { rows } = await sql<{ sources: string; ids: string }>`
+    SELECT (SELECT count(*) FROM platform.supply_sources) AS sources,
+           (SELECT count(*) FROM platform.supply_source_ids) AS ids
+  `.execute(db);
+  return rows[0] ?? { sources: "-1", ids: "-1" };
+}
+
+/** The Velexis test account's supply source (the platform's seed writes it with the account). */
+async function accountSource(db: Kysely<PlatformDatabase>): Promise<string | null> {
+  const account = await db
+    .selectFrom("platform.amadeus_accounts")
+    .select("supply_source_id")
+    .where("environment", "=", "test")
+    .executeTakeFirstOrThrow();
+  return account.supply_source_id;
+}
+
+/** What the demo OTA's and the second OTA's connections must hold (X-075). */
+async function expectSeededSources(
+  db: Kysely<PlatformDatabase>,
+  demoId: string,
+  ownId: string,
+): Promise<void> {
+  const velexisSource = await accountSource(db);
+  expect(velexisSource).toMatch(/^ssr_[0-9A-HJKMNP-TV-Z]{26}$/);
+  // The demo OTA's connection shares the account's `velexis` source of `amadeus`, named and switched on.
+  expect(await sourcedConnection(db, demoId)).toEqual({
+    provider: "amadeus",
+    credential_source: "velexis",
+    sales_enabled: true,
+    supply_source_id: velexisSource,
+    source: {
+      id: velexisSource,
+      supplier_id: "amadeus",
+      environment: "test",
+      credential_source: "velexis",
+      tenant_id: null,
+      sales_stop: null,
+    },
+    ids: [{ supply_id: expect.stringMatching(/^sup_[0-9A-HJKMNP-TV-Z]{16}$/) as unknown, current: true }],
+  });
+  // The second OTA's own connection sells through a `tenant` source of its own with its first supply id.
+  const own = await sourcedConnection(db, ownId);
+  expect(own.supply_source_id).toMatch(/^ssr_[0-9A-HJKMNP-TV-Z]{26}$/);
+  expect(own).toEqual({
+    provider: "amadeus",
+    credential_source: "tenant",
+    sales_enabled: true,
+    supply_source_id: own.supply_source_id,
+    source: {
+      id: own.supply_source_id,
+      supplier_id: "amadeus",
+      environment: "test",
+      credential_source: "tenant",
+      tenant_id: ownId,
+      sales_stop: null,
+    },
+    ids: [{ supply_id: expect.stringMatching(/^sup_[0-9A-HJKMNP-TV-Z]{16}$/) as unknown, current: true }],
+  });
 }
 
 describe("dev:seed", () => {
@@ -391,6 +482,19 @@ describe("dev:seed", () => {
         is_default: true,
       },
     ]);
+  });
+
+  it("[X-075 AC1] [X-075 AC4] puts the demo OTA's connection on the account's source and the second OTA's on its own, and a second run writes no source", async () => {
+    const demo = await demoTenant();
+    const own = await migrator
+      .selectFrom("platform.tenants")
+      .select("id")
+      .where("key", "=", DEV_OWN_AMADEUS_TENANT.key)
+      .executeTakeFirstOrThrow();
+    await expectSeededSources(migrator, demo.id, own.id);
+    // The account's source and the second OTA's own: the second run wrote none.
+    expect(second.code, second.stderr).toBe(0);
+    expect(await sourceCounts(migrator)).toEqual({ sources: "2", ids: "2" });
   });
 
   describe("the second test OTA on its own Amadeus test credentials [X-055]", () => {
@@ -814,5 +918,108 @@ describe("dev:seed without the KEKs of MASTER_KEY_DIR [X-055]", () => {
                WHERE nspname IN ('tenant_demo', ${DEV_OWN_AMADEUS_TENANT.schemaName})) AS schemas
     `.execute(migrator);
     expect(written.rows[0]).toEqual({ tenants: "0", keys: "0", connections: "0", schemas: "0" });
+  });
+});
+
+describe("dev:seed while the Velexis test account has no supply source (X-075)", () => {
+  let db: TestDatabase;
+  let migratorPool: ReturnType<typeof createPool>;
+  let migrator: Kysely<PlatformDatabase>;
+  let refused: CliRun;
+
+  // A fresh clone with the platform's seed whose account has lost its source (as the platform's seed left it between
+  // migration 0008 and X-075), then one refused run.
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    migratorPool = createPool(db.urlFor("migrator"), {
+      applicationName: "ota-test-migrator",
+      logger: quietPoolLogger,
+      max: 1,
+    });
+    migrator = createPlatformDb<PlatformDatabase>(migratorPool);
+    await platformDevSeed(migrator);
+    await migrator
+      .updateTable("platform.amadeus_accounts")
+      .set({ supply_source_id: null })
+      .where("environment", "=", "test")
+      .execute();
+    refused = await cli(["dev:seed"], devSeedEnv(db));
+  }, 60_000);
+
+  afterAll(async () => {
+    await migratorPool?.end();
+    await db?.drop();
+  });
+
+  it("[X-075 AC1] exits 1, asks for the platform's dev:seed and writes no tenant row", async () => {
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain(
+      "The Velexis test Amadeus account has no supply source: run the platform's dev:seed first " +
+        "(pnpm --filter @velexis/platform-backend dev:seed), then this one again.",
+    );
+    const written = await sql<{ tenants: string; connections: string; schemas: string }>`
+      SELECT (SELECT count(*) FROM platform.tenants WHERE key = 'demo') AS tenants,
+             (SELECT count(*) FROM platform.supplier_connections) AS connections,
+             (SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname = 'tenant_demo') AS schemas
+    `.execute(migrator);
+    expect(written.rows[0]).toEqual({ tenants: "0", connections: "0", schemas: "0" });
+  });
+});
+
+describe("dev:seed on connections written before their supply source (X-075)", () => {
+  let db: TestDatabase;
+  let migratorPool: ReturnType<typeof createPool>;
+  let migrator: Kysely<PlatformDatabase>;
+  let repaired: CliRun;
+  let again: CliRun;
+  let countsAfterRepair: { sources: string; ids: string };
+  let countsAfterAgain: { sources: string; ids: string };
+  let tenants: { demo: string; own: string };
+
+  // A fresh clone, one dev:seed run, then both OTAs' connections without a source (as dev:seed wrote them between
+  // migration 0008 and X-075), and two more runs: about 4 s here; budgeted for a loaded CI runner.
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    migratorPool = createPool(db.urlFor("migrator"), {
+      applicationName: "ota-test-migrator",
+      logger: quietPoolLogger,
+      max: 1,
+    });
+    migrator = createPlatformDb<PlatformDatabase>(migratorPool);
+    await platformDevSeed(migrator);
+    const seeded = await cli(["dev:seed"], devSeedEnv(db));
+    expect(seeded.code, seeded.stderr).toBe(0);
+    const rows = await migrator.selectFrom("platform.tenants").select(["id", "key"]).execute();
+    tenants = {
+      demo: rows.find((row) => row.key === "demo")?.id ?? "",
+      own: rows.find((row) => row.key === DEV_OWN_AMADEUS_TENANT.key)?.id ?? "",
+    };
+    await migrator
+      .updateTable("platform.supplier_connections")
+      .set({ supply_source_id: null })
+      .where("tenant_id", "in", [tenants.demo, tenants.own])
+      .execute();
+    repaired = await cli(["dev:seed"], devSeedEnv(db));
+    countsAfterRepair = await sourceCounts(migrator);
+    again = await cli(["dev:seed"], devSeedEnv(db));
+    countsAfterAgain = await sourceCounts(migrator);
+  }, 120_000);
+
+  afterAll(async () => {
+    await migratorPool?.end();
+    await db?.drop();
+  });
+
+  it("[X-075 AC1] points the demo OTA's connection at the account's source and gives the second OTA a new one of its own", async () => {
+    expect(repaired.code, repaired.stderr).toBe(0);
+    await expectSeededSources(migrator, tenants.demo, tenants.own);
+    // The account's source, the second OTA's first own source (kept: a source with a supply id is never deleted) and
+    // its new one.
+    expect(countsAfterRepair).toEqual({ sources: "3", ids: "3" });
+  });
+
+  it("[X-075 AC4] changes nothing on the next run", () => {
+    expect(again.code, again.stderr).toBe(0);
+    expect(countsAfterAgain).toEqual(countsAfterRepair);
   });
 });

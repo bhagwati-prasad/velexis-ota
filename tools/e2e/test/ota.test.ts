@@ -26,6 +26,7 @@ import {
   livePlanCodeOf,
   livePlanOf,
   newPlatformId,
+  ownLiveConnectionRow,
   returnedHeadersOf,
   sealedClientSecret,
   serveStorefrontHost,
@@ -1240,6 +1241,39 @@ describe("the live journey's names and rules (OFE-022)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("[OFE-022 AC1] [X-075 AC1] writes the own live connection as the verifier's apply leaves it, with no source of the test's", () => {
+    const sealed = { ciphertext: Buffer.from("sealed-live"), kekId: "local:v1" };
+    const verifiedAt = new Date("2026-11-29T12:00:00.000Z");
+    const row = ownLiveConnectionRow(
+      "sc_live",
+      "ten_live",
+      "E2LABC123",
+      sealed,
+      "e2e-live-0a1b2c3d4e5f",
+      verifiedAt,
+    );
+    expect(row).toEqual({
+      id: "sc_live",
+      tenant_id: "ten_live",
+      provider: "amadeus",
+      environment: "live",
+      credential_source: "tenant",
+      base_url: AMADEUS_STUB_URL,
+      client_id: "e2e-live-0a1b2c3d4e5f",
+      client_secret_ciphertext: sealed.ciphertext,
+      encryption_key_id: "local:v1",
+      office_ids: ["E2LABC123"],
+      default_office_id: "E2LABC123",
+      queuing_office_id: "E2LABC123",
+      owner_office_id: "E2LABC123",
+      status: "active",
+      last_verified_at: verifiedAt,
+    });
+    // No supply source in the row: insertConnectionWithSource of @velexis/testing gives a `tenant` row a new source
+    // of its own OTA (X-075), as the verifier's apply does; the row names its supplier and is the OTA's own.
+    expect(row).not.toHaveProperty("supply_source_id");
   });
 
   it("[OFE-022 AC1] maps host names to the stack's loopback address for Chromium, refusing anything else", () => {

@@ -1405,7 +1405,7 @@
     "term": "Dev seed",
     "aliases": ["admin@example.com", "dev:seed"],
     "category": "engineering",
-    "definition": "The development-only `dev:seed` CLI commands of both backends, refused in production. The platform's creates the admin `admin@example.com` (random password and TOTP URI printed once), the Velexis test Amadeus account and 40 test offices `DEV1A0001` to `DEV1A0040`; the OTA backend's creates the [[demo-ota]] with three test API keys and, since X-055, a second test OTA `demoown` on its own Amadeus test connection with one console automation key. The e2e stack runs both and discards their output.",
+    "definition": "The development-only `dev:seed` CLI commands of both backends, refused in production. The platform's creates the admin `admin@example.com` (random password and TOTP URI printed once), the Velexis test Amadeus account and 40 test offices `DEV1A0001` to `DEV1A0040`; the OTA backend's creates the [[demo-ota]] with three test API keys and, since X-055, a second test OTA `demoown` on its own Amadeus test connection with one console automation key. Since X-075 the account and both connections have their [[supply-source]]: the demo OTA's connection shares the account's, `demoown`'s has its own, and the OTA backend's exits 1 when the account has none. The e2e stack runs both and discards their output.",
     "apps": ["platform-api", "ota-api", "platform-admin", "packages"],
     "related": [
       "demo-ota",

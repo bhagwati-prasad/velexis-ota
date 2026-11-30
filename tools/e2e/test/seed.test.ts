@@ -31,6 +31,12 @@ interface Query {
   readonly values: readonly unknown[];
 }
 
+/** A sealed client secret, as `seal` resolves to it. */
+interface Sealed {
+  readonly ciphertext: Buffer;
+  readonly kekId: string;
+}
+
 /** What a fake client answers to `text`: rows and a row count. */
 type Answer = { readonly rows?: readonly Record<string, unknown>[]; readonly rowCount?: number };
 
@@ -70,6 +76,66 @@ vi.mock("pg", () => {
 /** The SQL of every query, whitespace collapsed, in order, of all clients. */
 const statements = (): string[] =>
   clients.flatMap((client) => client.queries.map((query) => query.text.replace(/\s+/g, " ").trim()));
+
+/** The value bound to the placeholder that follows `prefix` in `query` (`"client_id" = $4` → the 4th value). */
+function boundAfter(query: Query | undefined, prefix: string): unknown {
+  const text = query?.text ?? "";
+  const at = text.indexOf(prefix);
+  expect(at, `${prefix} in ${text}`).toBeGreaterThanOrEqual(0);
+  const placeholder = /^\$(\d+)/.exec(text.slice(at + prefix.length));
+  expect(placeholder, `a placeholder after ${prefix}`).not.toBeNull();
+  return query?.values[Number(placeholder?.[1]) - 1];
+}
+
+/**
+ * Checks the own-credentials switch of `applyOwnCredentials` (X-075: `switchConnectionSource` of @velexis/testing):
+ * one statement that locks the connection at its version while it is `velexis`, gives it a new `tenant` source of its
+ * OTA with a first supply id (the row was `velexis`, so it keeps no source), never updates a source, and sets the
+ * OTA's own credentials and office, `active`, verified now and the next version.
+ */
+function expectOwnSwitch(
+  update: Query | undefined,
+  expected: { connectionId: string; version: number; environment: string; office: string; sealed: Sealed },
+): void {
+  const text = update?.text.replace(/\s+/g, " ") ?? "";
+  expect(text).toMatch(
+    /^WITH target AS \(SELECT c\.id, c\.tenant_id, c\.provider, c\.environment, c\.supply_source_id, /,
+  );
+  expect(text).toContain(
+    "source AS (INSERT INTO platform.supply_sources (id, supplier_id, environment, credential_source, tenant_id) SELECT $",
+  );
+  expect(text).toContain(
+    ", provider, environment, 'tenant', tenant_id FROM target WHERE NOT keeps_source RETURNING id)",
+  );
+  expect(text).toContain(
+    "supply_id AS (INSERT INTO platform.supply_source_ids (supply_id, supply_source_id) SELECT $",
+  );
+  expect(text).toContain(
+    "supply_source_id = CASE WHEN target.keeps_source THEN target.supply_source_id ELSE (SELECT id FROM source) END",
+  );
+  expect(text).toContain("version = c.version + 1, updated_at = now() FROM target WHERE c.id = target.id");
+  expect(text).not.toMatch(/UPDATE platform\.supply_sources|DELETE/);
+  expect(boundAfter(update, "WHERE c.id = ")).toBe(expected.connectionId);
+  expect(boundAfter(update, "AND c.version = ")).toBe(expected.version);
+  expect(boundAfter(update, "AND c.credential_source = ")).toBe("velexis");
+  expect(boundAfter(update, "tenant_id) SELECT ")).toMatch(/^ssr_[0-9A-HJKMNP-TV-Z]{26}$/);
+  expect(boundAfter(update, "supply_source_id) SELECT ")).toMatch(/^sup_[0-9A-HJKMNP-TV-Z]{16}$/);
+  expect(boundAfter(update, '"credential_source" = ')).toBe("tenant");
+  expect(boundAfter(update, '"amadeus_account_id" = ')).toBeNull();
+  expect(boundAfter(update, '"base_url" = ')).toBe(AMADEUS_STUB_URL);
+  expect(boundAfter(update, '"client_id" = ')).toMatch(
+    new RegExp(`^e2e-own-${expected.environment}-[0-9a-f]{12}$`),
+  );
+  expect(boundAfter(update, '"client_secret_ciphertext" = ')).toEqual(expected.sealed.ciphertext);
+  expect(boundAfter(update, '"encryption_key_id" = ')).toBe(expected.sealed.kekId);
+  expect(boundAfter(update, '"office_ids" = ')).toEqual([expected.office]);
+  for (const column of ["default_office_id", "queuing_office_id", "owner_office_id"]) {
+    expect(boundAfter(update, `"${column}" = `)).toBe(expected.office);
+  }
+  expect(boundAfter(update, '"status" = ')).toBe("active");
+  expect(boundAfter(update, '"last_verified_at" = ')).toBeInstanceOf(Date);
+  expect(boundAfter(update, '"last_error" = ')).toBeNull();
+}
 
 beforeEach(() => {
   // The stack the global setup would have started (support/seed.ts `stack()` reads it in a test worker).
@@ -232,6 +298,9 @@ describe("restoreVelexisLivePool", () => {
       "COMMIT",
     ]);
     expect(clients[0]?.queries[2]?.values).toEqual(["ama_1", ["amo_1"]]);
+    // [X-075 AC1] The created account's supply source and supply id stay: since migration 0008 a source that has a
+    // supply id is never deleted (supply-rows.int.test.ts shows the database refusing it).
+    expect(statements().filter((statement) => /supply_source/.test(statement))).toEqual([]);
   });
 
   it("leaves another journey's account and the OTA's connection alone, deleting only its offices [PAD-015 AC1]", async () => {
@@ -371,7 +440,7 @@ describe("applyOwnLiveCredentials", () => {
         };
       }
       if (text.includes("UPDATE platform.supplier_connections")) {
-        return { rowCount: 1 };
+        return { rows: [{ id: "sc_1" }], rowCount: 1 };
       }
       if (text.includes("UPDATE platform.amadeus_offices")) {
         return { rows: [{ id: "amo_1" }], rowCount: 1 };
@@ -389,26 +458,24 @@ describe("applyOwnLiveCredentials", () => {
     });
     // The secret is sealed for the connection's own row (its associated data), before the transaction.
     expect(seal).toHaveBeenCalledWith("sc_1");
+    // X-075: the switch is one statement of @velexis/testing's supply rows (see expectOwnSwitch).
     expect(statements().slice(1)).toEqual([
       "BEGIN",
-      expect.stringMatching(
-        /^UPDATE platform\.supplier_connections SET credential_source = 'tenant', amadeus_account_id = NULL,/,
-      ),
+      expect.stringMatching(/^WITH target AS \(SELECT .* UPDATE platform\.supplier_connections AS c SET /),
       expect.stringMatching(
         /^UPDATE platform\.amadeus_offices SET status = 'releasing', release_requested_at = now\(\),/,
       ),
       "COMMIT",
     ]);
-    const update = clients[1]?.queries[1];
-    expect(update?.text).toContain("WHERE id = $1 AND version = $2 AND credential_source = 'velexis'");
-    // The row leaves the Velexis account's supply source: a `tenant` row cannot keep it (the composite foreign key
-    // supplier_connections_supply_source_fk), once accounts carry a source (PBE-080).
-    expect(update?.text).toMatch(
-      /SET credential_source = 'tenant', amadeus_account_id = NULL, supply_source_id = NULL,/,
-    );
-    expect(update?.values.slice(0, 3)).toEqual(["sc_1", 2, AMADEUS_STUB_URL]);
-    expect(update?.values[3]).toMatch(/^e2e-own-live-[0-9a-f]{12}$/);
-    expect(update?.values.slice(4)).toEqual([sealed.ciphertext, "kek-1", "E2LABC123"]);
+    // The row leaves the Velexis account's supply source for a new one of its own OTA, as the verifier's apply gives
+    // one: a `tenant` row cannot keep the account's (the composite foreign key supplier_connections_supply_source_fk).
+    expectOwnSwitch(clients[1]?.queries[1], {
+      connectionId: "sc_1",
+      version: 2,
+      environment: "live",
+      office: "E2LABC123",
+      sealed,
+    });
     expect(clients[1]?.queries[2]?.values).toEqual(["ama_live", "ten_1"]);
     // The connection it replaces is the OTA's live one, read as the platform API's own role.
     expect(clients[0]?.queries[0]?.values).toEqual(["ten_1", "live"]);
@@ -448,7 +515,7 @@ describe("applyOwnLiveCredentials", () => {
               },
             ],
           }
-        : { rowCount: 0 };
+        : { rows: [], rowCount: 0 };
     await expect(
       applyOwnLiveCredentials({
         tenantId: "ten_1",
@@ -479,7 +546,7 @@ describe("applyOwnTestCredentials", () => {
         };
       }
       if (text.includes("UPDATE platform.supplier_connections")) {
-        return { rowCount: 1 };
+        return { rows: [{ id: "sc_t" }], rowCount: 1 };
       }
       if (text.includes("UPDATE platform.amadeus_offices")) {
         return { rows: [{ id: "amo_t" }], rowCount: 1 };
@@ -502,27 +569,24 @@ describe("applyOwnTestCredentials", () => {
       "velexis_platform_app",
     ]);
     expect(seal).toHaveBeenCalledWith("sc_t");
+    // X-075: the switch is one statement of @velexis/testing's supply rows (see expectOwnSwitch).
     expect(statements().slice(1)).toEqual([
       "BEGIN",
-      expect.stringMatching(
-        /^UPDATE platform\.supplier_connections SET credential_source = 'tenant', amadeus_account_id = NULL,/,
-      ),
+      expect.stringMatching(/^WITH target AS \(SELECT .* UPDATE platform\.supplier_connections AS c SET /),
       expect.stringMatching(
         /^UPDATE platform\.amadeus_offices SET status = 'releasing', release_requested_at = now\(\),/,
       ),
       "COMMIT",
     ]);
-    const update = clients[1]?.queries[1];
-    expect(update?.text).toContain("status = 'active'");
-    expect(update?.text).toContain("WHERE id = $1 AND version = $2 AND credential_source = 'velexis'");
-    // The row leaves the Velexis account's supply source: a `tenant` row cannot keep it (the composite foreign key
-    // supplier_connections_supply_source_fk), once accounts carry a source (PBE-080).
-    expect(update?.text).toMatch(
-      /SET credential_source = 'tenant', amadeus_account_id = NULL, supply_source_id = NULL,/,
-    );
-    expect(update?.values.slice(0, 3)).toEqual(["sc_t", 1, AMADEUS_STUB_URL]);
-    expect(update?.values[3]).toMatch(/^e2e-own-test-[0-9a-f]{12}$/);
-    expect(update?.values.slice(4)).toEqual([sealed.ciphertext, "kek-2", "E2TABC123"]);
+    // The row leaves the Velexis account's supply source for a new one of its own OTA, as the verifier's apply gives
+    // one: a `tenant` row cannot keep the account's (the composite foreign key supplier_connections_supply_source_fk).
+    expectOwnSwitch(clients[1]?.queries[1], {
+      connectionId: "sc_t",
+      version: 1,
+      environment: "test",
+      office: "E2TABC123",
+      sealed,
+    });
     expect(clients[1]?.queries[2]?.values).toEqual(["ama_test", "ten_2"]);
   });
 
@@ -560,7 +624,7 @@ describe("applyOwnTestCredentials", () => {
               },
             ],
           }
-        : { rowCount: 0 };
+        : { rows: [], rowCount: 0 };
     await expect(
       applyOwnTestCredentials({
         tenantId: "ten_2",

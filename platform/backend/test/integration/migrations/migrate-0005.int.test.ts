@@ -207,10 +207,11 @@ describe("migration 0005 on an empty database", () => {
     platformApp = pool(clone.urlFor("platform"));
     platformDb = createPlatformDb<PlatformDatabase & ReferenceDatabase>(pool(clone.urlFor("platform")));
     accounts = {
-      test: await insertAmadeusAccount(platformApp),
+      test: await insertAmadeusAccount(platformApp, { supply_source_id: null }),
       live: await insertAmadeusAccount(platformApp, {
         environment: "live",
         base_url: "https://travel.api.amadeus.com",
+        supply_source_id: null,
       }),
     };
   });
@@ -268,7 +269,10 @@ describe("migration 0005 on an empty database", () => {
     );
 
     // Most OTA integration tests insert a connection without `provider` (X-075 moves them to the builders).
-    const unnamed = await insertSupplierConnection(platformApp, tenant, { provider: undefined });
+    const unnamed = await insertSupplierConnection(platformApp, tenant, {
+      provider: undefined,
+      supply_source_id: null,
+    });
     expect(unnamed).toMatchObject({ provider: "amadeus", sales_enabled: true, supply_source_id: null });
 
     // One row per tenant, supplier, environment and credential source.
@@ -734,11 +738,15 @@ describe("migration 0005 as an upgrade from 0004 holding the rows of today's see
 
     // The platform dev:seed: the Velexis test account (active) and its office pool; the end-to-end harness's live
     // account.
-    const testAccount = await insertAmadeusAccount(platformApp, { name: "Velexis test (dev seed)" });
+    const testAccount = await insertAmadeusAccount(platformApp, {
+      name: "Velexis test (dev seed)",
+      supply_source_id: null,
+    });
     const liveAccount = await insertAmadeusAccount(platformApp, {
       environment: "live",
       base_url: "https://travel.api.amadeus.com",
       status: "pending_verification",
+      supply_source_id: null,
     });
     const demo = await insertTenant(platformApp, { key: "demo", status: "active" });
     const office = await insertAmadeusOffice(platformApp, testAccount, {
@@ -756,10 +764,12 @@ describe("migration 0005 as an upgrade from 0004 holding the rows of today's see
       queuing_office_id: office.office_id,
       owner_office_id: office.office_id,
       status: "active",
+      supply_source_id: null,
     });
     await insertSupplierConnection(platformApp, demo, {
       ...velexisSource(liveAccount),
       status: "pending_verification",
+      supply_source_id: null,
     });
     // An OTA on its own credentials (applyOwnLiveCredentials), and an admin-disabled velexis connection.
     const ownOta = await insertTenant(platformApp, { key: "ownota", status: "active" });
@@ -767,15 +777,21 @@ describe("migration 0005 as an upgrade from 0004 holding the rows of today's see
       environment: "live",
       status: "active",
       version: 3,
+      supply_source_id: null,
     });
     const disabledOta = await insertTenant(platformApp, { key: "offota", status: "active" });
     await insertSupplierConnection(platformApp, disabledOta, {
       ...velexisSource(testAccount),
       status: "disabled",
+      supply_source_id: null,
     });
     // A connection that names no provider, as the OTA integration tests insert theirs today.
     const legacy = await insertTenant(platformApp, { key: "legacyota" });
-    await insertSupplierConnection(platformApp, legacy, { provider: undefined, status: "active" });
+    await insertSupplierConnection(platformApp, legacy, {
+      provider: undefined,
+      status: "active",
+      supply_source_id: null,
+    });
 
     before = {
       accounts: (await rowsOf(platformApp, "SELECT * FROM platform.amadeus_accounts ORDER BY id")) as Array<

@@ -19,6 +19,7 @@ import {
 import { createTestDatabase, useRedis, type TestDatabase, type TestRedis } from "@velexis/testing";
 import { startAmadeusStub, TOKEN_OPERATION, type AmadeusStub } from "@velexis/testing/amadeus";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
 import { AMADEUS_PING_OPERATION } from "../../../src/supply/adapters/amadeus/amadeus-ping.command";
 import { tokenAad } from "../../../src/supply/adapters/amadeus/token-provider";
 import { runCli } from "../../../src/cli";
@@ -53,21 +54,18 @@ async function insertTenant(key: string, office: string | null): Promise<void> {
     .insertInto("platform.tenants")
     .values({ id, key, name: `${key} Travel`, status: "active", plan_code: "early_access" })
     .execute();
-  await migrator
-    .insertInto("platform.supplier_connections")
-    .values({
-      id: newId("sc"),
-      tenant_id: id,
-      environment: "test",
-      credential_source: "velexis",
-      amadeus_account_id: accountId,
-      office_ids: office === null ? [] : [office],
-      default_office_id: office,
-      queuing_office_id: office,
-      owner_office_id: office,
-      status: office === null ? "pending_verification" : "active",
-    })
-    .execute();
+  await insertSupplierConnectionRow(migrator, {
+    id: newId("sc"),
+    tenant_id: id,
+    environment: "test",
+    credential_source: "velexis",
+    amadeus_account_id: accountId,
+    office_ids: office === null ? [] : [office],
+    default_office_id: office,
+    queuing_office_id: office,
+    owner_office_id: office,
+    status: office === null ? "pending_verification" : "active",
+  });
 }
 
 function buffer(): { write(chunk: string): void; text(): string } {
@@ -127,19 +125,16 @@ beforeAll(async () => {
     aad: `platform.amadeus_accounts.client_secret_ciphertext:${accountId}`,
     keys,
   });
-  await migrator
-    .insertInto("platform.amadeus_accounts")
-    .values({
-      id: accountId,
-      name: "Velexis test",
-      environment: "test",
-      base_url: "https://test.travel.api.amadeus.com",
-      client_id: clientId,
-      client_secret_ciphertext: ciphertext,
-      encryption_key_id: kekId,
-      status: "active",
-    })
-    .execute();
+  await insertAmadeusAccountRow(migrator, {
+    id: accountId,
+    name: "Velexis test",
+    environment: "test",
+    base_url: "https://test.travel.api.amadeus.com",
+    client_id: clientId,
+    client_secret_ciphertext: ciphertext,
+    encryption_key_id: kekId,
+    status: "active",
+  });
   alphaOffice = newOffice();
   await insertTenant("alpha", alphaOffice);
   await insertTenant("beta", null);
