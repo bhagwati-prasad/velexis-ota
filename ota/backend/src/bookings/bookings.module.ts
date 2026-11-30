@@ -57,6 +57,11 @@
 // Since OBE-134 the sync reads an order through the ingestion engine's Read order (src/supply/engine/), in both
 // processes: `BookingsModule` imports `SupplyEngineModule` and `BookingsWorkerModule` its worker twin
 // `SupplyEngineWorkerModule` (src/supply/engine/supply-engine.module.ts), each on the Amadeus client of its process.
+//
+// Since OBE-168 (tenant migration 0011) both modules provide SupplierOrdersRepository (supplier-orders.repository.ts),
+// the orders of a source paid from a supplier balance with their write-aheads and the one writer of the open-case mark:
+// its callers run in both processes (the checkout's completion in the API, the follow-up, deadline and watchdog jobs in
+// the worker). A plain provider without state, like the other repositories here.
 import { Module } from "@nestjs/common";
 import { AmadeusModule, AmadeusWorkerModule } from "../supply/adapters/amadeus/amadeus.module";
 import { SupplyEngineModule, SupplyEngineWorkerModule } from "../supply/engine/supply-engine.module";
@@ -99,6 +104,7 @@ import { ReconcileProcessor, ReconcileScan } from "./reconcile.processor";
 import { ReconcileRepository, ReconcileService } from "./reconcile.service";
 import { TicketingProcessor, TicketingScan } from "./ticketing.processor";
 import { apiStaffAlertOptions, StaffAlerts, workerStaffAlertOptions } from "./staff-alerts";
+import { SupplierOrdersRepository } from "./supplier-orders.repository";
 import { TicketingRepository, TicketingService } from "./ticketing.service";
 
 @Module({
@@ -139,6 +145,8 @@ import { TicketingRepository, TicketingService } from "./ticketing.service";
     LookupAttempts,
     CookieWriter,
     BookingsRepository,
+    // The orders of a source paid from a supplier balance (OBE-168).
+    SupplierOrdersRepository,
     OrderRecorder,
     bookingsKeyProvider,
     BookingTravelerDocuments,
@@ -170,6 +178,8 @@ export class BookingsModule {}
   imports: [TenancyModule.forWorker(), AmadeusWorkerModule, SupplyEngineWorkerModule, QueuesModule],
   providers: [
     BookingsRepository,
+    // The orders of a source paid from a supplier balance (OBE-168).
+    SupplierOrdersRepository,
     OrderRecorder,
     bookingsKeyProvider,
     BookingTravelerDocuments,

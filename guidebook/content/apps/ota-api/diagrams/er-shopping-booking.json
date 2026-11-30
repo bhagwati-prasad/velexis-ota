@@ -2,7 +2,7 @@
   "id": "er-shopping-booking",
   "type": "er",
   "title": "Tenant schema: search → checkout → booking → money",
-  "caption": "The core of every tenant_<key> schema (ota/backend/migrations/tenant/0001_baseline.sql + 0002-0005, 0007, 0009 and the CHECK bookings_supplier_fence_ck of 0010). Searches and offers are purged when they expire unless a checkout still references a priced offer (RESTRICT); bookings, payments, refunds and events are kept. Only key columns are shown.",
+  "caption": "The core of every tenant_<key> schema (ota/backend/migrations/tenant/0001_baseline.sql + 0002-0005, 0007, 0009, the CHECK bookings_supplier_fence_ck of 0010 and booking_supplier_orders of 0011). Searches and offers are purged when they expire unless a checkout still references a priced offer (RESTRICT); bookings, payments, refunds and events are kept. Only key columns are shown.",
   "entities": [
     {
       "id": "flight_searches",
@@ -176,6 +176,22 @@
       ]
     },
     {
+      "id": "booking_supplier_orders",
+      "label": "booking_supplier_orders",
+      "schema": "tenant",
+      "fields": [
+        { "name": "id (bso_)", "type": "text", "key": "pk" },
+        { "name": "booking_id", "type": "text", "key": "fk" },
+        { "name": "supplier / supply_id", "type": "text" },
+        { "name": "kind", "type": "flight (one per booking)" },
+        { "name": "supplier_order_ref", "type": "text" },
+        { "name": "order_write_ahead_at / ticketing_write_ahead_at", "type": "timestamptz (set once)" },
+        { "name": "capture_deadline_at", "type": "timestamptz" },
+        { "name": "expected_debit_amount / reported_debit_amount", "type": "numeric(12,2)" },
+        { "name": "open_case_kind", "type": "paid_unticketed|order_unknown" }
+      ]
+    },
+    {
       "id": "booking_children",
       "label": "booking_travelers, booking_contacts, booking_segments, booking_tickets, booking_ancillaries, booking_remarks, booking_associated_records",
       "schema": "tenant",
@@ -288,6 +304,12 @@
       "to": "bookings",
       "label": "checkout_id UNIQUE: one booking per checkout",
       "cardinality": "1-1"
+    },
+    {
+      "from": "bookings",
+      "to": "booking_supplier_orders",
+      "label": "booking_id (CASCADE)",
+      "cardinality": "1-n"
     },
     { "from": "bookings", "to": "booking_children", "label": "booking_id (CASCADE)", "cardinality": "1-n" },
     { "from": "bookings", "to": "booking_documents", "label": "booking_id", "cardinality": "1-n" },

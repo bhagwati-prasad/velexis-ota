@@ -141,6 +141,9 @@ describe("the baseline migrations", () => {
               // The supplier fence of bookings (OBE-145): the CHECK bookings_supplier_fence_ck, added NOT VALID and then
               // validated.
               ["0010_add_booking_supplier_fence", "numbered", "expand", false],
+              // The table booking_supplier_orders (OBE-168): one row per supplier order of a booking whose source is
+              // paid from a supplier balance.
+              ["0011_add_booking_supplier_orders", "numbered", "expand", false],
             ]
           : []),
       ]);

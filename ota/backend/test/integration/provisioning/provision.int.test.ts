@@ -48,18 +48,19 @@ const DML = ["SELECT", "INSERT", "UPDATE", "DELETE"];
 /** SQLSTATE admin_shutdown: the provisioning connection was terminated. */
 const ADMIN_SHUTDOWN = "57P01";
 /**
- * The last file of migrations/tenant: the version a new schema reaches (0010_add_booking_supplier_fence, OBE-145, after
- * 0009_add_booking_source_columns of OBE-125, 0008_allow_platform_staff_actor of OBE-196,
- * 0007_add_offer_source_columns of OBE-113,
+ * The last file of migrations/tenant: the version a new schema reaches (0011_add_booking_supplier_orders, OBE-168, after
+ * 0010_add_booking_supplier_fence of OBE-145, 0009_add_booking_source_columns of OBE-125,
+ * 0008_allow_platform_staff_actor of OBE-196, 0007_add_offer_source_columns of OBE-113,
  * 0005_add_cancellation_claim_tighten_calling_codes of FIX-W31-OTA, 0004_add_payment_card_fee_lines of FIX-W28-CANCEL,
  * 0003_add_booking_sync_claim of FIX-W27-SYNC and 0002_add_mvp_tenant_deltas of OBE-008; 0006 is reserved for OBE-105).
  */
-const SCHEMA_VERSION = "0010_add_booking_supplier_fence";
+const SCHEMA_VERSION = "0011_add_booking_supplier_orders";
 /**
- * The tables of a complete tenant schema: the 42 of the baseline, the 2 that migration 0002 adds (OBE-008) and the one
- * of 0007 (`flight_search_sources`, OBE-113); 0008 (OBE-196), 0009 (OBE-125) and 0010 (OBE-145) add none.
+ * The tables of a complete tenant schema: the 42 of the baseline, the 2 that migration 0002 adds (OBE-008), the one of
+ * 0007 (`flight_search_sources`, OBE-113) and the one of 0011 (`booking_supplier_orders`, OBE-168); 0008 (OBE-196),
+ * 0009 (OBE-125) and 0010 (OBE-145) add none.
  */
-const TENANT_TABLE_COUNT = 45;
+const TENANT_TABLE_COUNT = 46;
 
 const quietPoolLogger = { error: (): void => undefined };
 const silentValidationLogger = { error: (): void => undefined };

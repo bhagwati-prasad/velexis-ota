@@ -285,6 +285,12 @@ const TENANT_MIGRATION_0010 = {
   id: "0010_add_booking_supplier_fence",
   file: "0010_add_booking_supplier_fence.sql",
 };
+/** Tenant migration 0011 (OBE-168): the table `booking_supplier_orders`. */
+const TENANT_MIGRATION_0011 = {
+  id: "0011_add_booking_supplier_orders",
+  file: "0011_add_booking_supplier_orders.sql",
+  tables: ["booking_supplier_orders"],
+};
 /** ADR-0004: the only platform.accounts columns velexis_ota_app may read, in table order. */
 const OTA_READABLE_ACCOUNT_COLUMNS = [
   "id",
@@ -753,8 +759,13 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       await readFile(join(TENANT_DIR, TENANT_MIGRATION_0007.file), "utf8"),
     );
     expect(migration0007Tables).toEqual(TENANT_MIGRATION_0007.tables);
+    // 0011 (OBE-168) creates one more.
+    const migration0011Tables = createdTables(
+      await readFile(join(TENANT_DIR, TENANT_MIGRATION_0011.file), "utf8"),
+    );
+    expect(migration0011Tables).toEqual(TENANT_MIGRATION_0011.tables);
     expect(await tablesOf(TENANT)).toEqual(
-      [...tenantTables, ...migrationTables, ...migration0007Tables].sort(),
+      [...tenantTables, ...migrationTables, ...migration0007Tables, ...migration0011Tables].sort(),
     );
 
     expect(
@@ -813,6 +824,12 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       {
         id: TENANT_MIGRATION_0010.id,
         checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0010.file)),
+        phase: "expand",
+        status: "applied",
+      },
+      {
+        id: TENANT_MIGRATION_0011.id,
+        checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0011.file)),
         phase: "expand",
         status: "applied",
       },

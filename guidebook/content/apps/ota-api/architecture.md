@@ -75,9 +75,9 @@ er-shopping-booking
 er-customers-settings-ops
 ```
 
-- **Tenancy.** Every OTA has a schema `tenant_<key>` with the same 45 tables (42 of the baseline + `storefront_assets`
-  and `storefront_pages` of `0002` + `flight_search_sources` of `0007`), created by the OTA worker on
-  `tenant.provision`. Tenant data is read and written
+- **Tenancy.** Every OTA has a schema `tenant_<key>` with the same 46 tables (42 of the baseline + `storefront_assets`
+  and `storefront_pages` of `0002` + `flight_search_sources` of `0007` + `booking_supplier_orders` of `0011`), created
+  by the OTA worker on `tenant.provision`. Tenant data is read and written
   only through [[tenant-tx]] (`repo:ota/backend/src/tenancy/tenant-tx.ts`): one transaction that first runs
   `set_config('search_path', '<schema>, reference', true)` and a 15 s `statement_timeout`; the schema name comes from
   the cached tenant row and is checked against `^tenant_[a-z][a-z0-9_]{1,39}$`. SQL never names a tenant schema.
@@ -98,8 +98,12 @@ er-customers-settings-ops
   `ticketing_next_attempt_at` or `reconcile_until`; OBE-145; the fence is the plan's step 3, accepted with the owner's go
   for wave 75 on 2026-11-29, while the file's number and name and the job predicates' bound value `AMADEUS_SUPPLIER` are
   Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change
-  it). The next free tenant number is `0011`. Each schema keeps its own `schema_migrations`; the platform mirrors it
-  from `tenant.provisioned` / `tenant.migrated`.
+  it), and `0011` the table `booking_supplier_orders` (OBE-168: one row per supplier order of a booking whose source is
+  paid from a supplier balance, with its write-aheads, the hold end, the last order pricing, the capture deadline, the
+  expected and the reported debit, the supplier's last status and the open-case mark; the unique key on the booking and
+  the kind; the file's number and name and the column names are Proposed (lead), made after the owner's go for wave 76
+  and named in the wave's report, where the owner may change it). The next free tenant number is `0012`. Each schema
+  keeps its own `schema_migrations`; the platform mirrors it from `tenant.provisioned` / `tenant.migrated`.
 - **Ids** are [[prefixed-id]]s with a CSPRNG ULID (`bkg_`, `chk_`, `pay_`, …); `srch_`, `off_`, `prc_`, `chk_`, `pay_`
   are capability ids for guests. **Money** is `numeric(12,2)` + `char(3)`, computed with decimal.js
   ([[money-decimal]]); [[net-and-selling-amounts]] are separate columns.
@@ -412,6 +416,7 @@ owner may change it.
 | Whether a booking has an order at its supplier (`supplier_order_ref`, else an Amadeus booking's `amadeus_order_id`) | `repo:ota/backend/src/bookings/supplier-order.ts` (`hasSupplierOrder`, OBE-125) |
 | Which suppliers each booking job serves, and the report of a booking of an unknown source | `repo:ota/docs/architecture-booking.md` §6; `repo:ota/backend/src/bookings/reconcile.processor.ts` (`reportUnknownSources`, OBE-126); `REGISTERED_SUPPLIERS` in `repo:ota/backend/src/supply/registry/supply-registry.ts` |
 | The supplier fence of the Amadeus retries and reconciliation (the CHECK `bookings_supplier_fence_ck` and the jobs' Amadeus predicates, OBE-145) | `repo:ota/backend/migrations/tenant/0010_add_booking_supplier_fence.sql`, `repo:ota/backend/src/bookings/ticketing.service.ts` (`dueBookingIds`), `repo:ota/backend/src/bookings/reconcile.service.ts` (`adoptStaleClaims`, `dueBookingIds`), `repo:ota/docs/data-model.md` §3.14 |
+| The orders of a source paid from a supplier balance: the write-aheads set once and the one writer of the open-case mark (`booking_supplier_orders`, OBE-168) | `repo:ota/backend/migrations/tenant/0011_add_booking_supplier_orders.sql`, `repo:ota/backend/src/bookings/supplier-orders.repository.ts` (`setOrderWriteAhead`, `setTicketingWriteAhead`, `markOpenCase`), `repo:ota/docs/data-model.md` §3.15 |
 | Ticketing retries and deadlines | `repo:ota/backend/src/bookings/ticketing.service.ts`, `repo:ota/backend/src/bookings/ticketing-schedule.ts` |
 | Reconciliation after a timeout | `repo:ota/backend/src/bookings/reconcile.service.ts`, `repo:ota/backend/src/console/review-closure.service.ts` |
 | Booking sync and schedule changes | `repo:ota/backend/src/bookings/booking-sync.service.ts`, `repo:ota/backend/src/bookings/order-diff.ts`, `repo:ota/backend/src/bookings/sync-schedule.ts`, `repo:ota/backend/src/supply/adapters/amadeus/read-order-call.ts` |

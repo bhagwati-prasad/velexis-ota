@@ -71,10 +71,10 @@
     }
   ],
   "data": [
-    "tenant_<key>.* (42 tables of the tenant baseline + storefront_assets, storefront_pages + flight_search_sources of 0007)",
+    "tenant_<key>.* (42 tables of the tenant baseline + storefront_assets, storefront_pages + flight_search_sources of 0007 + booking_supplier_orders of 0011)",
     "tenant_<key>.flight_searches, flight_search_sources, flight_offers, offer_upsells, priced_offers",
     "tenant_<key>.checkouts, checkout_travelers, checkout_contacts, checkout_ancillaries, checkout_remarks",
-    "tenant_<key>.bookings, booking_associated_records, booking_travelers, booking_contacts, booking_segments, booking_tickets, booking_ancillaries, booking_remarks, booking_documents, booking_access_tokens, booking_events",
+    "tenant_<key>.bookings, booking_associated_records, booking_travelers, booking_contacts, booking_segments, booking_tickets, booking_ancillaries, booking_remarks, booking_documents, booking_access_tokens, booking_events, booking_supplier_orders",
     "tenant_<key>.payments, payment_events, refunds",
     "tenant_<key>.customers, customer_identities, customer_sessions, customer_password_resets, customer_preferences, customer_consents, customer_data_exports, saved_travelers, saved_traveler_documents",
     "tenant_<key>.storefront_settings, storefront_assets, storefront_pages, markup_rules, fee_rules, notification_templates",

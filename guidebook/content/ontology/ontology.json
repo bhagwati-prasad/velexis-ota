@@ -2852,6 +2852,13 @@
       "app": "ota-api"
     },
     {
+      "id": "table-tenant-booking-supplier-orders",
+      "label": "tenant_<key>.booking_supplier_orders",
+      "class": "TenantTable",
+      "app": "ota-api",
+      "term": "booking"
+    },
+    {
       "id": "table-tenant-payments",
       "label": "tenant_<key>.payments",
       "class": "TenantTable",

@@ -5531,7 +5531,7 @@
     "term": "Tenant schema",
     "aliases": ["tenant_<key>"],
     "category": "tenancy",
-    "definition": "The PostgreSQL schema `tenant_<key>` that holds one OTA's data: 45 tables (bookings, payments, customers, settings, outbox, audit rows and more), named to match `^tenant_[a-z][a-z0-9_]{1,39}$`. The OTA worker creates it as `velexis_provisioner` on `tenant.provision`, the same migrations from `ota/backend/migrations/tenant` run in every one, and only the OTA backend reaches it, as `velexis_ota_app` (DML through default privileges) inside [[tenant-tx]]; the platform never touches it.",
+    "definition": "The PostgreSQL schema `tenant_<key>` that holds one OTA's data: 46 tables (bookings, payments, customers, settings, outbox, audit rows and more), named to match `^tenant_[a-z][a-z0-9_]{1,39}$`. The OTA worker creates it as `velexis_provisioner` on `tenant.provision`, the same migrations from `ota/backend/migrations/tenant` run in every one, and only the OTA backend reaches it, as `velexis_ota_app` (DML through default privileges) inside [[tenant-tx]]; the platform never touches it.",
     "apps": ["ota-api", "ota-admin", "storefront", "packages", "deploy"],
     "related": [
       "tenant-tx",

@@ -184,6 +184,97 @@ export interface BookingSegments {
   updated_at: Generated<Timestamp>;
 }
 
+export interface BookingSupplierOrders {
+  /**
+   * The booking (bkg_) the order belongs to; the row goes with it.
+   */
+  booking_id: string;
+  /**
+   * Capture deadline: the earlier of the hold end and the last order pricing plus its window, less a margin (money rule 4).
+   */
+  capture_deadline_at: Timestamp | null;
+  /**
+   * Row creation time.
+   */
+  created_at: Generated<Timestamp>;
+  /**
+   * Currency of the row's amounts (the last order pricing, the expected and the reported debit); set with the first of them.
+   */
+  currency: string | null;
+  /**
+   * Expected debit: the order amount plus the supplier's fee, in currency (money rules 3 and 5).
+   */
+  expected_debit_amount: Numeric | null;
+  /**
+   * End of the hold, the life of the unpaid order, when the supplier gives one; NULL when unknown.
+   */
+  hold_ends_at: Timestamp | null;
+  /**
+   * Supplier order id (bso_ + ULID).
+   */
+  id: string;
+  /**
+   * What the order buys: flight (one per booking). A later release adds extras (paid bags after ticketing) by widening the CHECK.
+   */
+  kind: string;
+  /**
+   * Open-case mark: paid_unticketed (captured money without a ticket) or order_unknown (a lost order answer); NULL when no case is open. One repository function writes it.
+   */
+  open_case_kind: string | null;
+  /**
+   * When staff were last alerted about the open case.
+   */
+  open_case_last_alert_at: Timestamp | null;
+  /**
+   * When the open case was opened; set once, with its kind.
+   */
+  open_case_opened_at: Timestamp | null;
+  /**
+   * Amount of the last order pricing, in currency; set with its time.
+   */
+  order_priced_amount: Numeric | null;
+  /**
+   * Time of the last order pricing (money rules 3 to 5); set with its amount.
+   */
+  order_priced_at: Timestamp | null;
+  /**
+   * Order write-ahead: when the order request was committed as about to leave, set once before it leaves; never a second order request (money rule 2).
+   */
+  order_write_ahead_at: Timestamp | null;
+  /**
+   * Debit the supplier reported for the order, in currency; checked against the expected debit (money rule 5).
+   */
+  reported_debit_amount: Numeric | null;
+  /**
+   * Supplier of the supply source the order is placed with (the adapter's name); no CHECK lists the suppliers.
+   */
+  supplier: string;
+  /**
+   * The supplier's own order number, opaque and kept whole; NULL until known (a lost order answer leaves it NULL).
+   */
+  supplier_order_ref: string | null;
+  /**
+   * The supplier's last order status as a neutral state: in_progress, issued, rejected or cancelled; NULL until first read (money rule 6).
+   */
+  supplier_status: string | null;
+  /**
+   * When the supplier's order status was last read.
+   */
+  supplier_status_read_at: Timestamp | null;
+  /**
+   * Supply id (sup_) of the source the order is placed with, by value; NULL while the writer has none.
+   */
+  supply_id: string | null;
+  /**
+   * Ticketing write-ahead: when the ticketing request was committed as about to leave, set once before it leaves and only with an order number; never a second ticketing request (money rule 5).
+   */
+  ticketing_write_ahead_at: Timestamp | null;
+  /**
+   * Last modification time.
+   */
+  updated_at: Generated<Timestamp>;
+}
+
 export interface BookingTickets {
   amadeus_traveler_id: string | null;
   base_amount: Numeric | null;
@@ -1351,6 +1442,7 @@ export interface TenantTables {
   booking_events: BookingEvents;
   booking_remarks: BookingRemarks;
   booking_segments: BookingSegments;
+  booking_supplier_orders: BookingSupplierOrders;
   booking_tickets: BookingTickets;
   booking_travelers: BookingTravelers;
   bookings: Bookings;
