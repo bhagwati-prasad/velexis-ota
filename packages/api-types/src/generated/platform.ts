@@ -1903,7 +1903,7 @@ export interface paths {
          * Get the control-plane view of an OTA
          * @description Everything the tenant detail page shows, from platform tables only: the OTA with its internal notes, the active members and the pending invitations, the current subscription (`null` when there is none), the Amadeus and payment connections of each environment, the domains, the last 20 tenant jobs and the last 50 audit rows of the OTA (both newest first). Secrets are never included: the connections are the masked shapes of the portal, and no property holds a secret, a ciphertext, a hash or a token. Admin endpoints never read the tenant schema (PADR-0006 item 8). The `ETag` is the version that `adminUpdateTenant` needs in `If-Match`.
          *
-         *     Since PBE-082 (M7) the view also answers the OTA's supply sources (`supplySources`): every Velexis source and the OTA's own, each with its supplier, environment, whose account, current supply id, the OTA's per-tenant state and the levels above it (the connection's status, the supplier's global switch, a stop on the source), and whether it sells for the OTA now; and the OTA's daily limit of tickets paid from Velexis's wallet (`supplyDailyLimit`, `0` until staff set one with `adminSetSupplyDailyLimit`). A Velexis source on which the OTA has no connection shows `salesEnabled: false`. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the members, their fields and their order.
+         *     Since PBE-082 (M7) the view also answers the OTA's supply sources (`supplySources`): every Velexis source and the OTA's own, each with its supplier, environment, whose account, current supply id, the OTA's per-tenant state and the levels above it (the connection's status, the supplier's global switch, a stop on the source), and whether it sells for the OTA now; and the OTA's daily limit of tickets paid from Velexis's wallet (`supplyDailyLimit`, `0` until staff set one with `adminSetSupplyDailyLimit`). A Velexis source on which the OTA has no connection shows `salesEnabled: false`. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the members, their fields and their order. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
          */
         get: operations["adminGetTenant"];
         put?: never;
@@ -2093,7 +2093,7 @@ export interface paths {
          *
          *     The source is one of Velexis's sources, which serve every OTA, or one of the OTA's own; an own source of another OTA answers `404 NOT_FOUND`. The switch is the OTA's connection on the source (`supplier_connections.sales_enabled`). A Velexis source of a supplier other than Amadeus is off for an OTA until staff switch it on, and the first switch creates the OTA's connection on it (`credentialSource: velexis`, `active`). An OTA's Velexis Amadeus connection comes from the office pool (provisioning, the live request and `adminAssignAmadeusOffice`) and keeps selling as it did; switching such a source on without one answers `409 CONFLICT` with `details.reason = no_connection`, and switching a source on while the OTA's connection of that supplier and environment is on another source answers `details.reason = other_source`. A change writes one `supply_source.tenant_state_changed` audit row (`before` and `after` of `salesEnabled`, the reason, the source and its environment) and, after the commit, publishes the `connection` invalidation of the OTA, so the OTA backend reads the switch again. A request for the state the source already has writes and publishes nothing and answers the source as it is; a source on which the OTA has no connection is off for it, so switching it off is such a request. The OTA may be in any status the admin sees.
          *
-         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplySourceStateRequest`, the answer `AdminTenantSupplySource` and its fields, the two `details.reason` values, the audit action and its target type `supply_source`, and that a request that changes nothing writes nothing.
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplySourceStateRequest`, the answer `AdminTenantSupplySource` and its fields, the two `details.reason` values, the audit action and its target type `supply_source`, and that a request that changes nothing writes nothing. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
          */
         post: operations["adminSetSupplySourceState"];
         delete?: never;
@@ -2121,7 +2121,7 @@ export interface paths {
          * Set an OTA's daily limit of tickets paid from Velexis's wallet
          * @description Sets the OTA's daily limit (M7, PBE-082; ADR-0030 items 23 and 27, PADR-0020 items 17 and 18), with a written `reason` of 5–500 characters after trimming that the audit row keeps. The limit is one value per OTA, an amount in minor units of the currency of Velexis's PKFare wallet (the supplier account's wallet currency, which staff never type), per UTC calendar day: the sum of the expected debits of the OTA's orders whose payment was requested that day. Every OTA starts at `0`, the owner's default: no ticket is paid from the wallet for the OTA until staff set a limit above 0 ("no ticket is paid from the wallet until staff set a limit."). The platform stores the value (`tenants.supply_daily_limit_minor`); the OTA backend reads it with the OTA's cached row and enforces it before the payment capture (OBE-177). A change writes one `tenant.supply_daily_limit_changed` audit row (`before` and `after` of the amount, and the reason) and, after the commit, publishes the `tenant` invalidation of the OTA, so the OTA backend reads the new value. The OTA's `version` does not change: the limit is not part of `AdminTenant`, so a pending `adminUpdateTenant` or owner's profile edit keeps its `If-Match`. A request for the value the OTA already has writes and publishes nothing and answers the value. The OTA may be in any status the admin sees.
          *
-         *     The unit, the UTC calendar day and what the limit counts (the lead's ruling S8): Proposed (lead); accepted with the owner's go for wave 74 on 2026-11-29 (ADR-0030 item 26). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplyDailyLimitRequest`, the answer `AdminSupplyDailyLimit`, the upper bound of `amount`, the audit action, that the `version` stays and that a request that changes nothing writes nothing.
+         *     The unit, the UTC calendar day and what the limit counts (the lead's ruling S8): Proposed (lead); accepted with the owner's go for wave 74 on 2026-11-29 (ADR-0030 item 26). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplyDailyLimitRequest`, the answer `AdminSupplyDailyLimit`, the upper bound of `amount`, the audit action, that the `version` stays and that a request that changes nothing writes nothing. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
          */
         post: operations["adminSetSupplyDailyLimit"];
         delete?: never;
@@ -2546,7 +2546,7 @@ export interface paths {
          * List the suppliers with their global state and their Velexis sources
          * @description Every supplier the platform knows (M7, PBE-081; ADR-0030 item 2, PADR-0020 items 1 and 9), ordered by id, with its global state in `test` and in `live` (`salesEnabled`, the switch of `adminSetSupplierState`) and its Velexis sources: one per Velexis account of the supplier, each with its current supply id, the Velexis account it sells through and its stop, if any: who set it (`staff`, the wallet watch or a balance refusal), the staff member for a staff stop, when and why (`adminSetSupplySourceStop` sets and lifts it). The OTAs' own sources are not listed. The answer names the supplier, for Velexis staff only, and never holds a key, a signature, a ciphertext or a balance. A read-only call: it writes nothing.
          *
-         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the tag `Admin suppliers`, the answer `AdminSupplierList` and its fields, the order of the suppliers and of their sources, and that the OTAs' own sources are left out.
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the tag `Admin suppliers`, the answer `AdminSupplierList` and its fields, the order of the suppliers and of their sources, and that the OTAs' own sources are left out. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
          */
         get: operations["adminListSuppliers"];
         put?: never;
@@ -2581,7 +2581,7 @@ export interface paths {
          * Switch a supplier on or off in one environment
          * @description Switches one supplier on or off in one environment, for every OTA (M7, PBE-081; ADR-0030 item 2, PADR-0020 items 1, 9 and 10; `supplier_environments.sales_enabled`, the global level of plan §4.4). Off covers every source of the supplier in that environment, the OTAs' own accounts included: they leave new searches, pricing and checkout, while existing bookings are still ticketed, polled, synced and serviced. It never changes a connection's `status`: `disabled` stays the separate emergency stop, which serves nothing. A change writes one audit row `supplier.state_changed` with the state before and after, the environment and the `reason` of 5–500 characters after trimming, in the same transaction, and publishes the `supplier` invalidation of the supplier and environment after the commit, so the OTA backend reads the new state. A request for the state the supplier already has changes nothing: no audit row and no invalidation. The answer is the supplier as `adminListSuppliers` lists it.
          *
-         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplierStateRequest`, the answer `AdminSupplier`, the audit action, and that a request for the current state writes nothing.
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplierStateRequest`, the answer `AdminSupplier`, the audit action, and that a request for the current state writes nothing. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
          */
         post: operations["adminSetSupplierState"];
         delete?: never;
@@ -2609,7 +2609,7 @@ export interface paths {
          * Stop or resume the sales of one Velexis source for every OTA
          * @description Sets or lifts the stop of one Velexis source (M7, PBE-081; PADR-0020 items 9 and 10; `supply_sources.sales_stop`, the stop level of plan §4.4), for every OTA that the source supplies. A stopped source leaves new searches, pricing and checkout; existing bookings are still served. `stopped: true` sets a stop marked as set by staff, with the admin and the reason; on a source that the wallet watch stopped it takes the watch's place, so a later reading above the floor no longer lifts it; a source already stopped by staff or after a balance refusal keeps its stop, and the request changes nothing. `stopped: false` lifts any stop, whoever set it: staff, the wallet watch or a balance refusal; on a source without a stop it changes nothing. The wallet watch (PBE-087) and a balance refusal (X-066) set and lift stops through the same service function, which writes the same audit row. It never changes a connection's `status`: `disabled` stays the separate emergency stop. A change writes one audit row `supply_source.stop_changed` (the stop before and after, who set each, and the `reason` of 5–500 characters after trimming) in the same transaction and publishes the `supply_source` invalidation of the source after the commit. A request that changes nothing writes no audit row and publishes nothing. An OTA's own source has no stop of this kind: `409 CONFLICT` (`details.reason = own_source`). The answer is the source as `adminListSuppliers` lists it.
          *
-         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplySourceStopRequest`, the answer `AdminSupplierSource`, the audit action, which stop takes the place of which, that a request that changes nothing writes nothing, and the `409` for an OTA's own source.
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the request `SetSupplySourceStopRequest`, the answer `AdminSupplierSource`, the audit action, which stop takes the place of which, that a request that changes nothing writes nothing, and the `409` for an OTA's own source. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
          */
         post: operations["adminSetSupplySourceStop"];
         delete?: never;
@@ -2849,7 +2849,7 @@ export interface paths {
          * Give a supply source a new supply id
          * @description Gives one supply source a new current supply id (M7, PBE-080; ADR-0030 items 11 and 15, PADR-0020 items 5 and 8): `sup_` plus 16 random Crockford base32 characters from the system's random source, with no time part, hash or counter. An id that `supply_source_ids` already holds is drawn again, so no id is ever issued twice. The id that was current is kept with its dates: its `retiredAt` is the time of the rotation, which is also the new id's `issuedAt`, and it still resolves to its source (`adminResolveSupplyId`). Only a platform admin rotates an id. The audit row `supply_source.supply_id_rotated` keeps the old and the new id, in the same transaction. The operation takes no body. After the commit the platform publishes the `supply_source` invalidation of the source, so the OTA backend reads the new id. A source of any supplier and either owner rotates the same way. The answer is the source with its whole id history, newest first.
          *
-         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the answer `AdminSupplySource` and its fields, the tag `Admin supply` and the audit action.
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the answer `AdminSupplySource` and its fields, the tag `Admin supply` and the audit action. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
          */
         post: operations["adminRotateSupplyId"];
         delete?: never;
@@ -2875,7 +2875,7 @@ export interface paths {
          * Find the supply source of a supply id
          * @description Answers the supply source of any supply id, current or old (M7, PBE-080; ADR-0030 items 9 and 11, PADR-0020 item 5): the supplier, the environment, whose account it is (`credentialSource`: one of Velexis's accounts, or the OTA's own, with the OTA), and when the id was current (`issuedAt`, and `retiredAt` once a rotation replaced it; `current` is true while it has none). The source comes with its current id and its whole id history. The answer names a supplier, so every answer writes the audit row `supply_source.supply_id_resolved` (the id that was asked and whether it was current). An id no source ever had answers `404 NOT_FOUND` and writes nothing; a value that is not a supply id answers `400 VALIDATION_FAILED`.
          *
-         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the answer `AdminSupplyIdResolution` and its fields, and the audit action.
+         *     Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the path, the answer `AdminSupplyIdResolution` and its fields, and the audit action. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
          */
         get: operations["adminResolveSupplyId"];
         put?: never;
@@ -5218,7 +5218,7 @@ export interface components {
             /** @description Optimistic-locking version; the `ETag` of adminGetTenant carries it. */
             version: number;
         };
-        /** @description The control-plane view of one OTA. Connections are the masked shapes of the portal; nothing holds a secret, a ciphertext, a hash or a token. Since PBE-082 (M7) it also holds the OTA's supply sources with their per-tenant state (`supplySources`) and its daily limit of tickets paid from Velexis's wallet (`supplyDailyLimit`, `0` until staff set one). The API always answers both; they are not in `required`, so that a client written before them keeps working (Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it). */
+        /** @description The control-plane view of one OTA. Connections are the masked shapes of the portal; nothing holds a secret, a ciphertext, a hash or a token. Since PBE-082 (M7) it also holds the OTA's supply sources with their per-tenant state (`supplySources`) and its daily limit of tickets paid from Velexis's wallet (`supplyDailyLimit`, `0` until staff set one). The API always answers both; they are not in `required`, so that a client written before them keeps working (Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it; 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals")). */
         AdminTenantDetail: {
             tenant: components["schemas"]["AdminTenant"];
             /** @description The active members, oldest first. */
@@ -5721,7 +5721,7 @@ export interface components {
          * @example sup_7K2M9Q4W8X3T6P1N
          */
         SupplyId: string;
-        /** @description One supply id of a source, with the time it was current. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description One supply id of a source, with the time it was current. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         AdminSupplyIdEntry: {
             supplyId: components["schemas"]["SupplyId"];
             /**
@@ -5735,7 +5735,7 @@ export interface components {
              */
             retiredAt: string | null;
         };
-        /** @description A supply source as Velexis staff see it: one supplier used through one account, Velexis's or the OTA's own, with its current supply id and every id it has had. Never a credential or a stop's details. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description A supply source as Velexis staff see it: one supplier used through one account, Velexis's or the OTA's own, with its current supply id and every id it has had. Never a credential or a stop's details. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         AdminSupplySource: {
             id: components["schemas"]["SupplySourceId"];
             /** @description The supplier (`platform.suppliers.id`), for example `amadeus` or `pkfare`. */
@@ -5757,7 +5757,7 @@ export interface components {
             /** @description Every supply id of the source, newest first. */
             supplyIds: components["schemas"]["AdminSupplyIdEntry"][];
         };
-        /** @description The answer of `adminResolveSupplyId`. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description The answer of `adminResolveSupplyId`. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         AdminSupplyIdResolution: {
             supplyId: components["schemas"]["SupplyId"];
             /** @description True while the id is its source's current id (it has no `retiredAt`). */
@@ -5774,7 +5774,7 @@ export interface components {
             retiredAt: string | null;
             source: components["schemas"]["AdminSupplySource"];
         };
-        /** @description One supply source of an OTA as Velexis staff see it (M7, PBE-082; plan §4.4): one of Velexis's sources, which serve every OTA, or one of the OTA's own, with its current supply id, the OTA's per-tenant state and the levels that may stop it. Never a credential, a balance or a stop's reason. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description One supply source of an OTA as Velexis staff see it (M7, PBE-082; plan §4.4): one of Velexis's sources, which serve every OTA, or one of the OTA's own, with its current supply id, the OTA's per-tenant state and the levels that may stop it. Never a credential, a balance or a stop's reason. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         AdminTenantSupplySource: {
             id: components["schemas"]["SupplySourceId"];
             /** @description The supplier (`platform.suppliers.id`), for example `amadeus` or `pkfare`. */
@@ -5800,23 +5800,23 @@ export interface components {
             /** @description Whether the source sells for the OTA now: an `active` connection switched on, the supplier switched on in the environment and no stop. The OTA's own choice is milestone M8 and allows every source until then. */
             sells: boolean;
         };
-        /** @description The per-tenant state to set, with the reason. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description The per-tenant state to set, with the reason. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         SetSupplySourceStateRequest: {
             /** @description `true` switches the source on for the OTA, `false` off. */
             salesEnabled: boolean;
             reason: components["schemas"]["AdminReason"];
         };
         /**
-         * @description An OTA's daily limit: an amount in minor units of the currency of Velexis's PKFare wallet (the supplier account's wallet currency), per UTC calendar day. `0`, the default, pays no ticket from the wallet. At most 9007199254740991, the largest integer a JSON number holds exactly. The upper bound is Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+         * @description An OTA's daily limit: an amount in minor units of the currency of Velexis's PKFare wallet (the supplier account's wallet currency), per UTC calendar day. `0`, the default, pays no ticket from the wallet. At most 9007199254740991, the largest integer a JSON number holds exactly. The upper bound is Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
          * @example 250000
          */
         SupplyDailyLimitAmount: number;
-        /** @description The OTA's new daily limit, with the reason. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description The OTA's new daily limit, with the reason. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         SetSupplyDailyLimitRequest: {
             amount: components["schemas"]["SupplyDailyLimitAmount"];
             reason: components["schemas"]["AdminReason"];
         };
-        /** @description An OTA's daily limit of tickets paid from Velexis's wallet (`adminSetSupplyDailyLimit`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description An OTA's daily limit of tickets paid from Velexis's wallet (`adminSetSupplyDailyLimit`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         AdminSupplyDailyLimit: {
             amount: components["schemas"]["SupplyDailyLimitAmount"];
         };
@@ -5876,12 +5876,12 @@ export interface components {
          * @example pkfare
          */
         SupplierId: string;
-        /** @description The answer of `adminListSuppliers` (M7, PBE-081). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description The answer of `adminListSuppliers` (M7, PBE-081). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         AdminSupplierList: {
             /** @description Every supplier the platform knows, ordered by id. */
             data: components["schemas"]["AdminSupplier"][];
         };
-        /** @description A supplier as Velexis staff see it (M7, PBE-081): its global state in each environment and its Velexis sources. Never a key, a signature, a ciphertext or a balance. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description A supplier as Velexis staff see it (M7, PBE-081): its global state in each environment and its Velexis sources. Never a key, a signature, a ciphertext or a balance. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         AdminSupplier: {
             id: components["schemas"]["SupplierId"];
             /** @description The supplier's name, shown to Velexis staff only. */
@@ -5891,7 +5891,7 @@ export interface components {
             /** @description The supplier's Velexis sources, ordered by environment (`test` first) and id; the OTAs' own sources are not listed. */
             sources: components["schemas"]["AdminSupplierSource"][];
         };
-        /** @description The global state of a supplier in one environment (`supplier_environments`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description The global state of a supplier in one environment (`supplier_environments`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         AdminSupplierEnvironment: {
             environment: components["schemas"]["Environment"];
             /** @description The global switch: `false` leaves every source of the supplier in this environment, the OTAs' own accounts included, out of new searches, pricing and checkout; existing bookings are still served. */
@@ -5902,7 +5902,7 @@ export interface components {
              */
             updatedAt: string;
         };
-        /** @description A Velexis source of a supplier (`supply_sources`, `credential_source = velexis`): one of Velexis's accounts, which serves every OTA it supplies, with its current supply id and its stop. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description A Velexis source of a supplier (`supply_sources`, `credential_source = velexis`): one of Velexis's accounts, which serves every OTA it supplies, with its current supply id and its stop. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         AdminSupplierSource: {
             id: components["schemas"]["SupplySourceId"];
             environment: components["schemas"]["Environment"];
@@ -5913,7 +5913,7 @@ export interface components {
             /** @description The stop of the source's sales for every OTA; `null` while it sells. */
             stop: components["schemas"]["AdminSupplyStop"] | null;
         };
-        /** @description A stop of one source's sales for every OTA (`supply_sources.sales_stop`): who set it, when and why. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description A stop of one source's sales for every OTA (`supply_sources.sales_stop`): who set it, when and why. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         AdminSupplyStop: {
             /**
              * @description Who set it: `staff` (`adminSetSupplySourceStop`), `wallet_watch` (the balance fell under the floor, PBE-087) or `balance_refusal` (the supplier refused a ticket for the balance, X-066). Staff lift any stop.
@@ -5930,13 +5930,13 @@ export interface components {
             /** @description Why the stop was set; Velexis staff see it, an OTA never does. */
             reason: string;
         };
-        /** @description The global state to set (`adminSetSupplierState`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description The global state to set (`adminSetSupplierState`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         SetSupplierStateRequest: {
             /** @description `true` switches the supplier on in the environment, `false` off. */
             salesEnabled: boolean;
             reason: components["schemas"]["AdminReason"];
         };
-        /** @description The stop to set or lift (`adminSetSupplySourceStop`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. */
+        /** @description The stop to set or lift (`adminSetSupplySourceStop`). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). */
         SetSupplySourceStopRequest: {
             /** @description `true` sets a staff stop; `false` lifts any stop, whoever set it. */
             stopped: boolean;

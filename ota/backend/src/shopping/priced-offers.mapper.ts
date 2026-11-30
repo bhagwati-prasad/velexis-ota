@@ -36,7 +36,8 @@
 // wave 74 and named in the wave's report, where the owner may change it: the names `storedSnapshotOf`,
 // `PricingSnapshotV1`, `PricingSnapshotV2` and `OfferPricingSnapshotV1`, the member `supplierOfferRef` of a version 2
 // entry, the refusal of a version 2 entry without a text `offerId` and `supplierOfferRef`, and the refusal of an
-// unknown version with the message of a missing snapshot.
+// unknown version with the message of a missing snapshot. 2026-11-29: accepted with the owner's go for wave 75 ("keep
+// the proposals").
 import { isDeepStrictEqual } from "node:util";
 import type { components } from "@velexis/api-types";
 import {

@@ -1,7 +1,9 @@
 // The supply registry (OBE-112; multi-supplier plan §4.1, §4.2 and §4.4, plan key E2-05; ADR-0030 items 2, 13, 14 and
 // 16; OADR-0019 items 1, 3 and 9): which supply sources are on for a tenant in an environment, the adapter registered
 // for a supplier, and the capability declaration of a source's adapter. The engine (OBE-114) builds on it; no business
-// module uses it yet (supply.module.ts provides it).
+// module uses it yet (supply.module.ts provides it). 2026-11-30: since OBE-115, OBE-120 and OBE-134 the engine reads it
+// in both processes (`ShoppingModule` and `BookingsModule` import `SupplyEngineModule`, `BookingsWorkerModule` imports
+// `SupplyEngineWorkerModule`); business code still reaches it only through the engine.
 //
 // Sources. Today there is one: the tenant's Amadeus connection of the environment (`platform.supplier_connections`),
 // on exactly when its row is `active`. The registry reads the row with the connection resolver's own read
@@ -28,11 +30,14 @@
 //
 // `REGISTERED_SUPPLIERS` (OBE-126) names the suppliers whose adapter supply.module.ts registers, as plain data: the
 // reconcile scan of the bookings module reads it (ReconcileRepository.unknownSourceBookings) without the Nest module,
-// which no app or worker module imports yet (OBE-112's merge note). A booking whose `supplier` it does not name has no
-// adapter: no job query returns it, and the reconcile scan reports it (reconcile.processor.ts). The job queries' own
-// lists name registered suppliers only (job-sources.int.test.ts). supply-registry.test.ts holds the list equal to the
-// suppliers of the adapters that SupplyModule registers. Proposed (lead), made after the owner's go for wave 74 and
-// named in the wave's report, where the owner may change it: the export's name and form.
+// which no app or worker module imports yet (OBE-112's merge note; 2026-11-30: the API loads it through
+// `SupplyEngineModule`, and the worker its twin `SupplyWorkerModule` through `SupplyEngineWorkerModule`, and the scan
+// still reads the plain export). A booking whose `supplier` it does not name has no adapter: no job query returns it,
+// and the reconcile scan reports it (reconcile.processor.ts). The job queries' own lists name registered suppliers only
+// (job-sources.int.test.ts). supply-registry.test.ts holds the list equal to the suppliers of the adapters that
+// SupplyModule registers. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where
+// the owner may change it: the export's name and form. 2026-11-29: accepted with the owner's go for wave 75 ("keep the
+// proposals").
 import { Inject, Injectable } from "@nestjs/common";
 import { PlatformCache } from "../../tenancy/platform-cache";
 import { PlatformReadRepository } from "../../tenancy/platform-read.repository";

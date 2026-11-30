@@ -7,7 +7,8 @@
 //
 // Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change
 // it: the typed refusal `UnknownSourceError` (an internal error, `500 INTERNAL_ERROR` if nothing catches it, as the
-// registry's `UnknownSupplierError`) with `supplier: null` for a row without a source, and `RowSource`.
+// registry's `UnknownSupplierError`) with `supplier: null` for a row without a source, and `RowSource`. 2026-11-29:
+// accepted with the owner's go for wave 75 ("keep the proposals").
 import {
   UnknownSupplierError,
   type RegisteredAdapter,

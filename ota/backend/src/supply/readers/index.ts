@@ -25,7 +25,7 @@
 // answer (the priced offer it re-prices, or the offers it prices). None falls back to a default, and a supplier without
 // a reader is an internal error, never read with another reader. Proposed (lead), made after the owner's go for wave 74
 // and named in the wave's report, where the owner may change it: the name `pricedOfferReaderOf` and its refusal as a
-// plain `Error` with the message below.
+// plain `Error` with the message below. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
 //
 // 2026-11-29 (OBE-134): the readers of booking snapshots joined. A booking's stored order snapshot
 // (`bookings.order_snapshot`) is read by the snapshot reader of the booking's `supplier` (`orderSnapshotReaderOf`):

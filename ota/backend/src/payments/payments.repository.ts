@@ -34,7 +34,7 @@ import type { TenantTransaction } from "../tenancy/tenant-tx";
  * lists equal). A booking of any other supplier, or of a supplier without a registered adapter, is never made due
  * (REGISTERED_SUPPLIERS of supply-registry.ts). Proposed (lead), made after the owner's go for wave 74 and named in the
  * wave's report, where the owner may change it: the constant's name, a list of its own beside the ticketing job's, and
- * the method's fourth parameter.
+ * the method's fourth parameter. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
  */
 export const ISSUANCE_AFTER_PAYMENT_SUPPLIERS: readonly string[] = Object.freeze([AMADEUS_SUPPLIER]);
 

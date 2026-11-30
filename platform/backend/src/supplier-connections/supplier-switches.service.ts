@@ -20,6 +20,7 @@
 // the write. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner
 // may change it: the answers' shapes, the order of the suppliers and of their sources, the audit action
 // `supplier.state_changed` with the target type `supplier`, and that a request for the current state writes nothing.
+// 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types/platform";
 import { AppError } from "@velexis/errors";

@@ -19,7 +19,7 @@ const MIGRATION_ID = "0008_guard_supply_sources";
 /**
  * The four checks: each trigger's name, the table it guards, and the name its error carries (RAISE … CONSTRAINT).
  * Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change
- * it: the names.
+ * it: the names. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
  */
 const CHECKS = [
   { trigger: "supply_source_ids_history_ck", table: "supply_source_ids", timing: "BEFORE UPDATE" },

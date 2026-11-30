@@ -23,7 +23,8 @@
 //
 // The column, the module that writes it, the order of the sources and that neither switch changes a `version`:
 // Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change
-// it. Platform tables only: no tenant schema is touched (ADR-0003).
+// it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). Platform tables only: no tenant
+// schema is touched (ADR-0003).
 import { Inject, Injectable } from "@nestjs/common";
 import { sql } from "@velexis/db";
 import type { PlatformTransaction } from "../audit/audit.repository";

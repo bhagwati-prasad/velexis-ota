@@ -14,7 +14,7 @@
 // that writes its alert in the same transaction), as SuspensionService's `suspendInTransaction` does.
 //
 // The rules (`supplyStopDecision`; Proposed (lead), made after the owner's go for wave 74 and named in the wave's
-// report, where the owner may change it):
+// report, where the owner may change it; 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals")):
 //
 // - Only a Velexis source has this stop, for every OTA it supplies; an OTA's own source answers `409 CONFLICT`
 //   (`details.reason = own_source`), an unknown one `404 NOT_FOUND`.

@@ -7,13 +7,15 @@
 // offer, reorder offers or change a currency; a post-merge hook cannot change a price or add an offer. Proposed (lead),
 // made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: a result
 // outside its row as a failing hook, and "a price" as the `price` member of the neutral offer alone (same currency,
-// decimal strings), which OBE-192 may widen to the travellers' amounts.
+// decimal strings), which OBE-192 may widen to the travellers' amounts. 2026-11-29: accepted with the owner's go for
+// wave 75 ("keep the proposals").
 //
 // A result is read once, and what the engine keeps of it is its own: an offer the handler was given stays that frozen
 // object, and any other offer is replaced by a frozen copy before it is checked. So neither the next handler nor the
 // handler itself, which still holds what it handed back, can change a checked offer afterwards. Proposed (lead), made
 // after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the frozen copies of
 // a handler's offers, and a result that throws when the engine reads it as outside its row (supply-engine.ts).
+// 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
 import { AppError } from "@velexis/errors";
 import { isDeepStrictEqual } from "node:util";
 import type { NeutralOffer, NeutralPrice } from "../interface";

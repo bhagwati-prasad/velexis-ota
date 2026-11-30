@@ -60,7 +60,8 @@ export function isAdminTokenScope(scope: OperationScope | undefined): scope is A
 /**
  * The scopes an operation may also serve (`x-also-scopes`), and the scope it must have for that: only a
  * `platform_admin` operation may also serve `platform_reconciliation` (PBE-091). The marking is Proposed (lead), made
- * after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+ * after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted
+ * with the owner's go for wave 75 ("keep the proposals").
  */
 const ALSO_SCOPES: Readonly<Partial<Record<OperationScope, readonly OperationScope[]>>> = Object.freeze({
   platform_admin: Object.freeze(["platform_reconciliation"] as const),

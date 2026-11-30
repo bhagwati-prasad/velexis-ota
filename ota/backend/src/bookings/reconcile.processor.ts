@@ -56,7 +56,7 @@
 // Proposed (lead); accepted with the owner's go for wave 74 on 2026-11-29 (ADR-0030 item 26). Proposed (lead), made
 // after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the separate
 // transaction, the log line's name, the alert's kind `unknown_source`, its dedupe key and text, and the batch of one
-// scan.
+// scan. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
 import { InjectQueue, OnWorkerEvent, Processor, WorkerHost } from "@nestjs/bullmq";
 import { Injectable } from "@nestjs/common";
 import { UnrecoverableError, type Job, type Queue } from "bullmq";

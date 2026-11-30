@@ -27,7 +27,8 @@
 // Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change
 // it: the file's name, the name `neutralOrderOf`, the move of `deadlineLocalOf`, and the copies of `warningsOf`
 // (shopping/priced-offers.mapper.ts) and `maskedIdentifications` (bookings/identifications.ts), which
-// order-reader.test.ts compares with the originals.
+// order-reader.test.ts compares with the originals. 2026-11-29: accepted with the owner's go for wave 75 ("keep the
+// proposals").
 import type { components } from "@velexis/api-types";
 import { redactPayload } from "@velexis/logger";
 import type { NeutralOffer, NeutralOrder, NeutralOrderTicket, NeutralPayBy } from "../../interface";

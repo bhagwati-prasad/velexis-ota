@@ -17,7 +17,8 @@
 // revoked admin or role holder loses access at once, not when the token expires. The role row is read on every request
 // that needs it and never cached: a revoke acts on the next request (PBE-091 step 5). The refusal reasons
 // `platform_admin_required` and `reconciliation_role_required` are Proposed (lead), made after the owner's go for wave
-// 74 and named in the wave's report, where the owner may change it.
+// 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave
+// 75 ("keep the proposals").
 //
 // `AccountAuthStates` is that read (one indexed query by primary key, no cache), shared with PortalAuthGuard (PBE-067),
 // RecentMfaGuard and the services that check an account's state before their transaction; `holdsStaffRole` reads the

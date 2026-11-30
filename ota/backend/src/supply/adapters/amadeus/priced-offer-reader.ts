@@ -10,7 +10,7 @@
 // of the app: no business module (X-060 step 2). Business code never imports this file: the look-up of
 // src/supply/readers/ answers it for a priced offer whose supplier is `amadeus`. Proposed (lead), made after the
 // owner's go for wave 74 and named in the wave's report, where the owner may change it: the file's name and the name
-// `AMADEUS_PRICED_OFFER_READER`.
+// `AMADEUS_PRICED_OFFER_READER`. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
 import type {
   NeutralConfirmedOffer,
   NeutralOffer,

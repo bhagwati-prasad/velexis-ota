@@ -35,7 +35,7 @@
 // it: the hook names as code values ("pre-action", "post-action", "post-merge"), the four powers and their names, the
 // observing post-action of the five "observe only" actions, and the column "Closed as" (a refused or failed-closed
 // Search answers `failed` for each of its sources, Price `refused` or `unavailable`, Create order `not_sent`, which
-// is true: nothing left the process).
+// is true: nothing left the process). 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
 import { ACTION_OUTCOMES, SUPPLY_ACTIONS, type OutcomeOf, type SupplyAction } from "../interface";
 
 /** The three hooks (OADR-0019 items 4 and 16), in the order the pipeline runs them. */

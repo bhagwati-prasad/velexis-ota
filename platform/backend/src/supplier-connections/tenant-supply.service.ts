@@ -31,7 +31,8 @@
 //
 // The audit actions, the target type `supply_source`, the two `details.reason` values, that a request that changes
 // nothing writes nothing, and the answer shapes: Proposed (lead), made after the owner's go for wave 74 and named in
-// the wave's report, where the owner may change it.
+// the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the
+// proposals").
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types/platform";
 import { AppError } from "@velexis/errors";

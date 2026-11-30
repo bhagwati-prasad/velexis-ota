@@ -49,7 +49,8 @@
 //   no platform admin (as adminRevokeAdmin does) and writes the audit row `reconciliation_role.revoked`.
 //   AdminAuthGuard reads the role row on every request, so the holder's next request is refused.
 //   The action names, the `409` reason and the audit details are Proposed (lead), made after the owner's go for wave
-//   74 and named in the wave's report, where the owner may change it.
+//   74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for
+//   wave 75 ("keep the proposals").
 //
 // Disable and revoke lock every active platform admin first (in id order), then the target: two admins who disable or
 // revoke each other at the same time run one after the other, and the second sees that only one admin is left. The

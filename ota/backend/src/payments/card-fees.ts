@@ -93,7 +93,8 @@ export interface CardFeePlan {
   /**
    * The supplier of the priced offer: its priced-offer reader reads the quote's answer, which prices that priced
    * offer's offers (OBE-119). Proposed (lead), made after the owner's go for wave 74 and named in the wave's report,
-   * where the owner may change it: this member.
+   * where the owner may change it: this member. 2026-11-29: accepted with the owner's go for wave 75 ("keep the
+   * proposals").
    */
   readonly supplier: string;
   readonly hint: CardHint;

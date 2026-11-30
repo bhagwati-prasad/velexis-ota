@@ -254,6 +254,7 @@ export const bookingQueueAlertKey = (now: Date, environment: string): string =>
  * without a registered adapter, is never adopted or queued (REGISTERED_SUPPLIERS of supply-registry.ts). Proposed
  * (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the
  * constant's name, the queries' `suppliers` option, and `unknownSourceBookings` with its `registered` option.
+ * 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
  */
 export const RECONCILE_SUPPLIERS: readonly string[] = Object.freeze([AMADEUS_SUPPLIER]);
 

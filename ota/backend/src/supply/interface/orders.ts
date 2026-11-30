@@ -9,7 +9,7 @@
 // agreement, the automated processes, the forms of payment and of identification, the dictionaries) is optional; the
 // record step stores a missing member as empty. Types only. Proposed (lead), made after the owner's go for wave 74 and
 // named in the wave's report, where the owner may change it: the file's name, the type names and every member's name
-// and form below.
+// and form below. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
 import type { components } from "@velexis/api-types";
 import type { NeutralOffer } from "./offers";
 

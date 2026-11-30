@@ -262,7 +262,7 @@ export interface DueSyncQuery {
  * bookings of these suppliers only; a booking of any other supplier, or of a supplier without a registered adapter, is
  * never returned (REGISTERED_SUPPLIERS of supply-registry.ts; the reconcile scan reports the latter). Proposed (lead),
  * made after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the constant's
- * name and the scan's `suppliers` option.
+ * name and the scan's `suppliers` option. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
  */
 export const BOOKING_SYNC_SUPPLIERS: readonly string[] = Object.freeze([AMADEUS_SUPPLIER]);
 

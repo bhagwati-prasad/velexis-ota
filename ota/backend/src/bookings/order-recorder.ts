@@ -36,7 +36,9 @@
 // it: the summary `Booking <reference> confirmed.` of the `booking.created` event of an order without a record
 // locator, the refusal of a pay-by time of neither form (an instant without its offset, a local date-time with one, a
 // value that does not read: an internal error with the messages of `payByInstant`), and the write of
-// `amadeus_order_id` for a booking whose supplier is `amadeus` only.
+// `amadeus_order_id` for a booking whose supplier is `amadeus` only. 2026-11-29: accepted with the owner's go for wave
+// 75 ("keep the proposals"), except the write of `amadeus_order_id` for an `amadeus` booking only: 2026-11-29: not
+// settled by the owner's go for wave 75; the test of a supplier's name stays for the owner (plan §4.2).
 //
 // `OrderRecorder.event` is the one way the bookings module writes a booking event, so it is where the booking documents
 // are asked for (OBE-053, documents/documents.processor.ts): `booking.created` (the itinerary, and the e-ticket receipts

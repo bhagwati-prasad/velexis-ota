@@ -112,6 +112,7 @@ export const AUDIT_ACTIONS = Object.freeze([
   // of a Velexis source for every OTA (staff, the wallet watch of PBE-087 and a balance refusal of X-066 all write it
   // through SupplySourceStops). The two names and their target types `supplier` and `supply_source` are Proposed
   // (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+  // 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
   "supplier.state_changed", // adminSetSupplierState
   "supply_source.stop_changed", // adminSetSupplySourceStop, the wallet watch (system), a balance refusal (system)
 

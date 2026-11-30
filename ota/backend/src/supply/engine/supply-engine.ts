@@ -32,7 +32,7 @@
 // the error of a hook that fails an action closed, the event written also where the action fails closed, its fields
 // (`hook`, `action`, `source`, `supplyId`, `handler`, `failure`, `closed`, `tenantId`, `environment`, `operation`),
 // and an adapter without the call of an action, or a step answering an outcome outside the action's set, as a plain
-// `Error`.
+// `Error`. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
 //
 // Search through the engine (OBE-115; plan §4.1, plan key E2-08), flights.search being its first user:
 //   - The plan (`prepareSearch`): the request prepared for each source of the registry, before anything else, so the

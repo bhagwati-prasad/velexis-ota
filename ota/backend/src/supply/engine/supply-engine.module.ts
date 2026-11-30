@@ -1,12 +1,14 @@
 // The engine's module (OBE-114): the engine on top of the supply module's registry, with the handlers bound to its hook
 // points. It binds none (`NO_HOOK_BINDINGS`, the block's step 6), so no request changes: handlers are code, and nothing
 // from a tenant or from staff is stored or run. No business module imports it yet; OBE-115 is its first user.
+// 2026-11-30: `ShoppingModule` imports it since OBE-115 (Search) and OBE-120 (Price), and `BookingsModule` since
+// OBE-134 (Read order), whose worker module imports the worker twin below.
 //
 // The engine has a module of its own, beside src/supply/supply.module.ts, so that the supply module keeps exporting the
 // registry alone and its providers keep resolving without a logger (src/supply/registry/supply-registry.test.ts). The
 // logger is nestjs-pino's `PinoLogger` of the global `LoggerModule`. Proposed (lead), made after the owner's go for
 // wave 74 and named in the wave's report, where the owner may change it: the module `SupplyEngineModule` and its
-// place.
+// place. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
 //
 // 2026-11-29 (OBE-134): the booking sync, which runs in both processes, reads orders through the engine, so the engine
 // module gets a worker twin as the supply module does: `SupplyEngineWorkerModule`, on `SupplyWorkerModule`, with the

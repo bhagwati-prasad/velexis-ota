@@ -11,6 +11,9 @@
 // offer) runs through the ingestion engine's Price action (`SupplyEngineModule`, src/supply/engine/), so the engine
 // joins the API's module graph here; the search and the upsell keep calling `AmadeusClient` of `AmadeusModule` until
 // OBE-115 and OBE-121 (the integrator keeps one import of the engine's module at the merge with OBE-115).
+//
+// 2026-11-30 (the merges of OBE-115 and OBE-120): the search and the pricing both run through the engine, with one
+// import of `SupplyEngineModule`; only the upsell keeps calling `AmadeusClient` of `AmadeusModule`, until OBE-121.
 import { Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { SupplyEngineModule } from "../supply/engine/supply-engine.module";

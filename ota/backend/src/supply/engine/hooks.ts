@@ -25,7 +25,8 @@
 // Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change
 // it: the names and shapes below (`HookCall`, `HookSource`, `HookRefusal`, the input and result of each point,
 // `HookBinding` with its `name`, the token `SUPPLY_HOOK_BINDINGS`), the observing post-action input of the outcome
-// alone, and a bad binding as a plain `Error` at the start.
+// alone, and a bad binding as a plain `Error` at the start. 2026-11-29: accepted with the owner's go for wave 75 ("keep
+// the proposals").
 import type { AppError } from "@velexis/errors";
 import type { TenantEnvironment } from "../../tenancy/tenant-context";
 import type {

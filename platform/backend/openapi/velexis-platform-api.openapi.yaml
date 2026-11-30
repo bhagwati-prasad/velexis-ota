@@ -7459,6 +7459,7 @@ paths:
         (`supplyDailyLimit`, `0` until staff set one with `adminSetSupplyDailyLimit`). A Velexis source on which the
         OTA has no connection shows `salesEnabled: false`. Proposed (lead), made after the owner's go for wave 74 and
         named in the wave's report, where the owner may change it: the members, their fields and their order.
+        2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
       tags:
         - Admin tenants
       security:
@@ -8368,7 +8369,8 @@ paths:
         Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may
         change it: the path, the request `SetSupplySourceStateRequest`, the answer `AdminTenantSupplySource` and its
         fields, the two `details.reason` values, the audit action and its target type `supply_source`, and that a
-        request that changes nothing writes nothing.
+        request that changes nothing writes nothing. 2026-11-29: accepted with the owner's go for wave 75 ("keep the
+        proposals").
       tags:
         - Admin tenants
       security:
@@ -8483,7 +8485,8 @@ paths:
         the owner's go for wave 74 on 2026-11-29 (ADR-0030 item 26). Proposed (lead), made after the owner's go for
         wave 74 and named in the wave's report, where the owner may change it: the path, the request
         `SetSupplyDailyLimitRequest`, the answer `AdminSupplyDailyLimit`, the upper bound of `amount`, the audit
-        action, that the `version` stays and that a request that changes nothing writes nothing.
+        action, that the `version` stays and that a request that changes nothing writes nothing. 2026-11-29: accepted
+        with the owner's go for wave 75 ("keep the proposals").
       tags:
         - Admin tenants
       security:
@@ -10294,7 +10297,8 @@ paths:
 
         Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may
         change it: the path, the tag `Admin suppliers`, the answer `AdminSupplierList` and its fields, the order of the
-        suppliers and of their sources, and that the OTAs' own sources are left out.
+        suppliers and of their sources, and that the OTAs' own sources are left out. 2026-11-29: accepted with the
+        owner's go for wave 75 ("keep the proposals").
       tags:
         - Admin suppliers
       security:
@@ -10404,7 +10408,8 @@ paths:
 
         Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may
         change it: the path, the request `SetSupplierStateRequest`, the answer `AdminSupplier`, the audit action, and
-        that a request for the current state writes nothing.
+        that a request for the current state writes nothing. 2026-11-29: accepted with the owner's go for wave 75 ("keep
+        the proposals").
       tags:
         - Admin suppliers
       security:
@@ -10509,7 +10514,7 @@ paths:
         Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may
         change it: the path, the request `SetSupplySourceStopRequest`, the answer `AdminSupplierSource`, the audit
         action, which stop takes the place of which, that a request that changes nothing writes nothing, and the
-        `409` for an OTA's own source.
+        `409` for an OTA's own source. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
       tags:
         - Admin suppliers
       security:
@@ -11549,7 +11554,7 @@ paths:
 
         Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may
         change it: the path, the answer `AdminSupplySource` and its fields, the tag `Admin supply` and the audit
-        action.
+        action. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
       tags:
         - Admin supply
       security:
@@ -11621,7 +11626,8 @@ paths:
 
 
         Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may
-        change it: the path, the answer `AdminSupplyIdResolution` and its fields, and the audit action.
+        change it: the path, the answer `AdminSupplyIdResolution` and its fields, and the audit action. 2026-11-29:
+        accepted with the owner's go for wave 75 ("keep the proposals").
       tags:
         - Admin supply
       security:
@@ -20115,7 +20121,7 @@ components:
         state (`supplySources`) and its daily limit of tickets paid from Velexis's wallet (`supplyDailyLimit`, `0`
         until staff set one). The API always answers both; they are not in `required`, so that a client written before
         them keeps working (Proposed (lead), made after the owner's go for wave 74 and named in the wave's report,
-        where the owner may change it).
+        where the owner may change it; 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals")).
       additionalProperties: false
       required:
         - tenant
@@ -21431,7 +21437,10 @@ components:
     AdminSupplyIdEntry:
       type: object
       additionalProperties: false
-      description: One supply id of a source, with the time it was current. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+      description: >-
+        One supply id of a source, with the time it was current. Proposed (lead), made after the owner's go for wave 74
+        and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave
+        75 ("keep the proposals").
       required:
         - supplyId
         - issuedAt
@@ -21454,7 +21463,9 @@ components:
       additionalProperties: false
       description: >-
         A supply source as Velexis staff see it: one supplier used through one account, Velexis's or the OTA's own,
-        with its current supply id and every id it has had. Never a credential or a stop's details. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+        with its current supply id and every id it has had. Never a credential or a stop's details. Proposed (lead),
+        made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29:
+        accepted with the owner's go for wave 75 ("keep the proposals").
       required:
         - id
         - supplierId
@@ -21511,7 +21522,10 @@ components:
     AdminSupplyIdResolution:
       type: object
       additionalProperties: false
-      description: The answer of `adminResolveSupplyId`. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+      description: >-
+        The answer of `adminResolveSupplyId`. Proposed (lead), made after the owner's go for wave 74 and named in the
+        wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the
+        proposals").
       required:
         - supplyId
         - current
@@ -21543,7 +21557,8 @@ components:
         One supply source of an OTA as Velexis staff see it (M7, PBE-082; plan §4.4): one of Velexis's sources, which
         serve every OTA, or one of the OTA's own, with its current supply id, the OTA's per-tenant state and the levels
         that may stop it. Never a credential, a balance or a stop's reason. Proposed (lead), made after the owner's go
-        for wave 74 and named in the wave's report, where the owner may change it.
+        for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's
+        go for wave 75 ("keep the proposals").
       required:
         - id
         - supplierId
@@ -21623,7 +21638,8 @@ components:
       additionalProperties: false
       description: >-
         The per-tenant state to set, with the reason. Proposed (lead), made after the owner's go for wave 74 and named
-        in the wave's report, where the owner may change it.
+        in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep
+        the proposals").
       required:
         - salesEnabled
         - reason
@@ -21639,7 +21655,8 @@ components:
         An OTA's daily limit: an amount in minor units of the currency of Velexis's PKFare wallet (the supplier
         account's wallet currency), per UTC calendar day. `0`, the default, pays no ticket from the wallet. At most
         9007199254740991, the largest integer a JSON number holds exactly. The upper bound is Proposed (lead), made
-        after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+        after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29:
+        accepted with the owner's go for wave 75 ("keep the proposals").
       minimum: 0
       maximum: 9007199254740991
       examples:
@@ -21649,7 +21666,8 @@ components:
       additionalProperties: false
       description: >-
         The OTA's new daily limit, with the reason. Proposed (lead), made after the owner's go for wave 74 and named in
-        the wave's report, where the owner may change it.
+        the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep
+        the proposals").
       required:
         - amount
         - reason
@@ -21663,7 +21681,8 @@ components:
       additionalProperties: false
       description: >-
         An OTA's daily limit of tickets paid from Velexis's wallet (`adminSetSupplyDailyLimit`). Proposed (lead), made
-        after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+        after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29:
+        accepted with the owner's go for wave 75 ("keep the proposals").
       required:
         - amount
       properties:
@@ -21809,7 +21828,8 @@ components:
       additionalProperties: false
       description: >-
         The answer of `adminListSuppliers` (M7, PBE-081). Proposed (lead), made after the owner's go for wave 74 and
-        named in the wave's report, where the owner may change it.
+        named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75
+        ("keep the proposals").
       required:
         - data
       properties:
@@ -21824,7 +21844,8 @@ components:
       description: >-
         A supplier as Velexis staff see it (M7, PBE-081): its global state in each environment and its Velexis sources.
         Never a key, a signature, a ciphertext or a balance. Proposed (lead), made after the owner's go for wave 74 and
-        named in the wave's report, where the owner may change it.
+        named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75
+        ("keep the proposals").
       required:
         - id
         - name
@@ -21854,7 +21875,8 @@ components:
       additionalProperties: false
       description: >-
         The global state of a supplier in one environment (`supplier_environments`). Proposed (lead), made after the
-        owner's go for wave 74 and named in the wave's report, where the owner may change it.
+        owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with
+        the owner's go for wave 75 ("keep the proposals").
       required:
         - environment
         - salesEnabled
@@ -21877,7 +21899,8 @@ components:
       description: >-
         A Velexis source of a supplier (`supply_sources`, `credential_source = velexis`): one of Velexis's accounts,
         which serves every OTA it supplies, with its current supply id and its stop. Proposed (lead), made after the
-        owner's go for wave 74 and named in the wave's report, where the owner may change it.
+        owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with
+        the owner's go for wave 75 ("keep the proposals").
       required:
         - id
         - environment
@@ -21913,6 +21936,7 @@ components:
       description: >-
         A stop of one source's sales for every OTA (`supply_sources.sales_stop`): who set it, when and why. Proposed
         (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it.
+        2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
       required:
         - setBy
         - setByAccount
@@ -21949,7 +21973,8 @@ components:
       additionalProperties: false
       description: >-
         The global state to set (`adminSetSupplierState`). Proposed (lead), made after the owner's go for wave 74 and
-        named in the wave's report, where the owner may change it.
+        named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75
+        ("keep the proposals").
       required:
         - salesEnabled
         - reason
@@ -21964,7 +21989,8 @@ components:
       additionalProperties: false
       description: >-
         The stop to set or lift (`adminSetSupplySourceStop`). Proposed (lead), made after the owner's go for wave 74
-        and named in the wave's report, where the owner may change it.
+        and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave
+        75 ("keep the proposals").
       required:
         - stopped
         - reason
