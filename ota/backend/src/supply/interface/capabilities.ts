@@ -12,14 +12,27 @@
 // Every row is required, so a declaration states each one: a missing capability is a value (`false`, `none`, or a
 // limit the query exceeds), never an absent member. Types and constants only: capabilities.test.ts pins the rows and
 // values against the plan's table.
+//
+// 2026-11-30 (OBE-121; plan key E2-14, "Upsell as a capability, skipped when missing"): a sixth row, after the plan's
+// five, which the plan's table does not hold:
+//
+//   upsell         true or false                                             the step is skipped for that offer
+//
+// A source that declares `upsell: false` gets no upsell call: flights.upsell answers today's `no_upsell`, an upsell
+// without alternatives, with no adapter call (shopping/upsell.service.ts). A source that declares it has an upsell
+// call (adapter.ts, `UpsellCall`), which the engine runs with the hooks of Price (supply-engine.ts). Proposed (lead),
+// made after the owner's go for wave 76 and named in the wave's report, where the owner may change it: the row's name
+// `upsell`, its values (a boolean), its place after the plan's rows and the value `skip_step` of
+// WHEN_CAPABILITY_MISSING for it.
 
-/** The rows of the declaration, in the order of the plan's table. */
+/** The rows of the declaration, in the order of the plan's table, then the upsell (OBE-121). */
 export const CAPABILITY_ROWS = Object.freeze([
   "searchLimits",
   "extras",
   "findOrder",
   "ticketing",
   "servicing",
+  "upsell",
 ] as const);
 export type CapabilityRow = (typeof CAPABILITY_ROWS)[number];
 
@@ -35,6 +48,8 @@ export const WHEN_CAPABILITY_MISSING = Object.freeze({
   ticketing: "required",
   /** The operation takes today's "request only" path. */
   servicing: "request_only",
+  /** The upsell is skipped for that offer: no adapter call, today's `no_upsell` answer (OBE-121). */
+  upsell: "skip_step",
 } as const satisfies Readonly<Record<CapabilityRow, string>>);
 
 /** The queries a source can serve; a query beyond one of them skips the source. */
@@ -87,4 +102,6 @@ export interface SupplierCapabilities {
   readonly findOrder: FindOrderMode;
   readonly ticketing: TicketingCapability;
   readonly servicing: ServicingCapability;
+  /** True when the source offers the other fare families of an offer's flights (OBE-121). */
+  readonly upsell: boolean;
 }

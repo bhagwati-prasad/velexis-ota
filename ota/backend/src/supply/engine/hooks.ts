@@ -12,6 +12,11 @@
 //   five actions, pre-action  the request                               nothing: it observes
 //   five actions, post-action the request and the outcome               nothing: it observes
 //
+// 2026-11-30 (OBE-121): an upsell runs the handlers of the two points of Price, with Price's inputs and results: at
+// pre-action the offers to upsell and the card hints as a pricing request without payloads, at post-action the
+// readable offers of the upsell answer (supply-engine.ts, "Upsell through the engine"). The call's `operation` is
+// `flights.upsell`; no point is added and no handler is registered for it.
+//
 // Every input is a frozen copy: a handler that writes to it throws, which is a failing hook. Inputs hold neutral data
 // and ids only: no supplier payload, no signal, no secret. A refusal carries the public error the action answers, and
 // never a rule's content.

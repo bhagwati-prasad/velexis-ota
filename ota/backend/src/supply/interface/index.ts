@@ -33,6 +33,12 @@ export {
   type SupplierReaders,
   type SupplyCallContext,
   type SupplyCallRecord,
+  type UpsellCall,
+  type UpsellCallResult,
+  type UpsellPreparation,
+  type UpsellQuery,
+  type UpsellRequestProblem,
+  type UpsoldOffer,
 } from "./adapter";
 export {
   CAPABILITY_ROWS,

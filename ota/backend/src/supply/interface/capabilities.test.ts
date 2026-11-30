@@ -1,6 +1,12 @@
 // The capability declaration has the rows and values of the capability table of the multi-supplier plan §4.2
 // (OBE-110). The table below is the plan's, copied cell for cell, with the code of each value beside it; the first
 // test reads the plan itself, so a change on either side fails here until both agree.
+//
+// 2026-11-30 (OBE-121): the declaration gains a sixth row, `upsell`, after the plan's five, from the plan's key E2-14
+// ("Upsell as a capability ..., skipped when missing", Annex B), which the plan's capability table does not hold. The
+// first test still reads the plan's table and compares it with the five rows below unchanged; the row of the upsell is
+// pinned against the plan's line of E2-14 instead, and the declaration's rows are the plan's five, then it. The
+// expected value of CAPABILITY_ROWS and WHEN_CAPABILITY_MISSING changes by design (an added row).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, expectTypeOf, it } from "vitest";
@@ -65,6 +71,21 @@ const PLAN_CAPABILITIES: ReadonlyArray<{
   },
 ];
 
+/** The rows beyond the plan's capability table: each with the plan's line that names it (OBE-121). */
+const ROWS_BEYOND_THE_TABLE: ReadonlyArray<{
+  planKey: string;
+  planLine: string;
+  row: CapabilityRow;
+  missing: (typeof WHEN_CAPABILITY_MISSING)[CapabilityRow];
+}> = [
+  {
+    planKey: "E2-14",
+    planLine: "Upsell as a capability (`upsell.service.ts`), skipped when missing",
+    row: "upsell",
+    missing: "skip_step",
+  },
+];
+
 /** The rows of the first table under `heading` in the plan, as trimmed cells (header and separator left out). */
 function planTable(heading: string): string[][] {
   const lines = readFileSync(PLAN, "utf8").split("\n");
@@ -90,6 +111,7 @@ const DECLARATION = {
   findOrder: "none",
   ticketing: { issuance: "later", payment: "supplier_balance", ticketNumbersMayBeAbsent: true },
   servicing: { cancel: "api", void: "request", refund: "request", change: "none" },
+  upsell: false,
 } as const satisfies SupplierCapabilities;
 
 describe("the capability declaration (plan §4.2)", () => {
@@ -99,13 +121,28 @@ describe("the capability declaration (plan §4.2)", () => {
     );
   });
 
-  it("has one row per line of the table, in its order, each with the flow's answer when missing", () => {
-    expect(CAPABILITY_ROWS).toEqual(PLAN_CAPABILITIES.map(({ row }) => row));
+  it("has one row per line of the table, in its order, then the rows beyond it, each with the flow's answer when missing", () => {
+    const rows = [...PLAN_CAPABILITIES, ...ROWS_BEYOND_THE_TABLE];
+    expect(CAPABILITY_ROWS).toEqual(rows.map(({ row }) => row));
+    expect(CAPABILITY_ROWS.slice(0, PLAN_CAPABILITIES.length)).toEqual(
+      PLAN_CAPABILITIES.map(({ row }) => row),
+    );
     expect(Object.keys(DECLARATION)).toEqual([...CAPABILITY_ROWS]);
     expect(WHEN_CAPABILITY_MISSING).toEqual(
-      Object.fromEntries(PLAN_CAPABILITIES.map(({ row, missing }) => [row, missing])),
+      Object.fromEntries(rows.map(({ row, missing }) => [row, missing])),
     );
     expectTypeOf<keyof SupplierCapabilities>().toEqualTypeOf<CapabilityRow>();
+  });
+
+  it("upsell (OBE-121): the plan's line of E2-14, skipped when missing, true or false", () => {
+    const lines = readFileSync(PLAN, "utf8").split("\n");
+    for (const { planKey, planLine } of ROWS_BEYOND_THE_TABLE) {
+      const line = lines.find((candidate) => candidate.startsWith(`| ${planKey} |`));
+      expect(line?.split("|")[2]?.trim(), planKey).toBe(planLine);
+    }
+    // The step is skipped, as the extras' step is for a booking without extras: the same answer of the flow.
+    expect(WHEN_CAPABILITY_MISSING.upsell).toBe(WHEN_CAPABILITY_MISSING.extras);
+    expectTypeOf<SupplierCapabilities["upsell"]>().toEqualTypeOf<boolean>();
   });
 
   it("search limits: journeys, travellers, currencies", () => {

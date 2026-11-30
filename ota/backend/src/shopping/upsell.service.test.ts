@@ -1,19 +1,48 @@
-// Unit tests of the pure parts of flights.upsell (OBE-022; upsell.service.ts): the Amadeus request, the one-way
-// combinations rebuilt from the flights, the feature keys of amenities and the fare-family comparison.
+// Unit tests of the pure parts of flights.upsell (OBE-022; upsell.service.ts): the one-way combinations rebuilt from
+// the flights, the feature keys of amenities and the fare-family comparison.
+//
+// 2026-11-30 (OBE-121): the Amadeus request (`buildUpsellRequest`) moved with its tests into the Amadeus adapter
+// (supply/adapters/amadeus/upsell-request.test.ts). The upsell is a capability and goes through the ingestion engine: the
+// service is run here with doubles of its collaborators and a real `SupplyEngine` over a directory of fake sources
+// (test/supply/fake-adapter.ts) and the Amadeus adapter on a client double. The look-up of src/supply/readers answers
+// the fake sources' own offer readers for their suppliers (as in priced-offers.service.test.ts), so a fake source's
+// stored offers are read back. Without the capability no adapter is called and the answer has no alternatives; with
+// it, the call goes through the engine, and a failing hook of Price fails the upsell closed. The test of OBE-118's guard
+// on the upsell's answer now proves that the answer is read only by the adapter of the base offer's source, which
+// the engine routes the call to (an expected answer that changes by design, the lead's ruling T).
+import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
-import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
-import type { RequestTenant } from "../tenancy/tenant-context";
+import { FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
+import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
+import { SupplyEngine, UnknownSourceError, type HookBinding } from "../supply/engine";
+import type { NeutralOffer, StoredOfferReader } from "../supply/interface";
+import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
+import type * as Readers from "../supply/readers";
 import type { FlightOffer, ParsedOffer } from "./offers.mapper";
 import type { OfferRow } from "./offers.repository";
 import {
-  buildUpsellRequest,
   featureKeyOf,
   oneWayUpselledCombinations,
   upsellComparison,
   UpsellService,
   type ComparisonOffer,
 } from "./upsell.service";
+
+/** The offer readers of the fake sources a test registers, which the look-up answers for their suppliers. */
+const lookUp = vi.hoisted(() => ({ fakeOffers: new Map<string, StoredOfferReader>() }));
+
+vi.mock("../supply/readers", async (importOriginal) => {
+  const actual = await importOriginal<typeof Readers>();
+  const offerReaderOf = (supplier: string) =>
+    lookUp.fakeOffers.get(supplier) ?? actual.offerReaderOf(supplier);
+  return {
+    ...actual,
+    offerReaderOf,
+    readStoredOffer: (row: { readonly supplier: string; readonly payload: unknown }) =>
+      offerReaderOf(row.supplier).readOffer(row.payload),
+  };
+});
 
 /** A one-segment Amadeus offer flying `flight` (`IB3436`) at `at`. */
 function amadeusOffer(id: string, flight: string, at = "2027-01-15T07:15:00"): unknown {
@@ -49,49 +78,6 @@ function parsed(payload: unknown): ParsedOffer {
   }
   return offer;
 }
-
-describe("buildUpsellRequest", () => {
-  const baseInput = { id: "off_base", amadeusOfferId: "2", payload: amadeusOffer("2", "IB3436") };
-  const offers = [baseInput, { id: "off_other", amadeusOfferId: "3", payload: amadeusOffer("3", "UX1027") }];
-
-  it("sends the stored Amadeus offers verbatim and leaves out empty payments", () => {
-    expect(buildUpsellRequest(offers, undefined)).toEqual({
-      data: { type: "flight-offer-upsell", flightOffers: offers.map((offer) => offer.payload) },
-    });
-    expect(buildUpsellRequest(offers, [])).toEqual(buildUpsellRequest(offers, undefined));
-  });
-
-  it("sends the BIN as the integer binNumber and the offers a card pays as Amadeus ids, all by default", () => {
-    const request = buildUpsellRequest(offers, [
-      { brand: "VISA", bin: "411111" },
-      { brand: "MASTERCARD", offerIds: ["off_other"] },
-    ]);
-    expect(request).toMatchObject({
-      data: {
-        payments: [
-          { brand: "VISA", binNumber: 411111, flightOfferIds: ["2", "3"] },
-          { brand: "MASTERCARD", flightOfferIds: ["3"] },
-        ],
-      },
-    });
-    expect(request).not.toHaveProperty("data.payments.1.binNumber");
-  });
-
-  it("refuses a card for an offer outside the request and two offers with one Amadeus id", () => {
-    expect(buildUpsellRequest(offers, [{ brand: "VISA", offerIds: ["off_base", "off_elsewhere"] }])).toEqual({
-      kind: "validation",
-      path: "/payments/0/offerIds/1",
-      code: "not_in_request",
-      message: expect.any(String) as unknown,
-    });
-    expect(
-      buildUpsellRequest(
-        [baseInput, { id: "off_upsold", amadeusOfferId: "2", payload: amadeusOffer("2", "IB3436") }],
-        undefined,
-      ),
-    ).toMatchObject({ kind: "combination" });
-  });
-});
 
 describe("oneWayUpselledCombinations", () => {
   it("gives each input offer the upsell offers that fly its segments", () => {
@@ -286,51 +272,331 @@ describe("upsellComparison", () => {
   });
 });
 
-describe("the offers of an upsell answer", () => {
-  /** The private step under test, as the service holds it. */
-  interface Store {
-    store(
-      trx: unknown,
-      tenant: RequestTenant,
-      prepared: unknown,
-      reply: unknown,
-      scope: string,
-      language: unknown,
-    ): Promise<unknown>;
-  }
+const NOW = new Date("2027-01-09T10:00:00.000Z");
+const SEARCH_ID = "srch_01JA4C8Q2H6K9M3P5S8U1W4Y7A";
+const BASE_ID = "off_01JA4C8Q2H6K9M3P5S8U1W4Y7A";
 
-  /** Step 3 of an upsell of a base offer of `supplier`; the rules' read fails, so nothing is stored. */
-  function store(supplier: string): Promise<unknown> {
-    const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    const rules = { loadActiveRules: vi.fn(() => Promise.reject(new Error("the rules"))) };
-    const service = new UpsellService(
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      rules as never,
-      {} as never,
-      { now: () => new Date("2027-01-01T10:00:00.000Z") } as never,
-      {} as never,
-      logger as never,
-    ) as unknown as Store;
-    const base = { id: "off_01JA4C8Q2H6K9M3P5S8U1W4Y7A", supplier, currency: "EUR" } as unknown as OfferRow;
-    return service.store(
+/** The stored offer `id` of `supplier` with `payload` and its reference `ref`: a search result of SEARCH_ID in EUR. */
+function storedOffer(supplier: string, payload: unknown, ref: string, id = BASE_ID): OfferRow {
+  return {
+    id,
+    searchId: SEARCH_ID,
+    supplier,
+    source: "GDS",
+    payload,
+    currency: "EUR",
+    netTotal: "400.00",
+    markupAmount: "0.00",
+    sellingTotal: "400.00",
+    markupRuleId: null,
+    markupRuleName: null,
+    expiresAt: new Date(NOW.getTime() + 30 * 60_000),
+    createdAt: NOW,
+    environment: "test",
+    origin: "search",
+    amadeusOfferId: ref,
+    position: 0,
+    upsellId: null,
+    baseOfferId: null,
+    searchCustomerId: null,
+    searchEnvironment: "test",
+    searchChannel: "storefront",
+    searchExpiresAt: new Date(NOW.getTime() + 30 * 60_000),
+    searchDictionaries: null,
+    upsellDictionaries: null,
+    searchHighlights: null,
+  };
+}
+
+/** A fake source of the supplier `supplier`, whose stored offers the look-up reads with its own reader. */
+function fakeSource(supplier: string): FakeAdapter {
+  const fake = new FakeAdapter({ supplier });
+  lookUp.fakeOffers.set(supplier, fake.readers.offer);
+  return fake;
+}
+
+/** The base offer `offer` of `fake`, as stored by a search. */
+function fakeBase(fake: FakeAdapter, offer: NeutralOffer = fakeOffer()): OfferRow {
+  return storedOffer(fake.supplier, fake.payloadOf(offer), offer.supplierOfferRef);
+}
+
+/**
+ * UpsellService with doubles of its collaborators, upselling `base`, and a real engine over the registered `adapters`
+ * (`UnknownSupplierError` for any other supplier) with the `bindings` given. The inserts are recorded; the stored
+ * upsell offers are read back from them.
+ */
+function upsellHarness(
+  base: OfferRow,
+  adapters: readonly RegisteredAdapter[],
+  bindings: readonly HookBinding[] = [],
+) {
+  const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const insertUpsell = vi.fn((_trx: unknown, _row: Record<string, unknown>) => Promise.resolve());
+  const inserted: OfferRow[] = [];
+  const insertOffers = vi.fn(
+    (_trx: unknown, source: { supplier: string }, rows: ReadonlyArray<Record<string, unknown>>) => {
+      for (const row of rows) {
+        inserted.push({
+          ...storedOffer(
+            source.supplier,
+            JSON.parse(String(row["payload"])),
+            String(row["amadeus_offer_id"]),
+            String(row["id"]),
+          ),
+          origin: "upsell",
+          netTotal: String(row["net_total"]),
+          sellingTotal: String(row["selling_total"]),
+          upsellId: String(row["upsell_id"]),
+          baseOfferId: base.id,
+          position: Number(row["position"]),
+        });
+      }
+      return Promise.resolve();
+    },
+  );
+  const reusableUpsell = vi.fn(() => Promise.resolve(undefined));
+  const engine = new SupplyEngine(
+    {
+      sources: () => Promise.reject(new Error("an upsell reads no sources")),
+      adapter: (supplier: string) => {
+        const adapter = adapters.find((registered) => registered.supplier === supplier);
+        if (adapter === undefined) {
+          throw new UnknownSupplierError(supplier);
+        }
+        return adapter;
+      },
+    },
+    bindings,
+    logger as never,
+  );
+  let sequence = 0;
+  const service = new UpsellService(
+    { run: (work: (trx: unknown) => unknown) => Promise.resolve(work({})) } as never,
+    {
+      require: () => ({
+        tenantId: "ten_01JA4C8Q2H6K9M3P5S8U1W4Y7A",
+        environment: "test",
+        requestId: "req-1",
+      }),
+      requestId: () => "req-1",
+    } as never,
+    {
+      scope: () => "customer",
+      readable: () => Promise.resolve([base]),
+      minorUnits: () => Promise.resolve(2),
+    } as never,
+    {
+      features: () => Promise.resolve({}),
+      reusableUpsell,
+      insertUpsell,
+      insertOffers,
+      upsellOffers: () => Promise.resolve([...inserted]),
+    } as never,
+    {
+      names: () =>
+        Promise.resolve({
+          names: { location: () => undefined, carrierName: () => null, aircraftName: () => null },
+          dictionaries: { locations: {}, carriers: {}, aircraft: {}, currencies: {} },
+        }),
+    } as never,
+    { loadActiveRules: () => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] }) } as never,
+    engine,
+    { now: () => NOW } as never,
+    { newId: (prefix: string) => `${prefix}_${String((sequence += 1)).padStart(26, "0")}` } as never,
+    logger as never,
+  );
+  const upsell = () => service.upsell({ offerId: base.id });
+  return { service, upsell, insertUpsell, insertOffers, reusableUpsell, logger };
+}
+
+/** A failing handler at `hook` of Price, which an upsell runs. */
+const failingPriceHook = (hook: "pre-action" | "post-action"): HookBinding =>
+  ({
+    name: "failing handler",
+    hook,
+    action: "price",
+    run: () => {
+      throw new Error("a rule failed");
+    },
+  }) as unknown as HookBinding;
+
+describe("the upsell capability (OBE-121)", () => {
+  it("skips the upsell of a source without it: no adapter call, a no_upsell row without a request, no alternatives [OBE-121 AC1]", async () => {
+    const fake = fakeSource("fake-no-upsell");
+    fake.scriptCapabilities({ upsell: false }).scriptUpsell({ outcome: "priced", offers: [fakeOffer()] });
+    const base = fakeBase(fake);
+    const h = upsellHarness(base, [fake]);
+
+    const result = await h.upsell();
+
+    // No adapter call at all: neither the upsell's pure step nor its call, so no supplier_requests row is written.
+    expect(fake.calls).toEqual([]);
+    expect(h.reusableUpsell).not.toHaveBeenCalled();
+    expect(h.insertOffers).not.toHaveBeenCalled();
+    expect(h.insertUpsell).toHaveBeenCalledExactlyOnceWith(
       {},
-      { environment: "test" } as unknown as RequestTenant,
-      { inputs: [base], minorUnits: 2 },
-      { body: { data: [amadeusOffer("1", "IB3436")] }, call: { durationMs: 1 } },
-      "customer",
-      undefined,
+      expect.objectContaining({
+        base_offer_id: base.id,
+        amadeus_request: null,
+        status: "no_upsell",
+        result_count: 0,
+        warnings: "[]",
+        dictionaries: "{}",
+        expires_at: base.searchExpiresAt,
+      }),
     );
+    // Today's no_upsell answer: an UpsellResult without alternatives, the base offer alone in the comparison.
+    expect(result).toMatchObject({ baseOfferId: base.id, offerIds: [base.id], offers: [], cached: false });
+    expect(result.comparison.columns.map(({ offerId }) => offerId)).toEqual([base.id]);
+    expect(h.logger.info).toHaveBeenCalledWith(
+      { upsellId: result.id, baseOfferId: base.id },
+      "upsell.skipped",
+    );
+  });
+
+  it("asks the declaration, never the supplier's name: the same source upsells once it declares upsell", async () => {
+    const fake = fakeSource("fake-upsell");
+    const alternatives = [fakeOffer(), fakeOffer()];
+    fake.scriptUpsell({ outcome: "priced", offers: alternatives, warnings: [{ code: 1 }] });
+    const base = fakeBase(fake);
+    const h = upsellHarness(base, [fake]);
+
+    const result = await h.upsell();
+
+    const [prepared] = fake.callsOf("upsell.prepare");
+    expect(prepared?.query.offers.map(({ id, supplierOfferRef }) => ({ id, supplierOfferRef }))).toEqual([
+      { id: base.id, supplierOfferRef: base.amadeusOfferId },
+    ]);
+    const [sent] = fake.callsOf("upsell.send");
+    expect(sent?.context).toMatchObject({ operation: "flights.upsell", searchId: SEARCH_ID });
+    expect(h.insertUpsell).toHaveBeenCalledExactlyOnceWith(
+      {},
+      expect.objectContaining({
+        amadeus_request: JSON.stringify(sent?.request),
+        status: "completed",
+        result_count: 2,
+        warnings: JSON.stringify([{ code: 1 }]),
+      }),
+    );
+    // Stored under the base offer's source, each with the fake's payload and its rank.
+    const [, source, rows] = h.insertOffers.mock.calls[0] ?? [];
+    expect(source).toEqual({ supplier: fake.supplier, supplyId: null });
+    expect(rows?.map((row) => [row["amadeus_offer_id"], row["position"], row["net_total"]])).toEqual(
+      alternatives.map((offer, position) => [offer.supplierOfferRef, position, "400.00"]),
+    );
+    expect(result.offers).toHaveLength(2);
+    expect(h.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ resultCount: 2 }),
+      "upsell.completed",
+    );
+  });
+
+  it("stores the price a post-action hook of Price left, with the source's payload [OBE-121 AC2]", async () => {
+    const fake = fakeSource("fake-upsell-priced");
+    const alternative = fakeOffer();
+    fake.scriptUpsell({ outcome: "priced", offers: [alternative] });
+    const adjust: HookBinding = {
+      name: "adjust",
+      hook: "post-action",
+      action: "price",
+      run: (input) => ({
+        offers: input.offers.map((offer) => ({
+          ...offer,
+          price: { ...offer.price, total: "450.00", grandTotal: "450.00" },
+        })),
+      }),
+    };
+    const h = upsellHarness(fakeBase(fake), [fake], [adjust]);
+
+    await h.upsell();
+
+    const [, , rows] = h.insertOffers.mock.calls[0] ?? [];
+    expect(rows?.map((row) => [row["net_total"], JSON.parse(String(row["payload"]))])).toEqual([
+      ["450.00", fake.payloadOf(alternative)],
+    ]);
+  });
+
+  it.each(["pre-action", "post-action"] as const)(
+    "fails the upsell closed when a %s hook of Price fails, as Price does: 503 and nothing stored [OBE-121 AC2]",
+    async (hook) => {
+      const fake = fakeSource(`fake-closed-${hook}`);
+      fake.scriptUpsell({ outcome: "priced", offers: [fakeOffer()] });
+      const h = upsellHarness(fakeBase(fake), [fake], [failingPriceHook(hook)]);
+
+      await expect(h.upsell()).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+
+      expect(fake.callsOf("upsell.send")).toHaveLength(hook === "pre-action" ? 0 : 1);
+      expect(h.insertUpsell).not.toHaveBeenCalled();
+      expect(h.insertOffers).not.toHaveBeenCalled();
+    },
+  );
+
+  it("answers the source's error of an outcome other than priced, and stores nothing", async () => {
+    const fake = fakeSource("fake-sold-out");
+    const soldOut = new AppError("SOLD_OUT");
+    fake.scriptUpsell({ outcome: "sold_out", error: soldOut });
+    const h = upsellHarness(fakeBase(fake), [fake]);
+
+    await expect(h.upsell()).rejects.toBe(soldOut);
+    expect(h.insertUpsell).not.toHaveBeenCalled();
+  });
+
+  it("answers the problem of the source's request as before: 422 for offers it cannot combine, 400 at the field", async () => {
+    const fake = fakeSource("fake-problem");
+    fake.scriptUpsellPrepare({ kind: "problem", problem: { kind: "combination", message: "one at a time" } });
+    const h = upsellHarness(fakeBase(fake), [fake]);
+    await expect(h.upsell()).rejects.toMatchObject({
+      code: "OFFER_COMBINATION_INVALID",
+      message: "one at a time",
+    });
+    fake.scriptUpsellPrepare({
+      kind: "problem",
+      problem: { kind: "validation", path: "/payments/0/offerIds/0", code: "not_in_request", message: "no" },
+    });
+    await expect(h.upsell()).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      fieldErrors: [{ path: "/payments/0/offerIds/0", code: "not_in_request", message: "no" }],
+    });
+    expect(fake.callsOf("upsell.send")).toEqual([]);
+    expect(h.insertUpsell).not.toHaveBeenCalled();
+  });
+});
+
+describe("the offers of an upsell answer", () => {
+  /** The Amadeus adapter on a client double whose Branded Fares Upsell answers one offer, and its call. */
+  function amadeusSource() {
+    const upsellAirOffers = vi.fn(() =>
+      Promise.resolve({
+        body: { data: [amadeusOffer("1", "IB3436")] },
+        call: { supplierRequestId: null, durationMs: 1 },
+      }),
+    );
+    return { adapter: new AmadeusAdapter({ upsellAirOffers } as never), upsellAirOffers };
   }
 
-  it("reads an Amadeus answer only for an Amadeus base offer, and refuses the fake supplier's [OBE-118 AC1]", async () => {
-    // An Amadeus base offer reads the answer and goes on to price its offers.
-    await expect(store("amadeus")).rejects.toThrow("the rules");
-    await expect(store(FAKE_SUPPLIER)).rejects.toThrow(
-      'the data of the supplier "fake" is not read as Amadeus data',
-    );
+  it("reads an upsell answer only with the adapter of the base offer's source, and refuses a source without one [OBE-118 AC1]", async () => {
+    const amadeus = amadeusSource();
+    const fake = fakeSource("fake-reader");
+    fake.scriptUpsell({ outcome: "priced", offers: [fakeOffer()] });
+
+    // An Amadeus base offer: the Amadeus adapter reads the Amadeus answer, and the fake is never asked.
+    const amadeusBase = storedOffer("amadeus", amadeusOffer("2", "IB3436"), "2");
+    const fromAmadeus = await upsellHarness(amadeusBase, [amadeus.adapter, fake]).upsell();
+    expect(amadeus.upsellAirOffers).toHaveBeenCalledOnce();
+    expect(fake.calls).toEqual([]);
+    expect(fromAmadeus.offers).toHaveLength(1);
+
+    // The fake supplier's base offer: its own adapter answers, and no Amadeus answer is read for it.
+    const fromFake = await upsellHarness(fakeBase(fake), [amadeus.adapter, fake]).upsell();
+    expect(amadeus.upsellAirOffers).toHaveBeenCalledOnce();
+    expect(fake.callsOf("upsell.send")).toHaveLength(1);
+    expect(fromFake.offers).toHaveLength(1);
+
+    // A source without an adapter is refused before any call, and nothing is stored (unknown-source-refused).
+    const h = upsellHarness(fakeBase(fake), [amadeus.adapter]);
+    await expect(h.upsell()).rejects.toBeInstanceOf(UnknownSourceError);
+    expect(amadeus.upsellAirOffers).toHaveBeenCalledOnce();
+    expect(fake.callsOf("upsell.send")).toHaveLength(1);
+    expect(h.insertUpsell).not.toHaveBeenCalled();
   });
 });

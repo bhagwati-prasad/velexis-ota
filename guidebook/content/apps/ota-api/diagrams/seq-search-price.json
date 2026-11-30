@@ -2,7 +2,7 @@
   "id": "seq-search-price",
   "type": "sequence",
   "title": "Search, list, upsell and price",
-  "caption": "flights.search → flights.listResults → flights.getOffer → flights.upsell → flights.price (ota/docs/flows/search-and-price.md, src/shopping). Since OBE-115 the search and since OBE-120 the price go through the ingestion engine (src/supply/engine) to the Amadeus adapter; the upsell still calls the Amadeus client. Selling prices come from the pricing engine; customer scope never sees net amounts.",
+  "caption": "flights.search → flights.listResults → flights.getOffer → flights.upsell → flights.price (ota/docs/flows/search-and-price.md, src/shopping). Since OBE-115 the search, since OBE-120 the price and since OBE-121 the upsell go through the ingestion engine (src/supply/engine) to the Amadeus adapter; a source that does not declare upsell as a capability is not called and its upsell has no alternatives (`no_upsell`). Selling prices come from the pricing engine; customer scope never sees net amounts.",
   "actors": [
     { "id": "c", "label": "Storefront / SDK", "kind": "user" },
     { "id": "api", "label": "OTA API (shopping)", "kind": "api" },
@@ -64,7 +64,7 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "Branded Fares Upsell (identical request reuses the stored upsell: cached: true)",
+      "label": "Branded Fares Upsell through the engine, with the hooks of Price (identical request reuses the stored upsell: cached: true)",
       "kind": "call"
     },
     { "from": "api", "to": "pg", "label": "offer_upsells + flight_offers (origin = upsell)", "kind": "call" },

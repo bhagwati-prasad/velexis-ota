@@ -176,7 +176,6 @@ export const ADAPTER_IMPORT_LIST = Object.freeze([
   { file: "src/payments/card-fees.ts", removedBy: ["OBE-131"] },
   { file: "src/payments/payments.module.ts", removedBy: ["OBE-141"] },
   { file: "src/shopping/shopping.module.ts", removedBy: ["OBE-141"] },
-  { file: "src/shopping/upsell.service.ts", removedBy: ["OBE-121"] },
 ]);
 
 /**

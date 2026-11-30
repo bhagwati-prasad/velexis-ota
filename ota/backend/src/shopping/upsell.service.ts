@@ -22,12 +22,33 @@
 // `markup` in console scope). `oneWayUpselledCombinations` (two or more input offers) is rebuilt from the flights of
 // the stored offers, an upsell offer replacing the input offer that flies the same segments, so a cached answer equals
 // the first one: the Amadeus `meta` is kept nowhere.
+//
+// 2026-11-30 (OBE-121; multi-supplier plan §4.1 and §4.2, plan key E2-14; the lead's ruling S14, its upsell sentence):
+// upsell is a capability (supply/interface/capabilities.ts, the row `upsell`), and the upsell goes through the
+// ingestion engine (supply/engine/, "Upsell through the engine"); this file imports nothing from supply/adapters/.
+//   - After the checks of step 1 that read the offers, the service asks the capability of the base offer's source
+//     (`SupplyEngine.capabilitiesOf`, routed by the base offer's row: a row without a known source is refused there,
+//     `unknown-source-refused`). The storefront feature check stays first. It never tests a supplier's name.
+//   - Without the capability the step is skipped: no adapter call and no `supplier_requests` row. The upsell stores
+//     an `offer_upsells` row with the status `no_upsell` and no request (`amadeus_request` NULL, nullable since
+//     OBE-113), in the transaction of step 1, and answers it as today's `no_upsell`: an UpsellResult without
+//     alternatives. A skipped upsell is never answered again from `offer_upsells`, as it has no request to match.
+//   - With it, the request of step 1 is the source adapter's pure step (`SupplyEngine.prepareUpsell`; for Amadeus
+//     today's `buildUpsellRequest`, moved unchanged into supply/adapters/amadeus/upsell-request.ts), its problems
+//     answered as before; step 2 is the engine's `upsell` (the hooks of Price around the adapter's call; for Amadeus
+//     Branded Fares Upsell as before), whose outcome other than `priced` answers its error, and whose failing hook
+//     fails the upsell closed, as Price does; step 3 stores the readable offers the engine answers, with the prices
+//     the hooks left, under the base offer's source. For Amadeus nothing changes: the request, the call, the rows and
+//     the answers are those of before.
+// Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
+// the capability asked after the reads and checks of step 1 and before the adapter's step (so a card hint is not
+// checked for a source without the capability), the skipped upsell stored in the transaction of step 1 with `[]` as
+// its warnings and `{}` as its dictionaries, the log event `upsell.skipped`, and the upsold offers stored under the
+// base offer's supplier.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
-import { AmadeusClient, type AmadeusResponse } from "../supply/adapters/amadeus/amadeus.client";
-import type { AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import { priceOffer } from "../pricing/pricing-engine";
@@ -48,8 +69,9 @@ import {
   type OfferScope,
   type ParsedOffer,
 } from "./offers.mapper";
-import { amadeusOfferReader } from "../supply/readers";
-import { AMADEUS_SOURCE, OffersRepository, type OfferRow, type UpsellRow } from "./offers.repository";
+import { SupplyEngine, type UpsellAnswer } from "../supply/engine";
+import type { PriceOffer, SupplyCallContext, UpsellQuery } from "../supply/interface";
+import { OffersRepository, type OfferRow, type SupplySourceRef, type UpsellRow } from "./offers.repository";
 import { OffersService, offerDictionaries, parsedOfferOf, toOfferResponse } from "./offers.service";
 import {
   addOfferCodes,
@@ -63,7 +85,6 @@ import {
 type Schemas = components["schemas"];
 export type UpsellResult = Schemas["UpsellResult"];
 export type UpsellRequest = Schemas["UpsellRequest"];
-type OfferPaymentCard = Schemas["OfferPaymentCard"];
 type UpsellComparison = Schemas["UpsellComparison"];
 type ComparisonColumn = Schemas["UpsellComparisonColumn"];
 type ComparisonRow = Schemas["UpsellComparisonRow"];
@@ -83,84 +104,6 @@ export interface UpsellInput {
 type JsonObject = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-// ---- The Amadeus request -------------------------------------------------------------------------------------------
-
-/** The Amadeus Branded Fares Upsell request (`Get_Upsell_Query`), as sent and as stored in `offer_upsells`. */
-export interface AmadeusUpsellRequest {
-  readonly data: {
-    readonly type: "flight-offer-upsell";
-    readonly flightOffers: readonly unknown[];
-    readonly payments?: ReadonlyArray<{
-      readonly brand: string;
-      readonly binNumber?: number;
-      readonly flightOfferIds: readonly string[];
-    }>;
-  };
-}
-
-/** Why the input offers cannot be upsold together: a field error of the body, or offers Amadeus cannot combine. */
-export type UpsellRequestProblem =
-  | { readonly kind: "validation"; readonly path: string; readonly code: string; readonly message: string }
-  | { readonly kind: "combination"; readonly message: string };
-
-/** One input offer of an upsell: its id, its Amadeus id and its verbatim Amadeus payload. */
-export interface UpsellInputOffer {
-  readonly id: string;
-  readonly amadeusOfferId: string;
-  readonly payload: unknown;
-}
-
-/**
- * The Amadeus request for `offers` (the path offer first) and the card hints, or the first problem: two offers with
- * the same Amadeus id cannot be told apart in `flightOfferIds` (an offer of the search and an upsell offer), and a
- * card's `offerIds` must name offers of the request. Empty `payments` are left out, so an identical request is
- * stored identically.
- */
-export function buildUpsellRequest(
-  offers: readonly UpsellInputOffer[],
-  payments: readonly OfferPaymentCard[] | undefined,
-): AmadeusUpsellRequest | UpsellRequestProblem {
-  const amadeusIds = new Map<string, string>();
-  for (const offer of offers) {
-    if ([...amadeusIds.values()].includes(offer.amadeusOfferId)) {
-      return {
-        kind: "combination",
-        message: "These offers cannot be upsold together: upsell them one at a time.",
-      };
-    }
-    amadeusIds.set(offer.id, offer.amadeusOfferId);
-  }
-  const cards: Array<{ brand: string; binNumber?: number; flightOfferIds: string[] }> = [];
-  for (const [index, card] of (payments ?? []).entries()) {
-    const flightOfferIds: string[] = [];
-    for (const [position, offerId] of (card.offerIds ?? offers.map((offer) => offer.id)).entries()) {
-      const amadeusId = amadeusIds.get(offerId);
-      if (amadeusId === undefined) {
-        return {
-          kind: "validation",
-          path: `/payments/${index}/offerIds/${position}`,
-          code: "not_in_request",
-          message: "The card can only pay for offers of this upsell (offerId and combineWithOfferIds).",
-        };
-      }
-      flightOfferIds.push(amadeusId);
-    }
-    cards.push({
-      brand: card.brand,
-      // The BIN is six digits (validated); Amadeus takes it as an integer. It is no amount.
-      ...(card.bin === undefined ? {} : { binNumber: Number.parseInt(card.bin, 10) }),
-      flightOfferIds,
-    });
-  }
-  return {
-    data: {
-      type: "flight-offer-upsell",
-      flightOffers: offers.map((offer) => offer.payload),
-      ...(cards.length === 0 ? {} : { payments: cards }),
-    },
-  };
-}
 
 // ---- One-way combinations ------------------------------------------------------------------------------------------
 
@@ -461,17 +404,23 @@ function mergeDictionaries(a: AmadeusDictionaries, b: AmadeusDictionaries): Amad
   };
 }
 
-/** The checked input of an upsell that calls Amadeus. */
+/** The checked input of an upsell that calls its source (through the engine). */
 interface PreparedUpsell {
   readonly kind: "call";
   /** The path offer first, then `combineWithOfferIds`. */
   readonly inputs: readonly OfferRow[];
-  readonly request: AmadeusUpsellRequest;
+  /** What the engine's Upsell action takes: the offers and the card hints (OBE-121). */
+  readonly query: UpsellQuery;
+  /** The request the source's adapter prepared: sent, stored in `offer_upsells` and its key there. */
+  readonly request: unknown;
   readonly requestJson: string;
   readonly minorUnits: number;
 }
 
-/** An Amadeus upsell offer about to be stored. */
+/** The engine's answer of an upsell that came: the readable offers, and the answer's dictionaries and warnings. */
+type UpsoldAnswer = Extract<UpsellAnswer, { outcome: "priced" }>;
+
+/** An upsell offer about to be stored. */
 interface UpsellCandidate {
   readonly id: string;
   readonly payload: unknown;
@@ -479,6 +428,17 @@ interface UpsellCandidate {
   readonly position: number;
   readonly columns: OfferColumns;
   readonly result: PricingResult;
+}
+
+/** A stored offer as the engine's Upsell action takes it, as Price takes it: id, reference, payload, travellers, currency. */
+function upsellOfferOf(row: OfferRow): PriceOffer {
+  return {
+    id: row.id,
+    supplierOfferRef: row.amadeusOfferId,
+    payload: row.payload,
+    travelerIds: parsedOfferOf(row).travelerPricings.map((pricing) => pricing.travelerId),
+    currency: row.currency,
+  };
 }
 
 @Injectable()
@@ -490,7 +450,7 @@ export class UpsellService {
     private readonly repository: OffersRepository,
     private readonly searches: SearchesService,
     private readonly rules: RulesRepository,
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly logger: PinoLogger,
@@ -511,38 +471,59 @@ export class UpsellService {
       );
       return prepared.result;
     }
+    if (prepared.kind === "skipped") {
+      this.logger.info(
+        { upsellId: prepared.result.id, baseOfferId: prepared.result.baseOfferId },
+        "upsell.skipped",
+      );
+      return prepared.result;
+    }
     const base = prepared.inputs[0] as OfferRow;
-    const context: AmadeusCallContext = {
+    const context: SupplyCallContext = {
       tenantId: tenant.tenantId,
       environment: tenant.environment,
       operation: "flights.upsell",
       requestId: this.tenants.requestId() ?? tenant.requestId,
       searchId: base.searchId,
+      signal: new AbortController().signal,
     };
-    const reply = await this.amadeus.upsellAirOffers(context, {
-      // The stored Amadeus offers verbatim and the card hints, as the Branded Fares Upsell specification defines them.
-      body: prepared.request as unknown as Parameters<AmadeusClient["upsellAirOffers"]>[1]["body"],
-    });
-    const result = await this.tx.run((trx) => this.store(trx, tenant, prepared, reply, scope, language));
+    // The source of the base offer's row; a failing hook fails the upsell closed, as it fails Price (OBE-121).
+    const answer = await this.engine.upsell(
+      context,
+      { supplier: base.supplier },
+      prepared.query,
+      prepared.request,
+    );
+    if (answer.outcome !== "priced") {
+      throw answer.error;
+    }
+    const result = await this.tx.run((trx) => this.store(trx, tenant, prepared, answer, scope, language));
     this.logger.info(
       {
         upsellId: result.id,
         baseOfferId: result.baseOfferId,
         resultCount: result.offers.length,
-        durationMs: reply.call.durationMs,
+        durationMs: answer.call.durationMs,
       },
       "upsell.completed",
     );
     return result;
   }
 
-  /** Step 1: the checks, the Amadeus request, and an identical earlier upsell when there is one. */
+  /**
+   * Step 1: the checks, the capability of the base offer's source (a skipped upsell is stored and answered here), the
+   * source's request, and an identical earlier upsell when there is one.
+   */
   private async prepare(
     trx: TenantTransaction,
     input: UpsellInput,
     scope: OfferScope,
     language: ReferenceNames,
-  ): Promise<PreparedUpsell | { readonly kind: "cached"; readonly result: UpsellResult }> {
+  ): Promise<
+    | PreparedUpsell
+    | { readonly kind: "cached"; readonly result: UpsellResult }
+    | { readonly kind: "skipped"; readonly result: UpsellResult }
+  > {
     if (scope === "customer" && !upsellEnabled(await this.repository.features(trx))) {
       throw new AppError("FEATURE_DISABLED", {
         message: "Branded fare upsell is not enabled for this storefront.",
@@ -577,15 +558,26 @@ export class UpsellService {
         message: "Only offers of the same search can be upsold together.",
       });
     }
-    const request = buildUpsellRequest(inputs, input.body?.payments);
-    if ("kind" in request) {
-      if (request.kind === "combination") {
-        throw new AppError("OFFER_COMBINATION_INVALID", { message: request.message });
+    // The capability of the base offer's source, never its name (OBE-121): without it the upsell is skipped.
+    if (!this.engine.capabilitiesOf({ supplier: base.supplier }).upsell) {
+      const minorUnits = await this.offers.minorUnits(trx, base.currency);
+      return {
+        kind: "skipped",
+        result: await this.storeSkipped(trx, inputs, { scope, language, minorUnits, now }),
+      };
+    }
+    const query: UpsellQuery = { offers: inputs.map(upsellOfferOf), payments: input.body?.payments };
+    const preparation = this.engine.prepareUpsell({ supplier: base.supplier }, query);
+    if (preparation.kind === "problem") {
+      const { problem } = preparation;
+      if (problem.kind === "combination") {
+        throw new AppError("OFFER_COMBINATION_INVALID", { message: problem.message });
       }
       throw new AppError("VALIDATION_FAILED", {
-        fieldErrors: [{ path: request.path, code: request.code, message: request.message }],
+        fieldErrors: [{ path: problem.path, code: problem.code, message: problem.message }],
       });
     }
+    const request = preparation.request;
     const minorUnits = await this.offers.minorUnits(trx, base.currency);
     const requestJson = JSON.stringify(request);
     const reusable = await this.repository.reusableUpsell(trx, base.id, requestJson, now);
@@ -602,52 +594,88 @@ export class UpsellService {
         }),
       };
     }
-    return { kind: "call", inputs, request, requestJson, minorUnits };
+    return { kind: "call", inputs, query, request, requestJson, minorUnits };
   }
 
   /**
-   * Step 3: prices and stores the upsell offers of the Amadeus answer, and answers from the stored rows. The Amadeus
-   * reader reads the answer behind its guard, which checks the base offer's supplier: the upsell of another supplier's
-   * offer is an internal error, never read as Amadeus data (OBE-118).
+   * A skipped upsell (OBE-121): the `offer_upsells` row `no_upsell` without a request, which nothing answers again,
+   * and today's `no_upsell` answer, without alternatives.
+   */
+  private async storeSkipped(
+    trx: TenantTransaction,
+    inputs: readonly OfferRow[],
+    options: {
+      readonly scope: OfferScope;
+      readonly language: ReferenceNames;
+      readonly minorUnits: number;
+      readonly now: Date;
+    },
+  ): Promise<UpsellResult> {
+    const base = inputs[0] as OfferRow;
+    const upsell: UpsellRow = {
+      id: this.ids.newId("ups"),
+      baseOfferId: base.id,
+      amadeusRequest: null,
+      warnings: [],
+      dictionaries: {},
+      status: "no_upsell",
+      resultCount: 0,
+      // OADR-0002 point 3: an upsell lives as long as the search of the offer it upsells.
+      expiresAt: base.searchExpiresAt,
+      createdAt: options.now,
+    };
+    await this.repository.insertUpsell(trx, {
+      id: upsell.id,
+      base_offer_id: upsell.baseOfferId,
+      amadeus_request: null,
+      warnings: JSON.stringify(upsell.warnings),
+      dictionaries: JSON.stringify(upsell.dictionaries),
+      status: upsell.status,
+      result_count: upsell.resultCount,
+      expires_at: upsell.expiresAt,
+      created_at: options.now,
+      updated_at: options.now,
+    });
+    return await this.answer(trx, upsell, inputs, [], { ...options, cached: false });
+  }
+
+  /**
+   * Step 3: prices and stores the readable upsell offers the engine answered (with the prices its hooks left), under
+   * the base offer's source, and answers from the stored rows. The answer was read by the adapter of the base offer's
+   * source, which the engine routed the call to (OBE-121): an upsell of a source without an adapter is refused before
+   * any call, and no answer is ever read as another supplier's data (OBE-118).
    */
   private async store(
     trx: TenantTransaction,
     tenant: RequestTenant,
     prepared: PreparedUpsell,
-    reply: AmadeusResponse<unknown>,
+    answer: UpsoldAnswer,
     scope: OfferScope,
     language: ReferenceNames,
   ): Promise<UpsellResult> {
     const base = prepared.inputs[0] as OfferRow;
-    const reader = amadeusOfferReader(base.supplier);
-    const body = isRecord(reply.body) ? reply.body : {};
-    const answerDictionaries = isRecord(body["dictionaries"]) ? body["dictionaries"] : {};
+    const answerDictionaries = isRecord(answer.dictionaries) ? answer.dictionaries : {};
     const dictionaries = mergeDictionaries(
       offerDictionaries(prepared.inputs),
       amadeusDictionaries(answerDictionaries),
     );
     const cityOf = (code: string): string | null => dictionaries.locations[code]?.cityCode ?? null;
-    const data: unknown[] = Array.isArray(body["data"]) ? body["data"] : [];
     const seen = new Set<string>();
     const readable: Array<{
       readonly payload: unknown;
       readonly parsed: ParsedOffer;
       readonly position: number;
     }> = [];
-    let skipped = 0;
-    data.forEach((payload, position) => {
-      const parsed = reader.readOffer(payload);
-      if (
-        parsed === undefined ||
-        seen.has(parsed.supplierOfferRef) ||
-        parsed.price.currency !== base.currency
-      ) {
+    // The offers of the answer that the adapter could not read are skipped, as before the engine.
+    let skipped = answer.unreadable;
+    for (const { payload, offer: parsed, position } of answer.offers) {
+      if (seen.has(parsed.supplierOfferRef) || parsed.price.currency !== base.currency) {
         skipped += 1;
-        return;
+        continue;
       }
       seen.add(parsed.supplierOfferRef);
       readable.push({ payload, parsed, position });
-    });
+    }
     const now = this.clock.now();
     const rules = await this.rules.loadActiveRules(trx);
     if (rules.invalidRules.length > 0) {
@@ -703,7 +731,7 @@ export class UpsellService {
       id: this.ids.newId("ups"),
       baseOfferId: base.id,
       amadeusRequest: prepared.request,
-      warnings: Array.isArray(body["warnings"]) ? body["warnings"] : [],
+      warnings: Array.isArray(answer.warnings) ? answer.warnings : [],
       dictionaries: answerDictionaries,
       status: candidates.length > 0 ? "completed" : "no_upsell",
       resultCount: candidates.length,
@@ -723,9 +751,11 @@ export class UpsellService {
       created_at: now,
       updated_at: now,
     });
+    // The upsold offers come from the base offer's source (OBE-121); its supply id joins with OBE-147.
+    const source: SupplySourceRef = { supplier: base.supplier, supplyId: null };
     await this.repository.insertOffers(
       trx,
-      AMADEUS_SOURCE,
+      source,
       candidates.map((row) => ({
         id: row.id,
         environment: tenant.environment,

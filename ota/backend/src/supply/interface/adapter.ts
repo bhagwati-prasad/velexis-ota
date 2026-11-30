@@ -20,6 +20,19 @@
 // `retryAfterMs`, `StoredOrderReader` with `readOffers` and `orderRefOf`, `StoredOrderOffer`, and the readers' member
 // `order`.
 //
+// 2026-11-30 (OBE-121; plan key E2-14): Upsell joins the calls, as an optional member: an adapter whose declaration
+// says `upsell: true` (capabilities.ts) has it, and only such an adapter's upsell call is ever made. Like Search it
+// has a pure `prepare` step, which builds the supplier's request from the offers to upsell and the card hints, or
+// answers the request's problem, so that the caller keys its stored upsell by the request and answers a problem
+// before anything is sent; and `send`, which sends the prepared request and answers an outcome of the row "Price,
+// extras" of plan §4.1 (no outcome is added): `priced` with the readable offers of the answer, in its order, each
+// with its rank (none when the source has no other fare family), and `sold_out`, `refused` or `unavailable` with the
+// public error. Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the
+// owner may change it: the names `UpsellCall`, `UpsellQuery` (the offers as Price takes them, and the card hints),
+// `UpsellPreparation`, `UpsellRequestProblem` (today's problem of shopping/upsell.service.ts, moved), `UpsoldOffer`
+// and `UpsellCallResult`, the member `upsell`, optional, and `priced` as the outcome of an upsell answer that came,
+// with or without offers.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -258,6 +271,58 @@ export interface PriceCall {
   send(context: SupplyCallContext, query: PriceQuery): Promise<PriceCallResult>;
 }
 
+/** What Upsell asks: the offer to upsell first, then the offers combined with it, and the card hints. */
+export interface UpsellQuery {
+  /**
+   * The offers as Price takes them, of one search and one currency (flights.upsell checks both): the offer to upsell
+   * first, whose source the engine routes the upsell to.
+   */
+  readonly offers: readonly PriceOffer[];
+  /** The card hints as the API received them (`UpsellRequest.payments`); none when absent. */
+  readonly payments?: readonly Schemas["OfferPaymentCard"][] | undefined;
+}
+
+/** Why the offers cannot be upsold together: a field error of the body, or offers the source cannot combine. */
+export type UpsellRequestProblem =
+  | { readonly kind: "validation"; readonly path: string; readonly code: string; readonly message: string }
+  | { readonly kind: "combination"; readonly message: string };
+
+/** The answer of the upsell's `prepare`: the request to send, or a problem of the request. */
+export type UpsellPreparation<Prepared> =
+  | { readonly kind: "prepared"; readonly request: Prepared }
+  | { readonly kind: "problem"; readonly problem: UpsellRequestProblem };
+
+/** One offer of an upsell answer: its payload to store, opaque, its reading, and its rank in the answer. */
+export interface UpsoldOffer extends SearchedOffer {
+  readonly position: number;
+}
+
+/** The answer of the upsell's `send`: an outcome of Price's set. */
+export type UpsellCallResult =
+  | {
+      readonly outcome: Extract<PriceOutcome, "priced">;
+      /** The readable offers in the order of the supplier's answer; none when it has no other fare family. */
+      readonly offers: readonly UpsoldOffer[];
+      /** Offers of the answer that could not be read; they are left out. */
+      readonly unreadable: number;
+      readonly call: SupplyCallRecord;
+    }
+  | {
+      readonly outcome: Extract<PriceOutcome, "sold_out" | "refused" | "unavailable">;
+      /** The public error the caller answers. */
+      readonly error: AppError;
+      /** `null` when no call log row exists for the call. */
+      readonly call: SupplyCallRecord | null;
+    };
+
+/** Upsell: the pure `prepare` step, then `send` (OBE-121). `Prepared` is the adapter's own request. */
+export interface UpsellCall<Prepared> {
+  /** Pure: no I/O, no clock. The same query always gives the same answer. */
+  prepare(query: UpsellQuery): UpsellPreparation<Prepared>;
+  /** Sends what `prepare` answered as `prepared`. */
+  send(context: SupplyCallContext, request: Prepared): Promise<UpsellCallResult>;
+}
+
 /** Who reads an order: the interface's context, the booking it belongs to, and whether a person waits for it. */
 export interface ReadOrderContext extends SupplyCallContext {
   /** `bkg_…`: the booking whose order is read; the call log names it. */
@@ -323,15 +388,20 @@ export interface ReadOrderCall {
 }
 
 /** The calls of an adapter, one member per action. */
-export interface SupplierCalls<Prepared> {
+export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly search: SearchCall<Prepared>;
   readonly price: PriceCall;
   /** Read order (OBE-134). */
   readonly readOrder: ReadOrderCall;
+  /** Upsell (OBE-121): present when the declaration's `upsell` is true, and called only then. */
+  readonly upsell?: UpsellCall<UpsellPrepared> | undefined;
 }
 
 /** An adapter: the supplier it serves, its capability declaration, its readers and its calls. */
-export interface SupplierAdapter<Prepared = unknown> extends SupplierCalls<Prepared> {
+export interface SupplierAdapter<Prepared = unknown, UpsellPrepared = unknown> extends SupplierCalls<
+  Prepared,
+  UpsellPrepared
+> {
   /** The supplier this adapter serves: the value it stores in a row's `supplier`. */
   readonly supplier: string;
   readonly capabilities: SupplierCapabilities;

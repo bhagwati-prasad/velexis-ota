@@ -95,6 +95,31 @@
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // the skip for the currency in the plan, before `prepare` (so a source that is not called answers no request problem
 // either); `search`'s fourth parameter `limit`; the answer's member `merge`; the merge before the post-merge hooks.
+//
+// Upsell through the engine (OBE-121; plan §4.1 and §4.2, plan key E2-14; the lead's ruling S14, its upsell sentence):
+// Upsell is no row of the action table (actions.ts) and adds no outcome: it answers the outcome set of the row "Price,
+// extras" and runs that row's hook points. flights.upsell (shopping/upsell.service.ts) asks the capability of the base
+// offer's source first (`capabilitiesOf`, routed by the base offer's row, so a row without a known source is refused
+// before anything else: `unknown-source-refused`) and calls the engine only for a source that declares `upsell`.
+//   - `prepareUpsell` runs the pure `prepare` of the row's adapter: the request to send, which the caller keys its
+//     stored upsell by and stores, or the request's problem, which the caller answers before anything is sent.
+//   - `upsell` runs the handlers bound at the pre-action point of Price, which may refuse it, with the offers to upsell
+//     and the card hints as a pricing request without payloads (`include` empty, `forceClass` false); then the
+//     adapter's `send` with the prepared request; then, on a `priced` answer, the handlers bound at the post-action
+//     point of Price, once, with the answer's readable offers (none included), which may adjust a price or refuse.
+//     The offers keep their payload and rank, and carry the hooks' reading where a price changed.
+//   - A failing hook fails the upsell closed, as it fails Price: the table's "Closed as" of Price (`refused` for a
+//     refusal, `unavailable` with `503 SERVICE_UNAVAILABLE` for a hook that fails), one `supply.hook_failed` event with
+//     the action `price` (the point's) and the call's operation (`flights.upsell`), and no offer is answered.
+//   - An adapter that does not declare `upsell`, or declares it without an upsell call, is refused with a plain `Error`
+//     (the caller asks the capability first), as is a call that answers an outcome outside Price's set. The engine
+//     gives the upsell no deadline of its own: the adapter's (for Amadeus the client's timeout) applies.
+//   - What an answer carries beside the interface's members (`UpsellSupplement`: the dictionaries and warnings as the
+//     supplier gave them, which the upsell stores) is passed on, through the post-action hooks too.
+// Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
+// the methods `capabilitiesOf`, `prepareUpsell` and `upsell`, `UpsellSupplement` and `UpsellAnswer`, the pricing
+// request of the upsell's hooks, the post-action run on a `priced` answer with no offer too, the event's action `price`,
+// the plain `Error` for an adapter without the capability or the call, and no deadline of the engine's own.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -116,9 +141,14 @@ import type {
   SearchRequestProblem,
   SearchSkipReason,
   SearchedOffer,
+  SupplierCapabilities,
   SupplyAction,
   SupplyCallContext,
   SupplyCallRecord,
+  UpsellCall,
+  UpsellCallResult,
+  UpsellPreparation,
+  UpsellQuery,
 } from "../interface";
 import { SupplyRegistry, type RegisteredAdapter, type SupplySource } from "../registry/supply-registry";
 import { ACTION_POLICIES, isOutcomeOf, type BookingAction, type Hook } from "./actions";
@@ -296,12 +326,26 @@ export type BookingStep<A extends BookingAction> = (
 /** The steps an adapter supplies for the booking actions, until phase E gives each a member of the interface. */
 export type BookingSteps = { readonly [A in BookingAction]?: BookingStep<A> };
 
+/**
+ * What an upsell answer may carry beside the interface's members (see the file header): the answer's dictionaries and
+ * warnings as the supplier gave them, which the upsell stores. Opaque to the engine, which passes them on.
+ */
+export interface UpsellSupplement {
+  readonly dictionaries?: unknown;
+  readonly warnings?: unknown;
+}
+
+/** The answer of Upsell: an outcome of Price's set, with the supplement an answer may carry. */
+export type UpsellAnswer = UpsellCallResult & UpsellSupplement;
+
 /** What the engine calls on a registered adapter beside its declaration. */
 export interface EngineCalls {
   readonly search?: TimedSearchCall;
   readonly price?: PriceCall;
   /** Read order (OBE-134). */
   readonly readOrder?: ReadOrderCall;
+  /** Upsell (OBE-121), for an adapter that declares it. */
+  readonly upsell?: UpsellCall<unknown>;
   readonly steps?: BookingSteps;
 }
 
@@ -338,6 +382,16 @@ function priceView(query: PriceQuery): PriceRequestView {
   return readOnlyCopy({
     ...query,
     offers: query.offers.map(({ payload: _payload, ...offer }) => offer),
+  });
+}
+
+/** The upsell's offers and card hints as the hooks of Price see a pricing request (see the file header). */
+function upsellView(query: UpsellQuery): PriceRequestView {
+  return priceView({
+    offers: query.offers,
+    body: query.payments === undefined ? {} : { payments: [...query.payments] },
+    include: [],
+    forceClass: false,
   });
 }
 
@@ -747,6 +801,84 @@ export class SupplyEngine {
       ),
     };
     return { ...result, pricedOffer };
+  }
+
+  // ---- Upsell ----------------------------------------------------------------------------------------------------
+
+  /** The capability declaration of the row's source (`unknown-source-refused` for a row without a known one). */
+  capabilitiesOf(row: RowSource): SupplierCapabilities {
+    return routeByRow(this.directory, row).adapter.capabilities;
+  }
+
+  /** The upsell's pure `prepare` on the adapter of the row's source (see the file header). */
+  prepareUpsell(row: RowSource, query: UpsellQuery): UpsellPreparation<unknown> {
+    return this.upsellCallOf(row).call.prepare(query);
+  }
+
+  /**
+   * Upsell: the source of the base offer's row, the hooks of Price around the adapter's `send` of the prepared
+   * request, and a failing hook fails it closed as it fails Price (see the file header).
+   */
+  async upsell(
+    context: SupplyCallContext,
+    row: RowSource,
+    query: UpsellQuery,
+    request: unknown,
+  ): Promise<UpsellAnswer> {
+    const { source, call: upsell } = this.upsellCallOf(row);
+    const call = hookCall(context);
+    const queryView = once(() => upsellView(query));
+
+    const pre = await this.refusalPoint("price", call, source, () =>
+      Object.freeze({ call, source, query: queryView() }),
+    );
+    if (pre !== undefined) {
+      return { outcome: closedPrice(pre.kind), error: pre.error, call: null };
+    }
+
+    const result: UpsellAnswer = await upsell.send(context, request);
+    if (!isOutcomeOf("price", result?.outcome)) {
+      throw new Error(`The upsell call of ${JSON.stringify(source.supplier)} answered no price outcome`);
+    }
+    const bindings = this.handlersAt("price", "post-action");
+    if (result.outcome !== "priced" || bindings.length === 0) {
+      return result;
+    }
+    const given = Object.freeze(result.offers.map(({ offer }) => readOnlyCopy(offer)));
+    let current: readonly DeepReadonly<NeutralOffer>[] = given;
+    for (const binding of bindings) {
+      const input = Object.freeze({ call, source, query: queryView(), offers: current });
+      const ran = await this.runHandler(binding, call, source, input);
+      const checked = checkedOf(ran, (answer) => checkPricePostAction(current, answer));
+      const closing = this.closingOf(binding, call, source, checked);
+      if (closing !== undefined) {
+        return { outcome: closedPrice(closing.kind), error: closing.error, call: result.call };
+      }
+      if (checked?.kind === "changed") {
+        current = Object.freeze([...checked.value]);
+      }
+    }
+    if (current.every((offer, index) => offer === given[index])) {
+      return result;
+    }
+    // The source's offers with the hooks' reading: each keeps its payload and rank.
+    const offers = result.offers.map((offer, index) =>
+      current[index] === given[index] ? offer : { ...offer, offer: asOffer(current[index] as NeutralOffer) },
+    );
+    return { ...result, offers };
+  }
+
+  /** The row's source and its adapter's upsell call; a plain `Error` without the capability or the call. */
+  private upsellCallOf(row: RowSource): { readonly source: HookSource; readonly call: UpsellCall<unknown> } {
+    const { source, adapter } = routeByRow(this.directory, row);
+    if (adapter.capabilities.upsell !== true) {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} declares no upsell`);
+    }
+    const { upsell } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof upsell?.prepare !== "function" || typeof upsell.send !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no upsell call`);
+    }
+    return { source, call: upsell };
   }
 
   // ---- Read order ------------------------------------------------------------------------------------------------

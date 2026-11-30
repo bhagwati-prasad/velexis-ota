@@ -3,6 +3,7 @@
 // `hook-failure-fails-closed` and `hook-failure-never-blocks-servicing`. The last two cover every action of the plan's
 // table between them. The fake supplies the step of each booking action, which the adapter interface has no member
 // for yet. The logger is a stub: a failing hook writes one `supply.hook_failed` event to it and nothing else.
+// 2026-11-30 (OBE-121): the upsell runs the hooks of Price and fails closed as Price does ("upsell through the engine").
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -15,6 +16,7 @@ import {
   type PriceQuery,
   type SearchQuery,
   type SupplyAction,
+  type UpsellQuery,
 } from "../interface";
 import { SupplyRegistry, UnknownSupplierError, type SupplySource } from "../registry/supply-registry";
 import {
@@ -1527,5 +1529,214 @@ describe("Read order through the engine [OBE-134]", () => {
         HOOK_FAILED_EVENT,
       );
     }
+  });
+});
+
+describe("upsell through the engine [OBE-121]", () => {
+  /** The upsell query of `offers` as `adapter` stored them, with a card hint. */
+  function upsellQuery(adapter: FakeAdapter, offers: NeutralOffer[]): UpsellQuery {
+    return {
+      offers: priceQuery(adapter, offers).offers,
+      payments: [{ brand: "VISA", bin: "411111" }],
+    };
+  }
+
+  /** The request the row's adapter prepares for `query`; a test failure when it answers a problem. */
+  function preparedUpsell(engine: SupplyEngine, row: { supplier: string }, query: UpsellQuery): unknown {
+    const preparation = engine.prepareUpsell(row, query);
+    if (preparation.kind !== "prepared") {
+      throw new Error(`expected a prepared request, got ${preparation.kind}`);
+    }
+    return preparation.request;
+  }
+
+  const upsellContext = () => fakeCallContext({ operation: "flights.upsell" });
+
+  /** Runs an upsell of one fake offer of B with the engine of `h`. */
+  async function upsellOnB(h: ReturnType<typeof harness>, offers = [fakeOffer()]) {
+    const query = upsellQuery(h.b, offers);
+    const request = preparedUpsell(h.engine, { supplier: B }, query);
+    return {
+      query,
+      request,
+      answer: await h.engine.upsell(upsellContext(), { supplier: B }, query, request),
+    };
+  }
+
+  it("answers the capability declaration of the row's source, and refuses a row without a known source", () => {
+    const h = harness();
+    h.b.scriptCapabilities({ upsell: false });
+    expect(h.engine.capabilitiesOf({ supplier: A })).toBe(h.a.capabilities);
+    expect(h.engine.capabilitiesOf({ supplier: B }).upsell).toBe(false);
+    for (const supplier of [null, undefined, "", "amadeus"]) {
+      expect(() => h.engine.capabilitiesOf({ supplier })).toThrow(UnknownSourceError);
+      expect(() => h.engine.prepareUpsell({ supplier }, upsellQuery(h.b, [fakeOffer()]))).toThrow(
+        UnknownSourceError,
+      );
+    }
+    expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+  });
+
+  it("prepares on the row's adapter only, purely: no hook runs and nothing is sent", () => {
+    const seen = vi.fn();
+    const h = harness([pricePre(seen), pricePost(seen)]);
+    const query = upsellQuery(h.b, [fakeOffer()]);
+    expect(h.engine.prepareUpsell({ supplier: B }, query)).toEqual({ kind: "prepared", request: { query } });
+    const problem = { kind: "validation", path: "/payments/0/offerIds/0", code: "x", message: "y" } as const;
+    h.b.scriptUpsellPrepare({ kind: "problem", problem });
+    expect(h.engine.prepareUpsell({ supplier: B }, query)).toEqual({ kind: "problem", problem });
+    expect(seen).not.toHaveBeenCalled();
+    expect(h.a.calls).toEqual([]);
+    expect(h.b.calls.map(({ action }) => action)).toEqual(["upsell.prepare", "upsell.prepare"]);
+  });
+
+  it("refuses an adapter that does not declare upsell, or declares it without the call, before any hook or call", async () => {
+    const seen = vi.fn();
+    const h = harness([pricePre(seen)]);
+    const query = upsellQuery(h.b, [fakeOffer()]);
+    h.b.scriptCapabilities({ upsell: false });
+    expect(() => h.engine.prepareUpsell({ supplier: B }, query)).toThrow("declares no upsell");
+    await expect(h.engine.upsell(upsellContext(), { supplier: B }, query, { query })).rejects.toThrow(
+      "declares no upsell",
+    );
+    expect(h.b.calls).toEqual([]);
+    const bare = { supplier: A, capabilities: { ...h.a.capabilities, upsell: true } };
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [], notOn: [] }), adapter: () => bare },
+      [pricePre(seen)],
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    expect(() => engine.prepareUpsell({ supplier: A }, query)).toThrow("has no upsell call");
+    await expect(engine.upsell(upsellContext(), { supplier: A }, query, { query })).rejects.toThrow(
+      "has no upsell call",
+    );
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it("sends the prepared request to the row's source and passes the answer on as it came, its supplement included", async () => {
+    const h = harness();
+    const offer = fakeOffer();
+    h.b.scriptUpsell({ outcome: "priced", offers: [offer], dictionaries: { d: 1 }, warnings: ["w"] });
+    const { request, answer } = await upsellOnB(h);
+    expect(answer).toEqual({
+      outcome: "priced",
+      offers: [{ payload: h.b.payloadOf(offer), offer, position: 0 }],
+      unreadable: 0,
+      call: { supplierRequestId: null, durationMs: expect.any(Number) as unknown },
+      dictionaries: { d: 1 },
+      warnings: ["w"],
+    });
+    expect(h.b.callsOf("upsell.send")).toEqual([
+      expect.objectContaining({ request, outcome: "priced", aborted: false }),
+    ]);
+    expect(h.a.calls).toEqual([]);
+  });
+
+  it("runs the pre-action hooks of Price first, with the offers and card hints as a pricing request without payloads", async () => {
+    const inputs: PricePreActionInput[] = [];
+    const h = harness([pricePre((input) => void inputs.push(input))]);
+    const offer = fakeOffer();
+    const { query } = await upsellOnB(h, [offer]);
+    expect(inputs).toHaveLength(1);
+    const [input] = inputs as [PricePreActionInput];
+    expect(input.source).toEqual({ supplier: B, supplyId: null });
+    expect(input.call).toMatchObject({ operation: "flights.upsell" });
+    expect(input.query).toEqual({
+      offers: query.offers.map(({ payload: _payload, ...rest }) => rest),
+      body: { payments: [{ brand: "VISA", bin: "411111" }] },
+      include: [],
+      forceClass: false,
+    });
+    expect(JSON.stringify(input)).not.toContain("payload");
+    expect(Object.isFrozen(input.query)).toBe(true);
+  });
+
+  it("may be refused at pre-action: refused with the hook's error, and nothing is sent", async () => {
+    const refusal = new AppError("OFFER_COMBINATION_INVALID", { message: "not for upsell" });
+    const h = harness([pricePre(() => ({ refuse: refusal }))]);
+    const { answer } = await upsellOnB(h);
+    expect(answer).toEqual({ outcome: "refused", error: refusal, call: null });
+    expect(h.b.callsOf("upsell.send")).toEqual([]);
+  });
+
+  it("runs the post-action hooks of Price once on the answer's offers: a price it adjusts is kept, with the payload and rank", async () => {
+    const inputs: PricePostActionInput[] = [];
+    const first = fakeOffer();
+    const second = fakeOffer();
+    const h = harness([
+      pricePost((input) => {
+        inputs.push(input);
+        return { offers: [input.offers[0], repriced(input.offers[1] as NeutralOffer, "450.00")] } as never;
+      }),
+    ]);
+    h.b.scriptUpsell({ outcome: "priced", offers: [first, second], warnings: ["w"] });
+    const { answer } = await upsellOnB(h, [fakeOffer()]);
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]?.offers).toEqual([first, second]);
+    expect(inputs[0]?.call).toMatchObject({ operation: "flights.upsell" });
+    expect(answer.outcome).toBe("priced");
+    if (answer.outcome !== "priced") {
+      return;
+    }
+    expect(answer.offers[0]).toEqual({ payload: h.b.payloadOf(first), offer: first, position: 0 });
+    expect(answer.offers[1]).toEqual({
+      payload: h.b.payloadOf(second),
+      offer: repriced(second, "450.00"),
+      position: 1,
+    });
+    expect((answer as { warnings?: unknown }).warnings).toEqual(["w"]);
+  });
+
+  it("may be refused at post-action: refused with the hook's error and the call record", async () => {
+    const refusal = new AppError("SOLD_OUT");
+    const h = harness([pricePost(() => ({ refuse: refusal }))]);
+    h.b.scriptUpsell({ outcome: "priced", offers: [fakeOffer()] });
+    const { answer } = await upsellOnB(h);
+    expect(answer).toMatchObject({ outcome: "refused", error: refusal, call: { supplierRequestId: null } });
+  });
+
+  it("cannot change a flight at post-action: outside its row, the upsell fails closed", async () => {
+    const h = harness([
+      pricePost((input) => ({
+        offers: input.offers.map((offer) => ({ ...offer, validatingAirlineCodes: ["XX"] })),
+      })),
+    ]);
+    h.b.scriptUpsell({ outcome: "priced", offers: [fakeOffer()] });
+    const { answer } = await upsellOnB(h);
+    expect(answer).toMatchObject({ outcome: "unavailable", error: { code: "SERVICE_UNAVAILABLE" } });
+    expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ action: "price", hook: "post-action", failure: "outside_row" }),
+      HOOK_FAILED_EVENT,
+    );
+  });
+
+  it.each(["pre-action", "post-action"] as const)(
+    "hook-failure-fails-closed, %s: a hook that throws answers unavailable as Price, and no offer is answered",
+    async (hook) => {
+      const h = harness([failing(hook, "price")]);
+      h.b.scriptUpsell({ outcome: "priced", offers: [fakeOffer()] });
+      const { answer } = await upsellOnB(h);
+      expect(answer).toMatchObject({ outcome: "unavailable", error: { code: "SERVICE_UNAVAILABLE" } });
+      expect(answer).not.toHaveProperty("offers");
+      expect(answer.outcome === "unavailable" && answer.call === null).toBe(hook === "pre-action");
+      expect(h.b.callsOf("upsell.send")).toHaveLength(hook === "pre-action" ? 0 : 1);
+      expectOneEvent(h.logger, hookFailed(hook, "price", B, true, "flights.upsell"));
+    },
+  );
+
+  it("runs the post-action hooks on a priced answer without offers too, and on no other outcome", async () => {
+    const seen = vi.fn();
+    const h = harness([pricePost(seen)]);
+    h.b.scriptUpsell({ outcome: "priced" }, { outcome: "sold_out" });
+    expect((await upsellOnB(h)).answer).toMatchObject({ outcome: "priced", offers: [] });
+    expect(seen).toHaveBeenCalledOnce();
+    expect((await upsellOnB(h)).answer).toMatchObject({ outcome: "sold_out", error: { code: "SOLD_OUT" } });
+    expect(seen).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a call that answers an outcome outside Price's set", async () => {
+    const h = harness();
+    vi.spyOn(h.b.upsell, "send").mockResolvedValueOnce({ outcome: "created" } as never);
+    await expect(upsellOnB(h)).rejects.toThrow("answered no price outcome");
   });
 });

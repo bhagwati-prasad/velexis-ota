@@ -4,6 +4,8 @@
 // (X-060 step 2). The search call that the adapter has since OBE-115 has its own tests (search-call.test.ts).
 // The price call that the adapter has since OBE-120 has its own tests (price-call.test.ts).
 // The Read order call that the adapter has since OBE-134 has its own tests (read-order-call.test.ts).
+// The upsell call that the adapter has since OBE-121 has its own tests (upsell-call.test.ts). Ruling T: with it the
+// adapter's members and its declaration gain `upsell` (an expected value that changes by design, an added row).
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
@@ -26,6 +28,7 @@ import type { AmadeusClient } from "./amadeus.client";
 import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
 import { AmadeusSearchCall } from "./search-call";
+import { AmadeusUpsellCall } from "./upsell-call";
 
 /** The business modules of the OTA backend (X-060 step 2), which no adapter file imports. */
 const BUSINESS_MODULES = ["shopping", "checkout", "bookings", "payments", "console", "pricing"];
@@ -48,8 +51,8 @@ describe("the Amadeus adapter", () => {
     expect(AMADEUS_SUPPLIER).toBe("amadeus");
     expect(adapter.supplier).toBe(AMADEUS_SUPPLIER);
     expect(adapter.capabilities).toBe(AMADEUS_CAPABILITIES);
-    // OBE-112's declaration, the client (the one constructor parameter), the search call, the price call and the Read
-    // order call: nothing else yet (since the merge of OBE-115, OBE-120 and OBE-134).
+    // OBE-112's declaration, the client (the one constructor parameter), the search call, the price call, the Read
+    // order call and the upsell call: nothing else yet (since the merge of OBE-115, OBE-120, OBE-134 and OBE-121).
     expect(Object.keys(adapter).sort()).toEqual([
       "capabilities",
       "client",
@@ -57,6 +60,7 @@ describe("the Amadeus adapter", () => {
       "readOrder",
       "search",
       "supplier",
+      "upsell",
     ]);
     expect(adapter.search).toBeInstanceOf(AmadeusSearchCall);
   });
@@ -68,8 +72,8 @@ describe("the Amadeus adapter", () => {
     expect(AMADEUS_SUPPLIER).toBe("amadeus");
     expect(adapter.supplier).toBe(AMADEUS_SUPPLIER);
     expect(adapter.capabilities).toBe(AMADEUS_CAPABILITIES);
-    // OBE-112's declaration, the client (the one constructor parameter), the search call, the price call and the Read
-    // order call: nothing else yet (since the merge of OBE-115, OBE-120 and OBE-134).
+    // OBE-112's declaration, the client (the one constructor parameter), the search call, the price call, the Read
+    // order call and the upsell call: nothing else yet (since the merge of OBE-115, OBE-120, OBE-134 and OBE-121).
     expect(Object.keys(adapter).sort()).toEqual([
       "capabilities",
       "client",
@@ -77,6 +81,7 @@ describe("the Amadeus adapter", () => {
       "readOrder",
       "search",
       "supplier",
+      "upsell",
     ]);
     expect(adapter.price).toBeInstanceOf(AmadeusPriceCall);
   });
@@ -89,8 +94,8 @@ describe("the Amadeus adapter", () => {
     expect(AMADEUS_SUPPLIER).toBe("amadeus");
     expect(adapter.supplier).toBe(AMADEUS_SUPPLIER);
     expect(adapter.capabilities).toBe(AMADEUS_CAPABILITIES);
-    // OBE-112's declaration, the client (the one constructor parameter), the search call, the price call and the Read
-    // order call: nothing else yet (since the merge of OBE-115, OBE-120 and OBE-134).
+    // OBE-112's declaration, the client (the one constructor parameter), the search call, the price call, the Read
+    // order call and the upsell call: nothing else yet (since the merge of OBE-115, OBE-120, OBE-134 and OBE-121).
     expect(Object.keys(adapter).sort()).toEqual([
       "capabilities",
       "client",
@@ -98,15 +103,24 @@ describe("the Amadeus adapter", () => {
       "readOrder",
       "search",
       "supplier",
+      "upsell",
     ]);
     expect(adapter.readOrder).toBeInstanceOf(AmadeusReadOrderCall);
+  });
+
+  it("declares upsell and, since OBE-121, has its upsell call on the client", () => {
+    const client = {} as unknown as AmadeusClient;
+    const adapter = new AmadeusAdapter(client);
+
+    expect(adapter.capabilities.upsell).toBe(true);
+    expect(adapter.upsell).toBeInstanceOf(AmadeusUpsellCall);
   });
 
   it("declares a value for every row of plan §4.2, each one of the row's values", () => {
     const declaration: SupplierCapabilities = AMADEUS_CAPABILITIES;
 
     expect(Object.keys(declaration)).toEqual([...CAPABILITY_ROWS]);
-    const { searchLimits, extras, findOrder, ticketing, servicing } = declaration;
+    const { searchLimits, extras, findOrder, ticketing, servicing, upsell } = declaration;
     expect(Number.isInteger(searchLimits.maxJourneys) && searchLimits.maxJourneys >= 1).toBe(true);
     expect(Number.isInteger(searchLimits.maxTravellers) && searchLimits.maxTravellers >= 1).toBe(true);
     expect(Object.keys(extras).sort()).toEqual([...EXTRAS].sort());
@@ -119,6 +133,7 @@ describe("the Amadeus adapter", () => {
     expect(
       Object.values(servicing).every((mode) => (SERVICE_MODES as readonly string[]).includes(mode)),
     ).toBe(true);
+    expect(typeof upsell).toBe("boolean");
     expect(deepFrozen(declaration)).toBe(true);
   });
 
@@ -129,6 +144,7 @@ describe("the Amadeus adapter", () => {
       findOrder: "queue_and_remark",
       ticketing: { issuance: "now", payment: "agency", ticketNumbersMayBeAbsent: false },
       servicing: { cancel: "api", void: "api", refund: "request", change: "none" },
+      upsell: true,
     });
   });
 

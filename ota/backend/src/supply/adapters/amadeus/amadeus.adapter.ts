@@ -44,6 +44,8 @@
 //                                               the staff (bookings/cancellation-mode.ts)
 //   servicing.change          none              no change of flights: bookings.update applies contacts and remarks only
 //                                               (bookings/booking-changes.service.ts; ota/docs/scope.md §3.3)
+//   upsell                    true              flights.upsell calls Branded Fares Upsell (`upsellAirOffers`;
+//                                               shopping/upsell.service.ts, since OBE-121 through the engine)
 //
 // Staff's console.bookings.patch passes Amadeus order elements, extras included, to Flight Order Management PATCH; it
 // is a console booking action, which the plan's E3-14 moves through the engine, not the extras step of the flow, so it
@@ -109,6 +111,28 @@
 // and `unavailable` for any other client error, with the buckets' wait when they refused the read (read-order-call.ts).
 // The constant `AMADEUS_SUPPLIER` moved into supplier.ts, so that order-reader.ts does not import this file, which
 // imports it through the call; this file exports it as before.
+//
+// Upsell (OBE-121; plan §4.1 and §4.2, plan key E2-14). The declaration gains the row `upsell`, true (the row above),
+// and the adapter its upsell call, `AmadeusUpsellCall` of upsell-call.ts, on its one constructor parameter, the client.
+// The engine (src/supply/engine/) calls it for flights.upsell; no business module does.
+//   - `prepare` is today's `buildUpsellRequest` (upsell-request.ts, moved there from shopping/upsell.service.ts with its
+//     tests), pure: the Branded Fares Upsell request from the offers' stored payloads (each offer's supplier offer
+//     reference being its Amadeus id) and the card hints, or the request's problem (`combination`, `validation`) with
+//     today's message, path and code, which the service answers as before (`422 OFFER_COMBINATION_INVALID`, `400
+//     VALIDATION_FAILED`). The request is the one the upsell stores and keys its stored upsell by, unchanged.
+//   - `send` calls Branded Fares Upsell (`upsellAirOffers`) with the call's ids, the search's included, so its
+//     `supplier_requests` row links to the base offer's search as before. A client error is the outcome, with the error
+//     of today, by the price call's `failedPrice`: `sold_out` for `409 SOLD_OUT` (error 34651), `unavailable` for a `5xx`
+//     and `429 RATE_LIMITED`, `refused` for any other; any other error is a defect and is thrown.
+//   - An answer is `priced`: its offers read by the adapter's offer reader in the answer's order, each with its rank in
+//     the answer, the unreadable ones counted, none when the answer holds none; beside the interface's members it
+//     carries the answer's dictionaries and warnings as Amadeus sent them, which the upsell stores
+//     (`AmadeusUpsellSupplement`).
+//   - The engine gives the upsell no deadline of its own: the client's timeout of Branded Fares Upsell (limits.ts) applies,
+//     as before the engine.
+// Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
+// the class `AmadeusUpsellCall`, the files' names, the supplement and its answer type (`AmadeusUpsellAnswer`), each
+// client error's outcome by `failedPrice`, and `upsell: true` with the code behind it.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";
@@ -117,6 +141,8 @@ import { AmadeusReadOrderCall } from "./read-order-call";
 import { AmadeusSearchCall } from "./search-call";
 import type { AmadeusSearchRequest } from "./search-request";
 import { AMADEUS_SUPPLIER } from "./supplier";
+import { AmadeusUpsellCall } from "./upsell-call";
+import type { AmadeusUpsellRequest } from "./upsell-request";
 
 /** The supplier this adapter serves: the value of a row's `supplier` (and of `supplier_requests.provider`). */
 export { AMADEUS_SUPPLIER };
@@ -128,23 +154,29 @@ export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
   findOrder: "queue_and_remark",
   ticketing: Object.freeze({ issuance: "now", payment: "agency", ticketNumbersMayBeAbsent: false }),
   servicing: Object.freeze({ cancel: "api", void: "api", refund: "request", change: "none" }),
+  upsell: true,
 });
 
-/** The Amadeus adapter: its declaration, its search call, its price call and its Read order call (see the file header). */
+/**
+ * The Amadeus adapter: its declaration, its search call, its price call, its Read order call and its upsell call (see
+ * the file header).
+ */
 @Injectable()
 export class AmadeusAdapter implements Pick<
-  SupplierAdapter<AmadeusSearchRequest>,
-  "supplier" | "capabilities" | "search" | "price" | "readOrder"
+  SupplierAdapter<AmadeusSearchRequest, AmadeusUpsellRequest>,
+  "supplier" | "capabilities" | "search" | "price" | "readOrder" | "upsell"
 > {
   readonly supplier = AMADEUS_SUPPLIER;
   readonly capabilities = AMADEUS_CAPABILITIES;
   readonly search: AmadeusSearchCall;
   readonly price: AmadeusPriceCall;
   readonly readOrder: AmadeusReadOrderCall;
+  readonly upsell: AmadeusUpsellCall;
 
   constructor(private readonly client: AmadeusClient) {
     this.search = new AmadeusSearchCall(this.client);
     this.price = new AmadeusPriceCall(this.client);
     this.readOrder = new AmadeusReadOrderCall(this.client);
+    this.upsell = new AmadeusUpsellCall(this.client);
   }
 }

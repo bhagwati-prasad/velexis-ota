@@ -76,4 +76,6 @@ export {
   type SearchSupplement,
   type SourceSkipReason,
   type TimedSearchCall,
+  type UpsellAnswer,
+  type UpsellSupplement,
 } from "./supply-engine";

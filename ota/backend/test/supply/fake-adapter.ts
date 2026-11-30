@@ -23,6 +23,12 @@
 // own, `{ supplier, order }`), not cancelled; each read is recorded as `readOrder.read` (`readOrder.send` stays the
 // step's). The reader of a stored snapshot (`readers.order`) reads the fake's snapshots only: their `order`, and the
 // fake's offer payloads in `offers`; another supplier's snapshot has no offers and names no order.
+//
+// Upsell (OBE-121) has its member of the interface too, and the fake declares it by default (`upsell: true`); a test
+// scripts the declaration `upsell: false` to have a source without it. The member stays there either way, so a test
+// proves that the flow asks the declaration, not the member. `upsell.prepare` is pure and answers what
+// `scriptUpsellPrepare` set, `prepared` with the query by default; `upsell.send` answers the steps scripted with
+// `scriptUpsell`, used in order, else `priced` with no offer. Both are recorded (`upsell.prepare`, `upsell.send`).
 import { AppError } from "@velexis/errors";
 import type { BookingAction } from "../../src/supply/engine/actions";
 import type { BookingRequest } from "../../src/supply/engine/hooks";
@@ -51,6 +57,10 @@ import type {
   SupplierCapabilities,
   SupplierReaders,
   SupplyCallContext,
+  UpsellCall,
+  UpsellCallResult,
+  UpsellPreparation,
+  UpsellQuery,
 } from "../../src/supply/interface";
 
 /** The supplier the fake serves unless a test names another one (two fake sources need two names). */
@@ -63,11 +73,17 @@ export const FAKE_CAPABILITIES: SupplierCapabilities = Object.freeze({
   findOrder: "our_reference",
   ticketing: Object.freeze({ issuance: "now", payment: "agency", ticketNumbersMayBeAbsent: false }),
   servicing: Object.freeze({ cancel: "api", void: "api", refund: "api", change: "api" }),
+  upsell: true,
 });
 
 /** The fake's prepared request: the query it was prepared from. */
 export interface FakePreparedSearch {
   readonly query: SearchQuery;
+}
+
+/** The fake's prepared upsell request: the query it was prepared from (OBE-121). */
+export interface FakePreparedUpsell {
+  readonly query: UpsellQuery;
 }
 
 interface Delayed {
@@ -95,6 +111,19 @@ export type FakePriceStep = Delayed &
         readonly outcome: "priced";
         /** How the supplier confirms each offer (a changed price, say); as it was asked by default. */
         readonly confirm?: (offer: NeutralOffer) => NeutralOffer;
+        readonly warnings?: unknown;
+      }
+    | { readonly outcome: "sold_out" | "refused" | "unavailable"; readonly error?: AppError }
+  );
+
+/** One scripted Upsell answer (OBE-121): `priced` with the offers of the other fare families, or a failure. */
+export type FakeUpsellStep = Delayed &
+  (
+    | {
+        readonly outcome: "priced";
+        readonly offers?: readonly NeutralOffer[];
+        readonly unreadable?: number;
+        readonly dictionaries?: unknown;
         readonly warnings?: unknown;
       }
     | { readonly outcome: "sold_out" | "refused" | "unavailable"; readonly error?: AppError }
@@ -158,6 +187,14 @@ export type FakeCall =
       readonly query: PriceQuery;
       readonly outcome: PriceCallResult["outcome"];
       readonly aborted: boolean;
+    }
+  | { readonly action: "upsell.prepare"; readonly query: UpsellQuery }
+  | {
+      readonly action: "upsell.send";
+      readonly context: SupplyCallContext;
+      readonly request: FakePreparedUpsell;
+      readonly outcome: UpsellCallResult["outcome"];
+      readonly aborted: boolean;
     };
 
 export interface FakeAdapterOptions {
@@ -198,12 +235,14 @@ function wait(ms: number, signal: AbortSignal): Promise<"elapsed" | "aborted"> {
   });
 }
 
-export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
+export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePreparedUpsell> {
   readonly supplier: string;
   readonly readers: SupplierReaders;
   readonly search: SearchCall<FakePreparedSearch>;
   readonly price: PriceCall;
   readonly readOrder: ReadOrderCall;
+  /** Upsell (OBE-121): there whatever the declaration says (see the file header). */
+  readonly upsell: UpsellCall<FakePreparedUpsell>;
   /** The step of each booking action (see the file header). */
   readonly steps: Required<BookingSteps>;
   /** Every call received, in order. */
@@ -214,12 +253,15 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
   private readonly searchSteps: FakeSearchStep[] = [];
   private readonly priceSteps: FakePriceStep[] = [];
   private readonly readOrderSteps: FakeReadOrderStep[] = [];
+  private upsellPreparation: (query: UpsellQuery) => UpsellPreparation<FakePreparedUpsell>;
+  private readonly upsellSteps: FakeUpsellStep[] = [];
   private readonly actionSteps = new Map<BookingAction, unknown[]>();
 
   constructor(options: FakeAdapterOptions = {}) {
     this.supplier = options.supplier ?? FAKE_SUPPLIER;
     this.declaration = { ...FAKE_CAPABILITIES, ...options.capabilities };
     this.preparation = (query) => ({ kind: "prepared", request: { query } });
+    this.upsellPreparation = (query) => ({ kind: "prepared", request: { query } });
     this.readers = {
       supplier: this.supplier,
       offer: { readOffer: (payload) => this.readOffer(payload) },
@@ -241,6 +283,13 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
     };
     this.price = { send: (context, query) => this.sendPrice(context, query) };
     this.readOrder = { read: (context, query) => this.sendReadOrder(context, query) };
+    this.upsell = {
+      prepare: (query) => {
+        this.calls.push({ action: "upsell.prepare", query });
+        return this.upsellPreparation(query);
+      },
+      send: (context, request) => this.sendUpsell(context, request),
+    };
     this.steps = {
       createOrder: (context, request) => this.sendStep("createOrder", context, request),
       findOrder: (context, request) => this.sendStep("findOrder", context, request),
@@ -281,6 +330,22 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
   /** Adds Price answers, used in order. */
   scriptPrice(...steps: FakePriceStep[]): this {
     this.priceSteps.push(...steps);
+    return this;
+  }
+
+  /** What the upsell's `prepare` answers from now on: one problem for every query, or a pure function of the query. */
+  scriptUpsellPrepare(
+    answer:
+      | Exclude<UpsellPreparation<FakePreparedUpsell>, { kind: "prepared" }>
+      | ((query: UpsellQuery) => UpsellPreparation<FakePreparedUpsell>),
+  ): this {
+    this.upsellPreparation = typeof answer === "function" ? answer : () => answer;
+    return this;
+  }
+
+  /** Adds Upsell answers, used in order. */
+  scriptUpsell(...steps: FakeUpsellStep[]): this {
+    this.upsellSteps.push(...steps);
     return this;
   }
 
@@ -466,6 +531,45 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch> {
       aborted: false,
     } as FakeStepCall);
     return Promise.resolve(answer);
+  }
+
+  private async sendUpsell(
+    context: SupplyCallContext,
+    request: FakePreparedUpsell,
+  ): Promise<UpsellCallResult & { readonly dictionaries?: unknown; readonly warnings?: unknown }> {
+    const step = this.upsellSteps.shift() ?? { outcome: "priced" };
+    const started = Date.now();
+    const waited = await wait(step.delayMs ?? 0, context.signal);
+    const call = { supplierRequestId: null, durationMs: Date.now() - started };
+    const result =
+      waited === "aborted"
+        ? { outcome: "unavailable" as const, error: new AppError(DEFAULT_ERRORS.unavailable), call }
+        : step.outcome === "priced"
+          ? {
+              outcome: "priced" as const,
+              offers: (step.offers ?? []).map((offer, position) => ({
+                payload: this.payloadOf(offer),
+                offer,
+                position,
+              })),
+              unreadable: step.unreadable ?? 0,
+              call,
+              ...(step.dictionaries === undefined ? {} : { dictionaries: step.dictionaries }),
+              ...(step.warnings === undefined ? {} : { warnings: step.warnings }),
+            }
+          : {
+              outcome: step.outcome,
+              error: step.error ?? new AppError(DEFAULT_ERRORS[step.outcome]),
+              call,
+            };
+    this.calls.push({
+      action: "upsell.send",
+      context,
+      request,
+      outcome: result.outcome,
+      aborted: waited === "aborted",
+    });
+    return result;
   }
 
   private async sendPrice(context: SupplyCallContext, query: PriceQuery): Promise<PriceCallResult> {

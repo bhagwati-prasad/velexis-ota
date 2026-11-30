@@ -24,7 +24,7 @@
 //   (Create order: "pre may refuse"; ADR-0030 question 17, answered with the owner's go for wave 74).
 // - `observe`: the handlers get read-only inputs, and nothing they return is applied ("observe only").
 // - `none`: the action has no such hook point, and no handler can be bound there.
-// Upsell is no row: it takes the hooks of Price (OBE-121; the lead's ruling S14).
+// Upsell is no row: it takes the hooks of Price (OBE-121; the lead's ruling S14), and supply-engine.ts runs them.
 //
 // The money and servicing actions are every action but Search and Price (`money`): there no hook changes an amount,
 // a traveller or the supplier (`money-hooks-cannot-mutate`). A failing hook fails the action closed only where a hook

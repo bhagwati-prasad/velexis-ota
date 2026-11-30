@@ -174,7 +174,9 @@ describe("the fake adapter", () => {
     expect(searched).toMatchObject({ outcome: "timed_out", error: { code: "SUPPLIER_TIMEOUT" } });
     expect(priced).toMatchObject({ outcome: "unavailable", error: { code: "SUPPLIER_UNAVAILABLE" } });
     expect(
-      adapter.calls.filter((call) => call.action !== "search.prepare").map((call) => call.aborted),
+      adapter.calls
+        .filter((call) => call.action !== "search.prepare" && call.action !== "upsell.prepare")
+        .map((call) => call.aborted),
     ).toEqual([true, true]);
   });
 
@@ -295,6 +297,51 @@ describe("the fake adapter", () => {
       { action: "price.send", context: priceContext, query, outcome: "sold_out", aborted: false },
     ]);
     expect(adapter.callsOf("price.send")).toHaveLength(1);
+  });
+
+  it("declares upsell by default and has its call either way (OBE-121)", () => {
+    expect(FAKE_CAPABILITIES.upsell).toBe(true);
+    const without = new FakeAdapter({ capabilities: { upsell: false } });
+    expect(without.capabilities.upsell).toBe(false);
+    expect(typeof without.upsell.prepare).toBe("function");
+    expect(typeof without.upsell.send).toBe("function");
+  });
+
+  it("prepares an upsell purely and answers the scripted upsell steps in order, then priced with no offer", async () => {
+    const offer = fakeOffer();
+    const adapter = new FakeAdapter();
+    const query = { offers: priceQuery(adapter, [offer]).offers };
+    expect(adapter.upsell.prepare(query)).toEqual({ kind: "prepared", request: { query } });
+    expect(adapter.upsell.prepare(query)).toEqual(adapter.upsell.prepare(query));
+    const problem = { kind: "combination", message: "no" } as const;
+    adapter.scriptUpsellPrepare({ kind: "problem", problem });
+    expect(adapter.upsell.prepare(query)).toEqual({ kind: "problem", problem });
+
+    adapter
+      .scriptUpsell({ outcome: "priced", offers: [offer], unreadable: 1, warnings: ["w"] })
+      .scriptUpsell({ outcome: "sold_out" });
+    const context = fakeCallContext({ operation: "flights.upsell" });
+    const request = { query };
+    expect(await adapter.upsell.send(context, request)).toEqual({
+      outcome: "priced",
+      offers: [{ payload: adapter.payloadOf(offer), offer, position: 0 }],
+      unreadable: 1,
+      call: { supplierRequestId: null, durationMs: expect.any(Number) as unknown },
+      warnings: ["w"],
+    });
+    expect(await adapter.upsell.send(context, request)).toMatchObject({
+      outcome: "sold_out",
+      error: { code: "SOLD_OUT" },
+    });
+    expect(await adapter.upsell.send(context, request)).toMatchObject({ outcome: "priced", offers: [] });
+    expect(adapter.callsOf("upsell.send").map((call) => call.outcome)).toEqual([
+      "priced",
+      "sold_out",
+      "priced",
+    ]);
+    expect(adapter.callsOf("upsell.prepare")).toHaveLength(4);
+    // Its readers read back the payload it answered.
+    expect(adapter.readers.offer.readOffer(adapter.payloadOf(offer))).toEqual(offer);
   });
 });
 
