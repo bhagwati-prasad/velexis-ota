@@ -5,8 +5,13 @@ import { describe, expect, it } from "vitest";
 import {
   compareRules,
   isActiveAt,
+  isInsideWindow,
+  isScopeListField,
+  keyName,
+  listsMatch,
   matchingTravelerCount,
   offerFacts,
+  parseCodeList,
   parseRuleScope,
   scopeMatches,
   selectFeeRule,
@@ -331,5 +336,50 @@ describe("selectFeeRule", () => {
 
   it("returns null when no rule of the type matches", () => {
     expect(selectFeeRule(fees, facts(), "cancellation")).toBeNull();
+  });
+});
+
+// The parts the supply rules reuse (OBE-189): they behave as parseRuleScope, isActiveAt and scopeMatches use them.
+describe("the shared parts of the scope parser and matcher", () => {
+  it("parseCodeList takes a list of non-empty strings as frozen codes, and nothing else", () => {
+    const codes = parseCodeList([" af", "Kl "]);
+    expect(codes).toEqual(["AF", "KL"]);
+    expect(Object.isFrozen(codes)).toBe(true);
+    expect(parseCodeList([])).toEqual([]);
+    for (const value of ["AF", ["AF", ""], ["AF", 1], [" "], null, { 0: "AF" }]) {
+      expect(parseCodeList(value)).toBeNull();
+    }
+  });
+
+  it("isScopeListField knows the list fields and not the net bounds or the card brands", () => {
+    expect(isScopeListField("carriers")).toBe(true);
+    expect(isScopeListField("channels")).toBe(true);
+    for (const key of ["minNet", "maxNet", "cardBrands", "supplyIds", "toString"]) {
+      expect(isScopeListField(key)).toBe(false);
+    }
+  });
+
+  it("keyName quotes a key and shortens a long one", () => {
+    expect(keyName("routes")).toBe('"routes"');
+    expect(keyName("k".repeat(80))).toBe(JSON.stringify(`${"k".repeat(64)}…`));
+  });
+
+  it("listsMatch matches every non-empty list by any of its codes, as scopeMatches does", () => {
+    const lists = facts().lists;
+    expect(listsMatch({}, lists)).toBe(true);
+    expect(listsMatch({ carriers: [], origins: [] }, lists)).toBe(true);
+    expect(listsMatch({ carriers: ["lh", "kl"] }, lists)).toBe(true);
+    expect(listsMatch({ carriers: ["LH"] }, lists)).toBe(false);
+    expect(listsMatch({ carriers: ["AF"], origins: ["ORY"] }, lists)).toBe(false);
+  });
+
+  it("isInsideWindow takes activeFrom inclusive and activeUntil exclusive, without an active flag", () => {
+    const before = new Date(AT.getTime() - 1);
+    const after = new Date(AT.getTime() + 1);
+    expect(isInsideWindow({ activeFrom: null, activeUntil: null }, AT)).toBe(true);
+    expect(isInsideWindow({ activeFrom: AT, activeUntil: null }, AT)).toBe(true);
+    expect(isInsideWindow({ activeFrom: after, activeUntil: null }, AT)).toBe(false);
+    expect(isInsideWindow({ activeFrom: null, activeUntil: AT }, AT)).toBe(false);
+    expect(isInsideWindow({ activeFrom: before, activeUntil: after }, AT)).toBe(true);
   });
 });

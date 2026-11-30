@@ -14,6 +14,14 @@
 //
 // `parseRuleScope` turns the `scope` jsonb of a row into a `PricingScope` and refuses anything it cannot evaluate,
 // so a rule is never applied more broadly than written.
+//
+// Since OBE-189 the supply rules (src/supply/rules/) reuse four parts of this file: the "any of" lists of a scope
+// (`isScopeListField`, `parseCodeList`, `listsMatch`, `normaliseCode`), the validity window (`isInsideWindow`), the
+// evaluation order (`compareRules`) and the quoted key of a reason (`keyName`). The markup and fee rules behave as
+// before. The names of
+// the new exports (`isScopeListField`, `parseCodeList`, `listsMatch`, `ScopeLists`, `isInsideWindow`,
+// `ValidityWindow`): Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the
+// owner may change it.
 import {
   DECIMAL_STRING,
   FEE_SCOPE_CARD_BRANDS,
@@ -86,18 +94,28 @@ export function offerFacts(
   });
 }
 
-/** Whether the rule is enabled and `at` is inside its validity window. */
-export function isActiveAt(rule: PricingRuleBase, at: Date): boolean {
+/** A validity window: `activeFrom` inclusive, `activeUntil` exclusive, `null` = open on that side. */
+export type ValidityWindow = Pick<PricingRuleBase, "activeFrom" | "activeUntil">;
+
+/** Whether `at` is inside the window: on or after `activeFrom` and before `activeUntil`. */
+export function isInsideWindow(window: ValidityWindow, at: Date): boolean {
   const time = at.getTime();
   return (
-    rule.isActive &&
-    (rule.activeFrom === null || rule.activeFrom.getTime() <= time) &&
-    (rule.activeUntil === null || time < rule.activeUntil.getTime())
+    (window.activeFrom === null || window.activeFrom.getTime() <= time) &&
+    (window.activeUntil === null || time < window.activeUntil.getTime())
   );
 }
 
+/** Whether the rule is enabled and `at` is inside its validity window. */
+export function isActiveAt(rule: PricingRuleBase, at: Date): boolean {
+  return rule.isActive && isInsideWindow(rule, at);
+}
+
 /** Evaluation order: `priority` ascending, then `id`. */
-export function compareRules(a: PricingRuleBase, b: PricingRuleBase): number {
+export function compareRules(
+  a: Pick<PricingRuleBase, "priority" | "id">,
+  b: Pick<PricingRuleBase, "priority" | "id">,
+): number {
   if (a.priority !== b.priority) {
     return a.priority < b.priority ? -1 : 1;
   }
@@ -107,16 +125,33 @@ export function compareRules(a: PricingRuleBase, b: PricingRuleBase): number {
   return a.id < b.id ? -1 : 1;
 }
 
-/** Whether every non-empty field of `scope` matches the offer. */
-export function scopeMatches(scope: FeeScope, facts: OfferFacts, ruleId = "rule"): boolean {
+/** The "any of" lists of a scope, as `parseRuleScope` answers them. */
+export type ScopeLists = { readonly [K in ScopeListField]?: readonly string[] };
+
+/**
+ * Whether every non-empty list of `scope` holds one of the facts' values of its field ("any of"; codes compared
+ * without regard to case). An empty or missing list matches everything.
+ */
+export function listsMatch(
+  scope: ScopeLists,
+  lists: Readonly<Record<ScopeListField, ReadonlySet<string>>>,
+): boolean {
   for (const field of SCOPE_LIST_FIELDS) {
     const listed = scope[field];
     if (listed !== undefined && listed.length > 0) {
-      const values = facts.lists[field];
+      const values = lists[field];
       if (!listed.some((value) => values.has(normaliseCode(value)))) {
         return false;
       }
     }
+  }
+  return true;
+}
+
+/** Whether every non-empty field of `scope` matches the offer. */
+export function scopeMatches(scope: FeeScope, facts: OfferFacts, ruleId = "rule"): boolean {
+  if (!listsMatch(scope, facts.lists)) {
+    return false;
   }
   const brands = scope.cardBrands;
   if (brands !== undefined && brands.length > 0) {
@@ -189,7 +224,7 @@ export function matchingTravelerCount(
 const MAX_KEY_SHOWN = 64;
 
 /** A key of the stored scope for a reason: quoted and shortened. Scopes hold codes, never personal data. */
-function keyName(key: string): string {
+export function keyName(key: string): string {
   return JSON.stringify(key.length > MAX_KEY_SHOWN ? `${key.slice(0, MAX_KEY_SHOWN)}…` : key);
 }
 
@@ -197,8 +232,20 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function isListField(key: string): key is ScopeListField {
+/** Whether `key` is one of the "any of" list fields of a scope (`SCOPE_LIST_FIELDS`). */
+export function isScopeListField(key: string): key is ScopeListField {
   return (SCOPE_LIST_FIELDS as readonly string[]).includes(key);
+}
+
+/**
+ * One stored "any of" list of a scope as the engine evaluates it: an array of non-empty strings, each normalised to
+ * a code (`normaliseCode`), frozen; `null` when the value is not such an array.
+ */
+export function parseCodeList(field: unknown): readonly string[] | null {
+  if (!Array.isArray(field) || !field.every((item) => typeof item === "string" && item.trim() !== "")) {
+    return null;
+  }
+  return Object.freeze(field.map((item: string) => normaliseCode(item)));
 }
 
 function isAmountField(key: string): key is (typeof SCOPE_AMOUNT_FIELDS)[number] {
@@ -217,11 +264,12 @@ export function parseRuleScope(value: unknown, kind: "markup" | "fee"): ScopePar
   }
   const scope: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(value)) {
-    if (isListField(key) || (kind === "fee" && key === FEE_SCOPE_CARD_BRANDS)) {
-      if (!Array.isArray(field) || !field.every((item) => typeof item === "string" && item.trim() !== "")) {
+    if (isScopeListField(key) || (kind === "fee" && key === FEE_SCOPE_CARD_BRANDS)) {
+      const codes = parseCodeList(field);
+      if (codes === null) {
         return { ok: false, reason: `scope.${key} is not a list of codes` };
       }
-      scope[key] = Object.freeze(field.map((item: string) => normaliseCode(item)));
+      scope[key] = codes;
     } else if (isAmountField(key)) {
       if (field === null) {
         continue;
