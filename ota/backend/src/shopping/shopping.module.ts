@@ -6,6 +6,11 @@
 // 2026-11-29 (OBE-115): flights.search runs through the ingestion engine (`SupplyEngineModule`, src/supply/engine/),
 // the engine's first user, so the engine joins the API's module graph here; the upsell and the pricing keep calling
 // `AmadeusClient` of `AmadeusModule` until OBE-121 and OBE-120.
+//
+// 2026-11-29 (OBE-120): the pricing (flights.price, the re-price of checkout.complete, the later loads of a priced
+// offer) runs through the ingestion engine's Price action (`SupplyEngineModule`, src/supply/engine/), so the engine
+// joins the API's module graph here; the search and the upsell keep calling `AmadeusClient` of `AmadeusModule` until
+// OBE-115 and OBE-121 (the integrator keeps one import of the engine's module at the merge with OBE-115).
 import { Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { SupplyEngineModule } from "../supply/engine/supply-engine.module";

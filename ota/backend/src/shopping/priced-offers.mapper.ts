@@ -5,7 +5,12 @@
 // Request side: the stored Amadeus offers of the request become `data.flightOffers` verbatim, the card hints
 // `data.payments` (`bin` as the integer `binNumber`, offers as their Amadeus ids), the travellers `data.travelers`
 // (their ids must be the offers' traveller ids) and `fareRules` `data.additionalInformation.fareRules`; `include` and
-// `forceClass` go to the query (`buildPricingRequest`, `pricingIncludeOf`).
+// `forceClass` go to the query (`buildPricingRequest`, `pricingIncludeOf`). 2026-11-29 (OBE-120):
+// `buildPricingRequest`, with `PricingRequestProblem`, the helpers only it used and its unit tests, moved unchanged to
+// the Amadeus adapter's price-request.ts, which the adapter's price call uses (the ingestion engine's Price action).
+// `pricingQuery` and `AmadeusPricingRequest` stay here for checkout/ancillaries.service.ts and
+// bookings/booking-orchestrator.service.ts until OBE-130, and `PricingInputOffer` for supply/interface/offers.test.ts;
+// the adapter keeps its own copies.
 //
 // Storage side: `priced_offers.response` holds the Amadeus answer verbatim (data, included, dictionaries, warnings)
 // plus `velexis`, the pricing snapshot of OADR-0005 point 8 (`PricingSnapshot`): the owner, the include flags, the
@@ -79,7 +84,6 @@ type PricedOfferAmadeus = Schemas["PricedOfferAmadeus"];
 type MoneyAmount = Schemas["Money"];
 type PaymentBrand = Schemas["AmadeusPaymentBrand"];
 type ServiceName = Schemas["AmadeusServiceName"];
-type OfferPaymentCard = Schemas["OfferPaymentCard"];
 type AmadeusTraveler = Schemas["AmadeusTraveler"];
 type Warning = Schemas["Warning"];
 type Dictionaries = Schemas["Dictionaries"];
@@ -223,107 +227,6 @@ export interface AmadeusPricingRequest {
     }>;
     readonly travelers?: readonly AmadeusTraveler[];
     readonly additionalInformation: { readonly fareRules: boolean };
-  };
-}
-
-/** Why the request cannot be sent: a field error of the body, or offers Amadeus cannot price together. */
-export type PricingRequestProblem =
-  | { readonly kind: "validation"; readonly path: string; readonly code: string; readonly message: string }
-  | {
-      readonly kind: "combination";
-      readonly reason: "duplicate" | "travelers_mismatch";
-      readonly message: string;
-    };
-
-const sameMembers = (a: readonly string[], b: readonly string[]): boolean =>
-  a.length === b.length && [...a].sort().join("\u0000") === [...b].sort().join("\u0000");
-
-/**
- * The Amadeus request for `offers` (in the order of `offerIds`) and the body's card hints, travellers and `fareRules`
- * (default true), or the first problem: two offers with one Amadeus id cannot be told apart in `flightOfferIds`, the
- * offers must have the same travellers, a card's `offerIds` must name offers of the request, and a traveller's `id`
- * must be one of the offers' traveller ids, once.
- */
-export function buildPricingRequest(
-  offers: readonly PricingInputOffer[],
-  body: Pick<PricingRequest, "payments" | "travelers" | "fareRules">,
-): AmadeusPricingRequest | PricingRequestProblem {
-  const amadeusIds = new Map<string, string>();
-  for (const offer of offers) {
-    if ([...amadeusIds.values()].includes(offer.amadeusOfferId)) {
-      return {
-        kind: "combination",
-        reason: "duplicate",
-        message: "These offers cannot be priced together: price them one at a time.",
-      };
-    }
-    amadeusIds.set(offer.id, offer.amadeusOfferId);
-  }
-  const travelerIds = offers[0]?.travelerIds ?? [];
-  if (offers.some((offer) => !sameMembers(offer.travelerIds, travelerIds))) {
-    return {
-      kind: "combination",
-      reason: "travelers_mismatch",
-      message: "Offers priced together must be for the same travellers.",
-    };
-  }
-  const payments: Array<{ brand: string; binNumber?: number; flightOfferIds: string[] }> = [];
-  for (const [index, card] of (body.payments ?? []).entries()) {
-    const flightOfferIds: string[] = [];
-    for (const [position, offerId] of (card.offerIds ?? offers.map((offer) => offer.id)).entries()) {
-      const amadeusId = amadeusIds.get(offerId);
-      if (amadeusId === undefined) {
-        return {
-          kind: "validation",
-          path: `/payments/${index}/offerIds/${position}`,
-          code: "not_in_request",
-          message: "The card can only pay for offers of this request (offerIds).",
-        };
-      }
-      flightOfferIds.push(amadeusId);
-    }
-    payments.push(cardHint(card, flightOfferIds));
-  }
-  const seen = new Set<string>();
-  for (const [index, traveler] of (body.travelers ?? []).entries()) {
-    const id = traveler.id;
-    const problem =
-      id === undefined
-        ? { code: "required", message: "Each traveller needs the id of its traveller pricing." }
-        : seen.has(id)
-          ? { code: "duplicate", message: "Each traveller can be given once." }
-          : !travelerIds.includes(id)
-            ? {
-                code: "unknown_traveler",
-                message: "The id must be the travelerId of one of the offers' travellers.",
-              }
-            : undefined;
-    if (problem !== undefined) {
-      return { kind: "validation", path: `/travelers/${index}/id`, ...problem };
-    }
-    seen.add(id as string);
-  }
-  const travelers = body.travelers ?? [];
-  return {
-    data: {
-      type: "flight-offers-pricing",
-      flightOffers: offers.map((offer) => offer.payload),
-      ...(payments.length === 0 ? {} : { payments }),
-      ...(travelers.length === 0 ? {} : { travelers }),
-      additionalInformation: { fareRules: body.fareRules ?? true },
-    },
-  };
-}
-
-function cardHint(
-  card: OfferPaymentCard,
-  flightOfferIds: string[],
-): { brand: string; binNumber?: number; flightOfferIds: string[] } {
-  return {
-    brand: card.brand,
-    // The BIN is six digits (validated); Amadeus takes it as an integer. It is no amount.
-    ...(card.bin === undefined ? {} : { binNumber: Number.parseInt(card.bin, 10) }),
-    flightOfferIds,
   };
 }
 

@@ -10,30 +10,52 @@
 // asked for `amadeus` instead of the priced offer's supplier shows in the record. The service's collaborators are
 // doubles that answer what the flow needs; the insert of a new priced offer is refused, so a test stops there with
 // what would have been written.
+//
+// 2026-11-29 (OBE-120): the three calls of Flight Offers Price go through the ingestion engine, a real `SupplyEngine`
+// here with no hook bound, over a directory double that records the supplier of every adapter it is asked for (the
+// source the engine routes the call to) and answers the Amadeus adapter on a client double. A fresh answer
+// (flights.price, the re-price, a later load) is then read by the adapter of the source the engine routes to, not
+// through the look-up: where a test recorded that read in the look-up, it now records the routing to the same supplier
+// (an expected answer that changes by design, the lead's ruling T), and the reads of the stored answer stay as they
+// were. Offers of two fake sources (test/supply/fake-adapter.ts, read through the look-up with their own readers) are
+// refused before any adapter call (OBE-120 step 6).
 import { describe, expect, it, vi } from "vitest";
 import { amadeusFixtureBody } from "../../test/builders/bookings";
+import { FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
+import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
+import { NO_HOOK_BINDINGS, SupplyEngine, UnknownSourceError } from "../supply/engine";
+import type { StoredOfferReader } from "../supply/interface";
+import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
 import type * as Readers from "../supply/readers";
 import type { OfferRow } from "./offers.repository";
 import { SNAPSHOT_KEY, type PricingSnapshotV1, type PricingSnapshotV2 } from "./priced-offers.mapper";
 import type { PricedOfferRow } from "./priced-offers.repository";
 import { PricedOffersService } from "./priced-offers.service";
 
-/** The look-up's record: the supplier of every priced-offer reader asked for, in order. */
-const lookUp = vi.hoisted(() => ({ asked: [] as string[] }));
+/**
+ * The look-up's record: the supplier of every priced-offer reader asked for, in order; and the offer readers of the
+ * fake sources a test registers (OBE-120), which the look-up answers for their suppliers.
+ */
+const lookUp = vi.hoisted(() => ({
+  asked: [] as string[],
+  fakeOffers: new Map<string, StoredOfferReader>(),
+}));
 
 vi.mock("../supply/readers", async (importOriginal) => {
   const actual = await importOriginal<typeof Readers>();
   // `other`, a supplier without readers, is read with the Amadeus readers; every other supplier as the look-up reads it.
   const as = (supplier: string): string => (supplier === "other" ? actual.AMADEUS_SUPPLIER : supplier);
+  const offerReaderOf = (supplier: string) =>
+    lookUp.fakeOffers.get(supplier) ?? actual.offerReaderOf(as(supplier));
   return {
     ...actual,
     pricedOfferReaderOf: (supplier: string) => {
       lookUp.asked.push(supplier);
       return actual.pricedOfferReaderOf(as(supplier));
     },
-    offerReaderOf: (supplier: string) => actual.offerReaderOf(as(supplier)),
+    offerReaderOf,
     readStoredOffer: (row: { readonly supplier: string; readonly payload: unknown }) =>
-      actual.readStoredOffer({ ...row, supplier: as(row.supplier) }),
+      offerReaderOf(row.supplier).readOffer(row.payload),
     amadeusOfferReader: (supplier: string) => actual.amadeusOfferReader(as(supplier)),
   };
 });
@@ -148,15 +170,47 @@ function offerRow(supplier: string): OfferRow {
 
 class StopAtInsert extends Error {}
 
-/** The service with doubles of its collaborators, reading `row` and its offer; the insert of a new one stops. */
-function harness(row: PricedOfferRow, quoted: unknown = ANSWER) {
+/**
+ * The service with doubles of its collaborators, reading `row` and its offer (or `world.offers`); the insert of a new
+ * one stops. The engine is a real one over a directory double that records every supplier it is asked an adapter for
+ * (`routed`) and answers the Amadeus adapter on a client double whose Flight Offers Price answers `quoted`; with
+ * `world.adapters`, the adapter of those that serves the supplier, and no adapter (`UnknownSupplierError`) for any
+ * other.
+ */
+function harness(
+  row: PricedOfferRow,
+  quoted: unknown = ANSWER,
+  world: { readonly offers?: readonly OfferRow[]; readonly adapters?: readonly RegisteredAdapter[] } = {},
+) {
   lookUp.asked.length = 0;
   const insert = vi.fn((_trx: unknown, _source: unknown, _values: Record<string, unknown>) =>
     Promise.reject(new StopAtInsert("stop at the insert")),
   );
   const storeLoad = vi.fn(() => Promise.resolve(true));
-  const quoteAirOffers = vi.fn(() => Promise.resolve({ body: quoted, call: { durationMs: 1 } }));
-  const offer = offerRow(row.supplier);
+  const quoteAirOffers = vi.fn(() =>
+    Promise.resolve({ body: quoted, call: { supplierRequestId: null, durationMs: 1 } }),
+  );
+  const amadeus = new AmadeusAdapter({ quoteAirOffers } as never);
+  const routed: string[] = [];
+  const engine = new SupplyEngine(
+    {
+      sources: () => Promise.reject(new Error("Price reads no sources")),
+      adapter: (supplier: string) => {
+        routed.push(supplier);
+        if (world.adapters === undefined) {
+          return amadeus;
+        }
+        const adapter = world.adapters.find((registered) => registered.supplier === supplier);
+        if (adapter === undefined) {
+          throw new UnknownSupplierError(supplier);
+        }
+        return adapter;
+      },
+    },
+    NO_HOOK_BINDINGS,
+    { setContext: vi.fn(), error: vi.fn() } as never,
+  );
+  const offers = world.offers ?? [offerRow(row.supplier)];
   let sequence = 0;
   const service = new PricedOffersService(
     { run: (work: (trx: unknown) => unknown) => Promise.resolve(work({})) } as never,
@@ -171,11 +225,11 @@ function harness(row: PricedOfferRow, quoted: unknown = ANSWER) {
     } as never,
     {
       scope: () => "console",
-      readable: () => Promise.resolve([offer]),
+      readable: () => Promise.resolve([...offers]),
       minorUnits: () => Promise.resolve(2),
     } as never,
     {
-      offersByIds: () => Promise.resolve([offer]),
+      offersByIds: () => Promise.resolve([...offers]),
       searchOfferIds: () => Promise.resolve(new Map<string, string>()),
     } as never,
     {
@@ -192,12 +246,12 @@ function harness(row: PricedOfferRow, quoted: unknown = ANSWER) {
         }),
     } as never,
     { loadActiveRules: () => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] }) } as never,
-    { quoteAirOffers } as never,
+    engine,
     { now: () => NOW } as never,
     { newId: (prefix: string) => `${prefix}_${String((sequence += 1)).padStart(26, "0")}` } as never,
     { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() } as never,
   );
-  return { service, insert, storeLoad, quoteAirOffers };
+  return { service, insert, storeLoad, quoteAirOffers, routed };
 }
 
 /** The pricing snapshot of the values the refused insert would have written. */
@@ -227,40 +281,47 @@ describe("the reads of a stored priced offer", () => {
   });
 
   it("reads the warnings of the catalogue embedded at pricing by the priced offer's supplier [OBE-119 AC1]", async () => {
-    const { service, quoteAirOffers } = harness(pricedRow(OTHER, snapshotV2(["bags", "other-services"])));
+    const { service, quoteAirOffers, routed } = harness(
+      pricedRow(OTHER, snapshotV2(["bags", "other-services"])),
+    );
 
     const catalogue = await service.ancillaries(PRICED_ID);
 
     expect(catalogue.pricedOfferId).toBe(PRICED_ID);
     expect(quoteAirOffers).not.toHaveBeenCalled();
+    expect(routed).toEqual([]);
     // The stored answer once for its offers, once for the catalogue's warnings.
     expect(lookUp.asked).toEqual([OTHER, OTHER]);
   });
 
-  it("reads a later ancillary load's answer by the priced offer's supplier [OBE-119 AC1]", async () => {
-    const { service, quoteAirOffers, storeLoad } = harness(pricedRow(OTHER, snapshotV2([])));
+  it("reads a later ancillary load's answer by the priced offer's supplier [OBE-119 AC1, OBE-120 AC1]", async () => {
+    const { service, quoteAirOffers, storeLoad, routed } = harness(pricedRow(OTHER, snapshotV2([])));
 
     const catalogue = await service.ancillaries(PRICED_ID);
 
     expect(quoteAirOffers).toHaveBeenCalledOnce();
     expect(storeLoad).toHaveBeenCalledOnce();
     expect(catalogue.checkedBags.length).toBeGreaterThan(0);
-    expect(lookUp.asked).toEqual([OTHER, OTHER]);
+    // The stored answer through the look-up; the load's answer by the adapter of the priced offer's source (OBE-120).
+    expect(lookUp.asked).toEqual([OTHER]);
+    expect(routed).toEqual([OTHER]);
   });
 
-  it("reads a later fare-rules load's answer by the priced offer's supplier, keyed by the offer's reference [OBE-119 AC1]", async () => {
+  it("reads a later fare-rules load's answer by the priced offer's supplier, keyed by the offer's reference [OBE-119 AC1, OBE-120 AC1]", async () => {
     const fareRules = { rules: [{ category: "REFUND", notApplicable: true }] };
     const quoted = {
       ...ANSWER,
       data: { ...(ANSWER["data"] as object), flightOffers: [{ ...PAYLOAD, fareRules }] },
     };
-    const { service, quoteAirOffers, storeLoad } = harness(pricedRow(OTHER, snapshotV2([])), quoted);
+    const { service, quoteAirOffers, storeLoad, routed } = harness(pricedRow(OTHER, snapshotV2([])), quoted);
 
     const rules = await service.fareRules(PRICED_ID);
 
     expect(quoteAirOffers).toHaveBeenCalledOnce();
     expect(rules.pricedOfferId).toBe(PRICED_ID);
-    expect(lookUp.asked).toEqual([OTHER, OTHER]);
+    // The stored answer through the look-up; the load's answer by the adapter of the priced offer's source (OBE-120).
+    expect(lookUp.asked).toEqual([OTHER]);
+    expect(routed).toEqual([OTHER]);
     const [, , kind, load] = (storeLoad.mock.calls[0] ?? []) as unknown as [unknown, unknown, string, string];
     expect(kind).toBe("fareRules");
     expect((JSON.parse(load) as { fareRules: object }).fareRules).toEqual({
@@ -273,12 +334,15 @@ describe("the reads of a stored priced offer", () => {
 });
 
 describe("the writes of a new priced offer", () => {
-  it("reads flights.price's answer by the supplier of the offers it prices, and writes version 1 [OBE-119 AC1, AC2]", async () => {
-    const { service, insert } = harness(pricedRow(OTHER, snapshotV1([])));
+  it("reads flights.price's answer by the supplier of the offers it prices, and writes version 1 [OBE-119 AC1, AC2, OBE-120 AC1]", async () => {
+    const { service, insert, quoteAirOffers, routed } = harness(pricedRow(OTHER, snapshotV1([])));
 
     await expect(service.price({ body: { offerIds: [OFFER_ID] } })).rejects.toBeInstanceOf(StopAtInsert);
 
-    expect(lookUp.asked).toEqual([OTHER]);
+    // The answer is read by the adapter of the offers' source, the engine's routing (OBE-120), not through the look-up.
+    expect(routed).toEqual([OTHER]);
+    expect(quoteAirOffers).toHaveBeenCalledOnce();
+    expect(lookUp.asked).toEqual([]);
     expect(writtenSnapshot(insert)).toMatchObject({
       version: 1,
       offers: [{ offerId: OFFER_ID, amadeusOfferId: String(PAYLOAD["id"]) }],
@@ -288,15 +352,25 @@ describe("the writes of a new priced offer", () => {
     );
   });
 
-  it("reads a re-price's answer and warnings by the priced offer's supplier, and writes version 1 [OBE-119 AC1, AC2]", async () => {
-    const { service, insert } = harness(pricedRow(OTHER, snapshotV2([])));
+  it("reads a re-price's answer and warnings by the priced offer's supplier, and writes version 1 [OBE-119 AC1, AC2, OBE-120 AC1]", async () => {
+    const { service, insert, quoteAirOffers, routed } = harness(pricedRow(OTHER, snapshotV2([])));
 
     await expect(
       service.repriceForCheckout({ pricedOfferId: PRICED_ID, bookingId: "bkg_01JA4CE5H8K1M4P7R0T3V6Y9B2" }),
     ).rejects.toBeInstanceOf(StopAtInsert);
 
-    // The stored priced offer, the answer's warnings, then the answer the new priced offer is stored from.
-    expect(lookUp.asked).toEqual([OTHER, OTHER, OTHER]);
+    // The stored priced offer through the look-up; the answer, its warnings and what the new priced offer is stored
+    // from by the adapter of the priced offer's source, the engine's routing (OBE-120).
+    expect(lookUp.asked).toEqual([OTHER]);
+    expect(routed).toEqual([OTHER]);
+    // The call log row of the re-price names the booking, as before the engine.
+    expect(quoteAirOffers).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: "checkout.complete",
+        bookingId: "bkg_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+      }),
+      expect.anything(),
+    );
     expect(writtenSnapshot(insert)).toMatchObject({
       version: 1,
       offers: [{ offerId: OFFER_ID, amadeusOfferId: String(PAYLOAD["id"]) }],
@@ -331,5 +405,100 @@ describe("the writes of a new priced offer", () => {
       offers: [{ offerId: OFFER_ID, amadeusOfferId: String(PAYLOAD["id"]) }],
       extras: { extras: [], feeLines: [] },
     });
+  });
+});
+
+describe("offers of more than one supply source", () => {
+  it("refuses offers of two fake sources with 422 OFFER_COMBINATION_INVALID, different_source, before any adapter call [OBE-120 AC3]", async () => {
+    const a = new FakeAdapter({ supplier: "fake-a" });
+    const b = new FakeAdapter({ supplier: "fake-b" });
+    lookUp.fakeOffers.set(a.supplier, a.readers.offer);
+    lookUp.fakeOffers.set(b.supplier, b.readers.offer);
+    try {
+      const rowOf = (adapter: FakeAdapter, id: string): OfferRow => {
+        const offer = fakeOffer();
+        return {
+          ...offerRow(adapter.supplier),
+          id,
+          payload: adapter.payloadOf(offer),
+          amadeusOfferId: offer.supplierOfferRef,
+        };
+      };
+      const first = rowOf(a, OFFER_ID);
+      const second = rowOf(b, "off_01JA4CE5H8K1M4P7R0T3V6Y9C3");
+      const { service, quoteAirOffers, routed, insert } = harness(pricedRow(OTHER, snapshotV1([])), ANSWER, {
+        offers: [first, second],
+        adapters: [a, b],
+      });
+
+      await expect(service.price({ body: { offerIds: [first.id, second.id] } })).rejects.toMatchObject({
+        code: "OFFER_COMBINATION_INVALID",
+        status: 422,
+        details: { offerIds: [first.id, second.id], reason: "different_source" },
+      });
+
+      // Refused in step 1: the engine was asked for no adapter, and no adapter got a call.
+      expect(routed).toEqual([]);
+      expect(a.calls).toEqual([]);
+      expect(b.calls).toEqual([]);
+      expect(quoteAirOffers).not.toHaveBeenCalled();
+      expect(insert).not.toHaveBeenCalled();
+    } finally {
+      lookUp.fakeOffers.clear();
+    }
+  });
+
+  it("prices offers of one fake source through that source's adapter, the source of their rows [OBE-120 AC1]", async () => {
+    const a = new FakeAdapter({ supplier: "fake-a" });
+    lookUp.fakeOffers.set(a.supplier, a.readers.offer);
+    try {
+      const offer = fakeOffer();
+      const row: OfferRow = {
+        ...offerRow(a.supplier),
+        payload: a.payloadOf(offer),
+        amadeusOfferId: offer.supplierOfferRef,
+      };
+      a.scriptPrice({ outcome: "sold_out" });
+      const { service, quoteAirOffers, routed } = harness(pricedRow(OTHER, snapshotV1([])), ANSWER, {
+        offers: [row],
+        adapters: [a],
+      });
+
+      // The fake's outcome answers its error, as an outcome of the Amadeus adapter answers today's.
+      await expect(service.price({ body: { offerIds: [row.id] } })).rejects.toMatchObject({
+        code: "SOLD_OUT",
+      });
+
+      expect(routed).toEqual([a.supplier]);
+      expect(a.calls).toMatchObject([
+        { action: "price.send", outcome: "sold_out", query: { offers: [{ id: row.id }] } },
+      ]);
+      expect(quoteAirOffers).not.toHaveBeenCalled();
+    } finally {
+      lookUp.fakeOffers.clear();
+    }
+  });
+
+  it("refuses a source without an adapter before any call: the engine's unknown-source-refused [OBE-120 AC1]", async () => {
+    // The offers' and the priced offer's supplier `other` is read through the look-up, but no adapter serves it.
+    for (const call of ["price", "reprice", "load"] as const) {
+      const { service, quoteAirOffers, routed, insert } = harness(pricedRow(OTHER, snapshotV2([])), ANSWER, {
+        adapters: [],
+      });
+      const asked =
+        call === "price"
+          ? service.price({ body: { offerIds: [OFFER_ID] } })
+          : call === "reprice"
+            ? service.repriceForCheckout({
+                pricedOfferId: PRICED_ID,
+                bookingId: "bkg_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+              })
+            : service.ancillaries(PRICED_ID);
+
+      await expect(asked, call).rejects.toBeInstanceOf(UnknownSourceError);
+      expect(routed, call).toEqual([OTHER]);
+      expect(quoteAirOffers, call).not.toHaveBeenCalled();
+      expect(insert, call).not.toHaveBeenCalled();
+    }
   });
 });

@@ -3,7 +3,9 @@
 // ancillary catalogue, the fare rules and the customer- and console-scope answers. The tests of the reading of the
 // answer (`readPricingReply`, `confirmedOffersOf`) moved with it to the Amadeus adapter's priced-offer-reader.test.ts
 // (OBE-119); the answers here are read with that reader, and the offers of a priced offer are named by their supplier
-// offer reference. The pricing snapshot is read in version 1 and version 2 and written in version 1 (OBE-119).
+// offer reference. The pricing snapshot is read in version 1 and version 2 and written in version 1 (OBE-119). The
+// tests of `buildPricingRequest` moved with it to the adapter's price-request.test.ts, their assertions unchanged
+// (OBE-120); the request's `include` and query stay here.
 import { describe, expect, it } from "vitest";
 import { Money, type FeeLine } from "../pricing/pricing.types";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
@@ -13,7 +15,6 @@ import {
   ancillaryCatalogueOf,
   ancillaryOptionKeys,
   bookingRequirementsOf,
-  buildPricingRequest,
   creditCardFeesOf,
   earliestTicketingDate,
   fareRuleSetOf,
@@ -133,82 +134,6 @@ const FEES = [
 ];
 
 describe("the pricing request", () => {
-  const offers = [
-    { id: "off_a", amadeusOfferId: "1", payload: { id: "1" }, travelerIds: ["1", "2"] },
-    { id: "off_b", amadeusOfferId: "4", payload: { id: "4" }, travelerIds: ["2", "1"] },
-  ];
-
-  it("sends the stored offers verbatim with the card hints, travellers and fareRules", () => {
-    const request = buildPricingRequest(offers, {
-      payments: [
-        { brand: "VISA", bin: "411111" },
-        { brand: "MASTERCARD", offerIds: ["off_b"] },
-      ],
-      travelers: [{ id: "2", dateOfBirth: "2015-01-01" }],
-    });
-
-    expect(request).toEqual({
-      data: {
-        type: "flight-offers-pricing",
-        flightOffers: [{ id: "1" }, { id: "4" }],
-        payments: [
-          { brand: "VISA", binNumber: 411111, flightOfferIds: ["1", "4"] },
-          { brand: "MASTERCARD", flightOfferIds: ["4"] },
-        ],
-        travelers: [{ id: "2", dateOfBirth: "2015-01-01" }],
-        additionalInformation: { fareRules: true },
-      },
-    });
-    expect(buildPricingRequest(offers.slice(0, 1), { fareRules: false })).toEqual({
-      data: {
-        type: "flight-offers-pricing",
-        flightOffers: [{ id: "1" }],
-        additionalInformation: { fareRules: false },
-      },
-    });
-  });
-
-  it("refuses cards and travellers that are not the request's, offers it cannot tell apart and other travellers", () => {
-    expect(buildPricingRequest(offers, { payments: [{ brand: "VISA", offerIds: ["off_c"] }] })).toMatchObject(
-      {
-        kind: "validation",
-        path: "/payments/0/offerIds/0",
-        code: "not_in_request",
-      },
-    );
-    expect(buildPricingRequest(offers, { travelers: [{ id: "3" }] })).toMatchObject({
-      kind: "validation",
-      path: "/travelers/0/id",
-      code: "unknown_traveler",
-    });
-    expect(buildPricingRequest(offers, { travelers: [{ id: "1" }, { id: "1" }] })).toMatchObject({
-      path: "/travelers/1/id",
-      code: "duplicate",
-    });
-    expect(buildPricingRequest(offers, { travelers: [{ dateOfBirth: "2015-01-01" }] })).toMatchObject({
-      path: "/travelers/0/id",
-      code: "required",
-    });
-    expect(
-      buildPricingRequest(
-        [
-          offers[0] as (typeof offers)[number],
-          { ...(offers[1] as (typeof offers)[number]), amadeusOfferId: "1" },
-        ],
-        {},
-      ),
-    ).toMatchObject({ kind: "combination", reason: "duplicate" });
-    expect(
-      buildPricingRequest(
-        [
-          offers[0] as (typeof offers)[number],
-          { ...(offers[1] as (typeof offers)[number]), travelerIds: ["1"] },
-        ],
-        {},
-      ),
-    ).toMatchObject({ kind: "combination", reason: "travelers_mismatch" });
-  });
-
   it("asks for the request's include in the specification's order, or for the operation's defaults", () => {
     expect(pricingIncludeOf({ include: ["detailed-fare-rules", "bags"] }, true)).toEqual([
       "bags",

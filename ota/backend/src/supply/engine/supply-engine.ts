@@ -54,6 +54,19 @@
 // DEFAULT_SEARCH_DEADLINE_MS (30 s) and the engine's own `timed_out` at the deadline; `elapsedMs`; `searchFailureOf`
 // with the error of the first failing source and `424 SUPPLIER_NOT_CONFIGURED` when no source was called;
 // `SearchSupplement`, `OneWayCombinationRefs` and `RankedOffer`.
+//
+// Price through the engine (OBE-120; plan §4.1, plan key E2-13): flights.price, the re-price of checkout.complete and
+// the later loads of a priced offer (priced-offers.service.ts) call `price` with the source they read from the offer or
+// priced offer rows, so a row without a known source is refused before any hook or call (`unknown-source-refused`). The
+// caller refuses offers of more than one source before it calls the engine: Price has one source.
+//   - What a Price answer carries beside the interface's members (`PriceSupplement`: the request as the source sent it,
+//     which the priced offer stores) is passed on, through the post-action hooks too.
+//   - The context may name the booking a re-price belongs to (`PriceCallContext`), which the adapter writes into the
+//     call log row as before the engine; the engine reads no more of it than of the rest of the context.
+//   - The engine gives Price no deadline of its own: the adapter's (for Amadeus the client's timeout) applies.
+// Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it:
+// `PriceSupplement` and its member `storedRequest`, `PriceAnswer`, `PriceCallContext` with `bookingId`, and no deadline
+// of the engine's own for Price.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -211,6 +224,21 @@ export type SearchAnswer =
       /** The merged offers after the post-merge hooks. */
       readonly offers: readonly MergedOffer[];
     };
+
+/**
+ * What a source's Price answer may carry beside the interface's members (see the file header): the request as the
+ * source sent it, redacted, which the priced offer stores. Opaque to the engine, which passes it on; an adapter that
+ * stores none leaves it out.
+ */
+export interface PriceSupplement {
+  readonly storedRequest?: unknown;
+}
+
+/** The answer of Price: an outcome of the interface, with the supplement a priced answer may carry. */
+export type PriceAnswer = PriceCallResult & PriceSupplement;
+
+/** The context of a Price call: the interface's, and the booking a re-price belongs to (see the file header). */
+export type PriceCallContext = SupplyCallContext & { readonly bookingId?: string | undefined };
 
 /** The answer of a booking action's step, and of the action. */
 export interface BookingAnswer<A extends BookingAction> {
@@ -605,7 +633,7 @@ export class SupplyEngine {
   // ---- Price -----------------------------------------------------------------------------------------------------
 
   /** Price (and re-price): the source of the offers' rows, its pre-action and post-action hooks. */
-  async price(context: SupplyCallContext, row: RowSource, query: PriceQuery): Promise<PriceCallResult> {
+  async price(context: PriceCallContext, row: RowSource, query: PriceQuery): Promise<PriceAnswer> {
     const { source, adapter } = routeByRow(this.directory, row);
     const { price } = adapter as RegisteredAdapter & EngineCalls;
     if (typeof price?.send !== "function") {
@@ -621,7 +649,7 @@ export class SupplyEngine {
       return { outcome: closedPrice(pre.kind), error: pre.error, call: null };
     }
 
-    const result = await price.send(context, query);
+    const result: PriceAnswer = await price.send(context, query);
     if (!isOutcomeOf("price", result.outcome)) {
       throw new Error(`The price call of ${JSON.stringify(source.supplier)} answered no price outcome`);
     }

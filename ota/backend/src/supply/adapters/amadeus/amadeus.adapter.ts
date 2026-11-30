@@ -1,7 +1,7 @@
 // The Amadeus adapter (OBE-112; multi-supplier plan §4.2, ADR-0030 items 1 and 13, OADR-0019 items 1 and 9): the class
 // that implements the supplier interface of src/supply/interface/ for Amadeus. It started with its declaration only: the
 // supplier it serves and its capabilities. Its readers (OBE-118) and its calls (phases D and E of the plan) join it
-// later, each from a file of its own in this folder; its search call joined with OBE-115 ("Search" below). Like every file of the folder it imports no business module
+// later, each from a file of its own in this folder; its search call joined with OBE-115 ("Search" below) and its price call with OBE-120 ("Price" below). Like every file of the folder it imports no business module
 // (`shopping`, `checkout`, `bookings`, `payments`, `console`, `pricing`; X-060 step 2), only the interface.
 //
 // The declaration states what the code does today, one value per row of plan §4.2, with the code behind each value
@@ -72,9 +72,35 @@
 // Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it:
 // the class `AmadeusSearchCall`, the names of the supplement, the deadline as the client's timeout of the operation,
 // and `SUPPLIER_TIMEOUT` as the one error that answers `timed_out`.
+//
+// Price (OBE-120; plan §4.1, plan key E2-13). The adapter gets its price call, `AmadeusPriceCall` of price-call.ts, and
+// with it its one constructor parameter, the client (`AmadeusModule`'s `AmadeusClient`). The engine
+// (src/supply/engine/) calls it for flights.price, for the re-price of checkout.complete and for the later loads of
+// flights.getAncillaries and flights.getFareRules; no business module does.
+//   - The request is built as before the engine: `buildPricingRequest` (price-request.ts, moved there from
+//     shopping/priced-offers.mapper.ts) from the query's offers (the stored payloads, each offer's supplier offer
+//     reference being its Amadeus id) and the body's card hints, travellers and `fareRules`; `include` and `forceClass`
+//     go to the query. A request it cannot build answers `refused` with today's error (`422 OFFER_COMBINATION_INVALID`
+//     with `duplicate` or `travelers_mismatch`, `400 VALIDATION_FAILED` at the field), and nothing is sent.
+//   - Then Flight Offers Price (`quoteAirOffers`) with the call's ids: the booking's for a re-price, the search's
+//     otherwise, so the call's `supplier_requests` row is linked as before. A client error is the outcome, with the
+//     error of today: `sold_out` for `409 SOLD_OUT`, `unavailable` for a `5xx` and `429 RATE_LIMITED`, `refused` for
+//     any other (`failedPrice`); any other error is a defect and is thrown.
+//   - An answer is read by the adapter's priced-offer reader (priced-offer-reader.ts): `priced` with the confirmed
+//     offers in the order of the query and the answer to store, redacted; an answer that does not confirm every offer,
+//     once and in its currency, is `unavailable` with today's `502 SUPPLIER_ERROR`. Beside the interface's members a
+//     priced answer carries the request as sent, redacted, which the priced offer stores (`AmadeusPriceSupplement`).
+//   - The engine gives Price no deadline of its own: the client's timeout of Flight Offers Price (limits.ts) applies,
+//     as before the engine.
+// Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it:
+// the class `AmadeusPriceCall`, the file's name, the supplement and its member `storedRequest`, the answer's type
+// (`AmadeusPriceAnswer`), the booking id on the call's context (`AmadeusPriceContext`), the outcome of each client error
+// (`failedPrice`), an answer that does not confirm every offer as `unavailable`, and the client's timeout as Price's
+// only deadline.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";
+import { AmadeusPriceCall } from "./price-call";
 import { AmadeusSearchCall } from "./search-call";
 import type { AmadeusSearchRequest } from "./search-request";
 
@@ -90,17 +116,19 @@ export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
   servicing: Object.freeze({ cancel: "api", void: "api", refund: "request", change: "none" }),
 });
 
-/** The Amadeus adapter: its declaration and its search call (see the file header). */
+/** The Amadeus adapter: its declaration, its search call and its price call (see the file header). */
 @Injectable()
 export class AmadeusAdapter implements Pick<
   SupplierAdapter<AmadeusSearchRequest>,
-  "supplier" | "capabilities" | "search"
+  "supplier" | "capabilities" | "search" | "price"
 > {
   readonly supplier = AMADEUS_SUPPLIER;
   readonly capabilities = AMADEUS_CAPABILITIES;
   readonly search: AmadeusSearchCall;
+  readonly price: AmadeusPriceCall;
 
   constructor(private readonly client: AmadeusClient) {
     this.search = new AmadeusSearchCall(this.client);
+    this.price = new AmadeusPriceCall(this.client);
   }
 }

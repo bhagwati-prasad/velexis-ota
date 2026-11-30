@@ -52291,9 +52291,9 @@ x-error-catalogue:
     status: 422
     description: >-
       The offers passed together cannot be priced or upsold together: they come from different searches or environments,
-      their traveller lists differ, more than one non-one-way offer was combined, or the one-way offers do not form a
-      valid combination (see details.offerIds and details.reason = different_search | travelers_mismatch |
-      not_combinable | duplicate).
+      or (pricing only) from different supply sources, their traveller lists differ, more than one non-one-way offer was
+      combined, or the one-way offers do not form a valid combination (see details.offerIds and details.reason =
+      different_search | different_source | travelers_mismatch | not_combinable | duplicate).
   ANCILLARY_NOT_AVAILABLE:
     status: 422
     description: >-

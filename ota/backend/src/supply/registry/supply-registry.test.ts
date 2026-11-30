@@ -20,6 +20,7 @@ import {
 import { AMADEUS_CAPABILITIES, AmadeusAdapter } from "../adapters/amadeus/amadeus.adapter";
 import { AmadeusClient } from "../adapters/amadeus/amadeus.client";
 import { AmadeusModule } from "../adapters/amadeus/amadeus.module";
+import { AmadeusPriceCall } from "../adapters/amadeus/price-call";
 import { parseAmadeusConnection } from "../adapters/amadeus/connection-resolver";
 import { SupplyModule } from "../supply.module";
 import {
@@ -33,8 +34,9 @@ import {
 const OFFICE = "NCE1A0955";
 
 /**
- * A fake of the Amadeus client, the adapter's one constructor parameter (OBE-115): the registry never calls it, and a
- * call that reached it would fail.
+ * A fake of the Amadeus client, the adapter's one constructor parameter (OBE-115 and OBE-120: its search call and its
+ * price call take it): the registry never calls it, and a call to Amadeus that reached it would fail. The search call
+ * reads only the timeout of its operations (`timeoutMsOf`), when the engine asks for its deadline.
  */
 function fakeAmadeusClient(): AmadeusClient {
   return { timeoutMsOf: () => 30_000 } as unknown as AmadeusClient;
@@ -394,7 +396,8 @@ describe("capabilities", () => {
 describe("SupplyModule", () => {
   /**
    * SupplyModule's own providers, on a context whose platform cache and read and Amadeus client are fakes (no
-   * PostgreSQL, Redis or Amadeus): since OBE-115 the Amadeus adapter takes the client, which AmadeusModule exports.
+   * PostgreSQL, Redis or Amadeus): since OBE-115 and OBE-120 the Amadeus adapter takes the client, which AmadeusModule
+   * exports.
    */
   async function contextOfSupplyProviders() {
     const providers = Reflect.getMetadata("providers", SupplyModule) as Provider[];
@@ -437,6 +440,21 @@ describe("SupplyModule", () => {
     try {
       const adapter = app.get(AmadeusAdapter);
       expect(adapter.search.deadlineMs).toBe(30_000);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("[OBE-120] imports AmadeusModule, whose client the Amadeus adapter's price call takes", async () => {
+    const imports = Reflect.getMetadata("imports", SupplyModule) as unknown[];
+    expect(imports).toContain(AmadeusModule);
+    const app = await contextOfSupplyProviders();
+    try {
+      const adapter = app.get(AmadeusAdapter);
+      expect(adapter.price).toBeInstanceOf(AmadeusPriceCall);
+      // The client the price call takes is the one of the context (AmadeusModule's in the app).
+      expect((adapter as unknown as { client: unknown }).client).toBe(app.get(AmadeusClient));
+      expect((adapter.price as unknown as { client: unknown }).client).toBe(app.get(AmadeusClient));
     } finally {
       await app.close();
     }

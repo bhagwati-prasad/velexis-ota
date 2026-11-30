@@ -16,6 +16,12 @@
 // constructor parameter; so this module imports `AmadeusModule` (src/supply/adapters/amadeus/amadeus.module.ts), which
 // exports the client. That makes no import cycle: `AmadeusModule` imports only `TenancyModule.forApi()`. The engine
 // joins the API's module graph through `ShoppingModule`, flights.search being its first user.
+//
+// 2026-11-29 (OBE-120): the Amadeus adapter has its price call, which calls Amadeus through `AmadeusClient`, its one
+// constructor parameter; so this module imports `AmadeusModule` (src/supply/adapters/amadeus/amadeus.module.ts), which
+// exports the client, as OBE-115 does for the search call (the integrator keeps one constructor and one import). That
+// makes no import cycle: `AmadeusModule` imports only `TenancyModule.forApi()`. The engine joins the API's module graph
+// through `ShoppingModule`, whose pricing goes through it.
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";

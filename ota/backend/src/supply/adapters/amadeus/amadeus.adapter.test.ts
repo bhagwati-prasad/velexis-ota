@@ -2,6 +2,7 @@
 // capability table, each the value of today's code that the file header names; the checks below read that code's facts
 // where they are data (the OTA document, the route-parity list). And no file of the adapters imports a business module
 // (X-060 step 2). The search call that the adapter has since OBE-115 has its own tests (search-call.test.ts).
+// The price call that the adapter has since OBE-120 has its own tests (price-call.test.ts).
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
@@ -21,6 +22,7 @@ import {
 } from "../../interface";
 import { AMADEUS_CAPABILITIES, AMADEUS_SUPPLIER, AmadeusAdapter } from "./amadeus.adapter";
 import type { AmadeusClient } from "./amadeus.client";
+import { AmadeusPriceCall } from "./price-call";
 import { AmadeusSearchCall } from "./search-call";
 
 /** The business modules of the OTA backend (X-060 step 2), which no adapter file imports. */
@@ -44,9 +46,23 @@ describe("the Amadeus adapter", () => {
     expect(AMADEUS_SUPPLIER).toBe("amadeus");
     expect(adapter.supplier).toBe(AMADEUS_SUPPLIER);
     expect(adapter.capabilities).toBe(AMADEUS_CAPABILITIES);
-    // OBE-112's declaration, the client (the one constructor parameter) and the search call: nothing else yet.
-    expect(Object.keys(adapter).sort()).toEqual(["capabilities", "client", "search", "supplier"]);
+    // OBE-112's declaration, the client (the one constructor parameter), the search call and the price call: nothing
+    // else yet (since the merge of OBE-115 and OBE-120).
+    expect(Object.keys(adapter).sort()).toEqual(["capabilities", "client", "price", "search", "supplier"]);
     expect(adapter.search).toBeInstanceOf(AmadeusSearchCall);
+  });
+
+  it("serves the supplier `amadeus` with its declaration and, since OBE-120, its price call on the client", () => {
+    const client = {} as unknown as AmadeusClient;
+    const adapter = new AmadeusAdapter(client);
+
+    expect(AMADEUS_SUPPLIER).toBe("amadeus");
+    expect(adapter.supplier).toBe(AMADEUS_SUPPLIER);
+    expect(adapter.capabilities).toBe(AMADEUS_CAPABILITIES);
+    // OBE-112's declaration, the client (the one constructor parameter), the search call and the price call: nothing
+    // else yet (since the merge of OBE-115 and OBE-120).
+    expect(Object.keys(adapter).sort()).toEqual(["capabilities", "client", "price", "search", "supplier"]);
+    expect(adapter.price).toBeInstanceOf(AmadeusPriceCall);
   });
 
   it("declares a value for every row of plan §4.2, each one of the row's values", () => {

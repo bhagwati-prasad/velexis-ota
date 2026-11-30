@@ -42,13 +42,30 @@
 // with extras is priced again with them instead (FIX-W22): the orchestrator sends the base priced offer's offers with
 // the same `additionalServices` as checkout.setAncillaries and stores the answer with `storeServicesPricing`, so the
 // new priced offer, the totals and the order keep the extras.
+//
+// 2026-11-29 (OBE-120; multi-supplier plan §4.1, plan key E2-13; ADR-0030 items 1, 4 and 13, OADR-0019 item 8): the
+// three calls of Flight Offers Price (flights.price, repriceForCheckout and the later loads, `reload`) go through the
+// ingestion engine's Price action (src/supply/engine/ `SupplyEngine.price`), and this file imports nothing from
+// src/supply/adapters/ (X-060). Each call names the source it read from its rows: flights.price the offers' supplier, a
+// re-price and a load the priced offer's own; a row whose supplier has no adapter is refused before any call
+// (`unknown-source-refused`, an internal error, `500`). The engine runs the hooks of Price (none is bound yet,
+// `NO_HOOK_BINDINGS`) and the Amadeus adapter's price call builds the request as before (`buildPricingRequest`, which
+// moved to the adapter's price-request.ts), sends it, reads the answer and answers an outcome with today's error:
+// `priced` is stored as before; `sold_out`, `refused` and `unavailable` answer their error (`409 SOLD_OUT`, the
+// request's `422 OFFER_COMBINATION_INVALID` or `400 VALIDATION_FAILED`, the client's errors, `502 SUPPLIER_ERROR` for
+// an answer that does not confirm the offers), and for a load `sold_out` is `410 OFFER_EXPIRED` as before. Step 1 of
+// flights.price also refuses offers of more than one supply source (`422 OFFER_COMBINATION_INVALID`, `details.reason`
+// `different_source`), after `different_search` and before any supplier call. With no hook bound nothing adjusts a
+// price, so the stored answer and the priced offer's amounts are the supplier's, as before. A call gets no deadline of
+// its own: its signal is never aborted, and the client's timeout of Flight Offers Price applies, as before the engine.
+// Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it:
+// the refusal's message, the refusal after `different_search` and by the rows' `supplier`, a load's answer that does
+// not confirm the offers answered as `502 SUPPLIER_ERROR` like flights.price's, and no deadline of Price's own.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import { PinoLogger } from "nestjs-pino";
-import { AmadeusClient, type AmadeusResponse } from "../supply/adapters/amadeus/amadeus.client";
-import type { AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import { priceOffer } from "../pricing/pricing-engine";
@@ -81,13 +98,11 @@ import { OffersService, offerDictionaries, parsedOfferOf, toOfferResponse } from
 import {
   ancillaryCatalogueOf,
   ancillaryOptionKeys,
-  buildPricingRequest,
   earliestTicketingDate,
   fareRuleSetOf,
   keptOptionIds,
   pricedOfferExpiry,
   pricingIncludeOf,
-  pricingQuery,
   snapshotOf,
   SNAPSHOT_KEY,
   storedSnapshotOf,
@@ -118,6 +133,8 @@ import {
   SearchesService,
   type AmadeusDictionaries,
 } from "./searches.service";
+import { SupplyEngine, type PriceAnswer, type PriceCallContext } from "../supply/engine";
+import type { NeutralPricedOffer, NeutralPricingReply, PriceOffer, PriceQuery } from "../supply/interface";
 import { pricedOfferReaderOf } from "../supply/readers";
 
 /** The input of flights.price. */
@@ -182,16 +199,39 @@ function mergeDictionaries(a: AmadeusDictionaries, b: AmadeusDictionaries): Amad
 
 const distinct = <T>(values: Iterable<T>): T[] => [...new Set(values)];
 
+/** The engine's priced answer: the confirmed offers, the answer to store and the request as sent (OBE-120). */
+type Priced = Extract<PriceAnswer, { outcome: "priced" }> & { readonly pricedOffer: NeutralPricedOffer };
+
+/** The priced answer of the engine's Price action, or its error: `sold_out`, `refused` and `unavailable` carry it. */
+function pricedOf(result: PriceAnswer): Priced {
+  if (result.outcome !== "priced") {
+    throw result.error;
+  }
+  return result;
+}
+
+/** A stored offer as the engine's Price action takes it: its id, reference, payload, travellers and currency. */
+function priceOfferOf(row: OfferRow): PriceOffer {
+  return {
+    id: row.id,
+    supplierOfferRef: row.amadeusOfferId,
+    payload: row.payload,
+    travelerIds: parsedOfferOf(row).travelerPricings.map((pricing) => pricing.travelerId),
+    currency: row.currency,
+  };
+}
+
 /** The checked input of a pricing. */
 interface PreparedPricing {
   /** The offers in the order of `offerIds`. */
   readonly offers: readonly OfferRow[];
   /**
-   * The supplier of the priced offer, whose priced-offer reader reads the answer (OBE-119): the offers' supplier for
-   * flights.price, the priced offer's own for a re-price.
+   * The supplier of the priced offer, whose adapter the engine routes the call to and whose reader reads the answer
+   * (OBE-119, OBE-120): the offers' supplier for flights.price, the priced offer's own for a re-price.
    */
   readonly supplier: string;
-  readonly request: AmadeusPricingRequest;
+  /** What the engine's Price action sends: the offers, the body's options, `include` and `forceClass` (OBE-120). */
+  readonly query: PriceQuery;
   readonly include: readonly PricingInclude[];
   readonly forceClass: boolean;
   readonly fareRules: boolean;
@@ -219,8 +259,8 @@ export interface ServicesPricingInput {
   /** The Flight Offers Price request as sent: the base's confirmed offers with the extras merged in. */
   readonly request: AmadeusPricingRequest;
   readonly include: readonly PricingInclude[];
-  /** Its answer. */
-  readonly reply: AmadeusResponse<unknown>;
+  /** Its answer (its body; the call's facts are the caller's). */
+  readonly reply: { readonly body: unknown };
   /** The selected extras with their net amounts: one `ancillary_service` fee each (OADR-0005 point 7). */
   readonly extras: readonly PricingExtra[];
   /** `Accept-Language`: the names of the child as `forCheckout` reads it. */
@@ -253,7 +293,7 @@ export class PricedOffersService {
     private readonly repository: PricedOffersRepository,
     private readonly searches: SearchesService,
     private readonly rules: RulesRepository,
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly logger: PinoLogger,
@@ -263,7 +303,7 @@ export class PricedOffersService {
 
   // ---- flights.price -----------------------------------------------------------------------------------------------
 
-  /** Prices the offers with Amadeus and stores the priced offer; `409 PRICE_CHANGED` after storing it, see above. */
+  /** Prices the offers through the engine and stores the priced offer; `409 PRICE_CHANGED` after storing it (above). */
   async price(input: PriceInput): Promise<CreatedPricedOffer> {
     const tenant = this.tenants.require();
     const scope = this.offers.scope();
@@ -272,25 +312,23 @@ export class PricedOffersService {
     const language = new ReferenceNames(displayLanguage(input.acceptLanguage));
     const prepared = await this.tx.run((trx) => this.prepare(trx, tenant, offerIds, body, scope));
     const first = prepared.offers[0] as OfferRow;
-    const context: AmadeusCallContext = {
-      tenantId: tenant.tenantId,
-      environment: tenant.environment,
-      operation: "flights.price",
-      requestId: this.tenants.requestId() ?? tenant.requestId,
-      searchId: first.searchId,
-    };
-    const reply = await this.amadeus.quoteAirOffers(context, {
-      // The stored Amadeus offers verbatim, the card hints and travellers, as the specification defines them.
-      body: prepared.request as unknown as Parameters<AmadeusClient["quoteAirOffers"]>[1]["body"],
-      query: pricingQuery(prepared.include, prepared.forceClass),
-    });
-    const pricedOffer = await this.tx.run((trx) => this.store(trx, tenant, prepared, reply, scope, language));
+    // The source of the offers' rows (one, `prepare` refused offers of more than one source).
+    const priced = pricedOf(
+      await this.engine.price(
+        this.callContext(tenant, "flights.price", { searchId: first.searchId }),
+        { supplier: prepared.supplier },
+        prepared.query,
+      ),
+    );
+    const pricedOffer = await this.tx.run((trx) =>
+      this.store(trx, tenant, prepared, priced, scope, language),
+    );
     this.logger.info(
       {
         pricedOfferId: pricedOffer.id,
         offerCount: pricedOffer.offerIds.length,
         priceChanged: pricedOffer.priceChange.changed,
-        durationMs: reply.call.durationMs,
+        durationMs: priced.call.durationMs,
       },
       "pricing.completed",
     );
@@ -379,34 +417,34 @@ export class PricedOffersService {
         details: { offerIds: [...offerIds], reason: "different_search" },
       });
     }
-    const request = buildPricingRequest(
-      offers.map((row) => ({
-        id: row.id,
-        amadeusOfferId: row.amadeusOfferId,
-        payload: row.payload,
-        travelerIds: parsedOfferOf(row).travelerPricings.map((pricing) => pricing.travelerId),
-      })),
-      body,
-    );
-    if ("kind" in request) {
-      if (request.kind === "combination") {
-        throw new AppError("OFFER_COMBINATION_INVALID", {
-          message: request.message,
-          details: { offerIds: [...offerIds], reason: request.reason },
-        });
-      }
-      throw new AppError("VALIDATION_FAILED", {
-        fieldErrors: [{ path: request.path, code: request.code, message: request.message }],
+    // One search may hold the offers of several sources; Price has one source (OBE-120). Refused before any supplier
+    // call, by the rows' supplier (their supply id joins with OBE-147, when the writers set it).
+    if (offers.some((row) => row.supplier !== first.supplier)) {
+      throw new AppError("OFFER_COMBINATION_INVALID", {
+        message: "Only offers of the same supply source can be priced together.",
+        details: { offerIds: [...offerIds], reason: "different_source" },
       });
     }
+    const include = pricingIncludeOf(body, scope === "console" || ancillariesEnabled(settings.features));
+    const forceClass = body.forceClass ?? false;
     return {
       offers,
-      // The offers of one search; OBE-120 refuses offers of mixed sources before the engine prices them.
       supplier: first.supplier,
-      request,
-      include: pricingIncludeOf(body, scope === "console" || ancillariesEnabled(settings.features)),
-      forceClass: body.forceClass ?? false,
-      fareRules: request.data.additionalInformation.fareRules,
+      // The adapter builds the request from the offers and the body as before the engine, and answers today's error
+      // for a request it cannot build (a duplicate offer, other travellers, a card or traveller of no offer).
+      query: {
+        offers: offers.map(priceOfferOf),
+        body: {
+          ...(body.payments === undefined ? {} : { payments: body.payments }),
+          ...(body.travelers === undefined ? {} : { travelers: body.travelers }),
+          ...(body.fareRules === undefined ? {} : { fareRules: body.fareRules }),
+        },
+        include,
+        forceClass,
+      },
+      include,
+      forceClass,
+      fareRules: body.fareRules ?? true,
       currency: first.currency,
       minorUnits: await this.offers.minorUnits(trx, first.currency),
       offerTtlMinutes: settings.offerTtlMinutes,
@@ -415,29 +453,22 @@ export class PricedOffersService {
     };
   }
 
-  /** Step 3: prices the confirmed offers, stores the priced offer, and answers it as stored. */
+  /**
+   * Step 3: prices the confirmed offers, stores the priced offer, and answers it as stored. `priced` is the engine's
+   * priced answer: the source's adapter read the answer and confirmed the offers (an answer that does not confirm them
+   * is `502 SUPPLIER_ERROR` there, as it was here).
+   */
   private async store(
     trx: TenantTransaction,
     tenant: RequestTenant,
     prepared: PreparedPricing,
-    reply: AmadeusResponse<unknown>,
+    priced: Priced,
     scope: OfferScope,
     language: ReferenceNames,
     parentPricedOfferId: string | null = null,
   ): Promise<PricedOffer> {
-    const reader = pricedOfferReaderOf(prepared.supplier);
-    const answer = reader.readPricingReply(reply.body);
-    const confirmed = reader.confirmedOffers(
-      prepared.offers.map((row) => ({
-        id: row.id,
-        supplierOfferRef: row.amadeusOfferId,
-        currency: row.currency,
-      })),
-      answer,
-    );
-    if (confirmed === undefined) {
-      throw new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." });
-    }
+    const answer = priced.pricedOffer.reply;
+    const confirmed = priced.pricedOffer.offers;
     const now = this.clock.now();
     const dictionaries = mergeDictionaries(
       offerDictionaries(prepared.offers),
@@ -478,12 +509,13 @@ export class PricedOffersService {
       include_other_services: prepared.include.includes("other-services"),
       include_detailed_fare_rules: prepared.include.includes("detailed-fare-rules"),
       force_class: prepared.forceClass,
-      // db README §8: travellers' documents and loyalty or discount numbers masked, the card hints are brand and BIN.
-      amadeus_request: JSON.stringify(redactPayload(prepared.request)),
-      // The answer as received; the redactor changes nothing in offers and only guards against an answer that would
-      // echo a traveller's document or a card, which no column outside a `*_ciphertext` one may hold in clear.
+      // The request as the source sent it, redacted there (db README §8: travellers' documents and loyalty or discount
+      // numbers masked, the card hints are brand and BIN); `null` for a source that stores none.
+      amadeus_request: priced.storedRequest === undefined ? null : JSON.stringify(priced.storedRequest),
+      // The answer as received, redacted by the source's adapter (the redactor changes nothing in offers and only
+      // guards against an answer that would echo a traveller's document or a card), with the pricing snapshot.
       response: JSON.stringify({
-        ...redactPayload(isRecord(reply.body) ? reply.body : {}),
+        ...(isRecord(priced.response) ? priced.response : {}),
         [SNAPSHOT_KEY]: snapshot,
       }),
       booking_requirements:
@@ -517,7 +549,7 @@ export class PricedOffersService {
    */
   private async priceConfirmed(
     trx: TenantTransaction,
-    prepared: PreparedPricing,
+    prepared: Omit<PreparedPricing, "query">,
     confirmed: readonly ConfirmedOffer[],
     dictionaries: AmadeusDictionaries,
     now: Date,
@@ -662,13 +694,13 @@ export class PricedOffersService {
     if (first.kind === "ready") {
       return first.catalogue;
     }
-    const reply = await this.reload(first.row, first.priced.offerRows, options.operation, {
+    // The answer as the priced offer's source read it (OBE-120: through the engine).
+    const answer = await this.reload(first.row, first.priced.offerRows, options.operation, {
       include: ANCILLARY_INCLUDE,
       fareRules: false,
     });
     return await this.tx.run(async (trx) => {
       const now = this.clock.now();
-      const answer = pricedOfferReaderOf(first.row.supplier).readPricingReply(reply.body);
       const included: JsonObject = {};
       for (const name of ANCILLARY_INCLUDE) {
         if (answer.included[name] !== undefined) {
@@ -724,13 +756,13 @@ export class PricedOffersService {
     if (first.kind === "ready") {
       return first.rules;
     }
-    const reply = await this.reload(first.row, first.priced.offerRows, "flights.getFareRules", {
+    // The answer as the priced offer's source read it (OBE-120: through the engine).
+    const answer = await this.reload(first.row, first.priced.offerRows, "flights.getFareRules", {
       include: FARE_RULES_INCLUDE,
       fareRules: true,
     });
     return await this.tx.run(async (trx) => {
       const now = this.clock.now();
-      const answer = pricedOfferReaderOf(first.row.supplier).readPricingReply(reply.body);
       // Keyed by the offer's id in the answer: an Amadeus offer's supplier offer reference.
       const fareRules: Record<string, unknown> = {};
       for (const payload of answer.flightOffers) {
@@ -833,10 +865,10 @@ export class PricedOffersService {
       const before = snapshot.offers.find((entry) => entry.offerId === offer.offerId);
       return before !== undefined && new Money(before.net).equals(offer.parsed.price.grandTotal);
     });
-    const prepared: PreparedPricing = {
+    // No engine call here: the caller sent the request (checkout.setAncillaries, the booking orchestrator).
+    const prepared: Omit<PreparedPricing, "query"> = {
       offers: priced.offerRows,
       supplier: base.supplier,
-      request: input.request,
       include: input.include,
       forceClass: base.forceClass,
       fareRules: input.request.data.additionalInformation.fareRules,
@@ -981,15 +1013,18 @@ export class PricedOffersService {
       const travelers = input.travelers ?? [];
       const prepared: PreparedPricing = {
         offers: priced.offerRows,
-        // The answer re-prices this priced offer's offers: its own supplier reads it.
+        // The answer re-prices this priced offer's offers: the engine routes the call to its own source.
         supplier: row.supplier,
-        request: {
-          data: {
-            type: "flight-offers-pricing",
-            flightOffers: priced.offerRows.map((offer) => offer.payload),
+        // The stored offers as first sent, the travellers when they carry discount data, the snapshot's `fareRules`:
+        // the adapter builds the request of before the engine from them.
+        query: {
+          offers: priced.offerRows.map(priceOfferOf),
+          body: {
             ...(travelers.length === 0 ? {} : { travelers: [...travelers] }),
-            additionalInformation: { fareRules: priced.snapshot.fareRules },
+            fareRules: priced.snapshot.fareRules,
           },
+          include: priced.snapshot.include,
+          forceClass: row.forceClass,
         },
         include: priced.snapshot.include,
         forceClass: row.forceClass,
@@ -1002,23 +1037,26 @@ export class PricedOffersService {
       };
       return { row, prepared };
     });
-    const reply = await this.amadeus.quoteAirOffers(
-      {
-        tenantId: tenant.tenantId,
-        environment: tenant.environment,
-        operation: "checkout.complete",
-        requestId: this.tenants.requestId() ?? tenant.requestId,
-        bookingId: input.bookingId,
-      },
-      {
-        body: first.prepared.request as unknown as Parameters<AmadeusClient["quoteAirOffers"]>[1]["body"],
-        query: pricingQuery(first.prepared.include, first.prepared.forceClass),
-      },
+    // The source of the priced offer's row; the call log row names the booking, as before the engine.
+    const repriced = pricedOf(
+      await this.engine.price(
+        this.callContext(tenant, "checkout.complete", { bookingId: input.bookingId }),
+        { supplier: first.prepared.supplier },
+        first.prepared.query,
+      ),
     );
-    // The answer re-prices this priced offer's offers: its supplier's priced-offer reader reads its warnings.
-    const warnings = pricedOfferReaderOf(first.prepared.supplier).readPricingReply(reply.body).warnings;
+    // The answer re-prices this priced offer's offers: its source's adapter read it, warnings included.
+    const warnings = repriced.pricedOffer.reply.warnings;
     return await this.tx.run(async (trx) => {
-      const stored = await this.store(trx, tenant, first.prepared, reply, "customer", language, first.row.id);
+      const stored = await this.store(
+        trx,
+        tenant,
+        first.prepared,
+        repriced,
+        "customer",
+        language,
+        first.row.id,
+      );
       const previous = await this.forCheckout(trx, first.row.id, input.acceptLanguage);
       const current = await this.forCheckout(trx, stored.id, input.acceptLanguage);
       if (previous === undefined || current === undefined) {
@@ -1169,47 +1207,51 @@ export class PricedOffersService {
   }
 
   /**
-   * One more Flight Offers Price call for the priced offer's Amadeus offers (the stored offers, as first sent), outside
-   * any transaction. A fare that is gone (`SOLD_OUT`) means the priced offer cannot be used any more: `410
-   * OFFER_EXPIRED`, price again.
+   * One more Price of the priced offer's offers (the stored offers, as first sent) through the engine, outside any
+   * transaction, routed to the priced offer's own source: the answer as its adapter read it. A fare that is gone
+   * (`sold_out`, `409 SOLD_OUT`) means the priced offer cannot be used any more: `410 OFFER_EXPIRED`, price again; any
+   * other outcome answers its error.
    */
   private async reload(
     row: PricedOfferRow,
     offerRows: readonly OfferRow[],
     operation: string,
     options: { readonly include: readonly PricingInclude[]; readonly fareRules: boolean },
-  ): Promise<AmadeusResponse<unknown>> {
+  ): Promise<NeutralPricingReply> {
     const tenant = this.tenants.require();
-    const request: AmadeusPricingRequest = {
-      data: {
-        type: "flight-offers-pricing",
-        flightOffers: offerRows.map((offer) => offer.payload),
-        additionalInformation: { fareRules: options.fareRules },
+    const result = await this.engine.price(
+      this.callContext(tenant, operation, { searchId: row.searchId }),
+      { supplier: row.supplier },
+      {
+        offers: offerRows.map(priceOfferOf),
+        body: { fareRules: options.fareRules },
+        include: options.include,
+        forceClass: row.forceClass,
       },
-    };
-    try {
-      return await this.amadeus.quoteAirOffers(
-        {
-          tenantId: tenant.tenantId,
-          environment: tenant.environment,
-          operation,
-          requestId: this.tenants.requestId() ?? tenant.requestId,
-          searchId: row.searchId,
-        },
-        {
-          body: request as unknown as Parameters<AmadeusClient["quoteAirOffers"]>[1]["body"],
-          query: pricingQuery(options.include, row.forceClass),
-        },
-      );
-    } catch (error) {
-      if (error instanceof AppError && error.code === "SOLD_OUT") {
-        throw new AppError("OFFER_EXPIRED", {
-          message: "The priced fare is no longer available: price the offer again.",
-          cause: error,
-        });
-      }
-      throw error;
+    );
+    if (result.outcome === "sold_out") {
+      throw new AppError("OFFER_EXPIRED", {
+        message: "The priced fare is no longer available: price the offer again.",
+        cause: result.error,
+      });
     }
+    return pricedOf(result).pricedOffer.reply;
+  }
+
+  /** The context of an engine call of this request: its ids, and no deadline of its own (see the file header). */
+  private callContext(
+    tenant: RequestTenant,
+    operation: string,
+    belongsTo: { readonly searchId: string } | { readonly bookingId: string },
+  ): PriceCallContext {
+    return {
+      tenantId: tenant.tenantId,
+      environment: tenant.environment,
+      operation,
+      requestId: this.tenants.requestId() ?? tenant.requestId,
+      ...belongsTo,
+      signal: new AbortController().signal,
+    };
   }
 
   /** Stores a load, unless one of its kind is stored already; answers the load that is stored. */
