@@ -64,7 +64,7 @@ portal-er
 | API keys | `api_keys`, `plans` (limit) |
 | Team, invitations | `tenant_memberships`, `tenant_invitations`, `plans` (seats), `email_outbox` |
 | Domains | `tenant_domains` |
-| Amadeus | `supplier_connections`, `credential_submissions`, `amadeus_offices` |
+| Suppliers (Amadeus until PFE-032) | `supplier_connections`, `credential_submissions`, `amadeus_offices`; the Velexis section from `supply_sources`, `supply_source_ids` and `supplier_environments` (`getSuppliersPage`) |
 | Payments | `payment_provider_connections`, `credential_submissions`; Redis `stripe:oauth:*` |
 | Payout account, settlements | `tenant_payout_accounts`, `settlements`, `settlement_lines` |
 | Billing | `subscriptions`, `plans`, `invoices`, `billing_customers` |
@@ -174,7 +174,7 @@ Also: [[diagram:platform-api/api-key-states]], [[diagram:platform-api/invitation
 
 | With | How | Contract / code |
 |---|---|---|
-| [[app:platform-api]] | Every operation outside `/v1/admin/**`, `/internal`, `/webhooks` and `/health` (71 operations: auth, me, tenants, provisioning, team, invitations, console token, API keys, domains, Amadeus, payments, billing, payout, settlements) | `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml`, types from `@velexis/api-types/platform` |
+| [[app:platform-api]] | Every operation outside `/v1/admin/**`, `/internal`, `/webhooks` and `/health` (72 operations: auth, me, tenants, provisioning, team, invitations, console token, API keys, domains, suppliers and Amadeus, payments, billing, payout, settlements) | `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml`, types from `@velexis/api-types/platform` |
 | [[app:ota-admin]] | Hand-off form `POST <PUBLIC_OTA_ADMIN_URL>/sso` with `portalToken` ([[hand-off-page]], [[portal-token]]); the OTA admin redirects to `/console?tenant=` | `repo:platform/frontend/src/app/(app)/otas/[tenantId]/console/launch/route.ts`, `repo:platform/frontend/src/app/(app)/console/page.tsx` |
 | Stripe Checkout and Customer Portal | `redirect()` to the URL the API answered, only an absolute `https:` URL without credentials ([[checkout-session]], [[customer-portal]]) | `repo:platform/frontend/src/app/(app)/otas/new/actions.ts`, `repo:platform/frontend/src/app/(app)/otas/[tenantId]/setup/actions.ts`, `repo:platform/frontend/src/app/(app)/otas/[tenantId]/billing/actions.ts` |
 | Stripe Connect | Authorize URL must be `https://connect.stripe.com/oauth/authorize?…`; return to `/connect/stripe/callback` ([[stripe-connect-standard]]) | `repo:platform/frontend/src/app/(app)/otas/[tenantId]/payments/actions.ts`, `repo:platform/frontend/src/app/connect/stripe/callback/route.ts` |
@@ -269,7 +269,8 @@ Journeys that create an OTA need `E2E_WITH_OTA=1` (OTA worker and Amadeus stub);
 | API keys page, origins, scopes | `repo:platform/frontend/src/app/(app)/otas/[tenantId]/api-keys/actions.ts`, `repo:platform/frontend/src/components/origins-field.tsx`, `repo:platform/frontend/src/components/scope-picker.tsx` |
 | Team, roles, invitations | `repo:platform/frontend/src/app/(app)/otas/[tenantId]/team/actions.ts`, `repo:platform/frontend/src/components/members-table.tsx`, `repo:platform/frontend/src/components/invite-form.tsx` |
 | Domains and DNS records | `repo:platform/frontend/src/app/(app)/otas/[tenantId]/domains/actions.ts`, `repo:platform/frontend/src/components/dns-records-table.tsx` |
-| Amadeus settings, live access, own credentials | `repo:platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/settings-form.tsx`, `repo:platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/live-access-form.tsx`, `repo:platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/own-credentials-form.tsx`, `repo:platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/actions.ts` |
+| The Suppliers page (the section Velexis, the `/amadeus` redirect; PFE-032) | `repo:platform/frontend/src/app/(app)/otas/[tenantId]/suppliers/page.tsx`, `repo:platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/page.tsx`, `repo:platform/frontend/src/lib/strings.ts` (`SUPPLIERS_STRINGS`) |
+| Own connection settings, live access, own credentials | `repo:platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/settings-form.tsx`, `repo:platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/live-access-form.tsx`, `repo:platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/own-credentials-form.tsx`, `repo:platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/actions.ts` |
 | Credential verification polling | `repo:platform/frontend/src/components/submission-status.tsx` ([[submission-polling]]) |
 | Card statement suffix | `repo:platform/frontend/src/app/(app)/otas/[tenantId]/payments/descriptor-rules.ts` ([[statement-descriptor-suffix]]) |
 | Stripe Connect, own keys, back to Velexis | `repo:platform/frontend/src/app/(app)/otas/[tenantId]/payments/stripe-keys-form.tsx`, `repo:platform/frontend/src/app/(app)/otas/[tenantId]/payments/stripe-connect.ts`, `repo:platform/frontend/src/app/(app)/otas/[tenantId]/payments/use-velexis-dialog.tsx` |

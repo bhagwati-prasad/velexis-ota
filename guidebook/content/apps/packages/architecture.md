@@ -69,7 +69,8 @@ components-packages
   or a supplier connection with its [[supply-source]] and first supply id in one statement, as the platform writes them
   and as platform migration `0008`'s triggers allow; both backends' tests, the OTA load test and the e2e harness use
   them (the two dev seeds write the same rows with their own backend's code). The names are Proposed (lead), made after
-  the owner's go for wave 75 and named in the wave's report, where the owner may change it.
+  the owner's go for wave 75 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with
+  the owner's go for wave 76 ("start the next development wave").
 
 ```diagram
 components-tools

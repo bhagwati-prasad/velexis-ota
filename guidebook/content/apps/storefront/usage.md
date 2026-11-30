@@ -537,7 +537,7 @@ or the test banner; error summaries receive focus; dialogs trap focus and return
 | Every write answers `403 CSRF_TOKEN_INVALID` | Safari, mixed `localhost`/`127.0.0.1`, or `VELEXIS_EDGE_SECRET` differs between proxy and API | Chromium/Firefox on `http://localhost:5173`; same secret in both `.env.local` files |
 | "This storefront does not exist" | `STOREFRONT_DEV_HOST` names no tenant, or the OTA dev seed did not run | `pnpm --filter @velexis/ota-backend dev:seed`; check `platform.tenant_domains.hostname` |
 | "This travel site is temporarily unavailable" | Tenant not `active` (provisioning or suspended) | Platform admin → resume; or wait for provisioning |
-| "Flight search is not available yet" | `424 SUPPLIER_NOT_CONFIGURED`: no active Amadeus connection | Run the platform `dev:seed` (test offices) before the OTA one; start `pnpm stub:amadeus` |
+| "Flight search is not available yet" | `424 SUPPLIER_NOT_CONFIGURED`: no active Amadeus connection or, since OBE-146, no supply source that sells (the supplier or the OTA switched off, or a stop) | Run the platform `dev:seed` (test offices) before the OTA one; start `pnpm stub:amadeus`; check the OTA's Supply tab in the platform admin |
 | "Airlines are not answering right now" | Stub not running, or scenario `timeout`/`server-error` left on | Start the stub; clear the `X-Stub-Scenario` header |
 | No airline-card option | `AIRLINE_CARD_ENABLED` false, `airline_card_enabled_test` off, or suspended after 20 declines | Turn the setting on, drop `t:*:test:sf:*`; wait an hour or delete `t:<tenantId>:test:ac:suspended` (development only) |
 | "Card payment is unavailable" | No Stripe test keys, or Stripe.js blocked | Keys in `ota/backend/.env.local`, `tools/dev/stripe-listen.sh` |

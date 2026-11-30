@@ -510,13 +510,13 @@
       "method": "GET",
       "path": "/v1/tenants/{tenantId}/amadeus-connections",
       "operationId": "listAmadeusConnections",
-      "purpose": "List the Amadeus connections of an OTA [Connections; portal]"
+      "purpose": "List the OTA's own Amadeus connections (since PFE-032 a Velexis one is not listed) [Connections; portal]"
     },
     {
       "method": "PATCH",
       "path": "/v1/tenants/{tenantId}/amadeus-connections/{environment}",
       "operationId": "updateAmadeusConnection",
-      "purpose": "Change the office defaults, ticketing defaults and monitored queues of an Amadeus connection [Connections; portal]"
+      "purpose": "Change the office defaults, ticketing defaults and monitored queues of the OTA's own Amadeus connection (since PFE-032 a Velexis one answers 404) [Connections; portal]"
     },
     {
       "method": "POST",

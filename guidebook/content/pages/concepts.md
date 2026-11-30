@@ -9,7 +9,7 @@ order: 30
 
 A [[tenant]] is one OTA. Each tenant has a row in `platform.tenants` (id `ten_…`, a unique [[tenant-key]] such as
 `acme`, a status, a plan, a [[storefront-environment]]) and its own PostgreSQL schema `tenant_<key>` (a
-[[tenant-schema]], about 45 tables: searches, offers, checkouts, bookings, payments, customers, settings, templates,
+[[tenant-schema]], 46 tables: searches, offers, checkouts, bookings, payments, customers, settings, templates,
 staff actions…). One database `velexis` holds three kinds of schema:
 
 | Schema | Owner (writes, migrations) | Who else reads | Migrations |
@@ -156,7 +156,10 @@ Flights come from [[amadeus-enterprise]] (ADR-0012, `repo:docs/mvp/adr/0012-amad
   (live). Office isolation: an OTA sees only orders whose owner or queuing office is one of its own.
 - **Connections.** `platform.supplier_connections`, one per tenant and environment (`pending_verification`, `active`,
   `disabled`; `invalid_credentials` is reserved and never written). No free test office means the OTA activates with a `pending_verification`
-  connection and the storefront cannot search until an admin assigns one.
+  connection and the storefront cannot search until an admin assigns one. Since OBE-146 a new sale (a search, a
+  pricing, an order) also needs the connection's [[supply-source]] to sell (the supplier switched on, the OTA's switch
+  on, no stop), else `424 SUPPLIER_NOT_CONFIGURED`; existing bookings are still served. Since PFE-032 an OTA sees its
+  Velexis supply on the portal's Suppliers page as a state per environment and its supply ids, never an office id.
 - **Tokens.** One OAuth token per credential set and environment, shared by every OTA on the shared account, cached
   encrypted in Redis `amadeus:token:<credId>:<env>` for `expires_in` − 60 s, with a 10 s refill lock
   ([[amadeus-token-cache]]).

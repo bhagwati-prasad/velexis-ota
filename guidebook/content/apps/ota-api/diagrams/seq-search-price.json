@@ -29,7 +29,12 @@
       "label": "Flight Offers Search through the engine: every source that is on at once, each within its own deadline (Amadeus: the client's 30 s; max = search_defaults.maxResults, default 150)",
       "kind": "call"
     },
-    { "from": "ama", "to": "api", "label": "offers + dictionaries", "kind": "return" },
+    {
+      "from": "ama",
+      "to": "api",
+      "label": "offers + dictionaries; since OBE-116 the engine merges the sources' answers: one currency (an offer in another currency is dropped), the limit shared equally among the sources that answered",
+      "kind": "return"
+    },
     {
       "from": "api",
       "to": "pg",
@@ -41,7 +46,7 @@
       "to": "c",
       "label": "201 FlightSearch (srch_…, resultCount, facets)",
       "kind": "return",
-      "note": "No offers: 201 with zero. No called source answered: the first failing source's error (a timeout: 504 SUPPLIER_TIMEOUT), search failed. No connection: 424 SUPPLIER_NOT_CONFIGURED."
+      "note": "No offers: 201 with zero. No called source answered: the first failing source's error (a timeout: 504 SUPPLIER_TIMEOUT), search failed. No connection, or since OBE-146 no source that sells (the supplier's or the OTA's switch off, a stop, no current supply id): 424 SUPPLIER_NOT_CONFIGURED."
     },
     {
       "from": "c",

@@ -276,7 +276,8 @@ go on to the section's first entry). Every other admin call answers such a holde
 dialogs, the column "Roles", the caption and refusal texts, the landing page's words, the section's place (last), an
 answer without roles read as a platform admin, the landing found by the dashboard's `403 platform_admin_required` and
 the admin revoke's description for a holder are Proposed (lead), made after the owner's go for wave 75 and named in
-the wave's report, where the owner may change it.
+the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 ("start the next
+development wave").
 
 | Action | Reason | Step-up | Refused when |
 |---|---|---|---|

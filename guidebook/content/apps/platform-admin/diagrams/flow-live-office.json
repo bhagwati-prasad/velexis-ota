@@ -7,7 +7,7 @@
     {
       "title": "Owner requests live access",
       "actor": "OTA owner",
-      "body": "Portal → the OTA's Amadeus page → **Request live access**.",
+      "body": "Portal → the OTA's **Suppliers** page (the Amadeus page until PFE-032) → section Velexis → **Request live access**.",
       "expect": "The live `velexis` connection is `pending_verification` without an office; audit `amadeus.live_requested`; ops alert e-mail."
     },
     {
@@ -20,7 +20,7 @@
       "title": "Assign a live office",
       "screen": "/tenants/[tenantId]",
       "body": "On the 'Amadeus, Live' card pick an available office → **Assign office**.",
-      "expect": "Connection Active with the office; the request leaves the dashboard; owners get 'Live Amadeus access is ready for <OTA>'."
+      "expect": "Connection Active with the office; the request leaves the dashboard; owners get 'Live access is ready for <OTA>' (since PFE-032 it names no supplier or office and links the Suppliers page, whose live environment now reads Selling, without the office id)."
     },
     {
       "title": "Release after own credentials",

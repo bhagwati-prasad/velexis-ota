@@ -29,7 +29,7 @@
       "title": "The Velexis Amadeus account and the office pool",
       "url": "http://localhost:3001/amadeus/accounts",
       "actions": "Open **Amadeus → Accounts** and **Amadeus → Offices**; filter offices by status. Open your OTA on **Tenants** and find its connection.",
-      "expect": "The test account is active with its last verification time; the pool shows the offices `assigned` to `demo` and to your OTA and the rest `available`. The tenant page names the same office as the portal.",
+      "expect": "The test account is active with its last verification time; the pool shows the offices `assigned` to `demo` and to your OTA and the rest `available`. The tenant page names the office of the OTA's connection; since PFE-032 the portal shows no office id for Velexis supply, only its state and supply id.",
       "data": "`SELECT office_id, status, assigned_tenant_id FROM platform.amadeus_offices WHERE status <> 'available';`",
       "code": [
         "platform/admin/src/app/(app)/amadeus/accounts/page.tsx",

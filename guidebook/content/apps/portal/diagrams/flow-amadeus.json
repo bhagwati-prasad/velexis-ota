@@ -1,28 +1,28 @@
 {
   "id": "flow-amadeus",
   "type": "flow",
-  "title": "Amadeus connection: settings, live access, own credentials",
-  "caption": "PF-50 to PF-53. Owners and admins change; finance reads.",
+  "title": "Suppliers page: Velexis supply, live access, own connections",
+  "caption": "PF-50 to PF-53; since PFE-032 the Suppliers page (/amadeus redirects to it). Owners and admins change an own connection; finance reads; only owners request live access.",
   "steps": [
     {
-      "title": "Read the cards",
+      "title": "Read the section Velexis",
       "actor": "Owner",
-      "screen": "Amadeus",
-      "url": "http://localhost:3000/otas/<tenantId>/amadeus",
-      "body": "One card per environment, test first.",
-      "expect": "\"Velexis test account, office DEV1A00xx, active\" (locally the dev offices). An empty pool shows `pending_verification` with the explanation."
+      "screen": "Suppliers",
+      "url": "http://localhost:3000/otas/<tenantId>/suppliers",
+      "body": "Open **Suppliers** (or the old `/otas/<tenantId>/amadeus`, which redirects). The section **Velexis** shows the test and the live environment, each with its state and supply ids (`getSuppliersPage`).",
+      "expect": "Test environment \"Selling\" with its supply id (`sup_…`), live environment \"Not set up\"; no supplier name, office id or host. While the test connection waits for an office (empty pool): \"Being set up by Velexis\"."
     },
     {
-      "title": "Settings",
+      "title": "Settings of an own connection",
       "actor": "Owner",
-      "body": "Change the default/queuing/owner office, the ticketing agreement and delay, automated processes (≤31) and monitored queues (≤20), **Save**.",
-      "expect": "\"saved\" with the new version; `supplier_connections.ticketing_defaults`/`monitored_queues` and `version` change. A stale tab gets PRECONDITION_FAILED with \"Reload the page\"."
+      "body": "Only for an OTA with its own Amadeus connection (since PFE-032 `listAmadeusConnections` lists no Velexis one): change the default/queuing/owner office, the ticketing agreement and delay, automated processes (≤31) and monitored queues (≤20), **Save**.",
+      "expect": "\"saved\" with the new version; `supplier_connections.ticketing_defaults`/`monitored_queues` and `version` change. A stale tab gets PRECONDITION_FAILED with \"Reload the page\". An OTA on Velexis supply has no card and no form (`PATCH` on its connection answers `404`)."
     },
     {
       "title": "Request live access",
       "actor": "Owner",
-      "body": "With `FEATURE_LIVE_SWITCH` on and a plan with `liveMode`: optional note, **Request live access**.",
-      "expect": "\"Velexis has your request for live access\"; a live card \"Velexis live account, no office yet, pending\"; ops e-mailed."
+      "body": "With `FEATURE_LIVE_SWITCH` on and a plan with `liveMode`: in the section Velexis, optional note, **Request live access**.",
+      "expect": "\"Velexis has your request for live access\"; the live environment reads \"Being set up by Velexis\"; ops e-mailed. Admins and finance members read \"Only an owner of this OTA can request live access.\""
     },
     {
       "title": "Own credentials",

@@ -163,7 +163,7 @@
       "layer": "data",
       "app": "ota-api",
       "kind": "db",
-      "detail": "One schema per OTA (about 45 tables: searches, offers, checkouts, bookings, payments, customers, settings, templates, staff actions). Only the OTA backend, always through `tenantTx`."
+      "detail": "One schema per OTA (46 tables: searches, offers, checkouts, bookings, payments, customers, settings, templates, staff actions). Only the OTA backend, always through `tenantTx`."
     },
     {
       "id": "redis-cache",

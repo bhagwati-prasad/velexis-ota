@@ -15,7 +15,7 @@
     {
       "from": "o",
       "to": "api",
-      "label": "Request live access (portal Amadeus page)",
+      "label": "Request live access (portal Suppliers page, section Velexis; the Amadeus page until PFE-032)",
       "kind": "call",
       "note": "live velexis connection pending_verification, no office; audit amadeus.live_requested"
     },
@@ -50,7 +50,12 @@
       "label": "amadeus_offices available → assigned; supplier_connections active with office_ids; audit amadeus_office.assigned; email_outbox amadeus.live_ready",
       "kind": "call"
     },
-    { "from": "pw", "to": "o", "label": "e-mail 'Live Amadeus access is ready for <OTA>'", "kind": "async" },
+    {
+      "from": "pw",
+      "to": "o",
+      "label": "e-mail 'Live access is ready for <OTA>' (since PFE-032 no supplier or office named; link to the Suppliers page)",
+      "kind": "async"
+    },
     {
       "from": "o",
       "to": "api",

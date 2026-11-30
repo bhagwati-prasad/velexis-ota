@@ -10,7 +10,7 @@
       "screen": "Go live",
       "url": "http://localhost:3000/otas/<tenantId>/go-live",
       "body": "\"What going live needs\": six items with links.",
-      "expect": "Two-factor sign-in Done (or Missing), Live flight supply (`supply_live`) Missing until a live supplier connection is requested, others \"Checked when you go live\"."
+      "expect": "Two-factor sign-in Done (or Missing), Live flight supply (`supply_live`) Missing until a supply source of the OTA sells in live (since PFE-032 the onboarding item `live_requested` follows the same rule; before, any requested live connection made that item done), its link going to the Suppliers page; others \"Checked when you go live\"."
     },
     {
       "title": "Try the switch",

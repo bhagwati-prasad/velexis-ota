@@ -21,7 +21,7 @@
     {
       "title": "Assign to a waiting OTA",
       "body": "**Assign office <id>** → type the OTA key (or tenant id) → **Assign office**.",
-      "expect": "'Office <id> is assigned to <key>.' with connection Active; the OTA's Connections tab card shows the office; the owner's portal Amadeus page shows it."
+      "expect": "'Office <id> is assigned to <key>.' with connection Active; the OTA's Connections tab card shows the office; the owner's portal Suppliers page (the Amadeus page until PFE-032) shows the test environment Selling, without the office id."
     },
     {
       "title": "Retire and edit notes",

@@ -1,15 +1,16 @@
 ---
 id: usage
 title: Portal — usage guide
-summary: How to run the portal and walk every screen - sign-up to go-live, team, keys, domains, Amadeus, Stripe, billing and Open console - with what should happen and what to check in PostgreSQL, Redis and Mailpit.
+summary: How to run the portal and walk every screen - sign-up to go-live, team, keys, domains, suppliers, Stripe, billing and Open console - with what should happen and what to check in PostgreSQL, Redis and Mailpit.
 ---
 
 ## What it is
 
 The [[portal]] (`repo:platform/frontend`, package `@velexis/platform-frontend`) is the website of Velexis for its
 customers: people who run an online travel agency. On it a visitor creates an [[account]] and an OTA (a [[tenant]]),
-pays for its [[plan]] (a [[subscription]]), waits for its set-up, gets [[api-key]]s, adds [[custom-domain]]s, connects
-Amadeus ([[supplier-connection]]) and Stripe ([[payment-connection]]), invites a team ([[invitation]],
+pays for its [[plan]] (a [[subscription]]), waits for its set-up, gets [[api-key]]s, adds [[custom-domain]]s, sees its
+flight supply on the Suppliers page (a [[supply-source]] of Velexis, or its own Amadeus [[supplier-connection]]),
+connects Stripe ([[payment-connection]]), invites a team ([[invitation]],
 [[membership]]), switches to live ([[go-live]]) and opens the OTA's back office (the [[app:ota-admin]]) with one click.
 
 It is a Next.js 15 App Router app and a [[bff]] of the [[app:platform-api]]: the browser talks only to the portal,
@@ -127,7 +128,7 @@ the portal's "Page not found" page inside the shell (status `404`) with **Go to 
 | `/settings` | owner, admin | "OTA settings": name, legal name, support e-mail, country, time zone; key and currency read-only | Suspended OTA; stale tab | Fields disabled with the reason; "Reload the page" |
 | `/api-keys` | owner, admin | "API keys": Test keys tab (Live keys once live), create, edit, roll, revoke | Create, reload | Key shown once ([[show-once-secret]]), then only `prefix…last4` |
 | `/domains` | all (changes: owner, admin) | "Velexis address" and "Custom domains" with DNS records | Add `travel.acme.example` | Pending view with TXT and CNAME/A records and **Check now** |
-| `/amadeus` | owner, admin, finance (read) | Connection cards, settings, live access, own credentials | Change monitored queues | "saved"; finance sees the values as text |
+| `/suppliers` (since PFE-032; `/amadeus` redirects here) | owner, admin, finance (read) | "Suppliers": the section **Velexis** with one state per environment (Selling, Being set up by Velexis, Paused, Not set up) and the supply ids, never a supplier name, office id or host, and in it the live access request (owners only); below it the OTA's own connections, their settings and own credentials | Open `/otas/<id>/amadeus`; as finance; an OTA with its own connection, change monitored queues | Lands on `/suppliers`; with `FEATURE_LIVE_SWITCH` on, an admin or finance member reads "Only an owner of this OTA can request live access."; an own connection's settings save with "saved"; an OTA on Velexis supply has no card and no settings form |
 | `/payments` | owner, admin, finance (read) | Stripe cards, card statement suffix, Stripe Connect, own keys | Suffix `ACME*TRAVEL` | Refused in the browser, never sent |
 | `/payments/payout-account` | owner (edit), finance (read) | Masked bank account and review status | Save a test IBAN | Step-up, then "•••• 7947", "Pending review" |
 | `/payments/settlements` and `/<stl_…>` | owner, finance | Monthly statements, totals, CSV | Download the CSV | `velexis-statement-<yyyy-mm>-<CUR>.csv` |
@@ -217,7 +218,20 @@ flow-open-console
 flow-custom-domain
 ```
 
-### Amadeus connection
+### Suppliers (the Amadeus connection)
+
+Since PFE-032 the OTA's **Suppliers** page (`/otas/<tenantId>/suppliers`, `getSuppliersPage`) replaces the Amadeus
+page, and `/amadeus` redirects to it. Its section **Velexis** shows the test and the live environment, each with a
+state and its supply ids, and holds the live access request; it never names a supplier, an office or a host. The
+cards and settings below it are the OTA's own connections only (`listAmadeusConnections` lists no other since
+PFE-032), until PFE-033 rebuilds them. The page's words and state labels are Proposed (lead), made after the owner's
+go for wave 76 and named in the wave's report, where the owner may change it. Since PFE-032 the texts elsewhere in the
+portal are neutral too: the test-mode banner, the set-up step, the public pages and the key scope labels, while the
+scope names `amadeus:read` and `amadeus:write` stay. That the scope labels and the public pages' texts become neutral
+is PFE-032's part of the lead's ruling S9 and the plan's assumption A5, accepted with the owner's go for wave 76 on
+2026-11-30. The neutral words themselves (among them the scope labels "Read the supplier settings" and "Change the
+supplier settings") are Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where
+the owner may change it.
 
 ```diagram
 flow-amadeus
@@ -267,14 +281,14 @@ The portal hides what a role may not do (`repo:platform/frontend/src/lib/roles.t
 |---|---|---|---|---|---|
 | Overview, domains (read), Open console | yes | yes | yes | yes | yes |
 | Edit OTA profile, API keys, add/verify/remove domains | yes | yes | – | – | – |
-| See Amadeus and payment connections | yes | yes | – | yes | – |
+| See suppliers (the Suppliers page) and payment connections | yes | yes | – | yes | – |
 | Change connections, own credentials, Stripe Connect | yes | yes | – | – | – |
 | Invite and manage agents, finance, viewers | yes | yes | – | – | – |
 | Grant or remove owner and admin | yes | – | – | – | – |
 | See subscription, plan, invoices | yes | – | – | yes | – |
 | Choose a plan, Manage in Stripe | yes | – | – | – | – |
 | See payout account and settlements | yes | – | – | yes | – |
-| Set the payout account, Use Velexis payments, go live, retry set-up, reveal test keys | yes | – | – | – | – |
+| Set the payout account, Use Velexis payments, request live access (Suppliers page), go live, retry set-up, reveal test keys | yes | – | – | – | – |
 
 Extra rules: [[mfa]] is mandatory for an owner or admin of a live OTA ([[mandatory-mfa]]); granting `owner`,
 creating live secret keys, own credentials, Stripe Connect, the payout account, Use Velexis payments and go-live need
@@ -380,7 +394,9 @@ an admin seeing "owner" or "admin" in the role selector, and agents/viewers call
 - Custom domain inputs: `https://travel.acme.example`, `travel.acme.example/path`, a 254-character host, a host under
   `ota.example.com`, `github.io` sub-domains → refused (some by the portal, the rest by the API at the field).
 - **Check now** twice within a minute → "try again in …" from `Retry-After`.
-- Amadeus settings: queue number 100, category 255, the same queue twice (`08` and `8`) → each refused at its row
+- Suppliers page: no supplier name, office id or host anywhere in the section Velexis (`main` must not contain
+  "amadeus", as `portal-roles.e2e.ts` checks); `/otas/<id>/amadeus` lands on `/suppliers`.
+- Settings of an own connection: queue number 100, category 255, the same queue twice (`08` and `8`) → each refused at its row
   without a call; the add buttons stop at 20 monitored queues and 31 automated processes.
 - Statement suffix: 1 character, 23 characters, `ÄCME`, `ACME & CO`, `1234` (no letter) → refused; preview cuts at 22.
 - Own credentials secret: after a refusal it stays typed; after 202 it is emptied; it never appears in the network
@@ -437,7 +453,7 @@ an admin seeing "owner" or "admin" in the role selector, and agents/viewers call
 | Sign-up says too many attempts | 5 sign-ups per IP and hour | Wait, or use another end-user IP (e2e uses `uniqueTestIp`) |
 | No e-mail arrives | Mailpit or the platform worker not running | Start both; check `platform.email_outbox.status`/`last_error` |
 | Set-up stays at "dispatch" | OTA worker not running, or (M5) Checkout not paid | Start `@velexis/ota-backend` dev; check `provisioning_jobs.status` |
-| Amadeus card says "pending_verification", no office | Office pool empty or the stub was down at `dev:seed` | Start `pnpm stub:amadeus`, assign an office in the platform admin |
+| Suppliers page says "Being set up by Velexis" for test | The OTA's Velexis connection waits for an office: pool empty or the stub was down at `dev:seed` | Start `pnpm stub:amadeus`, assign an office in the platform admin |
 | "Open console" goes to a page that does not load | OTA admin not running on `PUBLIC_OTA_ADMIN_URL` | Start `ota/admin` on :3002 |
 | Storefront links do not open locally | `*.ota.example.com` does not resolve | Use http://localhost:5173 (demo OTA) |
 | Cookies missing over plain http | `__Host-` cookies need `Secure` | Use `http://localhost` (browsers treat it as secure), not a LAN IP |

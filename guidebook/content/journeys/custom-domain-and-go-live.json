@@ -107,12 +107,13 @@
       "id": "live-amadeus",
       "app": "platform-admin",
       "title": "Live Amadeus access",
-      "actions": "As owner request live access on the portal's **Amadeus** page. As admin: enter the Velexis **live** Amadeus account on **Amadeus → Accounts** (the stub accepts any client id and secret unless started with `AMADEUS_STUB_CLIENT_ID` and `AMADEUS_STUB_CLIENT_SECRET`, development only), add live offices to its pool, then assign one to the request from the dashboard.",
-      "expect": "The request appears on the admin dashboard; after assignment the OTA's live connection is active and the owner gets \"Live Amadeus access is ready for `<OTA>`\".",
+      "actions": "As owner request live access in the section Velexis of the portal's **Suppliers** page (the **Amadeus** page until PFE-032; `/amadeus` redirects there). As admin: enter the Velexis **live** Amadeus account on **Amadeus → Accounts** (the stub accepts any client id and secret unless started with `AMADEUS_STUB_CLIENT_ID` and `AMADEUS_STUB_CLIENT_SECRET`, development only), add live offices to its pool, then assign one to the request from the dashboard.",
+      "expect": "The request appears on the admin dashboard; after assignment the OTA's live connection is active and the owner gets \"Live access is ready for `<OTA>`\" (since PFE-032 it names no supplier or office and links the Suppliers page, whose live environment then reads \"Selling\", without the office id).",
       "data": "`platform.amadeus_accounts` (`live`, `active`), `amadeus_offices` assigned, `supplier_connections` (`live`, `active`).",
       "code": [
         "platform/backend/src/supplier-connections/live-office.service.ts",
-        "platform/admin/src/app/(app)/amadeus/accounts/page.tsx"
+        "platform/admin/src/app/(app)/amadeus/accounts/page.tsx",
+        "platform/frontend/src/app/(app)/otas/[tenantId]/suppliers/page.tsx"
       ]
     },
     {
