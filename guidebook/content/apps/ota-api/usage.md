@@ -15,7 +15,7 @@ own [[tenant-schema]] (`tenant_<key>`), reached only through [[tenant-tx]].
 |---|---|---|---|
 | API | `repo:ota/backend/src/main.ts` → `dist/main.js` | 4000 | 118 operations of the OpenAPI contract (+19 deferred that answer `501`), Stripe webhooks, signed file and image downloads, health |
 | Worker | `repo:ota/backend/src/worker.ts` → `dist/worker.js` | 4001 (health only) | [[bullmq]] consumers and schedulers: provisioning, Stripe events, payments, booking sync and [[reconciliation]], ticketing, e-mails ([[outbox]]), PDFs, purges, queue polling |
-| CLI | `repo:ota/backend/src/cli.ts` → `dist/cli.js` | — | `dev:seed`, `tenants:report-migrations`, `amadeus:ping`, `secrets:rewrap`, `tenants:scrub-card-copies` |
+| CLI | `repo:ota/backend/src/cli.ts` → `dist/cli.js` | — | `dev:seed`, `tenants:report-migrations`, `amadeus:ping`, `secrets:rewrap`, `tenants:scrub-card-copies`, `supply:backfill-ids` |
 
 ```diagram
 neighbours
@@ -273,6 +273,7 @@ id, a retry time or a reconciliation window on a booking of any other supplier (
 | `node dist/cli.js tenants:report-migrations --report <file>` | Publishes `tenant.migrated` / `tenant.migration_failed` per schema of a fan-out report |
 | `node dist/cli.js secrets:rewrap [--tenant <key> \| --all] [--dry-run]` | Re-wraps every tenant ciphertext to `MASTER_KEY_CURRENT` (key rotation runbook) |
 | `node dist/cli.js tenants:scrub-card-copies (--tenant <key> \| --all) [--batch-size <n>]` | One-off: drops the card holder and expiry from card copies stored before 2026-10-24 |
+| `node dist/cli.js supply:backfill-ids (--tenant <key> \| --all) [--batch-size <n>]` | Gives the offers, priced offers and bookings written before OBE-147 the supply id of their source and copies `amadeus_order_id` into `supplier_order_ref`; lists each row it cannot map (run until the list is empty, before the contract step) |
 
 ## How to …
 

@@ -120,11 +120,11 @@ describe("a page of stored offers", () => {
   });
 });
 
-/** A source of the engine's answer. */
-function source(supplier: string): SupplySource {
+/** A source of the engine's answer, without a supply id unless `supplyId` names one (OBE-147). */
+function source(supplier: string, supplyId: string | null = null): SupplySource {
   return Object.freeze({
     supplier,
-    supplyId: null,
+    supplyId,
     tenantId: TENANT.tenantId,
     environment: "test",
     connectionId: `sc_${supplier}`,
@@ -262,6 +262,62 @@ describe("the offers of a search answer", () => {
       // The longest call of the sources that answered.
       durationMs: 11,
     });
+  });
+});
+
+describe("the supply ids of a search answer (OBE-147)", () => {
+  it("[OBE-147 AC3] stores each offer and each flight_search_sources row, a skipped source's included, with the supply id of its source", async () => {
+    const a = source(FAKE_SUPPLIER, "sup_7K2M4P6R8T0V2X4Z");
+    const b = source("fake-b", "sup_8M3N5Q7S9U1W3Y5A");
+    const offer = fakeOffer();
+    const answer: Extract<SearchAnswer, { kind: "searched" }> = {
+      kind: "searched",
+      sources: [
+        {
+          source: a,
+          outcome: "ok",
+          offers: [{ payload: { a: 1 }, offer }],
+          unreadable: 0,
+          cityOfAirport: {},
+          call: { supplierRequestId: null, durationMs: 5 },
+          dropped: 0,
+          elapsedMs: 6,
+        },
+        { source: b, outcome: "skipped", reason: "currency" },
+      ],
+      offers: [{ payload: { a: 1 }, offer, source: a }],
+    };
+    const insertOffers = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const insertSearchSources = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const none = () => Promise.resolve([]);
+    await searches({
+      tx: { run: (work: (trx: unknown) => Promise<unknown>) => work({}) },
+      rules: { loadActiveRules: () => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] }) },
+      repository: {
+        airports: none,
+        cities: none,
+        airlines: none,
+        aircraft: none,
+        currencies: none,
+        insertOffers,
+        insertSearchSources,
+        completeSearch: vi.fn(() => Promise.resolve()),
+      },
+    }).complete(
+      TENANT,
+      SEARCH.id,
+      { currency: "EUR", offerTtlMinutes: 20, minorUnits: 2, channel: "storefront" },
+      answer,
+    );
+
+    expect(insertOffers.mock.calls.map(([, ref]) => ref)).toEqual([
+      { supplier: FAKE_SUPPLIER, supplyId: "sup_7K2M4P6R8T0V2X4Z" },
+    ]);
+    const records = insertSearchSources.mock.calls[0]?.[2] as SearchSourceRecord[];
+    expect(records.map(({ source: ref, outcome }) => ({ ref, outcome }))).toEqual([
+      { ref: { supplier: FAKE_SUPPLIER, supplyId: "sup_7K2M4P6R8T0V2X4Z" }, outcome: "ok" },
+      { ref: { supplier: "fake-b", supplyId: "sup_8M3N5Q7S9U1W3Y5A" }, outcome: "skipped" },
+    ]);
   });
 });
 

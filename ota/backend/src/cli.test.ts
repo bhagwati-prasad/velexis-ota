@@ -25,6 +25,7 @@ describe("runCli", () => {
       import("./provisioning/report-migrations.command.js"),
       import("./payments/airline-card/scrub-card-copies.command.js"),
       import("./secrets/rewrap.command.js"),
+      import("./supply/backfill/supply-id-backfill.command.js"),
     ]);
   }, 60_000);
 
@@ -115,6 +116,27 @@ describe("runCli", () => {
       expect(out).toBe("");
       expect(stderr).toMatch(
         /^secrets:rewrap: invalid arguments; nothing was re-wrapped\.\nUsage: node dist\/cli\.js secrets:rewrap \[--tenant <key> \| --all\] \[--dry-run\] \[--batch-size <n>\]\n/,
+      );
+    }
+  });
+
+  it("[OBE-147 AC1] lists supply:backfill-ids and refuses it without one target, before reading any configuration", async () => {
+    const { stdout } = await run(["help"]);
+    expect(CLI_COMMANDS).toContain("supply:backfill-ids");
+    expect(stdout).toContain("supply:backfill-ids        --tenant <key> | --all [--batch-size <n>]");
+
+    for (const argv of [
+      ["supply:backfill-ids"],
+      ["supply:backfill-ids", "--all", "--tenant", "alpha"],
+      ["supply:backfill-ids", "--all", "--batch-size", "0"],
+    ]) {
+      // No variable is given: a command that went on would fail on the missing configuration, not with the usage.
+      const { code, stdout: out, stderr } = await run(argv, {});
+      expect(code).toBe(1);
+      expect(out).toBe("");
+      expect(stderr).toBe(
+        "supply:backfill-ids: name one tenant or --all.\n" +
+          "Usage: node dist/cli.js supply:backfill-ids (--tenant <key> | --all) [--batch-size <n>]\n",
       );
     }
   });

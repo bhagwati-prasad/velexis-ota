@@ -512,8 +512,9 @@ export class BookingsRepository {
   }
 
   /**
-   * Inserts a booking with the supply source it is ordered from (its supplier, and its supply id once OBE-147 writes
-   * it). A source without a supplier is refused: no booking relies on the column's default.
+   * Inserts a booking with the supply source it is ordered from: its supplier and, since OBE-147, its supply id (none
+   * when the source the writer read has none). A source without a supplier is refused: no booking relies on the
+   * column's default.
    */
   async insertBooking(trx: TenantTransaction, source: SupplySourceRef, row: BookingInsert): Promise<void> {
     if (source.supplier.length === 0) {
@@ -527,15 +528,24 @@ export class BookingsRepository {
 
   /**
    * The supplier of the priced offer `id` (`priced_offers.supplier`, the source that priced it), or `undefined` for an
-   * unknown id: the source the orchestrator's claim orders the booking from.
+   * unknown id. Since OBE-147 the claim reads the whole source (`pricedOfferSource`); this read is its supplier.
    */
   async pricedOfferSupplier(trx: TenantTransaction, id: string): Promise<string | undefined> {
+    return (await this.pricedOfferSource(trx, id))?.supplier;
+  }
+
+  /**
+   * The source of the priced offer `id` (`priced_offers.supplier` and `supply_id`, OBE-147), or `undefined` for an
+   * unknown id: the source the orchestrator's claim orders the booking from. A priced offer stored without a supply id
+   * gives none; the batched job of supply/backfill/ fills both rows.
+   */
+  async pricedOfferSource(trx: TenantTransaction, id: string): Promise<SupplySourceRef | undefined> {
     const row = await trx
       .selectFrom("priced_offers")
-      .select("supplier")
+      .select(["supplier", "supply_id as supplyId"])
       .where("id", "=", id)
       .executeTakeFirst();
-    return row?.supplier;
+    return row === undefined ? undefined : { supplier: row.supplier, supplyId: row.supplyId };
   }
 
   /** The booking `id`, locked `FOR UPDATE` when `lock`; `undefined` for an unknown id. */

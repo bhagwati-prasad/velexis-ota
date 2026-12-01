@@ -77,6 +77,15 @@
 // imports nothing from the adapter folder (X-060). The gate of OBE-106 refuses the import for an OTA without an active
 // Amadeus connection of its own; the lookup stays served for every OTA until OBE-149 refuses it (OBE-138's note of
 // 2026-11-25, the part it builds, accepted with the owner's go for wave 76 on 2026-11-30).
+//
+// 2026-12-01 (OBE-147; ADR-0030 items 3, 11 and 14): the imported booking names its supply source with its supply id.
+// The import follows a `retrieval` read, not a sale, so it takes the current supply id of the tenant's Amadeus supply
+// row (`PlatformCache.supplyOf`, an existing read), read before T2 with the order (`importSourceOf`), when the order is
+// that row's source's: on a Velexis connection (every office the import accepts is then a Velexis office), or on the
+// OTA's own connection when the order's office (its owner office, else its queuing office, as `orderOfficeOf`) is one
+// of the connection's. The order of a Velexis office that an own connection still serves (`tenantOffices`) is the
+// other source's: the booking is written without a supply id, and the batched job of supply/backfill/ gives it the
+// Velexis source's by its office (the job's office rule), as the import has no read of that source.
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { components, operations } from "@velexis/api-types";
@@ -124,7 +133,7 @@ import {
 } from "../pricing/pricing.types";
 import { RulesRepository } from "../pricing/rules.repository";
 import { offerColumns, pricingInputOf, tripTypeOf, type ParsedOffer } from "../shopping/offers.mapper";
-import { AMADEUS_SOURCE } from "../shopping/offers.repository";
+import { AMADEUS_SOURCE, type SupplySourceRef } from "../shopping/offers.repository";
 import { warningsOf } from "../shopping/priced-offers.mapper";
 import {
   AMADEUS_OFFICE_ID,
@@ -138,6 +147,8 @@ import {
   type ResolvedAmadeusConnection,
   type TenantOffices,
 } from "../supply/tools/amadeus-tool-calls";
+import { PlatformCache } from "../tenancy/platform-cache";
+import type { PlatformSupply } from "../tenancy/platform-read.types";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { contactValuesOf, keptOrderDataOf, orderRemarksOf } from "./console-booking-actions.service";
@@ -266,6 +277,31 @@ const DOCUMENT_FIELDS = [
 /** The office that holds an order: its owner office, else its queuing office; `null` when Amadeus gives neither. */
 export function orderOfficeOf(order: JsonObject): string | null {
   return text(order["ownerOfficeId"]) ?? text(order["queuingOfficeId"]) ?? null;
+}
+
+/**
+ * The supply source of an imported order (OBE-147; see the file header): Amadeus, with the current supply id of the
+ * tenant's supply row `supply` when the order is that row's source's (the row of `connection`, a Velexis connection or
+ * an order office of its own), else without one. `orderOffice` is the order's owner office, else its queuing office.
+ */
+export function importSourceOf(
+  supply: PlatformSupply | null,
+  connection: Pick<ResolvedAmadeusConnection, "connectionId" | "credentialSource" | "officeIds">,
+  orderOffice: string | null,
+): SupplySourceRef {
+  if (
+    supply === null ||
+    supply.row.connectionId !== connection.connectionId ||
+    supply.row.credentialSource !== connection.credentialSource
+  ) {
+    return AMADEUS_SOURCE;
+  }
+  const rowSource =
+    connection.credentialSource === "velexis" ||
+    (orderOffice !== null && connection.officeIds.includes(orderOffice));
+  return rowSource
+    ? Object.freeze({ ...AMADEUS_SOURCE, supplyId: supply.source?.supplyId ?? null })
+    : AMADEUS_SOURCE;
 }
 
 /** Whether an order is the tenant's: the office that holds it is one of the connection's (see the file header). */
@@ -1089,6 +1125,8 @@ interface ImportOrder {
   readonly lookupRequestId: string | null;
   readonly orderRequestId: string | null;
   readonly connection: ResolvedAmadeusConnection;
+  /** The booking's supply source (`importSourceOf`, OBE-147). */
+  readonly source: SupplySourceRef;
 }
 
 @Injectable()
@@ -1104,6 +1142,8 @@ export class PnrImportService {
     private readonly recorder: OrderRecorder,
     private readonly rules: RulesRepository,
     private readonly tools: AmadeusToolCalls,
+    // The tenant's supply row and its source's current supply id (OBE-147).
+    private readonly cache: PlatformCache,
     private readonly audit: StaffActionsWriter,
     private readonly outbox: OutboxService,
     private readonly tenants: TenantContext,
@@ -1275,6 +1315,11 @@ export class PnrImportService {
       lookupRequestId: orders.supplierRequestId,
       orderRequestId: full.call.supplierRequestId,
       connection: orders.connection,
+      source: importSourceOf(
+        await this.cache.supplyOf(tenant.tenantId, tenant.environment, AMADEUS_SOURCE.supplier),
+        orders.connection,
+        order.ownerOfficeId ?? order.queuingOfficeId ?? null,
+      ),
     };
   }
 
@@ -1401,8 +1446,9 @@ export class PnrImportService {
     const staffId = tenant.actor.type === "staff" ? tenant.actor.id : null;
     const validating = order.offers[0]?.validatingAirlineCodes[0];
     const included: JsonObject = { bags: read.included["bags"] ?? {}, bagsLoadedAt: now.toISOString() };
-    // An imported order is an Amadeus order (OBE-125): the booking names its supplier, and its order is in both columns.
-    await this.bookings.insertBooking(trx, AMADEUS_SOURCE, {
+    // An imported order is an Amadeus order (OBE-125): the booking names its supplier, and its order is in both columns;
+    // its supply id is the one read with the order (`importSourceOf`, OBE-147).
+    await this.bookings.insertBooking(trx, read.source, {
       id,
       environment: tenant.environment,
       reference,

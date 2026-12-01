@@ -5,7 +5,11 @@
 // (payments/airline-card/scrub-card-copies.command.ts, the one-off scrub of the card copies stored before
 // FIX-W29-SECURITY); OBE-025 adds `amadeus:ping` (supply/adapters/amadeus/amadeus-ping.command.ts, the support check
 // of one OTA's Amadeus connection); OBE-100 adds `secrets:rewrap` (secrets/rewrap.command.ts, the re-wrap of every
-// tenant ciphertext under the current master key, master-key-rotation.md steps 5 and 7). A command's module is loaded
+// tenant ciphertext under the current master key, master-key-rotation.md steps 5 and 7); OBE-147 adds
+// `supply:backfill-ids` (supply/backfill/supply-id-backfill.command.ts, the batched job that gives the rows
+// written before OBE-147 their supply id and the old Amadeus bookings their `supplier_order_ref`; its name, shorter
+// than the block note's example so that `help`'s column keeps its width, is Proposed (lead), made after the owner's go
+// for wave 77 and named in the wave's report, where the owner may change it). A command's module is loaded
 // only when it runs, so `help` needs neither a configuration nor a connection. Exit codes: 0 success, 1 error or
 // unknown command; `secrets:rewrap` also exits 1 while a value remains under an old master key and 2 on invalid
 // arguments.
@@ -15,6 +19,7 @@ import type * as DevSeedCommand from "./dev/dev-seed.command";
 import type * as ScrubCardCopiesCommand from "./payments/airline-card/scrub-card-copies.command";
 import type * as ReportMigrationsCommand from "./provisioning/report-migrations.command";
 import type * as SecretsRewrapCommand from "./secrets/rewrap.command";
+import type * as SupplyIdBackfillCommand from "./supply/backfill/supply-id-backfill.command";
 
 /** Where the CLI writes: `process.stdout` and `process.stderr`, or a test's buffers. */
 export interface TextSink {
@@ -80,6 +85,11 @@ function secretsRewrapCommand(): Promise<typeof SecretsRewrapCommand> {
   return import("./secrets/rewrap.command.js");
 }
 
+/** The backfill of the supply ids, loaded when it runs (supply/backfill/supply-id-backfill.command.ts). */
+function supplyIdBackfillCommand(): Promise<typeof SupplyIdBackfillCommand> {
+  return import("./supply/backfill/supply-id-backfill.command.js");
+}
+
 const COMMANDS: ReadonlyMap<string, CliCommand> = new Map<string, CliCommand>([
   [
     "help",
@@ -137,6 +147,16 @@ const COMMANDS: ReadonlyMap<string, CliCommand> = new Map<string, CliCommand>([
         "[--tenant <key> | --all] [--dry-run] [--batch-size <n>]: re-wrap every tenant ciphertext under MASTER_KEY_CURRENT",
       async run(args, io) {
         return (await secretsRewrapCommand()).runSecretsRewrap(args, io);
+      },
+    },
+  ],
+  [
+    "supply:backfill-ids",
+    {
+      summary:
+        "--tenant <key> | --all [--batch-size <n>]: give old offers, priced offers and bookings their supply id; report the rest",
+      async run(args, io) {
+        return (await supplyIdBackfillCommand()).runSupplyIdBackfill(args, io);
       },
     },
   ],

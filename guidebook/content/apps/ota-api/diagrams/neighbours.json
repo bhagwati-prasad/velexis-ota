@@ -90,7 +90,7 @@
       "label": "CLI dist/cli.js",
       "group": "ota",
       "kind": "lib",
-      "detail": "`dev:seed`, `tenants:report-migrations`, `amadeus:ping`, `secrets:rewrap`, `tenants:scrub-card-copies`."
+      "detail": "`dev:seed`, `tenants:report-migrations`, `amadeus:ping`, `secrets:rewrap`, `tenants:scrub-card-copies`, `supply:backfill-ids`."
     },
     {
       "id": "pg",

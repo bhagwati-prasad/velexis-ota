@@ -627,7 +627,7 @@ class StopAfterInsert extends Error {}
  * `insertBooking` records what it is given and stops the claim. `claimIn` is the claim's own transaction step; it is
  * reached here directly, as the public path first reads and re-prices the whole checkout.
  */
-function claimHarness(supplier: string) {
+function claimHarness(supplier: string, supplyId: string | null = null) {
   const NOW = new Date("2026-11-28T10:00:00.000Z");
   const offer = pricedFlightOfferBody();
   const response = {
@@ -649,9 +649,11 @@ function claimHarness(supplier: string) {
     },
   };
   // The row's own `supplier` picks the offer reader (OBE-118: `confirmedOffersOf` reads the row through the reader of
-  // its source, and only Amadeus has one). The supplier the claim writes to the booking is the one `pricedOfferSupplier`
-  // answers (OBE-125). Both read the same column in the database; here they may differ, so the `fake` case proves that
-  // the insert takes the query's answer and not a fixed `amadeus`.
+  // its source, and only Amadeus has one). The supplier the claim writes to the booking is the one `pricedOfferSource`
+  // answers (OBE-125; since OBE-147 with the priced offer's supply id, so the claim reads that query, where it read
+  // `pricedOfferSupplier`: an expected call that changes by design, the lead's ruling T). Both read the same column in
+  // the database; here they may differ, so the `fake` case proves that the insert takes the query's answer and not a
+  // fixed `amadeus`.
   const pricedRow = {
     id: "prc_01JA4H1A3C5E7G9J1L3N5Q7S9U",
     supplier: "amadeus",
@@ -689,8 +691,8 @@ function claimHarness(supplier: string) {
     createdByStaffId: null,
     locale: "en",
   };
-  const pricedOfferSupplier = vi.fn((_trx: unknown, id: string) =>
-    Promise.resolve(id === pricedRow.id ? supplier : undefined),
+  const pricedOfferSource = vi.fn((_trx: unknown, id: string) =>
+    Promise.resolve(id === pricedRow.id ? { supplier, supplyId } : undefined),
   );
   const insertBooking = vi.fn((_trx: unknown, _source: unknown, _row: Record<string, unknown>) =>
     Promise.reject(new StopAfterInsert("stop after the insert")),
@@ -699,7 +701,7 @@ function claimHarness(supplier: string) {
     bookingOfCheckout: vi.fn(() => Promise.resolve(undefined)),
     airportTimeZones: vi.fn(() => Promise.resolve(new Map<string, string>())),
     instants: vi.fn((_trx: unknown, locals: readonly unknown[]) => Promise.resolve(locals.map(() => NOW))),
-    pricedOfferSupplier,
+    pricedOfferSource,
     insertBooking,
   };
   const unreached = new Proxy(
@@ -761,7 +763,7 @@ function claimHarness(supplier: string) {
         ): Promise<unknown>;
       }
     ).claimIn({} as TenantTransaction, tenant, prepared, undefined, connection);
-  return { claim, insertBooking, pricedOfferSupplier, pricedOfferId: pricedRow.id };
+  return { claim, insertBooking, pricedOfferSource, pricedOfferId: pricedRow.id };
 }
 
 /** The priced offer 2 of the stub's flight-offers-price fixture, verbatim. */
@@ -783,12 +785,27 @@ describe("the claim's booking (OBE-125)", () => {
 
       await expect(h.claim()).rejects.toBeInstanceOf(StopAfterInsert);
 
-      expect(h.pricedOfferSupplier).toHaveBeenCalledWith(expect.anything(), h.pricedOfferId);
+      expect(h.pricedOfferSource).toHaveBeenCalledWith(expect.anything(), h.pricedOfferId);
       expect(h.insertBooking).toHaveBeenCalledOnce();
       const [, source, row] = h.insertBooking.mock.calls[0] ?? [];
       expect(source, supplier).toEqual({ supplier, supplyId: null });
       expect(row).toMatchObject({ priced_offer_id: h.pricedOfferId, status: "pending" });
       expect(row).not.toHaveProperty("supplier");
+    }
+  });
+
+  it("[OBE-147 AC3] inserts the booking with the supply id of its priced offer, the source that priced it", async () => {
+    const supplyId = "sup_7K2M4P6R8T0V2X4Z";
+    for (const supplier of ["amadeus", "fake"]) {
+      const h = claimHarness(supplier, supplyId);
+
+      await expect(h.claim()).rejects.toBeInstanceOf(StopAfterInsert);
+
+      expect(h.pricedOfferSource).toHaveBeenCalledWith(expect.anything(), h.pricedOfferId);
+      const [, source, row] = h.insertBooking.mock.calls[0] ?? [];
+      expect(source, supplier).toEqual({ supplier, supplyId });
+      // The source's columns are the insert's own (BookingsRepository.insertBooking), never the row's.
+      expect(row).not.toHaveProperty("supply_id");
     }
   });
 });

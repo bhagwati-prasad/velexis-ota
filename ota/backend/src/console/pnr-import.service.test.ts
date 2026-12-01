@@ -26,6 +26,8 @@ import type { FeeRule, MarkupRule } from "../pricing/pricing.types";
 import type { RulesRepository } from "../pricing/rules.repository";
 import { AMADEUS_SOURCE } from "../shopping/offers.repository";
 import { AmadeusToolCalls } from "../supply/tools/amadeus-tool-calls";
+import type { PlatformCache } from "../tenancy/platform-cache";
+import type { PlatformSupply } from "../tenancy/platform-read.types";
 import type { RequestTenant, TenantContext } from "../tenancy/tenant-context";
 import type { TenantTransaction, TenantTx } from "../tenancy/tenant-tx";
 import {
@@ -36,6 +38,7 @@ import {
   importCustomerUnavailable,
   importNetOf,
   importPricingOf,
+  importSourceOf,
   importStateOf,
   isTenantOrder,
   noOrderFor,
@@ -673,6 +676,7 @@ function lookupHarness(answer: { readonly body: unknown } | { readonly error: un
       { getFlightOrderByReference } as unknown as AmadeusClient,
       { tenantOffices } as unknown as ConnectionResolver,
     ),
+    unreached, // cache: the supply row is read with the order to import, after these cases end
     unreached, // audit: no office refusal here
     unreached, // outbox
     { require: () => TENANT, requestId: () => undefined } as unknown as TenantContext,
@@ -769,14 +773,63 @@ describe("Amadeus without an order for the record locator (lead decision (21f) o
 /** The insert that stops `importHarness`'s import: everything after the booking's insert is not reached. */
 class StopAfterInsert extends Error {}
 
+/** The tenant's connection of `importHarness`: a Velexis connection unless the case names its credential source. */
+const CONNECTION_ID = "sc_01JA4H1A3C5E7G9J1L3N5Q7S9U";
+const SUPPLY_ID = "sup_7K2M4P6R8T0V2X4Z";
+
+/** The tenant's Amadeus supply row of `credentialSource` on CONNECTION_ID, its source with SUPPLY_ID (OBE-147). */
+function supplyOf(credentialSource: "velexis" | "tenant", connectionId = CONNECTION_ID): PlatformSupply {
+  return {
+    row: {
+      connectionId,
+      tenantId: TENANT.tenantId,
+      environment: "test",
+      supplier: "amadeus",
+      credentialSource,
+      supplySourceId: "ssr_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+      salesEnabled: true,
+      status: "active",
+    },
+    supplierSalesEnabled: true,
+    source: {
+      id: "ssr_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+      supplier: "amadeus",
+      environment: "test",
+      credentialSource,
+      tenantId: credentialSource === "tenant" ? TENANT.tenantId : null,
+      salesStop: null,
+      supplyId: SUPPLY_ID,
+      supplierAccountId: null,
+    },
+  };
+}
+
 /**
  * The import with fakes up to the booking's insert (OBE-125): Amadeus answers the fixture's order, held by the
- * tenant's office, by record locator and in full; no booking holds it; the traveller's documents are sealed by a
- * stand-in; `insertBooking` records what it is given and stops the import.
+ * tenant's office (`office`, OWN unless given), by record locator and in full; no booking holds it; the traveller's
+ * documents are sealed by a stand-in; `insertBooking` records what it is given and stops the import. The tenant's
+ * connection is a Velexis one unless `credentialSource` says otherwise, and the cache answers `supply` as the tenant's
+ * Amadeus supply row (none unless given; OBE-147).
  */
-function importHarness() {
+function importHarness(
+  options: {
+    readonly supply?: PlatformSupply | null;
+    readonly credentialSource?: "velexis" | "tenant";
+    readonly office?: string;
+    readonly orderOfficeIds?: readonly string[];
+  } = {},
+) {
+  const office = options.office ?? OWN;
+  const orderOfficeIds = options.orderOfficeIds ?? OFFICES;
+  const supplyRead = vi.fn((_tenantId: string, _environment: string, _supplier: string) =>
+    Promise.resolve(options.supply ?? null),
+  );
   const body = buildCreatedOrderBody();
-  const data: JsonObject = { ...(body["data"] as JsonObject), queuingOfficeId: OWN, ownerOfficeId: OWN };
+  const data: JsonObject = {
+    ...(body["data"] as JsonObject),
+    queuingOfficeId: office,
+    ownerOfficeId: office,
+  };
   const call = {
     supplierRequestId: SUPPLIER_REQUEST_ID,
     officeId: OWN,
@@ -834,14 +887,17 @@ function importHarness() {
         tenantOffices: vi.fn(() =>
           Promise.resolve({
             connection: {
+              connectionId: CONNECTION_ID,
+              credentialSource: options.credentialSource ?? "velexis",
               officeIds: OFFICES,
               offices: { queuing: OWN, owner: OWN, queue: OWN, retrieval: OWN },
             },
-            orderOfficeIds: OFFICES,
+            orderOfficeIds,
           }),
         ),
       } as unknown as ConnectionResolver,
     ),
+    { supplyOf: supplyRead } as unknown as PlatformCache,
     unreached, // audit: no office refusal here
     unreached, // outbox: after the insert
     { require: () => TENANT, requestId: () => undefined } as unknown as TenantContext,
@@ -850,7 +906,7 @@ function importHarness() {
     { get: () => "ota.example.com" } as unknown as ConfigService<SharedConfig, true>,
     { warn: vi.fn(), info: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
   );
-  return { service, insertBooking, orderId: String(data["id"]) };
+  return { service, insertBooking, supplyRead, orderId: String(data["id"]) };
 }
 
 describe("the import's booking (OBE-125)", () => {
@@ -880,5 +936,70 @@ describe("the import's booking (OBE-125)", () => {
         amadeusOrderId: null,
       }),
     ).toBe(true);
+  });
+});
+
+describe("the import's supply id (OBE-147)", () => {
+  /** The import of `importHarness(options)`, stopped at the insert: the source it inserted the booking with. */
+  async function importedSource(options: Parameters<typeof importHarness>[0]): Promise<unknown> {
+    const h = importHarness(options);
+    const error = await h.service
+      .import({ reference: "ZZZZ99", pricing: { mode: "net" }, contactEmail: "traveller@example.com" })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(StopAfterInsert);
+    expect(h.supplyRead).toHaveBeenCalledExactlyOnceWith(TENANT.tenantId, "test", "amadeus");
+    return h.insertBooking.mock.calls[0]?.[1];
+  }
+
+  it("[OBE-147 AC3] inserts the booking with the current supply id of the tenant's Amadeus supply row", async () => {
+    // A Velexis connection: every office the import accepts is a Velexis office, the row's source.
+    expect(await importedSource({ supply: supplyOf("velexis") })).toEqual({
+      supplier: "amadeus",
+      supplyId: SUPPLY_ID,
+    });
+    // The OTA's own connection, and an order of one of its offices.
+    expect(await importedSource({ supply: supplyOf("tenant"), credentialSource: "tenant" })).toEqual({
+      supplier: "amadeus",
+      supplyId: SUPPLY_ID,
+    });
+  });
+
+  it("[OBE-147 AC2] inserts no supply id for an order of the other source: a Velexis office that an own connection still serves", async () => {
+    const releasing = "NCE1A0950";
+    expect(
+      await importedSource({
+        supply: supplyOf("tenant"),
+        credentialSource: "tenant",
+        office: releasing,
+        orderOfficeIds: [...OFFICES, releasing],
+      }),
+    ).toEqual(AMADEUS_SOURCE);
+  });
+
+  it("[OBE-147 AC3] names the row's supply id only for an order of the row's own source (importSourceOf)", () => {
+    const velexis = { connectionId: CONNECTION_ID, credentialSource: "velexis" as const, officeIds: OFFICES };
+    const own = { ...velexis, credentialSource: "tenant" as const };
+    const withId = { supplier: "amadeus", supplyId: SUPPLY_ID };
+
+    expect(importSourceOf(supplyOf("velexis"), velexis, OWN)).toEqual(withId);
+    expect(importSourceOf(supplyOf("velexis"), velexis, "NCE1A0950")).toEqual(withId);
+    expect(importSourceOf(supplyOf("tenant"), own, OWN_SECOND)).toEqual(withId);
+    // Nothing is guessed: an office outside the own connection's, no office, no row, the row of another connection or
+    // of the other credential source (a switch between the two reads), or a row whose source has no current id.
+    expect(importSourceOf(supplyOf("tenant"), own, "NCE1A0950")).toEqual(AMADEUS_SOURCE);
+    expect(importSourceOf(supplyOf("tenant"), own, null)).toEqual(AMADEUS_SOURCE);
+    expect(importSourceOf(null, velexis, OWN)).toEqual(AMADEUS_SOURCE);
+    expect(importSourceOf(supplyOf("velexis", "sc_01JA4H1A3C5E7G9J1L3N5Q7S9V"), velexis, OWN)).toEqual(
+      AMADEUS_SOURCE,
+    );
+    expect(importSourceOf(supplyOf("tenant"), velexis, OWN)).toEqual(AMADEUS_SOURCE);
+    const unnumbered = supplyOf("velexis");
+    expect(
+      importSourceOf(
+        { ...unnumbered, source: unnumbered.source && { ...unnumbered.source, supplyId: null } },
+        velexis,
+        OWN,
+      ),
+    ).toEqual(AMADEUS_SOURCE);
   });
 });

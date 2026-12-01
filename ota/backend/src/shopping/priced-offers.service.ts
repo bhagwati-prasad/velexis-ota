@@ -62,6 +62,12 @@
 // the refusal's message, the refusal after `different_search` and by the rows' `supplier`, a load's answer that does
 // not confirm the offers answered as `502 SUPPLIER_ERROR` like flights.price's, and no deadline of Price's own.
 // 2026-11-30: accepted with the owner's go for wave 76 ("start the next development wave").
+//
+// 2026-12-01 (OBE-147; ADR-0030 items 3, 11 and 14): a new priced offer names the source of the stored offers it was
+// priced from, their supplier and supply id (`sourceOfRows`), where `AMADEUS_SOURCE` stood: flights.price's and a
+// re-price's (`store`), and checkout.setAncillaries' (`storeServicesPricing`). Offers stored without a supply id (before
+// OBE-146) give a priced offer without one, which the batched job of supply/backfill/ fills. The check of
+// `different_source` stays on the rows' supplier alone (OBE-120's choice, accepted with the owner's go for wave 76).
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -94,7 +100,7 @@ import {
   type OfferScope,
   type ParsedOffer,
 } from "./offers.mapper";
-import { AMADEUS_SOURCE, OffersRepository, type OfferRow } from "./offers.repository";
+import { OffersRepository, sourceOfRows, type OfferRow } from "./offers.repository";
 import { OffersService, offerDictionaries, parsedOfferOf, toOfferResponse } from "./offers.service";
 import {
   ancillaryCatalogueOf,
@@ -419,7 +425,7 @@ export class PricedOffersService {
       });
     }
     // One search may hold the offers of several sources; Price has one source (OBE-120). Refused before any supplier
-    // call, by the rows' supplier (their supply id joins with OBE-147, when the writers set it).
+    // call, by the rows' supplier; the priced offer names the supply id its offers share (`sourceOfRows`, OBE-147).
     if (offers.some((row) => row.supplier !== first.supplier)) {
       throw new AppError("OFFER_COMBINATION_INVALID", {
         message: "Only offers of the same supply source can be priced together.",
@@ -499,7 +505,8 @@ export class PricedOffersService {
       loads: {},
     });
     const oldPrice = new Money(resultsTotal).plus(outcome.fees.feeTotal);
-    await this.repository.insert(trx, AMADEUS_SOURCE, {
+    // The source of the offers it priced: their supplier and supply id (OBE-147).
+    await this.repository.insert(trx, sourceOfRows(prepared.offers), {
       id,
       environment: tenant.environment,
       offer_id: (prepared.offers[0] as OfferRow).id,
@@ -919,7 +926,8 @@ export class PricedOffersService {
       }),
       extras: { extras: input.extras, feeLines: extraFeeLines },
     };
-    await this.repository.insert(trx, AMADEUS_SOURCE, {
+    // The source of the base's offers that the child prices again: their supplier and supply id (OBE-147).
+    await this.repository.insert(trx, sourceOfRows(priced.offerRows), {
       id,
       environment: tenant.environment,
       offer_id: base.offerId,

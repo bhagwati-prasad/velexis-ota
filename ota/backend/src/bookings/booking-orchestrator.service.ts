@@ -1164,13 +1164,12 @@ export class BookingOrchestrator {
       prepared.children.contacts.find((contact) => contact.isPrimary) ?? prepared.children.contacts[0];
     const summary = priced.pricedOffer.offers[0]?.summary;
     const itineraries = priced.pricedOffer.offers.flatMap((offer) => offer.itineraries);
-    // The booking is ordered from the source that priced its offer (OBE-125): the priced offer's supplier. Its supply
-    // id stays unset until OBE-147 writes it.
-    const supplier = await this.repository.pricedOfferSupplier(trx, priced.row.id);
-    if (supplier === undefined) {
+    // The booking is ordered from the source that priced its offer (OBE-125): the priced offer's supplier and, since
+    // OBE-147, its supply id (none for a priced offer stored without one, which the batched job fills).
+    const source = await this.repository.pricedOfferSource(trx, priced.row.id);
+    if (source === undefined) {
       throw new Error("the priced offer of a checkout is missing");
     }
-    const source = { supplier, supplyId: null };
     await this.repository.insertBooking(trx, source, {
       id: bookingId,
       environment: tenant.environment,

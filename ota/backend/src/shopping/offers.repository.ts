@@ -11,6 +11,14 @@
 // nullable since 0007, as another supplier's offer has none; a CHECK keeps it on every Amadeus row. The readers here
 // still serve Amadeus offers only: an offer without it is an internal error (`withAmadeusOfferId`) until OBE-160
 // serves the offers of another supplier.
+//
+// 2026-12-01 (OBE-147; ADR-0030 items 3, 11 and 14): the writers set `supply_id`. A stored offer's reader reads it with
+// the supplier (`OfferRow.supplyId`), and a row written from stored rows names their source (`sourceOfRows`): the
+// priced offer of flights.price, of a re-price and of checkout.setAncillaries from its offers, an upsold offer from its
+// base offer (upsell.service.ts). The id is the one the search stored with the offer, current when the search ran: an
+// older id after a rotation, which still names its source (`supplySourceOfId`). A row stored without one (an offer
+// before OBE-146, a priced offer before OBE-147) gives a row without one, which the batched job of
+// supply/backfill/supply-id-backfill.ts fills. Nothing is guessed: rows that name two supply ids give none.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase } from "@velexis/db";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
@@ -18,15 +26,32 @@ import type { StoredOffer } from "./offers.mapper";
 
 /**
  * The supply source a stored row names (ADR-0030 item 14): its supplier, the adapter's name that the row's `supplier`
- * holds (no list of suppliers is checked), and its supply id (`sup_…`), which the writers set from OBE-147 on.
+ * holds (no list of suppliers is checked), and its supply id (`sup_…`), which the writers set since OBE-147 (`null` for
+ * a row written from one stored without it, until the backfill fills it).
  */
 export interface SupplySourceRef {
   readonly supplier: string;
   readonly supplyId: string | null;
 }
 
-/** Today's one source of the shopping services: Amadeus through the tenant's connection, with no supply id yet. */
+/** The Amadeus supplier without a supply id: the supplier of an imported order (console/pnr-import.service.ts). */
 export const AMADEUS_SOURCE: SupplySourceRef = Object.freeze({ supplier: "amadeus", supplyId: null });
+
+/**
+ * The source of a row written from the stored `rows` it follows (OBE-147; see the file header): their supplier, and
+ * their supply id when every row names the same supplier and supply id, else none (never one of two). The callers'
+ * rows share their supplier: flights.price refuses offers of two suppliers (`different_source`, OBE-120).
+ */
+export function sourceOfRows(
+  rows: readonly { readonly supplier: string; readonly supplyId: string | null }[],
+): SupplySourceRef {
+  const [first] = rows;
+  if (first === undefined) {
+    throw new Error("a row written from stored rows needs at least one of them");
+  }
+  const same = rows.every((row) => row.supplier === first.supplier && row.supplyId === first.supplyId);
+  return Object.freeze({ supplier: first.supplier, supplyId: same ? first.supplyId : null });
+}
 
 /** The source columns of a row, written by the insert helpers only; a source without a supplier is refused. */
 export function sourceColumns(source: SupplySourceRef): { supplier: string; supply_id: string | null } {
@@ -63,6 +88,8 @@ function withAmadeusOfferId<Row extends { readonly id: string; readonly amadeusO
 /** A `flight_offers` row with what its answers need of its search and upsell. */
 export interface OfferRow extends StoredOffer {
   readonly environment: string;
+  /** The row's supply id (`sup_…`, OBE-147), or `null` for an offer stored before the search wrote it (OBE-146). */
+  readonly supplyId: string | null;
   /** `search` or `upsell` (`raw` console offers have no search and are never read here). */
   readonly origin: string;
   readonly amadeusOfferId: string;
@@ -106,6 +133,7 @@ const OFFER_COLUMNS = [
   "o.upsell_id as upsellId",
   "u.base_offer_id as baseOfferId",
   "o.supplier as supplier",
+  "o.supply_id as supplyId",
   "o.source as source",
   "o.payload as payload",
   "o.markup_rule_id as markupRuleId",

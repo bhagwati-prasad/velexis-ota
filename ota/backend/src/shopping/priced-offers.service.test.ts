@@ -19,6 +19,11 @@
 // (an expected answer that changes by design, the lead's ruling T), and the reads of the stored answer stay as they
 // were. Offers of two fake sources (test/supply/fake-adapter.ts, read through the look-up with their own readers) are
 // refused before any adapter call (OBE-120 step 6).
+//
+// 2026-12-01 (OBE-147): a new priced offer names the source of the offers it prices, their supplier and supply id,
+// where it named `amadeus` without a supply id: the stored offers here are of `other` with the supply id `SUPPLY_ID`,
+// so the source the three writes expect is that one (an expected answer that changes by design, the lead's ruling T),
+// and the cases of offers without a supply id and of two supply ids prove that nothing is guessed.
 import { describe, expect, it, vi } from "vitest";
 import { amadeusFixtureBody } from "../../test/builders/bookings";
 import { FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
@@ -27,7 +32,7 @@ import { NO_HOOK_BINDINGS, SupplyEngine, UnknownSourceError } from "../supply/en
 import type { StoredOfferReader } from "../supply/interface";
 import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
 import type * as Readers from "../supply/readers";
-import type { OfferRow } from "./offers.repository";
+import { sourceOfRows, type OfferRow } from "./offers.repository";
 import { SNAPSHOT_KEY, type PricingSnapshotV1, type PricingSnapshotV2 } from "./priced-offers.mapper";
 import type { PricedOfferRow } from "./priced-offers.repository";
 import { PricedOffersService } from "./priced-offers.service";
@@ -65,6 +70,8 @@ const NOW = new Date("2027-01-09T10:00:00Z");
 const OFFER_ID = "off_01JA4CE5H8K1M4P7R0T3V6Y9B2";
 const PRICED_ID = "prc_01JA4CE5H8K1M4P7R0T3V6Y9B2";
 const SEARCH_ID = "srch_01JA4CE5H8K1M4P7R0T3V6Y9B2";
+/** The supply id the search stored with the offers (made up; OBE-147). */
+const SUPPLY_ID = "sup_7K2M4P6R8T0V2X4Z";
 
 /** The stub's Flight Offers Price answer: offer "2", with bags, other services and detailed fare rules. */
 const ANSWER = amadeusFixtureBody("flight-offers-price");
@@ -136,12 +143,13 @@ function pricedRow(supplier: string, snapshot: PricingSnapshotV1 | PricingSnapsh
   };
 }
 
-/** The stored offer of the priced offer, of `supplier`. */
-function offerRow(supplier: string): OfferRow {
+/** The stored offer of the priced offer, of `supplier`, with the supply id the search stored (OBE-147). */
+function offerRow(supplier: string, supplyId: string | null = SUPPLY_ID): OfferRow {
   return {
     id: OFFER_ID,
     searchId: SEARCH_ID,
     supplier,
+    supplyId,
     source: "GDS",
     payload: PAYLOAD,
     currency: "EUR",
@@ -254,10 +262,13 @@ function harness(
   return { service, insert, storeLoad, quoteAirOffers, routed };
 }
 
-/** The pricing snapshot of the values the refused insert would have written. */
+/**
+ * The pricing snapshot of the values the refused insert would have written, whose source is the offers' own: their
+ * supplier and supply id (OBE-147).
+ */
 function writtenSnapshot(insert: ReturnType<typeof harness>["insert"]): unknown {
   const [, source, values] = insert.mock.calls[0] ?? [];
-  expect(source).toEqual({ supplier: "amadeus", supplyId: null });
+  expect(source).toEqual({ supplier: OTHER, supplyId: SUPPLY_ID });
   return (JSON.parse(String(values?.["response"])) as Record<string, unknown>)[SNAPSHOT_KEY];
 }
 
@@ -405,6 +416,48 @@ describe("the writes of a new priced offer", () => {
       offers: [{ offerId: OFFER_ID, amadeusOfferId: String(PAYLOAD["id"]) }],
       extras: { extras: [], feeLines: [] },
     });
+  });
+});
+
+describe("the supply id of a new priced offer (OBE-147)", () => {
+  it("names the source its offers name: their supplier, and their supply id when they share one [OBE-147 AC3]", () => {
+    const row = (supplier: string, supplyId: string | null) => ({ supplier, supplyId });
+
+    expect(sourceOfRows([row(OTHER, SUPPLY_ID)])).toEqual({ supplier: OTHER, supplyId: SUPPLY_ID });
+    expect(sourceOfRows([row(OTHER, SUPPLY_ID), row(OTHER, SUPPLY_ID)])).toEqual({
+      supplier: OTHER,
+      supplyId: SUPPLY_ID,
+    });
+    // Nothing is guessed: rows stored without one, or naming two, give none.
+    expect(sourceOfRows([row(OTHER, null)])).toEqual({ supplier: OTHER, supplyId: null });
+    expect(sourceOfRows([row(OTHER, SUPPLY_ID), row(OTHER, "sup_8M3N5Q7S9U1W3Y5A")])).toEqual({
+      supplier: OTHER,
+      supplyId: null,
+    });
+    expect(sourceOfRows([row(OTHER, SUPPLY_ID), row(OTHER, null)])).toEqual({
+      supplier: OTHER,
+      supplyId: null,
+    });
+    expect(() => sourceOfRows([])).toThrow("needs at least one");
+  });
+
+  it("writes no supply id when its offers were stored without one, on flights.price and a re-price [OBE-147 AC3]", async () => {
+    for (const call of ["price", "reprice"] as const) {
+      const { service, insert } = harness(pricedRow(OTHER, snapshotV2([])), ANSWER, {
+        offers: [offerRow(OTHER, null)],
+      });
+
+      const asked =
+        call === "price"
+          ? service.price({ body: { offerIds: [OFFER_ID] } })
+          : service.repriceForCheckout({
+              pricedOfferId: PRICED_ID,
+              bookingId: "bkg_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+            });
+
+      await expect(asked, call).rejects.toBeInstanceOf(StopAtInsert);
+      expect(insert.mock.calls[0]?.[1], call).toEqual({ supplier: OTHER, supplyId: null });
+    }
   });
 });
 

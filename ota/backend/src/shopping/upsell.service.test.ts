@@ -276,12 +276,22 @@ const NOW = new Date("2027-01-09T10:00:00.000Z");
 const SEARCH_ID = "srch_01JA4C8Q2H6K9M3P5S8U1W4Y7A";
 const BASE_ID = "off_01JA4C8Q2H6K9M3P5S8U1W4Y7A";
 
-/** The stored offer `id` of `supplier` with `payload` and its reference `ref`: a search result of SEARCH_ID in EUR. */
-function storedOffer(supplier: string, payload: unknown, ref: string, id = BASE_ID): OfferRow {
+/**
+ * The stored offer `id` of `supplier` with `payload` and its reference `ref`: a search result of SEARCH_ID in EUR,
+ * stored without a supply id unless `supplyId` names one (OBE-147).
+ */
+function storedOffer(
+  supplier: string,
+  payload: unknown,
+  ref: string,
+  id = BASE_ID,
+  supplyId: string | null = null,
+): OfferRow {
   return {
     id,
     searchId: SEARCH_ID,
     supplier,
+    supplyId,
     source: "GDS",
     payload,
     currency: "EUR",
@@ -315,9 +325,13 @@ function fakeSource(supplier: string): FakeAdapter {
   return fake;
 }
 
-/** The base offer `offer` of `fake`, as stored by a search. */
-function fakeBase(fake: FakeAdapter, offer: NeutralOffer = fakeOffer()): OfferRow {
-  return storedOffer(fake.supplier, fake.payloadOf(offer), offer.supplierOfferRef);
+/** The base offer `offer` of `fake`, as stored by a search (with `supplyId`, OBE-147). */
+function fakeBase(
+  fake: FakeAdapter,
+  offer: NeutralOffer = fakeOffer(),
+  supplyId: string | null = null,
+): OfferRow {
+  return storedOffer(fake.supplier, fake.payloadOf(offer), offer.supplierOfferRef, BASE_ID, supplyId);
 }
 
 /**
@@ -489,6 +503,19 @@ describe("the upsell capability (OBE-121)", () => {
       expect.objectContaining({ resultCount: 2 }),
       "upsell.completed",
     );
+  });
+
+  it("stores the upsold offers with the base offer's supply id [OBE-147 AC3]", async () => {
+    const fake = fakeSource("fake-upsell-supply");
+    fake.scriptUpsell({ outcome: "priced", offers: [fakeOffer(), fakeOffer()] });
+    const supplyId = "sup_7K2M4P6R8T0V2X4Z";
+    const h = upsellHarness(fakeBase(fake, fakeOffer(), supplyId), [fake]);
+
+    await h.upsell();
+
+    // The base offer's source, its supply id included: the id the search stored with it.
+    expect(h.insertOffers).toHaveBeenCalledOnce();
+    expect(h.insertOffers.mock.calls[0]?.[1]).toEqual({ supplier: fake.supplier, supplyId });
   });
 
   it("stores the price a post-action hook of Price left, with the source's payload [OBE-121 AC2]", async () => {

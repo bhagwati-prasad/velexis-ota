@@ -45,6 +45,8 @@
 // checked for a source without the capability), the skipped upsell stored in the transaction of step 1 with `[]` as
 // its warnings and `{}` as its dictionaries, the log event `upsell.skipped`, and the upsold offers stored under the
 // base offer's supplier.
+// 2026-12-01 (OBE-147; the lead's note of 2026-11-30 after OBE-121): the upsold offers also take the base offer's supply
+// id (`sourceOfRows`), none for a base offer stored without one, which the batched job of supply/backfill/ fills.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -71,7 +73,13 @@ import {
 } from "./offers.mapper";
 import { SupplyEngine, type UpsellAnswer } from "../supply/engine";
 import type { PriceOffer, SupplyCallContext, UpsellQuery } from "../supply/interface";
-import { OffersRepository, type OfferRow, type SupplySourceRef, type UpsellRow } from "./offers.repository";
+import {
+  OffersRepository,
+  sourceOfRows,
+  type OfferRow,
+  type SupplySourceRef,
+  type UpsellRow,
+} from "./offers.repository";
 import { OffersService, offerDictionaries, parsedOfferOf, toOfferResponse } from "./offers.service";
 import {
   addOfferCodes,
@@ -751,8 +759,9 @@ export class UpsellService {
       created_at: now,
       updated_at: now,
     });
-    // The upsold offers come from the base offer's source (OBE-121); its supply id joins with OBE-147.
-    const source: SupplySourceRef = { supplier: base.supplier, supplyId: null };
+    // The upsold offers come from the base offer's source (OBE-121), its supplier and supply id (OBE-147): none for a
+    // base offer stored without one, which the batched job of supply/backfill/ fills.
+    const source: SupplySourceRef = sourceOfRows([base]);
     await this.repository.insertOffers(
       trx,
       source,
