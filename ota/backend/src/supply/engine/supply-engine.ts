@@ -138,6 +138,19 @@
 // the step of an adapter that gives one (`steps`; the fake's), for OBE-114's tests. Proposed (lead), made after the
 // owner's go for wave 77 and named in the wave's report, where the owner may change it: the method `cancelOrRelease`,
 // the hooks' input of the query as the booking action's `request`, and no deadline of the engine's own.
+//
+// Find order through the engine (OBE-135; plan §4.1, the row "Find order", and §4.2, the capability "Find order", plan
+// key E3-12): Find order joined the adapter interface (`findOrder`), and `findOrder` here runs it for the
+// reconciliation of a lost Create order answer (bookings/reconcile.service.ts) and for the review closure's read of the
+// record locator staff give (console/review-closure.service.ts), with the source its caller read from the booking row,
+// so a row without a known source is refused before any call (`unknown-source-refused`). The action table gives Find
+// order no hook point (actions.ts), so no handler runs. Its caller asks the capability first (`capabilitiesOf`): a
+// source that declares `none` is never searched, and the engine refuses it with a plain `Error`, as it refuses an
+// adapter without the call or an answer outside Find order's outcomes (`found`, `absent`, `incomplete`). The engine
+// gives the call no deadline of its own: the adapter's (for Amadeus the client's timeouts of Queue List and of each
+// read) applies. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the
+// owner may change it: the method `findOrder`, the plain `Error` for a source declared `none`, and no deadline of the
+// engine's own.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -146,6 +159,10 @@ import type {
   CancelOrReleaseCallResult,
   CancelOrReleaseContext,
   CancelOrReleaseQuery,
+  FindOrderCall,
+  FindOrderCallResult,
+  FindOrderContext,
+  FindOrderQuery,
   NeutralOffer,
   NeutralPricedOffer,
   OutcomeOf,
@@ -370,6 +387,8 @@ export interface EngineCalls {
   readonly cancelOrRelease?: CancelOrReleaseCall;
   /** Upsell (OBE-121), for an adapter that declares it. */
   readonly upsell?: UpsellCall<unknown>;
+  /** Find order (OBE-135), for an adapter whose declaration's `findOrder` is not `none`. */
+  readonly findOrder?: FindOrderCall;
   readonly steps?: BookingSteps;
 }
 
@@ -964,6 +983,35 @@ export class SupplyEngine {
     await this.observe(action, "post-action", call, source, () =>
       Object.freeze({ call, action, source, request: requestView(), outcome: answer.outcome }),
     );
+    return answer;
+  }
+
+  // ---- Find order ------------------------------------------------------------------------------------------------
+
+  /**
+   * Find order: the source of the booking's row and the adapter's Find order call, with no hook (see the file header).
+   * A plain `Error` for a source declared `none` (its caller asks `capabilitiesOf` first), an adapter without the call,
+   * or an answer outside Find order's outcomes.
+   */
+  async findOrder(
+    context: FindOrderContext,
+    row: RowSource,
+    query: FindOrderQuery,
+  ): Promise<FindOrderCallResult> {
+    const { source, adapter } = routeByRow(this.directory, row);
+    if (adapter.capabilities.findOrder === "none") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} declares no find order`);
+    }
+    const { findOrder } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof findOrder?.find !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no find order call`);
+    }
+    const answer = await findOrder.find(context, query);
+    if (!isOutcomeOf("findOrder", answer?.outcome)) {
+      throw new Error(
+        `The find order call of ${JSON.stringify(source.supplier)} answered no findOrder outcome`,
+      );
+    }
     return answer;
   }
 

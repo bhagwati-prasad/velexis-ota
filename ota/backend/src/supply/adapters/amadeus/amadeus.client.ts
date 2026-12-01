@@ -43,6 +43,7 @@ import { CLS_REQ, ClsService } from "nestjs-cls";
 import { PinoLogger } from "nestjs-pino";
 import { IdGenerator } from "../../../common/ids";
 import type { ApiConfig } from "../../../config";
+import type { AmadeusEnvironment } from "../../../tenancy/platform-read.repository";
 import type { SupplyNeed } from "../../../tenancy/platform-read.types";
 import { NoTenantContextError, TenantContext } from "../../../tenancy/tenant-context";
 import { TenantTx } from "../../../tenancy/tenant-tx";
@@ -54,7 +55,11 @@ import {
   STUB_SCENARIO_HEADER,
   type AmadeusCallContext,
 } from "./call-context";
-import { ConnectionResolver, type ResolvedAmadeusConnection } from "./connection-resolver";
+import {
+  ConnectionResolver,
+  type ResolvedAmadeusConnection,
+  type TenantOffices,
+} from "./connection-resolver";
 import {
   errorCodesOf,
   mapAmadeusError,
@@ -389,6 +394,15 @@ export class AmadeusClient {
    */
   timeoutMsOf(name: AmadeusOperationName): number {
     return this.limits.timeoutMs[name];
+  }
+
+  /**
+   * The tenant's connection and the offices whose existing orders and queue entries are the tenant's
+   * (`ConnectionResolver.tenantOffices`, the resolver the client calls with): Find order by record locator withholds
+   * the orders of every other office (OBE-135, find-order-call.ts). Its `424` and `503` as the resolver throws them.
+   */
+  tenantOffices(tenantId: string, environment: AmadeusEnvironment): Promise<TenantOffices> {
+    return this.resolver.tenantOffices(tenantId, environment);
   }
 
   // ---- Shopping ------------------------------------------------------------------------------------------------------

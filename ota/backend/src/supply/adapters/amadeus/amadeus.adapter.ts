@@ -29,7 +29,8 @@
 //   findOrder                 queue_and_remark  the reconciliation of an unknown Flight Create Orders outcome
 //                                               (bookings/reconcile.service.ts, step 2): Queue List of the booking queue,
 //                                               then the order that carries the remark `VELEXIS <reference>`
-//                                               (bookings/order-request.builder.ts `generalRemarksOf`)
+//                                               (bookings/order-request.builder.ts `generalRemarksOf`); since OBE-135
+//                                               the adapter's own Find order call (find-order-call.ts)
 //   ticketing.issuance        now               Flight Order Issue answers with the tickets
 //                                               (bookings/ticketing.service.ts, step 3)
 //   ticketing.payment         agency            the OTA-merchant form of payment: the OTA settles with the airline on
@@ -143,10 +144,23 @@
 // §4.1: "The Amadeus adapter keeps today's `createFailureKind` unchanged"). The declaration is unchanged: `servicing`
 // says `cancel: api` and `void: api`, so the flow keeps today's `release` and same-day `void` for Amadeus, and
 // `refund: request` keeps a ticket of an earlier day a request for the staff (bookings/cancellation-mode.ts).
+//
+// Find order (OBE-135; plan §4.1 and §4.2, plan key E3-12). The adapter gets its Find order call,
+// `AmadeusFindOrderCall` of find-order-call.ts, on its one constructor parameter, the client (`AmadeusModule`'s, and
+// `AmadeusWorkerModule`'s in the worker). The engine (src/supply/engine/) calls it for the reconciliation of a lost
+// Flight Create Orders answer (bookings/reconcile.service.ts) and for the review closure's read of the record locator
+// staff give (console/review-closure.service.ts); no business module does. The search of the booking queue and its
+// remark moved into it unchanged, with its helpers, their limits and their unit tests, and the review closure's read
+// with the office rule of the PNR import; the declaration's `findOrder` stays `queue_and_remark` (find-order-call.ts
+// says how each answer comes). The client gives the call the tenant's own offices (`tenantOffices`, its connection
+// resolver's), so the adapter keeps its one constructor parameter. Proposed (lead), made after the owner's go for wave
+// 77 and named in the wave's report, where the owner may change it: the member `findOrder` and the client's
+// `tenantOffices`.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";
 import { AmadeusCancelOrderCall } from "./cancel-order-call";
+import { AmadeusFindOrderCall } from "./find-order-call";
 import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
 import { AmadeusSearchCall } from "./search-call";
@@ -169,13 +183,13 @@ export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
 });
 
 /**
- * The Amadeus adapter: its declaration, its search call, its price call, its Read order call, its upsell call and its
- * Cancel or release call (see the file header).
+ * The Amadeus adapter: its declaration, its search call, its price call, its Read order call, its upsell call, its
+ * Cancel or release call and its Find order call (see the file header).
  */
 @Injectable()
 export class AmadeusAdapter implements Pick<
   SupplierAdapter<AmadeusSearchRequest, AmadeusUpsellRequest>,
-  "supplier" | "capabilities" | "search" | "price" | "readOrder" | "upsell" | "cancelOrRelease"
+  "supplier" | "capabilities" | "search" | "price" | "readOrder" | "upsell" | "cancelOrRelease" | "findOrder"
 > {
   readonly supplier = AMADEUS_SUPPLIER;
   readonly capabilities = AMADEUS_CAPABILITIES;
@@ -184,6 +198,7 @@ export class AmadeusAdapter implements Pick<
   readonly readOrder: AmadeusReadOrderCall;
   readonly upsell: AmadeusUpsellCall;
   readonly cancelOrRelease: AmadeusCancelOrderCall;
+  readonly findOrder: AmadeusFindOrderCall;
 
   constructor(private readonly client: AmadeusClient) {
     this.search = new AmadeusSearchCall(this.client);
@@ -191,5 +206,6 @@ export class AmadeusAdapter implements Pick<
     this.readOrder = new AmadeusReadOrderCall(this.client);
     this.upsell = new AmadeusUpsellCall(this.client);
     this.cancelOrRelease = new AmadeusCancelOrderCall(this.client);
+    this.findOrder = new AmadeusFindOrderCall(this.client);
   }
 }

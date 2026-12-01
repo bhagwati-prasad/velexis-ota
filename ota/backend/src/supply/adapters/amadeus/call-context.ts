@@ -14,7 +14,9 @@
 //   FIX-W39-OTA; before, the booking sync, the ticketing, the cancellations and the changes named the owner office
 //   only, so a booking without one sent no office and was served by the current credentials, which cannot read an
 //   order of a releasing Velexis office). The timeout reconciliation names the queuing office on purpose
-//   (reconcile.service.ts `reconcileCallContext`: Queue List reads the queue the order was placed on).
+//   (reconcile.service.ts `reconcileCallContext`: Queue List reads the queue the order was placed on). 2026-12-01
+//   (OBE-135): the reconciliation's search and the review closure's read moved into Find order, whose calls name the
+//   booking's queuing office the same way (find-order-call.ts `findOrderCallContext`).
 // - `stubScenario` picks a scenario of the Amadeus stub (`X-Stub-Scenario`) for a call made outside an HTTP request
 //   (a job, a test). Inside a request the client forwards the request's own `X-Stub-Scenario` header instead. Either is
 //   sent only when APP_ENV is not `production`.

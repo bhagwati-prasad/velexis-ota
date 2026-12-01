@@ -47,6 +47,22 @@
 // them), `CancelOrReleaseCallResult` with the public error of every outcome but `cancelled`, and the member
 // `cancelOrRelease`.
 //
+// 2026-12-01 (OBE-135; plan key E3-12): Find order joins the calls, as an optional member: an adapter whose
+// declaration's `findOrder` (capabilities.ts) is not `none` has it, and only such an adapter's call is ever made; a
+// source declared `none` is never searched, and a lost answer of it goes to staff (plan §4.10). `find` looks for the
+// booking's order either after a lost answer to Create order (`search`: the way the declaration says, with the
+// booking's queue, lead last name, the time the order was sent and the attempt) or by the record locator that staff
+// give (`record_locator`). It answers `found` only with an order that carries the booking's reference (in the source's
+// own way, as the order request wrote it), redacted as Read order answers it; `absent` only after a complete search, with
+// why (`no_order` with the supplier's answer as the public error, `other_office`, `no_remark`); and `incomplete`
+// otherwise, with the gap, the public error, whether only transient failures left it so, and its counts. A search by
+// queue also answers how many entries the queue holds (`queueEntries`). Proposed (lead), made after the owner's go for
+// wave 77 and named in the wave's report, where the owner may change it: the names `FindOrderCall` and its `find`,
+// `FindOrderContext`, `FindOrderQuery` with `reference`, `queuingOfficeId` and `where`, `FindOrderWhere` and its two
+// kinds and members, FIND_ORDER_GAPS (today's gaps of the reconciliation, moved), FIND_ORDER_ABSENCES,
+// `FindOrderCallResult` with `reason`, `error`, `gap`, `transient`, `candidates`, `read`, `unreadable` and
+// `queueEntries`, and the member `findOrder`, optional.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -65,7 +81,13 @@ import type {
   OfferContentType,
 } from "./offers";
 import type { NeutralOrder } from "./orders";
-import type { CancelOrReleaseOutcome, PriceOutcome, ReadOrderOutcome, SearchOutcome } from "./outcomes";
+import type {
+  CancelOrReleaseOutcome,
+  FindOrderOutcome,
+  PriceOutcome,
+  ReadOrderOutcome,
+  SearchOutcome,
+} from "./outcomes";
 
 type Schemas = components["schemas"];
 
@@ -435,6 +457,111 @@ export interface CancelOrReleaseCall {
   cancel(context: CancelOrReleaseContext, query: CancelOrReleaseQuery): Promise<CancelOrReleaseCallResult>;
 }
 
+/** Who looks for an order: the interface's context and the booking whose order is looked for. */
+export interface FindOrderContext extends SupplyCallContext {
+  /** `bkg_…`: the booking whose order is looked for; the call log names it. */
+  readonly bookingId: string;
+}
+
+/**
+ * Where Find order looks (OBE-135): `search`, the search after a lost answer to Create order, done the way the
+ * source's capability says (by queue and remark, or by our reference); `record_locator`, the order of the record
+ * locator that staff give when they close a booking's review.
+ */
+export type FindOrderWhere =
+  | {
+      readonly kind: "search";
+      /** The booking's queue (`storefront_settings.booking_queue_number` and category), for a search by queue. */
+      readonly queue: { readonly number: number; readonly category: number } | null;
+      /** The lead traveller's last name, as the booking stores it: an order found by queue must name it. */
+      readonly leadLastName: string;
+      /** When the order was sent (`bookings.create_order_started_at`): the search looks around this time. */
+      readonly sentAt: Date;
+      /** The attempt's number, from 1: a search capped in one attempt goes on from there in the next. */
+      readonly attempt: number;
+    }
+  | {
+      readonly kind: "record_locator";
+      /** The airline's record locator, as staff gave it. */
+      readonly recordLocator: string;
+    };
+
+/** What Find order looks for: the booking's order, which carries the booking's reference. */
+export interface FindOrderQuery {
+  /**
+   * The booking's reference (`bookings.reference`): our reference of the order, which every order of the booking
+   * carries in the source's own way (as the order request wrote it, a remark or the source's own field); the only
+   * proof that an order is the booking's.
+   */
+  readonly reference: string;
+  /** The office the booking's order was sent to (`bookings.queuing_office_id`); `null` when unknown. */
+  readonly queuingOfficeId: string | null;
+  readonly where: FindOrderWhere;
+}
+
+/** Why a search could not look at everything that may be the order: an `incomplete` answer, which proves nothing. */
+export const FIND_ORDER_GAPS = Object.freeze([
+  "queue_failed",
+  "queue_unreadable",
+  "queue_truncated",
+  "lead_unknown",
+  "candidate_unreadable",
+  "read_cap",
+  "read_failed",
+  "order_unreadable",
+] as const);
+export type FindOrderGap = (typeof FIND_ORDER_GAPS)[number];
+
+/**
+ * Why Find order answers `absent`: the supplier has no order of the record locator (`no_order`), its orders are of
+ * offices that are not the tenant's (`other_office`), or none of the orders read carries the booking's reference
+ * (`no_remark`), the only answer of a complete search after a lost answer.
+ */
+export const FIND_ORDER_ABSENCES = Object.freeze(["no_order", "other_office", "no_remark"] as const);
+export type FindOrderAbsence = (typeof FIND_ORDER_ABSENCES)[number];
+
+/** The answer of Find order (plan §4.1, its row "Find order"). */
+export type FindOrderCallResult = (
+  | {
+      readonly outcome: Extract<FindOrderOutcome, "found">;
+      /** The booking's order, redacted by the adapter: what the record step stores of it. */
+      readonly order: NeutralOrder;
+      /** The call log of the read that found it. */
+      readonly call: SupplyCallRecord;
+    }
+  | {
+      readonly outcome: Extract<FindOrderOutcome, "absent">;
+      readonly reason: FindOrderAbsence;
+      /** `no_order`: the supplier's answer as the public error. */
+      readonly error?: AppError | undefined;
+      /** The orders worth reading, every one of them read; none for a lookup by record locator. */
+      readonly candidates: number;
+    }
+  | {
+      readonly outcome: Extract<FindOrderOutcome, "incomplete">;
+      readonly gap: FindOrderGap;
+      /** The public error of the call that failed; `502 SUPPLIER_ERROR` or `500 INTERNAL_ERROR` when none did. */
+      readonly error: AppError;
+      /** True when only calls that failed transiently (a rate limit, a timeout, a `5xx`, a network error) did. */
+      readonly transient: boolean;
+      /** The orders worth reading, those read, and the entries that may be the order but cannot be read. */
+      readonly candidates: number;
+      readonly read: number;
+      readonly unreadable: number;
+    }
+) & {
+  /**
+   * A search by queue: how many entries the booking's queue holds as far as its listing tells, for the alert of a queue
+   * that is nearly full; absent when the queue was not listed.
+   */
+  readonly queueEntries?: number | undefined;
+};
+
+/** Find order (OBE-135): one search for a booking's order, after a lost answer or by a record locator. */
+export interface FindOrderCall {
+  find(context: FindOrderContext, query: FindOrderQuery): Promise<FindOrderCallResult>;
+}
+
 /** The calls of an adapter, one member per action. */
 export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly search: SearchCall<Prepared>;
@@ -445,6 +572,8 @@ export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly cancelOrRelease: CancelOrReleaseCall;
   /** Upsell (OBE-121): present when the declaration's `upsell` is true, and called only then. */
   readonly upsell?: UpsellCall<UpsellPrepared> | undefined;
+  /** Find order (OBE-135): present when the declaration's `findOrder` is not `none`, and called only then. */
+  readonly findOrder?: FindOrderCall | undefined;
 }
 
 /** An adapter: the supplier it serves, its capability declaration, its readers and its calls. */

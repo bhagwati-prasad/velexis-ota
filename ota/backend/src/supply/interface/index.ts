@@ -4,11 +4,20 @@
 // supplier's name (interface.test.ts). The engine (OBE-114), the registry (OBE-112) and the adapters build on it. Test
 // doubles live outside `src` (`test/supply/fake-adapter.ts`), so they never ship (plan §9.1, ADR-0025 item 7).
 export {
+  FIND_ORDER_ABSENCES,
+  FIND_ORDER_GAPS,
   SEARCH_SKIP_REASONS,
   type CancelOrReleaseCall,
   type CancelOrReleaseCallResult,
   type CancelOrReleaseContext,
   type CancelOrReleaseQuery,
+  type FindOrderAbsence,
+  type FindOrderCall,
+  type FindOrderCallResult,
+  type FindOrderContext,
+  type FindOrderGap,
+  type FindOrderQuery,
+  type FindOrderWhere,
   type OrderOfferFareRules,
   type PriceCall,
   type PriceCallResult,

@@ -378,6 +378,54 @@ describe("the fake adapter", () => {
     );
     expect(adapter.capabilities.servicing.cancel).toBe("request");
   });
+
+  it("has its Find order call whatever the declaration says, and answers the scripted steps in order, then absent (OBE-135)", async () => {
+    const without = new FakeAdapter({ capabilities: { findOrder: "none" } });
+    expect(without.capabilities.findOrder).toBe("none");
+    expect(typeof without.findOrder.find).toBe("function");
+
+    const adapter = new FakeAdapter().scriptFindOrder(
+      { outcome: "found", queueEntries: 12 },
+      { outcome: "incomplete", gap: "read_cap", transient: true },
+      { outcome: "absent", reason: "no_order", error: new AppError("NOT_FOUND") },
+    );
+    const context = { ...fakeCallContext({ operation: "booking.reconcile" }), bookingId: "bkg_1" };
+    const query = {
+      reference: "VXK7M2Q9",
+      queuingOfficeId: null,
+      where: { kind: "record_locator" as const, recordLocator: "ABC123" },
+    };
+    const found = await adapter.findOrder.find(context, query);
+    expect(found).toMatchObject({ outcome: "found", queueEntries: 12, call: { supplierRequestId: null } });
+    expect(found.outcome === "found" && found.order.supplierOrderRef).toBe("fake-order-of-VXK7M2Q9");
+    expect(found.outcome === "found" && adapter.readers.order.orderRefOf(found.order.snapshot)).toBe(
+      "fake-order-of-VXK7M2Q9",
+    );
+    expect(await adapter.findOrder.find(context, query)).toMatchObject({
+      outcome: "incomplete",
+      gap: "read_cap",
+      transient: true,
+      error: { code: "SUPPLIER_UNAVAILABLE" },
+    });
+    expect(await adapter.findOrder.find(context, query)).toMatchObject({
+      outcome: "absent",
+      reason: "no_order",
+      error: { code: "NOT_FOUND" },
+    });
+    expect(await adapter.findOrder.find(context, query)).toEqual({
+      outcome: "absent",
+      reason: "no_remark",
+      candidates: 0,
+    });
+    expect(adapter.callsOf("findOrder.find").map((call) => [call.outcome, call.query, call.context])).toEqual(
+      [
+        ["found", query, context],
+        ["incomplete", query, context],
+        ["absent", query, context],
+        ["absent", query, context],
+      ],
+    );
+  });
 });
 
 describe("the build output", () => {

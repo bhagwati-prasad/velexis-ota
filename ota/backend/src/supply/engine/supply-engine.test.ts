@@ -1896,3 +1896,77 @@ describe("upsell through the engine [OBE-121]", () => {
     await expect(upsellOnB(h)).rejects.toThrow("answered no price outcome");
   });
 });
+
+describe("Find order through the engine [OBE-135]", () => {
+  const QUERY_FIND = Object.freeze({
+    reference: "VXK7M2Q9",
+    queuingOfficeId: null,
+    where: Object.freeze({ kind: "record_locator" as const, recordLocator: "ABC123" }),
+  });
+  const findContext = () => ({ ...fakeCallContext({ operation: "booking.reconcile" }), bookingId: "bkg_1" });
+
+  it("goes to the row's source only and answers each outcome of the adapter as it came", async () => {
+    for (const step of [
+      { outcome: "found" as const, queueEntries: 3 },
+      { outcome: "absent" as const, reason: "other_office" as const },
+      { outcome: "incomplete" as const, gap: "read_cap" as const, transient: true },
+    ]) {
+      const h = harness();
+      h.b.scriptFindOrder(step);
+      const context = findContext();
+      const answer = await h.engine.findOrder(context, { supplier: B }, QUERY_FIND);
+      expect(answer.outcome).toBe(step.outcome);
+      if (answer.outcome === "found") {
+        expect(answer.order.supplierOrderRef).toBe("fake-order-of-VXK7M2Q9");
+        expect(answer.queueEntries).toBe(3);
+      } else if (answer.outcome === "absent") {
+        expect(answer.reason).toBe("other_office");
+      } else {
+        expect([answer.gap, answer.transient]).toEqual(["read_cap", true]);
+      }
+      expect(h.a.calls).toEqual([]);
+      expect(h.b.callsOf("findOrder.find")).toEqual([
+        { action: "findOrder.find", context, query: QUERY_FIND, outcome: step.outcome, aborted: false },
+      ]);
+    }
+  });
+
+  it("refuses a row without a known source before any call (unknown-source-refused)", async () => {
+    const h = harness();
+    for (const supplier of [null, undefined, "", "amadeus"]) {
+      await expect(h.engine.findOrder(findContext(), { supplier }, QUERY_FIND)).rejects.toBeInstanceOf(
+        UnknownSourceError,
+      );
+    }
+    expect([...h.a.calls, ...h.b.calls]).toEqual([]);
+  });
+
+  it("never calls a source that declares no Find order, an adapter without the call, nor passes another outcome", async () => {
+    const none = harness();
+    none.b.scriptCapabilities({ findOrder: "none" });
+    await expect(none.engine.findOrder(findContext(), { supplier: B }, QUERY_FIND)).rejects.toThrow(
+      "declares no find order",
+    );
+    expect(none.b.calls).toEqual([]);
+
+    const without = harness();
+    (without.b as { findOrder?: unknown }).findOrder = undefined;
+    await expect(without.engine.findOrder(findContext(), { supplier: B }, QUERY_FIND)).rejects.toThrow(
+      "has no find order call",
+    );
+
+    const other = harness();
+    vi.spyOn(other.b.findOrder, "find").mockResolvedValueOnce({ outcome: "order" } as never);
+    await expect(other.engine.findOrder(findContext(), { supplier: B }, QUERY_FIND)).rejects.toThrow(
+      "answered no findOrder outcome",
+    );
+  });
+
+  it("runs no hook: Find order has no hook point", async () => {
+    expect(HOOKS.map((hook) => ACTION_POLICIES.findOrder.hooks[hook])).toEqual(["none", "none", "none"]);
+    const h = harness();
+    await h.engine.findOrder(findContext(), { supplier: B }, QUERY_FIND);
+    expect(h.logger.error).not.toHaveBeenCalled();
+    expect(h.b.callsOf("findOrder.find")).toHaveLength(1);
+  });
+});

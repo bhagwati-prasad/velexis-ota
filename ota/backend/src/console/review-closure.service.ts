@@ -19,17 +19,20 @@
 //      (`pending` with `reconcile_outcome = manual_review`, else `409 CONFLICT`, `details.reason = not_in_review`), and
 //      for `order_found` a booking of the environment that already holds the record locator (`409
 //      ORDER_ALREADY_IMPORTED`, as console.bookings.import answers it, before Amadeus is called).
-//   3. `order_found`: Get Flight Order By Record Locator (`readOrder`) in the booking's queuing office (`orderOffice`,
-//      the office its order was sent to, as the reconciliation's search names it), the orders of offices that are not
-//      the tenant's withheld from the answer and from the tenant's `supplier_requests` row (PNR import's office rule,
-//      `withheldResponseOf`; none left: `403 OFFICE_NOT_ALLOWED`), and the order accepted only when it carries the
-//      remark `VELEXIS {reference}` of sub-type BACKOFFICE of this booking (reconcile.service.ts `orderOfBooking`, the
-//      reconciliation's own proof: `409 CONFLICT`, `remark_mismatch`, otherwise; one that carries it but cannot be
-//      recorded: `422 UNPROCESSABLE`, `order_not_recordable`). Amadeus without an order for the record locator answers
-//      `404 NOT_FOUND` with `error.supplier`: its own `404`, or a `200` without an order (`ordersOfReply`, marked
-//      `{ provider: "amadeus", status: 200 }` as the client marks an answer without issues; lead decision (20l) of
-//      2026-11-13; since (21f) the PNR lookup, the import and the raw by-reference read answer it alike, through
-//      pnr-import.service.ts `noOrderFor` and `noOrderInAnswer`). Then T2 (`recordOrderFound`): the checkout, then the
+//   3. `order_found`: Find order with the record locator (`readOrder`; since OBE-135 through the ingestion engine,
+//      `SupplyEngine.findOrder`, with the booking's source, so this file imports no adapter): for Amadeus, Get Flight
+//      Order By Record Locator in the booking's queuing office (`orderOffice`, the office its order was sent to, as
+//      the reconciliation's search names it), the orders of offices that are not the tenant's withheld from the answer
+//      and from the tenant's `supplier_requests` row (PNR import's office rule, the adapter's copy since OBE-135; none
+//      left: `403 OFFICE_NOT_ALLOWED`), and the order accepted only when it carries the remark `VELEXIS {reference}` of
+//      sub-type BACKOFFICE of this booking (the reconciliation's own proof, the adapter's `orderOfBooking`: `409
+//      CONFLICT`, `remark_mismatch`, otherwise; one that carries it but cannot be recorded: `422 UNPROCESSABLE`,
+//      `order_not_recordable`). Amadeus without an order for the record locator answers `404 NOT_FOUND` with
+//      `error.supplier`: its own `404`, or a `200` without an order (marked `{ provider: "amadeus", status: 200 }` as
+//      the client marks an answer without issues; lead decision (20l) of 2026-11-13; since (21f) the PNR lookup, the
+//      import and the raw by-reference read answer it alike, through pnr-import.service.ts `noOrderFor`). Each answer
+//      of Find order that is not the booking's order maps to these errors in `closureRefusalOf`. Then T2
+//      (`recordOrderFound`): the checkout, then the
 //      booking locked (OADR-0003 point 11), still in review in that checkout and at the version of T1, no other
 //      booking holding the order by its id or one of its records (the unique indexes catch a concurrent import: `409
 //      ORDER_ALREADY_IMPORTED`), and the reconciliation's found decision (`recordFoundOrder`: the order recorded by
@@ -55,6 +58,17 @@
 //      interceptor writes its `failed` (or `denied`) row. The idempotency interceptor replays the first answer for the
 //      same key; a new key after the closure meets `not_in_review`.
 //
+// 2026-12-01 (OBE-135; plan key E3-12): step 3 reads the order through Find order (`SupplyEngine.findOrder` with the
+// record locator staff give, the booking row's `supplier` as its source), as the reconciliation's search does; the
+// proof by the remark stays, in the adapter. `ConsoleModule` imports `SupplyEngineModule` for the engine. The read logs
+// `console.bookings.review_read_failed` (with the gap and the code) only for an `incomplete` answer, no longer for
+// Amadeus's `404`, and `console.bookings.review_office_not_allowed` without the count of withheld orders, which stays
+// in the adapter. The order found is held by another booking when one holds one of its records or its id
+// (`heldQueryOf`: the neutral order's `associatedRecords` and `supplierOrderRef`, the Amadeus order's records and id as
+// before). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may
+// change it: `closureRefusalOf` and the closure's errors read from Find order's `absent` and `incomplete`, these two
+// log lines, and `heldQueryOf`.
+//
 // Log lines carry ids, codes and outcomes, never a name, a note or a body.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Injectable } from "@nestjs/common";
@@ -64,17 +78,12 @@ import { AppError, isAppError, type FieldError, type OtaErrorCode } from "@velex
 import { holdsCardNumber, redactPayload } from "@velexis/logger";
 import type { Queue } from "bullmq";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
-import type { AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
-import { ConnectionResolver } from "../supply/adapters/amadeus/connection-resolver";
-import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import { BookingsRepository } from "../bookings/bookings.repository";
-import { eventActorOf, OrderRecorder, type CreatedOrder } from "../bookings/order-recorder";
+import { eventActorOf, OrderRecorder } from "../bookings/order-recorder";
 import {
   CAPTURE_RETRY_DELAY_MS,
   failNotFoundBooking,
   NOT_CONFIRMED_SUMMARY,
-  orderOfBooking,
   readFoundOrderInput,
   ReconcileRepository,
   recordFoundOrder,
@@ -93,19 +102,14 @@ import type { SharedConfig } from "../config";
 import { OutboxService } from "../notifications/outbox.service";
 import { addSafetyNet, PAYMENT_JOB, paymentJob, safetyNetJob } from "../payments/payments.processor";
 import { PaymentsRepository } from "../payments/payments.repository";
+import { SupplyEngine } from "../supply/engine";
+import type { FindOrderCallResult, FindOrderContext, NeutralOrder } from "../supply/interface";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { afterCommit, TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import type { ConsoleBooking } from "./console-bookings.mapper";
 import { STAFF_NOTE_EVENT } from "./console-bookings.repository";
 import { ConsoleBookingsService } from "./console-bookings.service";
-import {
-  noOrderFor,
-  noOrderInAnswer,
-  partitionOrders,
-  PnrImportRepository,
-  withheldResponseOf,
-  type AttachedBooking,
-} from "./pnr-import.service";
+import { noOrderFor, PnrImportRepository, type AttachedBooking } from "./pnr-import.service";
 import { StaffActionsWriter } from "./staff-actions.writer";
 
 type Schemas = components["schemas"];
@@ -128,6 +132,9 @@ export const REVIEW_CLOSE_OPERATION = "console.bookings.closeReview";
 
 /** The originating system of every Velexis order (Get Flight Order by Record Locator supports only this one). */
 const ORIGIN_SYSTEM_CODE = "GDS";
+
+/** A signal nothing aborts: the engine gives Find order no deadline of its own (the adapter's applies). */
+const NO_DEADLINE: AbortSignal = new AbortController().signal;
 
 /** `bookings.reconcile_outcome` of a booking the reconciliation handed to the staff. */
 const MANUAL_REVIEW = "manual_review";
@@ -284,22 +291,11 @@ export function closureEventOf(input: {
   };
 }
 
-/** An Amadeus `404`: the record locator names no order. */
-function isOrderNotFound(error: unknown): error is AppError {
-  return (
-    error instanceof AppError && error.cause instanceof AmadeusCallError && error.cause.httpStatus === 404
-  );
-}
-
 /**
- * The answer of a failed by-reference read (see SUPPLIER_CODES): `404` with the supplier error (pnr-import.service.ts
- * `noOrderFor`, the helper of every read by record locator: a `404` without it is an unknown booking, so the OTA admin
- * tells the two apart by it), the codes, or a `502`.
+ * The answer of a failed by-reference read (see SUPPLIER_CODES): the codes, or a `502`. Amadeus without an order for
+ * the record locator is Find order's `absent` (`closureRefusalOf`), never a failed read, since OBE-135.
  */
 export function closureSupplierAnswerOf(error: unknown): unknown {
-  if (isOrderNotFound(error)) {
-    return noOrderFor(error.supplier, { cause: error });
-  }
   if (!isAppError(error) || SUPPLIER_CODES.has(error.code)) {
     return error;
   }
@@ -310,23 +306,37 @@ export function closureSupplierAnswerOf(error: unknown): unknown {
 }
 
 /**
- * The orders of a by-reference answer (`data`, a list or one order). A `200` without one is answered as Amadeus's own
- * `404` is: `404 NOT_FOUND` with `error.supplier` `{ provider: "amadeus", status }` (the client's mark of an answer
- * without issues, error-mapper.ts), so the staff see "Amadeus has no order" at the record locator either way (lead
- * decision (20l) of 2026-11-13). An answer that is no JSON object is the supplier's error.
+ * What the closure answers for a Find order answer that is not the booking's order (step 3, OBE-135): `absent` as
+ * `404 NOT_FOUND` with `error.supplier` when the supplier has no order of the record locator (pnr-import.service.ts
+ * `noOrderFor`, the helper of every read by record locator: Amadeus's own `404`, or a `200` without an order, which
+ * the adapter marks `{ provider: "amadeus", status }`; lead decisions (20l) of 2026-11-13 and (21f)), `403
+ * OFFICE_NOT_ALLOWED` when every order is another office's, `409 CONFLICT` `remark_mismatch` when none carries the
+ * booking's remark; `incomplete` as `422 UNPROCESSABLE` `order_not_recordable` for an order with the remark that cannot
+ * be recorded, and otherwise as the failed read's error (`closureSupplierAnswerOf`).
  */
-export function ordersOfReply(body: unknown, status: number): { orders: JsonObject[]; body: JsonObject } {
-  if (!isRecord(body)) {
-    throw new AppError("SUPPLIER_ERROR", {
-      message: "Amadeus answered with something that is not an order.",
+export function closureRefusalOf(
+  answer: Exclude<FindOrderCallResult, { outcome: "found" }>,
+  reference: string,
+): unknown {
+  if (answer.outcome === "absent") {
+    switch (answer.reason) {
+      case "no_order":
+        return noOrderFor(answer.error?.supplier, answer.error === undefined ? {} : { cause: answer.error });
+      case "other_office":
+        return new AppError("OFFICE_NOT_ALLOWED", {
+          message: "This record locator belongs to an office outside this OTA.",
+        });
+      case "no_remark":
+        return remarkMismatch(reference);
+    }
+  }
+  if (answer.gap === "order_unreadable") {
+    return new AppError("UNPROCESSABLE", {
+      message: "The order with this booking's remark cannot be recorded: check it in Amadeus.",
+      details: { reason: "order_not_recordable" },
     });
   }
-  const data = body["data"];
-  const orders = (Array.isArray(data) ? data : isRecord(data) ? [data] : []).filter(isRecord);
-  if (orders.length === 0) {
-    throw noOrderInAnswer(status);
-  }
-  return { orders, body };
+  return closureSupplierAnswerOf(answer.error);
 }
 
 /** The PostgreSQL unique violation of one of `constraints`. */
@@ -346,6 +356,8 @@ export interface ReviewBookingRow extends ReviewState {
   readonly id: string;
   readonly environment: string;
   readonly reference: string;
+  /** `bookings.supplier`: the source Find order goes to (OBE-135). */
+  readonly supplier: string;
   readonly checkoutId: string | null;
   readonly queuingOfficeId: string | null;
   readonly version: number;
@@ -362,6 +374,7 @@ export class ReviewClosureRepository {
         "id",
         "environment",
         "reference",
+        "supplier",
         "status",
         "reconcile_outcome as reconcileOutcome",
         "checkout_id as checkoutId",
@@ -387,7 +400,7 @@ interface ReviewClaim {
 
 /** The order read by record locator, with its call. */
 interface ReadOrder {
-  readonly order: CreatedOrder;
+  readonly order: NeutralOrder;
   readonly supplierRequestId: string | null;
 }
 
@@ -405,8 +418,7 @@ export class ReviewClosureService {
     private readonly recorder: OrderRecorder,
     private readonly reconcile: ReconcileRepository,
     private readonly pnr: PnrImportRepository,
-    private readonly amadeus: AmadeusClient,
-    private readonly connections: ConnectionResolver,
+    private readonly engine: SupplyEngine,
     private readonly outbox: OutboxService,
     private readonly audit: StaffActionsWriter,
     private readonly consoleBookings: ConsoleBookingsService,
@@ -496,42 +508,27 @@ export class ReviewClosureService {
     recordLocator: string,
   ): Promise<ReadOrder> {
     const { booking } = claim;
-    let reply: Awaited<ReturnType<AmadeusClient["getFlightOrderByReference"]>>;
-    let orderOfficeIds: readonly string[];
-    try {
-      ({ orderOfficeIds } = await this.connections.tenantOffices(tenant.tenantId, tenant.environment));
-      reply = await this.amadeus.getFlightOrderByReference(
-        this.callContext(tenant, booking),
-        { query: { reference: recordLocator, originSystemCode: ORIGIN_SYSTEM_CODE } },
-        // Another office's orders never reach the tenant's supplier log (PNR import's office rule).
-        { recordedResponse: withheldResponseOf(orderOfficeIds) },
-      );
-    } catch (error) {
-      this.logger.warn({ bookingId: booking.id, code: codeOf(error) }, "console.bookings.review_read_failed");
-      throw closureSupplierAnswerOf(error);
+    const answer = await this.engine.findOrder(
+      this.findContext(tenant, booking),
+      { supplier: booking.supplier },
+      {
+        reference: booking.reference,
+        queuingOfficeId: booking.queuingOfficeId,
+        where: { kind: "record_locator", recordLocator },
+      },
+    );
+    if (answer.outcome === "found") {
+      return { order: answer.order, supplierRequestId: answer.call.supplierRequestId };
     }
-    const { orders, body } = ordersOfReply(reply.body, reply.call.status);
-    const { allowed, withheld } = partitionOrders(orders, orderOfficeIds);
-    if (allowed.length === 0) {
+    if (answer.outcome === "incomplete") {
       this.logger.warn(
-        { bookingId: booking.id, withheldOrders: withheld.length },
-        "console.bookings.review_office_not_allowed",
+        { bookingId: booking.id, gap: answer.gap, code: answer.error.code },
+        "console.bookings.review_read_failed",
       );
-      throw new AppError("OFFICE_NOT_ALLOWED", {
-        message: "This record locator belongs to an office outside this OTA.",
-      });
+    } else if (answer.reason === "other_office") {
+      this.logger.warn({ bookingId: booking.id }, "console.bookings.review_office_not_allowed");
     }
-    const order = orderOfBooking({ data: allowed, dictionaries: body["dictionaries"] }, booking.reference);
-    if (order === undefined) {
-      throw remarkMismatch(booking.reference);
-    }
-    if (order === null) {
-      throw new AppError("UNPROCESSABLE", {
-        message: "The order with this booking's remark cannot be recorded: check it in Amadeus.",
-        details: { reason: "order_not_recordable" },
-      });
-    }
-    return { order, supplierRequestId: reply.call.supplierRequestId };
+    throw closureRefusalOf(answer, booking.reference);
   }
 
   /** T2 of `order_found` (see the file header). */
@@ -554,13 +551,7 @@ export class ReviewClosureService {
       await this.tx.run(async (trx) => {
         const now = this.clock.now();
         const current = await this.lockInReview(trx, claim);
-        const held = await this.heldBy(trx, tenant, id, {
-          records: order.records.map((record) => ({
-            reference: record.reference,
-            originSystemCode: record.originSystemCode,
-          })),
-          orderIds: [order.id],
-        });
+        const held = await this.heldBy(trx, tenant, id, heldQueryOf(order));
         if (held !== undefined) {
           throw orderHeldBy(held);
         }
@@ -568,7 +559,7 @@ export class ReviewClosureService {
         if (booking === undefined) {
           throw new AppError("NOT_FOUND");
         }
-        const recordLocator = order.records[0]?.reference ?? null;
+        const recordLocator = order.recordLocator?.reference ?? null;
         const decided = await recordFoundOrder(trx, this.decisionDeps(), {
           schema: tenant.schemaName,
           tenantKey: tenant.key,
@@ -610,15 +601,7 @@ export class ReviewClosureService {
     } catch (error) {
       if (uniqueViolation(error, ORDER_UNIQUE)) {
         // A concurrent import or closure of the same order committed first.
-        const held = await this.tx.run((trx) =>
-          this.heldBy(trx, tenant, id, {
-            records: order.records.map((record) => ({
-              reference: record.reference,
-              originSystemCode: record.originSystemCode,
-            })),
-            orderIds: [order.id],
-          }),
-        );
+        const held = await this.tx.run((trx) => this.heldBy(trx, tenant, id, heldQueryOf(order)));
         throw held === undefined ? error : orderHeldBy(held);
       }
       throw error;
@@ -903,7 +886,8 @@ export class ReviewClosureService {
   }
 
   /** The call context of the by-reference read: the booking and its queuing office (the reconciliation's own). */
-  private callContext(tenant: RequestTenant, booking: ReviewBookingRow): AmadeusCallContext {
+  /** The context of the closure's Find order: the booking, the staff member who asks, the operation's request. */
+  private findContext(tenant: RequestTenant, booking: ReviewBookingRow): FindOrderContext {
     return {
       tenantId: tenant.tenantId,
       environment: tenant.environment,
@@ -911,7 +895,7 @@ export class ReviewClosureService {
       requestId: this.requestId(tenant),
       bookingId: booking.id,
       ...(tenant.actor.type === "staff" && tenant.actor.id !== null ? { staffId: tenant.actor.id } : {}),
-      ...(booking.queuingOfficeId === null ? {} : { orderOffice: booking.queuingOfficeId }),
+      signal: NO_DEADLINE,
     };
   }
 
@@ -920,7 +904,16 @@ export class ReviewClosureService {
   }
 }
 
-/** The API code of a failed call, for the log. */
-function codeOf(error: unknown): string {
-  return isAppError(error) ? error.code : "INTERNAL_ERROR";
+/** The records and the order id that another booking of the environment may hold of a found order. */
+export function heldQueryOf(order: NeutralOrder): {
+  readonly records: readonly { readonly reference: string; readonly originSystemCode: string }[];
+  readonly orderIds: readonly string[];
+} {
+  return {
+    records: (order.associatedRecords ?? []).map((record) => ({
+      reference: record.reference,
+      originSystemCode: record.originSystemCode,
+    })),
+    orderIds: [order.supplierOrderRef],
+  };
 }

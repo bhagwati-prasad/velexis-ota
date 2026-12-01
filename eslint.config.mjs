@@ -153,7 +153,8 @@ export const ADAPTER_IMPORT_LIST = Object.freeze([
   { file: "src/bookings/bookings.module.ts", removedBy: ["OBE-141"] },
   // OBE-127 keeps a re-export of readCreatedOrder and the names that moved with it until OBE-141 (ruling S16).
   { file: "src/bookings/order-recorder.ts", removedBy: ["OBE-141"] },
-  // OBE-135 keeps a re-export of RECONCILE_QUEUE_LIST_MAX until OBE-141 (ruling S4; OBE-141 step 3).
+  // OBE-135 keeps a re-export of RECONCILE_QUEUE_LIST_MAX until OBE-141 (ruling S4; OBE-141 step 3), and with it
+  // queueRecordLocatorOf, which console/queues.service.ts reads from it.
   { file: "src/bookings/reconcile.service.ts", removedBy: ["OBE-141"] },
   { file: "src/bookings/ticketing.service.ts", removedBy: ["OBE-133"] },
   { file: "src/checkout/ancillaries.service.ts", removedBy: ["OBE-130"] },
@@ -162,8 +163,6 @@ export const ADAPTER_IMPORT_LIST = Object.freeze([
   { file: "src/cli.ts", removedBy: ["OBE-141"] },
   { file: "src/console/console-booking-actions.service.ts", removedBy: ["OBE-137"] },
   { file: "src/console/console.module.ts", removedBy: ["OBE-141"] },
-  // OBE-135's acceptance: the review closure uses Find order.
-  { file: "src/console/review-closure.service.ts", removedBy: ["OBE-135"] },
   { file: "src/jobs/jobs.module.ts", removedBy: ["OBE-141"] },
   { file: "src/payments/card-fees.ts", removedBy: ["OBE-131"] },
   { file: "src/payments/payments.module.ts", removedBy: ["OBE-141"] },

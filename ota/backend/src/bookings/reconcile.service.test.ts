@@ -7,11 +7,23 @@
 // 2026-11-29 (OBE-119): a priced offer's stored answer is read by the priced-offer reader of its supplier; the look-up
 // of src/supply/readers is spied here, its made-up supplier `other` answered with the Amadeus readers (the Amadeus
 // guard included), so a test shows which supplier the read asked for.
+// 2026-12-01 (OBE-135): the search moved into the Amadeus adapter's Find order call, and with it the tests of which
+// Queue List entries are worth reading, which order is accepted and which failure is transient
+// (src/supply/adapters/amadeus/find-order-call.test.ts, unchanged). Here the attempt's search goes through the engine
+// (`findBookingOrder`) with the fake adapter: only `absent` leads to the not-found decision, `incomplete` waits before
+// `reconcile_until` and goes to the staff's review at and after it (after the grace when transient), and a source
+// without the capability "Find order" is never searched; and with the Amadeus adapter on a fake client, its calls name
+// the booking's queuing office.
 import { AppError, toErrorEnvelope } from "@velexis/errors";
+import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
-import { amadeusFixtureBody, buildCreatedOrderBody } from "../../test/builders/bookings";
-import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
-import { mapAmadeusError, type AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
+import { amadeusFixtureBody } from "../../test/builders/bookings";
+import { FAKE_SUPPLIER, FakeAdapter, fakeOrder } from "../../test/supply/fake-adapter";
+import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
+import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
+import { SupplyEngine, type SourceDirectory } from "../supply/engine";
+import type { SupplierAdapter } from "../supply/interface";
+import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
 import type { IdempotencyResponse } from "../common/http/idempotency.service";
 import {
   pendingBookingOf,
@@ -21,36 +33,27 @@ import {
 } from "./booking-orchestrator.service";
 import {
   adoptedReconcileUntil,
-  BOOKING_QUEUE_ALERT_ENTRIES,
   bookingQueueAlertKey,
-  carriesVelexisRemark,
-  comparableName,
-  listedGap,
+  findBookingOrder,
+  notSearchableReason,
   offersOfPricedOffer,
-  orderOfBooking,
   parseReconcileJobData,
-  queueCandidates,
-  queueCreationOf,
-  queueRecordLocatorOf,
   RECONCILE_ADOPT_AFTER_MS,
   RECONCILE_CLAIM_GAP_MS,
   RECONCILE_DEADLINE_RETRIES,
   RECONCILE_FIRST_DELAY_MS,
   RECONCILE_JOB,
-  RECONCILE_MAX_READS,
   RECONCILE_OPERATION,
   RECONCILE_QUEUE_LIST_MAX,
   RECONCILE_WINDOW_MS,
-  reconcileCallContext,
   reconcileClaimSkip,
   reconcileDecision,
+  reconcileFindContext,
   reconcileJob,
   reconcileJobId,
-  readSlice,
   staleClaimBefore,
-  transientFailure,
+  type BookingOrderSearch,
   type ReconcileBookingRow,
-  type SearchGap,
 } from "./reconcile.service";
 import type * as Readers from "../supply/readers";
 
@@ -75,7 +78,6 @@ const MINUTE = 60_000;
 /** When the booking's Flight Create Orders was sent: 10:00:30 UTC on a day of the past (no calendar date matters). */
 const STARTED = new Date(Date.UTC(2026, 0, 15, 10, 0, 30));
 const REFERENCE = "VXK7M2Q9";
-const OTHER_REFERENCE = "VXR4T8W2";
 /** A booking id as newId makes them (a ULID: no I, L, O or U). */
 const BOOKING_ID = "bkg_01JA4CH3G1K4N7R0V3X6A9D2F5";
 
@@ -99,22 +101,13 @@ const queueReply = (...entries: unknown[]) => ({
   data: entries,
 });
 
-/** A Get Flight Order by Record Locator answer: the fixture's order with these general remarks. */
-function byReference(remarks: ReadonlyArray<Record<string, unknown>> | undefined): Record<string, unknown> {
-  const body = buildCreatedOrderBody();
-  const data = body["data"] as Record<string, unknown>;
-  if (remarks !== undefined) {
-    data["remarks"] = { general: remarks };
-  }
-  return { data: [data], dictionaries: body["dictionaries"] };
-}
-
 /** A pending booking as the claim reads it, sent at STARTED and reconciled until 15 minutes later. */
 function bookingRow(changes: Partial<ReconcileBookingRow> = {}): ReconcileBookingRow {
   return {
     id: BOOKING_ID,
     environment: "test",
     reference: REFERENCE,
+    supplier: "amadeus",
     status: "pending",
     customerId: null,
     checkoutId: "chk_01JA4CH2F0J3M6Q9T2W5Z8C1E4",
@@ -134,117 +127,7 @@ function bookingRow(changes: Partial<ReconcileBookingRow> = {}): ReconcileBookin
   };
 }
 
-describe("the PNRs of the booking queue worth reading", () => {
-  it("are those created from a minute before to 5 minutes after the order, with the lead's last name", () => {
-    const reply = queueReply(
-      pnr("AAA111", minuteText(0), ["SAMPLE"]),
-      // The minute that starts 90 s before the order was sent: a PNR created up to a minute before it.
-      pnr("BBB222", minuteText(-1), ["SAMPLE"]),
-      pnr("CCC333", minuteText(-2), ["SAMPLE"]),
-      pnr("DDD444", minuteText(5), ["SAMPLE"]),
-      pnr("EEE555", minuteText(6), ["SAMPLE"]),
-      // The right time, another traveller.
-      pnr("FFF666", minuteText(0), ["OTHER"]),
-    );
-
-    const listed = queueCandidates(reply, { startedAt: STARTED, leadLastName: "SAMPLE" });
-
-    expect(listed?.candidates.map((candidate) => candidate.recordLocator)).toEqual([
-      "AAA111",
-      "BBB222",
-      "DDD444",
-    ]);
-    expect(listed).toMatchObject({ unreadable: 0, truncated: false });
-  });
-
-  it("[FIX-W25-BOOKINGS AC1] are every one of them, the closest to the order first, each record locator once", () => {
-    // Five PNRs of the lead's name in the order's minute, and three more later: none is left out (three were read
-    // before the lead decision of 2026-10-21, so the fourth of a minute could be the order and stay unread).
-    const reply = queueReply(
-      pnr("ZZZ999", minuteText(4), ["SAMPLE"]),
-      pnr("YYY888", minuteText(2), ["SAMPLE"]),
-      pnr("XXX777", minuteText(1), ["SAMPLE"]),
-      pnr("XXX777", minuteText(1), ["SAMPLE"]),
-      ...["VVV555", "UUU444", "TTT333", "SSS222"].map((locator) => pnr(locator, minuteText(0), ["SAMPLE"])),
-      pnr("WWW666", minuteText(0), ["TESTER", "SAMPLE"]),
-    );
-
-    const listed = queueCandidates(reply, { startedAt: STARTED, leadLastName: "SAMPLE" });
-
-    expect(listed?.candidates.map((candidate) => candidate.recordLocator)).toEqual([
-      "SSS222",
-      "TTT333",
-      "UUU444",
-      "VVV555",
-      "WWW666",
-      "XXX777",
-      "YYY888",
-      "ZZZ999",
-    ]);
-    expect(RECONCILE_MAX_READS).toBeGreaterThanOrEqual(50);
-    // Read in one attempt: there are fewer than the cap.
-    expect(readSlice(listed?.candidates ?? [], 1)).toHaveLength(8);
-  });
-
-  it("compare last names without accents, case or punctuation, and count the entries they cannot read", () => {
-    expect(comparableName("Müller-Lüdenscheidt")).toBe("MULLERLUDENSCHEIDT");
-    expect(comparableName(undefined)).toBe("");
-    const reply = queueReply(
-      pnr("AAA111", minuteText(0), ["MULLER LUDENSCHEIDT"]),
-      // A creation time that cannot be read: read all the same, after those of a known time.
-      { ...pnr("BBB222", minuteText(0), ["MULLER LUDENSCHEIDT"]), creation: { dateTime: "yesterday" } },
-      // No record locator, or no names: they may be the order and cannot be read, so the search is incomplete.
-      { ...pnr("CCC333", minuteText(0), ["MULLER LUDENSCHEIDT"]), id: "not a locator" },
-      { ...pnr("DDD444", minuteText(0), []), travelers: [{ names: [{ firstName: "TESTA" }] }] },
-      "not an entry",
-      // Another traveller, or outside the window: not the order.
-      pnr("EEE555", minuteText(0), ["SAMPLE"]),
-      { ...pnr("FFF666", minuteText(9), []), travelers: [] },
-    );
-
-    const listed = queueCandidates(reply, { startedAt: STARTED, leadLastName: "Müller-Lüdenscheidt" });
-
-    expect(listed?.candidates).toEqual([
-      { recordLocator: "AAA111", createdAt: new Date(Date.UTC(2026, 0, 15, 10, 0)) },
-      { recordLocator: "BBB222", createdAt: null },
-    ]);
-    expect(listed).toMatchObject({ unreadable: 3, truncated: false });
-    // An answer that is not a list of PNRs, or a booking without a lead last name: nothing can be searched.
-    expect(queueCandidates({ data: "none" }, { startedAt: STARTED, leadLastName: "SAMPLE" })).toBeUndefined();
-    expect(queueCandidates(reply, { startedAt: STARTED, leadLastName: "" })).toBeUndefined();
-  });
-
-  it("[FIX-W25-BOOKINGS AC1] tell when Queue List may have left PNRs out: it holds max of them, or meta.count says more", () => {
-    const booking = { startedAt: STARTED, leadLastName: "SAMPLE" };
-    const entries = [pnr("AAA111", minuteText(0), ["SAMPLE"]), pnr("BBB222", minuteText(0), ["OTHER"])];
-
-    expect(queueCandidates({ meta: { count: 2 }, data: entries }, booking)?.truncated).toBe(false);
-    expect(queueCandidates({ data: entries }, booking)?.truncated).toBe(false);
-    expect(queueCandidates({ meta: { count: 3 }, data: entries }, booking)?.truncated).toBe(true);
-    // The specification's example writes the count as a string.
-    expect(queueCandidates({ meta: { count: "7" }, data: entries }, booking)?.truncated).toBe(true);
-    expect(queueCandidates({ meta: { count: 2 }, data: entries }, booking, 2)?.truncated).toBe(true);
-    expect(RECONCILE_QUEUE_LIST_MAX).toBeGreaterThan(RECONCILE_MAX_READS);
-  });
-
-  it("[FIX-W27-SYNC AC6] count the queue's entries for the nearly-full alert: the answer's, or meta.count when it says more", () => {
-    const booking = { startedAt: STARTED, leadLastName: "SAMPLE" };
-    const entries = [pnr("AAA111", minuteText(0), ["SAMPLE"]), pnr("BBB222", minuteText(0), ["OTHER"])];
-
-    expect(queueCandidates({ meta: { count: 2 }, data: entries }, booking)?.entries).toBe(2);
-    expect(queueCandidates({ data: entries }, booking)?.entries).toBe(2);
-    expect(queueCandidates({ meta: { count: "450" }, data: entries }, booking)?.entries).toBe(450);
-    // The alert at 80 % of what one answer carries (lead decision (5) of 2026-10-23).
-    expect(BOOKING_QUEUE_ALERT_ENTRIES).toBe(RECONCILE_QUEUE_LIST_MAX * 0.8);
-    // Once a UTC day: the same key all day, another the next day.
-    expect(bookingQueueAlertKey(new Date("2027-01-15T00:00:00.000Z"), "live")).toBe(
-      bookingQueueAlertKey(new Date("2027-01-15T23:59:59.999Z"), "live"),
-    );
-    expect(bookingQueueAlertKey(new Date("2027-01-16T00:00:00.000Z"), "live")).toBe(
-      "staff.manual_review:booking_queue_nearly_full:live:2027-01-16",
-    );
-  });
-
+describe("the alert of a booking queue that is nearly full", () => {
   it("[FIX-W28-NOTIFY AC3] key the nearly-full alert by environment too: test and live each once a UTC day", () => {
     const morning = new Date("2027-01-15T06:00:00.000Z");
     const evening = new Date("2027-01-15T21:00:00.000Z");
@@ -254,124 +137,6 @@ describe("the PNRs of the booking queue worth reading", () => {
       "staff.manual_review:booking_queue_nearly_full:test:2027-01-15",
     );
     expect(bookingQueueAlertKey(evening, "live")).toBe(bookingQueueAlertKey(morning, "live"));
-  });
-
-  it("[FIX-W25-BOOKINGS AC1] are read at most RECONCILE_MAX_READS per attempt, the next attempt going on from there", () => {
-    const candidates = Array.from({ length: 7 }, (_, index) => `C${index}`);
-
-    expect(readSlice(candidates, 1, 3)).toEqual(["C0", "C1", "C2"]);
-    expect(readSlice(candidates, 2, 3)).toEqual(["C3", "C4", "C5"]);
-    // Round again: every candidate is read in turn.
-    expect(readSlice(candidates, 3, 3)).toEqual(["C6", "C0", "C1"]);
-    expect(readSlice(candidates, 1, 7)).toEqual(candidates);
-    expect(readSlice(candidates, 4, 10)).toEqual(candidates);
-  });
-
-  it("[FIX-W25-BOOKINGS AC1] leave the search incomplete when the cap is hit, the answer may be truncated or an entry cannot be read", () => {
-    const booking = { startedAt: STARTED, leadLastName: "SAMPLE" };
-    const locators = (count: number): string[] =>
-      Array.from({ length: count }, (_, index) => `C${String(index).padStart(5, "0")}`);
-    /** The gap of an answer whose attempt `attempt` reads its `readSlice`. */
-    const gapOf = (reply: unknown, attempt = 1): SearchGap | "unlisted" | undefined => {
-      const listed = queueCandidates(reply, booking);
-      return listed === undefined
-        ? "unlisted"
-        : listedGap(listed, readSlice(listed.candidates, attempt).length);
-    };
-    const named = (count: number) =>
-      queueReply(...locators(count).map((locator) => pnr(locator, minuteText(0), ["SAMPLE"])));
-
-    // RECONCILE_MAX_READS candidates are read in one attempt: the search is complete.
-    expect(queueCandidates(named(RECONCILE_MAX_READS), booking)?.candidates).toHaveLength(
-      RECONCILE_MAX_READS,
-    );
-    expect(gapOf(named(RECONCILE_MAX_READS))).toBeUndefined();
-    // One more: each attempt reads the cap, never all of them, so none proves the order absent.
-    expect(queueCandidates(named(RECONCILE_MAX_READS + 1), booking)?.candidates).toHaveLength(
-      RECONCILE_MAX_READS + 1,
-    );
-    expect(gapOf(named(RECONCILE_MAX_READS + 1), 1)).toBe("read_cap");
-    expect(gapOf(named(RECONCILE_MAX_READS + 1), 2)).toBe("read_cap");
-    // An answer that holds RECONCILE_QUEUE_LIST_MAX PNRs may have left the order out, whatever it lists.
-    const full = queueReply(
-      ...locators(RECONCILE_QUEUE_LIST_MAX).map((locator) => pnr(locator, minuteText(30), ["OTHER"])),
-    );
-    expect(queueCandidates(full, booking)).toMatchObject({ candidates: [], truncated: true });
-    expect(gapOf(full)).toBe("queue_truncated");
-    // An entry of the window with the lead's name but no record locator.
-    expect(gapOf(queueReply({ ...pnr("AAA111", minuteText(0), ["SAMPLE"]), id: "not a locator" }))).toBe(
-      "candidate_unreadable",
-    );
-    // Nothing that may be the order in a complete answer: its search proves absence once its reads find nothing.
-    expect(gapOf(queueReply(pnr("BBB222", minuteText(0), ["OTHER"])))).toBeUndefined();
-  });
-
-  it("read Queue List's creation minute in UTC unless it names its offset, and the locator before the day", () => {
-    expect(queueCreationOf({ creation: { dateTime: "2026-01-15T10:01" } })?.toISOString()).toBe(
-      "2026-01-15T10:01:00.000Z",
-    );
-    expect(queueCreationOf({ creation: { dateTime: "2026-01-15T11:01:30+01:00" } })?.toISOString()).toBe(
-      "2026-01-15T10:01:30.000Z",
-    );
-    expect(queueCreationOf({ creation: {} })).toBeUndefined();
-    expect(queueRecordLocatorOf({ id: "abc123-2026-01-15" })).toBe("ABC123");
-    expect(queueRecordLocatorOf({ id: "ABC123" })).toBe("ABC123");
-    expect(queueRecordLocatorOf({ id: 42 })).toBeUndefined();
-  });
-});
-
-describe("the order of a booking", () => {
-  it("[OBE-043 AC3] is never accepted for a PNR with the right name but no VELEXIS remark", () => {
-    // The right traveller and time, no remark at all, or only the traveller's special request.
-    expect(orderOfBooking(byReference(undefined), REFERENCE)).toBeUndefined();
-    expect(
-      orderOfBooking(
-        byReference([{ subType: "GENERAL_MISCELLANEOUS", text: "VEGETARIAN MEAL PLEASE" }]),
-        REFERENCE,
-      ),
-    ).toBeUndefined();
-    // Another booking's remark, the right text under another sub-type, a remark that only starts the same.
-    expect(
-      orderOfBooking(byReference([{ subType: "BACKOFFICE", text: `VELEXIS ${OTHER_REFERENCE}` }]), REFERENCE),
-    ).toBeUndefined();
-    expect(
-      orderOfBooking(
-        byReference([{ subType: "GENERAL_MISCELLANEOUS", text: `VELEXIS ${REFERENCE}` }]),
-        REFERENCE,
-      ),
-    ).toBeUndefined();
-    expect(
-      orderOfBooking(byReference([{ subType: "BACKOFFICE", text: `VELEXIS ${REFERENCE}X` }]), REFERENCE),
-    ).toBeUndefined();
-    expect(carriesVelexisRemark({ remarks: { general: "VELEXIS" } }, REFERENCE)).toBe(false);
-  });
-
-  it("is the order that carries the BACKOFFICE remark VELEXIS <reference>, read as Flight Create Orders answers", () => {
-    const reply = byReference([
-      { subType: "GENERAL_MISCELLANEOUS", text: "WINDOW SEAT IF POSSIBLE" },
-      // Amadeus may answer it in lower case or with other spacing: the same remark.
-      { subType: "backoffice", text: ` velexis  ${REFERENCE.toLowerCase()} ` },
-    ]);
-
-    const order = orderOfBooking(reply, REFERENCE);
-
-    expect(order).toBeDefined();
-    expect(order?.records[0]?.reference).toMatch(/^[A-Z0-9]{6}$/);
-    expect(order?.offers).toHaveLength(1);
-  });
-
-  it("is null when the order with the remark cannot be read: it exists, so the booking is never failed for it", () => {
-    const reply = {
-      data: [
-        {
-          id: "eJzTd9f3NjIJdgMADeQCtg",
-          remarks: { general: [{ subType: "BACKOFFICE", text: `VELEXIS ${REFERENCE}` }] },
-        },
-      ],
-    };
-
-    expect(orderOfBooking(reply, REFERENCE)).toBeNull();
-    expect(orderOfBooking({ data: [] }, REFERENCE)).toBeUndefined();
   });
 });
 
@@ -453,45 +218,6 @@ describe("an attempt", () => {
     expect(reconcileDecision("no_queue", true, { transient: true, used: 1 })).toBe("fail");
     expect(reconcileDecision("found", true, { transient: true, used: 2 })).toBe("record");
   });
-
-  it("[FIX-W26-BOOKINGS AC2] counts a rate limit, a timeout, a 5xx and a network error as transient, a refusal or a bug not", () => {
-    const amadeus = (failure: ConstructorParameters<typeof AmadeusCallError>[1]): AppError =>
-      mapAmadeusError("listQueue", failure);
-    // Our buckets (no request sent), Amadeus's 429 and 502/503, a gateway's 504, no answer in time, a reset or a
-    // connection never made, a 500 with 141 SYSTEM ERROR and any other 5xx.
-    for (const error of [
-      new AppError("RATE_LIMITED"),
-      new AppError("SERVICE_UNAVAILABLE"),
-      amadeus({ kind: "http", status: 429, issues: [] }),
-      amadeus({ kind: "http", status: 502, issues: [] }),
-      amadeus({ kind: "http", status: 503, issues: [] }),
-      amadeus({ kind: "http", status: 504, issues: [] }),
-      amadeus({
-        kind: "http",
-        status: 500,
-        issues: [{ status: 500, code: 141, title: "SYSTEM ERROR HAS OCCURRED" }],
-      }),
-      amadeus({ kind: "http", status: 599, issues: [] }),
-      amadeus({ kind: "timeout" }),
-      amadeus({ kind: "network", code: "ECONNRESET" }),
-      amadeus({ kind: "network", code: "ECONNREFUSED" }),
-    ]) {
-      expect(transientFailure(error), `${error.code}: ${String(error.cause)}`).toBe(true);
-    }
-    // A refusal, an office Amadeus refuses, credentials it refuses, an answer that cannot be read, a bug.
-    for (const error of [
-      amadeus({ kind: "http", status: 400, issues: [{ status: 400, code: 477, title: "INVALID FORMAT" }] }),
-      amadeus({ kind: "http", status: 403, issues: [] }),
-      amadeus({ kind: "http", status: 401, issues: [] }),
-      amadeus({ kind: "http", status: 200, issues: [] }),
-      new AppError("SUPPLIER_ERROR"),
-      new AppError("SUPPLIER_NOT_CONFIGURED"),
-      new Error("a bug"),
-      undefined,
-    ]) {
-      expect(transientFailure(error), String(error)).toBe(false);
-    }
-  });
 });
 
 describe("the booking.reconcile jobs", () => {
@@ -518,24 +244,241 @@ describe("the booking.reconcile jobs", () => {
   });
 });
 
-describe("the search's Amadeus calls", () => {
-  it("name the booking's queuing office, so an order sent before a switch to own credentials is looked for with the Velexis account [OBE-079 AC1]", () => {
-    const tenantId = "ten_01JALPHA0000000000000000AA";
+/** The engine over the adapters given, every one a source that is on (src/supply/engine/supply-engine.test.ts). */
+function engineOf(
+  ...adapters: ReadonlyArray<Pick<SupplierAdapter, "supplier" | "capabilities">>
+): SupplyEngine {
+  const directory: SourceDirectory = {
+    sources: () => Promise.resolve({ sources: [], notOn: [] }),
+    adapter: (supplier: string) => {
+      const adapter = adapters.find((candidate) => candidate.supplier === supplier);
+      if (adapter === undefined) {
+        throw new UnknownSupplierError(supplier);
+      }
+      return adapter as RegisteredAdapter;
+    },
+  };
+  return new SupplyEngine(directory, [], { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger);
+}
 
-    // Queue List and every by-reference read of the attempt take this context: the client resolves the credentials
-    // of the order's office with it (amadeus.client.ts `existingOrderOffice`, the releasing-office rule).
-    expect(reconcileCallContext(tenantId, "live", bookingRow(), "req-reconcile-0001")).toEqual({
+/** The search of attempt `attempt` of the pending booking of `supplier`, with the OTA's booking queue 50 by default. */
+function searchOf(changes: Partial<BookingOrderSearch> = {}, supplier = FAKE_SUPPLIER): BookingOrderSearch {
+  return {
+    tenantId: "ten_01JALPHA0000000000000000AA",
+    environment: "test",
+    booking: bookingRow({ supplier }),
+    startedAt: STARTED,
+    attempt: 1,
+    settings: { bookingQueueNumber: 50, bookingQueueCategory: 0 },
+    requestId: "req-reconcile-0001",
+    ...changes,
+  };
+}
+
+/** The decisions of attempts claimed before, at and after `reconcile_until`, with `used` deadline retries given. */
+function decisionsOf(
+  result: Awaited<ReturnType<typeof findBookingOrder>>["result"],
+  used = 0,
+): ReturnType<typeof reconcileDecision>[] {
+  const grace = { transient: result.kind === "incomplete" && result.transient, used };
+  const until = STARTED.getTime() + RECONCILE_WINDOW_MS;
+  return [until - 1, until, until + MINUTE].map((claimedAt) =>
+    reconcileDecision(result.kind, claimedAt >= until, grace),
+  );
+}
+
+describe("an attempt's search through Find order [OBE-135]", () => {
+  it("asks the engine's Find order with the booking's reference, queuing office, queue, lead name, send time and attempt", async () => {
+    const fake = new FakeAdapter();
+    await findBookingOrder(engineOf(fake), searchOf({ attempt: 3 }));
+
+    expect(fake.callsOf("findOrder.find")).toEqual([
+      {
+        action: "findOrder.find",
+        context: reconcileFindContext(
+          "ten_01JALPHA0000000000000000AA",
+          "test",
+          bookingRow(),
+          "req-reconcile-0001",
+        ),
+        query: {
+          reference: REFERENCE,
+          queuingOfficeId: "NCE1A0955",
+          where: {
+            kind: "search",
+            queue: { number: 50, category: 0 },
+            leadLastName: "SAMPLE",
+            sentAt: STARTED,
+            attempt: 3,
+          },
+        },
+        outcome: "absent",
+        aborted: false,
+      },
+    ]);
+    expect(
+      reconcileFindContext("ten_01JALPHA0000000000000000AA", "live", bookingRow(), "req-1"),
+    ).toMatchObject({
+      tenantId: "ten_01JALPHA0000000000000000AA",
+      environment: "live",
+      operation: RECONCILE_OPERATION,
+      requestId: "req-1",
+      bookingId: BOOKING_ID,
+    });
+  });
+
+  it("[OBE-135 AC2] leads to the not-found decision only on absent, a complete search, and only at or after reconcile_until", async () => {
+    const order = fakeOrder();
+    const fake = new FakeAdapter().scriptFindOrder(
+      { outcome: "absent" },
+      { outcome: "found", order },
+      { outcome: "incomplete", gap: "read_failed", transient: true },
+      { outcome: "incomplete", gap: "queue_truncated", transient: false },
+    );
+    const engine = engineOf(fake);
+
+    const absent = await findBookingOrder(engine, searchOf());
+    const found = await findBookingOrder(engine, searchOf());
+    const transient = await findBookingOrder(engine, searchOf());
+    const partial = await findBookingOrder(engine, searchOf());
+
+    expect(absent.result).toEqual({ kind: "absent", candidates: 0 });
+    expect(decisionsOf(absent.result)).toEqual(["wait", "fail", "fail"]);
+    expect(found.result).toEqual({ kind: "found", order, supplierRequestId: null });
+    expect(decisionsOf(found.result)).toEqual(["record", "record", "record"]);
+    for (const incomplete of [transient, partial]) {
+      for (const used of [0, 1, 2, 3, 4]) {
+        expect(decisionsOf(incomplete.result, used)).not.toContain("fail");
+      }
+    }
+  });
+
+  it("[OBE-135 AC2] keeps an incomplete search pending before reconcile_until, and hands it to the staff at and after it", async () => {
+    const fake = new FakeAdapter().scriptFindOrder(
+      { outcome: "incomplete", gap: "read_failed", transient: true, error: new AppError("SUPPLIER_TIMEOUT") },
+      { outcome: "incomplete", gap: "order_unreadable", transient: false },
+    );
+    const engine = engineOf(fake);
+
+    const transient = await findBookingOrder(engine, searchOf());
+    const other = await findBookingOrder(engine, searchOf());
+
+    expect(transient.result).toMatchObject({
+      kind: "incomplete",
+      gap: "read_failed",
+      code: "SUPPLIER_TIMEOUT",
+      transient: true,
+    });
+    // Before: the next attempt looks again; at and after: one more attempt per run within the grace, then the review.
+    expect(decisionsOf(transient.result, 0)).toEqual(["wait", "retry", "retry"]);
+    expect(decisionsOf(transient.result, RECONCILE_DEADLINE_RETRIES)).toEqual(["wait", "review", "review"]);
+    expect(other.result).toMatchObject({ kind: "incomplete", gap: "order_unreadable", transient: false });
+    expect(decisionsOf(other.result, 0)).toEqual(["wait", "review", "review"]);
+  });
+
+  it("[OBE-135 AC2] never searches a source without the capability Find order, and never fails its booking: the staff decide", async () => {
+    const fake = new FakeAdapter({ capabilities: { findOrder: "none" } }).scriptFindOrder({
+      outcome: "absent",
+    });
+    const engine = engineOf(fake);
+
+    for (const settings of [searchOf().settings, undefined]) {
+      const { result, queueEntries } = await findBookingOrder(engine, searchOf({ settings }));
+
+      expect(result).toEqual({
+        kind: "incomplete",
+        gap: "not_searchable",
+        code: "FEATURE_DISABLED",
+        candidates: 0,
+        read: 0,
+        unreadable: 0,
+        transient: false,
+      });
+      expect(queueEntries).toBeUndefined();
+      for (const used of [0, RECONCILE_DEADLINE_RETRIES]) {
+        expect(decisionsOf(result, used)).toEqual(["wait", "review", "review"]);
+      }
+    }
+    // The member is there, but the declaration says none: never called, and the engine refuses a call.
+    expect(fake.callsOf("findOrder.find")).toEqual([]);
+    await expect(
+      engine.findOrder(
+        reconcileFindContext("ten_01JALPHA0000000000000000AA", "test", bookingRow(), "req-1"),
+        { supplier: FAKE_SUPPLIER },
+        {
+          reference: REFERENCE,
+          queuingOfficeId: null,
+          where: { kind: "record_locator", recordLocator: "ABC123" },
+        },
+      ),
+    ).rejects.toThrow(/declares no find order/);
+    // Its alert names no supplier.
+    expect(notSearchableReason(REFERENCE)).toContain(REFERENCE);
+    expect(notSearchableReason(REFERENCE).toLowerCase()).not.toMatch(/amadeus|pkfare|fake/);
+  });
+
+  it("needs the OTA's booking queue only for a search by queue and remark: without it, no_queue and no search", async () => {
+    const byQueue = new FakeAdapter({ capabilities: { findOrder: "queue_and_remark" } });
+    const byReference = new FakeAdapter({ supplier: "fake-reference" });
+    const noQueue = { settings: { bookingQueueNumber: null, bookingQueueCategory: 0 } };
+
+    expect((await findBookingOrder(engineOf(byQueue), searchOf(noQueue))).result).toEqual({
+      kind: "no_queue",
+    });
+    expect(byQueue.callsOf("findOrder.find")).toEqual([]);
+    expect(decisionsOf({ kind: "no_queue" })).toEqual(["wait", "fail", "fail"]);
+    // A source that looks by our reference is searched without a queue.
+    await findBookingOrder(engineOf(byReference), searchOf(noQueue, "fake-reference"));
+    expect(byReference.callsOf("findOrder.find").map((call) => call.query.where)).toEqual([
+      { kind: "search", queue: null, leadLastName: "SAMPLE", sentAt: STARTED, attempt: 1 },
+    ]);
+  });
+
+  it("passes on the queue's entries, for the alert of a nearly full queue", async () => {
+    const fake = new FakeAdapter().scriptFindOrder({ outcome: "absent", queueEntries: 450 });
+    expect((await findBookingOrder(engineOf(fake), searchOf())).queueEntries).toBe(450);
+  });
+});
+
+describe("the search's Amadeus calls", () => {
+  it("name the booking's queuing office, so an order sent before a switch to own credentials is looked for with the Velexis account [OBE-079 AC1]", async () => {
+    // OBE-135: the Amadeus adapter's Find order call makes them, with the booking's queuing office as `orderOffice`:
+    // the client resolves the credentials of the order's office with it (amadeus.client.ts `existingOrderOffice`, the
+    // releasing-office rule).
+    const listQueue = vi.fn((_context: unknown, _request: unknown) =>
+      Promise.resolve({ body: queueReply(pnr("AAA111", minuteText(0), ["SAMPLE"])), call: {} }),
+    );
+    const getFlightOrderByReference = vi.fn(() =>
+      Promise.resolve({ body: { data: [] }, call: { supplierRequestId: null, durationMs: 1 } }),
+    );
+    const client = { listQueue, getFlightOrderByReference } as unknown as AmadeusClient;
+    const engine = engineOf(new AmadeusAdapter(client));
+    const tenantId = "ten_01JALPHA0000000000000000AA";
+    const expected = {
       tenantId,
       environment: "live",
       operation: RECONCILE_OPERATION,
       requestId: "req-reconcile-0001",
       bookingId: BOOKING_ID,
       orderOffice: "NCE1A0955",
+    };
+
+    await findBookingOrder(engine, searchOf({ tenantId, environment: "live" }, "amadeus"));
+
+    expect(listQueue).toHaveBeenCalledWith(expected, {
+      queueId: 50,
+      query: { category: 0, max: RECONCILE_QUEUE_LIST_MAX, officeId: "NCE1A0955" },
+    });
+    expect(getFlightOrderByReference).toHaveBeenCalledWith(expected, {
+      query: { reference: "AAA111", originSystemCode: "GDS" },
     });
     // A booking without a queuing office names none: the connection's current credentials and offices.
-    expect(
-      reconcileCallContext(tenantId, "test", bookingRow({ queuingOfficeId: null }), "req-reconcile-0002"),
-    ).not.toHaveProperty("orderOffice");
+    listQueue.mockClear();
+    await findBookingOrder(
+      engine,
+      searchOf({ tenantId, booking: bookingRow({ queuingOfficeId: null }) }, "amadeus"),
+    );
+    expect(listQueue.mock.calls[0]?.[0]).not.toHaveProperty("orderOffice");
   });
 });
 

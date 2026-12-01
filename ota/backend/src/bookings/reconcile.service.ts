@@ -92,6 +92,32 @@
 // service and console.bookings.closeReview (console/review-closure.service.ts) both call; each caller keeps its own
 // event, staff alerts (the console's closure raises none: the staff decided) and jobs.
 //
+// Find order (OBE-135; multi-supplier plan §4.1, the row "Find order", and §4.10; plan key E3-12; OADR-0003 point 4,
+// its dated note of 2026-12-01): step 2's search moved unchanged into the Amadeus adapter's Find order call
+// (src/supply/adapters/amadeus/find-order-call.ts, with `queueCandidates`, `readSlice`, `listedGap`,
+// `carriesVelexisRemark`, `orderOfBooking`, `transientFailure` and their limits), and the attempt reaches it through
+// the ingestion engine (`findBookingOrder`, `SupplyEngine.findOrder`) with the booking row's `supplier`, so this file
+// imports nothing from src/supply/adapters/ but the re-export of RECONCILE_QUEUE_LIST_MAX (and of
+// `queueRecordLocatorOf`, which console/queues.service.ts reads from here) until OBE-141. The decisions stay here
+// (`reconcileDecision`): Find order's `found` records the order (its neutral order, `recordFoundOrder`), only `absent`
+// (a complete search) fails the booking at `reconcile_until`, and `incomplete` never fails or voids: the booking stays
+// `pending`, is searched again and goes to the staff's review at the deadline (after the grace when only transient
+// failures left it so). The search asks the capability "Find order" of the booking's source first: a source that
+// declares `none` is never searched and never failed by this job (`not_searchable`, plan §4.10), its booking going to
+// the staff's review at the deadline with a neutral alert (`notSearchableReason`). A search by queue that lists the
+// queue answers its entries, and the alert of a nearly full queue follows the search instead of preceding its reads.
+// The adapter's call logs nothing of its own: the attempt writes one line per incomplete search, with the gap, the
+// code, the counts and whether it is transient (`bookings.reconcile_lead_unknown` and
+// `bookings.reconcile_order_unreadable` as errors, `bookings.reconcile_not_searchable`, and
+// `bookings.reconcile_search_partial` for every other gap), in place of the search's own lines of each failed call
+// (`bookings.reconcile_queue_failed`, `bookings.reconcile_queue_unreadable`, `bookings.reconcile_read_failed`); the
+// client still logs each Amadeus call (`amadeus.call`). The scan's queries keep their Amadeus predicates (OBE-126,
+// OBE-145); this task adds none. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report,
+// where the owner may change it: `findBookingOrder`, `BookingOrderSearch`, `reconcileFindContext` (which replaces
+// `reconcileCallContext`), the gap `not_searchable` with the code `FEATURE_DISABLED`, the log line
+// `bookings.reconcile_not_searchable`, the one log line per incomplete search in place of the lines of each failed
+// call, `notSearchableReason` and its text, the re-export of `queueRecordLocatorOf`, and the alert after the search.
+//
 // Log lines carry ids, attempt numbers, counts and codes, never a name, a record locator of another booking or a body.
 import { Inject, Injectable } from "@nestjs/common";
 import { InjectQueue } from "@nestjs/bullmq";
@@ -100,10 +126,10 @@ import { sql, type TenantSchema } from "@velexis/db";
 import { AppError } from "@velexis/errors";
 import type { Queue } from "bullmq";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
-import type { AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
-import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
-import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
+// The Queue List's `max`, which the alert of a nearly full booking queue names, and the record locator of a Queue
+// List entry, which console/queues.service.ts reads from this file: re-exported from the Amadeus adapter's Find order
+// call until OBE-141 (X-060's list; OBE-135).
+import { queueRecordLocatorOf, RECONCILE_QUEUE_LIST_MAX } from "../supply/adapters/amadeus/find-order-call";
 import {
   CheckoutRepository,
   type CheckoutContactRow,
@@ -136,12 +162,13 @@ import {
 import { PaymentsRepository, type PaymentRow } from "../payments/payments.repository";
 import { Money } from "../pricing/pricing.types";
 import type { ParsedOffer } from "../shopping/offers.mapper";
+import { SupplyEngine } from "../supply/engine";
+import type { FindOrderCallResult, FindOrderContext, FindOrderGap, NeutralOrder } from "../supply/interface";
 import { AMADEUS_SUPPLIER, amadeusOfferReader, pricedOfferReaderOf } from "../supply/readers";
 import { REGISTERED_SUPPLIERS } from "../supply/registry/supply-registry";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
 import type { ContextActor } from "../tenancy/tenant-context";
 import { afterCommit, TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
-import { velexisRemarkText } from "./booking-reference";
 import {
   ACTIVE_BOOKING_STATUSES,
   BookingsRepository,
@@ -151,14 +178,12 @@ import {
 import {
   eventActorOf,
   OrderRecorder,
-  readCreatedOrder,
   segmentPlansOf,
   type CheckoutTravelerView,
-  type CreatedOrder,
   type RecordedOrder,
   type TicketCoverage,
 } from "./order-recorder";
-import { VELEXIS_REMARK_SUBTYPE, type TicketingPolicy } from "./order-request.builder";
+import type { TicketingPolicy } from "./order-request.builder";
 import { StaffAlerts } from "./staff-alerts";
 import { TicketingService } from "./ticketing.service";
 
@@ -205,25 +230,11 @@ export const RECONCILE_DEADLINE_RETRIES = 3;
  */
 export const RECONCILE_DEADLINE_RETRY_EVENT = "booking.reconcile_deadline_retry";
 
-/** A PNR is a candidate when Queue List says it was created from this long before the order was sent … */
-export const RECONCILE_CREATED_BEFORE_MS = 60_000;
-/** … to this long after. */
-export const RECONCILE_CREATED_AFTER_MS = 5 * 60_000;
-
 /**
- * By-reference reads of one attempt, at most: a safety cap far above the candidates of a booking queue (the PNRs of
- * one lead last name created within six minutes). An attempt that has more candidates reads this many and is
- * incomplete; the next attempt reads the next ones (`readSlice`). Before the lead decision of 2026-10-21 (third
- * batch) an attempt read three, so a fourth PNR of the same minute could stay unread and the order be voided.
+ * The limits of the search (the window around the order's send, RECONCILE_MAX_READS and RECONCILE_QUEUE_LIST_MAX)
+ * moved with it into the Amadeus adapter's Find order call (src/supply/adapters/amadeus/find-order-call.ts; OBE-135).
  */
-export const RECONCILE_MAX_READS = 50;
-
-/**
- * The `max` of the reconciliation's Queue List: an answer that holds this many PNRs, or whose `meta.count` says the
- * queue holds more than it lists, may have left the order out, so its search is incomplete (an assumption to confirm
- * with Amadeus with the queue convention, OADR-0003 follow-ups).
- */
-export const RECONCILE_QUEUE_LIST_MAX = 500;
+export { queueRecordLocatorOf, RECONCILE_QUEUE_LIST_MAX };
 
 /**
  * A Queue List answer of the booking queue that holds this many entries or more (or whose `meta.count` says the queue
@@ -273,12 +284,25 @@ export const unknownSourceAlertKey = (bookingId: string, now: Date): string =>
 
 /**
  * The text of the unknown-source alert: neutral, it names no supplier and not the stored value (the error log line
- * holds that, for Velexis), and says what staff can do.
+ * holds that, for Velexis), and says what staff can do. 2026-12-01 (OBE-135; the block's note of 2026-11-30 after
+ * OBE-126, accepted with the owner's go for wave 76): it names only what is skipped, as a `booking.cancellation_check`
+ * that a cancellation request queued still runs for such a booking; before, it also named "the checks of a
+ * cancellation".
  */
 export const unknownSourceAlertReason = (reference: string): string =>
   `Booking ${reference} is linked to a supply source that is not available, so the automatic steps (ticketing, ` +
-  "updates of the booking, the search for a lost order and the checks of a cancellation) skip it, and nothing on " +
-  "the booking was changed. Review the booking in the console and contact Velexis support.";
+  "updates of the booking and the search for a lost order) skip it, and nothing on the booking was changed. " +
+  "Review the booking in the console and contact Velexis support.";
+
+/**
+ * The text of the staff alert of a booking whose supply source cannot look for an order (`not_searchable`, plan
+ * §4.10; OBE-135): neutral, it names no supplier, and says what staff can do. Proposed (lead), made after the owner's
+ * go for wave 77 and named in the wave's report, where the owner may change it: this text.
+ */
+export const notSearchableReason = (reference: string): string =>
+  `The order of booking ${reference} was not confirmed, and its supply source cannot look for it automatically. ` +
+  "The booking stays pending and its payment is neither captured nor voided: check the order with Velexis support " +
+  "and settle the booking and its payment from the console.";
 
 /** When `payment.capture_retry` runs after a failed capture (OADR-0008 point 7). */
 export const CAPTURE_RETRY_DELAY_MS = 10 * 60_000;
@@ -295,9 +319,6 @@ export function mustCaptureOrder(policy: string, recorded: Pick<RecordedOrder, "
 /** The Velexis operation of the reconciliation's Amadeus calls (`supplier_requests.operation`). */
 export const RECONCILE_OPERATION = "booking.reconcile";
 
-/** The originating system of every Velexis order (Get Flight Order by Record Locator supports only this one). */
-const ORIGIN_SYSTEM_CODE = "GDS";
-
 /** The booking events and payment events the reconciliation writes, all as the system. */
 const SYSTEM_ACTOR = Object.freeze({ type: "system" as const, id: null });
 
@@ -312,7 +333,6 @@ const POLICIES: readonly TicketingPolicy[] = ["issue_at_booking", "issue_after_p
 type JsonObject = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-const records = (value: unknown): JsonObject[] => (Array.isArray(value) ? value.filter(isRecord) : []);
 
 // ---- Jobs -----------------------------------------------------------------------------------------------------------
 
@@ -376,239 +396,38 @@ export function reconcileJob(
   };
 }
 
-// ---- The search, without I/O ----------------------------------------------------------------------------------------
-
-/** A PNR of Queue List worth reading by record locator. */
-export interface QueueCandidate {
-  readonly recordLocator: string;
-  /** Its creation, to the minute, as Queue List gives it; `null` when the entry's creation cannot be read. */
-  readonly createdAt: Date | null;
-}
-
-/** What a Queue List answer says about the booking's order (`queueCandidates`). */
-export interface QueueCandidates {
-  /**
-   * Every PNR that may be the order, each record locator once: created within the window, or at a time that cannot be
-   * read, with a traveller of the lead's last name; the closest in time first, those of an unknown time last.
-   */
-  readonly candidates: readonly QueueCandidate[];
-  /**
-   * Entries that may be the order but are not read: within the window (or of an unknown time), with the lead's last
-   * name but no record locator, or whose travellers' names cannot be read (without the lead's name, any other PNR).
-   */
-  readonly unreadable: number;
-  /** The answer may list fewer PNRs than the queue holds (RECONCILE_QUEUE_LIST_MAX, `meta.count`). */
-  readonly truncated: boolean;
-  /**
-   * How many entries the queue holds as far as the answer tells: its entries, or its `meta.count` when that says
-   * more (BOOKING_QUEUE_ALERT_ENTRIES).
-   */
-  readonly entries: number;
-}
-
-/** Why a search could not read every PNR that may be the order: it never proves the order absent. */
-export type SearchGap =
-  /** Queue List failed (no answer, a refusal, a timeout). */
-  | "queue_failed"
-  /** Queue List answered something that is not a list of PNRs. */
-  | "queue_unreadable"
-  /** Queue List may have left PNRs out (RECONCILE_QUEUE_LIST_MAX, `meta.count`). */
-  | "queue_truncated"
-  /** The booking has no lead last name to match the PNRs with. */
-  | "lead_unknown"
-  /** A PNR that may be the order is not read: no record locator or no readable names (`QueueCandidates.unreadable`). */
-  | "candidate_unreadable"
-  /** More candidates than RECONCILE_MAX_READS: the next attempt reads the next ones. */
-  | "read_cap"
-  /** A by-reference read failed or timed out (other than a `404`). */
-  | "read_failed"
-  /** A PNR carries the booking's remark but its order cannot be read: it exists, so the booking is never failed. */
-  | "order_unreadable";
-
-/** `meta.count` of a Queue List answer, a number or a decimal string (the specification's example); else `undefined`. */
-function queueCountOf(meta: unknown): number | undefined {
-  const count = isRecord(meta) ? meta["count"] : undefined;
-  if (typeof count === "number" && Number.isInteger(count) && count >= 0) {
-    return count;
-  }
-  return typeof count === "string" && /^\d{1,9}$/.test(count) ? Number(count) : undefined;
-}
-
-/** The last names of a Queue List entry's travellers, or `undefined` when it names none that can be read. */
-function queueLastNamesOf(entry: JsonObject): string[] | undefined {
-  const names = records(entry["travelers"])
-    .flatMap((traveler) => records(traveler["names"]))
-    .map((name) => comparableName(name["lastName"]))
-    .filter((name) => name !== "");
-  return names.length > 0 ? names : undefined;
-}
-
-/** A name as compared: no accents, upper case, letters only (`Müller-Lüdenscheidt` → `MULLERLUDENSCHEIDT`). */
-export function comparableName(value: unknown): string {
-  return typeof value === "string"
-    ? value
-        .normalize("NFD")
-        .replace(/\p{M}/gu, "")
-        .toUpperCase()
-        .replace(/[^A-Z]/g, "")
-    : "";
-}
+// ---- The search -----------------------------------------------------------------------------------------------------
 
 /**
- * The creation instant of a Queue List entry: `creation.dateTime` to the minute (`2027-01-15T07:15`), read in UTC
- * unless it names its offset; `undefined` when it cannot be read.
+ * Why a search could not read every order that may be the booking's: it never proves the order absent. The gaps of
+ * Find order (FIND_ORDER_GAPS of src/supply/interface; the search itself moved into the Amadeus adapter's Find order
+ * call, OBE-135), and `not_searchable`: the booking's supply source cannot look for an order (its capability "Find
+ * order" is `none`), so it is never searched and goes to the staff's review at `reconcile_until` (plan §4.10).
  */
-export function queueCreationOf(entry: JsonObject): Date | undefined {
-  const creation = isRecord(entry["creation"]) ? entry["creation"]["dateTime"] : undefined;
-  if (typeof creation !== "string") {
-    return undefined;
-  }
-  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})?$/.exec(
-    creation,
-  );
-  if (match === null) {
-    return undefined;
-  }
-  const instant = new Date(`${match[1]}T${match[2]}:${match[3] ?? "00"}${match[4] ?? "Z"}`);
-  return Number.isNaN(instant.getTime()) ? undefined : instant;
-}
+export type SearchGap = FindOrderGap | "not_searchable";
 
-/** The record locator of a Queue List entry: the part of its `id` before the creation day (`ABC123-2027-01-15`). */
-export function queueRecordLocatorOf(entry: JsonObject): string | undefined {
-  const id = entry["id"];
-  const match = typeof id === "string" ? /^([A-Za-z0-9]{5,8})(?:-|$)/.exec(id) : null;
-  return match?.[1]?.toUpperCase();
-}
+/** A signal nothing aborts (`reconcileFindContext`). */
+const NO_DEADLINE: AbortSignal = new AbortController().signal;
 
 /**
- * The PNRs of a Queue List answer that may be the booking's order (see the file header): created within the window
- * around `startedAt` (the entry's minute counts from its start), or at a time that cannot be read, with a traveller of
- * the lead's last name; every one of them, the closest in time first, each record locator once (lead decision of
- * 2026-10-21, third batch: an order is never left unread because others of its minute came first). The entries that
- * may be the order but cannot be read, and whether the answer may be truncated (it holds `max` PNRs, or its
- * `meta.count` says more), are counted, so the search can tell that it is incomplete. `undefined` when the answer is
- * not a list of PNRs, or the booking has no lead last name to match.
+ * The context of an attempt's Find order: the booking, the reconciliation's operation and the job's request id. The
+ * adapter's calls name the booking's queuing office (the query's `queuingOfficeId`): the office its order was sent to
+ * (see the file header). The signal is never aborted: the engine gives Find order no deadline of its own.
  */
-export function queueCandidates(
-  reply: unknown,
-  booking: { readonly startedAt: Date; readonly leadLastName: string },
-  max: number = RECONCILE_QUEUE_LIST_MAX,
-): QueueCandidates | undefined {
-  const lead = comparableName(booking.leadLastName);
-  if (lead === "" || !isRecord(reply) || !Array.isArray(reply["data"])) {
-    return undefined;
-  }
-  const data: readonly unknown[] = reply["data"];
-  const count = queueCountOf(reply["meta"]);
-  const truncated = data.length >= max || (count !== undefined && count > data.length);
-  const started = booking.startedAt.getTime();
-  // The minute Queue List gives starts up to 59 s before the PNR was created.
-  const earliest = Math.floor((started - RECONCILE_CREATED_BEFORE_MS) / 60_000) * 60_000;
-  const latest = started + RECONCILE_CREATED_AFTER_MS;
-  const found = new Map<string, QueueCandidate>();
-  let unreadable = 0;
-  for (const item of data) {
-    if (!isRecord(item)) {
-      // Nothing of it can be read, its time and names included: it may be the order.
-      unreadable += 1;
-      continue;
-    }
-    const createdAt = queueCreationOf(item) ?? null;
-    if (createdAt !== null && (createdAt.getTime() < earliest || createdAt.getTime() > latest)) {
-      continue;
-    }
-    const names = queueLastNamesOf(item);
-    if (names !== undefined && !names.includes(lead)) {
-      continue;
-    }
-    const recordLocator = queueRecordLocatorOf(item);
-    if (names === undefined || recordLocator === undefined) {
-      unreadable += 1;
-      continue;
-    }
-    const known = found.get(recordLocator);
-    if (known === undefined || (known.createdAt === null && createdAt !== null)) {
-      found.set(recordLocator, { recordLocator, createdAt });
-    }
-  }
-  const distance = (candidate: QueueCandidate): number =>
-    candidate.createdAt === null
-      ? Number.POSITIVE_INFINITY
-      : Math.abs(candidate.createdAt.getTime() - started);
-  const candidates = [...found.values()].sort((a, b) => {
-    const da = distance(a);
-    const db = distance(b);
-    return da === db ? a.recordLocator.localeCompare(b.recordLocator) : da < db ? -1 : 1;
-  });
-  return { candidates, unreadable, truncated, entries: Math.max(data.length, count ?? 0) };
-}
-
-/**
- * The candidates an attempt reads (lead decision of 2026-10-21, third batch): all of them when they are at most
- * `cap`; otherwise `cap` of them, the reads of attempt `n` starting where attempt `n − 1` stopped in the ordered list
- * (from `(n − 1) × cap`, wrapping round), so that the attempts read the candidates in turns. Such an attempt has not
- * read every candidate: it is incomplete and never proves the order absent.
- */
-export function readSlice<T>(
-  candidates: readonly T[],
-  attempt: number,
-  cap: number = RECONCILE_MAX_READS,
-): readonly T[] {
-  if (candidates.length <= cap) {
-    return candidates;
-  }
-  const start = (Math.max(0, attempt - 1) * cap) % candidates.length;
-  return [...candidates.slice(start), ...candidates.slice(0, start)].slice(0, cap);
-}
-
-/**
- * Why a Queue List answer leaves an attempt's search incomplete whatever its reads find (lead decision of 2026-10-21,
- * third batch): the answer may have left PNRs out, an entry that may be the order is not read (no record locator or
- * no readable names), or the attempt reads (`reads`, its `readSlice`) fewer candidates than there are; `undefined`
- * when every PNR that may be the order is among the reads.
- */
-export function listedGap(listed: QueueCandidates, reads: number): SearchGap | undefined {
-  if (listed.truncated) {
-    return "queue_truncated";
-  }
-  if (listed.unreadable > 0) {
-    return "candidate_unreadable";
-  }
-  return reads < listed.candidates.length ? "read_cap" : undefined;
-}
-
-/** A remark text as compared: upper case, single spaces, trimmed. */
-const comparableText = (value: unknown): string =>
-  typeof value === "string" ? value.trim().replace(/\s+/g, " ").toUpperCase() : "";
-
-/**
- * Whether an Amadeus flight order carries the booking's general remark `VELEXIS <reference>` with sub-type BACKOFFICE
- * (order-request.builder.ts writes it into every order): the only proof that a PNR is the booking's order.
- */
-export function carriesVelexisRemark(order: unknown, reference: string): boolean {
-  const expected = velexisRemarkText(reference);
-  const remarks = isRecord(order) && isRecord(order["remarks"]) ? order["remarks"]["general"] : undefined;
-  return records(remarks).some(
-    (remark) =>
-      comparableText(remark["subType"]) === VELEXIS_REMARK_SUBTYPE &&
-      comparableText(remark["text"]) === expected,
-  );
-}
-
-/**
- * The booking's order in a Get Flight Order by Record Locator answer (`data`, a list): the first order that carries
- * its remark, as a Flight Create Orders answer reads (`readCreatedOrder`); `null` when one carries the remark but cannot
- * be read (it exists, so the booking is not failed for it), `undefined` when none carries it.
- */
-export function orderOfBooking(reply: unknown, reference: string): CreatedOrder | null | undefined {
-  const body = isRecord(reply) ? reply : {};
-  const data = Array.isArray(body["data"]) ? body["data"] : isRecord(body["data"]) ? [body["data"]] : [];
-  const order = data.find((candidate) => carriesVelexisRemark(candidate, reference));
-  if (order === undefined) {
-    return undefined;
-  }
-  // An Amadeus order: Amadeus until bookings carry their source (OBE-125).
-  return readCreatedOrder({ data: order, dictionaries: body["dictionaries"] }, AMADEUS_SUPPLIER) ?? null;
+export function reconcileFindContext(
+  tenantId: string,
+  environment: "test" | "live",
+  booking: Pick<ReconcileBookingRow, "id">,
+  requestId: string,
+): FindOrderContext {
+  return {
+    tenantId,
+    environment,
+    operation: RECONCILE_OPERATION,
+    requestId,
+    bookingId: booking.id,
+    signal: NO_DEADLINE,
+  };
 }
 
 // ---- The repository -------------------------------------------------------------------------------------------------
@@ -618,6 +437,8 @@ export interface ReconcileBookingRow {
   readonly id: string;
   readonly environment: string;
   readonly reference: string;
+  /** `bookings.supplier`: the source Find order goes to (OBE-135). */
+  readonly supplier: string;
   readonly status: string;
   readonly customerId: string | null;
   readonly checkoutId: string | null;
@@ -806,6 +627,7 @@ export class ReconcileRepository {
         "id",
         "environment",
         "reference",
+        "supplier",
         "status",
         "customer_id as customerId",
         "checkout_id as checkoutId",
@@ -1114,7 +936,8 @@ export async function recordFoundOrder(
     readonly tenantKey: string;
     /** The booking, locked by the caller after its checkout, still `pending` in `found.checkout`. */
     readonly booking: BookingRow;
-    readonly order: CreatedOrder;
+    /** The order Find order found, read and redacted by its adapter (OBE-135; an Amadeus order by `neutralOrderOf`). */
+    readonly order: NeutralOrder;
     readonly found: FoundOrderInput;
     readonly actor: ContextActor;
     readonly event: DecisionEvent;
@@ -1130,8 +953,8 @@ export async function recordFoundOrder(
     schema: input.schema,
     tenantKey: input.tenantKey,
     booking,
-    // The neutral order of the Amadeus order found, redacted by the adapter's step (OBE-127).
-    order: neutralOrderOf(input.order),
+    // The neutral order found, redacted by the adapter's step (OBE-127), which Find order answers (OBE-135).
+    order: input.order,
     travelers: found.travelers,
     contacts: found.contacts,
     remarks: found.remarks,
@@ -1469,14 +1292,14 @@ interface Claim {
 }
 
 /** What a search found. */
-type SearchResult =
-  | { readonly kind: "found"; readonly order: CreatedOrder; readonly supplierRequestId: string | null }
+export type SearchResult =
+  | { readonly kind: "found"; readonly order: NeutralOrder; readonly supplierRequestId: string | null }
   /** Every PNR that may be the order was read, and none carries the booking's remark: the order is absent. */
   | { readonly kind: "absent"; readonly candidates: number }
   /**
    * Not every PNR that may be the order could be read (`gap`, with the API code of a failed call): proves nothing.
    * `candidates` and `read` count the PNRs worth reading and those read. `transient`: only calls that failed
-   * transiently (`transientFailure`) left it incomplete, so the grace after `reconcile_until` applies.
+   * transiently (Find order's `transient`) left it incomplete, so the grace after `reconcile_until` applies.
    */
   | {
       readonly kind: "incomplete";
@@ -1484,76 +1307,102 @@ type SearchResult =
       readonly code: string;
       readonly candidates: number;
       readonly read: number;
+      /** Entries that may be the order but cannot be read (OBE-135: Find order's count, for the log). */
+      readonly unreadable: number;
       readonly transient: boolean;
     }
   | { readonly kind: "no_queue" };
 
+/** The search of a booking whose source cannot look for an order (plan §4.10): never made, incomplete for ever. */
+const NOT_SEARCHABLE: SearchResult = Object.freeze({
+  kind: "incomplete",
+  gap: "not_searchable",
+  code: "FEATURE_DISABLED",
+  candidates: 0,
+  read: 0,
+  unreadable: 0,
+  transient: false,
+});
+
+/** What an attempt reads of the booking and its settings for its search (`findBookingOrder`). */
+export interface BookingOrderSearch {
+  readonly tenantId: string;
+  readonly environment: "test" | "live";
+  readonly booking: Pick<
+    ReconcileBookingRow,
+    "id" | "reference" | "supplier" | "queuingOfficeId" | "leadLastName"
+  >;
+  /** `create_order_started_at`: when the order was sent. */
+  readonly startedAt: Date;
+  /** The attempt's number (its claim's `reconcile_attempts`). */
+  readonly attempt: number;
+  readonly settings: Pick<BookingSettingsRow, "bookingQueueNumber" | "bookingQueueCategory"> | undefined;
+  readonly requestId: string;
+}
+
+/**
+ * The search of an attempt (step 2 of the file header), through the ingestion engine (OBE-135): the capability "Find
+ * order" of the booking's source first (never its name). A source that declares `none` is never searched: the search
+ * is incomplete (`not_searchable`), so the booking stays `pending` and goes to the staff's review at `reconcile_until`
+ * (plan §4.10). A search by queue and remark without the OTA's booking queue is `no_queue`, as before. Otherwise Find
+ * order with the booking's reference, queuing office, queue, lead last name, the time its order was sent and the
+ * attempt's number; its answer becomes the search's result, with the queue's entries when the queue was listed.
+ */
+export async function findBookingOrder(
+  engine: Pick<SupplyEngine, "capabilitiesOf" | "findOrder">,
+  search: BookingOrderSearch,
+): Promise<{ readonly result: SearchResult; readonly queueEntries: number | undefined }> {
+  const { booking, settings } = search;
+  const row = { supplier: booking.supplier };
+  const mode = engine.capabilitiesOf(row).findOrder;
+  if (mode === "none") {
+    return { result: NOT_SEARCHABLE, queueEntries: undefined };
+  }
+  const queue = settings?.bookingQueueNumber ?? null;
+  if (mode === "queue_and_remark" && queue === null) {
+    return { result: { kind: "no_queue" }, queueEntries: undefined };
+  }
+  const answer = await engine.findOrder(
+    reconcileFindContext(search.tenantId, search.environment, booking, search.requestId),
+    row,
+    {
+      reference: booking.reference,
+      queuingOfficeId: booking.queuingOfficeId,
+      where: {
+        kind: "search",
+        queue: queue === null ? null : { number: queue, category: settings?.bookingQueueCategory ?? 0 },
+        leadLastName: booking.leadLastName,
+        sentAt: search.startedAt,
+        attempt: search.attempt,
+      },
+    },
+  );
+  return { result: searchResultOf(answer), queueEntries: answer.queueEntries };
+}
+
+/** The search's result of Find order's answer: only `absent` is the complete search that proves the order absent. */
+function searchResultOf(answer: FindOrderCallResult): SearchResult {
+  switch (answer.outcome) {
+    case "found":
+      return { kind: "found", order: answer.order, supplierRequestId: answer.call.supplierRequestId };
+    case "absent":
+      return { kind: "absent", candidates: answer.candidates };
+    case "incomplete":
+      return {
+        kind: "incomplete",
+        gap: answer.gap,
+        code: answer.error.code,
+        candidates: answer.candidates,
+        read: answer.read,
+        unreadable: answer.unreadable,
+        transient: answer.transient,
+      };
+  }
+}
+
 /** The API code of a failed call: an AppError's code, `INTERNAL_ERROR` for anything else (a bug). */
 function codeOf(error: unknown): string {
   return error instanceof AppError ? error.code : "INTERNAL_ERROR";
-}
-
-/** An Amadeus `404`: the record locator names no order (any more). */
-function isNotFound(error: unknown): boolean {
-  return (
-    error instanceof AppError && error.cause instanceof AmadeusCallError && error.cause.httpStatus === 404
-  );
-}
-
-/** The API codes of a call that failed transiently (error-mapper.ts, rate-limiter.ts): worth another attempt. */
-const TRANSIENT_CODES: ReadonlySet<string> = new Set([
-  // The buckets of the credential set or of the tenant were empty (rate-limiter.ts): no request was sent.
-  "RATE_LIMITED",
-  // No answer in time, a cut connection, or Amadeus's gateway gave up (504).
-  "SUPPLIER_TIMEOUT",
-  // A connection that could not be made, Amadeus's 502 and 503, and Amadeus's 429 (the shared quota).
-  "SUPPLIER_UNAVAILABLE",
-  // Redis or the platform data did not answer: the call was not made.
-  "SERVICE_UNAVAILABLE",
-]);
-
-/**
- * Whether a failed Queue List or by-reference read failed transiently (lead decision (3) of 2026-10-22): a rate limit
- * (ours or Amadeus's `429`), a timeout, a `5xx` (`500` with 141 SYSTEM ERROR and any other one included, which the
- * mapper answers `502 SUPPLIER_ERROR`) or a network error. Anything else (a refusal, a `401`, an answer that cannot be
- * read, a bug) is not: trying again a minute later would meet it again.
- */
-export function transientFailure(error: unknown): boolean {
-  if (!(error instanceof AppError)) {
-    return false;
-  }
-  if (TRANSIENT_CODES.has(error.code)) {
-    return true;
-  }
-  const cause = error.cause;
-  return (
-    cause instanceof AmadeusCallError &&
-    (cause.outcome === "timeout" ||
-      cause.outcome === "network_error" ||
-      cause.httpStatus === 429 ||
-      (cause.httpStatus !== undefined && cause.httpStatus >= 500))
-  );
-}
-
-/**
- * The call context of an attempt's search (Queue List and the by-reference reads): the booking, and its queuing office
- * as `orderOffice` when it has one, so the connection resolver picks the credentials that serve the office the order
- * was sent to (the releasing-office rule, OBE-079; see the file header).
- */
-export function reconcileCallContext(
-  tenantId: string,
-  environment: "test" | "live",
-  booking: Pick<ReconcileBookingRow, "id" | "queuingOfficeId">,
-  requestId: string,
-): AmadeusCallContext {
-  return {
-    tenantId,
-    environment,
-    operation: RECONCILE_OPERATION,
-    requestId,
-    bookingId: booking.id,
-    ...(booking.queuingOfficeId === null ? {} : { orderOffice: booking.queuingOfficeId }),
-  };
 }
 
 /** Why the claim of `row` is refused at `now`, or `undefined` when it may be claimed. */
@@ -1615,7 +1464,7 @@ export class ReconcileService {
     private readonly payments: PaymentsRepository,
     private readonly recorder: OrderRecorder,
     private readonly ticketing: TicketingService,
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
     private readonly outbox: OutboxService,
     private readonly alerts: StaffAlerts,
@@ -1743,107 +1592,34 @@ export class ReconcileService {
     settings: BookingSettingsRow | undefined,
     requestId: string,
   ): Promise<SearchResult> {
-    const queue = settings?.bookingQueueNumber ?? null;
-    if (queue === null) {
-      return { kind: "no_queue" };
-    }
-    const incomplete = (
-      gap: SearchGap,
-      code: string,
-      transient: boolean,
-      candidates = 0,
-      read = 0,
-    ): SearchResult => ({
-      kind: "incomplete",
-      gap,
-      code,
-      candidates,
-      read,
-      transient,
+    const bookingId = claim.booking.id;
+    const { result, queueEntries } = await findBookingOrder(this.engine, {
+      tenantId: tenant.id,
+      environment: claim.environment,
+      booking: claim.booking,
+      startedAt: claim.startedAt,
+      attempt: claim.attempts,
+      settings,
+      requestId,
     });
-    if (comparableName(claim.booking.leadLastName) === "") {
-      // No name to match a PNR with: nothing can be proven absent.
-      this.logger.error({ bookingId: claim.booking.id }, "bookings.reconcile_lead_unknown");
-      return incomplete("lead_unknown", "INTERNAL_ERROR", false);
+    const queue = settings?.bookingQueueNumber ?? null;
+    if (queue !== null && queueEntries !== undefined && queueEntries >= BOOKING_QUEUE_ALERT_ENTRIES) {
+      // Staff clean the queue by hand before it outgrows one answer; the search's answer stands as it would without it.
+      await this.queueNearlyFull(tenant, claim, settings, queue, queueEntries);
     }
-    const context = reconcileCallContext(tenant.id, claim.environment, claim.booking, requestId);
-    let listed: QueueCandidates | undefined;
-    try {
-      const reply = await this.amadeus.listQueue(context, {
-        queueId: queue,
-        query: {
-          category: settings?.bookingQueueCategory ?? 0,
-          max: RECONCILE_QUEUE_LIST_MAX,
-          ...(claim.booking.queuingOfficeId === null ? {} : { officeId: claim.booking.queuingOfficeId }),
-        },
-      });
-      listed = queueCandidates(reply.body, {
-        startedAt: claim.startedAt,
-        leadLastName: claim.booking.leadLastName,
-      });
-    } catch (error) {
-      const code = codeOf(error);
-      this.logger.warn({ bookingId: claim.booking.id, code }, "bookings.reconcile_queue_failed");
-      return incomplete("queue_failed", code, transientFailure(error));
-    }
-    if (listed === undefined) {
-      this.logger.warn({ bookingId: claim.booking.id }, "bookings.reconcile_queue_unreadable");
-      return incomplete("queue_unreadable", "SUPPLIER_ERROR", false);
-    }
-    if (listed.entries >= BOOKING_QUEUE_ALERT_ENTRIES) {
-      // Staff clean the queue by hand before it outgrows one answer; the search goes on as it would without it.
-      await this.queueNearlyFull(tenant, claim, settings, queue, listed.entries);
-    }
-    const { candidates } = listed;
-    const reads = readSlice(candidates, claim.attempts);
-    // What makes the search incomplete, the first gap seen; every PNR read is still read (it may be the order).
-    const listGap = listedGap(listed, reads.length);
-    let gap: { readonly gap: SearchGap; readonly code: string } | undefined =
-      listGap === undefined ? undefined : { gap: listGap, code: "SUPPLIER_ERROR" };
-    // Whether only transient failures leave it incomplete: what Queue List and the cap leave out never is.
-    let transient = listGap === undefined;
-    let read = 0;
-    for (const candidate of reads) {
-      read += 1;
-      try {
-        const reply = await this.amadeus.getFlightOrderByReference(context, {
-          query: { reference: candidate.recordLocator, originSystemCode: ORIGIN_SYSTEM_CODE },
-        });
-        const order = orderOfBooking(reply.body, claim.booking.reference);
-        if (order === null) {
-          // The order exists but cannot be recorded: never failed for it.
-          this.logger.error({ bookingId: claim.booking.id }, "bookings.reconcile_order_unreadable");
-          gap ??= { gap: "order_unreadable", code: "SUPPLIER_ERROR" };
-          transient = false;
-        } else if (order !== undefined) {
-          return { kind: "found", order, supplierRequestId: reply.call.supplierRequestId };
-        }
-      } catch (error) {
-        if (!isNotFound(error)) {
-          // A refusal, a timeout or no answer: what was not read may be the order.
-          const code = codeOf(error);
-          this.logger.warn({ bookingId: claim.booking.id, code }, "bookings.reconcile_read_failed");
-          gap ??= { gap: "read_failed", code };
-          transient &&= transientFailure(error);
-        }
+    if (result.kind === "incomplete") {
+      const { gap, code, candidates, unreadable, read, transient } = result;
+      const fields = { bookingId, gap, code, candidates, unreadable, read, transient };
+      if (gap === "lead_unknown" || gap === "order_unreadable") {
+        // No name to match a PNR with, or an order that exists but cannot be recorded: never failed for it.
+        this.logger.error(fields, `bookings.reconcile_${gap}`);
+      } else if (gap === "not_searchable") {
+        this.logger.warn(fields, "bookings.reconcile_not_searchable");
+      } else {
+        this.logger.warn(fields, "bookings.reconcile_search_partial");
       }
     }
-    if (gap !== undefined) {
-      if (listGap !== undefined) {
-        this.logger.warn(
-          {
-            bookingId: claim.booking.id,
-            gap: gap.gap,
-            candidates: candidates.length,
-            unreadable: listed.unreadable,
-            read,
-          },
-          "bookings.reconcile_search_partial",
-        );
-      }
-      return incomplete(gap.gap, gap.code, transient, candidates.length, read);
-    }
-    return { kind: "absent", candidates: candidates.length };
+    return result;
   }
 
   // ---- Step 3: found -----------------------------------------------------------------------------------------------
@@ -1851,7 +1627,7 @@ export class ReconcileService {
   private async recordFound(
     tenant: PlatformTenant,
     claim: Claim,
-    order: CreatedOrder,
+    order: NeutralOrder,
     supplierRequestId: string | null,
     requestId: string,
   ): Promise<ReconcileOutcome> {
@@ -1899,7 +1675,7 @@ export class ReconcileService {
             data: {
               outcome: "found",
               attempt: claim.attempts,
-              recordLocator: order.records[0]?.reference ?? null,
+              recordLocator: order.recordLocator?.reference ?? null,
             },
           },
           source: "system",
@@ -2400,10 +2176,13 @@ export class ReconcileService {
       });
       await this.staffAlert(trx, tenant, current, settings, "reconcile_manual_review", {
         reason:
-          `Amadeus did not confirm booking ${current.reference}, and by its deadline the reconciliation could not ` +
-          `read every order of the booking queue that may be it (${search.gap}, ${search.code}). The booking stays ` +
-          "pending and its payment is neither captured nor voided: look for the order with the remark " +
-          `VELEXIS ${current.reference} in the office and settle the booking and its payment from the console.`,
+          search.gap === "not_searchable"
+            ? notSearchableReason(current.reference)
+            : `Amadeus did not confirm booking ${current.reference}, and by its deadline the reconciliation could ` +
+              `not read every order of the booking queue that may be it (${search.gap}, ${search.code}). The ` +
+              "booking stays pending and its payment is neither captured nor voided: look for the order with the " +
+              `remark VELEXIS ${current.reference} in the office and settle the booking and its payment from the ` +
+              "console.",
       });
       return { outcome: "manual_review", attempts: claim.attempts, gap: search.gap };
     });

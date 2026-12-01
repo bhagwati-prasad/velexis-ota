@@ -36,6 +36,12 @@
 // the step's). The fake declares every servicing operation `api` by default; a test scripts the declaration (`servicing`
 // by `request`, say) to have a source that cancels by request, and the member stays there either way, so a test proves
 // that the flow asks the declaration, not the member.
+//
+// Find order (OBE-135) has its member of the interface too: `findOrder.find` answers the outcomes scripted with
+// `scriptFindOrder`, used in order, else `absent` (`no_remark`, a complete search that found nothing); a `found` answer
+// without an order gets a `fakeOrder` of the query's reference. Each search is recorded as `findOrder.find`. The fake
+// declares `our_reference` by default; a test scripts the declaration `findOrder: "none"` to have a source without it,
+// and the member stays there either way, so a test proves that the flow asks the declaration, not the member.
 import { AppError } from "@velexis/errors";
 import type { BookingAction } from "../../src/supply/engine/actions";
 import type { BookingRequest } from "../../src/supply/engine/hooks";
@@ -46,6 +52,11 @@ import type {
   CancelOrReleaseCallResult,
   CancelOrReleaseContext,
   CancelOrReleaseQuery,
+  FindOrderCall,
+  FindOrderCallResult,
+  FindOrderContext,
+  FindOrderGap,
+  FindOrderQuery,
   NeutralConfirmedOffer,
   NeutralOffer,
   NeutralOrder,
@@ -161,6 +172,29 @@ export type FakeCancelStep =
       readonly error?: AppError;
     };
 
+/** One scripted Find order answer (OBE-135). */
+export type FakeFindOrderStep =
+  | {
+      readonly outcome: "found";
+      /** The order answered; a `fakeOrder` of the query's reference by default. */
+      readonly order?: NeutralOrder;
+      readonly queueEntries?: number;
+    }
+  | {
+      readonly outcome: "absent";
+      readonly reason?: "no_order" | "other_office" | "no_remark";
+      readonly error?: AppError;
+      readonly candidates?: number;
+      readonly queueEntries?: number;
+    }
+  | {
+      readonly outcome: "incomplete";
+      readonly gap?: FindOrderGap;
+      readonly error?: AppError;
+      readonly transient?: boolean;
+      readonly queueEntries?: number;
+    };
+
 /** One scripted answer of a booking action's step. */
 export interface FakeActionStep<A extends BookingAction> {
   readonly outcome: OutcomeOf<A>;
@@ -197,6 +231,14 @@ export type FakeCall =
       readonly query: CancelOrReleaseQuery;
       readonly outcome: CancelOrReleaseCallResult["outcome"];
       /** A cancellation answers at once, so nothing aborts it. */
+      readonly aborted: false;
+    }
+  | {
+      readonly action: "findOrder.find";
+      readonly context: FindOrderContext;
+      readonly query: FindOrderQuery;
+      readonly outcome: FindOrderCallResult["outcome"];
+      /** A search answers at once, so nothing aborts it. */
       readonly aborted: false;
     }
   | { readonly action: "search.prepare"; readonly query: SearchQuery }
@@ -281,6 +323,8 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   readonly cancelOrRelease: CancelOrReleaseCall;
   /** Upsell (OBE-121): there whatever the declaration says (see the file header). */
   readonly upsell: UpsellCall<FakePreparedUpsell>;
+  /** Find order (OBE-135): there whatever the declaration says (see the file header). */
+  readonly findOrder: FindOrderCall;
   /** The step of each booking action (see the file header). */
   readonly steps: Required<BookingSteps>;
   /** Every call received, in order. */
@@ -292,6 +336,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   private readonly priceSteps: FakePriceStep[] = [];
   private readonly readOrderSteps: FakeReadOrderStep[] = [];
   private readonly cancelSteps: FakeCancelStep[] = [];
+  private readonly findOrderSteps: FakeFindOrderStep[] = [];
   private upsellPreparation: (query: UpsellQuery) => UpsellPreparation<FakePreparedUpsell>;
   private readonly upsellSteps: FakeUpsellStep[] = [];
   private readonly actionSteps = new Map<BookingAction, unknown[]>();
@@ -323,6 +368,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
     this.price = { send: (context, query) => this.sendPrice(context, query) };
     this.readOrder = { read: (context, query) => this.sendReadOrder(context, query) };
     this.cancelOrRelease = { cancel: (context, query) => this.sendCancel(context, query) };
+    this.findOrder = { find: (context, query) => this.sendFindOrder(context, query) };
     this.upsell = {
       prepare: (query) => {
         this.calls.push({ action: "upsell.prepare", query });
@@ -398,6 +444,12 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   /** Adds Cancel or release answers, used in order (OBE-136). */
   scriptCancelOrRelease(...steps: FakeCancelStep[]): this {
     this.cancelSteps.push(...steps);
+    return this;
+  }
+
+  /** Adds Find order answers, used in order (OBE-135). */
+  scriptFindOrder(...steps: FakeFindOrderStep[]): this {
+    this.findOrderSteps.push(...steps);
     return this;
   }
 
@@ -499,6 +551,40 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
       outcome: result.outcome,
       aborted: false,
     });
+    return Promise.resolve(result);
+  }
+
+  private sendFindOrder(context: FindOrderContext, query: FindOrderQuery): Promise<FindOrderCallResult> {
+    const step = this.findOrderSteps.shift() ?? { outcome: "absent" };
+    const entries = step.queueEntries === undefined ? {} : { queueEntries: step.queueEntries };
+    let result: FindOrderCallResult;
+    if (step.outcome === "found") {
+      const order = step.order ?? {
+        ...fakeOrder({ supplierOrderRef: `fake-order-of-${query.reference}` }),
+        snapshot: this.snapshotOf(`fake-order-of-${query.reference}`),
+      };
+      result = { outcome: "found", order, call: { supplierRequestId: null, durationMs: 0 }, ...entries };
+    } else if (step.outcome === "absent") {
+      result = {
+        outcome: "absent",
+        reason: step.reason ?? "no_remark",
+        ...(step.error === undefined ? {} : { error: step.error }),
+        candidates: step.candidates ?? 0,
+        ...entries,
+      };
+    } else {
+      result = {
+        outcome: "incomplete",
+        gap: step.gap ?? "read_failed",
+        error: step.error ?? new AppError(DEFAULT_ERRORS.unavailable),
+        transient: step.transient ?? false,
+        candidates: 0,
+        read: 0,
+        unreadable: 0,
+        ...entries,
+      };
+    }
+    this.calls.push({ action: "findOrder.find", context, query, outcome: result.outcome, aborted: false });
     return Promise.resolve(result);
   }
 

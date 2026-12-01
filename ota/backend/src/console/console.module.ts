@@ -57,6 +57,15 @@
 // owner's go for wave 76 and named in the wave's report, where the owner may change it: the re-export of the whole
 // SupplyModule. This file keeps its entry in X-060's list until OBE-141: it still imports AmadeusModule, whose client
 // and resolver the console's booking actions and review closure use.
+//
+// 2026-12-01 (OBE-135): console.bookings.closeReview reads the order of the record locator staff give through the
+// ingestion engine's Find order (review-closure.service.ts), so this module imports SupplyEngineModule
+// (src/supply/engine/supply-engine.module.ts), which provides and exports the engine, for ReviewClosureService. It keeps
+// importing and re-exporting SupplyModule (OBE-138); the engine's module imports SupplyModule itself, and Nest builds
+// one instance of each module, so the registry and the Amadeus client stay one per process. The review closure no
+// longer uses the client or the resolver; the console's booking actions and the PNR import still do. Proposed (lead),
+// made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the import of
+// SupplyEngineModule here (the block's note of 2026-11-30).
 import { Global, Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";
@@ -67,6 +76,7 @@ import { QueuesModule } from "../common/queues/queues.module";
 import { PaymentGatewayModule } from "../payments/payment-gateway.module";
 import { PricingModule } from "../pricing/pricing.module";
 import { RefundsRepository } from "../payments/refunds.repository";
+import { SupplyEngineModule } from "../supply/engine/supply-engine.module";
 import { SupplyModule } from "../supply/supply.module";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { TicketingRepository } from "../bookings/ticketing.service";
@@ -111,6 +121,8 @@ import { SupplierLogRepository } from "./supplier-log.repository";
     IdentityModule,
     // The Amadeus tools class (OBE-138).
     SupplyModule,
+    // The ingestion engine, for the review closure's Find order (OBE-135).
+    SupplyEngineModule,
   ],
   controllers: [
     ConsoleBookingsController,
