@@ -55,6 +55,11 @@ const LATER_MIGRATIONS = [
   { id: "0008_guard_supply_sources", tables: [] },
   // A column of tenants, no table (PBE-082).
   { id: "0009_add_tenant_supply_daily_limit", tables: [] },
+  // Velexis's supply rules (PBE-089).
+  {
+    id: "0010_add_supply_rules",
+    tables: ["supply_rule_sources", "supply_rule_tenants", "supply_rule_versions", "supply_rules"],
+  },
 ] as const;
 const LATER_IDS = LATER_MIGRATIONS.map((migration) => migration.id);
 const LATER_TABLES: string[] = LATER_MIGRATIONS.flatMap((migration) => migration.tables);

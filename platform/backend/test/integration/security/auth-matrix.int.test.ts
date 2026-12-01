@@ -914,6 +914,42 @@ describe("the auth matrix of the platform API", () => {
     },
   );
 
+  it.each([
+    "adminListSupplyRules",
+    "adminCreateSupplyRule",
+    "adminUpdateSupplyRule",
+    "adminSetSupplyRuleState",
+  ] as const)(
+    "[PBE-089 AC3] lets only an active platform admin call %s: every other caller is refused with 401, a reconciliation role holder with 403 (PBE-091)",
+    (operationId) => {
+      // Velexis's supply rules (api-inventory-admin.md §12): admin operations without a step-up and without
+      // x-also-scopes, the three writes with a reason. Written out here rather than taken from expectedAnswer, so the
+      // row cannot pass by a change of the matrix's own rules.
+      const row = ROWS.find((each) => each.operation.operationId === operationId);
+      expect([row?.operation.scope, row?.gate, row?.stepUp, row?.alsoReconciliation]).toEqual([
+        "platform_admin",
+        { kind: "admin" },
+        false,
+        false,
+      ]);
+      const admins: readonly Caller[] = ["platformAdmin", "platformAdminWithoutStepUp"];
+
+      const observed = Object.fromEntries(
+        CALLERS.map((caller) => [caller, answers.get(operationId)?.get(caller)]),
+      );
+
+      const answerOf = (caller: Caller): string => {
+        if (admins.includes(caller)) {
+          return "allowed";
+        }
+        return caller === "roleHolder" ? "403 FORBIDDEN" : "401 UNAUTHENTICATED";
+      };
+      expect(observed).toEqual(Object.fromEntries(CALLERS.map((caller) => [caller, answerOf(caller)])));
+      // An OTA's own owner and admin are portal callers: their tokens never open the admin route.
+      expect([observed["owner"], observed["admin"]]).toEqual(["401 UNAUTHENTICATED", "401 UNAUTHENTICATED"]);
+    },
+  );
+
   it("[PBE-091 AC2] answers a reconciliation role holder 403 FORBIDDEN on every platform_admin operation but adminGetMe, adminStepUp and adminSignOut, and a revoked holder 401 on all of them", () => {
     // Written out here rather than taken from expectedAnswer, so the rows cannot pass by a change of the matrix's
     // own rules (PBE-091 note of 2026-11-25: these three are the only exceptions).

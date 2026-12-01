@@ -1443,6 +1443,150 @@ export interface PlatformSupplyLedger {
   version: Generated<number>;
 }
 
+export interface PlatformSupplyRuleSources {
+  /**
+   * condition = one of conditions.supplyIds; preferred = the source of the effect prefer_source (one per version).
+   */
+  role: string;
+  /**
+   * Rule of the version.
+   */
+  supply_rule_id: string;
+  /**
+   * A Velexis source of the rule's environment (the platform admin's service checks it).
+   */
+  supply_source_id: string;
+  /**
+   * Version that names the source.
+   */
+  version: number;
+}
+
+export interface PlatformSupplyRuleTenants {
+  /**
+   * Rule of the version.
+   */
+  supply_rule_id: string;
+  /**
+   * An OTA the version is for.
+   */
+  tenant_id: string;
+  /**
+   * Version that names the OTA.
+   */
+  version: number;
+}
+
+export interface PlatformSupplyRuleVersions {
+  /**
+   * The version's window start (inclusive); NULL = open.
+   */
+  active_from: Timestamp | null;
+  /**
+   * The version's window end (exclusive); NULL = open.
+   */
+  active_until: Timestamp | null;
+  /**
+   * true = for every OTA; false = for the OTAs of supply_rule_tenants at this version.
+   */
+  all_tenants: boolean;
+  /**
+   * Platform admin who wrote the version; NULL once that account is gone.
+   */
+  changed_by_account_id: string | null;
+  /**
+   * The version's conditions, but supplyIds (supply_rule_sources).
+   */
+  conditions: Generated<Json>;
+  /**
+   * When the version was written.
+   */
+  created_at: Generated<Timestamp>;
+  /**
+   * The version's one effect, but the supplyId of prefer_source (supply_rule_sources).
+   */
+  effect: Json;
+  /**
+   * The version's hook.
+   */
+  hook: string;
+  /**
+   * The version's priority.
+   */
+  priority: number;
+  /**
+   * Why the version was written (5 to 500 characters, trimmed).
+   */
+  reason: string;
+  /**
+   * Rule of the version.
+   */
+  supply_rule_id: string;
+  /**
+   * Version number, from 1.
+   */
+  version: number;
+}
+
+export interface PlatformSupplyRules {
+  /**
+   * Start of the active window (inclusive); NULL = open.
+   */
+  active_from: Timestamp | null;
+  /**
+   * End of the active window (exclusive); NULL = open.
+   */
+  active_until: Timestamp | null;
+  /**
+   * true = for every OTA; false = for the OTAs of supply_rule_tenants at the current version.
+   */
+  all_tenants: boolean;
+  /**
+   * The current version's conditions, as the rule model stores them (OBE-189), but supplyIds: the condition rows of supply_rule_sources hold them.
+   */
+  conditions: Generated<Json>;
+  /**
+   * Row creation time.
+   */
+  created_at: Generated<Timestamp>;
+  /**
+   * The current version's one effect with its values (OBE-189), but the supplyId of prefer_source: its preferred row of supply_rule_sources holds it.
+   */
+  effect: Json;
+  /**
+   * test or live: the environment whose Velexis sources the rule may name and whose OTAs it applies to.
+   */
+  environment: string;
+  /**
+   * pre-action, post-action or post-merge (ADR-0030 item 29).
+   */
+  hook: string;
+  /**
+   * Rule id (rul_ + ULID).
+   */
+  id: string;
+  /**
+   * Evaluation order, 0 to 100000, lower first, then id.
+   */
+  priority: number;
+  /**
+   * on = applied; off = kept and never applied. A new rule starts off; a switch is no new version.
+   */
+  state: Generated<string>;
+  /**
+   * Last change or switch.
+   */
+  updated_at: Generated<Timestamp>;
+  /**
+   * Platform admin who last created, changed or switched the rule; NULL once that account is gone.
+   */
+  updated_by_account_id: string | null;
+  /**
+   * The current version (supply_rule_versions); If-Match carries it, and a priced offer pins it with the id.
+   */
+  version: Generated<number>;
+}
+
 export interface PlatformSupplySourceIds {
   /**
    * When the id became the source's current id.
@@ -1749,6 +1893,10 @@ export interface PlatformDatabase {
   "platform.supply_case_events": PlatformSupplyCaseEvents;
   "platform.supply_cases": PlatformSupplyCases;
   "platform.supply_ledger": PlatformSupplyLedger;
+  "platform.supply_rule_sources": PlatformSupplyRuleSources;
+  "platform.supply_rule_tenants": PlatformSupplyRuleTenants;
+  "platform.supply_rule_versions": PlatformSupplyRuleVersions;
+  "platform.supply_rules": PlatformSupplyRules;
   "platform.supply_source_ids": PlatformSupplySourceIds;
   "platform.supply_sources": PlatformSupplySources;
   "platform.tenant_domains": PlatformTenantDomains;

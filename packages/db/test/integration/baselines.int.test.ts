@@ -20,7 +20,9 @@
 //     0008_guard_supply_sources.sql (PBE-080), the guards of the supply registry and no table, after which the platform
 //     role may only read and insert supply ids and set their retired_at, and
 //     0009_add_tenant_supply_daily_limit.sql (PBE-082), one column of
-//     tenants and no table, which the OTA role reads under its table-level SELECT on tenants (no grant is added);
+//     tenants and no table, which the OTA role reads under its table-level SELECT on tenants (no grant is added), and
+//     0010_add_supply_rules.sql (PBE-089), Velexis's supply rules in four tables, of which the OTA role may read
+//     and write nothing (PBE-088 grants its read) and the platform role may not delete a rule or change a version;
 //   - the tenant set is applied to tenant_alpha through the runner library (readMigrationFiles, recordMigration)
 //     in one provisioning transaction as velexis_provisioner (db README §3; migrateTenantSchema of X-013 replaces
 //     this helper). The tenant folder also holds 0002_add_mvp_tenant_deltas.sql (OBE-008), so its 2 tables are
@@ -206,6 +208,17 @@ const MIGRATION_0008 = {
   historyTables: ["supply_source_ids"],
   /** The one column the platform role may still update on a history table. */
   historyUpdatableColumn: "retired_at",
+};
+/**
+ * Platform migration 0010 (PBE-089): Velexis's supply rules (data-model.md §4.15). The OTA role holds no privilege on
+ * any of the four tables (PBE-088 grants its read with its reader); the platform role may not delete or truncate a
+ * rule, and may only read and insert the three tables of the versions.
+ */
+const MIGRATION_0010 = {
+  file: "0010_add_supply_rules.sql",
+  tables: ["supply_rule_sources", "supply_rule_tenants", "supply_rule_versions", "supply_rules"],
+  appendOnlyTables: ["supply_rule_sources", "supply_rule_tenants", "supply_rule_versions"],
+  noDeleteTables: ["supply_rules"],
 };
 /** The rows of the four reconciliation tables velexis_platform_app writes in beforeAll (made-up ids and values). */
 const RECONCILIATION = {
@@ -698,6 +711,11 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       await readFile(join(REPO, "platform/backend/migrations/platform", MIGRATION_0007.file), "utf8"),
     );
     expect(migration0007Tables).toEqual(MIGRATION_0007.tables);
+    // 0010 (PBE-089) creates the four tables of Velexis's supply rules.
+    const migration0010Tables = createdTables(
+      await readFile(join(REPO, "platform/backend/migrations/platform", MIGRATION_0010.file), "utf8"),
+    );
+    expect(migration0010Tables).toEqual(MIGRATION_0010.tables);
     // 0009 (PBE-082) adds a column of tenants and no table.
     expect(
       createdTables(
@@ -712,6 +730,7 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
         ...migration0005Tables,
         ...migration0006Tables,
         ...migration0007Tables,
+        ...migration0010Tables,
         "schema_migrations",
       ].sort(),
     );
@@ -1396,6 +1415,42 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
     }
   });
 
+  it("[PBE-089] gives velexis_ota_app no privilege on the four supply rule tables, and velexis_platform_app no DELETE of a rule and only SELECT and INSERT on the versions", async () => {
+    const { ota } = clients();
+    const held = await catalog(
+      "SELECT c.relname AS table, p.privilege FROM pg_class c CROSS JOIN unnest($2::text[]) AS p(privilege) " +
+        "WHERE c.relnamespace = 'platform'::regnamespace AND c.relname = ANY($1::text[]) " +
+        "AND (has_table_privilege('velexis_ota_app', c.oid, p.privilege) " +
+        "OR (p.privilege IN ('SELECT','INSERT','UPDATE','REFERENCES') " +
+        "AND has_any_column_privilege('velexis_ota_app', c.oid, p.privilege)))",
+      [MIGRATION_0010.tables, TABLE_PRIVILEGES],
+    );
+    expect(held).toEqual([]);
+    for (const table of MIGRATION_0010.tables) {
+      await expect(ota.query(`SELECT 1 FROM platform.${table} LIMIT 1`)).rejects.toMatchObject(denied(table));
+    }
+    const repeatable = await readFile(
+      join(REPO, "platform/backend/migrations/platform/R__ota_read_access.sql"),
+      "utf8",
+    );
+    expect(repeatable).not.toContain("supply_rule");
+    const grants = await catalog(
+      "SELECT c.relname AS table, a.privilege_type AS privilege FROM pg_class c " +
+        "CROSS JOIN LATERAL aclexplode(c.relacl) a " +
+        "WHERE c.relnamespace = 'platform'::regnamespace AND c.relname = ANY($1::text[]) " +
+        "AND a.grantee = 'velexis_platform_app'::regrole ORDER BY 1, 2",
+      [MIGRATION_0010.tables],
+    );
+    expect(grants).toEqual(
+      MIGRATION_0010.tables.flatMap((table) =>
+        (MIGRATION_0010.appendOnlyTables.includes(table)
+          ? ["INSERT", "SELECT"]
+          : ["INSERT", "SELECT", "UPDATE"]
+        ).map((privilege) => ({ table, privilege })),
+      ),
+    );
+  });
+
   it("[PBE-090 AC2] denies velexis_ota_app every read and write on the four reconciliation tables, as the platform role makes them", async () => {
     const { ota, platformApp } = clients();
     const tenantId = "ten_01J9ZK3V5Q8X2M4N6P7R9S1T3X";
@@ -1601,7 +1656,8 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
         MIGRATION_0003.tables.length +
         MIGRATION_0005.tables.length +
         MIGRATION_0006.tables.length +
-        MIGRATION_0007.tables.length,
+        MIGRATION_0007.tables.length +
+        MIGRATION_0010.tables.length,
     );
     for (const { table, column } of targets) {
       const update =
@@ -1616,6 +1672,7 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
           ...MIGRATION_0002.appendOnlyTables,
           ...MIGRATION_0007.appendOnlyTables,
           ...MIGRATION_0008.historyTables,
+          ...MIGRATION_0010.appendOnlyTables,
         ].includes(table)
       ) {
         // Migration 0002 makes the audit log append-only for the platform role too (PADR-0006), 0007 the case
@@ -1734,6 +1791,7 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       ["platform", MIGRATION_0007.file, "applied"],
       ["platform", MIGRATION_0008.file, "applied"],
       ["platform", MIGRATION_0009.file, "applied"],
+      ["platform", MIGRATION_0010.file, "applied"],
       ["platform", "R__ota_read_access.sql", "applied"],
       ["reference", "0001_baseline.sql", "applied"],
     ]);

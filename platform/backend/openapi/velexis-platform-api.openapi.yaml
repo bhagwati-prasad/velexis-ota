@@ -148,6 +148,14 @@ tags:
       every source of the supplier there, the OTAs' own accounts included, and the stop of one Velexis source for
       every OTA. Both take a reason and leave a connection's `status` alone: `disabled` stays the separate emergency
       stop. The answers name the supplier, for Velexis staff only, and never a key, a signature or a balance.
+  - name: Admin supply rules
+    description: >-
+      Velexis's supply rules (`SupplyRulesModule`, M7, PBE-089; plan §4.3, ADR-0030 item 20, OADR-0019 items 12 and
+      13): data that the engine's hooks will apply to Velexis sources, written by Velexis staff with a reason. A rule
+      names its environment, one hook, its conditions, exactly one effect that fits the hook, a priority, an active
+      window, its state and the OTAs it is for, all or named ones. A change keeps the earlier version, and no operation
+      deletes a rule. OTAs never see Velexis's rules. Nothing applies them yet: PBE-088 adds the OTA backend's read and
+      OBE-190 to OBE-193 the handlers.
   - name: Admin Amadeus
     description: >-
       The Velexis Amadeus accounts and their office pool (`SupplierConnectionsModule`, ADR-0012, PADR-0012): enter,
@@ -10625,6 +10633,327 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/admin/supply-rules:
+    get:
+      operationId: adminListSupplyRules
+      summary: List Velexis's supply rules with their versions
+      description: >-
+        Every supply rule of Velexis in both environments (M7, PBE-089; plan §4.3, ADR-0030 item 20, OADR-0019 items
+        12 and 13), ordered by id, that is in the order they were created, each with its content, its state and every
+        version, newest first, with who wrote it, when and why. A rule keeps its sources as supply sources (`supply_sources`
+        rows), so a rotated supply id (`adminRotateSupplyId`) changes nothing it matches; the answer names each source by
+        the supply id that is current now. A read-only call: it writes nothing. OTAs never see these rules.
+
+
+        Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may
+        change it: the path, the tag `Admin supply rules`, the answer `AdminSupplyRuleList` and its fields, and the
+        order of the rules and of their versions.
+      tags:
+        - Admin supply rules
+      security:
+        - adminBearer: []
+      x-scope: platform_admin
+      x-error-codes:
+        - UNAUTHENTICATED
+        - TOKEN_EXPIRED
+        - FORBIDDEN
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+      x-platform-tables:
+        - supply_rules
+        - supply_rule_versions
+        - supply_rule_sources
+        - supply_rule_tenants
+        - supply_source_ids
+        - accounts
+      responses:
+        '200':
+          description: Every supply rule, with its versions.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSupplyRuleList'
+              examples:
+                rules:
+                  $ref: '#/components/examples/AdminSupplyRuleList'
+        '401':
+          $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: adminCreateSupplyRule
+      summary: Create a supply rule of Velexis
+      description: >-
+        Creates one supply rule for one environment (M7, PBE-089). The rule starts switched off (`state: off`) at
+        version 1; `adminSetSupplyRuleState` switches it on. The request names the rule's sources by their current
+        supply ids, and the rule keeps the sources themselves. The lists of hooks, condition fields and effects are
+        closed: an unknown field, hook, effect or code answers `400 VALIDATION_FAILED`. The service checks the rest and
+        answers `400 VALIDATION_FAILED` with a field error each, writing nothing: exactly one effect, one that fits the
+        hook, the numbers inside their bounds, the dates, days and active window in order, `block_carrier` only with
+        `conditions.carriers`, every source a current supply id of a Velexis source of the rule's environment (never
+        an OTA's own account, never the other environment), and every named OTA one that exists. The rule, its first
+        version and one audit row `supply_rule.created` (the rule after, the environment and the `reason` of 5–500
+        characters after trimming) are written in one transaction, and one `supply_rule` invalidation is published
+        after the commit. The answer is the rule as `adminListSupplyRules` lists it, with its version in `ETag`.
+
+
+        Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may
+        change it: the path, the request `CreateSupplyRuleRequest`, the answer, that a new rule starts switched off,
+        the audit action, and the field errors' paths and codes.
+      tags:
+        - Admin supply rules
+      security:
+        - adminBearer: []
+      x-scope: platform_admin
+      x-reason-required: true
+      x-error-codes:
+        - VALIDATION_FAILED
+        - UNAUTHENTICATED
+        - TOKEN_EXPIRED
+        - FORBIDDEN
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+      x-platform-tables:
+        - supply_rules
+        - supply_rule_versions
+        - supply_rule_sources
+        - supply_rule_tenants
+        - supply_sources
+        - supply_source_ids
+        - tenants
+        - accounts
+        - platform_audit_log
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSupplyRuleRequest'
+            example:
+              environment: test
+              hook: post-action
+              conditions:
+                supplyIds:
+                  - sup_3HQ8V1C6ZT9M2K5R
+                carriers:
+                  - LX
+                travelDateFrom: '2027-05-01'
+                travelDateTo: '2027-09-30'
+              effect:
+                adjust_price:
+                  percentage: '2.5'
+              priority: 100
+              activeFrom: '2027-04-01T00:00:00Z'
+              activeUntil: null
+              tenantIds: null
+              reason: Summer fares of the PKFare sandbox, agreed with the pilot OTA.
+      responses:
+        '201':
+          description: The new rule, switched off, with its version in `ETag`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSupplyRule'
+              examples:
+                created:
+                  $ref: '#/components/examples/AdminSupplyRuleCreated'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/supply-rules/{supplyRuleId}:
+    parameters:
+      - $ref: '#/components/parameters/SupplyRuleId'
+    put:
+      operationId: adminUpdateSupplyRule
+      summary: Change a supply rule, keeping its earlier version
+      description: >-
+        Replaces the content of one supply rule (M7, PBE-089): its hook, conditions, effect, priority, active window and
+        OTAs. The environment and the state stay. `If-Match` carries the rule's `version`; a stale version answers `412
+        PRECONDITION_FAILED` and writes nothing. The change is the next version: the earlier version is kept as it was,
+        with who wrote it, when and why, and the answer lists both. The checks are those of `adminCreateSupplyRule`, for
+        the rule's own environment. The new version and one audit row `supply_rule.updated` (the rule before and after,
+        the environment and the `reason` of 5–500 characters after trimming) are written in one transaction, and one
+        `supply_rule` invalidation is published after the commit. The answer is the rule as `adminListSupplyRules` lists
+        it, with its new version in `ETag`.
+
+
+        Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may
+        change it: the path and method, the request `UpdateSupplyRuleRequest`, that the environment and the state stay,
+        that every accepted change is a new version, and the audit action.
+      tags:
+        - Admin supply rules
+      security:
+        - adminBearer: []
+      x-scope: platform_admin
+      x-reason-required: true
+      x-error-codes:
+        - VALIDATION_FAILED
+        - UNAUTHENTICATED
+        - TOKEN_EXPIRED
+        - FORBIDDEN
+        - NOT_FOUND
+        - PRECONDITION_FAILED
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+      x-platform-tables:
+        - supply_rules
+        - supply_rule_versions
+        - supply_rule_sources
+        - supply_rule_tenants
+        - supply_sources
+        - supply_source_ids
+        - tenants
+        - accounts
+        - platform_audit_log
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSupplyRuleRequest'
+            example:
+              hook: post-action
+              conditions:
+                supplyIds:
+                  - sup_3HQ8V1C6ZT9M2K5R
+                carriers:
+                  - LX
+                travelDateFrom: '2027-05-01'
+                travelDateTo: '2027-09-30'
+              effect:
+                adjust_price:
+                  percentage: '2.5'
+              priority: 100
+              activeFrom: '2027-04-01T00:00:00Z'
+              activeUntil: null
+              tenantIds: null
+              reason: Summer fares of the PKFare sandbox, agreed with the pilot OTA.
+      responses:
+        '200':
+          description: The rule at its new version, with the version in `ETag`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSupplyRule'
+              examples:
+                changed:
+                  $ref: '#/components/examples/AdminSupplyRule'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /v1/admin/supply-rules/{supplyRuleId}/state:
+    parameters:
+      - $ref: '#/components/parameters/SupplyRuleId'
+    post:
+      operationId: adminSetSupplyRuleState
+      summary: Switch a supply rule on or off
+      description: >-
+        Switches one supply rule on or off (M7, PBE-089). A switch is no new version: the content and `version` stay.
+        A change writes one audit row `supply_rule.state_changed` (the state before and after, the environment and the
+        `reason` of 5–500 characters after trimming) in the same transaction, and publishes one `supply_rule`
+        invalidation after the commit. A request for the state the rule already has changes nothing: no audit row and
+        no invalidation. No operation deletes a rule: one that is no longer wanted is switched off. The answer is the
+        rule as `adminListSupplyRules` lists it.
+
+
+        Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may
+        change it: the path, the request `SetSupplyRuleStateRequest`, that a switch is no new version, the audit
+        action, and that a request for the current state writes nothing.
+      tags:
+        - Admin supply rules
+      security:
+        - adminBearer: []
+      x-scope: platform_admin
+      x-reason-required: true
+      x-error-codes:
+        - VALIDATION_FAILED
+        - UNAUTHENTICATED
+        - TOKEN_EXPIRED
+        - FORBIDDEN
+        - NOT_FOUND
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+      x-platform-tables:
+        - supply_rules
+        - supply_rule_versions
+        - supply_rule_sources
+        - supply_rule_tenants
+        - supply_source_ids
+        - accounts
+        - platform_audit_log
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetSupplyRuleStateRequest'
+            example:
+              state: 'on'
+              reason: Checked against the pilot OTA's test bookings; apply the summer fares.
+      responses:
+        '200':
+          description: The rule with its state after the request.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSupplyRule'
+              examples:
+                switched:
+                  $ref: '#/components/examples/AdminSupplyRule'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/AdminUnauthenticated'
+        '403':
+          $ref: '#/components/responses/AdminPlatformAdminRequired'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/admin/amadeus-accounts:
     get:
       operationId: adminListAmadeusAccounts
@@ -14926,6 +15255,14 @@ components:
       schema:
         $ref: '#/components/schemas/SupplySourceId'
       example: ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
+    SupplyRuleId:
+      name: supplyRuleId
+      in: path
+      required: true
+      description: The supply rule (`id` of an `adminListSupplyRules` item, `rul_…`); an unknown id answers `404 NOT_FOUND`.
+      schema:
+        $ref: '#/components/schemas/SupplyRuleId'
+      example: rul_01JD2A3B4C5D6E7F8G9H0J1K2M
     SupplyId:
       name: supplyId
       in: path
@@ -16480,6 +16817,192 @@ components:
           message: Velexis is temporarily unavailable; try again later.
           status: 503
           requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+    AdminSupplyRule:
+      summary: A rule switched on at its second version
+      value:
+        id: rul_01JD2A3B4C5D6E7F8G9H0J1K2M
+        environment: test
+        state: 'on'
+        version: 2
+        hook: post-action
+        conditions:
+          supplyIds:
+            - sup_3HQ8V1C6ZT9M2K5R
+          carriers:
+            - LX
+          travelDateFrom: '2027-05-01'
+          travelDateTo: '2027-09-30'
+        effect:
+          adjust_price:
+            percentage: '2.5'
+        priority: 100
+        activeFrom: '2027-04-01T00:00:00Z'
+        activeUntil: null
+        tenantIds: null
+        createdAt: '2027-03-20T09:00:00Z'
+        updatedAt: '2027-03-23T08:00:00Z'
+        updatedBy:
+          accountId: acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+          fullName: Ines Duarte
+        versions:
+          - version: 2
+            hook: post-action
+            conditions:
+              supplyIds:
+                - sup_3HQ8V1C6ZT9M2K5R
+              carriers:
+                - LX
+              travelDateFrom: '2027-05-01'
+              travelDateTo: '2027-09-30'
+            effect:
+              adjust_price:
+                percentage: '2.5'
+            priority: 100
+            activeFrom: '2027-04-01T00:00:00Z'
+            activeUntil: null
+            tenantIds: null
+            changedBy:
+              accountId: acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+              fullName: Ines Duarte
+            changedAt: '2027-03-22T14:30:00Z'
+            reason: Summer fares of the PKFare sandbox, agreed with the pilot OTA.
+          - version: 1
+            hook: post-action
+            conditions:
+              supplyIds:
+                - sup_3HQ8V1C6ZT9M2K5R
+              carriers:
+                - LX
+            effect:
+              adjust_price:
+                percentage: '3'
+            priority: 100
+            activeFrom: null
+            activeUntil: null
+            tenantIds:
+              - ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+            changedBy:
+              accountId: acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+              fullName: Ines Duarte
+            changedAt: '2027-03-20T09:00:00Z'
+            reason: Sandbox fares of LX for the pilot OTA.
+    AdminSupplyRuleCreated:
+      summary: A new rule, switched off
+      value:
+        id: rul_01JD2A3B4C5D6E7F8G9H0J1K2M
+        environment: test
+        state: 'off'
+        version: 1
+        hook: post-action
+        conditions:
+          supplyIds:
+            - sup_3HQ8V1C6ZT9M2K5R
+          carriers:
+            - LX
+        effect:
+          adjust_price:
+            percentage: '3'
+        priority: 100
+        activeFrom: null
+        activeUntil: null
+        tenantIds:
+          - ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+        createdAt: '2027-03-20T09:00:00Z'
+        updatedAt: '2027-03-20T09:00:00Z'
+        updatedBy:
+          accountId: acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+          fullName: Ines Duarte
+        versions:
+          - version: 1
+            hook: post-action
+            conditions:
+              supplyIds:
+                - sup_3HQ8V1C6ZT9M2K5R
+              carriers:
+                - LX
+            effect:
+              adjust_price:
+                percentage: '3'
+            priority: 100
+            activeFrom: null
+            activeUntil: null
+            tenantIds:
+              - ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+            changedBy:
+              accountId: acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+              fullName: Ines Duarte
+            changedAt: '2027-03-20T09:00:00Z'
+            reason: Sandbox fares of LX for the pilot OTA.
+    AdminSupplyRuleList:
+      summary: One rule with its two versions
+      value:
+        data:
+          - id: rul_01JD2A3B4C5D6E7F8G9H0J1K2M
+            environment: test
+            state: 'on'
+            version: 2
+            hook: post-action
+            conditions:
+              supplyIds:
+                - sup_3HQ8V1C6ZT9M2K5R
+              carriers:
+                - LX
+              travelDateFrom: '2027-05-01'
+              travelDateTo: '2027-09-30'
+            effect:
+              adjust_price:
+                percentage: '2.5'
+            priority: 100
+            activeFrom: '2027-04-01T00:00:00Z'
+            activeUntil: null
+            tenantIds: null
+            createdAt: '2027-03-20T09:00:00Z'
+            updatedAt: '2027-03-23T08:00:00Z'
+            updatedBy:
+              accountId: acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+              fullName: Ines Duarte
+            versions:
+              - version: 2
+                hook: post-action
+                conditions:
+                  supplyIds:
+                    - sup_3HQ8V1C6ZT9M2K5R
+                  carriers:
+                    - LX
+                  travelDateFrom: '2027-05-01'
+                  travelDateTo: '2027-09-30'
+                effect:
+                  adjust_price:
+                    percentage: '2.5'
+                priority: 100
+                activeFrom: '2027-04-01T00:00:00Z'
+                activeUntil: null
+                tenantIds: null
+                changedBy:
+                  accountId: acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                  fullName: Ines Duarte
+                changedAt: '2027-03-22T14:30:00Z'
+                reason: Summer fares of the PKFare sandbox, agreed with the pilot OTA.
+              - version: 1
+                hook: post-action
+                conditions:
+                  supplyIds:
+                    - sup_3HQ8V1C6ZT9M2K5R
+                  carriers:
+                    - LX
+                effect:
+                  adjust_price:
+                    percentage: '3'
+                priority: 100
+                activeFrom: null
+                activeUntil: null
+                tenantIds:
+                  - ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F
+                changedBy:
+                  accountId: acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                  fullName: Ines Duarte
+                changedAt: '2027-03-20T09:00:00Z'
+                reason: Sandbox fares of LX for the pilot OTA.
   schemas:
     ErrorResponse:
       type: object
@@ -22017,6 +22540,483 @@ components:
           description: '`true` sets a staff stop; `false` lifts any stop, whoever set it.'
         reason:
           $ref: '#/components/schemas/AdminReason'
+    SupplyRuleId:
+      type: string
+      description: >-
+        Supply rule id (`rul_` + ULID). The prefix `rul_` is the block's (PBE-089, plan A27), accepted with the owner's
+        go for wave 77 on 2026-11-30. Proposed (lead), made after the owner's go for wave 77 and named in the wave's
+        report, where the owner may change it: the schema's name.
+      pattern: ^rul_[0-9A-HJKMNP-TV-Z]{26}$
+      examples:
+        - rul_01JD2A3B4C5D6E7F8G9H0J1K2M
+    SupplyRuleHook:
+      type: string
+      description: >-
+        The hook a rule is bound to (ADR-0030 item 29, the owner's decision of 2026-11-26: the names stay): `pre-action`
+        before any adapter call, `post-action` once per supplier result, `post-merge` once on the merged list. A closed
+        list, as the rule model of the OTA backend has it (`HOOKS`, OBE-114 and OBE-189); PBE-088 ties the two.
+      enum:
+        - pre-action
+        - post-action
+        - post-merge
+    SupplyRuleState:
+      type: string
+      description: >-
+        `on`: the rule is applied, once the engine binds the rules (PBE-088, OBE-190 to OBE-193); `off`: it is kept and
+        never applied. A new rule starts `off`. Proposed (lead), made after the owner's go for wave 77 and named in the
+        wave's report, where the owner may change it: the values and that a new rule starts `off`.
+      enum:
+        - 'on'
+        - 'off'
+    SupplyRuleConditions:
+      type: object
+      additionalProperties: false
+      description: >-
+        When a rule applies. Every field present must match; `{}` matches everything. The lists are "any of" (one of
+        the facts' values is listed), as the scope of a markup rule without its net bounds; `supplyIds` names Velexis
+        sources of the rule's environment by their current supply ids (the rule keeps the sources themselves, so a
+        rotated id changes nothing it matches, and the answer shows the id current now); the dates and the days bound
+        the first departure, both inclusive. The fields are the closed list of the rule model of the OTA backend
+        (`CONDITION_FIELDS`, OBE-189); PBE-088 ties the two. The service checks the rest (`400 VALIDATION_FAILED`, a
+        field error each): every supply id is the current id of a Velexis source of the rule's environment,
+        `travelDateFrom` is not after `travelDateTo`, the days are whole numbers from 0 to 365, and
+        `minDaysBeforeDeparture` is not above `maxDaysBeforeDeparture`. Each list holds at most 250 codes, the rule
+        model's bound, and an empty list matches everything. Proposed (lead), made after the owner's go for wave 77 and
+        named in the wave's report, where the owner may change it: the schema's name, and that the codes of `tripTypes`
+        and `channels` are written in lower case, as the OTA contract's markup scope writes them.
+      properties:
+        origins:
+          type: array
+          maxItems: 250
+          uniqueItems: true
+          items:
+            type: string
+            pattern: ^[A-Z]{3}$
+          description: IATA codes of the first departure airport or city.
+        destinations:
+          type: array
+          maxItems: 250
+          uniqueItems: true
+          items:
+            type: string
+            pattern: ^[A-Z]{3}$
+          description: IATA codes of the destination airport or city.
+        originCountries:
+          type: array
+          maxItems: 250
+          uniqueItems: true
+          items:
+            type: string
+            pattern: ^[A-Z]{2}$
+          description: ISO 3166-1 alpha-2 countries of the origin.
+        destinationCountries:
+          type: array
+          maxItems: 250
+          uniqueItems: true
+          items:
+            type: string
+            pattern: ^[A-Z]{2}$
+          description: ISO 3166-1 alpha-2 countries of the destination.
+        carriers:
+          type: array
+          maxItems: 250
+          uniqueItems: true
+          items:
+            type: string
+            pattern: ^[A-Z0-9]{2}$
+          description: IATA codes of the validating or marketing airlines; `block_carrier` blocks these.
+        cabins:
+          type: array
+          maxItems: 250
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - ECONOMY
+              - PREMIUM_ECONOMY
+              - BUSINESS
+              - FIRST
+          description: Cabins of the offer's fares.
+        travelerTypes:
+          type: array
+          maxItems: 250
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - ADULT
+              - CHILD
+              - SENIOR
+              - YOUNG
+              - HELD_INFANT
+              - SEATED_INFANT
+              - STUDENT
+          description: Traveller types of the offer.
+        tripTypes:
+          type: array
+          maxItems: 250
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - one_way
+              - round_trip
+              - multi_city
+          description: Shape of the itinerary.
+        sources:
+          type: array
+          maxItems: 250
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - GDS
+              - LTC
+              - PYTON
+              - EAC
+              - NDC
+          description: Content types of the offer (`FlightOffer.source`), never a supplier.
+        channels:
+          type: array
+          maxItems: 250
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - storefront
+              - console
+          description: 'Who prices the offer: the storefront and API keys, or staff in the console.'
+        supplyIds:
+          type: array
+          maxItems: 250
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/SupplyId'
+          description: >-
+            The Velexis sources of the rule's environment, by their current supply ids; one of them must be the source
+            of the facts.
+        travelDateFrom:
+          type: string
+          format: date
+          description: First departure on or after this date.
+        travelDateTo:
+          type: string
+          format: date
+          description: First departure on or before this date.
+        minDaysBeforeDeparture:
+          type: integer
+          description: At least this many whole days before the first departure (0 to 365).
+        maxDaysBeforeDeparture:
+          type: integer
+          description: At most this many whole days before the first departure (0 to 365).
+    SupplyRuleNoValues:
+      type: object
+      additionalProperties: false
+      description: An effect without values.
+      maxProperties: 0
+    SupplyRuleEffect:
+      type: object
+      additionalProperties: false
+      description: >-
+        What a rule does: exactly one of the six effects of plan §4.3, with its values. The effects are the closed list
+        of the rule model of the OTA backend (`SUPPLY_EFFECTS`, OBE-189); PBE-088 ties the two. Each effect fits one
+        hook: `exclude_source` and `set_deadline` pre-action, `block_carrier` and `adjust_price` post-action,
+        `prefer_source` and `set_share` post-merge. The service checks the rest (`400 VALIDATION_FAILED`, a field error
+        each): exactly one effect, one that fits the rule's hook, `block_carrier` only with `conditions.carriers`,
+        `adjust_price` with either a `percentage` from −100 to 1000 or an `amount` with its `currency`, `set_share`'s
+        `percent` a whole number from 0 to 100, `set_deadline`'s `milliseconds` a whole number from 1000 to 30000, and
+        `prefer_source`'s `supplyId` the current id of a Velexis source of the rule's environment, which the rule keeps
+        as that source. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the
+        owner may change it: the schema's name; the effect codes, their values and their hooks are OBE-189's.
+      properties:
+        exclude_source:
+          $ref: '#/components/schemas/SupplyRuleNoValues'
+        block_carrier:
+          $ref: '#/components/schemas/SupplyRuleNoValues'
+        adjust_price:
+          type: object
+          additionalProperties: false
+          description: Adjust the fare by a percentage, or by an amount with its currency.
+          properties:
+            percentage:
+              type: string
+              pattern: ^-?[0-9]{1,4}(?:\.[0-9]{1,4})?$
+              description: A decimal percentage, −100 to 1000, at most 4 decimals.
+            amount:
+              type: string
+              pattern: ^-?[0-9]{1,10}(?:\.[0-9]{1,4})?$
+              description: A decimal amount, at most 4 decimals.
+            currency:
+              type: string
+              pattern: ^[A-Z]{3}$
+              description: The ISO 4217 currency of `amount`.
+        prefer_source:
+          type: object
+          additionalProperties: false
+          description: Prefer one source when it is cheaper by at least `minimumSaving`.
+          required:
+            - supplyId
+            - minimumSaving
+            - currency
+          properties:
+            supplyId:
+              $ref: '#/components/schemas/SupplyId'
+            minimumSaving:
+              type: string
+              pattern: ^[0-9]{1,10}(?:\.[0-9]{1,4})?$
+              description: A decimal amount that is not negative.
+            currency:
+              type: string
+              pattern: ^[A-Z]{3}$
+              description: The ISO 4217 currency of `minimumSaving`.
+        set_share:
+          type: object
+          additionalProperties: false
+          description: A source's share of the search's limit of offers.
+          required:
+            - percent
+          properties:
+            percent:
+              type: integer
+              description: Whole percent, 0 to 100.
+        set_deadline:
+          type: object
+          additionalProperties: false
+          description: A source's search deadline.
+          required:
+            - milliseconds
+          properties:
+            milliseconds:
+              type: integer
+              description: Whole milliseconds, 1000 to 30000.
+    SupplyRuleTenantIds:
+      description: >-
+        The OTAs the rule is for: `null` for every OTA, or the named ones, 1 to 250, each an OTA that exists (`400
+        VALIDATION_FAILED` otherwise). Proposed (lead), made after the owner's go for wave 77 and named in the wave's
+        report, where the owner may change it: `null` for every OTA, and the bound of 250.
+      oneOf:
+        - type: array
+          minItems: 1
+          maxItems: 250
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/TenantId'
+        - type: 'null'
+    SupplyRuleWindowBound:
+      description: A bound of the active window, a timestamp with a time zone; `null` for an open bound.
+      oneOf:
+        - type: string
+          format: date-time
+        - type: 'null'
+    CreateSupplyRuleRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        A new supply rule (`adminCreateSupplyRule`). Proposed (lead), made after the owner's go for wave 77 and named in
+        the wave's report, where the owner may change it: the name and the fields.
+      required:
+        - environment
+        - hook
+        - conditions
+        - effect
+        - priority
+        - tenantIds
+        - reason
+      properties:
+        environment:
+          $ref: '#/components/schemas/Environment'
+        hook:
+          $ref: '#/components/schemas/SupplyRuleHook'
+        conditions:
+          $ref: '#/components/schemas/SupplyRuleConditions'
+        effect:
+          $ref: '#/components/schemas/SupplyRuleEffect'
+        priority:
+          type: integer
+          description: Evaluation order, a whole number from 0 to 100000, lower first, then the rule's id.
+        activeFrom:
+          $ref: '#/components/schemas/SupplyRuleWindowBound'
+        activeUntil:
+          $ref: '#/components/schemas/SupplyRuleWindowBound'
+        tenantIds:
+          $ref: '#/components/schemas/SupplyRuleTenantIds'
+        reason:
+          $ref: '#/components/schemas/AdminReason'
+    UpdateSupplyRuleRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        The new content of a supply rule (`adminUpdateSupplyRule`): every field, as a new version; a window bound left
+        out is open. The environment and the state stay. Proposed (lead), made after the owner's go for wave 77 and
+        named in the wave's report, where the owner may change it: the name and the fields.
+      required:
+        - hook
+        - conditions
+        - effect
+        - priority
+        - tenantIds
+        - reason
+      properties:
+        hook:
+          $ref: '#/components/schemas/SupplyRuleHook'
+        conditions:
+          $ref: '#/components/schemas/SupplyRuleConditions'
+        effect:
+          $ref: '#/components/schemas/SupplyRuleEffect'
+        priority:
+          type: integer
+          description: Evaluation order, a whole number from 0 to 100000, lower first, then the rule's id.
+        activeFrom:
+          $ref: '#/components/schemas/SupplyRuleWindowBound'
+        activeUntil:
+          $ref: '#/components/schemas/SupplyRuleWindowBound'
+        tenantIds:
+          $ref: '#/components/schemas/SupplyRuleTenantIds'
+        reason:
+          $ref: '#/components/schemas/AdminReason'
+    SetSupplyRuleStateRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        The state to set (`adminSetSupplyRuleState`). Proposed (lead), made after the owner's go for wave 77 and named
+        in the wave's report, where the owner may change it: the name and the fields.
+      required:
+        - state
+        - reason
+      properties:
+        state:
+          $ref: '#/components/schemas/SupplyRuleState'
+        reason:
+          $ref: '#/components/schemas/AdminReason'
+    AdminSupplyRuleVersion:
+      type: object
+      additionalProperties: false
+      description: >-
+        One version of a supply rule: its content, who wrote it, when and why. Kept as it was when a later change
+        replaces it. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the
+        owner may change it: the name and the fields.
+      required:
+        - version
+        - hook
+        - conditions
+        - effect
+        - priority
+        - activeFrom
+        - activeUntil
+        - tenantIds
+        - changedBy
+        - changedAt
+        - reason
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        hook:
+          $ref: '#/components/schemas/SupplyRuleHook'
+        conditions:
+          $ref: '#/components/schemas/SupplyRuleConditions'
+        effect:
+          $ref: '#/components/schemas/SupplyRuleEffect'
+        priority:
+          type: integer
+        activeFrom:
+          $ref: '#/components/schemas/SupplyRuleWindowBound'
+        activeUntil:
+          $ref: '#/components/schemas/SupplyRuleWindowBound'
+        tenantIds:
+          $ref: '#/components/schemas/SupplyRuleTenantIds'
+        changedBy:
+          description: The platform admin who wrote the version; `null` once that account no longer exists.
+          oneOf:
+            - $ref: '#/components/schemas/AccountReference'
+            - type: 'null'
+        changedAt:
+          type: string
+          format: date-time
+        reason:
+          $ref: '#/components/schemas/AdminReason'
+    AdminSupplyRule:
+      type: object
+      additionalProperties: false
+      description: >-
+        A supply rule of Velexis: its current content, its state and every version, newest first. `version` is what
+        `If-Match` carries, and what a priced offer will pin with the id (A20, OBE-192). Proposed (lead), made after
+        the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the
+        fields.
+      required:
+        - id
+        - environment
+        - state
+        - version
+        - hook
+        - conditions
+        - effect
+        - priority
+        - activeFrom
+        - activeUntil
+        - tenantIds
+        - createdAt
+        - updatedAt
+        - updatedBy
+        - versions
+      properties:
+        id:
+          $ref: '#/components/schemas/SupplyRuleId'
+        environment:
+          $ref: '#/components/schemas/Environment'
+        state:
+          $ref: '#/components/schemas/SupplyRuleState'
+        version:
+          type: integer
+          minimum: 1
+          description: The current version; a switch keeps it.
+        hook:
+          $ref: '#/components/schemas/SupplyRuleHook'
+        conditions:
+          $ref: '#/components/schemas/SupplyRuleConditions'
+        effect:
+          $ref: '#/components/schemas/SupplyRuleEffect'
+        priority:
+          type: integer
+        activeFrom:
+          $ref: '#/components/schemas/SupplyRuleWindowBound'
+        activeUntil:
+          $ref: '#/components/schemas/SupplyRuleWindowBound'
+        tenantIds:
+          $ref: '#/components/schemas/SupplyRuleTenantIds'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+          description: When the rule was last created, changed or switched.
+        updatedBy:
+          description: >-
+            The platform admin who last created, changed or switched the rule; `null` once that account no longer
+            exists.
+          oneOf:
+            - $ref: '#/components/schemas/AccountReference'
+            - type: 'null'
+        versions:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AdminSupplyRuleVersion'
+          description: Every version, newest first; the first is the current one.
+    AdminSupplyRuleList:
+      type: object
+      additionalProperties: false
+      description: >-
+        Every supply rule of Velexis, ordered by id. Proposed (lead), made after the owner's go for wave 77 and named in
+        the wave's report, where the owner may change it.
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSupplyRule'
     CreateAmadeusAccountRequest:
       type: object
       additionalProperties: false

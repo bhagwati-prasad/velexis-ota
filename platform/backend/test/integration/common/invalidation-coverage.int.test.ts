@@ -343,6 +343,36 @@ function planCode(): string {
   return mine(`cov_${randomBytes(6).toString("hex")}`);
 }
 
+/** The content of a Velexis supply rule of `test` for every OTA, as the platform admin's API takes it (PBE-089). */
+const SUPPLY_RULE = {
+  environment: "test",
+  hook: "post-merge",
+  conditions: {},
+  effect: { set_share: { percent: 50 } },
+  priority: 10,
+  tenantIds: null,
+} as const;
+
+/** A supply rule of this file at version 1, switched off, written with the builders (they publish nothing). */
+async function supplyRule(): Promise<string> {
+  const id = mine(ids.new("rul"));
+  const content = {
+    hook: SUPPLY_RULE.hook,
+    conditions: SUPPLY_RULE.conditions,
+    effect: SUPPLY_RULE.effect,
+    priority: SUPPLY_RULE.priority,
+    all_tenants: true,
+  };
+  await insertRow(pool, "supply_rules", { id, environment: SUPPLY_RULE.environment, ...content });
+  await insertRow(pool, "supply_rule_versions", {
+    supply_rule_id: id,
+    version: 1,
+    ...content,
+    reason: REASON,
+  });
+  return id;
+}
+
 /** The current `version` of the shared Amadeus account, after setting its `status` for the row. */
 async function amadeusAccountAt(status: "active" | "disabled"): Promise<number> {
   const { rows } = await pool.query<{ version: number }>(
@@ -1385,6 +1415,47 @@ const COVERAGE: readonly CoverageRow[] = [
         send: () => t.http.post(`/v1/admin/supply-sources/${source.id}/rotate-supply-id`).set(headers),
         status: 200,
         events: [{ v: 1, type: "supply_source", id: source.id }],
+      };
+    },
+  },
+
+  // ---- supply_rule: Velexis's supply rules (PBE-089). A new rule's event names an id the request makes, so its one
+  // event after the commit is proven in supply-rules.int.test.ts; the change and the switch name a rule arranged here.
+  {
+    change: "changed supply rule",
+    operationId: "adminUpdateSupplyRule",
+    publishes: ["supply_rule"],
+    async arrange() {
+      const ruleId = await supplyRule();
+      const headers = await adminHeaders();
+      const { environment: _environment, ...content } = SUPPLY_RULE;
+      return {
+        send: () =>
+          t.http
+            .put(`/v1/admin/supply-rules/${ruleId}`)
+            .set(headers)
+            .set("If-Match", '"1"')
+            .send({ ...content, priority: 20, reason: REASON }),
+        status: 200,
+        events: [{ v: 1, type: "supply_rule", id: ruleId }],
+      };
+    },
+  },
+  {
+    change: "switched supply rule",
+    operationId: "adminSetSupplyRuleState",
+    publishes: ["supply_rule"],
+    async arrange() {
+      const ruleId = await supplyRule();
+      const headers = await adminHeaders();
+      return {
+        send: () =>
+          t.http
+            .post(`/v1/admin/supply-rules/${ruleId}/state`)
+            .set(headers)
+            .send({ state: "on", reason: REASON }),
+        status: 200,
+        events: [{ v: 1, type: "supply_rule", id: ruleId }],
       };
     },
   },

@@ -405,6 +405,10 @@ const ADMIN_REASON_OPERATIONS: readonly PlatformOperationId[] = [
   // PBE-091: the reconciliation role's grant and revoke.
   "adminGrantReconciliationRole",
   "adminRevokeReconciliationRole",
+  // PBE-089 (ruling T: new reason operations, by design): the three writes of Velexis's supply rules.
+  "adminCreateSupplyRule",
+  "adminUpdateSupplyRule",
+  "adminSetSupplyRuleState",
 ];
 const ACCOUNT_ID = "acc_01JA2Z9W5K7Q3M8N4P6R2T0V1X";
 const SETTLEMENT_ID = "stl_01JD9W3Y7A1C5E9G3J7M1Q5S9V";

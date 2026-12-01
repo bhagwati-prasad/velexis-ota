@@ -1,7 +1,8 @@
 // The cache invalidation events on the Redis channel `vx:invalidate` (platform → OTA backend), as TypeScript
 // types and JSON Schemas (platform/docs/architecture.md §6.3, docs/mvp/architecture.md §4 "Redis keys shared
 // between the backends", PADR-0016 item 3). Task PBE-004; X-061 added the three events of the supply registry
-// (`supplier`, `supplier_account`, `supply_source`; PBE-078, PBE-079).
+// (`supplier`, `supplier_account`, `supply_source`; PBE-078, PBE-079), and PBE-089 the event of Velexis's supply rules
+// (`supply_rule`).
 //
 // The platform publishes one event after the commit of every change to a row the OTA backend caches; the OTA
 // backend deletes the matching cache keys (OBE plan). An event is `{ v: 1, type, …ids }` and nothing else: no
@@ -106,6 +107,18 @@ export interface SupplySourceInvalidation extends InvalidationBase<"supply_sourc
   readonly id: string;
 }
 
+/**
+ * A supply rule of Velexis was created, changed or switched (`platform.supply_rules`, PBE-089). The rule's id only, no
+ * rule value. The OTA backend deletes nothing yet: PBE-088 adds the key of a tenant's Velexis rules and maps this event
+ * to it. The type `supply_rule` is the block's (plan A27), accepted with the owner's go for wave 77 on 2026-11-30; the
+ * field name `id` is Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the
+ * owner may change it.
+ */
+export interface SupplyRuleInvalidation extends InvalidationBase<"supply_rule"> {
+  /** Supply rule id (`rul_` + ULID). */
+  readonly id: string;
+}
+
 /** Any event on `vx:invalidate`; it narrows on `type`. */
 export type InvalidationEvent =
   | TenantInvalidation
@@ -118,7 +131,8 @@ export type InvalidationEvent =
   | PlanInvalidation
   | SupplierInvalidation
   | SupplierAccountInvalidation
-  | SupplySourceInvalidation;
+  | SupplySourceInvalidation
+  | SupplyRuleInvalidation;
 /** The `type` of an invalidation event. */
 export type InvalidationType = InvalidationEvent["type"];
 
@@ -135,6 +149,7 @@ export const INVALIDATION_TYPES = Object.freeze([
   "supplier",
   "supplier_account",
   "supply_source",
+  "supply_rule",
 ] as const satisfies readonly InvalidationType[]);
 
 // ---- JSON Schemas -------------------------------------------------------------------------------------------
@@ -196,6 +211,12 @@ const FIELDS = {
     pattern: `^ssr_${ULID}$`,
     description: "Supply source id (ssr_ + ULID).",
   },
+  // PBE-089: `rul_` is a prefix of PLATFORM_ID_PREFIXES, named here as `ssr_` is.
+  supplyRuleId: {
+    type: "string",
+    pattern: `^rul_${ULID}$`,
+    description: "Supply rule id (rul_ + ULID).",
+  },
 } as const;
 
 /** The id fields of each invalidation type, with their schemas. */
@@ -211,6 +232,7 @@ const TYPE_FIELDS: Readonly<Record<InvalidationType, Readonly<Record<string, Jso
   supplier: { supplierId: FIELDS.supplierId, environment: FIELDS.supplyEnvironment },
   supplier_account: { id: FIELDS.supplierAccountId },
   supply_source: { id: FIELDS.supplySourceId },
+  supply_rule: { id: FIELDS.supplyRuleId },
 };
 
 /** Freezes a schema and everything in it, so a shared schema cannot be changed by one consumer for all. */
@@ -258,6 +280,7 @@ export const INVALIDATION_EVENT_SCHEMAS: Readonly<Record<InvalidationType, JsonS
   supplier: standaloneSchema("supplier"),
   supplier_account: standaloneSchema("supplier_account"),
   supply_source: standaloneSchema("supply_source"),
+  supply_rule: standaloneSchema("supply_rule"),
 });
 
 /** The JSON Schema of {@link InvalidationEvent}: exactly one of the types (`oneOf`). */

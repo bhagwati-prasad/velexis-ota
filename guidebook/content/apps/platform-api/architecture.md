@@ -13,7 +13,7 @@ summary: How the NestJS control plane is built - processes, layered modules, the
 | Framework | NestJS 11 on Express 5, `nestjs-pino`, `nestjs-cls`, `@nestjs/bullmq`, `@nestjs/throttler` |
 | Entry points | API `repo:platform/backend/src/main.ts` (`AppModule`, `repo:platform/backend/src/app.module.ts`); worker `repo:platform/backend/src/worker.ts` (`WorkerModule`, `repo:platform/backend/src/worker.module.ts`); CLI `repo:platform/backend/src/cli.ts` |
 | Ports | API `127.0.0.1:3100`; worker health `127.0.0.1:3101`; public host `https://api.platform.example.com` through Caddy (`/internal/*` blocked) |
-| Contract | `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml` (OpenAPI 3.1, 155 operations, validated at runtime) |
+| Contract | `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml` (OpenAPI 3.1, 159 operations, validated at runtime) |
 | Data | PostgreSQL 16 schemas `platform` (owned) and `reference` (read), role `velexis_platform_app`; Redis 7 |
 | systemd | `velexis-platform-api.service`, `velexis-platform-worker.service` |
 | Build / test | `pnpm --filter @velexis/platform-backend build` · `test` · `test:int` · `test:xb` (after building the OTA backend) |
@@ -44,6 +44,7 @@ Modules are layered; a module imports only lower layers, and cross-module use ca
 | 1 | `ApiKeysModule` (`src/api-keys/`) | `api_keys` | Generate, create, roll, revoke, usage flush |
 | 1 | `DomainsModule` (`src/domains/`) | `tenant_domains` | Sub-domain, custom domains, DNS checks, TLS probe, [[on-demand-tls]] ask |
 | 1 | `SupplierConnectionsModule` (`src/supplier-connections/`) | `amadeus_accounts`, `amadeus_offices`, `supplier_connections`, `supply_sources`, `supply_source_ids`, `supplier_environments`, `tenants.supply_daily_limit_minor` | [[velexis-amadeus-account]], [[office-pool]], tenant connections, verification, the staff settings of a Velexis connection (PBE-105); `supply-selling.ts` (PBE-086) holds the rule "a [[supply-source]] of the OTA sells" (connection, `supplier_environments`, `supply_sources`) that the onboarding and go-live repositories put in their queries; the global switch of a supplier and the stop of a Velexis source (PBE-081: `supplier-switches.service.ts`, and `supply-source-stops.ts`, the one stop function that staff, the wallet watch and a balance refusal share); the supply ids (PBE-080: `supply-sources.service.ts` writes a new Velexis Amadeus account's source and an own connection's source, each with its first id, and `supply-ids.service.ts` the rotation and the look-up); the per-tenant switch and the daily limit (PBE-082: `tenant-supply.service.ts`); the server side of the portal's Suppliers page (PBE-085: `suppliers-page.service.ts`, `getSuppliersPage`, a read that writes nothing; PFE-032 built the portal's page); since PFE-032 `listAmadeusConnections` and `updateAmadeusConnection` serve the OTA's own connections only (`connections.service.ts`: a `velexis` one is not listed, and its update answers `404`), the e-mail `amadeus.live_ready` names no supplier or office, and the onboarding item `live_requested` asks whether a source sells in live |
+| 1 | `SupplyRulesModule` (`src/supply-rules/`) | `supply_rules`, `supply_rule_versions`, `supply_rule_sources`, `supply_rule_tenants` | Velexis's supply rules (PBE-089): the checks of a rule (one effect that fits its hook, the bounds of the rule model, every source a Velexis source of the rule's environment, every named OTA one that exists), its versions, and the platform admin's four operations with their reason, audit row and `supply_rule` event; imported by `AdminModule` |
 | 1 | `PaymentConnectionsModule` (`src/payment-connections/`) | `payment_provider_connections` | Velexis mode, [[stripe-connect-standard]], API-key mode, Connect events |
 | 1 | `BillingModule` (`src/billing/`) | `plans`, `billing_customers`, `billing_customer_attempts`, `subscriptions`, `invoices` | Plans, Stripe Billing gateway, Checkout, Customer Portal |
 | 1 | `SettlementsModule` (`src/settlements/`) | `settlements`, `settlement_lines`, `tenant_payout_accounts` | Statement generation, review, payout accounts |
@@ -71,8 +72,9 @@ platform-er
   the guards of the supply registry: a `tenant` connection on its own OTA's source, an account on a `velexis` source of
   `amadeus`, a source's owner fixed, and an append-only id history, `ON DELETE RESTRICT`; and the fill of the rows
   written since `0005`), `0009_add_tenant_supply_daily_limit.sql` (PBE-082: the OTA's daily limit of tickets paid from
-  Velexis's wallet, `tenants.supply_daily_limit_minor`, 0 by default), repeatable `R__ota_read_access.sql`; the next
-  free number is `0010`; the four triggers of `0008` with their names and the fixed columns of a source, and the
+  Velexis's wallet, `tenants.supply_daily_limit_minor`, 0 by default), `0010_add_supply_rules.sql` (PBE-089: Velexis's
+  supply rules, their versions and the sources and OTAs each version names), repeatable `R__ota_read_access.sql`; the next
+  free number is `0011`; the four triggers of `0008` with their names and the fixed columns of a source, and the
   column, type and bound of `0009`, are Proposed (lead), made after the owner's go for wave 74 and named in the wave's
   report, where the owner may change it; 2026-11-29: accepted with the owner's go for wave 75 ("keep the
   proposals")) and the structure of `reference`

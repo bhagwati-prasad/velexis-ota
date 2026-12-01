@@ -10,6 +10,8 @@
 // - AdminAmadeusController: the Velexis Amadeus accounts and the office pool (SupplierConnectionsModule, PBE-020).
 // - AdminSupplyController: the rotation and the look-up of supply ids (SupplierConnectionsModule's SupplyIdsService,
 //   PBE-080).
+// - AdminSupplyRulesController: Velexis's supply rules (list, create, change, switch) over SupplyRulesModule's
+//   SupplyRulesService (PBE-089), imported as SupplierConnectionsModule is, so app.module.ts stays unchanged.
 // - AdminSuppliersController: the suppliers with their global state and their Velexis sources, the global switch of a
 //   supplier and the stop of a Velexis source (SupplierConnectionsModule's SupplierSwitchesService, PBE-081).
 // - AdminAccountsController, AdminAdminsController and AdminAccountsService: account support (search, detail,
@@ -76,6 +78,7 @@ import { PaymentConnectionsModule } from "../payment-connections/payment-connect
 import { ProvisioningModule } from "../provisioning/provisioning.module";
 import { SettlementsModule } from "../settlements/settlements.module";
 import { SupplierConnectionsModule } from "../supplier-connections/supplier-connections.module";
+import { SupplyRulesModule } from "../supply-rules/supply-rules.module";
 import { TenantsModule } from "../tenants/tenants.module";
 import { AdminAccountsController } from "./admin-accounts.controller";
 import { AdminAccountsService } from "./admin-accounts.service";
@@ -93,6 +96,7 @@ import { AdminJobsController } from "./admin-jobs.controller";
 import { AdminJobsService } from "./admin-jobs.service";
 import { AdminPayoutsController } from "./admin-payouts.controller";
 import { AdminSettlementsController } from "./admin-settlements.controller";
+import { AdminSupplyRulesController } from "./admin-supply-rules.controller";
 import { AdminSupplyController } from "./admin-supply.controller";
 import { AdminStripeEventsService } from "./admin-stripe-events.service";
 import { AdminSuppliersController } from "./admin-suppliers.controller";
@@ -108,6 +112,7 @@ import { QueueInspector } from "./queue-inspector";
     NotificationsModule,
     QueuesModule,
     SupplierConnectionsModule.forApi(),
+    SupplyRulesModule,
     // The very object AppModule imports (`forApi()` returns one object), so Nest builds the module once.
     ProvisioningModule.forApi(),
     TenantsModule,
@@ -125,6 +130,7 @@ import { QueueInspector } from "./queue-inspector";
     AdminAmadeusController,
     AdminSupplyController,
     AdminSuppliersController,
+    AdminSupplyRulesController,
     AdminAccountsController,
     AdminAdminsController,
     AdminAuditController,

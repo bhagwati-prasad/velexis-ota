@@ -156,6 +156,7 @@ describe("createTestDatabase", () => {
         "0007_add_reconciliation_tables",
         "0008_guard_supply_sources",
         "0009_add_tenant_supply_daily_limit",
+        "0010_add_supply_rules",
         "R__ota_read_access",
       ],
       reference: ["0001_baseline"],

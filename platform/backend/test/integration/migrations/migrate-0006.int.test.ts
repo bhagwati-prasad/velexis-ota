@@ -64,6 +64,7 @@ const LATER_IDS = [
   "0007_add_reconciliation_tables",
   "0008_guard_supply_sources",
   "0009_add_tenant_supply_daily_limit",
+  "0010_add_supply_rules",
 ] as const;
 /** The fake's loopback address of development and CI, as X-065's seed writes the host column. */
 const FAKE_HOST = "http://127.0.0.1:4910";

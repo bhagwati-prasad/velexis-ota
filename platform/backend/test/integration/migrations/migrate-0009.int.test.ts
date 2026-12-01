@@ -39,6 +39,8 @@ const REPO = resolve(__dirname, "..", "..", "..", "..", "..");
 const PLATFORM_MIGRATIONS = join(REPO, "platform", "backend", "migrations", "platform");
 const SCHEMAS_SQL = join(REPO, "deploy", "postgres", "schemas.sql");
 const MIGRATION_ID = "0009_add_tenant_supply_daily_limit";
+/** The platform files after 0009, applied by the same upgrade run: Velexis's supply rules (PBE-089). */
+const LATER_IDS = ["0010_add_supply_rules"] as const;
 /** The files of the version before 0009: 0001 to 0008 (PBE-080's 0008 merged first in wave 74) and the grants. */
 const PREVIOUS_FILES = [
   "0001_baseline.sql",
@@ -248,10 +250,18 @@ describe("migration 0009 as an upgrade from the previous version", () => {
       PREVIOUS_FILES.map((file) => file.replace(/\.sql$/, "")),
     );
     expect(columnBefore).toBeUndefined();
-    // 0009 alone; the unchanged repeatable grants are not applied again.
+    // 0009, then only the later files (ruling T: PBE-089 adds 0010 after it); the unchanged repeatable grants are not
+    // applied again.
     expect(
       upgradeRun.applied.map(({ id, phase, status, transaction }) => ({ id, phase, status, transaction })),
-    ).toEqual([{ id: MIGRATION_ID, phase: "expand", status: "applied", transaction: true }]);
+    ).toEqual(
+      [MIGRATION_ID, ...LATER_IDS].map((id) => ({
+        id,
+        phase: "expand",
+        status: "applied",
+        transaction: true,
+      })),
+    );
     expect(await limitColumn(migrator)).toMatchObject({ data_type: "bigint", is_nullable: "NO" });
 
     // The existing row gets the default, and nothing else changes: no backfill, the same version and updated_at.

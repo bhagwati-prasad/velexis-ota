@@ -60,7 +60,11 @@ const PREVIOUS_FILES = [
   "R__ota_read_access.sql",
 ];
 /** The numbered platform migrations after 0007: the real folder holds them, so the upgrade applies them after it. */
-const LATER_IDS = ["0008_guard_supply_sources", "0009_add_tenant_supply_daily_limit"] as const;
+const LATER_IDS = [
+  "0008_guard_supply_sources",
+  "0009_add_tenant_supply_daily_limit",
+  "0010_add_supply_rules",
+] as const;
 /** The four tables of 0007. */
 const TABLES = ["platform_staff_roles", "supply_ledger", "supply_cases", "supply_case_events"] as const;
 /** A booking id of the OTA's schema, as a value (no platform foreign key reaches a tenant schema). */

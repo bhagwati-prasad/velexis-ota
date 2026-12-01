@@ -115,6 +115,12 @@ export const AUDIT_ACTIONS = Object.freeze([
   // 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
   "supplier.state_changed", // adminSetSupplierState
   "supply_source.stop_changed", // adminSetSupplySourceStop, the wallet watch (system), a balance refusal (system)
+  // Velexis's supply rules (PBE-089; plan §4.3): every write stores the reason with the rule before and after. The three
+  // names and their target type `supply_rule` are Proposed (lead), made after the owner's go for wave 77 and named in
+  // the wave's report, where the owner may change it.
+  "supply_rule.created", // adminCreateSupplyRule
+  "supply_rule.updated", // adminUpdateSupplyRule (a new version; the earlier one is kept)
+  "supply_rule.state_changed", // adminSetSupplyRuleState
 
   // Payments: the OTA's Stripe connection (Stripe payments flow, PADR-0011) and its payout account (PADR-0003).
   "payments.descriptor_updated", // updatePaymentConnection
@@ -177,6 +183,7 @@ export const AUDIT_TARGET_TYPES = Object.freeze([
   "amadeus_office",
   "supply_source",
   "supplier",
+  "supply_rule",
   "payout_account",
   "settlement",
   "plan",

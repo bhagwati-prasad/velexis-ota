@@ -100,6 +100,8 @@ const SUPPLIER_ACCOUNT_ID = "sac_01M4DDKQ3V8N2Z6YBT1H5GR4WC";
 const SUPPLY_SOURCE_ID = "ssr_01M4DDM7J2XPA9F4QW6E3K8NBV";
 /** A supply id (`sup_` plus 16 characters, PBE-078): the id an OTA sees, never the source's own id. */
 const SUPPLY_ID = "sup_7K3QX9M2V8TB4N6H";
+/** A supply rule id of PBE-089 (`rul_` + ULID). */
+const SUPPLY_RULE_ID = "rul_01M4DDN2P5QR7S9T1V3W5X7Y9Z";
 const CHECKSUM = "cfa4d48672d69c947e5e96c0906d2b55c0df213c9cb38b72f30824ff9ae048cc";
 
 const envelope = {
@@ -687,9 +689,11 @@ describe("@velexis/api-types/jobs vx:invalidate events", () => {
     { v: 1, type: "supplier", supplierId: "amadeus", environment: "test" },
     { v: 1, type: "supplier_account", id: SUPPLIER_ACCOUNT_ID },
     { v: 1, type: "supply_source", id: SUPPLY_SOURCE_ID },
+    { v: 1, type: "supply_rule", id: SUPPLY_RULE_ID },
   ];
 
-  it("names the channel vx:invalidate and the eleven types of platform architecture §6.3 [X-061 AC1]", () => {
+  // Ruling T (an expected answer that changes by design): PBE-089 adds the twelfth type, `supply_rule`.
+  it("names the channel vx:invalidate and the twelve types of platform architecture §6.3 [X-061 AC1] [PBE-089]", () => {
     expect(INVALIDATION_CHANNEL).toBe("vx:invalidate");
     expect(INVALIDATION_CONTRACT_VERSION).toBe(1);
     expect([...INVALIDATION_TYPES]).toEqual([
@@ -704,8 +708,9 @@ describe("@velexis/api-types/jobs vx:invalidate events", () => {
       "supplier",
       "supplier_account",
       "supply_source",
+      "supply_rule",
     ]);
-    expect(INVALIDATION_TYPES).toHaveLength(11);
+    expect(INVALIDATION_TYPES).toHaveLength(12);
     expect(Object.keys(INVALIDATION_EVENT_SCHEMAS)).toEqual([...INVALIDATION_TYPES]);
     expect(INVALIDATION_TYPES.every(isInvalidationType)).toBe(true);
     expect([undefined, "tenants", "", 1].some(isInvalidationType)).toBe(false);
@@ -749,6 +754,34 @@ describe("@velexis/api-types/jobs vx:invalidate events", () => {
           `/${id} required`,
         ]);
       }
+    }
+  });
+
+  it("[PBE-089] validates a supply_rule event with the rule's id only, and refuses a rule value or an id of another kind", () => {
+    const union = consumerAjv().compile(INVALIDATION_EVENT_SCHEMA);
+    const event: InvalidationEvent = { v: 1, type: "supply_rule", id: SUPPLY_RULE_ID };
+    expect(validateInvalidation(event)).toBe(event);
+    expect(union(event)).toBe(true);
+    expect(INVALIDATION_EVENT_SCHEMAS.supply_rule["required"]).toEqual(["v", "type", "id"]);
+    const refused: ReadonlyArray<[string, unknown, string[]]> = [
+      ["no id", { v: 1, type: "supply_rule" }, ["/id required"]],
+      ["a supply source id", { v: 1, type: "supply_rule", id: SUPPLY_SOURCE_ID }, ["/id pattern"]],
+      ["a supply id", { v: 1, type: "supply_rule", id: SUPPLY_ID }, ["/id pattern"]],
+      ["a lower-case ULID", { v: 1, type: "supply_rule", id: SUPPLY_RULE_ID.toLowerCase() }, ["/id pattern"]],
+      [
+        "the rule's state",
+        { v: 1, type: "supply_rule", id: SUPPLY_RULE_ID, state: "on" },
+        ["/state additionalProperties"],
+      ],
+      [
+        "the rule's environment",
+        { v: 1, type: "supply_rule", id: SUPPLY_RULE_ID, environment: "live" },
+        ["/environment additionalProperties"],
+      ],
+    ];
+    for (const [problem, broken, expected] of refused) {
+      expect(pathsOf(issuesOf(() => validateInvalidation(broken))), problem).toEqual(expected);
+      expect(union(broken), problem).toBe(false);
     }
   });
 
@@ -907,6 +940,8 @@ describe("@velexis/api-types/jobs vx:invalidate events", () => {
           return `supplier:acct:${event.id}`;
         case "supply_source":
           return `supply:src:${event.id}`;
+        case "supply_rule":
+          return `supply:rule:${event.id}`;
       }
     };
     expect(keysOf(validateInvalidation({ v: 1, type: "domain", hostname: "acme.ota.example.com" }))).toBe(

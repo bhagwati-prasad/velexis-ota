@@ -14,7 +14,8 @@ import { Clock } from "./clock";
  *   (`sln`), outbox e-mails (`eml`), supply sources (`ssr`, PBE-078: an OTA sees a source only through its supply
  *   id), Velexis supplier accounts (`sac`, PBE-079; PBE-084 adds their admin operations), their wallet readings
  *   (`swr`, PBE-079), and the reconciliation tables of PBE-090: staff role grants (`psr`), supply ledger rows (`sld`),
- *   supply cases (`scs`) and their events (`sce`).
+ *   supply cases (`scs`) and their events (`sce`); and Velexis's supply rules (`rul`, PBE-089; the prefix is the
+ *   block's, accepted with the owner's go for wave 77 on 2026-11-30).
  *
  * `stripe_events` ids (`evt_…`) are Stripe's own and are never generated here. A supply id (`sup_` plus 16 random
  * base32 characters, `platform.supply_source_ids`) is no ULID either: it has no time part, its CHECK is a pattern, and
@@ -48,6 +49,7 @@ export const PLATFORM_ID_PREFIXES = Object.freeze([
   "sld",
   "scs",
   "sce",
+  "rul",
 ] as const);
 
 /** A prefix of PLATFORM_ID_PREFIXES. */

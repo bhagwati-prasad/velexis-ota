@@ -22,7 +22,9 @@ describe("migration 0009", () => {
     const files = await readMigrationFiles(MIGRATIONS_DIR, "platform");
     const ids = files.numbered.map((file) => file.id);
     expect(ids.indexOf(MIGRATION_ID)).toBeGreaterThan(ids.indexOf("0007_add_reconciliation_tables"));
-    expect(ids.at(-1)).toBe(MIGRATION_ID);
+    // Ruling T (by design): PBE-089's 0010 follows it, and is the last file since; migration-0010.contract.test.ts
+    // checks that.
+    expect(ids.slice(ids.indexOf(MIGRATION_ID) + 1)).toEqual(["0010_add_supply_rules"]);
     expect(files.numbered.find((file) => file.id === MIGRATION_ID)).toMatchObject({
       kind: "numbered",
       phase: "expand",

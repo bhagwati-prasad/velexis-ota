@@ -856,6 +856,30 @@
     },
     {
       "method": "GET",
+      "path": "/v1/admin/supply-rules",
+      "operationId": "adminListSupplyRules",
+      "purpose": "List Velexis's supply rules with their versions (PBE-089) [Admin supply rules; platform_admin]"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/supply-rules",
+      "operationId": "adminCreateSupplyRule",
+      "purpose": "Create a supply rule of Velexis, off, with a reason (PBE-089) [Admin supply rules; platform_admin]"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/admin/supply-rules/{supplyRuleId}",
+      "operationId": "adminUpdateSupplyRule",
+      "purpose": "Change a supply rule, keeping its earlier version, with If-Match and a reason (PBE-089) [Admin supply rules; platform_admin]"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/supply-rules/{supplyRuleId}/state",
+      "operationId": "adminSetSupplyRuleState",
+      "purpose": "Switch a supply rule on or off, with a reason (PBE-089) [Admin supply rules; platform_admin]"
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/amadeus-accounts",
       "operationId": "adminListAmadeusAccounts",
       "purpose": "List the Velexis Amadeus accounts [Admin Amadeus; platform_admin]"

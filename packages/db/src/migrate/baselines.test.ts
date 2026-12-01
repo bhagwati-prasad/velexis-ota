@@ -119,6 +119,8 @@ describe("the baseline migrations", () => {
               ["0008_guard_supply_sources", "numbered", "expand", false],
               // An OTA's daily limit of tickets paid from Velexis's wallet, a column of tenants (PBE-082).
               ["0009_add_tenant_supply_daily_limit", "numbered", "expand", false],
+              // Velexis's supply rules: the rules table, its versions, sources and OTAs (PBE-089).
+              ["0010_add_supply_rules", "numbered", "expand", false],
             ]
           : []),
         ...(set === "tenant"

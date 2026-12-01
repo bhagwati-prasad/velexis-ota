@@ -2620,6 +2620,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/supply-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Velexis's supply rules with their versions
+         * @description Every supply rule of Velexis in both environments (M7, PBE-089; plan §4.3, ADR-0030 item 20, OADR-0019 items 12 and 13), ordered by id, that is in the order they were created, each with its content, its state and every version, newest first, with who wrote it, when and why. A rule keeps its sources as supply sources (`supply_sources` rows), so a rotated supply id (`adminRotateSupplyId`) changes nothing it matches; the answer names each source by the supply id that is current now. A read-only call: it writes nothing. OTAs never see these rules.
+         *
+         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path, the tag `Admin supply rules`, the answer `AdminSupplyRuleList` and its fields, and the order of the rules and of their versions.
+         */
+        get: operations["adminListSupplyRules"];
+        put?: never;
+        /**
+         * Create a supply rule of Velexis
+         * @description Creates one supply rule for one environment (M7, PBE-089). The rule starts switched off (`state: off`) at version 1; `adminSetSupplyRuleState` switches it on. The request names the rule's sources by their current supply ids, and the rule keeps the sources themselves. The lists of hooks, condition fields and effects are closed: an unknown field, hook, effect or code answers `400 VALIDATION_FAILED`. The service checks the rest and answers `400 VALIDATION_FAILED` with a field error each, writing nothing: exactly one effect, one that fits the hook, the numbers inside their bounds, the dates, days and active window in order, `block_carrier` only with `conditions.carriers`, every source a current supply id of a Velexis source of the rule's environment (never an OTA's own account, never the other environment), and every named OTA one that exists. The rule, its first version and one audit row `supply_rule.created` (the rule after, the environment and the `reason` of 5–500 characters after trimming) are written in one transaction, and one `supply_rule` invalidation is published after the commit. The answer is the rule as `adminListSupplyRules` lists it, with its version in `ETag`.
+         *
+         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path, the request `CreateSupplyRuleRequest`, the answer, that a new rule starts switched off, the audit action, and the field errors' paths and codes.
+         */
+        post: operations["adminCreateSupplyRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/supply-rules/{supplyRuleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The supply rule (`id` of an `adminListSupplyRules` item, `rul_…`); an unknown id answers `404 NOT_FOUND`.
+                 * @example rul_01JD2A3B4C5D6E7F8G9H0J1K2M
+                 */
+                supplyRuleId: components["parameters"]["SupplyRuleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a supply rule, keeping its earlier version
+         * @description Replaces the content of one supply rule (M7, PBE-089): its hook, conditions, effect, priority, active window and OTAs. The environment and the state stay. `If-Match` carries the rule's `version`; a stale version answers `412 PRECONDITION_FAILED` and writes nothing. The change is the next version: the earlier version is kept as it was, with who wrote it, when and why, and the answer lists both. The checks are those of `adminCreateSupplyRule`, for the rule's own environment. The new version and one audit row `supply_rule.updated` (the rule before and after, the environment and the `reason` of 5–500 characters after trimming) are written in one transaction, and one `supply_rule` invalidation is published after the commit. The answer is the rule as `adminListSupplyRules` lists it, with its new version in `ETag`.
+         *
+         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path and method, the request `UpdateSupplyRuleRequest`, that the environment and the state stay, that every accepted change is a new version, and the audit action.
+         */
+        put: operations["adminUpdateSupplyRule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/supply-rules/{supplyRuleId}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The supply rule (`id` of an `adminListSupplyRules` item, `rul_…`); an unknown id answers `404 NOT_FOUND`.
+                 * @example rul_01JD2A3B4C5D6E7F8G9H0J1K2M
+                 */
+                supplyRuleId: components["parameters"]["SupplyRuleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch a supply rule on or off
+         * @description Switches one supply rule on or off (M7, PBE-089). A switch is no new version: the content and `version` stay. A change writes one audit row `supply_rule.state_changed` (the state before and after, the environment and the `reason` of 5–500 characters after trimming) in the same transaction, and publishes one `supply_rule` invalidation after the commit. A request for the state the rule already has changes nothing: no audit row and no invalidation. No operation deletes a rule: one that is no longer wanted is switched off. The answer is the rule as `adminListSupplyRules` lists it.
+         *
+         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path, the request `SetSupplyRuleStateRequest`, that a switch is no new version, the audit action, and that a request for the current state writes nothing.
+         */
+        post: operations["adminSetSupplyRuleState"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/amadeus-accounts": {
         parameters: {
             query?: never;
@@ -5944,6 +6028,174 @@ export interface components {
             stopped: boolean;
             reason: components["schemas"]["AdminReason"];
         };
+        /**
+         * @description Supply rule id (`rul_` + ULID). The prefix `rul_` is the block's (PBE-089, plan A27), accepted with the owner's go for wave 77 on 2026-11-30. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the schema's name.
+         * @example rul_01JD2A3B4C5D6E7F8G9H0J1K2M
+         */
+        SupplyRuleId: string;
+        /**
+         * @description The hook a rule is bound to (ADR-0030 item 29, the owner's decision of 2026-11-26: the names stay): `pre-action` before any adapter call, `post-action` once per supplier result, `post-merge` once on the merged list. A closed list, as the rule model of the OTA backend has it (`HOOKS`, OBE-114 and OBE-189); PBE-088 ties the two.
+         * @enum {string}
+         */
+        SupplyRuleHook: "pre-action" | "post-action" | "post-merge";
+        /**
+         * @description `on`: the rule is applied, once the engine binds the rules (PBE-088, OBE-190 to OBE-193); `off`: it is kept and never applied. A new rule starts `off`. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the values and that a new rule starts `off`.
+         * @enum {string}
+         */
+        SupplyRuleState: "on" | "off";
+        /** @description When a rule applies. Every field present must match; `{}` matches everything. The lists are "any of" (one of the facts' values is listed), as the scope of a markup rule without its net bounds; `supplyIds` names Velexis sources of the rule's environment by their current supply ids (the rule keeps the sources themselves, so a rotated id changes nothing it matches, and the answer shows the id current now); the dates and the days bound the first departure, both inclusive. The fields are the closed list of the rule model of the OTA backend (`CONDITION_FIELDS`, OBE-189); PBE-088 ties the two. The service checks the rest (`400 VALIDATION_FAILED`, a field error each): every supply id is the current id of a Velexis source of the rule's environment, `travelDateFrom` is not after `travelDateTo`, the days are whole numbers from 0 to 365, and `minDaysBeforeDeparture` is not above `maxDaysBeforeDeparture`. Each list holds at most 250 codes, the rule model's bound, and an empty list matches everything. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the schema's name, and that the codes of `tripTypes` and `channels` are written in lower case, as the OTA contract's markup scope writes them. */
+        SupplyRuleConditions: {
+            /** @description IATA codes of the first departure airport or city. */
+            origins?: string[];
+            /** @description IATA codes of the destination airport or city. */
+            destinations?: string[];
+            /** @description ISO 3166-1 alpha-2 countries of the origin. */
+            originCountries?: string[];
+            /** @description ISO 3166-1 alpha-2 countries of the destination. */
+            destinationCountries?: string[];
+            /** @description IATA codes of the validating or marketing airlines; `block_carrier` blocks these. */
+            carriers?: string[];
+            /** @description Cabins of the offer's fares. */
+            cabins?: ("ECONOMY" | "PREMIUM_ECONOMY" | "BUSINESS" | "FIRST")[];
+            /** @description Traveller types of the offer. */
+            travelerTypes?: ("ADULT" | "CHILD" | "SENIOR" | "YOUNG" | "HELD_INFANT" | "SEATED_INFANT" | "STUDENT")[];
+            /** @description Shape of the itinerary. */
+            tripTypes?: ("one_way" | "round_trip" | "multi_city")[];
+            /** @description Content types of the offer (`FlightOffer.source`), never a supplier. */
+            sources?: ("GDS" | "LTC" | "PYTON" | "EAC" | "NDC")[];
+            /** @description Who prices the offer: the storefront and API keys, or staff in the console. */
+            channels?: ("storefront" | "console")[];
+            /** @description The Velexis sources of the rule's environment, by their current supply ids; one of them must be the source of the facts. */
+            supplyIds?: components["schemas"]["SupplyId"][];
+            /**
+             * Format: date
+             * @description First departure on or after this date.
+             */
+            travelDateFrom?: string;
+            /**
+             * Format: date
+             * @description First departure on or before this date.
+             */
+            travelDateTo?: string;
+            /** @description At least this many whole days before the first departure (0 to 365). */
+            minDaysBeforeDeparture?: number;
+            /** @description At most this many whole days before the first departure (0 to 365). */
+            maxDaysBeforeDeparture?: number;
+        };
+        /** @description An effect without values. */
+        SupplyRuleNoValues: Record<string, never>;
+        /** @description What a rule does: exactly one of the six effects of plan §4.3, with its values. The effects are the closed list of the rule model of the OTA backend (`SUPPLY_EFFECTS`, OBE-189); PBE-088 ties the two. Each effect fits one hook: `exclude_source` and `set_deadline` pre-action, `block_carrier` and `adjust_price` post-action, `prefer_source` and `set_share` post-merge. The service checks the rest (`400 VALIDATION_FAILED`, a field error each): exactly one effect, one that fits the rule's hook, `block_carrier` only with `conditions.carriers`, `adjust_price` with either a `percentage` from −100 to 1000 or an `amount` with its `currency`, `set_share`'s `percent` a whole number from 0 to 100, `set_deadline`'s `milliseconds` a whole number from 1000 to 30000, and `prefer_source`'s `supplyId` the current id of a Velexis source of the rule's environment, which the rule keeps as that source. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the schema's name; the effect codes, their values and their hooks are OBE-189's. */
+        SupplyRuleEffect: {
+            exclude_source?: components["schemas"]["SupplyRuleNoValues"];
+            block_carrier?: components["schemas"]["SupplyRuleNoValues"];
+            /** @description Adjust the fare by a percentage, or by an amount with its currency. */
+            adjust_price?: {
+                /** @description A decimal percentage, −100 to 1000, at most 4 decimals. */
+                percentage?: string;
+                /** @description A decimal amount, at most 4 decimals. */
+                amount?: string;
+                /** @description The ISO 4217 currency of `amount`. */
+                currency?: string;
+            };
+            /** @description Prefer one source when it is cheaper by at least `minimumSaving`. */
+            prefer_source?: {
+                supplyId: components["schemas"]["SupplyId"];
+                /** @description A decimal amount that is not negative. */
+                minimumSaving: string;
+                /** @description The ISO 4217 currency of `minimumSaving`. */
+                currency: string;
+            };
+            /** @description A source's share of the search's limit of offers. */
+            set_share?: {
+                /** @description Whole percent, 0 to 100. */
+                percent: number;
+            };
+            /** @description A source's search deadline. */
+            set_deadline?: {
+                /** @description Whole milliseconds, 1000 to 30000. */
+                milliseconds: number;
+            };
+        };
+        /** @description The OTAs the rule is for: `null` for every OTA, or the named ones, 1 to 250, each an OTA that exists (`400 VALIDATION_FAILED` otherwise). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: `null` for every OTA, and the bound of 250. */
+        SupplyRuleTenantIds: components["schemas"]["TenantId"][] | null;
+        /** @description A bound of the active window, a timestamp with a time zone; `null` for an open bound. */
+        SupplyRuleWindowBound: string | null;
+        /** @description A new supply rule (`adminCreateSupplyRule`). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. */
+        CreateSupplyRuleRequest: {
+            environment: components["schemas"]["Environment"];
+            hook: components["schemas"]["SupplyRuleHook"];
+            conditions: components["schemas"]["SupplyRuleConditions"];
+            effect: components["schemas"]["SupplyRuleEffect"];
+            /** @description Evaluation order, a whole number from 0 to 100000, lower first, then the rule's id. */
+            priority: number;
+            activeFrom?: components["schemas"]["SupplyRuleWindowBound"];
+            activeUntil?: components["schemas"]["SupplyRuleWindowBound"];
+            tenantIds: components["schemas"]["SupplyRuleTenantIds"];
+            reason: components["schemas"]["AdminReason"];
+        };
+        /** @description The new content of a supply rule (`adminUpdateSupplyRule`): every field, as a new version; a window bound left out is open. The environment and the state stay. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. */
+        UpdateSupplyRuleRequest: {
+            hook: components["schemas"]["SupplyRuleHook"];
+            conditions: components["schemas"]["SupplyRuleConditions"];
+            effect: components["schemas"]["SupplyRuleEffect"];
+            /** @description Evaluation order, a whole number from 0 to 100000, lower first, then the rule's id. */
+            priority: number;
+            activeFrom?: components["schemas"]["SupplyRuleWindowBound"];
+            activeUntil?: components["schemas"]["SupplyRuleWindowBound"];
+            tenantIds: components["schemas"]["SupplyRuleTenantIds"];
+            reason: components["schemas"]["AdminReason"];
+        };
+        /** @description The state to set (`adminSetSupplyRuleState`). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. */
+        SetSupplyRuleStateRequest: {
+            state: components["schemas"]["SupplyRuleState"];
+            reason: components["schemas"]["AdminReason"];
+        };
+        /** @description One version of a supply rule: its content, who wrote it, when and why. Kept as it was when a later change replaces it. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. */
+        AdminSupplyRuleVersion: {
+            version: number;
+            hook: components["schemas"]["SupplyRuleHook"];
+            conditions: components["schemas"]["SupplyRuleConditions"];
+            effect: components["schemas"]["SupplyRuleEffect"];
+            priority: number;
+            activeFrom: components["schemas"]["SupplyRuleWindowBound"];
+            activeUntil: components["schemas"]["SupplyRuleWindowBound"];
+            tenantIds: components["schemas"]["SupplyRuleTenantIds"];
+            /** @description The platform admin who wrote the version; `null` once that account no longer exists. */
+            changedBy: components["schemas"]["AccountReference"] | null;
+            /** Format: date-time */
+            changedAt: string;
+            reason: components["schemas"]["AdminReason"];
+        };
+        /** @description A supply rule of Velexis: its current content, its state and every version, newest first. `version` is what `If-Match` carries, and what a priced offer will pin with the id (A20, OBE-192). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. */
+        AdminSupplyRule: {
+            id: components["schemas"]["SupplyRuleId"];
+            environment: components["schemas"]["Environment"];
+            state: components["schemas"]["SupplyRuleState"];
+            /** @description The current version; a switch keeps it. */
+            version: number;
+            hook: components["schemas"]["SupplyRuleHook"];
+            conditions: components["schemas"]["SupplyRuleConditions"];
+            effect: components["schemas"]["SupplyRuleEffect"];
+            priority: number;
+            activeFrom: components["schemas"]["SupplyRuleWindowBound"];
+            activeUntil: components["schemas"]["SupplyRuleWindowBound"];
+            tenantIds: components["schemas"]["SupplyRuleTenantIds"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When the rule was last created, changed or switched.
+             */
+            updatedAt: string;
+            /** @description The platform admin who last created, changed or switched the rule; `null` once that account no longer exists. */
+            updatedBy: components["schemas"]["AccountReference"] | null;
+            /** @description Every version, newest first; the first is the current one. */
+            versions: components["schemas"]["AdminSupplyRuleVersion"][];
+        };
+        /** @description Every supply rule of Velexis, ordered by id. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it. */
+        AdminSupplyRuleList: {
+            data: components["schemas"]["AdminSupplyRule"][];
+        };
         CreateAmadeusAccountRequest: {
             name: string;
             environment: components["schemas"]["Environment"];
@@ -6838,6 +7090,11 @@ export interface components {
          * @example ssr_01JC9T2W6Y0A4C8E2G6J0M4P8R
          */
         SupplySourceId: components["schemas"]["SupplySourceId"];
+        /**
+         * @description The supply rule (`id` of an `adminListSupplyRules` item, `rul_…`); an unknown id answers `404 NOT_FOUND`.
+         * @example rul_01JD2A3B4C5D6E7F8G9H0J1K2M
+         */
+        SupplyRuleId: components["schemas"]["SupplyRuleId"];
         /**
          * @description A supply id, current or old; an id no source ever had answers `404 NOT_FOUND`.
          * @example sup_3HQ8V1C6ZT9M2K5R
@@ -13492,6 +13749,202 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminListSupplyRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every supply rule, with its versions. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupplyRuleList"];
+                };
+            };
+            401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminCreateSupplyRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "environment": "test",
+                 *       "hook": "post-action",
+                 *       "conditions": {
+                 *         "supplyIds": [
+                 *           "sup_3HQ8V1C6ZT9M2K5R"
+                 *         ],
+                 *         "carriers": [
+                 *           "LX"
+                 *         ],
+                 *         "travelDateFrom": "2027-05-01",
+                 *         "travelDateTo": "2027-09-30"
+                 *       },
+                 *       "effect": {
+                 *         "adjust_price": {
+                 *           "percentage": "2.5"
+                 *         }
+                 *       },
+                 *       "priority": 100,
+                 *       "activeFrom": "2027-04-01T00:00:00Z",
+                 *       "activeUntil": null,
+                 *       "tenantIds": null,
+                 *       "reason": "Summer fares of the PKFare sandbox, agreed with the pilot OTA."
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateSupplyRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description The new rule, switched off, with its version in `ETag`. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupplyRule"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminUpdateSupplyRule: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description The `ETag` of the version being changed; a stale version answers `412 PRECONDITION_FAILED`.
+                 * @example "3"
+                 */
+                "If-Match": components["parameters"]["IfMatch"];
+            };
+            path: {
+                /**
+                 * @description The supply rule (`id` of an `adminListSupplyRules` item, `rul_…`); an unknown id answers `404 NOT_FOUND`.
+                 * @example rul_01JD2A3B4C5D6E7F8G9H0J1K2M
+                 */
+                supplyRuleId: components["parameters"]["SupplyRuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "hook": "post-action",
+                 *       "conditions": {
+                 *         "supplyIds": [
+                 *           "sup_3HQ8V1C6ZT9M2K5R"
+                 *         ],
+                 *         "carriers": [
+                 *           "LX"
+                 *         ],
+                 *         "travelDateFrom": "2027-05-01",
+                 *         "travelDateTo": "2027-09-30"
+                 *       },
+                 *       "effect": {
+                 *         "adjust_price": {
+                 *           "percentage": "2.5"
+                 *         }
+                 *       },
+                 *       "priority": 100,
+                 *       "activeFrom": "2027-04-01T00:00:00Z",
+                 *       "activeUntil": null,
+                 *       "tenantIds": null,
+                 *       "reason": "Summer fares of the PKFare sandbox, agreed with the pilot OTA."
+                 *     }
+                 */
+                "application/json": components["schemas"]["UpdateSupplyRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description The rule at its new version, with the version in `ETag`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupplyRule"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
+            404: components["responses"]["NotFound"];
+            412: components["responses"]["PreconditionFailed"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminSetSupplyRuleState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The supply rule (`id` of an `adminListSupplyRules` item, `rul_…`); an unknown id answers `404 NOT_FOUND`.
+                 * @example rul_01JD2A3B4C5D6E7F8G9H0J1K2M
+                 */
+                supplyRuleId: components["parameters"]["SupplyRuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "state": "on",
+                 *       "reason": "Checked against the pilot OTA's test bookings; apply the summer fares."
+                 *     }
+                 */
+                "application/json": components["schemas"]["SetSupplyRuleStateRequest"];
+            };
+        };
+        responses: {
+            /** @description The rule with its state after the request. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupplyRule"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["AdminUnauthenticated"];
+            403: components["responses"]["AdminPlatformAdminRequired"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };

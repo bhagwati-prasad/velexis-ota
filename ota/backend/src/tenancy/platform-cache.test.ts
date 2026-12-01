@@ -148,6 +148,7 @@ const OTHER_SOURCE = "ssr_01M4TAAN1P2Q3R4S5T6V7W8X9Z";
 const SUPPLIER_ACCOUNT = "sac_01M4TABZ2A3B4C5D6E7F8G9H0J";
 const OTHER_SUPPLIER_ACCOUNT = "sac_01M4TABZ2A3B4C5D6E7F8G9H0K";
 const SUPPLY_ID = "sup_7K3QX9M2V8TB4N6H";
+const SUPPLY_RULE = "rul_01M4TAC3D4E5F6G7H8J9K0M1N2";
 
 /** One event of every type, typed by the type, so a new type does not compile until it is listed here. */
 const EVENT_OF: { readonly [T in InvalidationType]: Extract<InvalidationEvent, { type: T }> } = {
@@ -162,6 +163,7 @@ const EVENT_OF: { readonly [T in InvalidationType]: Extract<InvalidationEvent, {
   supplier: { v: 1, type: "supplier", supplierId: "pkfare", environment: "live" },
   supplier_account: { v: 1, type: "supplier_account", id: SUPPLIER_ACCOUNT },
   supply_source: { v: 1, type: "supply_source", id: SOURCE },
+  supply_rule: { v: 1, type: "supply_rule", id: SUPPLY_RULE },
 };
 
 /** The names of the exact keys an event deletes, sorted. */
@@ -309,6 +311,33 @@ describe("invalidatedKeys: the supply registry (X-061)", () => {
         registry.supplyId,
       ].sort(),
     );
+  });
+});
+
+// ---- A supply rule (PBE-089) --------------------------------------------------------------------------------------
+
+describe("invalidatedKeys: a Velexis supply rule (PBE-089)", () => {
+  it("[PBE-089] deletes no key and no pattern: no key of the OTA backend holds a Velexis rule before PBE-088", () => {
+    expect(invalidatedKeys(EVENT_OF.supply_rule)).toEqual({ keys: [], patterns: [] });
+  });
+
+  it("[PBE-089] leaves every entry of the cache in Redis on invalidate, and counts the invalidation", async () => {
+    const registry = supplyRegistryKeys();
+    const entries: Record<string, string> = {
+      ...storefrontEntries(ALPHA),
+      ...Object.fromEntries(Object.values(registry).map((key) => [key, "{}"])),
+      [redisKeys.tenant(ALPHA).key]: "{}",
+      [redisKeys.host(HOST).key]: cachedTenantId(ALPHA),
+      [redisKeys.conn("amadeus", ALPHA, "test").key]: "{}",
+    };
+    const { cache, store, platform } = harness(entries, () => Promise.resolve(ALPHA));
+    const before = cache.invalidationGeneration();
+
+    expect(await cache.invalidate(EVENT_OF.supply_rule)).toBe(0);
+
+    expect([...store.keys()].sort()).toEqual(Object.keys(entries).sort());
+    expect(platform.storefrontDomainTenantId).not.toHaveBeenCalled();
+    expect(cache.invalidationGeneration()).toBe(before + 1);
   });
 });
 

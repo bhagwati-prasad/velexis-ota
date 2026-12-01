@@ -55,7 +55,7 @@ const PLATFORM_MIGRATIONS = join(REPO, "platform", "backend", "migrations", "pla
 const SCHEMAS_SQL = join(REPO, "deploy", "postgres", "schemas.sql");
 const MIGRATION_ID = "0008_guard_supply_sources";
 /** The numbered platform migrations after 0008: the real folder holds them, so the upgrade applies them after it. */
-const LATER_IDS = ["0009_add_tenant_supply_daily_limit"] as const;
+const LATER_IDS = ["0009_add_tenant_supply_daily_limit", "0010_add_supply_rules"] as const;
 /** The files of the version before 0008. */
 const PREVIOUS_FILES = [
   "0001_baseline.sql",

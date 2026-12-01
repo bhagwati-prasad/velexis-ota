@@ -12,7 +12,7 @@ Related: [`architecture.md`](architecture.md), [`api-inventory.md`](api-inventor
 | Column descriptions | [`dictionary.json`](../../docs/velexis-sdk/db/dictionary.json) |
 | Baseline ER diagrams | [`er/er-platform.mmd`](../../docs/velexis-sdk/db/er/er-platform.mmd), [`er/er-reference.mmd`](../../docs/velexis-sdk/db/er/er-reference.mmd), [`er/er-overview.mmd`](../../docs/velexis-sdk/db/er/er-overview.mmd) |
 | Design (provisioning, runner, routing, security) | [`db/README.md`](../../docs/velexis-sdk/db/README.md) §3, §4, §5, §8 |
-| Platform migrations | `platform/backend/migrations/platform/0001_baseline.sql`, `0002_add_mvp_platform_deltas.sql`, and the deltas found during implementation: `0003_add_billing_customer_attempts.sql`, `0004_add_plan_price_warnings.sql`, `0005_add_supplier_registry.sql`, `0006_add_supplier_accounts.sql`, `0007_add_reconciliation_tables.sql`, `0009_add_tenant_supply_daily_limit.sql` (§4.10, §4.11, §4.12, §4.13, §4.14; `0008` is PBE-080's of wave 74) |
+| Platform migrations | `platform/backend/migrations/platform/0001_baseline.sql`, `0002_add_mvp_platform_deltas.sql`, and the deltas found during implementation: `0003_add_billing_customer_attempts.sql`, `0004_add_plan_price_warnings.sql`, `0005_add_supplier_registry.sql`, `0006_add_supplier_accounts.sql`, `0007_add_reconciliation_tables.sql`, `0009_add_tenant_supply_daily_limit.sql`, `0010_add_supply_rules.sql` (§4.10, §4.11, §4.12, §4.13, §4.14, §4.15; `0008` is PBE-080's of wave 74) |
 | Reference migrations | `platform/backend/migrations/reference/0001_baseline.sql` (no delta in the MVP) |
 | Reference data files and loader | `tools/reference-data/data/*.csv` (`@velexis/reference-data`), loaded by `pnpm db:seed:reference` with the `velexis_platform_app` role; the backend's `ref:load` script is only a shortcut for it ([ADR-0024](../../docs/mvp/adr/0024-reference-data-sources-and-loader.md)) |
 
@@ -53,6 +53,10 @@ Related: [`architecture.md`](architecture.md), [`api-inventory.md`](api-inventor
 | `supply_ledger` | **new** (`0007`) | reconciliation | | M7 (PBE-092) |
 | `supply_cases` | **new** (`0007`) | reconciliation | | M7 (PBE-092, PBE-094) |
 | `supply_case_events` | **new** (`0007`; append-only, §4.13) | reconciliation | | M7 (PBE-092, PBE-094) |
+| `supply_rules` | **new** (`0010`) | supply-rules | (PBE-088 adds its read) | M7 (PBE-089) |
+| `supply_rule_versions` | **new** (`0010`; append-only, §4.15) | supply-rules | | M7 (PBE-089) |
+| `supply_rule_sources` | **new** (`0010`; append-only, §4.15) | supply-rules | | M7 (PBE-089) |
+| `supply_rule_tenants` | **new** (`0010`; append-only, §4.15) | supply-rules | | M7 (PBE-089) |
 | `payment_provider_connections` | baseline + `0002` | payment-connections | ✓ | M1 |
 | `credential_submissions` | **new** | supplier-connections, payment-connections | | M5 |
 | `settlements` | **new** | settlements | | M5 |
@@ -91,6 +95,11 @@ erDiagram
   accounts ||--o{ supply_cases : "taken by (0007)"
   supply_cases ||--o{ supply_case_events : "append-only steps (0007)"
   tenants ||--o{ supply_sources : "own account (0005)"
+  supply_rules ||--|{ supply_rule_versions : "every version (0010)"
+  supply_rule_versions ||--o{ supply_rule_sources : "named sources (0010)"
+  supply_sources ||--o{ supply_rule_sources : "kept as rows (0010)"
+  supply_rule_versions ||--o{ supply_rule_tenants : "named OTAs (0010)"
+  tenants ||--o{ supply_rule_tenants : "a rule is for (0010)"
   tenants ||--o{ amadeus_offices : "assigned_tenant_id"
   tenants ||--o{ payment_provider_connections : "per environment"
   tenants ||--o{ credential_submissions : "pending secrets"
@@ -294,6 +303,25 @@ The records: PADR-0021 items 6 (the ledger) and 8 (the cases) are Proposed (lead
 The per-tenant switch (`supplier_connections.sales_enabled`, §4.11) is written by `adminSetSupplySourceState`, with a reason, one `supply_source.tenant_state_changed` audit row and the `connection` invalidation after the commit. It changes `updated_at` and keeps the connection's `version`. A Velexis source of a supplier other than Amadeus reaches its account through the source, so an OTA has no connection on it until staff switch it on: the first switch inserts the OTA's `velexis` row on the source (`active`, no credentials, no Amadeus account, no office), and until then the source is off for the OTA. An OTA's Velexis Amadeus connection comes from the office pool (provisioning's test row, the live request, the admin's assignment), which keeps switching it on, so the rows that exist and the row provisioning creates keep selling; the switch only changes such a row.
 
 The column's name, type and bound, the module that writes it, that neither write changes a `version`, and the shape of the inserted connection are Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals"). The comment of `0009_add_tenant_supply_daily_limit.sql` words the column, its name, its type and its bound as proposals of wave 74 too; an applied migration is never edited, so this section and the `0009` row of §2 record their acceptance. A change after the merge is a later migration (conventions §9).
+
+### 4.15 Velexis's supply rules (`0010`)
+
+A supply rule is data that the engine's hooks apply to Velexis sources (multi-supplier plan §4.3 and A2; [ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) item 20; OADR-0019 items 12 and 13). Velexis staff write Velexis's rules through the platform admin's four operations, with a reason (PBE-089); an OTA never sees them (A14, second sentence). The owner's go for wave 77 on 2026-11-30 accepted the Velexis part of OADR-0019 item 13 that this builds (no rule crosses ownership), the sentence of the lead's ruling S14 that a Velexis rule carries an environment column, keeps its sources as `supply_sources` rows and that the API takes and answers current supply ids, and the first sentence of A21: the rules reach the OTA backend by a read grant on this table, which PBE-088 adds with its reader. Nothing applies a rule yet: PBE-088 hands the stored rules to the parser of OBE-189, and OBE-190 to OBE-193 bind the handlers.
+
+| Table | Columns | Rules |
+|---|---|---|
+| `supply_rules` | `id` (`rul_` + ULID), `environment`, `state` (`on` or `off`, `off` for a new rule), `version` (the current one, from 1), `hook` (`pre-action`, `post-action`, `post-merge`), `conditions` and `effect` (JSON objects), `priority` (0 to 100000), `active_from`, `active_until`, `all_tenants`, `updated_by_account_id`, `created_at`, `updated_at` | One row per rule, with its current version's content. The environment never changes: it is the environment whose Velexis sources the rule may name and whose OTAs it applies to. A switch changes `state` and keeps `version`. `supply_rules_window_ck`: a window's start comes before its end. The platform role may not delete or truncate it: no operation deletes a rule. |
+| `supply_rule_versions` | `supply_rule_id`, `version`, `hook`, `conditions`, `effect`, `priority`, `active_from`, `active_until`, `all_tenants`, `changed_by_account_id`, `reason` (5 to 500 characters), `created_at`; primary key (rule, version) | Every version of a rule, the current one included, with who wrote it, when and why. A change adds the next version and keeps this one; the platform role may only read and insert it. |
+| `supply_rule_sources` | `supply_rule_id`, `version`, `role` (`condition` or `preferred`), `supply_source_id`; primary key (rule, version, role, source) | The sources a version names, as `supply_sources` rows: `condition` for each source of `conditions.supplyIds`, `preferred` for the source of the effect `prefer_source` (one per version, `supply_rule_sources_preferred_uq`). A source a version names is never deleted (`ON DELETE RESTRICT`). Append-only. |
+| `supply_rule_tenants` | `supply_rule_id`, `version`, `tenant_id`; primary key (rule, version, OTA) | The OTAs a version is for when `all_tenants` is false. A deleted OTA leaves the versions that named it (`ON DELETE CASCADE`); a rule that named only that OTA then applies to none. Append-only. |
+
+The stored shapes are those of the rule model of the OTA backend (OBE-189, `ota/backend/src/supply/rules/supply-rules.types.ts`): `conditions` holds the condition fields but `supplyIds`, which the `condition` rows hold, and `effect` holds the one effect with its values but the `supplyId` of `prefer_source`, which the `preferred` row holds. The API takes and answers each source as its current supply id (`supply_source_ids`), so a rotated id (PBE-080) changes nothing a rule matches. The current version's sources and OTAs are the rows of `supply_rules.version`.
+
+What the platform admin's service checks before it writes (PBE-089 steps 3 and 4), with a `400 VALIDATION_FAILED` field error each: exactly one effect, one that fits its hook (`exclude_source` and `set_deadline` pre-action, `block_carrier` and `adjust_price` post-action, `prefer_source` and `set_share` post-merge), the numbers inside the model's bounds, the dates, days and window in order, `block_carrier` only with carriers, every source the current supply id of a Velexis source of the rule's environment, and every named OTA one that exists. The CHECKs hold what one row can: the hooks, states and environments, the bounds of the version and the priority, the window in order, JSON objects, and a reason of 5 to 500 characters.
+
+Privileges: `velexis_platform_app` keeps `SELECT`, `INSERT` and `UPDATE` on `supply_rules` and only `SELECT` and `INSERT` on the three tables of the versions (`0010` revokes the rest of bootstrap's default privileges, as `0007` does on `supply_case_events`). `velexis_ota_app` has no privilege on any of the four: PBE-088 grants its `SELECT` with its only reader (the lead's ruling S16), and `R__ota_read_access.sql` does not change here.
+
+The table names, columns and types, the prefix's table (`rul_` itself is the block's, accepted with the owner's go for wave 77), the state values and that a new rule starts `off`, `all_tenants`, the roles `condition` and `preferred`, the CHECKs, the cascade of a deleted OTA and the privileges are Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it. A change after the merge is a later migration (conventions §9).
 
 ## 5. Encrypted columns and their associated data
 

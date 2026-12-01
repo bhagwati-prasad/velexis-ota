@@ -71,6 +71,8 @@ export const JSONB_COLUMNS: {
   platform_audit_log: ["details"],
   provisioning_jobs: ["payload", "result", "steps"],
   supplier_connections: ["ticketing_defaults", "monitored_queues"],
+  supply_rule_versions: ["conditions", "effect"],
+  supply_rules: ["conditions", "effect"],
   tenants: ["metadata"],
 };
 

@@ -152,7 +152,8 @@ const only = (...keys: RedisKey[]): InvalidatedKeys => ({ keys, patterns: [] });
  * features exist); the feature that caches plan rows adds its key here. A `domain` event's storefront.get entries
  * depend on the host's tenant, which `PlatformCache.invalidate` resolves first (see the file header). The supply
  * registry's events (X-061) delete the one key of their row, and `connection` also the tenant's `conn:supply:` keys of
- * both environments; `supply:id:` is never invalidated (see the file header).
+ * both environments; `supply:id:` is never invalidated (see the file header). `supply_rule` (PBE-089) deletes nothing
+ * yet: no key holds a Velexis supply rule before PBE-088 adds the rules' key and its reader.
  */
 export function invalidatedKeys(event: InvalidationEvent): InvalidatedKeys {
   switch (event.type) {
@@ -184,6 +185,10 @@ export function invalidatedKeys(event: InvalidationEvent): InvalidatedKeys {
       return only(redisKeys.supplierAccount(event.id));
     case "supply_source":
       return only(redisKeys.supplySource(event.id));
+    case "supply_rule":
+      // PBE-089: a Velexis supply rule changed. No key of this backend holds a rule yet, so nothing is deleted, as for
+      // `plan`; PBE-088 adds the key of a tenant's Velexis rules with its reader and maps this event to it.
+      return only();
   }
 }
 
