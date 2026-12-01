@@ -52,6 +52,7 @@ import { AUTHORISATION_WATCH_JOB } from "../../../src/payments/authorisation-wat
 import { REFUNDS_SWEEP_JOB } from "../../../src/payments/refunds-sweep.processor";
 import { QUEUES_POLL_JOB } from "../../../src/console/queue-poller.processor";
 import { OFFERS_PURGE_JOB } from "../../../src/shopping/offers-purge.processor";
+import { PAID_UNTICKETED_WATCH_JOB } from "../../../src/bookings/paid-unticketed-watch.processor";
 import { createWorkerApp, createWorkerLogger, WorkerModule } from "../../../src/worker.module";
 import { testWorkerVariables } from "../../helpers/api-env";
 import { MemorySink } from "../../helpers/log-sink";
@@ -349,7 +350,8 @@ const NONE = { searches: 0, offers: 0, upsells: 0, pricedOffers: 0 };
  * The scheduler of offers.purge among those registered at start-up (the outbox sweep of OBE-030, the authorisation
  * watch of OBE-040, the ticketing scan of OBE-044, the reconciliation scan of OBE-043, the booking sync scan of
  * OBE-045, the refund sweep of FIX-W27-FOLLOWUPS, the checkout expiry and retention purge of OBE-056, the queue
- * poller of OBE-065 and the customer erasure of OBE-087 are the others).
+ * poller of OBE-065, the customer erasure of OBE-087 and the watchdog of captured money without a ticket of OBE-175 are
+ * the others).
  */
 const purgeScheduler = (): JobSchedulerJson | undefined =>
   registered.find((scheduler) => scheduler.key === OFFERS_PURGE_JOB);
@@ -367,6 +369,7 @@ describe("the schedulers", () => {
       QUEUES_POLL_JOB,
       REFUNDS_SWEEP_JOB,
       RETENTION_JOB,
+      PAID_UNTICKETED_WATCH_JOB,
       TICKETING_SCAN_JOB,
     ]);
     expect(purgeScheduler()).toEqual(
@@ -393,6 +396,7 @@ describe("the schedulers", () => {
           RETENTION_JOB,
           QUEUES_POLL_JOB,
           CUSTOMERS_ERASE_JOB,
+          PAID_UNTICKETED_WATCH_JOB,
         ],
         removed: [],
       }),

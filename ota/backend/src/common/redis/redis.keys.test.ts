@@ -59,6 +59,7 @@ const SAMPLES: Readonly<Record<RedisKeyBuilderName, readonly unknown[]>> = {
   portalToken: [HASH],
   supportHandoff: [HASH],
   supportSession: [HASH],
+  openCases: [],
   apiKeyUsed: [KEY_ID],
   throttle: ["signin", HASH, 60],
   sf: [TENANT_ID, "test", "en-GB"],
@@ -105,6 +106,8 @@ const EXPECTED: Readonly<Record<RedisKeyBuilderName, Omit<RedisKey, "key"> & { r
   // OBE-196 (the lead's ruling S17): the platform's builder of PBE-093 gives the same handoff key.
   supportHandoff: { key: `support:handoff:${HASH}`, ttlSeconds: 60, kind: "shared" },
   supportSession: { key: `support:session:${HASH}`, ttlSeconds: 900, kind: "shared" },
+  // OBE-175: the tenants' oldest open cases, one sorted set for every tenant, written again by every watch run.
+  openCases: { key: "opencases:oldest", ttlSeconds: 86400, kind: "shared" },
   apiKeyUsed: { key: `apikey:used:${KEY_ID}`, ttlSeconds: 86400, kind: "shared" },
   throttle: { key: `rl:signin:${HASH}`, ttlSeconds: 60, kind: "shared" },
   sf: { key: `t:${TENANT_ID}:test:sf:en-GB`, ttlSeconds: 300, kind: "tenant" },

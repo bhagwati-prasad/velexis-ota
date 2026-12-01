@@ -9,7 +9,7 @@
       "actor": "Tester",
       "url": "http://127.0.0.1:4001/health/ready",
       "body": "`curl -s 127.0.0.1:4001/health/ready | jq`",
-      "expect": "`postgres` and `redis` ok; `queues.<name>.waiting`, `oldestWaitingSeconds`, `failedLastHour` for the eight OTA queues (old jobs never make it 503)."
+      "expect": "`postgres` and `redis` ok; `queues.<name>.waiting`, `oldestWaitingSeconds`, `failedLastHour` for the eight OTA queues (old jobs never make it 503); since OBE-175 `oldestOpenCaseSeconds`, the age of the oldest open case, `null` when none is open (never 503 either)."
     },
     {
       "title": "Queue contents",
@@ -21,7 +21,7 @@
       "title": "Schedulers",
       "actor": "Tester",
       "body": "`redis-cli -a dev_redis --scan --pattern 'vx:ota-maintenance:repeat*'` after the worker started.",
-      "expect": "One scheduler per entry of `OTA_SCHEDULES` (offers.purge, notifications.sweep, payments.authorisation_watch, ticketing.scan, bookings.reconcile_scan, bookings.sync_scan, refunds.sweep, checkouts.expire, retention.daily, queues.poll, customers.erase); log line `scheduler.registered`."
+      "expect": "One scheduler per entry of `OTA_SCHEDULES` (offers.purge, notifications.sweep, payments.authorisation_watch, ticketing.scan, bookings.reconcile_scan, bookings.sync_scan, refunds.sweep, checkouts.expire, retention.daily, queues.poll, customers.erase, supply.paid_unticketed_watch); log line `scheduler.registered`."
     },
     {
       "title": "E-mail outbox",

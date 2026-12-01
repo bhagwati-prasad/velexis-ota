@@ -7,7 +7,9 @@
 // list with the task that adds their work (M3: notifications.sweep with OBE-030, payments.authorisation_watch with
 // OBE-040, ticketing.scan with OBE-044, bookings.reconcile_scan with OBE-043, bookings.sync_scan with OBE-045,
 // refunds.sweep with FIX-W27-FOLLOWUPS, checkouts.expire and retention.daily with OBE-056; M4: queues.poll with
-// OBE-065; M6: customers.erase with OBE-087).
+// OBE-065; M6: customers.erase with OBE-087; M7: supply.paid_unticketed_watch with OBE-175, the backend's first
+// schedule of M7, so `ScheduleDefinition.milestone` takes `M7` since then (the lead's ruling S15; OBE-173 adds the
+// next).
 //
 // Target tenants (OADR-0014 point 4): a schedule names the statuses it runs for, `active` and possibly `suspended`
 // (suspended tenants keep their obligations to paid travellers, but nothing that starts new supplier activity runs for
@@ -47,7 +49,7 @@ export interface ScheduleDefinition {
   /** A cron pattern (minute hour day-of-month month day-of-week), evaluated in UTC. */
   readonly pattern: string;
   /** The milestone that adds the schedule's work. */
-  readonly milestone: "M2" | "M3" | "M4" | "M6";
+  readonly milestone: "M2" | "M3" | "M4" | "M6" | "M7";
   /** The statuses of the tenants it runs for (the per-task filter): `active`, and `suspended` where it applies. */
   readonly statuses: readonly FanOutStatus[];
   /** What it does, as architecture §6 says. */
@@ -190,6 +192,19 @@ export const OTA_SCHEDULES: readonly ScheduleDefinition[] = Object.freeze([
     statuses: ["active", "suspended"],
     description:
       "Erase the customers deleted (account.delete) 30 days less one hour and five minutes ago or more, so before their erasureDueBy, 100 per job, oldest deletion first, each in a transaction of its own: their checkouts, bookings and payments are detached (customer_id NULL, amounts and references kept; each booking gets a customer.erased event, so no e-mail verification attaches it again), the travellers, contacts and special requests of their checkouts that never became bookings are deleted and those checkouts' IP address and metadata cleared, their account e-mails lose the address and variables, their saved travellers, preferences, data exports, sessions, reset tokens, consents and identities are deleted, and so is the customer row (db README §7; account/erasure.service.ts)",
+  }),
+  schedule({
+    id: "supply.paid_unticketed_watch",
+    // Every 5 minutes, so a case opens at most 5 minutes after N; the daily alert is once per case and UTC day,
+    // whatever the pattern (OBE-175). The pattern is Proposed (lead), made after the owner's go for wave 77 and named
+    // in the wave's report, where the owner may change it.
+    pattern: "*/5 * * * *",
+    milestone: "M7",
+    // Captured money without a ticket is owed to the travellers of a suspended OTA too, and the watch reads the
+    // tenant's own rows only: it starts no supplier activity (OADR-0014 point 4).
+    statuses: ["active", "suspended"],
+    description:
+      "Mark the open case (SupplierOrdersRepository.markOpenCase, kind paid_unticketed) of each booking whose source tickets later and is paid from a supplier balance (by capability, never by supplier name) and that holds captured money without a ticket N minutes after the capture (N = 30, a named constant until the owner sets it), 100 per job, alert staff once per case and UTC day while it lasts, and keep the opening time of the tenant's oldest open case in the Redis sorted set opencases:oldest for the worker's readiness (bookings/paid-unticketed-watch.processor.ts)",
   }),
 ]);
 

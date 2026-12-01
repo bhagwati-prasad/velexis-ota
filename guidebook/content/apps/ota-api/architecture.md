@@ -49,7 +49,7 @@ components
 | `settings` | Markup and fee rules, storefront settings, pages, assets, templates | settings tables | API |
 | `provisioning` | [[ota-tenant-ops]] consumer, seeds, [[platform-tenant-events]] producer | whole schema (DDL as `velexis_provisioner`) | worker |
 | `jobs` | Schedulers, per-tenant [[fan-out]], retention; provides the [[queue-poller]], which since OBE-138 reads Amadeus through the tools class of `SupplyWorkerModule`, which `JobsModule` imports | many | worker |
-| `health` | `/health/live`, `/health/ready` | — | both |
+| `health` | `/health/live`, `/health/ready`; the worker's readiness adds its queues and, since OBE-175, `oldestOpenCaseSeconds` (from `opencases:oldest`) | — | both |
 
 Rules: a controller calls one service method; services own transactions; only `supply/adapters/amadeus`, `payments`,
 `notifications` and `documents` talk to the outside; `storefront` never depends on `settings` (a source scan,
@@ -445,6 +445,7 @@ after the owner's go for wave 76 and named in the wave's report, where the owner
 | Which suppliers each booking job serves, and the report of a booking of an unknown source | `repo:ota/docs/architecture-booking.md` §6; `repo:ota/backend/src/bookings/reconcile.processor.ts` (`reportUnknownSources`, OBE-126); `REGISTERED_SUPPLIERS` in `repo:ota/backend/src/supply/registry/supply-registry.ts` |
 | The supplier fence of the Amadeus retries and reconciliation (the CHECK `bookings_supplier_fence_ck` and the jobs' Amadeus predicates, OBE-145) | `repo:ota/backend/migrations/tenant/0010_add_booking_supplier_fence.sql`, `repo:ota/backend/src/bookings/ticketing.service.ts` (`dueBookingIds`), `repo:ota/backend/src/bookings/reconcile.service.ts` (`adoptStaleClaims`, `dueBookingIds`), `repo:ota/docs/data-model.md` §3.14 |
 | The orders of a source paid from a supplier balance: the write-aheads set once and the one writer of the open-case mark (`booking_supplier_orders`, OBE-168) | `repo:ota/backend/migrations/tenant/0011_add_booking_supplier_orders.sql`, `repo:ota/backend/src/bookings/supplier-orders.repository.ts` (`setOrderWriteAhead`, `setTicketingWriteAhead`, `markOpenCase`), `repo:ota/docs/data-model.md` §3.15 |
+| The watchdog of captured money without a ticket: open-case mark, daily alert, oldest open case in the readiness (`supply.paid_unticketed_watch`, OBE-175) | `repo:ota/backend/src/bookings/paid-unticketed-watch.processor.ts`, `repo:ota/backend/src/health/queue-age.ts`, `repo:deploy/scripts/healthcheck.sh` (`OPEN_CASE_AGE_MAX`) |
 | Ticketing retries and deadlines | `repo:ota/backend/src/bookings/ticketing.service.ts`, `repo:ota/backend/src/bookings/ticketing-schedule.ts` |
 | Reconciliation after a timeout | `repo:ota/backend/src/bookings/reconcile.service.ts`, `repo:ota/backend/src/console/review-closure.service.ts`, `repo:ota/backend/src/supply/adapters/amadeus/find-order-call.ts` |
 | Booking sync and schedule changes | `repo:ota/backend/src/bookings/booking-sync.service.ts`, `repo:ota/backend/src/bookings/order-diff.ts`, `repo:ota/backend/src/bookings/sync-schedule.ts`, `repo:ota/backend/src/supply/adapters/amadeus/read-order-call.ts` |

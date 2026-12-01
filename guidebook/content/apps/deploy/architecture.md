@@ -33,7 +33,7 @@ components
 | `repo:deploy/scripts/deploy.sh` | [[velexis-deploy]]: verify, snapshot, stage, migrate, report, switch, restart, [[automatic-rollback]], activate Caddy, prune |
 | `repo:deploy/scripts/pack-release.sh` | Builds the [[release-folder]] in CI with `RELEASE.json`, [[sha256sums]] and `caddy/bin/caddy` |
 | `repo:deploy/scripts/run-as.sh` | [[velexis-run]]: one-off command as a zone user, copying the installed unit's identity, env files and sandbox |
-| `repo:deploy/scripts/healthcheck.sh` | [[on-vm-health-check]] (readiness, jobs, disk, Redis memory, backup age, TLS expiry, [[payment-page-inventory]]) |
+| `repo:deploy/scripts/healthcheck.sh` | [[on-vm-health-check]] (readiness, jobs, the OTA worker's oldest open case, disk, Redis memory, backup age, TLS expiry, [[payment-page-inventory]]) |
 | `repo:deploy/scripts/alert.sh` | [[velexis-alert]]: `unit-failed <unit>` and `message <subject> <file>` over SMTP with curl (TLS required unless loopback) |
 | `repo:deploy/scripts/backup.sh`, `repo:deploy/scripts/restore.sh` | [[backup-set]] with [[age-encryption]] to the [[off-site-bucket]]; restores, [[restore-drill]] |
 | `repo:deploy/scripts/ship-logs.sh`, `repo:deploy/scripts/log-review.sh` | [[security-log-shipment]] and [[security-log-review]] |
@@ -288,7 +288,7 @@ Error tracking is not implemented yet (M6): neither backend reads `SENTRY_DSN` a
 | E2E schedule and projects | `repo:.github/workflows/e2e.yml`, `repo:tools/e2e/README.md` |
 | A unit's memory, heap, sandbox, env files, port | `repo:deploy/systemd` (`velexis-<app>.service`) |
 | Timer schedules | `repo:deploy/systemd/velexis-backup.timer`, `repo:deploy/systemd/velexis-healthcheck.timer`, `repo:deploy/systemd/velexis-ship-logs.timer`, `repo:deploy/systemd/velexis-log-review.timer`, `repo:deploy/systemd/velexis-egress-refresh.timer` |
-| Health check thresholds and checks | `repo:deploy/scripts/healthcheck.sh` (`DISK_MAX_PERCENT`, `BACKUP_MAX_AGE`, `FAILED_JOBS_MAX`, `QUEUE_AGE_MAX`, `TLS_MIN_SECONDS`) |
+| Health check thresholds and checks | `repo:deploy/scripts/healthcheck.sh` (`DISK_MAX_PERCENT`, `BACKUP_MAX_AGE`, `FAILED_JOBS_MAX`, `QUEUE_AGE_MAX`, `OPEN_CASE_AGE_MAX`, `TLS_MIN_SECONDS`) |
 | Alert e-mail format / SMTP handling | `repo:deploy/scripts/alert.sh`, `repo:deploy/env/alert.env.example` |
 | Backup contents, MANIFEST | `repo:deploy/scripts/backup.sh`; restore commands `repo:deploy/scripts/restore.sh` |
 | What security logs are shipped, alerts, summary | `repo:deploy/scripts/ship-logs.sh`, `repo:deploy/scripts/log-review.sh` |

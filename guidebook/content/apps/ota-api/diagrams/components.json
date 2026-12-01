@@ -160,7 +160,7 @@
       "label": "health",
       "group": "edge",
       "kind": "api",
-      "detail": "`src/health`: `/health/live`, `/health/ready` (postgres, redis; the worker's adds queue ages)."
+      "detail": "`src/health`: `/health/live`, `/health/ready` (postgres, redis; the worker's adds queue ages and, since OBE-175, the oldest open case's age)."
     }
   ],
   "edges": [

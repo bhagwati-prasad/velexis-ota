@@ -2,13 +2,20 @@
 // HealthController on PORT, the worker through HealthServer on HEALTH_PORT. deploy.sh polls /health/ready after every
 // restart (curl --max-time 3), so a readiness answer never takes longer than READINESS_TIMEOUT_MS. The worker's
 // readiness also reports its BullMQ queues (OBE-025, queue-age.ts), within QUEUE_REPORT_TIMEOUT_MS and in parallel with
-// the probes; the queues never make it unready.
+// the probes; the queues never make it unready. Since OBE-175 the same report gives the age of the oldest open case
+// (`oldestOpenCaseSeconds`), which never makes it unready either and is left out with the queues while they are unknown.
 import { Inject, Injectable, Optional, type OnApplicationShutdown } from "@nestjs/common";
 import { createPool } from "@velexis/db";
 import type { Logger } from "@velexis/logger";
 import { Redis } from "ioredis";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { HEALTH_QUEUE_AGES, QUEUE_REPORT_TIMEOUT_MS, type QueueAges, type QueueAgeSource } from "./queue-age";
+import {
+  HEALTH_QUEUE_AGES,
+  QUEUE_REPORT_TIMEOUT_MS,
+  type QueueAges,
+  type QueueAgeSource,
+  type WorkerReport,
+} from "./queue-age";
 
 /** The dependencies a process needs before it can serve: the names in the readiness answer. */
 export type DependencyName = "postgres" | "redis";
@@ -28,6 +35,11 @@ export interface ReadinessBody {
    * not answer them within QUEUE_REPORT_TIMEOUT_MS).
    */
   readonly queues?: QueueAges;
+  /**
+   * The age in seconds of the oldest open case, `null` when none is open (OBE-175): the worker's only, read with the
+   * queues and absent while they are unknown.
+   */
+  readonly oldestOpenCaseSeconds?: number | null;
 }
 
 export interface Readiness {
@@ -92,14 +104,24 @@ export class HealthService implements OnApplicationShutdown {
    * worker's queues are read meanwhile and added when they answered in time; they never change `ready`.
    */
   async ready(): Promise<Readiness> {
-    const [entries, queues] = await Promise.all([
+    const [entries, report] = await Promise.all([
       Promise.all(this.probes.map(async (probe) => [probe.name, await this.checkOne(probe)] as const)),
       this.readQueues(),
     ]);
     const checks = Object.fromEntries(entries) as Record<DependencyName, DependencyStatus>;
     const ready = entries.every(([, status]) => status === "ok");
     const status = ready ? "ok" : "unavailable";
-    return { ready, body: queues === undefined ? { status, checks } : { status, checks, queues } };
+    if (report === undefined) {
+      return { ready, body: { status, checks } };
+    }
+    const { queues, oldestOpenCaseSeconds } = report;
+    return {
+      ready,
+      body:
+        oldestOpenCaseSeconds === undefined
+          ? { status, checks, queues }
+          : { status, checks, queues, oldestOpenCaseSeconds },
+    };
   }
 
   private async checkOne(probe: DependencyProbe): Promise<DependencyStatus> {
@@ -119,13 +141,16 @@ export class HealthService implements OnApplicationShutdown {
     }
   }
 
-  /** The worker's queues, or `undefined` in the API and while they are unknown (logged, without job data). */
-  private async readQueues(): Promise<QueueAges | undefined> {
+  /**
+   * The worker's queues and oldest open case, or `undefined` in the API and while they are unknown (logged, without
+   * job data).
+   */
+  private async readQueues(): Promise<WorkerReport | undefined> {
     if (this.queueAges === undefined) {
       return undefined;
     }
     try {
-      const outcome = await within(this.queueAges.read(), QUEUE_REPORT_TIMEOUT_MS);
+      const outcome = await within(this.queueAges.report(), QUEUE_REPORT_TIMEOUT_MS);
       if (outcome.timedOut) {
         this.logger.warn({ part: "queues", status: "timeout" }, "health.queues_unknown");
         return undefined;

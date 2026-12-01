@@ -9,6 +9,7 @@ import { Queue, UnrecoverableError, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { BULLMQ_PREFIX, OTA_QUEUE, OTA_QUEUES } from "../../../src/common/queues/queue-names";
+import { redisKeys } from "../../../src/common/redis/redis.keys";
 import { createQueueAgeReport, FAILED_WINDOW_MS } from "../../../src/health/queue-age";
 import { startApi } from "../../../src/main";
 import { startWorker, type RunningWorker } from "../../../src/worker";
@@ -78,12 +79,18 @@ describe("GET /health/ready", () => {
       cache: "no-store",
       body: { status: "ok", checks: { postgres: "ok", redis: "ok" } },
     });
-    // The worker's answer adds its queues (OBE-025): every OTA queue, whatever jobs this shared database holds.
+    // The worker's answer adds its queues (OBE-025): every OTA queue, whatever jobs this shared database holds; and
+    // the age of the oldest open case (OBE-175), none in this database.
     const ready = await get(WORKER_HEALTH_PORT, "/health/ready");
     expect(ready).toEqual({
       status: 200,
       cache: "no-store",
-      body: { status: "ok", checks: { postgres: "ok", redis: "ok" }, queues: expect.any(Object) },
+      body: {
+        status: "ok",
+        checks: { postgres: "ok", redis: "ok" },
+        queues: expect.any(Object),
+        oldestOpenCaseSeconds: null,
+      },
     });
     expect(Object.keys((ready.body as { queues: object }).queues)).toEqual([...OTA_QUEUES]);
     expect(checker.check("healthReady", ready)).toEqual([]);
@@ -252,6 +259,44 @@ describe("the worker's queues in /health/ready (OBE-025)", () => {
       expect(sink.text()).not.toContain("health.queues_unknown");
     } finally {
       await documents.close();
+    }
+  });
+
+  it("[OBE-175 AC3] reports the age of the oldest open case from opencases:oldest, with 200, and null without one", async () => {
+    // Two tenants' oldest open cases, as the watchdog keeps them (the member is the tenant id, the score its opening
+    // time): the readiness reports the older one, in whole seconds.
+    const key = redisKeys.openCases();
+    const now = Date.now();
+    await redis.client.zadd(key.key, now - 26 * 60 * 60_000, "ten_01M4T9HVE0355QAKGD2AVSQWH1");
+    await redis.client.zadd(key.key, now - 60_000, "ten_01M4T9HVE0355QAKGD2AVSQWH2");
+    await redis.client.expire(key.key, key.ttlSeconds);
+    try {
+      const sink = new MemorySink();
+      useNextApplicationLoggerOutsideRequests();
+      const worker = await startWorker({
+        env: { ...services.worker, REDIS_URL: redis.url },
+        logDestination: sink,
+      });
+      if (worker === undefined) {
+        throw new Error(`the worker did not start:\n${sink.text()}`);
+      }
+      cleanups.push(() => worker.app.close());
+
+      const ready = await get(WORKER_HEALTH_PORT, "/health/ready");
+
+      expect(ready).toMatchObject({ status: 200, body: { status: "ok" } });
+      const age = (ready.body as { oldestOpenCaseSeconds: number }).oldestOpenCaseSeconds;
+      expect(age).toBeGreaterThanOrEqual(26 * 60 * 60);
+      expect(age).toBeLessThan(26 * 60 * 60 + 60);
+      expect(checker.check("healthReady", ready)).toEqual([]);
+
+      await redis.client.del(key.key);
+      await expect(get(WORKER_HEALTH_PORT, "/health/ready")).resolves.toMatchObject({
+        status: 200,
+        body: { oldestOpenCaseSeconds: null },
+      });
+    } finally {
+      await redis.client.del(key.key);
     }
   });
 

@@ -11,6 +11,7 @@ import {
   type DependencyProbe,
   type ProbeLogger,
 } from "./health.service";
+import type { QueueAgeSource, WorkerReport } from "./queue-age";
 
 interface FakeProbe extends DependencyProbe {
   readonly closed: () => number;
@@ -65,6 +66,36 @@ describe("HealthService", () => {
       body: { status: "ok", checks: { postgres: "ok", redis: "ok" } },
     });
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("adds the worker's queues and the age of its oldest open case to the answer, ready or not (OBE-175)", async () => {
+    const queues = {} as WorkerReport["queues"];
+    const source: QueueAgeSource = {
+      read: () => Promise.resolve(queues),
+      report: () => Promise.resolve({ queues, oldestOpenCaseSeconds: 86_401 }),
+      close: up,
+    };
+    const warn = vi.fn();
+    const logger = { warn } as unknown as PinoLogger;
+
+    await expect(
+      new HealthService([probe("postgres", up), probe("redis", up)], logger, source).ready(),
+    ).resolves.toEqual({
+      ready: true,
+      body: { status: "ok", checks: { postgres: "ok", redis: "ok" }, queues, oldestOpenCaseSeconds: 86_401 },
+    });
+    // However old the case, the answer depends on the dependencies only.
+    await expect(
+      new HealthService([probe("postgres", up), probe("redis", refused)], logger, source).ready(),
+    ).resolves.toEqual({
+      ready: false,
+      body: {
+        status: "unavailable",
+        checks: { postgres: "ok", redis: "down" },
+        queues,
+        oldestOpenCaseSeconds: 86_401,
+      },
+    });
   });
 
   it("is not ready and names redis when Redis refuses the connection [OBE-001 AC2]", async () => {

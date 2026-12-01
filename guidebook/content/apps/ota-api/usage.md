@@ -52,7 +52,7 @@ command: pnpm stub:amadeus
 command: pnpm --filter @velexis/platform-backend dev:seed && pnpm --filter @velexis/ota-backend dev:seed
 command: pnpm --filter @velexis/ota-backend dev
 url: http://localhost:4000/health/ready
-expect: {"status":"ok","checks":{"postgres":"ok","redis":"ok"}}; http://127.0.0.1:4001/health/ready adds the queues
+expect: {"status":"ok","checks":{"postgres":"ok","redis":"ok"}}; http://127.0.0.1:4001/health/ready adds the queues and `oldestOpenCaseSeconds`
 ```
 
 Seeded data (development only):
@@ -241,6 +241,7 @@ it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
 | `bookings.reconcile_scan` | 1 min | Adopt stale claims (>2 min), run `booking.reconcile` for bookings with `reconcile_until`, re-add lost cancellation checks; since OBE-126 report each booking of an unknown supply source that is not final (error log `bookings.unknown_source`, one staff alert per booking and UTC day) |
 | `notifications.sweep` | 1 min | `notify` for tenants with due outbox rows |
 | `ticketing.scan` | 5 min | `ticketing.issue` for due retries and for abandoned `in_progress` claims |
+| `supply.paid_unticketed_watch` | 5 min | Since OBE-175 (M7), active and suspended tenants: a booking of a source that tickets later and is paid from a supplier balance (by capability) with captured money and no ticket 30 minutes (N, a named constant until the owner sets it) after the capture gets its open-case mark (`markOpenCase`) and one staff alert per UTC day; the tenant's oldest open case goes to `opencases:oldest`, which the worker's readiness reports as `oldestOpenCaseSeconds` |
 | `refunds.sweep` | 5 min | Re-queue refunds still `pending` 5 min after their request |
 | `bookings.sync_scan` | 10 min | [[booking-sync]]: the 20 oldest active bookings with an order whose trip is not over, not synced for 6 h (1 h in the 24 h before the ticketing deadline) nor claimed for 30 min |
 | `offers.purge` | 15 min | Delete ≤ 500 expired searches (cascade) not backing a checkout |

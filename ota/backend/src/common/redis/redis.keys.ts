@@ -116,6 +116,13 @@ export const SUPPORT_HANDOFF_TTL_SECONDS = MINUTE;
 export const SUPPORT_SESSION_TTL_SECONDS = 15 * MINUTE;
 /** Last use of an API key, flushed by the platform worker every 5 minutes. */
 export const API_KEY_USED_TTL_SECONDS = DAY;
+/**
+ * The opening times of the tenants' oldest open cases (OBE-175, `opencases:oldest`): every run of the watchdog
+ * `supply.paid_unticketed_watch` (every 5 minutes) writes it again with this lifetime, so it ends a day after the last
+ * run. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may
+ * change it.
+ */
+export const OPEN_CASES_TTL_SECONDS = DAY;
 
 // ---- Parts -------------------------------------------------------------------------------------------------------
 
@@ -497,6 +504,17 @@ export const redisKeys = Object.freeze({
   supportSession: builder("shared", "support:session:<sha256>", (tokenSha256: string) => ({
     segments: ["support", "session", part("supportSession", "tokenSha256", "sha256", tokenSha256)],
     ttlSeconds: SUPPORT_SESSION_TTL_SECONDS,
+  })),
+  /**
+   * `opencases:oldest`: one sorted set for every tenant (OBE-175): the member is a tenant id, its score the opening time
+   * (epoch ms) of the tenant's oldest open case; a tenant without an open case has no member. No booking data. The
+   * watchdog `supply.paid_unticketed_watch` writes it; the worker's readiness reads its first member
+   * (health/queue-age.ts). The key's text is Proposed (lead), made after the owner's go for wave 77 and named in the
+   * wave's report, where the owner may change it.
+   */
+  openCases: builder("shared", "opencases:oldest", () => ({
+    segments: ["opencases", "oldest"],
+    ttlSeconds: OPEN_CASES_TTL_SECONDS,
   })),
   /** `apikey:used:<keyId>`: `{at, ip}` of a key's last use, flushed by the platform worker. */
   apiKeyUsed: builder("shared", "apikey:used:<keyId>", (keyId: string) => ({

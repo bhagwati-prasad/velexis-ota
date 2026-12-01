@@ -3267,7 +3267,7 @@ export interface paths {
          *
          *     **Local only.** Caddy blocks `/health/ready` publicly (and `/api/health/ready` on the storefront hosts). The API answers it without a credential only on a direct loopback connection (the socket peer is loopback and neither `X-Forwarded-For` nor `X-Forwarded-Host` is present, OADR-0009 rule 1.2); any other request without a credential answers `401 INVALID_API_KEY`, and a credential sent anyway is checked as on every route, with the answers healthLive lists (`400`, `401`, `403 ORIGIN_NOT_ALLOWED`, and `503 SERVICE_UNAVAILABLE` with the error envelope instead of the readiness body when the key cannot be looked up). Never cached (`Cache-Control: no-store`) and never logged per request.
          *
-         *     **Worker.** The worker serves the same paths and answers on `127.0.0.1:HEALTH_PORT` (no Nest pipeline). From OBE-025 (M2) its readiness also reports the BullMQ queues in `queues`: per queue the waiting jobs, the age of the oldest one and the jobs failed in the last hour. Old jobs do not make it unready: the on-VM check decides the alert threshold. The queues are read in parallel with the checks, within 1 second: when Redis refuses or does not answer them in time, `queues` is left out (the queue part is unknown) and the answer is not delayed.
+         *     **Worker.** The worker serves the same paths and answers on `127.0.0.1:HEALTH_PORT` (no Nest pipeline). From OBE-025 (M2) its readiness also reports the BullMQ queues in `queues`: per queue the waiting jobs, the age of the oldest one and the jobs failed in the last hour. Old jobs do not make it unready: the on-VM check decides the alert threshold. The queues are read in parallel with the checks, within 1 second: when Redis refuses or does not answer them in time, `queues` is left out (the queue part is unknown) and the answer is not delayed. From OBE-175 (M7) the same read also gives `oldestOpenCaseSeconds`: the age of the oldest open case (captured money without a ticket, which the watchdog `supply.paid_unticketed_watch` marks), over every tenant, `null` when no case is open. It is left out with `queues`, and an old case does not make the worker unready either: the on-VM check decides the alert threshold.
          */
         get: operations["healthReady"];
         put?: never;
@@ -13665,6 +13665,8 @@ export interface components {
             queues?: {
                 [key: string]: components["schemas"]["HealthQueue"];
             };
+            /** @description The worker's health port only, from OBE-175 (M7): the age in seconds of the oldest open case, over every tenant, at the time of the answer; `null` when no case is open. An open case is a booking of a source that tickets later and is paid from a supplier balance, with captured money and no ticket N minutes after the capture (the watchdog `supply.paid_unticketed_watch`; N is a named constant of 30 minutes until the owner sets it). Read with `queues`: the API's readiness has none, and the worker's has none while the queues are unknown. It never makes the answer `503`. */
+            oldestOpenCaseSeconds?: number | null;
         };
         /**
          * @description `ok`: it answered; `timeout`: no answer within 2 seconds; `down`: refused, reset or failed.

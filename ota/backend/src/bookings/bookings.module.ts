@@ -62,6 +62,11 @@
 // the orders of a source paid from a supplier balance with their write-aheads and the one writer of the open-case mark:
 // its callers run in both processes (the checkout's completion in the API, the follow-up, deadline and watchdog jobs in
 // the worker). A plain provider without state, like the other repositories here.
+//
+// Since OBE-175 `BookingsWorkerModule` also provides the `supply.paid_unticketed_watch` handler
+// (paid-unticketed-watch.processor.ts, `@TenantJob`, found by the jobs module's runner): it reads the source's
+// capability through the worker's engine, marks cases through SupplierOrdersRepository.markOpenCase, alerts through
+// StaffAlerts and keeps the oldest open case in Redis (the global RedisModule's client).
 import { Module } from "@nestjs/common";
 import { AmadeusModule, AmadeusWorkerModule } from "../supply/adapters/amadeus/amadeus.module";
 import { SupplyEngineModule, SupplyEngineWorkerModule } from "../supply/engine/supply-engine.module";
@@ -100,6 +105,7 @@ import { CustomerBookingsService } from "./customer-bookings.service";
 import { GuestAccessRepository, GuestAccessService, LookupAttempts } from "./guest-access.service";
 import { LookupController } from "./lookup.controller";
 import { BookingTravelerDocuments, bookingsKeyProvider, OrderRecorder } from "./order-recorder";
+import { PaidUnticketedWatchProcessor } from "./paid-unticketed-watch.processor";
 import { ReconcileProcessor, ReconcileScan } from "./reconcile.processor";
 import { ReconcileRepository, ReconcileService } from "./reconcile.service";
 import { TicketingProcessor, TicketingScan } from "./ticketing.processor";
@@ -200,6 +206,8 @@ export class BookingsModule {}
     // The staff alerts of the reconciliation and the sync (FIX-W27-SYNC).
     StaffAlerts,
     workerStaffAlertOptions,
+    // The watchdog of captured money without a ticket (OBE-175).
+    PaidUnticketedWatchProcessor,
     // The check of a cancellation whose DELETE got no answer (OBE-049).
     CancellationRepository,
     CancellationRecorder,

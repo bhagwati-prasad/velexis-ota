@@ -373,6 +373,8 @@ const readiness = (port) => ({
   status: "ok",
   checks: { postgres: "ok", redis: "ok" },
   ...(QUEUES[port] === undefined ? {} : { queues: QUEUES[port] }),
+  // The OTA worker's oldest open case (OBE-175): none open.
+  ...(port === "4001" ? { oldestOpenCaseSeconds: null } : {}),
 });
 
 let listening = 0;
@@ -586,7 +588,8 @@ queues_body() { # payments-failed payments-oldest stripe-failed stripe-oldest ->
 
 ALL_IDS=(ready-velexis-platform-worker ready-velexis-ota-worker ready-velexis-platform-api ready-velexis-ota-api
   ready-velexis-portal ready-velexis-platform-admin ready-velexis-ota-admin failed-jobs-velexis-platform-worker
-  queue-age-velexis-platform-worker failed-jobs-velexis-ota-worker queue-age-velexis-ota-worker disk-root
+  queue-age-velexis-platform-worker failed-jobs-velexis-ota-worker queue-age-velexis-ota-worker
+  open-case-age-velexis-ota-worker disk-root
   disk-var-lib-postgresql redis-memory backup-age tls-platform.example.com tls-admin.platform.example.com
   tls-api.platform.example.com tls-admin.ota.example.com tls-api.ota.example.com tls-demo.ota.example.com
   payment-inventory payment-page-checkout-pay-card payment-page-checkout-pay-airline)
@@ -863,6 +866,52 @@ check "the platform worker's queues in the same shape: 21 failures in the hour a
 set_health 3101 default
 run_hc
 check "and recover once [FIX-W46-PLATFORM AC4]" recovered "failed jobs of velexis-platform-worker"
+
+# ---- 5b. the oldest open case of the OTA worker (OBE-175) ----------------------------------------------------------
+step "5b. the oldest open case of the OTA worker"
+open_case_body() { # oldestOpenCaseSeconds -> the OTA worker's readiness body with its queues and that member
+  jq -cn --argjson age "$1" '{status: "ok", checks: {postgres: "ok", redis: "ok"}, queues: {
+    "ota-payments": {waiting: 0, oldestWaitingSeconds: null, failedLastHour: 0}}, oldestOpenCaseSeconds: $age}'
+}
+check "the clean pass checked the OTA worker's open cases: none open is ok [OBE-175 AC3]" state_is open-case-age-velexis-ota-worker ok
+set_health 4001 200 "$(open_case_body 86400)"
+run_hc
+check "a case open exactly 24 hours (H) is within the limit: no alert [OBE-175 AC3]" quiet_run
+set_health 4001 200 "$(open_case_body 86401)"
+run_hc
+open_case_alerted() {
+  failed_once "open cases of velexis-ota-worker: a case of velexis-ota-worker (captured money without a ticket) has been open for 86401 s (more than 24 hours)" &&
+    state_is open-case-age-velexis-ota-worker fail && not body_has "ota-payments"
+}
+check "a case open more than 24 hours: one alert, the readiness still 200 and the queues fine [OBE-175 AC3]" open_case_alerted
+run_hc
+check "and only once while it stays open [OBE-175 AC3]" quiet_run
+set_health 4001 200 '{"status":"ok","checks":{"postgres":"ok","redis":"ok"}}'
+run_hc
+open_case_unknown() { quiet_run && state_is open-case-age-velexis-ota-worker fail; }
+check "a readiness without the member (unknown with the queues) is not checked: no recovery, the state stays fail [OBE-175 AC3]" \
+  open_case_unknown
+set_health 4001 200 "$(open_case_body '"x"')"
+run_hc
+check "a member that is not a number of seconds cannot be read: the state stays fail, no new alert [OBE-175 AC3]" \
+  open_case_unknown
+set_health 4001 200 "$(open_case_body null)"
+run_hc
+check "no open case: one recovery [OBE-175 AC3]" recovered "open cases of velexis-ota-worker"
+set_health 4001 200 "$(open_case_body 172800)"
+set_health 3101 200 "$(jq -cn '{status: "ok", checks: {postgres: "ok", redis: "ok"}, queues: {
+  "platform-emails": {waiting: 0, oldestWaitingSeconds: null, failedLastHour: 0}}}')"
+run_hc
+platform_has_no_open_cases() {
+  alerts_are 1 && alert_has "health check failed: open cases of velexis-ota-worker" &&
+    not out_has "open-case-age-velexis-platform-worker" && test ! -e "$HCSTATE/open-case-age-velexis-platform-worker.state"
+}
+check "the platform worker's readiness has no such member: only the OTA worker's open cases are checked [OBE-175 AC3]" \
+  platform_has_no_open_cases
+set_health 3101 default
+set_health 4001 default
+run_hc
+check "and recovers once [OBE-175 AC3]" recovered "open cases of velexis-ota-worker"
 
 # ---- 6. Redis memory, backup age, TLS expiry -----------------------------------------------------------------------
 step "6. Redis memory, backup age and TLS expiry"

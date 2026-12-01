@@ -2696,7 +2696,7 @@
     "term": "On-VM health check",
     "aliases": ["velexis-healthcheck", "healthcheck.sh"],
     "category": "operations",
-    "definition": "`velexis-healthcheck.timer` runs `healthcheck.sh` every 5 minutes on the VM: unit readiness, failed and waiting jobs, disk, Redis memory (at most 70 % of `maxmemory`), backup age, TLS expiry and, once a day, the live payment pages against the [[payment-page-inventory]]. It mails once through [[velexis-alert]] when a check fails and once when it recovers.",
+    "definition": "`velexis-healthcheck.timer` runs `healthcheck.sh` every 5 minutes on the VM: unit readiness, failed and waiting jobs, the OTA worker's oldest open case (captured money without a ticket, at most 24 hours, H, a named constant until the owner sets it), disk, Redis memory (at most 70 % of `maxmemory`), backup age, TLS expiry and, once a day, the live payment pages against the [[payment-page-inventory]]. It mails once through [[velexis-alert]] when a check fails and once when it recovers.",
     "apps": ["deploy"],
     "related": [
       "velexis-alert",

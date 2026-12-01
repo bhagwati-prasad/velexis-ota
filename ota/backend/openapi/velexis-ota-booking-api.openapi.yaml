@@ -21465,6 +21465,10 @@ paths:
         the oldest one and the jobs failed in the last hour. Old jobs do not make it unready: the on-VM check decides
         the alert threshold. The queues are read in parallel with the checks, within 1 second: when Redis refuses or
         does not answer them in time, `queues` is left out (the queue part is unknown) and the answer is not delayed.
+        From OBE-175 (M7) the same read also gives `oldestOpenCaseSeconds`: the age of the oldest open case (captured
+        money without a ticket, which the watchdog `supply.paid_unticketed_watch` marks), over every tenant, `null`
+        when no case is open. It is left out with `queues`, and an old case does not make the worker unready either:
+        the on-VM check decides the alert threshold.
       tags:
         - Internal
       security: []
@@ -21516,6 +21520,7 @@ paths:
                         waiting: 0
                         oldestWaitingSeconds: null
                         failedLastHour: 0
+                    oldestOpenCaseSeconds: null
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -47080,6 +47085,18 @@ components:
             The worker's health port only, from OBE-025 (M2): every OTA queue by name (`ota-payments`,
             `ota-stripe-events`, …). The API's readiness has no `queues`; the worker's has none while the queues are
             unknown (Redis did not answer them within 1 second).
+        oldestOpenCaseSeconds:
+          type:
+            - integer
+            - 'null'
+          minimum: 0
+          description: >-
+            The worker's health port only, from OBE-175 (M7): the age in seconds of the oldest open case, over every
+            tenant, at the time of the answer; `null` when no case is open. An open case is a booking of a source that
+            tickets later and is paid from a supplier balance, with captured money and no ticket N minutes after the
+            capture (the watchdog `supply.paid_unticketed_watch`; N is a named constant of 30 minutes until the owner
+            sets it). Read with `queues`: the API's readiness has none, and the worker's has none while the queues are
+            unknown. It never makes the answer `503`.
     HealthDependencyStatus:
       type: string
       enum:

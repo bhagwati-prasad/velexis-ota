@@ -17,6 +17,12 @@
 #                         the last hour, over all its queues. A readiness without `queues` (Redis did not answer the
 #                         queue report) is skipped: unknown, never "no failures".
 #   queue-age-<unit>      the same worker has no queue whose oldest waiting job has waited more than 10 minutes.
+#   open-case-age-<unit>  a worker whose readiness has `oldestOpenCaseSeconds` (the OTA worker since OBE-175) has no open
+#                         case (captured money without a ticket, which the watchdog supply.paid_unticketed_watch marks)
+#                         older than OPEN_CASE_AGE_MAX, H: 24 hours, a named constant until the owner sets H. A readiness
+#                         without the member (unknown with the queues, or a worker without it) is not checked; `null`
+#                         (no open case) passes. The check's id, label and problem text are Proposed (lead), made after
+#                         the owner's go for wave 77 and named in the wave's report, where the owner may change it.
 #   disk-<path>           `/` and `/var/lib/postgresql` are at most 80 % full (each file system once).
 #   redis-memory          Redis `used_memory` is at most 70 % of `maxmemory` (password from .provision-secrets, given to
 #                         redis-cli in its environment, never on a command line; no answer within 10 s fails).
@@ -106,6 +112,10 @@ REDIS_MAX_PERCENT=70
 BACKUP_MAX_AGE=$((26 * 3600))
 FAILED_JOBS_MAX=20
 QUEUE_AGE_MAX=600
+# H (multi-supplier plan A32; OBE-175): an open case may be this old before the check alerts. A named constant of 24
+# hours until the owner sets H (plan §8; OADR-0020 item 7, proposed). The variable's name is Proposed (lead), made after
+# the owner's go for wave 77 and named in the wave's report, where the owner may change it.
+OPEN_CASE_AGE_MAX=$((24 * 3600))
 TLS_MIN_SECONDS=$((14 * 86400))
 # Time limits, so that a service that accepts connections but never answers cannot hold the run past the unit's
 # TimeoutStartSec (4 min): 7 health ports x 5 s, Redis 10 s, 6 TLS hosts x 15 s and the storefront 20 s at most, as a
@@ -272,6 +282,21 @@ check_queues() { # unit readiness-body
   end_check
 }
 
+check_open_cases() { # unit readiness-body (a body with `oldestOpenCaseSeconds`)
+  local unit="$1" body="$2" age
+  age="$(jq -r '.oldestOpenCaseSeconds | if . == null then "none" elif (type == "number" and . >= 0) then floor else "?" end' \
+    "$body" 2>/dev/null || echo "?")"
+  begin_check "open-case-age-$unit" "open cases of $unit"
+  if [ "$age" = none ]; then
+    :
+  elif ! [[ "$age" =~ ^[0-9]+$ ]]; then
+    problem "the oldest open case in $unit's readiness cannot be read"
+  elif [ "$age" -gt "$OPEN_CASE_AGE_MAX" ]; then
+    problem "a case of $unit (captured money without a ticket) has been open for $age s (more than $((OPEN_CASE_AGE_MAX / 3600)) hours)"
+  fi
+  end_check
+}
+
 clean_lines() { # text -> the text with only printable characters per line, at most 40 lines
   printf '%s\n' "$1" | head -n 40 | while IFS= read -r line; do clean "$line"; echo; done | sed '/^$/d'
 }
@@ -302,6 +327,9 @@ check_units() {
       check_queues "$unit" "$body"
     elif [ "${unit%-worker}" != "$unit" ]; then
       skip_check "failed-jobs-$unit, queue-age-$unit" "its readiness lists no queues (unknown, or a worker without a queue report)"
+    fi
+    if [ -s "$body" ] && jq -e 'has("oldestOpenCaseSeconds")' "$body" >/dev/null 2>&1; then
+      check_open_cases "$unit" "$body"
     fi
   done
 }

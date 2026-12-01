@@ -21,6 +21,16 @@
 //     columns themselves; OBE-198 later inserts its case row here, in the same transaction.
 // The other columns (the order number, the hold end, the order pricing, the capture deadline, the debits and the
 // supplier's last status) get their writers with the tasks that use them (OBE-169 to OBE-175).
+//
+// 2026-12-01 (OBE-175): the reads of the watchdog `supply.paid_unticketed_watch` (paid-unticketed-watch.processor.ts):
+// the suppliers of the flight orders whose booking holds captured money without a ticket (`paidUnticketedSuppliers`),
+// those orders of the suppliers the watch follows (`paidUnticketedOrders`), and the opening time of the oldest open
+// case among them (`oldestOpenCase`). Captured money without a ticket: the booking is not `ticketed`, and one of its
+// payments is captured and not refunded in full (`captured_at` set, `amount_captured` above `amount_refunded`); its
+// capture time is the earliest such `captured_at`. A ticket (status `ticketed`) or a full refund ends it. They read;
+// the watch still marks a case only through `markOpenCase`. Proposed (lead), made after the owner's go for wave 77 and
+// named in the wave's report, where the owner may change it: the three methods, their names, and this reading of
+// "captured money without a ticket" (a partly ticketed or cancelled booking with captured money counts).
 import { Injectable } from "@nestjs/common";
 import { sql } from "@velexis/db";
 import { newId } from "../common/ids";
@@ -88,6 +98,43 @@ export interface OpenCaseMark {
   readonly openedAt: Date;
   readonly lastAlertAt: Date;
 }
+
+/** A flight order whose booking holds captured money without a ticket (OBE-175's watch). */
+export interface PaidUnticketedOrder {
+  readonly orderId: string;
+  readonly bookingId: string;
+  /** The booking's reference, for the staff alert. */
+  readonly reference: string;
+  /** The booking's source (`bookings.supplier`, `bookings.supply_id`). */
+  readonly supplier: string;
+  readonly supplyId: string | null;
+  /** The earliest capture of the booking's payments that are captured and not refunded in full. */
+  readonly capturedAt: Date;
+  readonly openCaseOpenedAt: Date | null;
+  readonly openCaseLastAlertAt: Date | null;
+}
+
+/** Which of the orders `paidUnticketedOrders` answers. */
+export interface PaidUnticketedQuery {
+  /** The booking suppliers the watch follows (by capability); none answers nothing. */
+  readonly suppliers: readonly string[];
+  /** Captured at this time or before: N minutes before the watch's run. */
+  readonly capturedBy: Date;
+  /** Only orders without an alert since this time (the start of the run's UTC day). */
+  readonly notAlertedSince: Date;
+  /** This one order only (the re-check under the lock), or every order. */
+  readonly orderId?: string | undefined;
+  readonly limit: number;
+}
+
+/**
+ * The earliest capture of booking `b`'s payments that are captured and not refunded in full; NULL when it has none.
+ * A correlated subquery on `payments`, whose `booking_id` the reference SQL indexes.
+ */
+const capturedAtOf = sql<Date | null>`(
+  SELECT min(p.captured_at) FROM payments p
+  WHERE p.booking_id = b.id AND p.captured_at IS NOT NULL AND p.amount_captured > p.amount_refunded
+)`;
 
 /** `markOpenCase` got an order id that the tenant's schema does not hold. */
 export class SupplierOrderNotFoundError extends Error {
@@ -216,6 +263,92 @@ export class SupplierOrdersRepository {
       openedAt: after.openedAt ?? mark.at,
       lastAlertAt: after.lastAlertAt ?? mark.at,
     };
+  }
+
+  /**
+   * The suppliers (`bookings.supplier`) of the flight orders whose booking holds captured money without a ticket,
+   * captured at `capturedBy` or before (see the file header), in order; the watch keeps those it follows by capability.
+   */
+  async paidUnticketedSuppliers(trx: TenantTransaction, capturedBy: Date): Promise<string[]> {
+    const rows = await this.paidUnticketed(trx, capturedBy)
+      .select("b.supplier as supplier")
+      .distinct()
+      .orderBy("b.supplier")
+      .execute();
+    return rows.map((row) => row.supplier);
+  }
+
+  /**
+   * At most `query.limit` flight orders whose booking of one of `query.suppliers` holds captured money without a
+   * ticket, captured at `query.capturedBy` or before, and not alerted since `query.notAlertedSince`: the oldest capture
+   * first. Read without a lock; the watch locks and asks again for one order (`query.orderId`) before it marks it.
+   */
+  async paidUnticketedOrders(
+    trx: TenantTransaction,
+    query: PaidUnticketedQuery,
+  ): Promise<PaidUnticketedOrder[]> {
+    if (query.suppliers.length === 0) {
+      return [];
+    }
+    let select = this.paidUnticketed(trx, query.capturedBy)
+      .where("b.supplier", "in", [...query.suppliers])
+      .where((eb) =>
+        eb.or([
+          eb("o.open_case_last_alert_at", "is", null),
+          eb("o.open_case_last_alert_at", "<", query.notAlertedSince),
+        ]),
+      );
+    if (query.orderId !== undefined) {
+      select = select.where("o.id", "=", query.orderId);
+    }
+    const rows = await select
+      .select([
+        "o.id as orderId",
+        "b.id as bookingId",
+        "b.reference as reference",
+        "b.supplier as supplier",
+        "b.supply_id as supplyId",
+        capturedAtOf.as("capturedAt"),
+        "o.open_case_opened_at as openCaseOpenedAt",
+        "o.open_case_last_alert_at as openCaseLastAlertAt",
+      ])
+      .orderBy(capturedAtOf)
+      .orderBy("o.id")
+      .limit(query.limit)
+      .execute();
+    return rows.map((row) => ({ ...row, capturedAt: row.capturedAt ?? query.capturedBy }));
+  }
+
+  /**
+   * The opening time of the oldest open case among the flight orders whose booking of one of `suppliers` still holds
+   * captured money without a ticket; null when there is none. A case whose booking got its ticket or a full refund is
+   * left out: it is no longer open, though its mark stays (no function clears it yet).
+   */
+  async oldestOpenCase(trx: TenantTransaction, suppliers: readonly string[]): Promise<Date | null> {
+    if (suppliers.length === 0) {
+      return null;
+    }
+    const row = await trx
+      .selectFrom("booking_supplier_orders as o")
+      .innerJoin("bookings as b", "b.id", "o.booking_id")
+      .where("o.kind", "=", "flight")
+      .where("b.status", "<>", "ticketed")
+      .where("b.supplier", "in", [...suppliers])
+      .where("o.open_case_opened_at", "is not", null)
+      .where(sql<boolean>`${capturedAtOf} IS NOT NULL`)
+      .select(sql<Date | null>`min(o.open_case_opened_at)`.as("oldest"))
+      .executeTakeFirst();
+    return row?.oldest ?? null;
+  }
+
+  /** The flight orders whose booking holds captured money without a ticket, captured at `capturedBy` or before. */
+  private paidUnticketed(trx: TenantTransaction, capturedBy: Date) {
+    return trx
+      .selectFrom("booking_supplier_orders as o")
+      .innerJoin("bookings as b", "b.id", "o.booking_id")
+      .where("o.kind", "=", "flight")
+      .where("b.status", "<>", "ticketed")
+      .where(sql<boolean>`${capturedAtOf} <= ${capturedBy}`);
   }
 
   private select(trx: TenantTransaction) {

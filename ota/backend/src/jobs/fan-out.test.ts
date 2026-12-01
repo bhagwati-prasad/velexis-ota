@@ -68,6 +68,7 @@ const RETENTION = "retention.daily";
 const POLL = "queues.poll";
 /** The erasure of deleted customers of OBE-087. */
 const ERASE = "customers.erase";
+const PAID_UNTICKETED = "supply.paid_unticketed_watch";
 const ALPHA = "ten_01JALPHA0000000000000000AA";
 const BETA = "ten_01JBETA00000000000000000BB";
 /** The 15-minute iteration of the tests: 2026-01-15T10:15:00Z (FakeClock's day). */
@@ -242,6 +243,7 @@ describe("the schedules", () => {
       RETENTION,
       POLL,
       ERASE,
+      PAID_UNTICKETED,
     ]);
     expect(purgeSchedule()).toMatchObject({
       pattern: "*/15 * * * *",
@@ -309,6 +311,14 @@ describe("the schedules", () => {
     expect(scheduleById(ERASE)).toMatchObject({
       pattern: "50 * * * *",
       milestone: "M6",
+      statuses: ["active", "suspended"],
+    });
+    // OBE-175: the watchdog of captured money without a ticket every 5 minutes, a scheduler of its own and the first
+    // schedule of M7 (the lead's ruling S15), for suspended tenants too: the travellers of a suspended OTA are owed
+    // their tickets or a refund all the same, and the watch reads the tenant's own rows only (OADR-0014 point 4).
+    expect(scheduleById(PAID_UNTICKETED)).toMatchObject({
+      pattern: "*/5 * * * *",
+      milestone: "M7",
       statuses: ["active", "suspended"],
     });
     for (const schedule of OTA_SCHEDULES) {
@@ -387,9 +397,28 @@ describe("the schedules", () => {
       { pattern: "50 * * * *", tz: SCHEDULE_TIME_ZONE },
       fanOutTemplate(ERASE),
     );
+    // OBE-175: the watchdog's scheduler of its own, under its schedule's id.
+    expect(upsertJobScheduler).toHaveBeenCalledWith(
+      PAID_UNTICKETED,
+      { pattern: "*/5 * * * *", tz: SCHEDULE_TIME_ZONE },
+      fanOutTemplate(PAID_UNTICKETED),
+    );
     expect(removeJobScheduler).toHaveBeenCalledExactlyOnceWith("offers.legacy_sweep");
     expect(result).toEqual({
-      registered: [PURGE, SWEEP, WATCH, TICKETING, RECONCILE, SYNC, REFUNDS, EXPIRE, RETENTION, POLL, ERASE],
+      registered: [
+        PURGE,
+        SWEEP,
+        WATCH,
+        TICKETING,
+        RECONCILE,
+        SYNC,
+        REFUNDS,
+        EXPIRE,
+        RETENTION,
+        POLL,
+        ERASE,
+        PAID_UNTICKETED,
+      ],
       removed: ["offers.legacy_sweep"],
     });
   });

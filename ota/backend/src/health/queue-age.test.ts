@@ -117,14 +117,16 @@ function serviceWith(source: QueueAgeSource | undefined): {
 /** A queue source whose reads never settle. */
 function hangingSource(): QueueAgeSource & { readonly reads: () => number } {
   let reads = 0;
-  return {
-    read: () => {
-      reads += 1;
-      return new Promise(() => undefined);
-    },
-    close: up,
-    reads: () => reads,
+  const hang = () => {
+    reads += 1;
+    return new Promise<never>(() => undefined);
   };
+  return { read: hang, report: hang, close: up, reads: () => reads };
+}
+
+/** A queue source whose reads reject with `error` (the worker's readiness reads through `report`, OBE-175). */
+function refusingSource(error: Error, close: () => Promise<void> = up): QueueAgeSource {
+  return { read: () => Promise.reject(error), report: () => Promise.reject(error), close };
 }
 
 afterEach(() => {
@@ -223,7 +225,7 @@ describe("the worker's readiness with its queues", () => {
 
   it("leaves the queues out (unknown) when Redis refuses them, and logs the error without values", async () => {
     const refused = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
-    const { service, warn } = serviceWith({ read: () => Promise.reject(refused), close: up });
+    const { service, warn } = serviceWith(refusingSource(refused));
 
     await expect(service.ready()).resolves.toEqual({
       ready: true,
@@ -237,11 +239,76 @@ describe("the worker's readiness with its queues", () => {
 
   it("closes the queue source at shutdown, with the probes", async () => {
     const close = vi.fn(up);
-    const { service } = serviceWith({ read: () => Promise.reject(new Error("unused")), close });
+    const { service } = serviceWith(refusingSource(new Error("unused"), close));
 
     await service.onApplicationShutdown();
 
     expect(close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the oldest open case in the worker's readiness (OBE-175)", () => {
+  it("reports its age in whole seconds with the queues, read in the same report, and stays 200", async () => {
+    const clock = new FakeClock();
+    const queues = fakeQueues();
+    const oldest = vi.fn(() => Promise.resolve(clock.now().getTime() - 25 * 60 * 60_000 - 999));
+    const { service } = serviceWith(new QueueAgeReport(queues, { clock, openCases: { oldest } }));
+
+    const readiness = await service.ready();
+
+    expect(readiness).toMatchObject({ ready: true, body: { status: "ok" } });
+    expect(readiness.body.oldestOpenCaseSeconds).toBe(25 * 60 * 60);
+    expect(Object.keys(readiness.body)).toEqual(["status", "checks", "queues", "oldestOpenCaseSeconds"]);
+    expect(oldest).toHaveBeenCalledTimes(1);
+    expect(queues["ota-payments"].counts).toBe(1);
+  });
+
+  it("answers null when no case is open, and never a negative age for a case stamped after the clock", async () => {
+    const clock = new FakeClock();
+    const none = new QueueAgeReport(fakeQueues(), {
+      clock,
+      openCases: { oldest: () => Promise.resolve(null) },
+    });
+    const ahead = new QueueAgeReport(fakeQueues(), {
+      clock,
+      openCases: { oldest: () => Promise.resolve(clock.now().getTime() + 5000) },
+    });
+
+    await expect(none.report()).resolves.toMatchObject({ oldestOpenCaseSeconds: null });
+    await expect(ahead.report()).resolves.toMatchObject({ oldestOpenCaseSeconds: 0 });
+    // `read` still answers the queues alone.
+    await expect(none.read()).resolves.toEqual(expect.objectContaining({ "ota-payments": EMPTY }));
+  });
+
+  it("leaves it out with the queues when its read fails: the report is unknown as a whole", async () => {
+    const refused = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+    const report = new QueueAgeReport(fakeQueues(), {
+      clock: new FakeClock(),
+      openCases: { oldest: () => Promise.reject(refused) },
+    });
+    const { service, warn } = serviceWith(report);
+
+    await expect(service.ready()).resolves.toEqual({
+      ready: true,
+      body: { status: "ok", checks: { postgres: "ok", redis: "ok" } },
+    });
+    expect(warn).toHaveBeenCalledWith(
+      { part: "queues", status: "down", err: refused },
+      "health.queues_unknown",
+    );
+  });
+
+  it("is absent from a report without a reader of open cases, and from the API's readiness", async () => {
+    const { service } = serviceWith(new QueueAgeReport(fakeQueues(), { clock: new FakeClock() }));
+
+    const readiness = await service.ready();
+
+    expect(readiness.body.queues).toBeDefined();
+    expect("oldestOpenCaseSeconds" in readiness.body).toBe(false);
+    await expect(serviceWith(undefined).service.ready()).resolves.toEqual({
+      ready: true,
+      body: { status: "ok", checks: { postgres: "ok", redis: "ok" } },
+    });
   });
 });
 
@@ -269,6 +336,27 @@ describe("the readiness body against the OTA document", () => {
       failedLastHour: 1,
     });
     expect(checker.check("healthReady", { status: 200, body: readiness.body })).toEqual([]);
+  });
+
+  it("matches healthReady with the oldest open case, a number or null (OBE-175)", async () => {
+    const clock = new FakeClock();
+    for (const opened of [clock.now().getTime() - 90_000, null]) {
+      const report = new QueueAgeReport(fakeQueues(), {
+        clock,
+        openCases: { oldest: () => Promise.resolve(opened) },
+      });
+      const readiness = await serviceWith(report).service.ready();
+
+      expect(readiness.body.oldestOpenCaseSeconds).toBe(opened === null ? null : 90);
+      expect(checker.check("healthReady", { status: 200, body: readiness.body })).toEqual([]);
+    }
+    // A negative age is outside the document: the schema still checks the member.
+    expect(
+      checker.check("healthReady", {
+        status: 200,
+        body: { status: "ok", checks: { postgres: "ok", redis: "ok" }, oldestOpenCaseSeconds: -1 },
+      }),
+    ).not.toEqual([]);
   });
 });
 

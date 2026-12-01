@@ -30,10 +30,21 @@
 // report is being read share it, so a Redis that hangs never piles reads up.
 //
 // Nothing here adds, moves or removes a job, and nothing of a job but its times reaches the answer or a log line.
+//
+// The oldest open case (OBE-175; the block's note of 2026-11-25, accepted with the owner's go for wave 77): the same
+// report also reads the Redis sorted set `opencases:oldest` (redis.keys.ts), where the watchdog
+// `supply.paid_unticketed_watch` keeps the opening time of each tenant's oldest open case, with one command (`ZRANGE
+// … 0 0 WITHSCORES`, the lowest score) on the report's connection and within its bounds, in parallel with the queues.
+// `oldestOpenCaseSeconds` is the age of that case at the Clock's time in whole seconds, `null` when the set is empty
+// (no case open, or no run of the watch for a day: the key's lifetime). It is read with the queues and is unknown with
+// them, so the readiness body has neither then; nothing of a booking or a tenant reaches the answer. Proposed (lead),
+// made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the report's
+// `report()` method and the `WorkerReport` type beside `read()`, which still answers the queues alone.
 import type { components } from "@velexis/api-types";
 import { Queue, type JobType } from "bullmq";
 import { Redis } from "ioredis";
 import { BULLMQ_PREFIX, OTA_QUEUES, type OtaQueueName } from "../common/queues/queue-names";
+import { redisKeys } from "../common/redis/redis.keys";
 
 /** One queue in the readiness answer (`HealthQueue` of the OTA document). */
 export type HealthQueue = components["schemas"]["HealthQueue"];
@@ -75,10 +86,30 @@ export interface InspectedQueue {
   getJobs(types: JobType[], start: number, end: number, asc: boolean): Promise<readonly QueuedJob[]>;
 }
 
+/** The worker's part of /health/ready: its queues and, where the report reads it, the oldest open case (OBE-175). */
+export interface WorkerReport {
+  readonly queues: QueueAges;
+  /**
+   * The age in whole seconds of the oldest open case over every tenant, `null` when none is open; absent from a report
+   * without a reader of open cases.
+   */
+  readonly oldestOpenCaseSeconds?: number | null;
+}
+
+/** The read of the oldest open case (OBE-175): the opening time (epoch ms) of the oldest, or null when none is open. */
+export interface OpenCaseReader {
+  oldest(): Promise<number | null>;
+}
+
 /** The queue part as HealthService uses it: one report at a time, and the release of its connection. */
 export interface QueueAgeSource {
   /** Reads every OTA queue; rejects when Redis does. HealthService bounds the wait (QUEUE_REPORT_TIMEOUT_MS). */
   read(): Promise<QueueAges>;
+  /**
+   * Reads every OTA queue and the oldest open case together (OBE-175); rejects when Redis does. HealthService uses it,
+   * within the same bound.
+   */
+  report(): Promise<WorkerReport>;
   /** Closes the queues and the connection of the report. */
   close(): Promise<void>;
 }
@@ -188,12 +219,14 @@ export interface QueueAgeReportOptions {
   readonly prepare?: (() => Promise<void>) | undefined;
   /** Runs once on `close()`: releases the queues and the connection. */
   readonly release?: (() => Promise<void>) | undefined;
+  /** Reads the oldest open case (OBE-175); a report without one has no `oldestOpenCaseSeconds`. */
+  readonly openCases?: OpenCaseReader | undefined;
 }
 
 /** The queue part of the worker's readiness over `queues` (see the file header). */
 export class QueueAgeReport implements QueueAgeSource {
   /** The report being read: readiness checks that come meanwhile wait for it instead of reading again. */
-  private reading: Promise<QueueAges> | undefined;
+  private reading: Promise<WorkerReport> | undefined;
   private closed = false;
 
   constructor(
@@ -202,6 +235,10 @@ export class QueueAgeReport implements QueueAgeSource {
   ) {}
 
   read(): Promise<QueueAges> {
+    return this.report().then((report) => report.queues);
+  }
+
+  report(): Promise<WorkerReport> {
     this.reading ??= this.readAll().finally(() => {
       this.reading = undefined;
     });
@@ -215,16 +252,27 @@ export class QueueAgeReport implements QueueAgeSource {
     }
   }
 
-  private async readAll(): Promise<QueueAges> {
+  private async readAll(): Promise<WorkerReport> {
     if (this.closed) {
       throw new Error("the queue report is closed");
     }
     await this.options.prepare?.();
     const now = this.options.clock.now();
-    const entries = await Promise.all(
-      OTA_QUEUES.map(async (name) => [name, await inspectQueue(this.queues[name], now)] as const),
-    );
-    return Object.freeze(Object.fromEntries(entries) as Record<OtaQueueName, HealthQueue>);
+    const openCases = this.options.openCases;
+    const [entries, oldest] = await Promise.all([
+      Promise.all(
+        OTA_QUEUES.map(async (name) => [name, await inspectQueue(this.queues[name], now)] as const),
+      ),
+      openCases === undefined ? Promise.resolve(undefined) : openCases.oldest(),
+    ]);
+    const queues = Object.freeze(Object.fromEntries(entries) as Record<OtaQueueName, HealthQueue>);
+    if (oldest === undefined) {
+      return Object.freeze({ queues });
+    }
+    return Object.freeze({
+      queues,
+      oldestOpenCaseSeconds: oldest === null ? null : secondsSince(oldest, now),
+    });
   }
 }
 
@@ -271,8 +319,17 @@ export function createQueueAgeReport(url: string, options: QueueAgeConnectionOpt
   ) as Record<OtaQueueName, Queue>;
   // Concurrent first reads share one connection attempt instead of failing on "already connecting".
   let connecting: Promise<void> | undefined;
+  const openCasesKey = redisKeys.openCases();
   return new QueueAgeReport(queues, {
     clock: options.clock,
+    openCases: {
+      // The lowest score of the set: the opening time of the oldest open case of any tenant (OBE-175).
+      async oldest() {
+        const [, score] = await client.zrange(openCasesKey.key, 0, 0, "WITHSCORES");
+        const opened = score === undefined ? Number.NaN : Number(score);
+        return Number.isFinite(opened) ? opened : null;
+      },
+    },
     async prepare() {
       if (client.status === "wait") {
         connecting ??= client.connect().finally(() => {
