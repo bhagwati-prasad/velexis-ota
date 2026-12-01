@@ -125,8 +125,8 @@ er-ciphertext-columns
   and the eight OTA queues (`ota-tenant-ops`, `ota-stripe-events`, `-payments`, `-bookings`, `-ticketing`,
   `-notifications`, `-documents`, `-maintenance`); channel [[vx-invalidate]] with types `tenant`, `domain`, `api_key`,
   `connection`, `membership`, `account`, `amadeus_account`, `plan`, and the supply registry's `supplier`,
-  `supplier_account`, `supply_source` (X-061). Tests use Redis databases 1–15
-  (`1 + VITEST_POOL_ID % 15`); the e2e stack uses database 15 (`E2E_REDIS_DB`, 1 to 15).
+  `supplier_account`, `supply_source` (X-061), and Velexis's supply rules' `supply_rule` (PBE-089). Tests use Redis
+  databases 1–15 (`1 + VITEST_POOL_ID % 15`); the e2e stack uses database 15 (`E2E_REDIS_DB`, 1 to 15).
 - **Scratch databases.** `velexis_test_tpl_<runId>` and its clones, `velexis_e2e_<runId>`, `velexis_codegen_<pid>`,
   `velexis_dbtest_<random>`, `velexis_perf_<ts>` — all created as `velexis_test_admin`, never on the VM.
 - **Files.** Key files (`.local/keys/` or `/etc/velexis/keys/<zone>/`), storage (`.local/storage/` or
@@ -411,7 +411,7 @@ ADR-0015's levels: unit (`*.test.ts`), integration (`test/integration/**/*.int.t
 Docs that disagree with the code at a68a8cd8 (code wins): `packages/README.md` still says the packages "do not exist
 yet" and shows the `.env.local` order as root-then-app (the code reads the app file first);
 `packages/testing/README.md` lists Vitest 3.2.7 while `package.json` pins 4.1.12; `packages/api-types/README.md`
-still describes a 24-operation platform slice (the index holds 155 platform operations) and the errors/api-types
+still describes a 24-operation platform slice (the index holds 159 platform operations) and the errors/api-types
 READMEs still describe the platform document as future; the reference `tenant.sql` comment says the runner mirrors
 ledgers into `platform.tenant_schema_migrations`, which the runner does not do.
 ```

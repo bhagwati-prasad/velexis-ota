@@ -364,7 +364,7 @@ Note the OTA backend's own `tenantTx` wrapper uses a 15 s statement timeout, not
 
 ```bug-hunt
 **Migrations and ledgers.** Compare files and ledgers:
-`SELECT id, status, checksum FROM platform.schema_migrations ORDER BY id;` (expect 0001–0009 and
+`SELECT id, status, checksum FROM platform.schema_migrations ORDER BY id;` (expect 0001–0010 and
 `R__ota_read_access`), `SELECT id FROM reference.schema_migrations;` (0001_baseline),
 `SELECT id, status FROM tenant_demo.schema_migrations ORDER BY id;` (0001–0005 and 0007–0011; 0006 is reserved for
 OBE-105). Every tenant schema should be at the same last id. A `status` other than `applied`, or an exit code `2` (checksum mismatch: someone edited a merged file),
@@ -430,7 +430,9 @@ name, an e-mail or a secret. The field names of the supply registry's three even
 after the owner's go for wave 73 and named in the wave's report, where the owner may change it. 2026-11-29: accepted
 with the owner's go for wave 74 ("keep the proposals"). Since PBE-080, `adminRotateSupplyId` publishes
 `supply_source`; since PBE-081 the global switch of a supplier publishes `supplier` and the stop of a Velexis source
-`supply_source`; no mutation publishes `supplier_account` yet.
+`supply_source`; no mutation publishes `supplier_account` yet. Since PBE-089 the platform admin's three supply-rule
+writes (create, change, switch; not the list) publish `supply_rule` with the rule's `id`, and the OTA API deletes
+nothing for it yet.
 ```
 
 ```bug-hunt

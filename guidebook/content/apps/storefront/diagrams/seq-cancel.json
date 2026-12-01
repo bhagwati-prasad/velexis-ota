@@ -86,7 +86,7 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "Flight Order Management DELETE",
+      "label": "through the ingestion engine's Cancel or release (since OBE-136): Flight Order Management DELETE",
       "kind": "call"
     },
     {

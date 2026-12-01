@@ -32,7 +32,7 @@
       "title": "Migrate",
       "actor": "Developer",
       "body": "`pnpm db:migrate` then (after a demo OTA exists) `pnpm db:migrate:tenants`.",
-      "expect": "One JSON line per applied file on the first run, nothing on the second. `platform.schema_migrations` lists 0001–0009 and `R__ota_read_access`."
+      "expect": "One JSON line per applied file on the first run, nothing on the second. `platform.schema_migrations` lists 0001–0010 and `R__ota_read_access`."
     },
     {
       "title": "Reference data",

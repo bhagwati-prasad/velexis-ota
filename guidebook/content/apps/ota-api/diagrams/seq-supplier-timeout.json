@@ -2,7 +2,7 @@
   "id": "seq-supplier-timeout",
   "type": "sequence",
   "title": "SUPPLIER_TIMEOUT: the order may exist, the reconciler decides",
-  "caption": "Flight Create Orders without a readable answer (timeout, Amadeus 5xx) never fails the booking blindly. The worker searches the OTA's booking queue for the remark VELEXIS <reference> for 15 minutes (ota/docs/architecture-booking.md §4, src/bookings/reconcile.service.ts, reconcile.processor.ts).",
+  "caption": "Flight Create Orders without a readable answer (timeout, Amadeus 5xx) never fails the booking blindly. The worker searches the OTA's booking queue for the remark VELEXIS <reference> for 15 minutes (ota/docs/architecture-booking.md §4, src/bookings/reconcile.service.ts, reconcile.processor.ts). Since OBE-135 the worker searches through the ingestion engine's Find order, whose Amadeus call (src/supply/adapters/amadeus/find-order-call.ts) holds the queue-and-remark search below: only `absent` (a complete search without the remark) fails the booking, `incomplete` is searched again until the deadline, and a source whose capability Find order is `none` is never searched, its booking going to the staff's review.",
   "actors": [
     { "id": "c", "label": "Storefront + SDK", "kind": "user" },
     { "id": "api", "label": "OTA API", "kind": "api" },
@@ -37,7 +37,7 @@
     {
       "from": "w",
       "to": "ama",
-      "label": "every minute (bookings.reconcile_scan): Queue List of the booking queue (max 500)",
+      "label": "every minute (bookings.reconcile_scan), through the engine's Find order: Queue List of the booking queue (max 500)",
       "kind": "call"
     },
     {

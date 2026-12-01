@@ -220,18 +220,19 @@ flow-custom-domain
 
 ### Suppliers (the Amadeus connection)
 
-Since PFE-032 the OTA's **Suppliers** page (`/otas/<tenantId>/suppliers`, `getSuppliersPage`) replaces the Amadeus
-page, and `/amadeus` redirects to it. Its section **Velexis** shows the test and the live environment, each with a
-state and its supply ids, and holds the live access request; it never names a supplier, an office or a host. The
-cards and settings below it are the OTA's own connections only (`listAmadeusConnections` lists no other since
-PFE-032), until PFE-033 rebuilds them. The page's words and state labels are Proposed (lead), made after the owner's
-go for wave 76 and named in the wave's report, where the owner may change it. Since PFE-032 the texts elsewhere in the
-portal are neutral too: the test-mode banner, the set-up step, the public pages and the key scope labels, while the
-scope names `amadeus:read` and `amadeus:write` stay. That the scope labels and the public pages' texts become neutral
-is PFE-032's part of the lead's ruling S9 and the plan's assumption A5, accepted with the owner's go for wave 76 on
-2026-11-30. The neutral words themselves (among them the scope labels "Read the supplier settings" and "Change the
-supplier settings") are Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where
-the owner may change it.
+Since PFE-032 the OTA's **Suppliers** page (`/otas/<tenantId>/suppliers`, `getSuppliersPage`) replaces the Amadeus page,
+and `/amadeus` redirects to it. Its section **Velexis** shows the test and the live environment, each with a state and
+its supply ids, and holds the live access request; it never names a supplier, an office or a host. The cards and
+settings below it are the OTA's own connections only (`listAmadeusConnections` lists no other since PFE-032), until
+PFE-033 rebuilds them. The page's words and state labels are Proposed (lead), made after the owner's go for wave 76 and
+named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 77 ("and
+then start wave 77"). Since PFE-032 the texts elsewhere in the portal are neutral too: the test-mode banner, the set-up
+step, the public pages and the key scope labels, while the scope names `amadeus:read` and `amadeus:write` stay. That the
+scope labels and the public pages' texts become neutral is PFE-032's part of the lead's ruling S9 and the plan's
+assumption A5, accepted with the owner's go for wave 76 on 2026-11-30. The neutral words themselves (among them the
+scope labels "Read the supplier settings" and "Change the supplier settings") are Proposed (lead), made after the
+owner's go for wave 76 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the
+owner's go for wave 77 ("and then start wave 77").
 
 ```diagram
 flow-amadeus

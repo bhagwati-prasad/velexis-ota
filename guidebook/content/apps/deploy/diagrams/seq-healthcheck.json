@@ -2,7 +2,7 @@
   "id": "seq-healthcheck",
   "type": "sequence",
   "title": "On-VM health check: one e-mail per state change",
-  "caption": "deploy/scripts/healthcheck.sh (velexis-healthcheck), timer every 5 minutes. State per check in /var/lib/velexis/healthcheck/<check>.state.",
+  "caption": "deploy/scripts/healthcheck.sh (velexis-healthcheck), timer every 5 minutes. State per check in /var/lib/velexis/healthcheck/<check>.state. The check open-case-age-<unit> and the variable OPEN_CASE_AGE_MAX are Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it.",
   "actors": [
     { "id": "hc", "label": "velexis-healthcheck (root, no capabilities)", "kind": "worker" },
     { "id": "lock", "label": "/proc/locks (deploy lock)", "kind": "db" },
@@ -22,7 +22,7 @@
     {
       "from": "hc",
       "to": "units",
-      "label": "ready-<unit> for enabled units (5 s); workers' queues → failed-jobs (> 20/h), queue-age (> 10 min)",
+      "label": "ready-<unit> for enabled units (5 s); workers' queues → failed-jobs (> 20/h), queue-age (> 10 min); since OBE-175 a readiness with oldestOpenCaseSeconds → open-case-age (older than H, 24 h, a named constant until the owner sets H)",
       "kind": "call"
     },
     {

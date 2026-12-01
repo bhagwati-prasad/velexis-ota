@@ -2,7 +2,7 @@
   "id": "platform-er",
   "type": "er",
   "title": "The platform schema",
-  "caption": "Tables of schema `platform` (migrations 0001-0009 under platform/backend/migrations/platform). Only the key and status columns are shown; see packages/db/src/generated/platform.ts for every column. The OTA role reads tenants, tenant_domains, api_keys, api_key_tenant_grants, tenant_memberships, plans, supplier_connections, payment_provider_connections, amadeus_accounts, amadeus_offices and some columns of accounts, and since 0005 and 0006 listed columns of supplier_environments, supply_sources, supply_source_ids and supplier_accounts (never suppliers or supplier_wallet_readings, and nothing of the reconciliation tables of 0007). Since 0008 triggers keep a `tenant` connection on its own OTA's source, an Amadeus account on a `velexis` source of `amadeus`, a source's owner fixed and the id history append-only.",
+  "caption": "Tables of schema `platform` (migrations 0001-0010 under platform/backend/migrations/platform). Only the key and status columns are shown; see packages/db/src/generated/platform.ts for every column. The OTA role reads tenants, tenant_domains, api_keys, api_key_tenant_grants, tenant_memberships, plans, supplier_connections, payment_provider_connections, amadeus_accounts, amadeus_offices and some columns of accounts, and since 0005 and 0006 listed columns of supplier_environments, supply_sources, supply_source_ids and supplier_accounts (never suppliers or supplier_wallet_readings, and nothing of the reconciliation tables of 0007 or of the supply rules of 0010). Since 0008 triggers keep a `tenant` connection on its own OTA's source, an Amadeus account on a `velexis` source of `amadeus`, a source's owner fixed and the id history append-only. Since 0010 (PBE-089) Velexis's supply rules: one row per rule with its current version, every version kept with its reason, and the sources and OTAs each version names; the platform role may only read and insert the versions.",
   "entities": [
     {
       "id": "accounts",
@@ -1489,6 +1489,132 @@
           "type": "timestamptz (append-only)"
         }
       ]
+    },
+    {
+      "id": "supply_rules",
+      "label": "platform.supply_rules",
+      "schema": "platform",
+      "fields": [
+        {
+          "name": "id",
+          "type": "text (rul_)",
+          "key": "pk"
+        },
+        {
+          "name": "environment",
+          "type": "text (test|live)"
+        },
+        {
+          "name": "state",
+          "type": "text (on|off, default off)"
+        },
+        {
+          "name": "version",
+          "type": "int (current)"
+        },
+        {
+          "name": "hook",
+          "type": "text (pre-action|post-action|post-merge)"
+        },
+        {
+          "name": "conditions / effect",
+          "type": "jsonb"
+        },
+        {
+          "name": "priority",
+          "type": "int (0-100000)"
+        },
+        {
+          "name": "active_from / active_until",
+          "type": "timestamptz"
+        },
+        {
+          "name": "all_tenants",
+          "type": "boolean"
+        },
+        {
+          "name": "updated_by_account_id",
+          "type": "text",
+          "key": "fk"
+        }
+      ]
+    },
+    {
+      "id": "supply_rule_versions",
+      "label": "platform.supply_rule_versions",
+      "schema": "platform",
+      "fields": [
+        {
+          "name": "supply_rule_id",
+          "type": "text",
+          "key": "pk"
+        },
+        {
+          "name": "version",
+          "type": "int",
+          "key": "pk"
+        },
+        {
+          "name": "hook / conditions / effect / priority",
+          "type": "as the rule"
+        },
+        {
+          "name": "active_from / active_until",
+          "type": "timestamptz"
+        },
+        {
+          "name": "all_tenants",
+          "type": "boolean"
+        },
+        {
+          "name": "changed_by_account_id",
+          "type": "text",
+          "key": "fk"
+        },
+        {
+          "name": "reason",
+          "type": "text (5-500)"
+        }
+      ]
+    },
+    {
+      "id": "supply_rule_sources",
+      "label": "platform.supply_rule_sources",
+      "schema": "platform",
+      "fields": [
+        {
+          "name": "supply_rule_id / version",
+          "type": "text / int",
+          "key": "pk"
+        },
+        {
+          "name": "role",
+          "type": "text (condition|preferred)",
+          "key": "pk"
+        },
+        {
+          "name": "supply_source_id",
+          "type": "text",
+          "key": "pk"
+        }
+      ]
+    },
+    {
+      "id": "supply_rule_tenants",
+      "label": "platform.supply_rule_tenants",
+      "schema": "platform",
+      "fields": [
+        {
+          "name": "supply_rule_id / version",
+          "type": "text / int",
+          "key": "pk"
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "key": "pk"
+        }
+      ]
     }
   ],
   "relations": [
@@ -1742,6 +1868,42 @@
       "from": "supply_cases",
       "to": "supply_case_events",
       "label": "steps (RESTRICT)",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "supply_rules",
+      "to": "supply_rule_versions",
+      "label": "every version (RESTRICT)",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "supply_rule_versions",
+      "to": "supply_rule_sources",
+      "label": "named sources (RESTRICT)",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "supply_sources",
+      "to": "supply_rule_sources",
+      "label": "kept as rows (RESTRICT)",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "supply_rule_versions",
+      "to": "supply_rule_tenants",
+      "label": "named OTAs (RESTRICT)",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "tenants",
+      "to": "supply_rule_tenants",
+      "label": "a rule is for (CASCADE)",
+      "cardinality": "1-n"
+    },
+    {
+      "from": "accounts",
+      "to": "supply_rule_versions",
+      "label": "changed by (SET NULL)",
       "cardinality": "1-n"
     }
   ]

@@ -264,6 +264,17 @@ scan's retry branch and the reconcile scan's adoption and bookings to decide car
 which no supplier list widens, and tenant migration 0010's CHECK `bookings_supplier_fence_ck` refuses an Amadeus order
 id, a retry time or a reconciliation window on a booking of any other supplier (`repo:ota/docs/data-model.md` §3.14).
 
+Since OBE-175 the watchdog `supply.paid_unticketed_watch`
+(`repo:ota/backend/src/bookings/paid-unticketed-watch.processor.ts`) watches captured money without a ticket for the
+sources that ticket later and are paid from a supplier balance, by capability and never by a supplier's name: Amadeus
+tickets at once and an Amadeus booking has no supplier order row, so it is never marked. The watch after N minutes and
+the daily alert (OADR-0020 item 9, that part), the readiness member, the check in `healthcheck.sh`, the Redis store
+and N and H as named constants are accepted with the owner's go for wave 77 on 2026-11-30; the values N = 30 minutes
+and H = 24 hours stay the owner's to set, and which ticketing answers open a case at once stays proposed. The
+schedule's pattern, the processor's name, the key `opencases:oldest`, the member `oldestOpenCaseSeconds` and the
+check `open-case-age-<unit>` are Proposed (lead), made after the owner's go for wave 77 and named in the wave's
+report, where the owner may change it.
+
 ### CLI — `repo:ota/backend/src/cli.ts`
 
 | Command | Should happen |
@@ -275,6 +286,13 @@ id, a retry time or a reconciliation window on a booking of any other supplier (
 | `node dist/cli.js secrets:rewrap [--tenant <key> \| --all] [--dry-run]` | Re-wraps every tenant ciphertext to `MASTER_KEY_CURRENT` (key rotation runbook) |
 | `node dist/cli.js tenants:scrub-card-copies (--tenant <key> \| --all) [--batch-size <n>]` | One-off: drops the card holder and expiry from card copies stored before 2026-10-24 |
 | `node dist/cli.js supply:backfill-ids (--tenant <key> \| --all) [--batch-size <n>]` | Gives the offers, priced offers and bookings written before OBE-147 the supply id of their source and copies `amadeus_order_id` into `supplier_order_ref`; lists each row it cannot map (run until the list is empty, before the contract step) |
+
+The backfill (`repo:ota/backend/src/supply/backfill/supply-id-backfill.command.ts`) works per tenant schema in batches,
+writes only rows still without a value and never a platform table; a row it cannot map keeps NULL and is listed with its
+reason (`no_source`, `no_supply_id`, `several_sources`). The copy of `amadeus_order_id` into `supplier_order_ref` is
+OBE-147's step 2, accepted with the owner's go for wave 77 on 2026-11-30. The command's name, its report and exit code,
+the candidate rule and its reasons and the batch of 500 are Proposed (lead), made after the owner's go for wave 77 and
+named in the wave's report, where the owner may change it.
 
 ## How to …
 
@@ -449,7 +467,9 @@ A redeemed handoff must leave exactly one `staff_actions` row:
 
 ```bug-hunt
 **Queues and jobs.** `curl 127.0.0.1:4001/health/ready` shows `oldestWaitingSeconds` per queue: anything growing
-means a stuck consumer. Failed jobs: `redis-cli -a dev_redis zrange vx:ota-<queue>:failed 0 -1`. A message that fails
+means a stuck consumer. Since OBE-175 it also shows `oldestOpenCaseSeconds`, the age of the oldest open case (captured
+money without a ticket), `null` while none is open; an Amadeus booking never opens one. Failed jobs:
+`redis-cli -a dev_redis zrange vx:ota-<queue>:failed 0 -1`. A message that fails
 validation is logged `queue.job_invalid` and fails at once. Check `refunds` never stay `pending` beyond the 5-minute
 sweep and `notifications` never stay `pending` with `attempts` growing.
 ```

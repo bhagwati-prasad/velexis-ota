@@ -40,7 +40,7 @@
       "actor": "Developer",
       "body": "`pnpm --filter @velexis/ota-backend dev` (tsc watch + `node --watch dist/main.js` + `node --watch dist/worker.js`).",
       "url": "http://localhost:4000/health/ready",
-      "expect": "`{\"status\":\"ok\",\"checks\":{\"postgres\":\"ok\",\"redis\":\"ok\"}}`; http://127.0.0.1:4001/health/ready adds `queues` with waiting counts per OTA queue."
+      "expect": "`{\"status\":\"ok\",\"checks\":{\"postgres\":\"ok\",\"redis\":\"ok\"}}`; http://127.0.0.1:4001/health/ready adds `queues` with waiting counts per OTA queue and, since OBE-175, `oldestOpenCaseSeconds` (`null` while no case is open)."
     },
     {
       "title": "First call",

@@ -89,6 +89,7 @@
     "platform.supplier_accounts, platform.supplier_wallet_readings (0006)",
     "platform.platform_staff_roles (reconciliation role, PBE-091)",
     "platform.supply_ledger, platform.supply_cases, platform.supply_case_events (0007, no writer yet)",
+    "platform.supply_rules, platform.supply_rule_versions, platform.supply_rule_sources, platform.supply_rule_tenants (Velexis's supply rules, 0010, PBE-089)",
     "platform.payment_provider_connections",
     "platform.credential_submissions",
     "platform.tenant_payout_accounts",

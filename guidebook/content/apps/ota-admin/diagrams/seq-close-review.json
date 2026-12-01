@@ -34,7 +34,7 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "order_found: read the order in the booking's queuing office",
+      "label": "order_found: since OBE-135 through the ingestion engine's Find order; for Amadeus, read the order by record locator in the booking's queuing office",
       "kind": "call",
       "note": "Accepted only with the remark VELEXIS <reference> (BACKOFFICE) of this booking, else remark_mismatch; 409 ORDER_ALREADY_IMPORTED; 403 OFFICE_NOT_ALLOWED"
     },
