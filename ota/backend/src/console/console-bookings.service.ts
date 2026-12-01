@@ -21,7 +21,12 @@
 //   `cancellationMode` is what console.bookings.cancel's DELETE is expected to do now, from the stored tickets (the
 //   refresh's when `refresh=true`) and `storefront_settings.time_zone`, by the rule and in the zone of the customer's
 //   cancellation quote (console-bookings.mapper.ts `consoleCancellationModeOf`; lead decision (2a) of 2026-10-30,
-//   FIX-W35-OTA): no Amadeus call of its own.
+//   FIX-W35-OTA): no Amadeus call of its own. Since OBE-136 the rule also weighs the capability of the booking's source
+//   ("Cancel, void, refund, change"), as console.bookings.cancel does: the servicing row of the declaration that the
+//   supply registry holds for the booking's `supplier` (`SupplyRegistry.capabilities`; ConsoleModule imports
+//   SupplyModule since OBE-138), `null` for a supplier without an adapter, which counts as a missing capability.
+//   Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change
+//   it: the registry injected here and `null` for a supplier the registry does not know.
 //
 // Neither read is audited (the document: "Read-only; not audited per call", "Viewing is not audited"): their handlers
 // do not opt in with `@AuditedRead`, so the console audit interceptor writes a row only for a refused or failed call
@@ -54,6 +59,8 @@ import { Clock } from "../common/clock";
 import { FALLBACK_TIME_ZONE } from "../common/time-zones";
 import { PaymentsRepository } from "../payments/payments.repository";
 import { toPayment } from "../payments/payments.service";
+import type { ServicingCapability } from "../supply/interface";
+import { SupplyRegistry, UnknownSupplierError } from "../supply/registry/supply-registry";
 import { CallerContext } from "../tenancy/caller-resolver";
 import { TenantContext } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
@@ -159,6 +166,7 @@ export class ConsoleBookingsService {
     private readonly staff: StaffContext,
     private readonly callers: CallerContext,
     private readonly clock: Clock,
+    private readonly registry: SupplyRegistry,
   ) {}
 
   // ---- console.bookings.list ---------------------------------------------------------------------------------------
@@ -385,10 +393,26 @@ export class ConsoleBookingsService {
           ticketingStatus: booking.ticketingStatus,
           tickets: children.tickets,
           timeZone: settingsRow?.timeZone ?? FALLBACK_TIME_ZONE,
+          servicing: this.servicingOf(booking.supplier),
           now,
         }),
       },
     );
+  }
+
+  /**
+   * The servicing row of the declaration of the booking's source (see the file header): the registry's declaration
+   * for the booking's `supplier`, `null` for a supplier without an adapter.
+   */
+  private servicingOf(supplier: string): ServicingCapability | null {
+    try {
+      return this.registry.capabilities({ supplier }).servicing;
+    } catch (error) {
+      if (error instanceof UnknownSupplierError) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   /** Whether the caller holds `permission`: the signed-in staff member's role, else a key-only call's own scopes. */

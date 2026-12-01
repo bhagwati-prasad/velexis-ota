@@ -29,12 +29,23 @@
 // proves that the flow asks the declaration, not the member. `upsell.prepare` is pure and answers what
 // `scriptUpsellPrepare` set, `prepared` with the query by default; `upsell.send` answers the steps scripted with
 // `scriptUpsell`, used in order, else `priced` with no offer. Both are recorded (`upsell.prepare`, `upsell.send`).
+//
+// Cancel or release (OBE-136) has its member of the interface too: `cancelOrRelease.cancel` answers the outcomes
+// scripted with `scriptCancelOrRelease`, used in order, else `cancelled`; each failure carries its scripted error, else a
+// default one of its outcome. Each cancellation is recorded as `cancelOrRelease.cancel` (`cancelOrRelease.send` stays
+// the step's). The fake declares every servicing operation `api` by default; a test scripts the declaration (`servicing`
+// by `request`, say) to have a source that cancels by request, and the member stays there either way, so a test proves
+// that the flow asks the declaration, not the member.
 import { AppError } from "@velexis/errors";
 import type { BookingAction } from "../../src/supply/engine/actions";
 import type { BookingRequest } from "../../src/supply/engine/hooks";
 import type { BookingAnswer, BookingSteps } from "../../src/supply/engine/supply-engine";
 import { ACTION_OUTCOMES } from "../../src/supply/interface";
 import type {
+  CancelOrReleaseCall,
+  CancelOrReleaseCallResult,
+  CancelOrReleaseContext,
+  CancelOrReleaseQuery,
   NeutralConfirmedOffer,
   NeutralOffer,
   NeutralOrder,
@@ -142,6 +153,14 @@ export type FakeReadOrderStep =
   | { readonly outcome: "not_found"; readonly error?: AppError }
   | { readonly outcome: "unavailable"; readonly error?: AppError; readonly retryAfterMs?: number };
 
+/** One scripted Cancel or release answer (OBE-136). */
+export type FakeCancelStep =
+  | { readonly outcome: "cancelled" }
+  | {
+      readonly outcome: Exclude<CancelOrReleaseCallResult["outcome"], "cancelled">;
+      readonly error?: AppError;
+    };
+
 /** One scripted answer of a booking action's step. */
 export interface FakeActionStep<A extends BookingAction> {
   readonly outcome: OutcomeOf<A>;
@@ -170,6 +189,14 @@ export type FakeCall =
       readonly query: ReadOrderQuery;
       readonly outcome: ReadOrderCallResult["outcome"];
       /** A read answers at once, so nothing aborts it. */
+      readonly aborted: false;
+    }
+  | {
+      readonly action: "cancelOrRelease.cancel";
+      readonly context: CancelOrReleaseContext;
+      readonly query: CancelOrReleaseQuery;
+      readonly outcome: CancelOrReleaseCallResult["outcome"];
+      /** A cancellation answers at once, so nothing aborts it. */
       readonly aborted: false;
     }
   | { readonly action: "search.prepare"; readonly query: SearchQuery }
@@ -211,6 +238,15 @@ const DEFAULT_ERRORS = {
   not_found: "NOT_FOUND",
 } as const;
 
+/** The default error of each failed Cancel or release outcome (OBE-136). */
+const DEFAULT_CANCEL_ERRORS = {
+  order_not_found: "SUPPLIER_REJECTED",
+  refused: "SUPPLIER_REJECTED",
+  version_conflict: "VERSION_CONFLICT",
+  not_sent: "SUPPLIER_UNAVAILABLE",
+  unknown: "SUPPLIER_TIMEOUT",
+} as const satisfies Readonly<Record<Exclude<CancelOrReleaseCallResult["outcome"], "cancelled">, string>>;
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -241,6 +277,8 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   readonly search: SearchCall<FakePreparedSearch>;
   readonly price: PriceCall;
   readonly readOrder: ReadOrderCall;
+  /** Cancel or release (OBE-136): there whatever the declaration says (see the file header). */
+  readonly cancelOrRelease: CancelOrReleaseCall;
   /** Upsell (OBE-121): there whatever the declaration says (see the file header). */
   readonly upsell: UpsellCall<FakePreparedUpsell>;
   /** The step of each booking action (see the file header). */
@@ -253,6 +291,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   private readonly searchSteps: FakeSearchStep[] = [];
   private readonly priceSteps: FakePriceStep[] = [];
   private readonly readOrderSteps: FakeReadOrderStep[] = [];
+  private readonly cancelSteps: FakeCancelStep[] = [];
   private upsellPreparation: (query: UpsellQuery) => UpsellPreparation<FakePreparedUpsell>;
   private readonly upsellSteps: FakeUpsellStep[] = [];
   private readonly actionSteps = new Map<BookingAction, unknown[]>();
@@ -283,6 +322,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
     };
     this.price = { send: (context, query) => this.sendPrice(context, query) };
     this.readOrder = { read: (context, query) => this.sendReadOrder(context, query) };
+    this.cancelOrRelease = { cancel: (context, query) => this.sendCancel(context, query) };
     this.upsell = {
       prepare: (query) => {
         this.calls.push({ action: "upsell.prepare", query });
@@ -352,6 +392,12 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   /** Adds Read order answers, used in order. */
   scriptReadOrder(...steps: FakeReadOrderStep[]): this {
     this.readOrderSteps.push(...steps);
+    return this;
+  }
+
+  /** Adds Cancel or release answers, used in order (OBE-136). */
+  scriptCancelOrRelease(...steps: FakeCancelStep[]): this {
+    this.cancelSteps.push(...steps);
     return this;
   }
 
@@ -430,6 +476,29 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
       };
     }
     this.calls.push({ action: "readOrder.read", context, query, outcome: result.outcome, aborted: false });
+    return Promise.resolve(result);
+  }
+
+  private sendCancel(
+    context: CancelOrReleaseContext,
+    query: CancelOrReleaseQuery,
+  ): Promise<CancelOrReleaseCallResult> {
+    const step = this.cancelSteps.shift() ?? { outcome: "cancelled" };
+    const result: CancelOrReleaseCallResult =
+      step.outcome === "cancelled"
+        ? { outcome: "cancelled", call: { supplierRequestId: null, durationMs: 0 } }
+        : {
+            outcome: step.outcome,
+            error: step.error ?? new AppError(DEFAULT_CANCEL_ERRORS[step.outcome]),
+            call: null,
+          };
+    this.calls.push({
+      action: "cancelOrRelease.cancel",
+      context,
+      query,
+      outcome: result.outcome,
+      aborted: false,
+    });
     return Promise.resolve(result);
   }
 

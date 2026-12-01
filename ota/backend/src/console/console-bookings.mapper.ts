@@ -28,10 +28,12 @@
 // not only once the last one landed, which `canIssue` keeps. `cancellationMode` is what that cancellation would ask
 // Amadeus for now (`consoleCancellationModeOf`: cancellation-mode.ts `supplierModeOf` over the stored tickets in the
 // OTA's `storefront_settings.time_zone`, lead decision (2a) of 2026-10-30, FIX-W35-OTA), `null` when canCancel's rule
-// refuses the booking whoever asks (`staffCancelRefusalOf`). Since OBE-099, `canCloseReview` offers
-// console.bookings.closeReview (`bookings:cancel`) for a booking in Reconciliation review only (`pending` with
-// `reconcile_outcome = manual_review`, `reviewClosureRefusalOf`), else reason `not_in_review`; it is always answered,
-// though not in the document's `required` list. The list cursor is opaque base64url JSON: the sort key
+// refuses the booking whoever asks (`staffCancelRefusalOf`). Since OBE-136 it follows the capability of the booking's
+// source as the staff cancellation does: by request or missing, a `release` or `void` is `request_only` (the servicing
+// row of the declaration, which console-bookings.service.ts reads from the supply registry). Since OBE-099,
+// `canCloseReview` offers console.bookings.closeReview (`bookings:cancel`) for a booking in Reconciliation review only
+// (`pending` with `reconcile_outcome = manual_review`, `reviewClosureRefusalOf`), else reason `not_in_review`; it is
+// always answered, though not in the document's `required` list. The list cursor is opaque base64url JSON: the sort key
 // (an instant in UTC with microseconds, a total, or `null` for a booking without a ticketing deadline), the id and a
 // fingerprint of the environment, filters and sort, so a cursor of other filters is refused (`400 VALIDATION_FAILED`).
 import type { components } from "@velexis/api-types";
@@ -52,6 +54,7 @@ import type { Booking } from "../bookings/order-recorder";
 import type { StaffPermission } from "../common/auth/roles";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import { invalidCursor } from "../reference/reference.mapper";
+import type { ServicingCapability } from "../supply/interface";
 import { orderSnapshotReaderOf } from "../supply/readers";
 import type {
   ConsoleBookingDetailsRow,
@@ -697,19 +700,22 @@ export function reviewClosureRefusalOf(
     : "not_in_review";
 }
 
-/** What `consoleCancellationModeOf` weighs: the cancellation's refusal and the stored tickets. */
+/** What `consoleCancellationModeOf` weighs: the cancellation's refusal, the stored tickets and the capability. */
 export interface ConsoleCancellationModeInput extends StaffCancelInput {
   readonly ticketingStatus: string;
   /** The booking's stored tickets (`booking_tickets`: Amadeus `documentStatus` and `issued_at`). */
   readonly tickets: readonly ModeTicket[];
   /** `storefront_settings.time_zone` (IANA), the OTA's day; UTC when the runtime does not know it. */
   readonly timeZone: string;
+  /** The servicing row of the booking source's declaration; `null` when its supplier has none (OBE-136). */
+  readonly servicing: ServicingCapability | null;
 }
 
 /**
  * ConsoleBookingDetails.cancellationMode (see the file header): `null` when console.bookings.cancel refuses the booking
- * whoever asks, else the supplier mode of its stored tickets in the OTA's time zone (cancellation-mode.ts
- * `supplierModeOf`, the rule of the customer's quote), with the end of a void window.
+ * whoever asks, else the supplier mode of its stored tickets in the OTA's time zone as the source's capability allows
+ * it (cancellation-mode.ts `supplierModeOf`, the rule of the customer's quote and of the staff cancellation's step,
+ * OBE-136), with the end of a void window.
  */
 export function consoleCancellationModeOf(
   input: ConsoleCancellationModeInput,

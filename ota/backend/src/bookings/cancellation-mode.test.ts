@@ -4,16 +4,22 @@
 // money of each payment kind. Pure functions; no service is called and no calendar date is asserted.
 import { describe, expect, it } from "vitest";
 import { CANCEL_CUTOFF_MS } from "./allowed-actions";
+import { FakeAdapter } from "../../test/supply/fake-adapter";
+import { AMADEUS_CAPABILITIES } from "../supply/adapters/amadeus/amadeus.adapter";
 import {
   cancellationModeOf,
   expectedRefundMatches,
   keptFeesOf,
   localDayOf,
+  MODE_OPERATIONS,
   refundEstimateOf,
   refundLinesOf,
+  servicedModeOf,
+  supplierModeOf,
   type CancellationModeInput,
   type RefundEstimateInput,
 } from "./cancellation-mode";
+import type { ServicingCapability } from "../supply/interface";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -21,6 +27,14 @@ const ZONE = "Europe/Paris";
 const now = new Date();
 const at = (offsetMs: number): Date => new Date(now.getTime() + offsetMs);
 const today = localDayOf(now, ZONE);
+
+/** A source that serves every after-sales operation by API (OBE-136), as Amadeus does `cancel` and `void`. */
+const BY_API: ServicingCapability = Object.freeze({
+  cancel: "api",
+  void: "api",
+  refund: "api",
+  change: "api",
+});
 
 /** A fixture booking: a confirmed round trip 30 days ahead, nothing ticketed, self-service cancellation on. */
 function booking(overrides: Partial<CancellationModeInput> = {}): CancellationModeInput {
@@ -39,6 +53,8 @@ function booking(overrides: Partial<CancellationModeInput> = {}): CancellationMo
     selfServiceCancellation: true,
     timeZone: ZONE,
     now,
+    // The source's capability (OBE-136): cancel and void by API, today's rule.
+    servicing: BY_API,
     ...overrides,
   };
 }
@@ -195,6 +211,108 @@ describe("the OTA's day", () => {
     expect(cancellationModeOf(booking(ticketed(new Date(today.startsAt.getTime() - 1)))).mode).toBe(
       "request_only",
     );
+  });
+});
+
+// The source's capability (OBE-136, its step 5; multi-supplier plan §4.2, the row "Cancel, void, refund, change"):
+// "by API" keeps today's rule, "by request" and a missing capability make a cancellation that would be sent a
+// request, nothing sent. The declarations are the adapters' own (the Amadeus adapter's and the test fake's); no
+// supplier's name is tested.
+describe("the cancellation mode by the source's capability [OBE-136]", () => {
+  const BY_REQUEST: ServicingCapability = Object.freeze({
+    cancel: "request",
+    void: "request",
+    refund: "request",
+    change: "request",
+  });
+  const NONE: ServicingCapability = Object.freeze({
+    cancel: "none",
+    void: "none",
+    refund: "none",
+    change: "none",
+  });
+  const yesterday = new Date(today.startsAt.getTime() - 1);
+  const states = {
+    unticketed: booking(),
+    "ticketed today": booking(ticketed(now, today.startsAt)),
+    "ticketed yesterday": booking(ticketed(yesterday)),
+  };
+
+  it("keeps today's rule for a source that cancels and voids by API, the Amadeus adapter's declaration", () => {
+    for (const servicing of [BY_API, AMADEUS_CAPABILITIES.servicing]) {
+      expect(Object.values(states).map((input) => cancellationModeOf({ ...input, servicing }).mode)).toEqual([
+        "release",
+        "void",
+        "request_only",
+      ]);
+    }
+    expect(cancellationModeOf({ ...states["ticketed today"], servicing: BY_API }).voidDeadlineAt).toEqual(
+      today.endsAt,
+    );
+  });
+
+  it("makes a ticketed booking of a source that cancels by request a request: no void, nothing sent", () => {
+    const fake = new FakeAdapter({ capabilities: { servicing: BY_REQUEST } });
+    for (const input of [states["ticketed today"], states["ticketed yesterday"]]) {
+      expect(cancellationModeOf({ ...input, servicing: fake.capabilities.servicing })).toEqual({
+        mode: "request_only",
+        notAllowedReason: null,
+        voidDeadlineAt: null,
+      });
+    }
+    // Only the operation the order state asks for decides: a same-day void needs `void` by API, a release `cancel`.
+    expect(
+      cancellationModeOf({ ...states["ticketed today"], servicing: { ...BY_API, void: "request" } }).mode,
+    ).toBe("request_only");
+    expect(
+      cancellationModeOf({ ...states["ticketed today"], servicing: { ...BY_API, cancel: "request" } }).mode,
+    ).toBe("void");
+    expect(cancellationModeOf({ ...states.unticketed, servicing: { ...BY_API, void: "request" } }).mode).toBe(
+      "release",
+    );
+    expect(
+      cancellationModeOf({ ...states.unticketed, servicing: { ...BY_API, cancel: "request" } }).mode,
+    ).toBe("request_only");
+  });
+
+  it("treats a missing capability as today's request-only path: none, no declaration, or none given", () => {
+    for (const servicing of [NONE, null]) {
+      expect(
+        Object.values(states).map((input) => cancellationModeOf({ ...input, servicing }).mode),
+        String(servicing),
+      ).toEqual(["request_only", "request_only", "request_only"]);
+    }
+    expect(
+      Object.values(states).map((input) => {
+        const { servicing: _left, ...withoutServicing } = input;
+        return cancellationModeOf(withoutServicing).mode;
+      }),
+    ).toEqual(["request_only", "request_only", "request_only"]);
+  });
+
+  it("never turns a refusal into a request: a booking that may not be cancelled stays not_allowed", () => {
+    for (const servicing of [BY_API, BY_REQUEST, NONE, null]) {
+      expect(cancellationModeOf(booking({ status: "cancelled", servicing })).notAllowedReason).toBe(
+        "cancelled",
+      );
+      expect(
+        cancellationModeOf(booking({ selfServiceCancellation: false, servicing })).notAllowedReason,
+      ).toBe("disabled_by_ota");
+    }
+  });
+
+  it("maps each mode that sends a cancellation to its operation, and leaves a request as it is", () => {
+    expect(MODE_OPERATIONS).toEqual({ release: "cancel", void: "void" });
+    const request = { mode: "request_only" as const, voidDeadlineAt: null };
+    expect(servicedModeOf(request, BY_API)).toBe(request);
+    expect(servicedModeOf(request, null)).toBe(request);
+    const voided = { mode: "void" as const, voidDeadlineAt: today.endsAt };
+    expect(servicedModeOf(voided, BY_API)).toBe(voided);
+    expect(servicedModeOf(voided, BY_REQUEST)).toEqual(request);
+    // The capability applies in supplierModeOf, the rule of the console and the staff cancellation's step.
+    expect(
+      supplierModeOf({ ticketingStatus: "pending", tickets: [], timeZone: ZONE, now, servicing: NONE }),
+    ).toEqual(request);
   });
 });
 

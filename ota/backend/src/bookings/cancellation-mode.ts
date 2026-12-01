@@ -41,10 +41,32 @@
 //
 // `request_only` and `not_allowed` estimate 0: the staff decide the refund of a request (flow §3 step 6). Every amount
 // has the currency's minor units; the airline penalty of release and void is 0.
+//
+// The source's capability (OBE-136, its step 5; multi-supplier plan §4.2, the row "Cancel, void, refund, change", and
+// §4.12; OADR-0019 item 9). The three rows `release`, `void` and `request_only` above are the order state; the
+// declaration of the booking's source (`servicing`, read through the engine or the registry by the booking's
+// `supplier`) then decides whether the cancellation is sent (`servicedModeOf`, applied by `supplierModeOf`, so the
+// quote, the staff cancellation's step and console.bookings.get's `cancellationMode` follow one rule):
+//
+//   order state    operation the supplier is asked for    by API    by request, none, or no declaration
+//   release        `cancel`                                release   request_only
+//   void           `void`                                  void      request_only
+//   request_only   (none: a request for the staff)         request_only
+//
+// "By API" keeps today's rule (`release`, `void` on the day of issue, else `request_only`); "by request" and a missing
+// capability give `request_only`, and nothing is sent: the request goes to the staff as today's `request_only` does.
+// The plan's assumption A8 is not accepted: this builds only its capability part, not its request and case (the
+// block's note of 2026-11-30). Amadeus declares `cancel` and `void` by API, so its modes are today's. No supplier's
+// name is tested. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the
+// owner may change it: the operation of each mode (`release` asks `cancel`, `void` asks `void`, so an order without a
+// ticket of a source whose `cancel` is not by API is a request too, by the plan's column "When missing"), `null` for a
+// booking whose supplier has no declaration (it counts as a missing capability, as does a `servicing` left out of
+// cancellationModeOf's input), and the names `servicedModeOf`, `MODE_OPERATIONS` and `servicing` of the inputs.
 import type { components } from "@velexis/api-types";
 import { knownTimeZoneOr } from "../common/time-zones";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import { distribute } from "../shopping/offers.mapper";
+import type { ServiceOperation, ServicingCapability } from "../supply/interface";
 import { allowedActionsOf, type ActionSegment } from "./allowed-actions";
 import { hasSupplierOrder, supplierOrderColumnsOf, type SupplierOrderColumns } from "./supplier-order";
 
@@ -95,6 +117,11 @@ export interface CancellationModeInput extends SupplierOrderColumns {
   /** `storefront_settings.time_zone` (IANA); UTC when it is not one the runtime knows. */
   readonly timeZone: string;
   readonly now: Date;
+  /**
+   * The servicing row of the booking source's declaration (OBE-136); `null` or absent when its supplier has none, a
+   * missing capability. bookings.quoteCancellation always passes it.
+   */
+  readonly servicing?: ServicingCapability | null;
 }
 
 /** The mode, why cancellation is not allowed, and the end of the void window. */
@@ -130,7 +157,7 @@ export function cancellationModeOf(input: CancellationModeInput): CancellationMo
   if (!hasSupplierOrder(input)) {
     return { mode: "not_allowed", notAllowedReason: "pending", voidDeadlineAt: null };
   }
-  const supplier = supplierModeOf(input);
+  const supplier = supplierModeOf({ ...input, servicing: input.servicing ?? null });
   return { mode: supplier.mode, notAllowedReason: null, voidDeadlineAt: supplier.voidDeadlineAt };
 }
 
@@ -144,6 +171,8 @@ export interface SupplierModeInput {
   /** `storefront_settings.time_zone` (IANA); UTC when it is not one the runtime knows. */
   readonly timeZone: string;
   readonly now: Date;
+  /** The servicing row of the booking source's declaration; `null` when its supplier has none (OBE-136). */
+  readonly servicing: ServicingCapability | null;
 }
 
 /** The supplier mode and the end of the void window. */
@@ -155,10 +184,16 @@ export interface SupplierModeResult {
 
 /**
  * The mode of a cancellation of a booking that may be cancelled, from its stored tickets alone (the `release`, `void`
- * and `request_only` rows of the file header; no Amadeus call, no refusal): cancellationModeOf's after its refusals, and
- * console.bookings.get's `cancellationMode` after console.bookings.cancel's.
+ * and `request_only` rows of the file header; no supplier call, no refusal) and the source's capability
+ * (`servicedModeOf`, OBE-136): cancellationModeOf's after its refusals, and console.bookings.get's `cancellationMode`
+ * after console.bookings.cancel's.
  */
 export function supplierModeOf(input: SupplierModeInput): SupplierModeResult {
+  return servicedModeOf(orderStateModeOf(input), input.servicing);
+}
+
+/** The mode of the order state alone: the `release`, `void` and `request_only` rows of the file header. */
+function orderStateModeOf(input: Omit<SupplierModeInput, "servicing">): SupplierModeResult {
   const live = input.tickets.filter((ticket) => !SETTLED_TICKET_STATUSES.has(ticket.status));
   if (live.length === 0) {
     return TICKETED_STATES.has(input.ticketingStatus)
@@ -174,6 +209,27 @@ export function supplierModeOf(input: SupplierModeInput): SupplierModeResult {
   );
   return issuedToday
     ? { mode: "void", voidDeadlineAt: day.endsAt }
+    : { mode: "request_only", voidDeadlineAt: null };
+}
+
+/** The operation of the row "Cancel, void, refund, change" that each mode sending a cancellation asks for. */
+export const MODE_OPERATIONS: Readonly<Record<Exclude<SupplierMode, "request_only">, ServiceOperation>> =
+  Object.freeze({ release: "cancel", void: "void" });
+
+/**
+ * The mode of the order state as the source's capability allows it (see the file header): a mode that sends a
+ * cancellation keeps it when the source serves its operation by API; by request, none, or no declaration
+ * (`servicing` null), it is `request_only` and nothing is sent.
+ */
+export function servicedModeOf(
+  state: SupplierModeResult,
+  servicing: ServicingCapability | null,
+): SupplierModeResult {
+  if (state.mode === "request_only") {
+    return state;
+  }
+  return servicing?.[MODE_OPERATIONS[state.mode]] === "api"
+    ? state
     : { mode: "request_only", voidDeadlineAt: null };
 }
 

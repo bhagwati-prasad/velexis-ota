@@ -151,7 +151,6 @@ export const ADAPTER_IMPORT_LIST = Object.freeze([
   { file: "src/bookings/booking-orchestrator.service.ts", removedBy: ["OBE-128", "OBE-130", "OBE-132"] },
   // The Nest modules and cli.ts: ruling S4 and OBE-141 step 2.
   { file: "src/bookings/bookings.module.ts", removedBy: ["OBE-141"] },
-  { file: "src/bookings/cancellation.service.ts", removedBy: ["OBE-136"] },
   // OBE-127 keeps a re-export of readCreatedOrder and the names that moved with it until OBE-141 (ruling S16).
   { file: "src/bookings/order-recorder.ts", removedBy: ["OBE-141"] },
   // OBE-135 keeps a re-export of RECONCILE_QUEUE_LIST_MAX until OBE-141 (ruling S4; OBE-141 step 3).

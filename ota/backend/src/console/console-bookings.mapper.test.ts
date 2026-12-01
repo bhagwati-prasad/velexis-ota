@@ -25,6 +25,7 @@ import { FAKE_SUPPLIER, FakeAdapter, fakeOffer } from "../../test/supply/fake-ad
 import { CANCEL_CUTOFF_MS } from "../bookings/allowed-actions";
 import { localDayOf, type ModeTicket } from "../bookings/cancellation-mode";
 import { AMADEUS_SUPPLIER } from "../supply/readers";
+import type { ServicingCapability } from "../supply/interface";
 import {
   consoleActionsOf,
   consoleCancellationModeOf,
@@ -35,6 +36,14 @@ import {
   type ConsoleActionsInput,
   type ConsoleCancellationModeInput,
 } from "./console-bookings.mapper";
+
+/** A source that serves every after-sales operation by API (OBE-136), as Amadeus does `cancel` and `void`. */
+const BY_API: ServicingCapability = Object.freeze({
+  cancel: "api",
+  void: "api",
+  refund: "api",
+  change: "api",
+});
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -145,6 +154,8 @@ describe("consoleCancellationModeOf: the API's clock for a same-day void (FIX-W3
       tickets: [],
       timeZone: "UTC",
       now,
+      // The source's capability (OBE-136): cancel and void by API, today's rule.
+      servicing: BY_API,
       ...overrides,
     };
   }
@@ -244,6 +255,35 @@ describe("consoleCancellationModeOf: the API's clock for a same-day void (FIX-W3
       mode: "release",
       voidDeadlineAt: null,
     });
+  });
+
+  // OBE-136, its step 5: the staff cancellation's step follows the capability of the booking's source, so the mode the
+  // OTA admin shows does too. The declarations are the fake's; no supplier's name is tested.
+  it("[OBE-136] follows the source's capability: by request or missing, no release and no void, a request", () => {
+    const today = localDayOf(now, "UTC");
+    const byRequest = new FakeAdapter({
+      capabilities: { servicing: { cancel: "request", void: "request", refund: "request", change: "none" } },
+    }).capabilities.servicing;
+    const missing = { cancel: "none", void: "none", refund: "none", change: "none" } as const;
+    for (const servicing of [byRequest, missing, null]) {
+      expect(consoleCancellationModeOf(modeInput({ servicing }))).toEqual({
+        mode: "request_only",
+        voidDeadlineAt: null,
+      });
+      expect(consoleCancellationModeOf(modeInput({ ...ticketed(today.startsAt), servicing }))).toEqual({
+        mode: "request_only",
+        voidDeadlineAt: null,
+      });
+    }
+    // By API, today's rule: the fake's default declaration.
+    const byApi = new FakeAdapter().capabilities.servicing;
+    expect(consoleCancellationModeOf(modeInput({ servicing: byApi }))?.mode).toBe("release");
+    expect(consoleCancellationModeOf(modeInput({ ...ticketed(today.startsAt), servicing: byApi }))).toEqual({
+      mode: "void",
+      voidDeadlineAt: today.endsAt.toISOString(),
+    });
+    // A refusal stays a refusal whatever the capability.
+    expect(consoleCancellationModeOf(modeInput({ status: "cancelled", servicing: byRequest }))).toBeNull();
   });
 });
 

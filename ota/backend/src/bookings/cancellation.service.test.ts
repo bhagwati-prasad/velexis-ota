@@ -4,22 +4,27 @@
 // since OBE-063 the rules of a staff cancellation (console.bookings.cancel): the refund modes, the refunds reasons, the
 // stored reason, the flag's staff part and the airline's refusal. No service is called; the flows are proven in test/integration/bookings/cancel.int.test.ts.
 import { AppError } from "@velexis/errors";
-import { describe, expect, it } from "vitest";
+import type { PinoLogger } from "nestjs-pino";
+import { describe, expect, it, vi } from "vitest";
+import { FakeAdapter } from "../../test/supply/fake-adapter";
 import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import type { PaymentRow } from "../payments/payments.repository";
 import type { BookingChildren, BookingRow } from "./bookings.repository";
 import { localDayOf } from "./cancellation-mode";
+import { SupplyEngine } from "../supply/engine";
+import type { ServicingCapability } from "../supply/interface";
+import { UnknownSupplierError } from "../supply/registry/supply-registry";
 import {
   authorisationSettlementOf,
   BOOKING_BUSY_RETRY_AFTER_SECONDS,
   BookingBusyError,
   CANCELLATION_EVENTS,
+  CancellationService,
   cancellationCheckJob,
   cancellationStateOf,
   cancelReasonOf,
   checkRunOf,
   consoleRefundReasonOf,
-  deleteFailureOf,
   flagOf,
   moneyOf,
   orderCancelled,
@@ -40,6 +45,14 @@ import {
   type CancellationEventRow,
   type CancellationQuote,
 } from "./cancellation.service";
+
+/** A source that serves every after-sales operation by API (OBE-136), as Amadeus does `cancel` and `void`. */
+const BY_API: ServicingCapability = Object.freeze({
+  cancel: "api",
+  void: "api",
+  refund: "api",
+  change: "api",
+});
 
 const BOOKING_ID = "bkg_01JA4CG3S8W1Z4C7F0H3M6P9T2";
 const TENANT_ID = "ten_01JA4CG3S8W1Z4C7F0H3L6P9T2";
@@ -158,19 +171,9 @@ describe("an authorisation the cancellation settles", () => {
 });
 
 describe("how a DELETE ended", () => {
-  it("tells an order Amadeus no longer has, a conflict, a refusal, a request never sent and an unknown outcome apart", () => {
-    expect(deleteFailureOf(amadeusError("SUPPLIER_REJECTED", 404))).toEqual({ kind: "order_not_found" });
-    expect(deleteFailureOf(amadeusError("VERSION_CONFLICT", 409)).kind).toBe("version_conflict");
-    expect(deleteFailureOf(amadeusError("SUPPLIER_REJECTED", 400))).toEqual({
-      kind: "refused",
-      code: "SUPPLIER_REJECTED",
-    });
-    expect(deleteFailureOf(amadeusError("SUPPLIER_UNAVAILABLE", 429)).kind).toBe("not_sent");
-    expect(deleteFailureOf(new AppError("RATE_LIMITED")).kind).toBe("not_sent");
-    expect(deleteFailureOf(amadeusError("SUPPLIER_TIMEOUT", 504)).kind).toBe("unknown");
-    expect(deleteFailureOf(amadeusError("SUPPLIER_ERROR", 500)).kind).toBe("unknown");
-    expect(deleteFailureOf(amadeusError("SUPPLIER_TIMEOUT", undefined)).kind).toBe("unknown");
-  });
+  // OBE-136, its step 2: `deleteFailureOf` moved into the Amadeus adapter with its test ("tells an order Amadeus no
+  // longer has, a conflict, a refusal, a request never sent and an unknown outcome apart"), unchanged:
+  // src/supply/adapters/amadeus/order-failures.test.ts.
 
   it("answers an error that changed nothing in the operation's codes, never with a 504", () => {
     expect((unsentAnswer(new AppError("SUPPLIER_TIMEOUT")) as AppError).code).toBe("SUPPLIER_UNAVAILABLE");
@@ -500,7 +503,16 @@ describe("a staff cancellation (OBE-063)", () => {
     const today = localDayOf(now, zone);
     const asked = { amountPaid: "125.47", estimatedRefund: "125.47", penalty: "0.00", otaFee: "0.00" };
     const stepOf = (ticketingStatus: string, tickets: { status: string; issuedAt: Date | null }[]) =>
-      staffStepOf({ ticketingStatus, tickets, timeZone: zone, now, estimate: asked, minorUnits: 2 });
+      staffStepOf({
+        ticketingStatus,
+        tickets,
+        timeZone: zone,
+        now,
+        // The source's capability (OBE-136): cancel and void by API, today's rule.
+        servicing: BY_API,
+        estimate: asked,
+        minorUnits: 2,
+      });
 
     it("[FIX-W36-OTA AC2] releases a booking without issued tickets, with the refund asked", () => {
       expect(stepOf("manual_review", [])).toEqual({ mode: "release", estimate: asked });
@@ -583,5 +595,287 @@ describe("a staff cancellation (OBE-063)", () => {
     expect(staffRefusalOf(rejected)).toBe(rejected);
     const other = staffRefusalOf(amadeusError("TRAVELER_DATA_INVALID", 400));
     expect([other.code, other.cause]).toEqual(["SUPPLIER_REJECTED", expect.any(AppError)]);
+  });
+});
+
+// ---- A cancellation through the engine (OBE-136) ---------------------------------------------------------------------
+
+/**
+ * console.bookings.cancel and bookings.quoteCancellation on CancellationService with the engine over a fake source
+ * (OBE-136, its steps 3 and 5; the block's step 6, "unit tests with a fake that cancels by request"): the staff's step
+ * and the customer's quote follow the source's declaration ("Cancel, void, refund, change"), a cancellation that is
+ * sent goes through the engine's Cancel or release with the booking's order and offices, and each outcome takes today's
+ * path. The repositories, the recorder and the refresh are stubs; the flows against PostgreSQL stay those of
+ * test/integration/console/issue-cancel.int.test.ts and test/integration/bookings/cancel.int.test.ts. No supplier's name
+ * is tested: the sources are the fake's.
+ */
+describe("a cancellation through the engine [OBE-136]", () => {
+  const NOW = new Date("2026-11-30T12:00:00Z");
+  const DAY = 24 * 60 * 60_000;
+  const BY_REQUEST: ServicingCapability = Object.freeze({
+    cancel: "request",
+    void: "request",
+    refund: "request",
+    change: "none",
+  });
+  const TENANT = {
+    tenantId: TENANT_ID,
+    key: "alpha",
+    schemaName: "tenant_alpha",
+    environment: "test",
+    actor: { type: "staff", id: "stf_1" },
+    requestId: "req_1",
+  };
+  const REQUEST = { reasonCode: "customer_request", reason: "Asked by phone" };
+
+  type Ticketing = "unticketed" | "ticketed today" | "ticketed yesterday";
+
+  function staffHarness(servicing: ServicingCapability, ticketing: Ticketing, supplier?: string) {
+    const fake = new FakeAdapter({ capabilities: { servicing } });
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), setContext: vi.fn() };
+    const engine = new SupplyEngine(
+      {
+        sources: () => Promise.resolve({ sources: [], notOn: [] }),
+        adapter: (supplier: string) => {
+          if (supplier !== fake.supplier) {
+            throw new UnknownSupplierError(supplier);
+          }
+          return fake;
+        },
+      },
+      [],
+      logger as unknown as PinoLogger,
+    );
+    const ticketed = ticketing !== "unticketed";
+    const row = {
+      id: BOOKING_ID,
+      environment: "test",
+      status: ticketed ? "ticketed" : "confirmed",
+      ticketingStatus: ticketed ? "issued" : "pending",
+      version: 3,
+      supplier: supplier ?? fake.supplier,
+      supplierOrderRef: "fake-order-1",
+      amadeusOrderId: null,
+      ownerOfficeId: null,
+      queuingOfficeId: "NCE1A0955",
+      currency: "EUR",
+      amountPaid: "0.00",
+      // What the customer's quote reads besides (a net booking without payments: no fee line to price).
+      lastArrivalAt: new Date(NOW.getTime() + 10 * DAY),
+      pricingMode: "net",
+      pricedOfferId: null,
+    } as unknown as BookingRow;
+    const children = {
+      segments: [
+        {
+          departureAt: new Date(NOW.getTime() + 10 * DAY),
+          arrivalAt: new Date(NOW.getTime() + 10 * DAY),
+          isFlown: false,
+        },
+      ],
+      tickets: ticked(ticketing),
+      travelers: [],
+    } as unknown as BookingChildren;
+    // cancellation-state.ts reads the claim's marker with a query of its own: none here.
+    const chain = {
+      select: () => chain,
+      where: () => chain,
+      executeTakeFirst: () => Promise.resolve(undefined),
+    };
+    const trx = { selectFrom: () => chain };
+    const repository = {
+      lock: vi.fn(() => Promise.resolve(true)),
+      cancellationEvents: vi.fn(() => Promise.resolve([])),
+      ticketingClaim: vi.fn(() => Promise.resolve(undefined)),
+      settings: vi.fn(() =>
+        Promise.resolve({ timeZone: "UTC", features: { selfServiceCancellation: true } }),
+      ),
+      claim: vi.fn(() => Promise.resolve()),
+      releaseClaim: vi.fn(() => Promise.resolve()),
+    };
+    const recorder = {
+      recordRequest: vi.fn(() => Promise.resolve()),
+      recordCancelled: vi.fn(() => Promise.resolve({ kind: "cancelled", money: {}, ticketsVoided: false })),
+      settleAuthorisation: vi.fn(() => Promise.resolve()),
+    };
+    const service = new CancellationService(
+      { run: (work: (trx: unknown) => Promise<unknown>) => work(trx) } as never,
+      {
+        booking: vi.fn(() => Promise.resolve(row)),
+        bookingDetails: vi.fn(() => Promise.resolve({ orderSnapshot: null, orderIncluded: null })),
+        children: vi.fn(() => Promise.resolve(children)),
+        paymentIdsOf: vi.fn(() => Promise.resolve([])),
+      } as never,
+      repository as never,
+      { currencyMinorUnits: vi.fn(() => Promise.resolve(2)) } as never,
+      {} as never,
+      {} as never,
+      recorder as never,
+      { refresh: vi.fn(() => Promise.resolve({ kind: "refreshed", warnings: [] })) } as never,
+      engine,
+      { require: () => TENANT, requestId: () => "req_1" } as never,
+      { require: vi.fn() } as never,
+      {} as never,
+      // A Redis that does not answer: the quote is not cached.
+      { status: "end" } as never,
+      {} as never,
+      { now: () => NOW } as never,
+      logger as never,
+    );
+    const audit = vi.fn(() => Promise.resolve());
+    const cancel = () => service.cancelByStaff(BOOKING_ID, "*", REQUEST, audit);
+    const quote = () => service.quote(BOOKING_ID);
+    return { fake, service, repository, recorder, audit, cancel, quote };
+  }
+
+  function ticked(ticketing: Ticketing): Array<{ status: string; issuedAt: Date }> {
+    if (ticketing === "unticketed") {
+      return [];
+    }
+    const issuedAt = ticketing === "ticketed today" ? NOW : new Date(NOW.getTime() - 2 * DAY);
+    return [{ status: "ISSUED", issuedAt }];
+  }
+
+  it("[OBE-136 AC2] makes a ticketed booking of a source that cancels by request a request, with no adapter call", async () => {
+    for (const ticketing of ["ticketed today", "ticketed yesterday", "unticketed"] as const) {
+      const h = staffHarness(BY_REQUEST, ticketing);
+
+      expect(await h.cancel(), ticketing).toEqual({ orderNotFound: false, requested: true });
+
+      expect(h.fake.calls, ticketing).toEqual([]);
+      expect(h.repository.claim).not.toHaveBeenCalled();
+      expect(h.recorder.recordRequest).toHaveBeenCalledOnce();
+      expect(h.recorder.recordRequest.mock.calls[0]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ mode: "request_only" }), "request_only"]),
+      );
+      expect(h.audit).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ cause: "request_only" }),
+      );
+    }
+  });
+
+  it("makes the booking of a supplier without an adapter a request: no declaration, no claim, nothing sent", async () => {
+    for (const ticketing of ["ticketed today", "unticketed"] as const) {
+      const h = staffHarness(BY_API, ticketing, "fake-gone");
+
+      expect(await h.cancel(), ticketing).toEqual({ orderNotFound: false, requested: true });
+
+      expect(h.fake.calls, ticketing).toEqual([]);
+      expect(h.repository.claim).not.toHaveBeenCalled();
+      expect(h.recorder.recordRequest).toHaveBeenCalledOnce();
+      expect(h.audit).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ cause: "request_only" }),
+      );
+    }
+  });
+
+  it("sends the cancellation of a source that cancels by API through the engine, with the booking's order", async () => {
+    for (const [ticketing, mode] of [
+      ["unticketed", "release"],
+      ["ticketed today", "void"],
+    ] as const) {
+      const h = staffHarness(BY_API, ticketing);
+
+      expect(await h.cancel(), ticketing).toEqual({ orderNotFound: false, requested: false });
+
+      expect(h.repository.claim).toHaveBeenCalledOnce();
+      expect(h.fake.callsOf("cancelOrRelease.cancel")).toEqual([
+        {
+          action: "cancelOrRelease.cancel",
+          context: {
+            tenantId: TENANT_ID,
+            environment: "test",
+            operation: "console.bookings.cancel",
+            requestId: "req_1",
+            bookingId: BOOKING_ID,
+            signal: expect.any(AbortSignal),
+          },
+          query: { supplierOrderRef: "fake-order-1", ownerOfficeId: null, queuingOfficeId: "NCE1A0955" },
+          outcome: "cancelled",
+          aborted: false,
+        },
+      ]);
+      expect(h.recorder.recordCancelled).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        BOOKING_ID,
+        expect.objectContaining({ mode }),
+        expect.objectContaining({ cause: "deleted" }),
+      );
+      expect(h.recorder.recordRequest).not.toHaveBeenCalled();
+    }
+    // A ticket of an earlier day stays a request for the airline, by API too: today's rule.
+    const earlier = staffHarness(BY_API, "ticketed yesterday");
+    expect(await earlier.cancel()).toEqual({ orderNotFound: false, requested: true });
+    expect(earlier.fake.calls).toEqual([]);
+  });
+
+  it("takes today's path for each outcome of the engine", async () => {
+    const notFound = staffHarness(BY_API, "unticketed");
+    notFound.fake.scriptCancelOrRelease({ outcome: "order_not_found" });
+    expect(await notFound.cancel()).toEqual({ orderNotFound: true, requested: false });
+    expect(notFound.recorder.recordCancelled).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      BOOKING_ID,
+      expect.anything(),
+      expect.objectContaining({ cause: "order_not_found", supplierRequestId: null }),
+    );
+
+    const refusal = new AppError("TRAVELER_DATA_INVALID");
+    const refused = staffHarness(BY_API, "unticketed");
+    refused.fake.scriptCancelOrRelease({ outcome: "refused", error: refusal });
+    await expect(refused.cancel()).rejects.toMatchObject({ code: "SUPPLIER_REJECTED", cause: refusal });
+    expect(refused.repository.releaseClaim).toHaveBeenCalledOnce();
+    expect(refused.recorder.recordCancelled).not.toHaveBeenCalled();
+
+    const conflict = new AppError("VERSION_CONFLICT");
+    const conflicting = staffHarness(BY_API, "unticketed");
+    conflicting.fake.scriptCancelOrRelease({ outcome: "version_conflict", error: conflict });
+    await expect(conflicting.cancel()).rejects.toBe(conflict);
+    expect(conflicting.repository.releaseClaim).toHaveBeenCalledOnce();
+
+    const unsent = staffHarness(BY_API, "unticketed");
+    unsent.fake.scriptCancelOrRelease({ outcome: "not_sent", error: new AppError("SUPPLIER_TIMEOUT") });
+    await expect(unsent.cancel()).rejects.toMatchObject({ code: "SUPPLIER_UNAVAILABLE" });
+    expect(unsent.repository.releaseClaim).toHaveBeenCalledOnce();
+  });
+
+  it("[OBE-136 AC2] quotes the customer a request for a booking of a source that cancels by request, nothing sent", async () => {
+    for (const ticketing of ["ticketed today", "ticketed yesterday", "unticketed"] as const) {
+      const h = staffHarness(BY_REQUEST, ticketing);
+
+      expect(await h.quote(), ticketing).toMatchObject({
+        cancellable: true,
+        mode: "request_only",
+        voidDeadlineAt: null,
+      });
+
+      expect(h.fake.calls, ticketing).toEqual([]);
+    }
+    // By API, today's rule: the release, the same-day void, a request for a ticket of an earlier day.
+    for (const [ticketing, mode] of [
+      ["unticketed", "release"],
+      ["ticketed today", "void"],
+      ["ticketed yesterday", "request_only"],
+    ] as const) {
+      const h = staffHarness(BY_API, ticketing);
+      expect((await h.quote()).mode, ticketing).toBe(mode);
+      expect(h.fake.calls, ticketing).toEqual([]);
+    }
+    // A supplier without an adapter has no declaration: a request.
+    expect((await staffHarness(BY_API, "unticketed", "fake-gone").quote()).mode).toBe("request_only");
+  });
+
+  it("releases the claim and lets the error go on when the engine throws (a defect of the adapter)", async () => {
+    const h = staffHarness(BY_API, "unticketed");
+    const bug = new TypeError("a bug");
+    vi.spyOn(h.fake.cancelOrRelease, "cancel").mockRejectedValueOnce(bug);
+
+    await expect(h.cancel()).rejects.toBe(bug);
+    expect(h.repository.releaseClaim).toHaveBeenCalledOnce();
+    expect(h.recorder.recordCancelled).not.toHaveBeenCalled();
   });
 });

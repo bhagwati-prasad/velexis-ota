@@ -71,6 +71,8 @@ export interface ActionPolicy<A extends SupplyAction> {
  * The actions whose step has no member in the adapter interface yet (phase E adds them): all but Search and Price.
  * 2026-11-29 (OBE-134): Read order has its member since (`readOrder`, run by the engine's `readOrder`); it stays in
  * this list, the money and servicing actions of the table, and `run` still takes an adapter's step for it.
+ * 2026-11-30 (OBE-136): so has Cancel or release (`cancelOrRelease`, run by the engine's `cancelOrRelease`), which
+ * stays in this list for the same reasons.
  */
 export const BOOKING_ACTIONS = Object.freeze([
   "createOrder",

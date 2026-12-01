@@ -2,7 +2,7 @@
   "id": "seq-cancel-booking",
   "type": "sequence",
   "title": "Customer cancellation: quote, cancel, money step",
-  "caption": "bookings.quoteCancellation and bookings.cancel (ota/docs/flows/change-and-cancel.md §2-§3, src/bookings/cancellation.service.ts, cancellation-mode.ts). Modes: release (nothing ticketed), void (every ticket issued today in storefront_settings.time_zone), request_only (staff), not_allowed.",
+  "caption": "bookings.quoteCancellation and bookings.cancel (ota/docs/flows/change-and-cancel.md §2-§3, src/bookings/cancellation.service.ts, cancellation-mode.ts). Modes: release (nothing ticketed), void (every ticket issued today in storefront_settings.time_zone), request_only (staff), not_allowed. Since OBE-136 the DELETE goes through the ingestion engine's Cancel or release to the booking's source, and a source that cancels by request, or declares no such capability, gets request_only instead of release or void.",
   "actors": [
     {
       "id": "c",

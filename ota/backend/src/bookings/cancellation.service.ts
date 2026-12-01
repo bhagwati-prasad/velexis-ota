@@ -204,6 +204,31 @@
 // the worker as a customer's (OADR-0003 point 7): the flag holds the staff's part of the ask (`staffCancellationOf`),
 // and the console's same-key replays are answered from the booking (`decideReplay` with `staff`).
 //
+// Through the ingestion engine (2026-11-30, OBE-136; multi-supplier plan §4.1 and §4.2, plan key E3-13; ADR-0030 items
+// 1 and 4; OADR-0019 items 2, 8 and 9). The cancellation reaches the booking's supplier through the engine, by the
+// booking's `supplier`, and this file imports nothing from src/supply/adapters/:
+//   - The DELETE of `cancel` and `cancelByStaff` above is the engine's Cancel or release (`cancelOrRelease` here,
+//     `SupplyEngine.cancelOrRelease`), with the booking's order reference and offices; for Amadeus the adapter sends
+//     Flight Order Management DELETE as before. Its six outcomes are the kinds of before (`deleteFailureOf` moved,
+//     unchanged, into the Amadeus adapter), each failure with the client's error itself, and each takes today's path:
+//     `cancelled` the record step, `order_not_found` and `refused` the customer's request (the staff's: the record step,
+//     and `422 SUPPLIER_REJECTED`), `version_conflict` and `not_sent` the release of the claim, `unknown` the flag. What
+//     the engine throws (a row without a known source, a defect of the adapter) releases the claim and goes on, as a
+//     DELETE that raised a defect did before (`not_sent`). The engine's hooks only observe.
+//   - The worker's check reads the order with the engine's Read order (OBE-134): `order` decides by its `cancelled`,
+//     the supplier's reading of every segment cancelled (for Amadeus the rule of `orderCancelled`, which stays here
+//     with its test and is no longer called), `not_found` is a cancelled order, `unavailable`, or what the engine throws,
+//     leaves the flag undecided. For Amadeus the adapter's order reader reads the order first: an answer it cannot read
+//     as an order is `unavailable` (`502 SUPPLIER_ERROR`), where `orderCancelled` read the answer's segments before.
+//   - The mode weighs the capability "Cancel, void, refund, change" of the booking's source (`servicingOf`, through the
+//     engine's `capabilitiesOf`; cancellation-mode.ts `servicedModeOf`): the quote's mode and the staff cancellation's
+//     step keep today's rule by API; by request or missing, a `release` or a `void` is `request_only`, recorded as a
+//     request and nothing is sent. A supplier without an adapter has no declaration, a missing capability.
+// Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it:
+// a throw of the engine handled as a DELETE that raised a defect (the claim released, the error answered), `null` for a
+// supplier without an adapter, the names `cancelOrRelease`, `servicingOf`, `unreadable` and NO_DEADLINE, and
+// `orderCancelled` kept with its test though no longer called.
+//
 // Log lines carry ids, modes and codes, never an amount with a person's data, an address or an Amadeus body.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
@@ -214,9 +239,6 @@ import { AppError, isAppError, toErrorEnvelope, type OtaErrorCode } from "@velex
 import { UnrecoverableError, type Job, type Queue } from "bullmq";
 import type { Redis } from "ioredis";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
-import { orderOfficeContext, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
-import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import { ifMatchSatisfied } from "../checkout/checkout.mapper";
 import { BookingAccessContext } from "../common/auth/booking-access.guard";
 import { Clock } from "../common/clock";
@@ -275,14 +297,18 @@ import {
 import { RulesRepository } from "../pricing/rules.repository";
 import { PlatformCache } from "../tenancy/platform-cache";
 import type { PlatformTenant, TenantStatus } from "../tenancy/platform-read.types";
+import { SupplyEngine, UnknownSourceError } from "../supply/engine";
+import type {
+  CancelOrReleaseCallResult,
+  CancelOrReleaseContext,
+  CancelOrReleaseQuery,
+  ReadOrderCallResult,
+  ReadOrderContext,
+  ServicingCapability,
+} from "../supply/interface";
 import { TenantContext, type ContextActor, type RequestTenant } from "../tenancy/tenant-context";
 import { afterCommit, TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
-import {
-  CAPTURE_RETRY_DELAY_MS,
-  createFailureKind,
-  pendingBookingOf,
-  replayedTimeout,
-} from "./booking-orchestrator.service";
+import { CAPTURE_RETRY_DELAY_MS, pendingBookingOf, replayedTimeout } from "./booking-orchestrator.service";
 import {
   bookingEtagOf,
   snapshotOffersOf,
@@ -630,29 +656,13 @@ export const ticketingInProgress = (): AppError =>
     details: { reason: "ticketing_in_progress" },
   });
 
-/** How a Flight Order Management DELETE ended (see the file header). */
-export type DeleteOutcome =
-  | { readonly kind: "cancelled"; readonly supplierRequestId: string | null }
-  | { readonly kind: "order_not_found" }
-  | { readonly kind: "refused"; readonly code: string }
-  | { readonly kind: "version_conflict"; readonly error: unknown }
-  | { readonly kind: "not_sent"; readonly error: unknown }
-  | { readonly kind: "unknown"; readonly error: unknown };
+// How a Flight Order Management DELETE ended (`DeleteOutcome`, `deleteFailureOf`) moved, unchanged, into the Amadeus
+// adapter with its test (src/supply/adapters/amadeus/order-failures.ts; OBE-136, its step 2): the adapter's Cancel or
+// release call answers its six kinds as the outcomes of the interface (`CancelOrReleaseCallResult`), each failure with
+// the client's error itself, which this file reads as it read the kinds (see the file header).
 
-/** The outcome of a DELETE that failed with `error` (OADR-0003 point 9, applied to a cancellation). */
-export function deleteFailureOf(error: unknown): DeleteOutcome {
-  if (isAppError(error) && error.cause instanceof AmadeusCallError && error.cause.httpStatus === 404) {
-    return { kind: "order_not_found" };
-  }
-  if (isAppError(error) && error.code === "VERSION_CONFLICT") {
-    return { kind: "version_conflict", error };
-  }
-  const kind = createFailureKind(error);
-  if (kind === "rejected") {
-    return { kind: "refused", code: isAppError(error) ? error.code : "SUPPLIER_REJECTED" };
-  }
-  return kind === "not_sent" ? { kind: "not_sent", error } : { kind: "unknown", error };
-}
+/** A signal nothing aborts: the engine gives Cancel or release and Read order no deadline of their own (OBE-136). */
+const NO_DEADLINE: AbortSignal = new AbortController().signal;
 
 /**
  * The answer of a DELETE the airline refused for a staff cancellation (console.bookings.cancel, OBE-063): `422
@@ -2183,7 +2193,7 @@ export class CancellationService {
     private readonly rules: RulesRepository,
     private readonly recorder: CancellationRecorder,
     private readonly customerBookings: CustomerBookingsService,
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     private readonly tenants: TenantContext,
     private readonly access: BookingAccessContext,
     private readonly requestContext: RequestContext,
@@ -2249,6 +2259,8 @@ export class CancellationService {
       selfServiceCancellation: selfServiceCancellationOf(settings?.features),
       timeZone: settings?.timeZone ?? "UTC",
       now,
+      // The source's capability (OBE-136): by request or missing, a cancellation that would send one is a request.
+      servicing: this.servicingOf(booking),
     });
     const state = cancellationStateOf(await this.repository.cancellationEvents(trx, bookingId));
     // A cancellation that is undecided, waits for the staff or has its DELETE in flight (another cancellation's fresh
@@ -2426,23 +2438,27 @@ export class CancellationService {
     if (claim.kind === "requested") {
       return await this.answer(bookingId, 202, this.pendingCancellation(bookingId, ask, quote));
     }
-    // 4. Flight Order Management DELETE, no transaction open.
-    let outcome: DeleteOutcome;
-    try {
-      const reply = await this.amadeus.cancelFlightOrder(this.callContext(tenant, claim.booking), {
-        flightOrderId: claim.orderId,
-      });
-      outcome = { kind: "cancelled", supplierRequestId: reply.call.supplierRequestId };
-    } catch (error) {
-      outcome = deleteFailureOf(error);
-    }
-    switch (outcome.kind) {
+    // 4. Cancel or release through the engine (Flight Order Management DELETE for Amadeus), no transaction open.
+    const outcome = await this.cancelOrRelease(
+      tenant,
+      claim.booking,
+      claim.orderId,
+      CANCEL_OPERATION,
+      claim.claimedAt,
+    );
+    switch (outcome.outcome) {
       case "cancelled":
-        return await this.recordDeleted(ctenant, bookingId, ask, outcome.supplierRequestId, claim.claimedAt);
+        return await this.recordDeleted(
+          ctenant,
+          bookingId,
+          ask,
+          outcome.call.supplierRequestId,
+          claim.claimedAt,
+        );
       case "order_not_found":
       case "refused": {
-        const cause = outcome.kind;
-        const supplierCode = outcome.kind === "refused" ? outcome.code : null;
+        const cause = outcome.outcome;
+        const supplierCode = outcome.outcome === "refused" ? outcome.error.code : null;
         await this.tx.run(async (trx) => {
           const booking = await this.lockedLive(trx, bookingId);
           await this.recorder.recordRequest(trx, ctenant, booking, ask, cause, supplierCode, claim.claimedAt);
@@ -2461,10 +2477,60 @@ export class CancellationService {
           ctenant,
           bookingId,
           ask,
-          isAppError(outcome.error) ? outcome.error.code : "UNKNOWN",
+          outcome.error.code,
           outcome.error,
           claim.claimedAt,
         );
+    }
+  }
+
+  /**
+   * Cancel or release of the claimed booking's order through the engine, by the booking's source (OBE-136, see the
+   * file header). What the engine throws (a row without a known source, a defect of the adapter) is no outcome: the
+   * claim is released and the error goes on, as a DELETE that raised a defect before the engine was `not_sent` (its
+   * claim released, the error answered as it was).
+   */
+  private async cancelOrRelease(
+    tenant: RequestTenant,
+    booking: BookingRow,
+    orderId: string,
+    operation: string,
+    claimedAt: Date,
+  ): Promise<CancelOrReleaseCallResult> {
+    const context: CancelOrReleaseContext = {
+      tenantId: tenant.tenantId,
+      environment: tenant.environment,
+      operation,
+      requestId: this.requestId(tenant),
+      bookingId: booking.id,
+      signal: NO_DEADLINE,
+    };
+    const query: CancelOrReleaseQuery = {
+      supplierOrderRef: orderId,
+      ownerOfficeId: booking.ownerOfficeId,
+      queuingOfficeId: booking.queuingOfficeId,
+    };
+    try {
+      return await this.engine.cancelOrRelease(context, { supplier: booking.supplier }, query);
+    } catch (error) {
+      await this.releaseClaim(booking.id, claimedAt);
+      throw error;
+    }
+  }
+
+  /**
+   * The servicing row of the declaration of the booking's source (OBE-136, cancellation-mode.ts `servicedModeOf`), read
+   * through the engine by the booking's `supplier`; `null` for a supplier without an adapter, which has no declaration
+   * and so no capability: its cancellation is a request, and nothing is sent.
+   */
+  private servicingOf(booking: Pick<BookingRow, "supplier">): ServicingCapability | null {
+    try {
+      return this.engine.capabilitiesOf({ supplier: booking.supplier }).servicing;
+    } catch (error) {
+      if (error instanceof UnknownSourceError) {
+        return null;
+      }
+      throw error;
     }
   }
 
@@ -2705,26 +2771,21 @@ export class CancellationService {
       return { orderNotFound: false, requested: true };
     }
     const before = beforeOf(claim);
-    // 4. Flight Order Management DELETE, no transaction open.
-    let outcome: DeleteOutcome;
-    let failure: unknown;
-    try {
-      const reply = await this.amadeus.cancelFlightOrder(
-        { ...this.callContext(tenant, claim.booking), operation: STAFF_CANCEL_OPERATION },
-        { flightOrderId: claim.orderId },
-      );
-      outcome = { kind: "cancelled", supplierRequestId: reply.call.supplierRequestId };
-    } catch (error) {
-      failure = error;
-      outcome = deleteFailureOf(error);
-    }
-    switch (outcome.kind) {
+    // 4. Cancel or release through the engine (Flight Order Management DELETE for Amadeus), no transaction open.
+    const outcome = await this.cancelOrRelease(
+      tenant,
+      claim.booking,
+      claim.orderId,
+      STAFF_CANCEL_OPERATION,
+      claim.claimedAt,
+    );
+    switch (outcome.outcome) {
       case "cancelled":
       case "order_not_found": {
-        const cause = outcome.kind === "cancelled" ? "deleted" : "order_not_found";
+        const cause = outcome.outcome === "cancelled" ? "deleted" : "order_not_found";
         await this.recordStaffCancelled(ctenant, bookingId, claim.ask, before, {
           cause,
-          supplierRequestId: outcome.kind === "cancelled" ? outcome.supplierRequestId : null,
+          supplierRequestId: outcome.outcome === "cancelled" ? outcome.call.supplierRequestId : null,
           claimedAt: claim.claimedAt,
           audit,
         });
@@ -2732,9 +2793,9 @@ export class CancellationService {
       }
       case "refused":
         // The staff asked: nothing is handed to them as a request. The airline's refusal, with its supplier issue.
-        this.logger.info({ bookingId, code: outcome.code }, "bookings.staff_cancel_refused");
+        this.logger.info({ bookingId, code: outcome.error.code }, "bookings.staff_cancel_refused");
         await this.releaseClaim(bookingId, claim.claimedAt);
-        throw staffRefusalOf(failure);
+        throw staffRefusalOf(outcome.error);
       case "version_conflict":
         await this.releaseClaim(bookingId, claim.claimedAt);
         throw outcome.error;
@@ -2746,7 +2807,7 @@ export class CancellationService {
           ctenant,
           bookingId,
           claim.ask,
-          isAppError(outcome.error) ? outcome.error.code : "UNKNOWN",
+          outcome.error.code,
           outcome.error,
           claim.claimedAt,
         );
@@ -2836,6 +2897,8 @@ export class CancellationService {
       tickets: children.tickets,
       timeZone: settings?.timeZone ?? "UTC",
       now: this.clock.now(),
+      // The source's capability (OBE-136): by request or missing, the step is a request to the airline, no DELETE.
+      servicing: this.servicingOf(booking),
       estimate: refund.estimate,
       minorUnits,
     });
@@ -3046,17 +3109,6 @@ export class CancellationService {
     };
   }
 
-  private callContext(tenant: RequestTenant, booking: BookingRow): AmadeusCallContext {
-    return {
-      tenantId: tenant.tenantId,
-      environment: tenant.environment,
-      operation: CANCEL_OPERATION,
-      requestId: this.requestId(tenant),
-      bookingId: booking.id,
-      ...orderOfficeContext(booking),
-    };
-  }
-
   private requestId(tenant: RequestTenant): string {
     return this.tenants.requestId() ?? tenant.requestId;
   }
@@ -3260,7 +3312,7 @@ export class CancellationChecks {
     private readonly bookings: BookingsRepository,
     private readonly repository: CancellationRepository,
     private readonly recorder: CancellationRecorder,
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     private readonly cache: PlatformCache,
     private readonly tenants: TenantContext,
     @InjectQueue(OTA_QUEUE.bookings) private readonly queue: Queue,
@@ -3396,41 +3448,60 @@ export class CancellationChecks {
     );
   }
 
-  /** Flight Order Management GET of the order, no transaction open. */
+  /**
+   * Read order through the engine (OBE-134's action; OBE-136, its step 4), by the booking's source, no transaction
+   * open: Flight Order Management GET for Amadeus. `order` decides by its `cancelled`, the supplier's reading of every
+   * segment cancelled, as `orderCancelled` decided it before; `not_found` is an order the DELETE that got no answer
+   * cancelled; `unavailable`, or what the engine throws (a row without a known source, a defect), leaves the flag
+   * undecided.
+   */
   private async readOrder(
     tenant: CancellationTenant,
     booking: BookingRow,
     orderId: string,
   ): Promise<OrderState> {
-    const context: AmadeusCallContext = {
+    const context: ReadOrderContext = {
       tenantId: tenant.tenantId,
       environment: tenant.environment,
       operation: CANCELLATION_CHECK_OPERATION,
       requestId: tenant.requestId,
       bookingId: booking.id,
-      ...orderOfficeContext(booking),
+      signal: NO_DEADLINE,
     };
+    let answer: ReadOrderCallResult;
     try {
-      const reply = await this.amadeus.getFlightOrder(context, { flightOrderId: orderId });
-      const body: unknown = reply.body;
-      const data = isRecord(body) ? body["data"] : undefined;
-      if (!isRecord(data)) {
-        return { kind: "unreadable", code: "SUPPLIER_ERROR" };
-      }
-      return orderCancelled(data)
-        ? { kind: "cancelled", supplierRequestId: reply.call.supplierRequestId }
-        : { kind: "active", supplierRequestId: reply.call.supplierRequestId };
-    } catch (error) {
-      if (isAppError(error) && error.cause instanceof AmadeusCallError && error.cause.httpStatus === 404) {
-        // The order is gone: the DELETE that got no answer cancelled it.
-        return { kind: "cancelled", supplierRequestId: null };
-      }
-      this.logger.warn(
-        { bookingId: booking.id, code: isAppError(error) ? error.code : "INTERNAL_ERROR", err: error },
-        "bookings.cancellation_check_read_failed",
+      answer = await this.engine.readOrder(
+        context,
+        { supplier: booking.supplier },
+        {
+          supplierOrderRef: orderId,
+          ownerOfficeId: booking.ownerOfficeId,
+          queuingOfficeId: booking.queuingOfficeId,
+          include: [],
+          fareRules: [],
+        },
       );
-      return { kind: "unreadable", code: isAppError(error) ? error.code : "INTERNAL_ERROR" };
+    } catch (error) {
+      return this.unreadable(booking.id, error);
     }
+    if (answer.outcome === "order") {
+      const supplierRequestId = answer.call.supplierRequestId;
+      return answer.cancelled
+        ? { kind: "cancelled", supplierRequestId }
+        : { kind: "active", supplierRequestId };
+    }
+    if (answer.outcome === "not_found") {
+      // The order is gone: the DELETE that got no answer cancelled it.
+      return { kind: "cancelled", supplierRequestId: null };
+    }
+    return this.unreadable(booking.id, answer.error);
+  }
+
+  /** A read that failed: logged with its code, the flag left undecided. */
+  private unreadable(bookingId: string, error: unknown): OrderState {
+    const code = isAppError(error) ? error.code : "INTERNAL_ERROR";
+    this.logger.warn({ bookingId, code, err: error }, "bookings.cancellation_check_read_failed");
+    return { kind: "unreadable", code };
   }
 
   /** Queues the next check of the chain a minute later, up to CANCELLATION_CHECK_MAX_RUNS runs. */

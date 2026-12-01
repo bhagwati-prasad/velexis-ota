@@ -6,6 +6,9 @@
 // The Read order call that the adapter has since OBE-134 has its own tests (read-order-call.test.ts).
 // The upsell call that the adapter has since OBE-121 has its own tests (upsell-call.test.ts). Ruling T: with it the
 // adapter's members and its declaration gain `upsell` (an expected value that changes by design, an added row).
+// The Cancel or release call that the adapter has since OBE-136 has its own tests (cancel-order-call.test.ts). Ruling
+// T: with it the adapter's members gain `cancelOrRelease` (an expected value that changes by design, an added member);
+// the declaration is unchanged.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
@@ -25,6 +28,7 @@ import {
 } from "../../interface";
 import { AMADEUS_CAPABILITIES, AMADEUS_SUPPLIER, AmadeusAdapter } from "./amadeus.adapter";
 import type { AmadeusClient } from "./amadeus.client";
+import { AmadeusCancelOrderCall } from "./cancel-order-call";
 import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
 import { AmadeusSearchCall } from "./search-call";
@@ -52,8 +56,10 @@ describe("the Amadeus adapter", () => {
     expect(adapter.supplier).toBe(AMADEUS_SUPPLIER);
     expect(adapter.capabilities).toBe(AMADEUS_CAPABILITIES);
     // OBE-112's declaration, the client (the one constructor parameter), the search call, the price call, the Read
-    // order call and the upsell call: nothing else yet (since the merge of OBE-115, OBE-120, OBE-134 and OBE-121).
+    // order call, the upsell call and the Cancel or release call: nothing else yet (since the merge of OBE-115, OBE-120,
+    // OBE-134, OBE-121 and OBE-136).
     expect(Object.keys(adapter).sort()).toEqual([
+      "cancelOrRelease",
       "capabilities",
       "client",
       "price",
@@ -73,8 +79,10 @@ describe("the Amadeus adapter", () => {
     expect(adapter.supplier).toBe(AMADEUS_SUPPLIER);
     expect(adapter.capabilities).toBe(AMADEUS_CAPABILITIES);
     // OBE-112's declaration, the client (the one constructor parameter), the search call, the price call, the Read
-    // order call and the upsell call: nothing else yet (since the merge of OBE-115, OBE-120, OBE-134 and OBE-121).
+    // order call, the upsell call and the Cancel or release call: nothing else yet (since the merge of OBE-115, OBE-120,
+    // OBE-134, OBE-121 and OBE-136).
     expect(Object.keys(adapter).sort()).toEqual([
+      "cancelOrRelease",
       "capabilities",
       "client",
       "price",
@@ -95,8 +103,10 @@ describe("the Amadeus adapter", () => {
     expect(adapter.supplier).toBe(AMADEUS_SUPPLIER);
     expect(adapter.capabilities).toBe(AMADEUS_CAPABILITIES);
     // OBE-112's declaration, the client (the one constructor parameter), the search call, the price call, the Read
-    // order call and the upsell call: nothing else yet (since the merge of OBE-115, OBE-120, OBE-134 and OBE-121).
+    // order call, the upsell call and the Cancel or release call: nothing else yet (since the merge of OBE-115, OBE-120,
+    // OBE-134, OBE-121 and OBE-136).
     expect(Object.keys(adapter).sort()).toEqual([
+      "cancelOrRelease",
       "capabilities",
       "client",
       "price",
@@ -106,6 +116,20 @@ describe("the Amadeus adapter", () => {
       "upsell",
     ]);
     expect(adapter.readOrder).toBeInstanceOf(AmadeusReadOrderCall);
+  });
+
+  it("has, since OBE-136, its Cancel or release call on the client, with today's servicing declared", () => {
+    const client = {} as unknown as AmadeusClient;
+    const adapter = new AmadeusAdapter(client);
+
+    expect(adapter.cancelOrRelease).toBeInstanceOf(AmadeusCancelOrderCall);
+    // Today's modes (bookings/cancellation-mode.ts): release and the same-day void by API, a refund by request.
+    expect(adapter.capabilities.servicing).toEqual({
+      cancel: "api",
+      void: "api",
+      refund: "request",
+      change: "none",
+    });
   });
 
   it("declares upsell and, since OBE-121, has its upsell call on the client", () => {

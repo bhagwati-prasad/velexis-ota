@@ -343,6 +343,41 @@ describe("the fake adapter", () => {
     // Its readers read back the payload it answered.
     expect(adapter.readers.offer.readOffer(adapter.payloadOf(offer))).toEqual(offer);
   });
+
+  it("answers the Cancel or release outcomes it is scripted, in order, else `cancelled`, and records each (OBE-136)", async () => {
+    // Declared by request, it keeps its member: the flow asks the declaration, not the member.
+    const adapter = new FakeAdapter({
+      capabilities: { servicing: { cancel: "request", void: "request", refund: "request", change: "none" } },
+    });
+    const context = { ...fakeCallContext({ operation: "bookings.cancel" }), bookingId: "bkg_1" };
+    const query = { supplierOrderRef: "fake-order-1", ownerOfficeId: null, queuingOfficeId: null };
+    const refusal = new AppError("TRAVELER_DATA_INVALID");
+    adapter.scriptCancelOrRelease({ outcome: "refused", error: refusal }, { outcome: "unknown" });
+
+    expect(await adapter.cancelOrRelease.cancel(context, query)).toEqual({
+      outcome: "refused",
+      error: refusal,
+      call: null,
+    });
+    expect(await adapter.cancelOrRelease.cancel(context, query)).toMatchObject({
+      outcome: "unknown",
+      error: { code: "SUPPLIER_TIMEOUT" },
+    });
+    expect(await adapter.cancelOrRelease.cancel(context, query)).toEqual({
+      outcome: "cancelled",
+      call: { supplierRequestId: null, durationMs: 0 },
+    });
+    expect(adapter.callsOf("cancelOrRelease.cancel")).toEqual(
+      ["refused", "unknown", "cancelled"].map((outcome) => ({
+        action: "cancelOrRelease.cancel",
+        context,
+        query,
+        outcome,
+        aborted: false,
+      })),
+    );
+    expect(adapter.capabilities.servicing.cancel).toBe("request");
+  });
 });
 
 describe("the build output", () => {

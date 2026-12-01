@@ -33,6 +33,20 @@
 // and `UpsellCallResult`, the member `upsell`, optional, and `priced` as the outcome of an upsell answer that came,
 // with or without offers.
 //
+// 2026-11-30 (OBE-136; plan key E3-13): Cancel or release joins the calls, for bookings.cancel, console.bookings.cancel
+// and nothing else: `cancel` sends the cancellation of a booking's order (an order without a ticket is released, a
+// ticket of the day is voided, as the supplier does it) and answers one of the six outcomes of the row "Cancel or
+// release" of plan §4.1, the six kinds of the cancellation's `DeleteOutcome` before the engine: `cancelled`, with its
+// call record; `order_not_found` (the supplier no longer has the order), `refused` (a business refusal), and
+// `version_conflict`, `not_sent` (proof that nothing left the process, or a refusal before any processing) and
+// `unknown` (the order may be cancelled), each with the public error the caller answers. Whether a cancellation is
+// sent at all is not the call's: the flow asks the declaration's row "Cancel, void, refund, change" first
+// (bookings/cancellation-mode.ts). Proposed (lead), made after the owner's go for wave 77 and named in the wave's
+// report, where the owner may change it: the names `CancelOrReleaseCall` and its `cancel`, `CancelOrReleaseContext`
+// with `bookingId`, `CancelOrReleaseQuery` and its members (the order's reference and offices, as Read order takes
+// them), `CancelOrReleaseCallResult` with the public error of every outcome but `cancelled`, and the member
+// `cancelOrRelease`.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -51,7 +65,7 @@ import type {
   OfferContentType,
 } from "./offers";
 import type { NeutralOrder } from "./orders";
-import type { PriceOutcome, ReadOrderOutcome, SearchOutcome } from "./outcomes";
+import type { CancelOrReleaseOutcome, PriceOutcome, ReadOrderOutcome, SearchOutcome } from "./outcomes";
 
 type Schemas = components["schemas"];
 
@@ -387,12 +401,48 @@ export interface ReadOrderCall {
   read(context: ReadOrderContext, query: ReadOrderQuery): Promise<ReadOrderCallResult>;
 }
 
+/** Who cancels an order: the interface's context and the booking the order belongs to (OBE-136). */
+export interface CancelOrReleaseContext extends SupplyCallContext {
+  /** `bkg_…`: the booking whose order is cancelled; the call log names it. */
+  readonly bookingId: string;
+}
+
+/** What Cancel or release cancels: the booking's order at its supplier and the offices it was booked for. */
+export interface CancelOrReleaseQuery {
+  /** The supplier's reference of the order (`bookings.supplier_order_ref`). */
+  readonly supplierOrderRef: string;
+  /** The booking's offices of the order (`bookings.owner_office_id`, `queuing_office_id`); `null` when unknown. */
+  readonly ownerOfficeId: string | null;
+  readonly queuingOfficeId: string | null;
+}
+
+/** The answer of Cancel or release (see the file header). */
+export type CancelOrReleaseCallResult =
+  | {
+      readonly outcome: Extract<CancelOrReleaseOutcome, "cancelled">;
+      readonly call: SupplyCallRecord;
+    }
+  | {
+      readonly outcome: Exclude<CancelOrReleaseOutcome, "cancelled">;
+      /** The public error the caller answers, or reads the outcome's code from. */
+      readonly error: AppError;
+      /** `null` when no call log row is known for the call. */
+      readonly call: SupplyCallRecord | null;
+    };
+
+/** Cancel or release: one cancellation of a booking's order at its supplier (OBE-136). */
+export interface CancelOrReleaseCall {
+  cancel(context: CancelOrReleaseContext, query: CancelOrReleaseQuery): Promise<CancelOrReleaseCallResult>;
+}
+
 /** The calls of an adapter, one member per action. */
 export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly search: SearchCall<Prepared>;
   readonly price: PriceCall;
   /** Read order (OBE-134). */
   readonly readOrder: ReadOrderCall;
+  /** Cancel or release (OBE-136). */
+  readonly cancelOrRelease: CancelOrReleaseCall;
   /** Upsell (OBE-121): present when the declaration's `upsell` is true, and called only then. */
   readonly upsell?: UpsellCall<UpsellPrepared> | undefined;
 }

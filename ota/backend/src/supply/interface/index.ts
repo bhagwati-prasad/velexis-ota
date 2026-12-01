@@ -5,6 +5,10 @@
 // doubles live outside `src` (`test/supply/fake-adapter.ts`), so they never ship (plan §9.1, ADR-0025 item 7).
 export {
   SEARCH_SKIP_REASONS,
+  type CancelOrReleaseCall,
+  type CancelOrReleaseCallResult,
+  type CancelOrReleaseContext,
+  type CancelOrReleaseQuery,
   type OrderOfferFareRules,
   type PriceCall,
   type PriceCallResult,

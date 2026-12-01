@@ -134,9 +134,19 @@
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // the class `AmadeusUpsellCall`, the files' names, the supplement and its answer type (`AmadeusUpsellAnswer`), each
 // client error's outcome by `failedPrice`, and `upsell: true` with the code behind it.
+//
+// Cancel or release (OBE-136; plan §4.1, the row "Cancel or release", plan key E3-13). The adapter gets its Cancel or
+// release call, `AmadeusCancelOrderCall` of cancel-order-call.ts, on its one constructor parameter, the client. The
+// engine (src/supply/engine/) calls it for bookings.cancel and console.bookings.cancel (bookings/cancellation.service.ts);
+// no business module does. It sends Flight Order Management DELETE and answers the six outcomes of the row by
+// `deleteFailureOf`, which moved, unchanged, from the cancellation into order-failures.ts with `createFailureKind` (plan
+// §4.1: "The Amadeus adapter keeps today's `createFailureKind` unchanged"). The declaration is unchanged: `servicing`
+// says `cancel: api` and `void: api`, so the flow keeps today's `release` and same-day `void` for Amadeus, and
+// `refund: request` keeps a ticket of an earlier day a request for the staff (bookings/cancellation-mode.ts).
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";
+import { AmadeusCancelOrderCall } from "./cancel-order-call";
 import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
 import { AmadeusSearchCall } from "./search-call";
@@ -159,13 +169,13 @@ export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
 });
 
 /**
- * The Amadeus adapter: its declaration, its search call, its price call, its Read order call and its upsell call (see
- * the file header).
+ * The Amadeus adapter: its declaration, its search call, its price call, its Read order call, its upsell call and its
+ * Cancel or release call (see the file header).
  */
 @Injectable()
 export class AmadeusAdapter implements Pick<
   SupplierAdapter<AmadeusSearchRequest, AmadeusUpsellRequest>,
-  "supplier" | "capabilities" | "search" | "price" | "readOrder" | "upsell"
+  "supplier" | "capabilities" | "search" | "price" | "readOrder" | "upsell" | "cancelOrRelease"
 > {
   readonly supplier = AMADEUS_SUPPLIER;
   readonly capabilities = AMADEUS_CAPABILITIES;
@@ -173,11 +183,13 @@ export class AmadeusAdapter implements Pick<
   readonly price: AmadeusPriceCall;
   readonly readOrder: AmadeusReadOrderCall;
   readonly upsell: AmadeusUpsellCall;
+  readonly cancelOrRelease: AmadeusCancelOrderCall;
 
   constructor(private readonly client: AmadeusClient) {
     this.search = new AmadeusSearchCall(this.client);
     this.price = new AmadeusPriceCall(this.client);
     this.readOrder = new AmadeusReadOrderCall(this.client);
     this.upsell = new AmadeusUpsellCall(this.client);
+    this.cancelOrRelease = new AmadeusCancelOrderCall(this.client);
   }
 }

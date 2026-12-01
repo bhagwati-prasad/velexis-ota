@@ -144,8 +144,8 @@ import {
   ConnectionResolver,
   type ResolvedAmadeusConnection,
 } from "../supply/adapters/amadeus/connection-resolver";
-import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
+import { createFailureKind, type CreateFailureKind } from "../supply/adapters/amadeus/order-failures";
 import {
   buildServicesRequest,
   extraNets,
@@ -356,39 +356,6 @@ const CLAIM_ATTEMPTS = 3;
 const MAX_FIELD_ERRORS = 50;
 
 const POLICIES: readonly TicketingPolicy[] = ["issue_at_booking", "issue_after_payment", "manual_review"];
-
-/**
- * The codes of an Amadeus `4xx` answer that refused the order as a business decision (error-mapper.ts): Amadeus
- * processed the request and did not create the order, so the authorisation is voided (step 2). A `5xx` is never one
- * of them, whatever its code (OADR-0003: the order may exist).
- */
-const REJECTION_CODES: ReadonlySet<string> = new Set([
-  "SOLD_OUT",
-  "PRICE_CHANGED",
-  "TRAVELER_DATA_INVALID",
-  "SUPPLIER_REJECTED",
-  "TICKETING_FAILED",
-  "PAYMENT_DECLINED",
-  "VERSION_CONFLICT",
-]);
-
-/**
- * The socket and TLS errors of a connection that was never made (the name, the address or the certificate failed):
- * the request cannot have reached Amadeus. Any other network error may have cut an answer off.
- */
-const NOT_CONNECTED_CODES: ReadonlySet<string> = new Set([
-  "ECONNREFUSED",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "UND_ERR_CONNECT_TIMEOUT",
-  "CERT_HAS_EXPIRED",
-  "DEPTH_ZERO_SELF_SIGNED_CERT",
-  "SELF_SIGNED_CERT_IN_CHAIN",
-  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-  "ERR_TLS_CERT_ALTNAME_INVALID",
-]);
 
 type JsonObject = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonObject =>
@@ -610,37 +577,15 @@ export function notSentAnswer(error: unknown): unknown {
   return error;
 }
 
-/** How a Flight Create Orders call failed (step 2). */
-export type CreateFailureKind = "rejected" | "not_sent" | "unknown";
-
-/**
- * How a Flight Create Orders call failed (OADR-0003: only an answer that proves the order was not created may fail
- * the booking). Only an error whose cause is the order call's own AmadeusCallError says anything about the order:
- *   - no answer: a connection never made (NOT_CONNECTED_CODES) did not reach Amadeus (`not_sent`); a timeout, a reset
- *     or any other network error may have created the order (`unknown`);
- *   - an Amadeus `4xx`: a business refusal of REJECTION_CODES did not create it (`rejected`); a `401`, `403` or `429`
- *     refused the request before processing it (`not_sent`);
- *   - anything else (a `5xx`, 500, 502, 503 and 504 included, an answer that is not JSON, another status): the order
- *     may exist (`unknown`).
- * Every other error was raised before the request left this process (the token request, the rate limiter, the
- * office checks, a bug): `not_sent`.
- */
-export function createFailureKind(error: unknown): CreateFailureKind {
-  if (!(error instanceof AppError) || !(error.cause instanceof AmadeusCallError)) {
-    return "not_sent";
-  }
-  const cause = error.cause;
-  const status = cause.httpStatus;
-  if (status === undefined) {
-    const notConnected =
-      cause.outcome === "network_error" && cause.code !== undefined && NOT_CONNECTED_CODES.has(cause.code);
-    return notConnected ? "not_sent" : "unknown";
-  }
-  if (status >= 400 && status < 500) {
-    return REJECTION_CODES.has(error.code) ? "rejected" : "not_sent";
-  }
-  return "unknown";
-}
+// `createFailureKind` and its type moved, unchanged, into the Amadeus adapter's folder with the two sets it reads
+// (src/supply/adapters/amadeus/order-failures.ts; OBE-136 and its note of 2026-11-30: an adapter classifies its own
+// failures, plan §4.1). This file imports it for its own call (a failed Flight Create Orders, step 2) and re-exports it
+// with its type for the business files that read them (booking-changes.service.ts,
+// console/console-booking-actions.service.ts) and this file's tests. The re-export is removed with this file's last
+// adapter import, by whichever of OBE-128, OBE-130 and OBE-132 takes it away (X-060's list in eslint.config.mjs).
+// Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change
+// it.
+export { createFailureKind, type CreateFailureKind };
 
 /** True for an airline-card payment (`payments.method = airline_card`): the airline charges it (OADR-0004). */
 export function isAirlineCard(payment: Pick<PaymentRow, "method">): boolean {

@@ -124,10 +124,28 @@
 // the methods `capabilitiesOf`, `prepareUpsell` and `upsell`, `UpsellSupplement` and `UpsellAnswer`, the pricing
 // request of the upsell's hooks, the post-action run on a `priced` answer with no offer too, the event's action `price`,
 // the plain `Error` for an adapter without the capability or the call, and no deadline of the engine's own.
+//
+// Cancel or release through the engine (OBE-136; plan §4.1, the row "Cancel or release", plan key E3-13): Cancel or
+// release joined the adapter interface (`cancelOrRelease`), and `cancelOrRelease` here runs it for bookings.cancel and
+// console.bookings.cancel (bookings/cancellation.service.ts) with the source its caller read from the booking row, so a
+// row without a known source is refused before any hook or call (`unknown-source-refused`). It runs as `readOrder`
+// does: its hooks observe at both points, with the query and, after the call, the outcome, read-only; nothing they
+// return is applied, and a failing hook writes `supply.hook_failed` while the cancellation goes on. An adapter without
+// the call, or a call answering an outcome outside the row's set, is refused with a plain `Error`. The engine gives the
+// cancellation no deadline of its own: the adapter's (for Amadeus the client's timeout) applies, and the caller's
+// signal is never aborted. Whether a cancellation is sent at all is the caller's, by the declaration's row "Cancel,
+// void, refund, change" (`capabilitiesOf`); the engine sends what it is asked to. `run("cancelOrRelease")` still runs
+// the step of an adapter that gives one (`steps`; the fake's), for OBE-114's tests. Proposed (lead), made after the
+// owner's go for wave 77 and named in the wave's report, where the owner may change it: the method `cancelOrRelease`,
+// the hooks' input of the query as the booking action's `request`, and no deadline of the engine's own.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
 import type {
+  CancelOrReleaseCall,
+  CancelOrReleaseCallResult,
+  CancelOrReleaseContext,
+  CancelOrReleaseQuery,
   NeutralOffer,
   NeutralPricedOffer,
   OutcomeOf,
@@ -348,6 +366,8 @@ export interface EngineCalls {
   readonly price?: PriceCall;
   /** Read order (OBE-134). */
   readonly readOrder?: ReadOrderCall;
+  /** Cancel or release (OBE-136). */
+  readonly cancelOrRelease?: CancelOrReleaseCall;
   /** Upsell (OBE-121), for an adapter that declares it. */
   readonly upsell?: UpsellCall<unknown>;
   readonly steps?: BookingSteps;
@@ -908,6 +928,37 @@ export class SupplyEngine {
     if (!isOutcomeOf(action, answer?.outcome)) {
       throw new Error(
         `The read order call of ${JSON.stringify(source.supplier)} answered no readOrder outcome`,
+      );
+    }
+    await this.observe(action, "post-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView(), outcome: answer.outcome }),
+    );
+    return answer;
+  }
+
+  // ---- Cancel or release -----------------------------------------------------------------------------------------
+
+  /** Cancel or release: the source of the booking's row, its observing hooks and the adapter's call (OBE-136). */
+  async cancelOrRelease(
+    context: CancelOrReleaseContext,
+    row: RowSource,
+    query: CancelOrReleaseQuery,
+  ): Promise<CancelOrReleaseCallResult> {
+    const { source, adapter } = routeByRow(this.directory, row);
+    const { cancelOrRelease } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof cancelOrRelease?.cancel !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no cancel or release call`);
+    }
+    const action = "cancelOrRelease" as const;
+    const call = hookCall(context);
+    const requestView = once(() => readOnlyCopy(query) as DeepReadonly<BookingRequest>);
+    await this.observe(action, "pre-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView() }),
+    );
+    const answer = await cancelOrRelease.cancel(context, query);
+    if (!isOutcomeOf(action, answer?.outcome)) {
+      throw new Error(
+        `The cancel or release call of ${JSON.stringify(source.supplier)} answered no cancelOrRelease outcome`,
       );
     }
     await this.observe(action, "post-action", call, source, () =>

@@ -1532,6 +1532,162 @@ describe("Read order through the engine [OBE-134]", () => {
   });
 });
 
+// ---- Cancel or release (OBE-136) ------------------------------------------------------------------------------------
+
+describe("Cancel or release through the engine [OBE-136]", () => {
+  const QUERY_CANCEL = Object.freeze({
+    supplierOrderRef: "fake-order-9",
+    ownerOfficeId: "NCE1A0955",
+    queuingOfficeId: null,
+  });
+  const cancelContext = () => ({ ...fakeCallContext({ operation: "bookings.cancel" }), bookingId: "bkg_1" });
+
+  it("goes to the row's source only and answers each outcome of the adapter as it came", async () => {
+    const error = new AppError("SUPPLIER_REJECTED");
+    for (const step of [
+      { outcome: "cancelled" as const },
+      { outcome: "order_not_found" as const },
+      { outcome: "refused" as const, error },
+      { outcome: "version_conflict" as const },
+      { outcome: "not_sent" as const },
+      { outcome: "unknown" as const },
+    ]) {
+      const h = harness();
+      h.b.scriptCancelOrRelease(step);
+      const context = cancelContext();
+      const answer = await h.engine.cancelOrRelease(context, { supplier: B }, QUERY_CANCEL);
+      expect(answer.outcome).toBe(step.outcome);
+      if (step.outcome === "refused") {
+        expect(answer.outcome !== "cancelled" && answer.error).toBe(error);
+      }
+      expect(h.a.calls).toEqual([]);
+      expect(h.b.callsOf("cancelOrRelease.cancel")).toEqual([
+        {
+          action: "cancelOrRelease.cancel",
+          context,
+          query: QUERY_CANCEL,
+          outcome: step.outcome,
+          aborted: false,
+        },
+      ]);
+    }
+  });
+
+  it("refuses a row without a known source before any hook and any call (unknown-source-refused)", async () => {
+    const seen = vi.fn();
+    const h = harness([
+      { name: "seen", hook: "pre-action", action: "cancelOrRelease", run: seen },
+      { name: "seen", hook: "post-action", action: "cancelOrRelease", run: seen },
+    ]);
+    for (const supplier of [null, undefined, "", "amadeus"]) {
+      await expect(
+        h.engine.cancelOrRelease(cancelContext(), { supplier }, QUERY_CANCEL),
+      ).rejects.toBeInstanceOf(UnknownSourceError);
+    }
+    expect(seen).not.toHaveBeenCalled();
+    expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+  });
+
+  it("refuses an adapter without the call, and a call answering an outcome outside the row's set", async () => {
+    const h = harness();
+    const bare = { supplier: A, capabilities: h.a.capabilities };
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [], notOn: [] }), adapter: () => bare },
+      [],
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    await expect(engine.cancelOrRelease(cancelContext(), { supplier: A }, QUERY_CANCEL)).rejects.toThrow(
+      "has no cancel or release call",
+    );
+    vi.spyOn(h.b.cancelOrRelease, "cancel").mockResolvedValueOnce({ outcome: "order" } as never);
+    await expect(h.engine.cancelOrRelease(cancelContext(), { supplier: B }, QUERY_CANCEL)).rejects.toThrow(
+      "answered no cancelOrRelease outcome",
+    );
+  });
+
+  it("lets its hooks observe the query and the outcome, read-only, and applies nothing they return", async () => {
+    const inputs: unknown[] = [];
+    const h = harness([
+      {
+        name: "pre",
+        hook: "pre-action",
+        action: "cancelOrRelease",
+        run: (input) => {
+          inputs.push(input);
+          return { refuse: new AppError("SERVICE_UNAVAILABLE") } as never;
+        },
+      },
+      {
+        name: "post",
+        hook: "post-action",
+        action: "cancelOrRelease",
+        run: (input) => {
+          inputs.push(input);
+          return { outcome: "refused" } as never;
+        },
+      },
+    ]);
+    const answer = await h.engine.cancelOrRelease(
+      cancelContext(),
+      { supplier: B, supplyId: "sup_b" },
+      QUERY_CANCEL,
+    );
+    expect(answer.outcome).toBe("cancelled");
+    expect(h.b.callsOf("cancelOrRelease.cancel")).toHaveLength(1);
+    const call = {
+      tenantId: "ten_fake",
+      environment: "test",
+      operation: "bookings.cancel",
+      requestId: "req_fake",
+    };
+    expect(inputs).toEqual([
+      { call, action: "cancelOrRelease", source: { supplier: B, supplyId: "sup_b" }, request: QUERY_CANCEL },
+      {
+        call,
+        action: "cancelOrRelease",
+        source: { supplier: B, supplyId: "sup_b" },
+        request: QUERY_CANCEL,
+        outcome: "cancelled",
+      },
+    ]);
+    expect(inputs.every((input) => Object.isFrozen(input))).toBe(true);
+    expect(Object.isFrozen((inputs[0] as { request: unknown }).request)).toBe(true);
+    expect(h.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("goes on when a hook fails (hook-failure-never-blocks-servicing), and writes supply.hook_failed", async () => {
+    for (const hook of ["pre-action", "post-action"] as const) {
+      const h = harness([failing(hook, "cancelOrRelease")]);
+      h.b.scriptCancelOrRelease({ outcome: "unknown" });
+      const answer = await h.engine.cancelOrRelease(cancelContext(), { supplier: B }, QUERY_CANCEL);
+      expect(answer.outcome, hook).toBe("unknown");
+      expect(h.b.callsOf("cancelOrRelease.cancel")).toHaveLength(1);
+      expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          hook,
+          action: "cancelOrRelease",
+          source: B,
+          failure: "threw",
+          closed: false,
+        }),
+        HOOK_FAILED_EVENT,
+      );
+    }
+  });
+
+  it("answers the declaration of the row's source, so the caller decides whether anything is sent", () => {
+    const byRequest = { cancel: "request", void: "request", refund: "request", change: "none" } as const;
+    const fake = new FakeAdapter({ supplier: "fake-by-request", capabilities: { servicing: byRequest } });
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [], notOn: [] }), adapter: () => fake },
+      [],
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    expect(engine.capabilitiesOf({ supplier: "fake-by-request" }).servicing).toEqual(byRequest);
+    expect(fake.calls).toEqual([]);
+  });
+});
+
 describe("upsell through the engine [OBE-121]", () => {
   /** The upsell query of `offers` as `adapter` stored them, with a card hint. */
   function upsellQuery(adapter: FakeAdapter, offers: NeutralOffer[]): UpsellQuery {
