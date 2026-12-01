@@ -35,7 +35,8 @@
 // the owner's go for wave 76 and named in the wave's report, where the owner may change it: the names
 // `guardSupplierHost`, `SUPPLIER_OFFICIAL_BASE_URLS`, `SupplierHostCandidates`, `GuardedHost` and the refusals
 // `production_host_for_test`, `not_official` and `no_host`, the comparison of every supplier's `live` host, and the
-// production rule kept off the Amadeus call path.
+// production rule kept off the Amadeus call path. 2026-11-30: accepted with the owner's go for wave 77 ("and then start
+// wave 77").
 import { AMADEUS_OFFICIAL_BASE_URLS } from "../adapters/amadeus/connection-resolver";
 import { AMADEUS_SUPPLIER } from "../adapters/amadeus/supplier";
 

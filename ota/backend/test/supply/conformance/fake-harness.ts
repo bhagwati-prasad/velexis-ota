@@ -13,7 +13,8 @@
 //   - it writes no call log (`supplierRequestId` is null) and no log line, and holds no credential: its planted
 //     values are made-up ones that only a broken fake would leak (broken-fakes.ts).
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
-// `fakeHarness`, `FakeHarnessOptions`, `FAKE_PLANTED` and the deadlines of 300 ms and the hold of 1.5 s.
+// `fakeHarness`, `FakeHarnessOptions`, `FAKE_PLANTED` and the deadlines of 300 ms and the hold of 1.5 s. 2026-11-30:
+// accepted with the owner's go for wave 77 ("and then start wave 77").
 import { randomBytes } from "node:crypto";
 import type {
   NeutralOffer,

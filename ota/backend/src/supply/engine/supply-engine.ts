@@ -99,6 +99,7 @@
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // the skip for the currency in the plan, before `prepare` (so a source that is not called answers no request problem
 // either); `search`'s fourth parameter `limit`; the answer's member `merge`; the merge before the post-merge hooks.
+// 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 //
 // Upsell through the engine (OBE-121; plan §4.1 and §4.2, plan key E2-14; the lead's ruling S14, its upsell sentence):
 // Upsell is no row of the action table (actions.ts) and adds no outcome: it answers the outcome set of the row "Price,
@@ -123,7 +124,8 @@
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // the methods `capabilitiesOf`, `prepareUpsell` and `upsell`, `UpsellSupplement` and `UpsellAnswer`, the pricing
 // request of the upsell's hooks, the post-action run on a `priced` answer with no offer too, the event's action `price`,
-// the plain `Error` for an adapter without the capability or the call, and no deadline of the engine's own.
+// the plain `Error` for an adapter without the capability or the call, and no deadline of the engine's own. 2026-11-30:
+// accepted with the owner's go for wave 77 ("and then start wave 77").
 //
 // Cancel or release through the engine (OBE-136; plan §4.1, the row "Cancel or release", plan key E3-13): Cancel or
 // release joined the adapter interface (`cancelOrRelease`), and `cancelOrRelease` here runs it for bookings.cancel and

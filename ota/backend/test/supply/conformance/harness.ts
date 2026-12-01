@@ -15,7 +15,8 @@
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // this folder's files and their names (`harness.ts`, `part-1.ts`, `checks.ts`, `fake-harness.ts`, `broken-fakes.ts`),
 // the names of this file (`ConformanceHarness`, `ConformanceAdapter`, `SearchScenario`, `PriceScenario`,
-// `SupplierCallSeen`, `PlantedValues`, `ConformanceDeadline`) and their members.
+// `SupplierCallSeen`, `PlantedValues`, `ConformanceDeadline`) and their members. 2026-11-30: accepted with the owner's
+// go for wave 77 ("and then start wave 77").
 import type {
   PriceCall,
   PriceQuery,

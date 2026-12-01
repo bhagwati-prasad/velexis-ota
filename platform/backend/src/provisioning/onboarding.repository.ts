@@ -11,7 +11,8 @@
 // `test`, by the one rule of supply-selling.ts (PBE-086; PADR-0020 item 15), which go-live and the Suppliers page use too.
 // `live_requested` asks the same in `live` (`supply_live_selling`, the rule of go-live's `supply_live`; PFE-032, the
 // block's note of 2026-11-30: Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where
-// the owner may change it), so a live connection that does not sell, of any supplier, no longer counts.
+// the owner may change it; 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77")), so a live
+// connection that does not sell, of any supplier, no longer counts.
 import { Injectable } from "@nestjs/common";
 import type { PlatformTransaction } from "../audit/audit.repository";
 import { supplySells } from "../supplier-connections/supply-selling";

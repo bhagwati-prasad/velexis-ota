@@ -65,6 +65,7 @@
 //     SupplySourceResolver applies too: this folder imports nothing of the registry (X-060's rule 2).
 //   Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change
 //   it: the parameter `need` and its default, the new reasons, and the `test` connection refused on the `live` host.
+//   2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 //
 // The reason of a 424 is the error's `cause` (`AmadeusConnectionUnusableError`), for the logs only: the response says
 // no more than the catalogue's message.

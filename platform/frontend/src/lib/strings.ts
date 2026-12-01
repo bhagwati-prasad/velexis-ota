@@ -1564,7 +1564,8 @@ export const AMADEUS_STRINGS = Object.freeze({
  * `/otas/[tenantId]/suppliers` (PFE-032; PADR-0020 item 11; multi-supplier plan §4.5): the Suppliers page and its
  * section "Velexis". Names no supplier, office id or host (ADR-0030 item 18; the lead's ruling S9 and the plan's A5,
  * accepted with the owner's go for wave 76). The words, the state labels included, are Proposed (lead), made after the
- * owner's go for wave 76 and named in the wave's report, where the owner may change it.
+ * owner's go for wave 76 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the
+ * owner's go for wave 77 ("and then start wave 77").
  */
 export const SUPPLIERS_STRINGS = Object.freeze({
   title: "Suppliers",

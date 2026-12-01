@@ -20,7 +20,8 @@
 //     the client sent to the stub, read by the same `fetch` wrapper; the token is fetched once in the set-up, while
 //     the stub answers `success`, so the failing scenarios never reach the token endpoint.
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
-// the one-second timeouts and the cut-down offer of `unreadable`.
+// the one-second timeouts and the cut-down offer of `unreadable`. 2026-11-30: accepted with the owner's go for wave 77
+// ("and then start wave 77").
 import { randomBytes } from "node:crypto";
 import { Global, Module, type DynamicModule } from "@nestjs/common";
 import { encryptValue, type KeyProvider } from "@velexis/crypto";

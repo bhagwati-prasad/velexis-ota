@@ -44,7 +44,7 @@
 // the capability asked after the reads and checks of step 1 and before the adapter's step (so a card hint is not
 // checked for a source without the capability), the skipped upsell stored in the transaction of step 1 with `[]` as
 // its warnings and `{}` as its dictionaries, the log event `upsell.skipped`, and the upsold offers stored under the
-// base offer's supplier.
+// base offer's supplier. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 // 2026-12-01 (OBE-147; the lead's note of 2026-11-30 after OBE-121): the upsold offers also take the base offer's supply
 // id (`sourceOfRows`), none for a base offer stored without one, which the batched job of supply/backfill/ fills.
 import { Injectable } from "@nestjs/common";

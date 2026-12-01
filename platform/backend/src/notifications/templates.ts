@@ -172,7 +172,7 @@ export const EMAIL_TEMPLATES: Readonly<Record<EmailTemplateKey, EmailTemplateDef
   // Since PFE-032 the e-mail names no supplier and no office (it is sent only for a Velexis source, whose supplier an
   // OTA never sees: ADR-0030 item 18), and its link is the portal's Suppliers page. The key stays. The words and the
   // variable `suppliersUrl` are Proposed (lead), made after the owner's go for wave 76 and named in the wave's report,
-  // where the owner may change it.
+  // where the owner may change it. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
   "amadeus.live_ready": definition(
     "A platform admin assigned a live office of Velexis's supply and the OTA's live access is ready (to the owners)",
     ["fullName", "tenantName", "tenantKey", "suppliersUrl"],

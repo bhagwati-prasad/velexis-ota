@@ -681,6 +681,7 @@ export async function assignAmadeusOffice(
  * `403 FORBIDDEN` with `details.reason` `platform_admin_required` (PBE-091): the caller holds the reconciliation role
  * but is no platform admin. Worded as a refusal, as PAD-024's actions of `/admins` word it, with the tab's own text.
  * Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it.
+ * 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
  */
 const SUPPLY_REASONS: FailureMessages["reasons"] = {
   FORBIDDEN: { platform_admin_required: SUPPLY_STRINGS.platformAdminRequired },

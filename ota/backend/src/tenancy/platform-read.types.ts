@@ -93,7 +93,7 @@ function describe(value: unknown): string {
 // `SupplyRefusal` with its values, the shapes of the rows below, the current supply id that a sale needs
 // (`no_supply_source`), and that a row neither `active` nor `disabled` (`pending_verification`, `invalid_credentials`)
 // serves nothing either, as today: OBE-146 step 3 names `disabled` only, and such a row has no verified credentials or
-// no office to serve with.
+// no office to serve with. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 
 /** `platform.supply_sources.sales_stop`: who stopped a source's sales for every OTA (PBE-078); `null` = no stop. */
 export const SUPPLY_SALES_STOPS = ["staff", "wallet_watch", "balance_refusal"] as const;

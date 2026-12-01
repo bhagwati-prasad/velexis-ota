@@ -31,7 +31,8 @@
 // `dropped` and `otherCurrency`), `MergeSettings` (with `shares`), `ShareRule` (`"equal"`), `DEFAULT_MERGE_SETTINGS`,
 // `equalShares` and `quotesCurrency`; how a short source's rest passes on with three sources or more (divided again
 // among the sources that still have offers, the remainder to the first of them); a source that answered with no offer
-// in the search's currency counted as a source with no offers; and no limit when the caller gives none.
+// in the search's currency counted as a source with no offers; and no limit when the caller gives none. 2026-11-30:
+// accepted with the owner's go for wave 77 ("and then start wave 77").
 //
 // 2026-11-30 (OBE-117; plan §4.1 and §4.3, plan key E2-10; the plan's assumptions A17, its second half, and A18): the
 // removal of like-for-like duplicates across sources runs here, between step 1 and step 2: after the currency filter,

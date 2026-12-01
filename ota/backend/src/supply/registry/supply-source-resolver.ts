@@ -26,7 +26,8 @@
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // the class's methods `sources` and `resolve` and their answers, the reason `no_connection` kept for a supplier without
 // a row, the rows of suppliers without an adapter left unread, the reasons of `SupplyRefusal`, and the servicing rule's
-// refusal of a row neither `active` nor `disabled` (as today; OBE-146 step 3 names `disabled` only).
+// refusal of a row neither `active` nor `disabled` (as today; OBE-146 step 3 names `disabled` only). 2026-11-30:
+// accepted with the owner's go for wave 77 ("and then start wave 77").
 import { Injectable } from "@nestjs/common";
 import { PlatformCache } from "../../tenancy/platform-cache";
 import {

@@ -450,7 +450,7 @@ export const TENANT_LIST_STRINGS = Object.freeze({
 /**
  * The tabs of `/tenants/[tenantId]`, in display order (README §2). "Supply" is PAD-019's tab (step 2); its place, after
  * the connections, is Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the
- * owner may change it.
+ * owner may change it. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
  */
 export const TENANT_TAB_LABELS = Object.freeze({
   overview: "Overview",
@@ -1621,7 +1621,7 @@ export const CONNECTION_STATUS_STRINGS = Object.freeze({
   /**
    * The emergency stop (plan §4.4, PADR-0020 item 10; PAD-019 step 6): `disabled` serves nothing, existing bookings
    * included. The words are Proposed (lead), made after the owner's go for wave 76 and named in the wave's report,
-   * where the owner may change it.
+   * where the owner may change it. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
    */
   disableAmadeus:
     "This is the emergency stop. Every Amadeus call of the OTA in this environment stops until the connection is enabled again: new searches and bookings, and also the servicing of existing bookings, the ticketing of paid bookings included. For a source that tickets later, it also stops the ticketing request and the polling of bookings whose payment is captured. To stop only new sales and keep existing bookings serviced, switch the source off for this OTA on the Supply tab instead.",
@@ -1688,10 +1688,10 @@ export const ASSIGN_OFFICE_STRINGS = Object.freeze({
 // ---- The supply tab of a tenant (PAD-019) -------------------------------------------------------------------------
 //
 // The words of the supply tab, its dialogs, outcomes and refusals are Proposed (lead), made after the owner's go for
-// wave 76 and named in the wave's report, where the owner may change it. The block's own words are "Supply", "Rotate
-// id", the unit of the limit (minor units of the wallet's currency per UTC day, PBE-082) and what 0 means (the owner's
-// answer to (44a), ADR-0030 item 27). The text at the limit field promises nothing on ADR-0030 questions 14 and 15
-// ((45a), (45b)), which stay open.
+// wave 76 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for
+// wave 77 ("and then start wave 77"). The block's own words are "Supply", "Rotate id", the unit of the limit (minor
+// units of the wallet's currency per UTC day, PBE-082) and what 0 means (the owner's answer to (44a), ADR-0030 item
+// 27). The text at the limit field promises nothing on ADR-0030 questions 14 and 15 ((45a), (45b)), which stay open.
 
 /** Whose account a supply source uses (`AdminTenantSupplySource.credentialSource`). */
 export const SUPPLY_ACCOUNT_LABELS = Object.freeze({

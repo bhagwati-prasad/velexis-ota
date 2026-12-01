@@ -434,7 +434,8 @@ async function m5Sections(
  * today's own-account parts: the cards and settings of the OTA's own connections (`listAmadeusConnections`, which lists
  * only those since PFE-032) and the own credentials behind `ownAmadeus`. `/amadeus` redirects here. The page's words
  * are Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change
- * it. What follows is the description of the own-account parts as PFE-023 wrote it:
+ * it. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77"). What follows is the description
+ * of the own-account parts as PFE-023 wrote it:
  *
  * `/otas/[tenantId]/amadeus` (README §2 Signed in; flows/amadeus-connection.md §B to §E; PF-50 to PF-53): the OTA's
  * Amadeus connections for owners, admins and finance members: one `ConnectionCard` per environment, test first

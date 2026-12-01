@@ -43,7 +43,7 @@
 //
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // the class's name and file, the names of its twelve methods and of `ownAccount`, `tenantOffices` as a member of the
-// class, and the re-exports.
+// class, and the re-exports. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 import { Injectable } from "@nestjs/common";
 import { isAppError } from "@velexis/errors";
 import type { AmadeusEnvironment } from "../../tenancy/platform-read.repository";

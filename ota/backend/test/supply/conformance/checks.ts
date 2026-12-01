@@ -4,7 +4,8 @@
 // assertion and its message names what was found where. Proposed (lead), made after the owner's go for wave 76 and
 // named in the wave's report, where the owner may change it: the names of this file (`expectNeutralOffer`,
 // `publicError`, `neutralError`, `fullErrorText`, `textOf`, `Place`, `Hidden`, `expectNoneFound`, `expectNoCardNumber`,
-// `expectNoErrorCode`, `storedCopy`, `frozenCopy`).
+// `expectNoErrorCode`, `storedCopy`, `frozenCopy`). 2026-11-30: accepted with the owner's go for wave 77 ("and then
+// start wave 77").
 import { AppError, ERROR_CATALOGUE, toErrorEnvelope } from "@velexis/errors";
 import { holdsCardNumber } from "@velexis/logger";
 import { expect } from "vitest";
@@ -201,7 +202,7 @@ export function publicError(error: AppError): unknown {
  * (`SUPPLIER_ERROR`, `SUPPLIER_UNAVAILABLE`, `SUPPLIER_TIMEOUT`, `SUPPLIER_REJECTED`, `SUPPLIER_NOT_CONFIGURED`): they
  * are the contract's, the same for every adapter, and OBE-151 makes them neutral. Proposed (lead), made after the
  * owner's go for wave 76 and named in the wave's report, where the owner may change it: this exception, which
- * OBE-151's merge removes.
+ * OBE-151's merge removes. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
  */
 export function neutralError(error: AppError): unknown {
   const body = publicError(error) as { error: JsonObject };

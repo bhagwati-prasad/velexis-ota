@@ -53,8 +53,8 @@
 // row, the supplier's global switch and the row's source, which must be of the row's supplier, environment, credential
 // source and owner, or the row has none. Proposed (lead), made after the owner's go for wave 76 and named in the
 // wave's report, where the owner may change it: the readers' names and answers, and the account id in `supply:src:`.
-// The key texts are Proposed (lead), made
-// after the owner's go for wave 73 and named in the wave's report, where the owner may change it (redis.keys.ts).
+// 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77"). The key texts are Proposed (lead),
+// made after the owner's go for wave 73 and named in the wave's report, where the owner may change it (redis.keys.ts).
 // 2026-11-29: accepted with the owner's go for wave 74 ("keep the proposals"). 2026-11-30 (wave-76 records): a
 // `supplier_account` event deletes `supplier:acct:` only, so a `supply:src:` entry read before its source's account
 // exists keeps `supplierAccountId: null` until its 60 s run out (OBE-146's review; OBE-177's block holds the fix).

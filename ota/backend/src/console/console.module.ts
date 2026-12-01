@@ -55,8 +55,9 @@
 // SupplyModule: its registry is re-exported with the class (no business module injects the registry; it reaches it
 // through the engine). supply-registry.test.ts pins the import and the re-export. Proposed (lead), made after the
 // owner's go for wave 76 and named in the wave's report, where the owner may change it: the re-export of the whole
-// SupplyModule. This file keeps its entry in X-060's list until OBE-141: it still imports AmadeusModule, whose client
-// and resolver the console's booking actions and review closure use.
+// SupplyModule. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77"). This file keeps its
+// entry in X-060's list until OBE-141: it still imports AmadeusModule, whose client and resolver the console's booking
+// actions and review closure use.
 //
 // 2026-12-01 (OBE-135): console.bookings.closeReview reads the order of the record locator staff give through the
 // ingestion engine's Find order (review-closure.service.ts), so this module imports SupplyEngineModule

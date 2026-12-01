@@ -15,10 +15,11 @@
 //     that gets `false` sends no request. The ticketing write-ahead needs the supplier's order number: the CHECK
 //     `booking_supplier_orders_ticketing_write_ahead_ck` refuses it on an order without one.
 //   - `markOpenCase` is the one writer of the open-case mark (OADR-0020 item 9; its name is Proposed (lead), made after
-//     the owner's go for wave 76 and named in the wave's report, where the owner may change it). It locks the order
-//     row, sets the kind and the opening time once and records the last alert each time, in the caller's transaction,
-//     and says whether this call opened the case. OBE-171, OBE-172, OBE-173 and OBE-175 call it and never write those
-//     columns themselves; OBE-198 later inserts its case row here, in the same transaction.
+//     the owner's go for wave 76 and named in the wave's report, where the owner may change it; 2026-11-30: accepted
+//     with the owner's go for wave 77 ("and then start wave 77")). It locks the order row, sets the kind and the
+//     opening time once and records the last alert each time, in the caller's transaction, and says whether this call
+//     opened the case. OBE-171, OBE-172, OBE-173 and OBE-175 call it and never write those columns themselves; OBE-198
+//     later inserts its case row here, in the same transaction.
 // The other columns (the order number, the hold end, the order pricing, the capture deadline, the debits and the
 // supplier's last status) get their writers with the tasks that use them (OBE-169 to OBE-175).
 //

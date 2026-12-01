@@ -41,7 +41,7 @@
 // `PlatformCache`; so it is a provider of both modules, beside the registry, and neither module exports it (the
 // registry stays their one export). That makes no import cycle: the resolver imports tenancy only. Proposed (lead),
 // made after the owner's go for wave 76 and named in the wave's report, where the owner may change it: the resolver
-// unexported.
+// unexported. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 //
 // 2026-11-30 (OBE-138): both modules also provide the Amadeus tools class (src/supply/tools/amadeus-tool-calls.ts), the
 // only door from business code to the Amadeus client for the Amadeus-only tools, and export it beside the registry: the
@@ -54,7 +54,8 @@
 // keep the same providers. That makes no import cycle: the tools class imports the adapter's folder and tenancy only.
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // the worker's resolver module and its name (the note of 2026-11-30 left it open; the adapter's folder, whose worker
-// module could export its resolver instead, is not in OBE-138's files).
+// module could export its resolver instead, is not in OBE-138's files). 2026-11-30: accepted with the owner's go for
+// wave 77 ("and then start wave 77").
 //
 // At the merge of OBE-138 (2026-11-30): with both notes above, the modules export the registry and the Amadeus tools
 // class; the supply source resolver stays a provider of both, unexported.

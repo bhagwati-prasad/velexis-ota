@@ -31,7 +31,7 @@
 // owner may change it: the names `UpsellCall`, `UpsellQuery` (the offers as Price takes them, and the card hints),
 // `UpsellPreparation`, `UpsellRequestProblem` (today's problem of shopping/upsell.service.ts, moved), `UpsoldOffer`
 // and `UpsellCallResult`, the member `upsell`, optional, and `priced` as the outcome of an upsell answer that came,
-// with or without offers.
+// with or without offers. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 //
 // 2026-11-30 (OBE-136; plan key E3-13): Cancel or release joins the calls, for bookings.cancel, console.bookings.cancel
 // and nothing else: `cancel` sends the cancellation of a booking's order (an order without a ticket is released, a

@@ -24,7 +24,8 @@
 //     stores on its source and offer rows (searches.service.ts).
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // the resolver as an optional fourth constructor parameter (built from the cache when a unit test passes three), and
-// `SourceNotOn.reason` widened to the resolver's reasons.
+// `SourceNotOn.reason` widened to the resolver's reasons. 2026-11-30: accepted with the owner's go for wave 77 ("and
+// then start wave 77").
 //
 // Adapters. `SUPPLIER_ADAPTERS` holds each adapter once, under its `supplier` (two adapters of one supplier stop the
 // start). `adapter(supplier)` answers the adapter registered for that supplier; for any other supplier it throws

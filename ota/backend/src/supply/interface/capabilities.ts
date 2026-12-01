@@ -23,7 +23,7 @@
 // call (adapter.ts, `UpsellCall`), which the engine runs with the hooks of Price (supply-engine.ts). Proposed (lead),
 // made after the owner's go for wave 76 and named in the wave's report, where the owner may change it: the row's name
 // `upsell`, its values (a boolean), its place after the plan's rows and the value `skip_step` of
-// WHEN_CAPABILITY_MISSING for it.
+// WHEN_CAPABILITY_MISSING for it. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 
 /** The rows of the declaration, in the order of the plan's table, then the upsell (OBE-121). */
 export const CAPABILITY_ROWS = Object.freeze([

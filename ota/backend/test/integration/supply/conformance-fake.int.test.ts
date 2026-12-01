@@ -6,7 +6,8 @@
 // narrower than the contract's in all three ways (journeys, travellers, currencies), and against copies of it that each
 // prepare a query beyond one of them: the Amadeus adapter and the default fake declare the contract's journeys and any
 // currency, so only this test reaches those two checks. Proposed (lead), made after the owner's go for wave 76 and named in the wave's report,
-// where the owner may change it: `NARROW_LIMITS` and these tests.
+// where the owner may change it: `NARROW_LIMITS` and these tests. 2026-11-30: accepted with the owner's go for wave 77
+// ("and then start wave 77").
 import { describe, expect, it } from "vitest";
 import type { SearchSkipReason } from "../../../src/supply/interface";
 import { pricedFlightOffer } from "../../builders/bookings";

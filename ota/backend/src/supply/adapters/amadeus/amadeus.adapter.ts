@@ -134,7 +134,8 @@
 //     as before the engine.
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // the class `AmadeusUpsellCall`, the files' names, the supplement and its answer type (`AmadeusUpsellAnswer`), each
-// client error's outcome by `failedPrice`, and `upsell: true` with the code behind it.
+// client error's outcome by `failedPrice`, and `upsell: true` with the code behind it. 2026-11-30: accepted with the
+// owner's go for wave 77 ("and then start wave 77").
 //
 // Cancel or release (OBE-136; plan §4.1, the row "Cancel or release", plan key E3-13). The adapter gets its Cancel or
 // release call, `AmadeusCancelOrderCall` of cancel-order-call.ts, on its one constructor parameter, the client. The

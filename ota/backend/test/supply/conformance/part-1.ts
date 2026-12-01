@@ -32,7 +32,8 @@
 // `caseNamed`, `PART_1_CASES`, `ConformanceCase`, `ROW_CHECKS`, `BASE_QUERY` and the case names, the base query of the
 // cases (a one-way SIMPLE search Madrid to Paris Orly on 2027-01-15 for one adult, in EUR), the planted traveller of the
 // redaction case, and that the capability case has nothing to refuse for a source whose search limits are the
-// contract's own (the bound of journeys read from the OTA document).
+// contract's own (the bound of journeys read from the OTA document). 2026-11-30: accepted with the owner's go for wave
+// 77 ("and then start wave 77").
 // 2026-11-30, at this task's merge after OBE-121's: `ROW_CHECKS` has the upsell row's check, so the capability case
 // checks all six rows of `CAPABILITY_ROWS`.
 import { randomBytes } from "node:crypto";

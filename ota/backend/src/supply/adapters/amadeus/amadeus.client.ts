@@ -882,7 +882,7 @@ function parse(attempt: Attempt): Result {
  * Orders), the service of an existing order or queue (`serve`) for `order`, `retrieval` and `queue`. So a source that is
  * off or stopped still tickets, polls, syncs and services, and a new sale of it answers 424 SUPPLIER_NOT_CONFIGURED.
  * Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
- * this function and its name.
+ * this function and its name. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
  */
 export function supplyNeedOf(spec: Pick<AmadeusOperationSpec, "office">): SupplyNeed {
   return spec.office === "shopping" || spec.office === "create" ? "sell" : "serve";

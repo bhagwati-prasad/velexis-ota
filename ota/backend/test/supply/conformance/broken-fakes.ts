@@ -5,6 +5,7 @@
 // of part 1 has at least one broken fake, among them the four of step 8: a leaked name, a late answer, an outcome
 // outside the set and an unredacted secret. Proposed (lead), made after the owner's go for wave 76 and named in the
 // wave's report, where the owner may change it: `BROKEN_FAKES`, `BrokenFake` and the name of each broken fake.
+// 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 import { AppError } from "@velexis/errors";
 import type { PriceCallResult, SearchCallResult } from "../../../src/supply/interface";
 import { FAKE_PLANTED, fakeHarness } from "./fake-harness";

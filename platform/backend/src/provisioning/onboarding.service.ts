@@ -22,9 +22,10 @@
 //   ("keep the proposals")). Its label names no supplier.
 // - `live_requested` ("Go live") is done when at least one supply source of the OTA sells in `live`, by the same rule
 //   (go-live's `supply_live`), or when the storefront is live (PFE-032, the block's note of 2026-11-30: Proposed (lead),
-//   made after the owner's go for wave 76 and named in the wave's report, where the owner may change it). A live
-//   connection that does not sell (waiting for an office, disabled, or of a supplier switched off in `live`) leaves it
-//   open; before PFE-032 any live connection of any supplier and any status made it done.
+//   made after the owner's go for wave 76 and named in the wave's report, where the owner may change it; 2026-11-30:
+//   accepted with the owner's go for wave 77 ("and then start wave 77")). A live connection that does not sell (waiting
+//   for an office, disabled, or of a supplier switched off in `live`) leaves it open; before PFE-032 any live
+//   connection of any supplier and any status made it done.
 // - The links of `supply_test` go to the portal's Suppliers page (`/otas/<tenantId>/suppliers`, PFE-032).
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";

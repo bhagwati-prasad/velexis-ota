@@ -1307,7 +1307,8 @@ export function singleFlightHashOf(
  * rule 1), from what the search already holds. The document lets ADVANCED's `maxFlightOffers` be any number: a
  * fraction counts as its whole part, and a number below 1 as none (the adapter's request still sends it as it came).
  * Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change
- * it: the function's name and the reading of a `maxFlightOffers` that is not a whole number of at least 1.
+ * it: the function's name and the reading of a `maxFlightOffers` that is not a whole number of at least 1. 2026-11-30:
+ * accepted with the owner's go for wave 77 ("and then start wave 77").
  */
 export function mergeLimitOf(query: SearchQuery): number {
   const bound = Math.min(
