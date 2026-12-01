@@ -42,8 +42,10 @@ export {
 export {
   DEFAULT_MERGE_SETTINGS,
   equalShares,
+  likeForLikeKey,
   mergeOffers,
   quotesCurrency,
+  removeDuplicates,
   type MergeResult,
   type MergeSettings,
   type MergeSource,

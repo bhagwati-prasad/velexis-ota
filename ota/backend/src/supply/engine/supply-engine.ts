@@ -12,7 +12,8 @@
 //   5. For Search, post-merge hooks, once on the merged list: every source's kept offers, the sources in the
 //      registry's order. The merge itself (shares, limit, duplicates) is OBE-116's and OBE-117's, at this point.
 //      2026-11-30 (OBE-116): the merge (merge.ts: one currency, the shares and the limit) runs at this point before
-//      the post-merge hooks, which get the merged list.
+//      the post-merge hooks, which get the merged list. 2026-11-30 (OBE-117): the merge also removes like-for-like
+//      duplicates across sources, after the currency and before the shares, with the settings' defaults.
 //
 // The action table (actions.ts) says what each hook point may do; hooks.ts types the inputs and results, and checks.ts
 // checks each result against its row. With no handler bound at a point the engine builds no hook input and changes

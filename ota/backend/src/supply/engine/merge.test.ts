@@ -5,6 +5,11 @@
 // engine's `search`, and that its `search.offers_skipped` log still counts an offer in another currency, which the merge
 // now drops: their own unit tests would sit in src/shopping/searches.service.test.ts, which the block keeps out of its
 // files unless the service's constructor or the input of `complete` changes (neither does).
+// 2026-11-30 (OBE-117, its step 6): the removal of like-for-like duplicates across sources, with two fake sources: equal
+// flights, cabins, bags and conditions; a different flight, cabin, bag allowance or condition; an unknown condition;
+// cheaper below and above the minimum saving of a preferred source; no preferred source; a tie; the place of a removed
+// offer passing on; its count as dropped; and, through `SearchesService.complete`, that it is not stored. The last
+// blocks pin `likeForLikeKey` and `removeDuplicates` as pure functions.
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -15,10 +20,25 @@ import {
 } from "../../../test/supply/fake-adapter";
 import { SearchesService, mergeLimitOf } from "../../shopping/searches.service";
 import type { RequestTenant } from "../../tenancy/tenant-context";
-import type { NeutralOffer, SearchQuery } from "../interface";
+import type {
+  NeutralFareDetail,
+  NeutralItinerary,
+  NeutralOffer,
+  NeutralSegment,
+  NeutralTravellerPricing,
+  SearchQuery,
+} from "../interface";
 import { UnknownSupplierError, type SupplySource } from "../registry/supply-registry";
 import type { HookBinding, SearchPostMergeInput } from "./hooks";
-import { DEFAULT_MERGE_SETTINGS, equalShares, mergeOffers, quotesCurrency } from "./merge";
+import {
+  DEFAULT_MERGE_SETTINGS,
+  equalShares,
+  likeForLikeKey,
+  mergeOffers,
+  quotesCurrency,
+  removeDuplicates,
+  type MergeSettings,
+} from "./merge";
 import type { SourceDirectory } from "./routing";
 import { SupplyEngine, type SearchAnswer } from "./supply-engine";
 
@@ -35,10 +55,10 @@ const QUERY: SearchQuery = {
   scope: "customer",
 };
 
-function source(supplier: string): SupplySource {
+function source(supplier: string, supplyId: string | null = null): SupplySource {
   return Object.freeze({
     supplier,
-    supplyId: null,
+    supplyId,
     tenantId: "ten_fake",
     environment: "test",
     connectionId: `sc_${supplier}`,
@@ -59,16 +79,27 @@ function offers(name: string, count: number, currency = "EUR"): NeutralOffer[] {
   });
 }
 
-/** The engine over the fake sources `on`, each on in this order (the registry's), and the sources `off`, not on. */
+/**
+ * The engine over the fake sources `on`, each on in this order (the registry's), and the sources `off`, not on; a
+ * source's supply id is the one `supplyIds` names for its supplier, `null` otherwise.
+ */
 function engineOf(
   on: readonly FakeAdapter[],
-  { off = [], bindings = [] }: { off?: readonly FakeAdapter[]; bindings?: readonly HookBinding[] } = {},
+  {
+    off = [],
+    bindings = [],
+    supplyIds = {},
+  }: {
+    off?: readonly FakeAdapter[];
+    bindings?: readonly HookBinding[];
+    supplyIds?: Readonly<Record<string, string>>;
+  } = {},
 ) {
   const all = [...on, ...off];
   const directory: SourceDirectory = {
     sources: vi.fn(() =>
       Promise.resolve({
-        sources: on.map((adapter) => source(adapter.supplier)),
+        sources: on.map((adapter) => source(adapter.supplier, supplyIds[adapter.supplier] ?? null)),
         notOn: off.map((adapter) => ({
           supplier: adapter.supplier,
           reason: "connection_not_active" as const,
@@ -421,10 +452,15 @@ describe("mergeOffers [OBE-116]", () => {
     const one = [{ source: source("a"), offers: [] }];
     expect(() => mergeOffers(one, { limit: 2.5, currency: "EUR" })).toThrow(/whole number/);
     expect(() => mergeOffers(one, { limit: -1, currency: "EUR" })).toThrow(/whole number/);
-    expect(() => mergeOffers(one, { limit: 2, currency: "EUR" }, { shares: "weighted" as never })).toThrow(
-      /share rule/,
-    );
-    expect(DEFAULT_MERGE_SETTINGS).toEqual({ shares: "equal" });
+    expect(() =>
+      mergeOffers(
+        one,
+        { limit: 2, currency: "EUR" },
+        { ...DEFAULT_MERGE_SETTINGS, shares: "weighted" as never },
+      ),
+    ).toThrow(/share rule/);
+    // 2026-11-30 (OBE-117): the settings gained the preferred source and the minimum saving, with their defaults.
+    expect(DEFAULT_MERGE_SETTINGS).toEqual({ shares: "equal", preferredSource: null, minimumSaving: "0" });
   });
 
   it("reads a declaration's currencies: any, or the search's among them", () => {
@@ -586,5 +622,550 @@ describe("SearchesService and the merge [OBE-116]", () => {
       { searchId: "srch_01JA4C8Q0D5N7R2T6V9X3Z1B4F", unreadable: 3, unpriced: 0 },
       "search.offers_skipped",
     );
+  });
+});
+
+// ---- The removal of like-for-like duplicates across sources (OBE-117) ----------------------------------------------
+
+/** Two supply ids of the fake sources (`sup_` plus 16 Crockford base32 characters). */
+const SUP_A = "sup_AAAAAAAAAAAAAAAA";
+const SUP_B = "sup_BBBBBBBBBBBBBBBB";
+
+/** `total` in euros as a neutral price. */
+const euros = (total: string): NeutralOffer["price"] => ({
+  currency: "EUR",
+  total,
+  base: total,
+  grandTotal: total,
+  fees: [],
+});
+
+/**
+ * The offer `<name>-<n>` of the fake's one flight (ZZ 100 LHR-JFK, economy, one checked bag) with known conditions (not
+ * refundable, changeable) and the total `total` in euros; `overrides` replace whole members.
+ */
+function like(name: string, n: number, total: string, overrides: Partial<NeutralOffer> = {}): NeutralOffer {
+  return fakeOffer({
+    supplierOfferRef: `${name}-${String(n)}`,
+    price: euros(total),
+    refundable: false,
+    changeable: true,
+    ...overrides,
+  });
+}
+
+/** `offer` with its first segment changed by `change`. */
+function withSegment(offer: NeutralOffer, change: Partial<NeutralSegment>): NeutralOffer {
+  const itinerary = offer.itineraries[0] as NeutralItinerary;
+  const segment = itinerary.segments[0] as NeutralSegment;
+  return { ...offer, itineraries: [{ ...itinerary, segments: [{ ...segment, ...change }] }] };
+}
+
+/** `offer` with every fare detail of every traveller changed by `change`. */
+function withFare(offer: NeutralOffer, change: Partial<NeutralFareDetail>): NeutralOffer {
+  return {
+    ...offer,
+    travelerPricings: offer.travelerPricings.map((pricing) => ({
+      ...pricing,
+      fareDetails: pricing.fareDetails.map((detail) => ({ ...detail, ...change })),
+    })),
+  };
+}
+
+/** Each offer as a source's answer holds it. */
+const ranked = (...given: NeutralOffer[]) =>
+  given.map((offer, index) => ({ payload: { offer: offer.supplierOfferRef }, offer, position: index }));
+
+/** The pure merge of the sources `a` (first in the registry) and `b`, with the supply ids SUP_A and SUP_B. */
+function mergeTwo(
+  a: readonly NeutralOffer[],
+  b: readonly NeutralOffer[],
+  settings: Partial<MergeSettings> = {},
+  limit = 10,
+) {
+  const merged = mergeOffers(
+    [
+      { source: source("a", SUP_A), offers: ranked(...a) },
+      { source: source("b", SUP_B), offers: ranked(...b) },
+    ],
+    { limit, currency: "EUR" },
+    { ...DEFAULT_MERGE_SETTINGS, ...settings },
+  );
+  return {
+    refs: merged.offers.map(({ source: { supplier }, offer }) => `${supplier}:${offer.supplierOfferRef}`),
+    counts: merged.counts.map(({ source: { supplier }, kept, dropped, otherCurrency }) => [
+      supplier,
+      kept,
+      dropped,
+      otherCurrency,
+    ]),
+  };
+}
+
+describe("the removal of like-for-like duplicates through the engine, with two fake sources [OBE-117]", () => {
+  it("keeps one of two like-for-like offers, the cheaper, before the post-merge hooks, and counts the other as dropped [OBE-117 AC1]", async () => {
+    const seen = vi.fn();
+    const a = new FakeAdapter({ supplier: "a" });
+    const b = new FakeAdapter({ supplier: "b" });
+    const engine = engineOf([a, b], {
+      bindings: [
+        {
+          name: "search post-merge",
+          hook: "post-merge",
+          action: "search",
+          run: (input: SearchPostMergeInput) => {
+            seen(
+              input.offers.map(({ source: { supplier }, offer }) => `${supplier}:${offer.supplierOfferRef}`),
+            );
+            return undefined;
+          },
+        },
+      ],
+    });
+    a.scriptSearch({ outcome: "ok", offers: [like("a", 1, "400.00")] });
+    b.scriptSearch({ outcome: "ok", offers: [like("b", 1, "390.00")] });
+    const answer = searched(await engine.search(fakeCallContext(), QUERY, undefined, 10));
+    expect(refs(answer)).toEqual(["b:b-1"]);
+    expect(seen).toHaveBeenCalledExactlyOnceWith(["b:b-1"]);
+    expect(counts(answer)).toEqual([
+      ["a", 0, 1, 0],
+      ["b", 1, 0, 0],
+    ]);
+    // The source's own answer keeps what it answered: its offer counts as received.
+    expect(answer.sources.map((entry) => entry.outcome === "ok" && entry.offers.length)).toEqual([1, 1]);
+  });
+
+  it("keeps the first source's offer when it is the cheaper one [OBE-117]", async () => {
+    const { a, b, engine } = twoSources();
+    a.scriptSearch({ outcome: "ok", offers: [like("a", 1, "389.99")] });
+    b.scriptSearch({ outcome: "ok", offers: [like("b", 1, "390.00")] });
+    const answer = searched(await engine.search(fakeCallContext(), QUERY, undefined, 10));
+    expect(refs(answer)).toEqual(["a:a-1"]);
+    expect(counts(answer)).toEqual([
+      ["a", 1, 0, 0],
+      ["b", 0, 1, 0],
+    ]);
+  });
+
+  it("keeps the first source in the registry's order on a tie, with no preferred source [OBE-117]", async () => {
+    const { a, b, engine } = twoSources();
+    a.scriptSearch({ outcome: "ok", offers: [like("a", 1, "400.00")] });
+    b.scriptSearch({ outcome: "ok", offers: [like("b", 1, "400.00")] });
+    expect(refs(searched(await engine.search(fakeCallContext(), QUERY, undefined, 10)))).toEqual(["a:a-1"]);
+    // b first in the registry: b's offer stays.
+    const first = new FakeAdapter({ supplier: "b" });
+    const second = new FakeAdapter({ supplier: "a" });
+    first.scriptSearch({ outcome: "ok", offers: [like("b", 1, "400.00")] });
+    second.scriptSearch({ outcome: "ok", offers: [like("a", 1, "400.00")] });
+    expect(
+      refs(searched(await engineOf([first, second]).search(fakeCallContext(), QUERY, undefined, 10))),
+    ).toEqual(["b:b-1"]);
+  });
+
+  const cheaper = like("b", 1, "390.00");
+  it.each([
+    ["another marketing carrier", withSegment(cheaper, { carrierCode: "YY" })],
+    ["another flight number", withSegment(cheaper, { number: "101" })],
+    [
+      "another departure airport",
+      withSegment(cheaper, { departure: { iataCode: "LGW", terminal: null, at: "2027-03-01T10:00:00" } }),
+    ],
+    [
+      "another arrival airport",
+      withSegment(cheaper, { arrival: { iataCode: "EWR", terminal: null, at: "2027-03-01T13:00:00" } }),
+    ],
+    [
+      "another departure time",
+      withSegment(cheaper, { departure: { iataCode: "LHR", terminal: null, at: "2027-03-01T10:05:00" } }),
+    ],
+    [
+      "another arrival time",
+      withSegment(cheaper, { arrival: { iataCode: "JFK", terminal: null, at: "2027-03-01T13:05:00" } }),
+    ],
+    ["another cabin", withFare(cheaper, { cabin: "PREMIUM_ECONOMY" })],
+    ["two checked bags", withFare(cheaper, { checkedBags: { quantity: 2, weight: null, weightUnit: null } })],
+    [
+      "a checked bag of 23 kg",
+      withFare(cheaper, { checkedBags: { quantity: 1, weight: 23, weightUnit: "KG" } }),
+    ],
+    ["no checked bag", withFare(cheaper, { checkedBags: null })],
+    ["another refund condition", { ...cheaper, refundable: true }],
+    ["another change condition", { ...cheaper, changeable: false }],
+  ])("keeps both offers when the other has %s [OBE-117 AC1]", async (_, other) => {
+    const { a, b, engine } = twoSources();
+    a.scriptSearch({ outcome: "ok", offers: [like("a", 1, "400.00")] });
+    b.scriptSearch({ outcome: "ok", offers: [other] });
+    const answer = searched(await engine.search(fakeCallContext(), QUERY, undefined, 10));
+    expect(refs(answer)).toEqual(["a:a-1", "b:b-1"]);
+    expect(counts(answer)).toEqual([
+      ["a", 1, 0, 0],
+      ["b", 1, 0, 0],
+    ]);
+  });
+
+  it.each([
+    ["an unknown refund condition on one", { refundable: null }, {}],
+    ["an unknown change condition on one", { changeable: null }, {}],
+    ["an unknown refund condition on both", { refundable: null }, { refundable: null }],
+    ["an unknown change condition on both", { changeable: null }, { changeable: null }],
+    [
+      "unknown conditions on both",
+      { refundable: null, changeable: null },
+      { refundable: null, changeable: null },
+    ],
+  ] as const)(
+    "keeps both offers with %s: such an offer is like no other offer [OBE-117 AC1]",
+    async (_, ofA, ofB) => {
+      const { a, b, engine } = twoSources();
+      a.scriptSearch({ outcome: "ok", offers: [like("a", 1, "400.00", ofA)] });
+      b.scriptSearch({ outcome: "ok", offers: [like("b", 1, "390.00", ofB)] });
+      expect(refs(searched(await engine.search(fakeCallContext(), QUERY, undefined, 10)))).toEqual([
+        "a:a-1",
+        "b:b-1",
+      ]);
+    },
+  );
+
+  it("gives the place of a removed offer to the other offers: the removal runs before the shares [OBE-117]", async () => {
+    const { a, b, engine } = twoSources();
+    // a-1 and b-1 are like for like, b-1 cheaper; the other offers' conditions are unknown, so none is a duplicate.
+    a.scriptSearch({ outcome: "ok", offers: [like("a", 1, "400.00"), ...offers("a", 2).slice(1)] });
+    b.scriptSearch({ outcome: "ok", offers: [like("b", 1, "390.00"), ...offers("b", 4).slice(1)] });
+    const answer = searched(await engine.search(fakeCallContext(), QUERY, undefined, 4));
+    // a keeps its one offer left and b takes the three other places of the limit.
+    expect(refs(answer)).toEqual(["a:a-2", "b:b-1", "b:b-2", "b:b-3"]);
+    expect(counts(answer)).toEqual([
+      ["a", 1, 1, 0],
+      ["b", 3, 1, 0],
+    ]);
+  });
+
+  it("never compares two offers of one source: with one source, or a second source without such an offer, both stay [OBE-117]", async () => {
+    const alone = new FakeAdapter({ supplier: "a" });
+    alone.scriptSearch({ outcome: "ok", offers: [like("a", 1, "400.00"), like("a", 2, "380.00")] });
+    expect(refs(searched(await engineOf([alone]).search(fakeCallContext(), QUERY, undefined, 10)))).toEqual([
+      "a:a-1",
+      "a:a-2",
+    ]);
+    const { a, b, engine } = twoSources();
+    a.scriptSearch({ outcome: "ok", offers: [like("a", 1, "400.00"), like("a", 2, "380.00")] });
+    b.scriptSearch({ outcome: "ok", offers: offers("b", 1) });
+    expect(refs(searched(await engine.search(fakeCallContext(), QUERY, undefined, 10)))).toEqual([
+      "a:a-1",
+      "a:a-2",
+      "b:b-1",
+    ]);
+  });
+
+  it("keeps every offer of the key of the winning source, whose cheapest offer is compared [OBE-117]", async () => {
+    const { a, b, engine } = twoSources();
+    a.scriptSearch({ outcome: "ok", offers: [like("a", 1, "420.00"), like("a", 2, "400.00")] });
+    b.scriptSearch({ outcome: "ok", offers: [like("b", 1, "410.00")] });
+    const answer = searched(await engine.search(fakeCallContext(), QUERY, undefined, 10));
+    expect(refs(answer)).toEqual(["a:a-1", "a:a-2"]);
+    expect(counts(answer)).toEqual([
+      ["a", 2, 0, 0],
+      ["b", 0, 1, 0],
+    ]);
+  });
+
+  it("counts a removed offer as dropped and an offer in another currency in otherCurrency too [OBE-117]", async () => {
+    const { a, b, engine } = twoSources();
+    a.scriptSearch({
+      outcome: "ok",
+      offers: [like("a", 1, "400.00"), offers("x", 1, "USD")[0] as NeutralOffer],
+    });
+    b.scriptSearch({ outcome: "ok", offers: [like("b", 1, "390.00")] });
+    expect(counts(searched(await engine.search(fakeCallContext(), QUERY, undefined, 10)))).toEqual([
+      ["a", 0, 2, 1],
+      ["b", 1, 0, 0],
+    ]);
+  });
+
+  it("compares the net total with additional services (price.grandTotal), not price.total [OBE-117]", async () => {
+    const { a, b, engine } = twoSources();
+    a.scriptSearch({ outcome: "ok", offers: [like("a", 1, "400.00")] });
+    b.scriptSearch({
+      outcome: "ok",
+      offers: [like("b", 1, "380.00", { price: { ...euros("380.00"), grandTotal: "410.00" } })],
+    });
+    expect(refs(searched(await engine.search(fakeCallContext(), QUERY, undefined, 10)))).toEqual(["a:a-1"]);
+  });
+
+  it("keeps an offer whose total is no decimal string: it takes part in no comparison [OBE-117]", async () => {
+    const { a, b, engine } = twoSources();
+    a.scriptSearch({ outcome: "ok", offers: [like("a", 1, "400.00", { price: euros("4e2") })] });
+    b.scriptSearch({ outcome: "ok", offers: [like("b", 1, "390.00")] });
+    expect(refs(searched(await engine.search(fakeCallContext(), QUERY, undefined, 10)))).toEqual([
+      "a:a-1",
+      "b:b-1",
+    ]);
+  });
+});
+
+describe("the winner of like-for-like offers: the preferred source and the minimum saving [OBE-117]", () => {
+  it.each([
+    { a: "400.00", b: "390.01", stays: "a:a-1", why: "b is cheaper by less than the minimum saving" },
+    { a: "400.00", b: "390.00", stays: "b:b-1", why: "b is cheaper by the minimum saving" },
+    { a: "400.00", b: "389.99", stays: "b:b-1", why: "b is cheaper by more than the minimum saving" },
+    { a: "400.00", b: "400.00", stays: "a:a-1", why: "b costs the same" },
+    { a: "400.00", b: "410.00", stays: "a:a-1", why: "b is dearer" },
+  ])(
+    "with the preferred source a and a minimum saving of 10.00, keeps $stays when $why [OBE-117 AC2]",
+    ({ a, b, stays }) => {
+      const merged = mergeTwo([like("a", 1, a)], [like("b", 1, b)], {
+        preferredSource: SUP_A,
+        minimumSaving: "10.00",
+      });
+      expect(merged.refs).toEqual([stays]);
+      // The losing offer is not in the merged list and counts as dropped for its source.
+      expect(merged.counts).toEqual([
+        ["a", stays === "a:a-1" ? 1 : 0, stays === "a:a-1" ? 0 : 1, 0],
+        ["b", stays === "b:b-1" ? 1 : 0, stays === "b:b-1" ? 0 : 1, 0],
+      ]);
+    },
+  );
+
+  it.each([
+    { a: "395.00", stays: "b:b-1", why: "a is cheaper by less than the minimum saving" },
+    { a: "385.00", stays: "a:a-1", why: "a is cheaper by the minimum saving" },
+    { a: "400.00", stays: "b:b-1", why: "a costs the same" },
+  ])(
+    "with the preferred source b, second in the registry, keeps $stays when $why [OBE-117 AC2]",
+    ({ a, stays }) => {
+      expect(
+        mergeTwo([like("a", 1, a)], [like("b", 1, "400.00")], {
+          preferredSource: SUP_B,
+          minimumSaving: "15",
+        }).refs,
+      ).toEqual([stays]);
+    },
+  );
+
+  it("with a preferred source and a minimum saving of 0, keeps the other source's offer when it is cheaper at all, and the preferred one on a tie", () => {
+    const preferA = { preferredSource: SUP_A, minimumSaving: "0" };
+    expect(mergeTwo([like("a", 1, "400.00")], [like("b", 1, "399.99")], preferA).refs).toEqual(["b:b-1"]);
+    expect(mergeTwo([like("a", 1, "400.00")], [like("b", 1, "400.00")], preferA).refs).toEqual(["a:a-1"]);
+    const preferB = { preferredSource: SUP_B, minimumSaving: "0" };
+    expect(mergeTwo([like("a", 1, "400.00")], [like("b", 1, "400.00")], preferB).refs).toEqual(["b:b-1"]);
+  });
+
+  it("with no preferred source, keeps the cheaper offer whatever the minimum saving, and the first source on a tie", () => {
+    const none = { preferredSource: null, minimumSaving: "10.00" };
+    expect(mergeTwo([like("a", 1, "400.00")], [like("b", 1, "399.00")], none).refs).toEqual(["b:b-1"]);
+    expect(mergeTwo([like("a", 1, "399.00")], [like("b", 1, "400.00")], none).refs).toEqual(["a:a-1"]);
+    expect(mergeTwo([like("a", 1, "400.00")], [like("b", 1, "400.00")], none).refs).toEqual(["a:a-1"]);
+  });
+
+  it("names the preferred source by its supply id: a supply id no source of the key has, or a source without one, prefers none", () => {
+    const other = { preferredSource: "sup_CCCCCCCCCCCCCCCC", minimumSaving: "10.00" };
+    expect(mergeTwo([like("a", 1, "400.00")], [like("b", 1, "399.00")], other).refs).toEqual(["b:b-1"]);
+    // The supplier's name is no supply id.
+    const byName = { preferredSource: "a", minimumSaving: "10.00" };
+    expect(mergeTwo([like("a", 1, "400.00")], [like("b", 1, "399.00")], byName).refs).toEqual(["b:b-1"]);
+    // A source whose supply id is null never matches.
+    const merged = mergeOffers(
+      [
+        { source: source("a"), offers: ranked(like("a", 1, "400.00")) },
+        { source: source("b"), offers: ranked(like("b", 1, "399.00")) },
+      ],
+      { limit: 10, currency: "EUR" },
+      { ...DEFAULT_MERGE_SETTINGS, preferredSource: "a", minimumSaving: "10.00" },
+    );
+    expect(merged.offers.map(({ offer }) => offer.supplierOfferRef)).toEqual(["b-1"]);
+  });
+
+  it("refuses a minimum saving that is no decimal string or is negative", () => {
+    for (const minimumSaving of ["-1", "1e3", "", "ten", " 1"]) {
+      expect(() => mergeTwo([], [], { minimumSaving })).toThrow(/minimum saving/);
+    }
+    expect(() => mergeTwo([], [], { minimumSaving: "0.5" })).not.toThrow();
+  });
+});
+
+describe("SearchesService stores no losing duplicate [OBE-117 AC2]", () => {
+  const TENANT = {
+    tenantId: "ten_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+    key: "alpha",
+    schemaName: "tenant_alpha",
+    environment: "test",
+    actor: { type: "api_key", id: "key_1" },
+    requestId: "req-1",
+  } as unknown as RequestTenant;
+
+  it("stores the winning offer only, and counts the loser in its source's offers dropped", async () => {
+    const { a, b, engine } = twoSources();
+    a.scriptSearch({ outcome: "ok", offers: [like("a", 1, "400.00"), ...offers("a", 2).slice(1)] });
+    b.scriptSearch({ outcome: "ok", offers: [like("b", 1, "390.00")] });
+    const answer = searched(await engine.search(fakeCallContext(), QUERY, undefined, 10));
+    const inserted: Array<{ source: unknown; refs: string[] }> = [];
+    const records: unknown[] = [];
+    let next = 0;
+    const searches = new SearchesService(
+      { run: (work: (trx: unknown) => Promise<unknown>) => work({}) } as never,
+      { require: () => TENANT, requestId: () => TENANT.requestId } as never,
+      { isConsoleScope: () => false } as never,
+      {
+        airports: () => Promise.resolve([]),
+        cities: () => Promise.resolve([]),
+        airlines: () => Promise.resolve([]),
+        aircraft: () => Promise.resolve([]),
+        currencies: () => Promise.resolve([]),
+        insertOffers: (_trx: unknown, sourceRef: unknown, rows: Array<{ amadeus_offer_id: string }>) => {
+          inserted.push({ source: sourceRef, refs: rows.map((row) => row.amadeus_offer_id) });
+          return Promise.resolve();
+        },
+        insertSearchSources: (_trx: unknown, _searchId: string, given: unknown[]) => {
+          records.push(...given);
+          return Promise.resolve();
+        },
+        completeSearch: () => Promise.resolve(),
+      } as never,
+      {
+        loadActiveRules: () => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] }),
+      } as never,
+      {} as never,
+      { now: () => new Date("2027-01-01T10:00:00.000Z") } as never,
+      { newId: (prefix: string) => `${prefix}_${String((next += 1)).padStart(26, "0")}` } as never,
+      { status: "end" } as never,
+      { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+    await (
+      searches as unknown as {
+        complete(tenant: RequestTenant, id: string, prepared: unknown, found: typeof answer): Promise<void>;
+      }
+    ).complete(
+      TENANT,
+      "srch_01JA4C8Q0D5N7R2T6V9X3Z1B4F",
+      { currency: "EUR", offerTtlMinutes: 20, minorUnits: 2, channel: "storefront" },
+      answer,
+    );
+    expect(inserted.flatMap(({ refs: stored }) => stored)).toEqual(["a-2", "b-1"]);
+    expect(records).toMatchObject([
+      { outcome: "ok", offersReceived: 2, offersKept: 1, offersDropped: 1 },
+      { outcome: "ok", offersReceived: 1, offersKept: 1, offersDropped: 0 },
+    ]);
+  });
+});
+
+describe("likeForLikeKey [OBE-117]", () => {
+  const base = like("a", 1, "400.00");
+
+  it("is the same for offers that differ only in what like for like does not compare", () => {
+    const renumbered: NeutralOffer = {
+      ...withFare(
+        withSegment(base, {
+          id: "7",
+          aircraft: "789",
+          departure: { iataCode: "LHR", terminal: "5", at: "2027-03-01T10:00:00" },
+        }),
+        {
+          segmentId: "7",
+          fareBasis: "YLOW",
+          bookingClass: "K",
+          brandedFare: "LIGHT",
+        },
+      ),
+      supplierOfferRef: "b-9",
+      price: euros("123.45"),
+      travelerPricings: withFare(base, { segmentId: "7" }).travelerPricings.map((pricing) => ({
+        ...pricing,
+        travelerId: "42",
+        total: "123.45",
+        fareDetails: pricing.fareDetails.map((detail) => ({
+          ...detail,
+          segmentId: "7",
+          fareBasis: "YLOW",
+          bookingClass: "K",
+        })),
+      })),
+    };
+    expect(likeForLikeKey(renumbered)).not.toBeNull();
+    expect(likeForLikeKey(renumbered)).toBe(likeForLikeKey(base));
+  });
+
+  it("reads the travellers by their type, whatever their order and ids", () => {
+    const adult = base.travelerPricings[0] as NeutralTravellerPricing;
+    const child: NeutralTravellerPricing = {
+      ...adult,
+      travelerId: "2",
+      travelerType: "CHILD",
+      fareDetails: adult.fareDetails.map((detail) => ({ ...detail, checkedBags: null })),
+    };
+    const one = { ...base, travelerPricings: [adult, child] };
+    const other = {
+      ...base,
+      travelerPricings: [
+        { ...child, travelerId: "1" },
+        { ...adult, travelerId: "2" },
+      ],
+    };
+    expect(likeForLikeKey(one)).toBe(likeForLikeKey(other));
+    // The child's bag on the adult's: not like for like.
+    const swapped = {
+      ...base,
+      travelerPricings: [
+        { ...adult, fareDetails: child.fareDetails },
+        { ...child, fareDetails: adult.fareDetails },
+      ],
+    };
+    expect(likeForLikeKey(swapped)).not.toBe(likeForLikeKey(one));
+  });
+
+  it("differs for a flight split otherwise into itineraries", () => {
+    const itinerary = base.itineraries[0] as NeutralItinerary;
+    const segment = itinerary.segments[0] as NeutralSegment;
+    const back: NeutralSegment = {
+      ...segment,
+      id: "2",
+      number: "101",
+      departure: { iataCode: "JFK", terminal: null, at: "2027-03-08T18:00:00" },
+      arrival: { iataCode: "LHR", terminal: null, at: "2027-03-09T06:00:00" },
+    };
+    const roundTrip = { ...base, itineraries: [itinerary, { ...itinerary, segments: [back] }] };
+    const oneItinerary = { ...base, itineraries: [{ ...itinerary, segments: [segment, back] }] };
+    expect(likeForLikeKey(roundTrip)).not.toBe(likeForLikeKey(oneItinerary));
+  });
+
+  it("compares the included checked bags by their quantity, weight and unit [OBE-117 AC1]", () => {
+    const bagged = (offer: NeutralOffer, quantity: number, weight: number, weightUnit: string) =>
+      withFare(offer, { checkedBags: { quantity, weight, weightUnit } });
+    // The same allowance on both: like for like, so one stays, the cheaper.
+    expect(
+      mergeTwo([bagged(like("a", 1, "400.00"), 1, 23, "KG")], [bagged(like("b", 1, "390.00"), 1, 23, "KG")])
+        .refs,
+    ).toEqual(["b:b-1"]);
+    // Another quantity, weight or unit: both stay.
+    for (const [quantity, weight, weightUnit] of [
+      [2, 23, "KG"],
+      [1, 20, "KG"],
+      [1, 23, "LB"],
+    ] as const) {
+      expect(
+        mergeTwo(
+          [bagged(like("a", 1, "400.00"), 1, 23, "KG")],
+          [bagged(like("b", 1, "390.00"), quantity, weight, weightUnit)],
+        ).refs,
+      ).toEqual(["a:a-1", "b:b-1"]);
+    }
+  });
+
+  it("is null when a change or refund condition is unknown", () => {
+    expect(likeForLikeKey({ ...base, refundable: null })).toBeNull();
+    expect(likeForLikeKey({ ...base, changeable: null })).toBeNull();
+    expect(likeForLikeKey(fakeOffer())).toBeNull();
+  });
+});
+
+describe("removeDuplicates [OBE-117]", () => {
+  it("answers each source's offers that stay, in their order, and compares only offers of different sources", () => {
+    const kept = removeDuplicates([
+      { source: source("a", SUP_A), offers: ranked(like("a", 1, "400.00"), ...offers("a", 2).slice(1)) },
+      { source: source("b", SUP_B), offers: ranked(like("b", 1, "390.00"), like("b", 2, "380.00")) },
+    ]);
+    expect(kept.map((given) => given.map(({ offer }) => offer.supplierOfferRef))).toEqual([
+      ["a-2"],
+      ["b-1", "b-2"],
+    ]);
   });
 });

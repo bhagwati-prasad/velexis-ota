@@ -25,7 +25,8 @@
 // (`NO_HOOK_BINDINGS`; supply-engine.module.ts), so no request changes; the handlers of OBE-190 to OBE-193 are bound
 // in the fixed order of plan §4.3 (supplier selection, carrier rules, price rules, removal of duplicates, limits), and
 // the engine runs the handlers of one point in the order they are bound. A binding at a point whose power is `none`
-// stops the start (`checkBindings`).
+// stops the start (`checkBindings`). 2026-11-30 (OBE-117): the removal of duplicates and the limits run inside the
+// merge (merge.ts), at the post-merge point and before the handlers bound there; they are no binding.
 //
 // Proposed (lead), made after the owner's go for wave 74 and named in the wave's report, where the owner may change
 // it: the names and shapes below (`HookCall`, `HookSource`, `HookRefusal`, the input and result of each point,

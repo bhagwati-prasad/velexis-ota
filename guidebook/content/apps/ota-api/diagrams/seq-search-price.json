@@ -32,7 +32,7 @@
     {
       "from": "ama",
       "to": "api",
-      "label": "offers + dictionaries; since OBE-116 the engine merges the sources' answers: one currency (an offer in another currency is dropped), the limit shared equally among the sources that answered",
+      "label": "offers + dictionaries; since OBE-116 the engine merges the sources' answers: one currency (an offer in another currency is dropped), the limit shared equally among the sources that answered; since OBE-117 like-for-like duplicates across sources removed before the shares",
       "kind": "return"
     },
     {
