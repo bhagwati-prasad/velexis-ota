@@ -2,7 +2,7 @@
   "id": "seq-support-redeem",
   "type": "sequence",
   "title": "The support caller redeems a handoff for one booking (OBE-196)",
-  "caption": "redeemSupportHandoff as ota/backend/src/support/support.service.ts and support-sessions.ts run it. The first three steps are planned (PBE-093 writes the handoff, PAD-022 is the platform admin's caller); today only tests write the handoff. The path, the scope value support, the sho_ and sst_ formats, the 15 minutes and the one 401 are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it. 2026-11-28: accepted with the owner's go for wave 73 (\"keep the proposals\").",
+  "caption": "redeemSupportHandoff as ota/backend/src/support/support.service.ts and support-sessions.ts run it. The first three steps are planned (PBE-093 writes the handoff, PAD-022 is the platform admin's caller); today only tests write the handoff. The path, the scope value support, the sho_ and sst_ formats, the 15 minutes and the one 401 are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change it. 2026-11-28: accepted with the owner's go for wave 73 (\"keep the proposals\"). Since OBE-197 the token answered here opens four reads of that booking in `Authorization: Bearer` (the view, a fresh Read order, the call log and the queue snapshots of the OTA's Velexis offices), each writing one staff action; see the usage guide's support table.",
   "actors": [
     { "id": "staff", "label": "Velexis staff (reconciliation role)", "kind": "user" },
     { "id": "padm", "label": "Platform admin server (PAD-022, planned)", "kind": "ui" },

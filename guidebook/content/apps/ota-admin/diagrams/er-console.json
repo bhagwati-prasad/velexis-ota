@@ -2,7 +2,7 @@
   "id": "er-console",
   "type": "er",
   "title": "Tenant tables behind bookings, payments, queues and the audit",
-  "caption": "Schema tenant_<key>, written only by the OTA API through tenantTx. The admin owns none of them. Columns from ota/backend/migrations/tenant/0001-0005, 0007 and 0008 (selection). Redis keys of the staff session on the right.",
+  "caption": "Schema tenant_<key>, written only by the OTA API through tenantTx. The admin owns none of them. Columns from ota/backend/migrations/tenant/0001-0005, 0007, 0008 and 0012 (selection). Redis keys of the staff session on the right.",
   "entities": [
     {
       "id": "bookings",

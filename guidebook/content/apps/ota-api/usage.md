@@ -126,7 +126,7 @@ seq-search-price
 | `GET /v1/flight-offers/{offerId}` | An expired offer | `200` [[flight-offer]] with selling prices only; `410 OFFER_EXPIRED` |
 | `POST /v1/flight-offers/{offerId}/upsells` | Same body twice | [[branded-fare-upsell]] stored as offers `origin = upsell`; second answer `cached: true`; stub `sold-out` → `409 SOLD_OUT`; since OBE-121 through the [[ingestion-engine]] for a source that declares upsell (an `offer_upsells` row `no_upsell` without alternatives and no supplier call for one that does not) |
 | `POST /v1/priced-offers` | Two offers of different searches; two offers of different supply sources; `X-Stub-Scenario: price-changed` | `201` [[priced-offer]]; `422 OFFER_COMBINATION_INVALID` (`details.reason` `different_search`); since OBE-120 `422 OFFER_COMBINATION_INVALID` (`different_source`) before any supplier call; `priceChanged: true` with old and new totals |
-| `GET /v1/priced-offers/{id}`, `/ancillaries`, `/fare-rules` | Ancillaries for an expired priced offer | Bags/services catalogue and fare rules from the stored Flight Offers Price answer (Amadeus only when not stored); `410 OFFER_EXPIRED` |
+| `GET /v1/priced-offers/{id}`, `/ancillaries`, `/fare-rules` | Ancillaries for an expired priced offer | Bags/services catalogue and fare rules from the stored Flight Offers Price answer (the supplier only when not stored; since OBE-130 the catalogue goes through the ingestion engine's extras to the priced offer's source, and a source that sells no extras gets an empty catalogue with no call); `410 OFFER_EXPIRED` |
 
 ### Checkout and payments — `repo:ota/backend/src/checkout/checkout.controller.ts`, `repo:ota/backend/src/payments/payments.controller.ts`
 
@@ -135,7 +135,7 @@ seq-search-price
 | `POST /v1/checkouts` | Guest checkout disabled; unverified customer with `require_email_verification` | `201` [[checkout]] `open` (`expires_at` = now + `checkout_ttl_minutes`); `403 FEATURE_DISABLED`; `403 EMAIL_NOT_VERIFIED`. A customer's other open checkout of the same priced offer becomes `abandoned` |
 | `PUT /v1/checkouts/{id}/travelers`, `/contacts`, `/ancillaries`, `/remarks` | Stale `If-Match`; invalid passport date; a step while the booking is pending | `200` with new `version`; `412`; `422 TRAVELER_DATA_INVALID`; `409 CHECKOUT_BEING_COMPLETED`. Travellers' documents only in `documents_ciphertext` ([[envelope-encryption]]) |
 | `POST /v1/checkouts/{id}/payments` | `method: card` without Stripe keys; with the `.env.example` dummies; `method: airline_card` | `424 PAYMENT_PROVIDER_NOT_CONFIGURED` (and `storefront.get` lists no card); `502 PAYMENT_PROVIDER_ERROR` (Stripe refuses the dummy key); airline card switches the checkout to `pricing_mode = net` ([[pricing-mode]]) |
-| `GET/PATCH /v1/payments/{paymentId}` | PATCH `{card: {brand, bin}}` | Re-quotes the [[card-fee]] with Flight Offers Price (`card_fee_amount`, `card_fee_lines`) |
+| `GET/PATCH /v1/payments/{paymentId}` | PATCH `{card: {brand, bin}}` | Re-quotes the [[card-fee]] (`card_fee_amount`, `card_fee_lines`); since OBE-131 through the ingestion engine's card-fee quote, only for a source that declares it (for Amadeus the same Flight Offers Price request), and a source without it adds no supplier fee |
 | `POST /v1/checkouts/{id}/complete` | Twice with the same `Idempotency-Key`; before the card is confirmed; a wrong `expectedTotal`; with `X-Stub-Scenario: sold-out` / `server-error` | `201` CheckoutCompletion and a replay of it; `402 PAYMENT_REQUIRED` (declined: `402 PAYMENT_DECLINED`); `409 PRICE_CHANGED` (total above it) or `409 PAYMENT_AMOUNT_MISMATCH`; `409 SOLD_OUT` + void, checkout `open` again; `504 SUPPLIER_TIMEOUT {bookingId}` ([[supplier-timeout]]) |
 | `POST /v1/checkouts/{id}/airline-card-completion` | From a `pk_` key; a Luhn-invalid number; 3 declines | `403 SCOPE_NOT_ALLOWED` (edge only); `400 VALIDATION_FAILED` (not counted); `402 PAYMENT_DECLINED` ×2 then `403 PAYMENT_ATTEMPTS_EXCEEDED` |
 
@@ -227,7 +227,13 @@ with the dummy `PLATFORM_ADMIN_SERVICE_KEY` of the root `.env.example` (developm
 The path, the scope value `support`, the token formats (`sho_` and `sst_` with 43 base64url characters), the key
 `support:session:` and its 15 minutes, the one `401` for every refused handoff and the actor's name "Velexis support"
 are Proposed (lead), made after the owner's go for wave 72 and named in the wave's report, where the owner may change
-it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals").
+it. 2026-11-28: accepted with the owner's go for wave 73 ("keep the proposals"). The members of the support view (the
+block's step 2) are accepted with the owner's go for wave 78 on 2026-12-01. The four reads' operation ids and paths,
+the support token in `Authorization: Bearer` (the scheme `supportToken`), the schemas' names and their other members,
+the outcome `no_order` and the `200` with an outcome for a failed read, the `404` for an unknown or missing supply id,
+the four audit actions, the page size 20 and its cursor, the queue items' members and at most 100 snapshots per office
+are Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change
+it.
 
 ### Worker jobs and schedules — `repo:ota/backend/src/jobs/schedulers.ts`, `repo:ota/backend/src/common/queues/queue-names.ts`
 
@@ -280,7 +286,7 @@ and N and H as named constants are accepted with the owner's go for wave 77 on 2
 and H = 24 hours stay the owner's to set, and which ticketing answers open a case at once stays proposed. The
 schedule's pattern, the processor's name, the key `opencases:oldest`, the member `oldestOpenCaseSeconds` and the
 check `open-case-age-<unit>` are Proposed (lead), made after the owner's go for wave 77 and named in the wave's
-report, where the owner may change it.
+report, where the owner may change it. 2026-12-01: accepted with the owner's go for wave 78.
 
 ### CLI — `repo:ota/backend/src/cli.ts`
 
@@ -299,7 +305,7 @@ writes only rows still without a value and never a platform table; a row it cann
 reason (`no_source`, `no_supply_id`, `several_sources`). The copy of `amadeus_order_id` into `supplier_order_ref` is
 OBE-147's step 2, accepted with the owner's go for wave 77 on 2026-11-30. The command's name, its report and exit code,
 the candidate rule and its reasons and the batch of 500 are Proposed (lead), made after the owner's go for wave 77 and
-named in the wave's report, where the owner may change it.
+named in the wave's report, where the owner may change it. 2026-12-01: accepted with the owner's go for wave 78.
 
 ## How to …
 

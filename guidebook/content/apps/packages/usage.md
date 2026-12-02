@@ -148,7 +148,7 @@ The catalogue is generated: 74 OTA codes plus 29 platform-only codes (52 in the 
 | Lint the documents | `pnpm contracts:lint` | No errors; no network calls (telemetry off) |
 | Regenerate | `pnpm contracts:generate` | `unchanged` for every generated file on a clean tree |
 | Tests | `pnpm --filter @velexis/api-types test` | Generator determinism, 96 frozen SDK operations present, job fixtures valid |
-| Counts | `grep -c '^  { operationId' packages/api-types/src/generated/operations.ts` | 292 (137 OTA + 155 platform) since PBE-085 (291 after wave 74: PBE-080, PBE-082, PBE-081 and PBE-091 added 9 platform operations; 282 after OBE-196 and PBE-105, 280 at HEAD a68a8cd8); the file's header comment names both counts |
+| Counts | `grep -c '^  { operationId' packages/api-types/src/generated/operations.ts` | 300 (141 OTA + 159 platform) since OBE-197 added 4 OTA operations (296 after PBE-089 added 4 platform operations; 292 since PBE-085; 291 after wave 74: PBE-080, PBE-082, PBE-081 and PBE-091 added 9 platform operations; 282 after OBE-196 and PBE-105, 280 at HEAD a68a8cd8); the file's header comment names both counts |
 
 #### `@velexis/testing` — test support (dev only)
 
@@ -366,7 +366,7 @@ Note the OTA backend's own `tenantTx` wrapper uses a 15 s statement timeout, not
 **Migrations and ledgers.** Compare files and ledgers:
 `SELECT id, status, checksum FROM platform.schema_migrations ORDER BY id;` (expect 0001–0010 and
 `R__ota_read_access`), `SELECT id FROM reference.schema_migrations;` (0001_baseline),
-`SELECT id, status FROM tenant_demo.schema_migrations ORDER BY id;` (0001–0005 and 0007–0011; 0006 is reserved for
+`SELECT id, status FROM tenant_demo.schema_migrations ORDER BY id;` (0001–0005 and 0007–0012; 0006 is reserved for
 OBE-105). Every tenant schema should be at the same last id. A `status` other than `applied`, or an exit code `2` (checksum mismatch: someone edited a merged file),
 is a finding. `platform.tenant_schema_migrations` is written by the platform worker from events, not by the runner:
 if it lags behind the tenant ledgers, check the `platform-tenant-events` queue.

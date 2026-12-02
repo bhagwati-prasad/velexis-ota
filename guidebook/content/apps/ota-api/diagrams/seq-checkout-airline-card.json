@@ -70,7 +70,8 @@
       "from": "api",
       "to": "ama",
       "label": "Flight Offers Price include=credit-card-fees (brand, binNumber)",
-      "kind": "call"
+      "kind": "call",
+      "note": "Since OBE-131 through the ingestion engine's card-fee quote (`SupplyEngine.quoteCardFee`), only for a source that declares the capability `cardFeeQuote`; the Amadeus adapter sends this same request. A source without it is not called and adds no supplier fee. The capability's name and the engine's method are Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it."
     },
     {
       "from": "api",

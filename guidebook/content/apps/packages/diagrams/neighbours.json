@@ -128,7 +128,7 @@
       "group": "runtime",
       "kind": "lib",
       "term": "operations-index",
-      "detail": "OpenAPI types (OTA 137 operations, platform 159), operations index, job envelope, queue names, validators, fixtures."
+      "detail": "OpenAPI types (OTA 141 operations, platform 159), operations index, job envelope, queue names, validators, fixtures."
     },
     {
       "id": "testing",

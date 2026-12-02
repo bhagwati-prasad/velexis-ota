@@ -74,14 +74,14 @@
       "label": "checkout",
       "group": "customer",
       "kind": "api",
-      "detail": "`src/checkout`: checkout aggregate (travellers with encrypted documents, contacts, ancillaries, remarks), totals, expiry job."
+      "detail": "`src/checkout`: checkout aggregate (travellers with encrypted documents, contacts, ancillaries, remarks), totals, expiry job. Since OBE-130 the extras catalogue and the price with extras reach the priced offer's source through the engine (`AncillariesService`)."
     },
     {
       "id": "payments",
       "label": "payments",
       "group": "integr",
       "kind": "api",
-      "detail": "`src/payments`: `PaymentGateway` (Stripe in three account modes, airline card), payments and refunds, webhooks, Stripe events, capture/void/refund jobs, authorisation watch."
+      "detail": "`src/payments`: `PaymentGateway` (Stripe in three account modes, airline card), payments and refunds, webhooks, Stripe events, capture/void/refund jobs, authorisation watch. Since OBE-131 the card fee (`card-fees.ts`) asks the priced offer's source for its card-fee quote through the engine, only when the source declares it."
     },
     {
       "id": "bookings",
@@ -110,14 +110,14 @@
       "label": "amadeus",
       "group": "integr",
       "kind": "lib",
-      "detail": "`src/supply/adapters/amadeus`: the only Amadeus caller: connection resolver (since OBE-146 it applies the selling and servicing rule at each call), token provider, rate limiter, call context, error mapper; the adapter's capability declaration (`amadeus.adapter.ts`, OBE-112), its offer reader (`offer-reader.ts`, `parseOffer`, OBE-118), its priced-offer reader (`priced-offer-reader.ts`, OBE-119), its Search request and call (`search-request.ts`, `search-call.ts`, OBE-115), its price request and call (`price-request.ts`, `price-call.ts`, OBE-120), its order reader (`order-reader.ts`, `readCreatedOrder` and the neutral order of the record step, OBE-127, and since OBE-134 the reader of an Amadeus booking's stored order snapshot), its Read order call (`read-order-call.ts`, OBE-134: Flight Order Management GET for the booking sync and the refreshes, on the client the adapter takes) its upsell request and call (`upsell-request.ts`, `upsell-call.ts`, OBE-121: Branded Fares Upsell, the adapter declaring upsell as a capability), its Cancel or release call (`cancel-order-call.ts`, OBE-136: Flight Order Management DELETE, its failures classified in `order-failures.ts`) and its Find order call (`find-order-call.ts`, OBE-135: the queue-and-remark search for a lost order, moved from `bookings/reconcile.service.ts`); its calls go to the `supplier_requests` log through the common call log of `src/supply` (OBE-111)."
+      "detail": "`src/supply/adapters/amadeus`: the only Amadeus caller: connection resolver (since OBE-146 it applies the selling and servicing rule at each call), token provider, rate limiter, call context, error mapper; the adapter's capability declaration (`amadeus.adapter.ts`, OBE-112), its offer reader (`offer-reader.ts`, `parseOffer`, OBE-118), its priced-offer reader (`priced-offer-reader.ts`, OBE-119), its Search request and call (`search-request.ts`, `search-call.ts`, OBE-115), its price request and call (`price-request.ts`, `price-call.ts`, OBE-120), its order reader (`order-reader.ts`, `readCreatedOrder` and the neutral order of the record step, OBE-127, and since OBE-134 the reader of an Amadeus booking's stored order snapshot), its Read order call (`read-order-call.ts`, OBE-134: Flight Order Management GET for the booking sync and the refreshes, on the client the adapter takes) its upsell request and call (`upsell-request.ts`, `upsell-call.ts`, OBE-121: Branded Fares Upsell, the adapter declaring upsell as a capability), its Cancel or release call (`cancel-order-call.ts`, OBE-136: Flight Order Management DELETE, its failures classified in `order-failures.ts`) and its Find order call (`find-order-call.ts`, OBE-135: the queue-and-remark search for a lost order, moved from `bookings/reconcile.service.ts`), its extras calls (`extras-call.ts`, `services-request.ts`, OBE-130: the catalogue and the price with extras) and its card-fee quote call (`card-fee-call.ts`, `card-fee-request.ts`, OBE-131: the same Flight Offers Price request as before); it has no service request or notification member (OBE-139); its calls go to the `supplier_requests` log through the common call log of `src/supply` (OBE-111)."
     },
     {
       "id": "supply",
       "label": "supply",
       "group": "integr",
       "kind": "lib",
-      "detail": "`src/supply`: the ingestion engine's first parts. The supply registry (`registry/`, OBE-112: the sources that are on for a tenant and an environment, a supplier's adapter and its capabilities; since OBE-146 the sources that sell, from the supply source resolver, which reads the platform's supply registry through the platform cache, beside the host guard of every supplier's host), provided by `SupplyModule`, which only `SupplyEngineModule` imported (and its worker twin `SupplyWorkerModule`, since OBE-134, only `SupplyEngineWorkerModule`) until OBE-138, below; the offer readers (`readers/`, OBE-118), through which shopping, checkout, bookings and payments read a stored offer by its row's supplier without importing the adapter, and since OBE-134 the readers of a booking's stored order snapshot by the booking's supplier, which bookings and console use (the arrows into this node are those imports, the engine's actions and, since OBE-138, the Amadeus tools class); the interface's types (`interface/`), the common call log, and the engine core (`engine/`, OBE-114: the action table, the hooks and routing by row), provided by `SupplyEngineModule` with no handler bound; the supply rules (`rules/`, OBE-189: rules as data, their parser and matcher, bound to nothing yet), which reuse the markup scope parser of `src/pricing`. Since OBE-115 `ShoppingModule` imports it and `flights.search` runs through it: every source at once, each within its own deadline, a search failing only when no called source answers; since OBE-116 it merges the answers in the search's one currency, the search's limit shared equally among the sources that answered, and since OBE-117 removes like-for-like duplicates across sources before the shares; since OBE-120 the three Flight Offers Price calls of shopping go through its Price action to the source their rows name, and offers of two sources are refused (`different_source`); since OBE-121 flights.upsell goes through its Upsell, with the hooks of Price, for a source that declares upsell as a capability, and skips the call for one that does not. 2026-11-29 (OBE-134): the booking sync and the refreshes read an order through the engine's Read order, so `BookingsModule` imports `SupplyEngineModule` and the worker's `BookingsWorkerModule` its worker twin `SupplyEngineWorkerModule`, on `SupplyWorkerModule` (the worker's tenancy module and Amadeus client). The worker twins and the names of Read order and of the snapshot readers are Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 (\"start the next development wave\"). 2026-11-30 (OBE-138): the Amadeus tools class (`tools/amadeus-tool-calls.ts`) is the one door from business code to the Amadeus client for the Amadeus-only tools (the raw reads, the PNR lookup and import, the queues and the queue poller) and holds the own-account guard of the gate of the 15 tool operations; both supply modules provide and export it, so the global `ConsoleModule` imports `SupplyModule` (and re-exports it) and `JobsModule` imports `SupplyWorkerModule`. The class, its names and this wiring are Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 77 (\"and then start wave 77\"). 2026-11-30 (OBE-136): bookings.cancel and console.bookings.cancel reach the booking's source through the engine's Cancel or release (`SupplyEngine.cancelOrRelease`, by the booking row's supplier, its hooks observing only), the worker's check of a cancellation without an answer reads the order with Read order, and the cancellation's mode weighs the source's capability \"Cancel, void, refund, change\". 2026-12-01 (OBE-135): the reconciliation's search for a lost order and the review closure's read of a record locator go through the engine's Find order (`SupplyEngine.findOrder`: `found`, `absent` or `incomplete`; no hook), and `ConsoleModule` imports `SupplyEngineModule` for the closure. The names of both actions and that module import are Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it."
+      "detail": "`src/supply`: the ingestion engine's first parts. The supply registry (`registry/`, OBE-112: the sources that are on for a tenant and an environment, a supplier's adapter and its capabilities; since OBE-146 the sources that sell, from the supply source resolver, which reads the platform's supply registry through the platform cache, beside the host guard of every supplier's host), provided by `SupplyModule`, which only `SupplyEngineModule` imported (and its worker twin `SupplyWorkerModule`, since OBE-134, only `SupplyEngineWorkerModule`) until OBE-138, below; the offer readers (`readers/`, OBE-118), through which shopping, checkout, bookings and payments read a stored offer by its row's supplier without importing the adapter, and since OBE-134 the readers of a booking's stored order snapshot by the booking's supplier, which bookings and console use (the arrows into this node are those imports, the engine's actions and, since OBE-138, the Amadeus tools class); the interface's types (`interface/`), the common call log, and the engine core (`engine/`, OBE-114: the action table, the hooks and routing by row), provided by `SupplyEngineModule` with no handler bound; the supply rules (`rules/`, OBE-189: rules as data, their parser and matcher, bound to nothing yet), which reuse the markup scope parser of `src/pricing`. Since OBE-115 `ShoppingModule` imports it and `flights.search` runs through it: every source at once, each within its own deadline, a search failing only when no called source answers; since OBE-116 it merges the answers in the search's one currency, the search's limit shared equally among the sources that answered, and since OBE-117 removes like-for-like duplicates across sources before the shares; since OBE-120 the three Flight Offers Price calls of shopping go through its Price action to the source their rows name, and offers of two sources are refused (`different_source`); since OBE-121 flights.upsell goes through its Upsell, with the hooks of Price, for a source that declares upsell as a capability, and skips the call for one that does not. 2026-11-29 (OBE-134): the booking sync and the refreshes read an order through the engine's Read order, so `BookingsModule` imports `SupplyEngineModule` and the worker's `BookingsWorkerModule` its worker twin `SupplyEngineWorkerModule`, on `SupplyWorkerModule` (the worker's tenancy module and Amadeus client). The worker twins and the names of Read order and of the snapshot readers are Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 76 (\"start the next development wave\"). 2026-11-30 (OBE-138): the Amadeus tools class (`tools/amadeus-tool-calls.ts`) is the one door from business code to the Amadeus client for the Amadeus-only tools (the raw reads, the PNR lookup and import, the queues and the queue poller) and holds the own-account guard of the gate of the 15 tool operations; both supply modules provide and export it, so the global `ConsoleModule` imports `SupplyModule` (and re-exports it) and `JobsModule` imports `SupplyWorkerModule`. The class, its names and this wiring are Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 77 (\"and then start wave 77\"). 2026-11-30 (OBE-136): bookings.cancel and console.bookings.cancel reach the booking's source through the engine's Cancel or release (`SupplyEngine.cancelOrRelease`, by the booking row's supplier, its hooks observing only), the worker's check of a cancellation without an answer reads the order with Read order, and the cancellation's mode weighs the source's capability \"Cancel, void, refund, change\". 2026-12-01 (OBE-135): the reconciliation's search for a lost order and the review closure's read of a record locator go through the engine's Find order (`SupplyEngine.findOrder`: `found`, `absent` or `incomplete`; no hook), and `ConsoleModule` imports `SupplyEngineModule` for the closure. The names of both actions and that module import are Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it. 2026-12-01: accepted with the owner's go for wave 78. 2026-12-01 (OBE-130): the extras catalogue and the price with extras (flights.getAncillaries, checkout.setAncillaries, the re-price of checkout.complete) go through the engine's extras (`SupplyEngine.extrasCatalogue`, `SupplyEngine.priceWithExtras`) to the priced offer's source, only for a source whose capability \"Extras\" sells bags or seats, so `CheckoutModule` imports `SupplyEngineModule`. 2026-12-01 (OBE-131): the card-fee quote is a capability (the declaration's row `cardFeeQuote`), and checkout.createPayment and checkout.updatePayment quote through the engine (`SupplyEngine.quoteCardFee`, no hook) only for a source that declares it, so `PaymentsModule` imports `SupplyEngineModule`. 2026-12-01 (OBE-139): the interface's two optional members, the service request and the notification, have an engine entry each (`SupplyEngine.serviceRequest`, `SupplyEngine.notification`), which no business code calls yet. 2026-12-01 (PBE-088): the reader of Velexis's supply rules (`rules/velexis-rules.reader.ts`) takes an OTA's rules of one environment from the platform cache and parses them; nothing calls it yet. 2026-12-01 (OBE-197): the support interface's fresh supplier read goes through Read order, so `SupportModule` imports `SupplyEngineModule`. The names of OBE-130, OBE-131, OBE-139, PBE-088 and OBE-197 are Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it."
     },
     {
       "id": "console",
@@ -132,7 +132,7 @@
       "group": "console",
       "kind": "api",
       "term": "support-caller",
-      "detail": "`src/support` (OBE-196): the tag `Support`, served only to the platform admin's support caller; `redeemSupportHandoff` takes a one-time handoff from Redis (`GETDEL`), opens a 15-minute support token and writes a `staff_actions` row with the actor `platform_staff`. Nothing calls it yet (PAD-022)."
+      "detail": "`src/support` (OBE-196): the tag `Support`, served only to the platform admin's support caller; `redeemSupportHandoff` takes a one-time handoff from Redis (`GETDEL`), opens a 15-minute support token and writes a `staff_actions` row with the actor `platform_staff`. Since OBE-197 the token opens four reads of that booking, each audited: its view, a fresh Read order through the engine, its call log and the queue snapshots of the OTA's Velexis offices. Nothing calls it yet (PAD-022)."
     },
     {
       "id": "settings",
@@ -170,9 +170,9 @@
     { "from": "shopping", "to": "pricing", "label": "selling prices", "kind": "sync" },
     { "from": "checkout", "to": "shopping", "label": "priced offers", "kind": "sync" },
     { "from": "checkout", "to": "pricing", "label": "", "kind": "sync" },
-    { "from": "checkout", "to": "amadeus", "label": "price with extras", "kind": "sync" },
+    { "from": "checkout", "to": "amadeus", "label": "AmadeusModule import (until OBE-141)", "kind": "sync" },
     { "from": "payments", "to": "checkout", "label": "", "kind": "sync" },
-    { "from": "payments", "to": "amadeus", "label": "card fee re-quote", "kind": "sync" },
+    { "from": "payments", "to": "amadeus", "label": "AmadeusModule import (until OBE-141)", "kind": "sync" },
     { "from": "bookings", "to": "checkout", "label": "claim", "kind": "sync" },
     { "from": "bookings", "to": "payments", "label": "capture/void/refund", "kind": "sync" },
     { "from": "bookings", "to": "amadeus", "label": "orders", "kind": "sync" },
@@ -180,7 +180,7 @@
     { "from": "bookings", "to": "documents", "label": "document.render", "kind": "async" },
     { "from": "console", "to": "bookings", "label": "", "kind": "sync" },
     { "from": "console", "to": "payments", "label": "", "kind": "sync" },
-    { "from": "console", "to": "amadeus", "label": "booking actions, review closure", "kind": "sync" },
+    { "from": "console", "to": "amadeus", "label": "booking actions", "kind": "sync" },
     { "from": "settings", "to": "pricing", "label": "rules", "kind": "sync" },
     { "from": "settings", "to": "storefront", "label": "cache deletes", "kind": "sync" },
     { "from": "jobs", "to": "bookings", "label": "", "kind": "async" },
@@ -188,7 +188,18 @@
     { "from": "jobs", "to": "shopping", "label": "purge", "kind": "async" },
     { "from": "jobs", "to": "notifications", "label": "sweep", "kind": "async" },
     { "from": "jobs", "to": "console", "label": "queue poller", "kind": "async" },
-    { "from": "support", "to": "console", "label": "staff_actions writer", "kind": "sync" },
+    {
+      "from": "support",
+      "to": "console",
+      "label": "staff_actions writer, supplier log (a booking's calls)",
+      "kind": "sync"
+    },
+    {
+      "from": "support",
+      "to": "supply",
+      "label": "Read order (fresh supplier read), Amadeus tools class (the Velexis offices of the queue snapshots)",
+      "kind": "sync"
+    },
     { "from": "support", "to": "tenancy", "label": "tenantTx", "kind": "sync" },
     { "from": "jobs", "to": "account", "label": "erasure", "kind": "async" },
     { "from": "provisioning", "to": "tenancy", "label": "", "kind": "sync" },
@@ -196,7 +207,7 @@
     {
       "from": "supply",
       "to": "amadeus",
-      "label": "declaration, readers, search, price, upsell, Read order, Cancel or release and Find order calls; the tools class's client and connection resolver",
+      "label": "declaration, readers, search, price, upsell, Read order, Cancel or release, Find order, extras and card-fee quote calls; the tools class's client and connection resolver",
       "kind": "sync"
     },
     { "from": "supply", "to": "tenancy", "label": "platform cache", "kind": "sync" },
@@ -215,8 +226,18 @@
       "kind": "sync"
     },
     { "from": "jobs", "to": "supply", "label": "Amadeus tools class (queue poller)", "kind": "sync" },
-    { "from": "payments", "to": "supply", "label": "offer readers", "kind": "sync" },
-    { "from": "checkout", "to": "supply", "label": "priced-offer reader", "kind": "sync" },
+    {
+      "from": "payments",
+      "to": "supply",
+      "label": "offer readers, card-fee quote, capabilities",
+      "kind": "sync"
+    },
+    {
+      "from": "checkout",
+      "to": "supply",
+      "label": "priced-offer reader, extras catalogue, price with extras",
+      "kind": "sync"
+    },
     { "from": "common", "to": "tenancy", "label": "guards", "kind": "sync" }
   ]
 }

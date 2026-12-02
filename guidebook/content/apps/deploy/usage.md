@@ -315,7 +315,7 @@ flow-ci-pull-request
 - The OTA worker's readiness carries `oldestOpenCaseSeconds` since OBE-175: a case open longer than H (24 hours, a
   named constant until the owner sets it) gives one `open-case-age-velexis-ota-worker` alert; `null` (no case open)
   passes, and a readiness without the member is not checked. The check's name is Proposed (lead), made after the
-  owner's go for wave 77 and named in the wave's report, where the owner may change it.
+  owner's go for wave 77 and named in the wave's report, where the owner may change it. 2026-12-01: accepted with the owner's go for wave 78.
 - Change one byte of `/srv/velexis/current/storefront/checkout/pay-card.html` on a throwaway VM and run `--payment-pages`: one alert naming the page and item.
 - Break `alert.env` and make one check change state (stop a worker): the alert cannot be sent, the run logs `could not be sent; the next run sends it again`, exits 1, the state file keeps the old state and `velexis-alert@velexis-healthcheck.service` starts (it reads the same broken `alert.env`, so it fails too). With no state change nothing is sent and the run exits 0.
 - TLS expiry is checked for the five named hosts (`tls-platform.…`, `tls-admin.…`, `tls-api.…`) and for the storefront of `HEALTHCHECK_STOREFRONT_HOST` (`demo.<STOREFRONT_BASE_DOMAIN>` by default, its own `tls-<host>` row, checked once when it equals a named host); the other on-demand storefront and custom-domain certificates have no `tls-` check, because Caddy's store sits in the caddy user's 0700 folders that the unit cannot read.

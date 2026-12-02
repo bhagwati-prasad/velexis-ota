@@ -51,7 +51,7 @@
       "group": "callers",
       "kind": "ui",
       "app": "platform-admin",
-      "detail": "Since OBE-196 the OTA API has a support interface for this server: `PLATFORM_ADMIN_SERVICE_KEY` on loopback, `X-Velexis-Environment` and the role holder's IP/agent headers, the tag `Support` only (`redeemSupportHandoff` under `/internal/support/v1/`). The platform admin does not call it yet (PAD-022).",
+      "detail": "Since OBE-196 the OTA API has a support interface for this server: `PLATFORM_ADMIN_SERVICE_KEY` on loopback, `X-Velexis-Environment` and the role holder's IP/agent headers, the tag `Support` only (`redeemSupportHandoff` under `/internal/support/v1/` and, since OBE-197, four audited reads of the booking with the support token). The platform admin does not call it yet (PAD-022).",
       "term": "support-caller"
     },
     {
