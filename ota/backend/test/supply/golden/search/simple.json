@@ -814,7 +814,8 @@
             "numberOfBookableSeats": 7,
             "validatingAirlineCodes": ["TP"],
             "instantTicketingRequired": false
-          }
+          },
+          "supplyId": "<sup-1>"
         },
         {
           "id": "<off-1>",
@@ -1089,7 +1090,8 @@
             "numberOfBookableSeats": 9,
             "validatingAirlineCodes": ["IB"],
             "instantTicketingRequired": false
-          }
+          },
+          "supplyId": "<sup-1>"
         },
         {
           "id": "<off-3>",
@@ -1364,7 +1366,8 @@
             "numberOfBookableSeats": 4,
             "validatingAirlineCodes": ["UX"],
             "instantTicketingRequired": false
-          }
+          },
+          "supplyId": "<sup-1>"
         },
         {
           "id": "<off-4>",
@@ -1639,7 +1642,8 @@
             "numberOfBookableSeats": 9,
             "validatingAirlineCodes": ["AF"],
             "instantTicketingRequired": false
-          }
+          },
+          "supplyId": "<sup-1>"
         },
         {
           "id": "<off-5>",
@@ -1914,7 +1918,8 @@
             "numberOfBookableSeats": 2,
             "validatingAirlineCodes": ["AF"],
             "instantTicketingRequired": false
-          }
+          },
+          "supplyId": "<sup-1>"
         }
       ],
       "page": {

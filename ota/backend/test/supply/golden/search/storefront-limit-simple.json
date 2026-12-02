@@ -572,7 +572,8 @@
           "oneWay": false,
           "isUpsellOffer": false,
           "upsellOfferIds": [],
-          "createdAt": "<timestamp>"
+          "createdAt": "<timestamp>",
+          "supplyId": "<sup-1>"
         },
         {
           "id": "<off-3>",
@@ -708,7 +709,8 @@
           "oneWay": false,
           "isUpsellOffer": false,
           "upsellOfferIds": [],
-          "createdAt": "<timestamp>"
+          "createdAt": "<timestamp>",
+          "supplyId": "<sup-1>"
         },
         {
           "id": "<off-4>",
@@ -844,7 +846,8 @@
           "oneWay": false,
           "isUpsellOffer": false,
           "upsellOfferIds": [],
-          "createdAt": "<timestamp>"
+          "createdAt": "<timestamp>",
+          "supplyId": "<sup-1>"
         },
         {
           "id": "<off-2>",
@@ -1030,7 +1033,8 @@
           "oneWay": false,
           "isUpsellOffer": false,
           "upsellOfferIds": [],
-          "createdAt": "<timestamp>"
+          "createdAt": "<timestamp>",
+          "supplyId": "<sup-1>"
         },
         {
           "id": "<off-5>",
@@ -1166,7 +1170,8 @@
           "oneWay": false,
           "isUpsellOffer": false,
           "upsellOfferIds": [],
-          "createdAt": "<timestamp>"
+          "createdAt": "<timestamp>",
+          "supplyId": "<sup-1>"
         }
       ],
       "page": {

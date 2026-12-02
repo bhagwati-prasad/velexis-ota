@@ -496,6 +496,7 @@ export class SearchesRepository {
       id: string;
       search_id: string;
       supplier: string;
+      supply_id: string | null;
       source: string;
       payload: unknown;
       currency: string;
@@ -511,7 +512,7 @@ export class SearchesRepository {
       first_departure_local: string;
       last_arrival_local: string | null;
     }>`
-      SELECT o.id, o.search_id, o.supplier, o.source, o.payload, o.currency::text AS currency,
+      SELECT o.id, o.search_id, o.supplier, o.supply_id, o.source, o.payload, o.currency::text AS currency,
              ${AMOUNTS_AS_TEXT.netTotal} AS net_total, ${AMOUNTS_AS_TEXT.markupAmount} AS markup_amount,
              ${AMOUNTS_AS_TEXT.sellingTotal} AS selling_total, o.markup_rule_id, r.name AS markup_rule_name,
              o.expires_at, o.created_at, o.best_score::text AS best_score, o.total_duration_minutes,
@@ -527,6 +528,7 @@ export class SearchesRepository {
       id: row.id,
       searchId: row.search_id,
       supplier: row.supplier,
+      supplyId: row.supply_id,
       source: row.source,
       payload: row.payload,
       currency: row.currency,

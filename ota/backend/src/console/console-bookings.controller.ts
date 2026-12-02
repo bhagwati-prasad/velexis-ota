@@ -37,7 +37,8 @@
 // Nest registers a controller's routes in the order of its methods, and Express tries them in that order: the literal
 // `GET by-record-locator` must be declared before `GET :bookingId`, or the get handler answers it (the route-parity
 // test reads the router's order and fails then).
-import { Controller, Get, HttpCode, Patch, Post, Res, UseGuards } from "@nestjs/common";
+import { SupplyLabelInterceptor } from "../supply/registry/supply-label.interceptor";
+import { Controller, Get, HttpCode, Patch, Post, Res, UseGuards, UseInterceptors } from "@nestjs/common";
 import type { Response } from "express";
 import { bookingEtagOf } from "../bookings/bookings.mapper";
 import { retryAfterOf } from "../bookings/cancellation.service";
@@ -85,6 +86,7 @@ function bodyOf<B>(operationId: string, body: B | undefined): B {
 }
 
 @Controller("v1/console/bookings")
+@UseInterceptors(SupplyLabelInterceptor)
 export class ConsoleBookingsController {
   constructor(
     private readonly bookings: ConsoleBookingsService,

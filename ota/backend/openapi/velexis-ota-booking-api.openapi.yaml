@@ -35042,6 +35042,19 @@ components:
           type: string
           format: date-time
           description: When the offer was stored.
+        supplyId:
+          type: string
+          pattern: ^sup_[0-9A-HJKMNP-TV-Z]{16}$
+          description: >-
+            The supply id of the source the offer was found at: `sup_` and 16 characters (ADR-0030 items 14 and 15), in every scope. It
+            is the id the row was written with: after a rotation an older row keeps its old id, which still names its
+            source. Absent for a row stored without one; nothing is guessed.
+        supplyLabel:
+          type: string
+          description: >-
+            Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): who supplies the source of
+            `supplyId`, `Velexis` for a Velexis source and the supplier's name for the OTA's own source. Absent in
+            customer scope, and when the source of the id cannot be told.
     OfferSummary:
       type: object
       description: Normalised fields for result cards, filtering and sorting.
@@ -36684,6 +36697,19 @@ components:
           type: string
           format: date-time
           description: Open a checkout before this time.
+        supplyId:
+          type: string
+          pattern: ^sup_[0-9A-HJKMNP-TV-Z]{16}$
+          description: >-
+            The supply id of the source the offers were priced at: `sup_` and 16 characters (ADR-0030 items 14 and 15), in every scope. It
+            is the id the row was written with: after a rotation an older row keeps its old id, which still names its
+            source. Absent for a row stored without one; nothing is guessed.
+        supplyLabel:
+          type: string
+          description: >-
+            Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): who supplies the source of
+            `supplyId`, `Velexis` for a Velexis source and the supplier's name for the OTA's own source. Absent in
+            customer scope, and when the source of the id cannot be told.
     PricingPriceChange:
       type: object
       description: Comparison of the confirmed selling total with the search (or upsell) selling total.
@@ -39279,6 +39305,13 @@ components:
             - 'null'
           format: date-time
           description: Cancellation time.
+        supplyId:
+          type: string
+          pattern: ^sup_[0-9A-HJKMNP-TV-Z]{16}$
+          description: >-
+            The supply id of the source the booking was ordered from: `sup_` and 16 characters (ADR-0030 items 14 and 15), in every scope. It
+            is the id the row was written with: after a rotation an older row keeps its old id, which still names its
+            source. Absent for a row stored without one; nothing is guessed.
     BookingRecordLocator:
       type: object
       description: An Amadeus associatedRecords entry (booking_associated_records).
@@ -39873,6 +39906,13 @@ components:
             - 'null'
           format: date-time
           description: Cancellation time.
+        supplyId:
+          type: string
+          pattern: ^sup_[0-9A-HJKMNP-TV-Z]{16}$
+          description: >-
+            The supply id of the source the booking was ordered from: `sup_` and 16 characters (ADR-0030 items 14 and 15), in every scope. It
+            is the id the row was written with: after a rotation an older row keeps its old id, which still names its
+            source. Absent for a row stored without one; nothing is guessed.
     Ticket:
       type: object
       description: An issued travel document (booking_tickets, Amadeus tickets[] / AirTravelDocument).
@@ -41717,6 +41757,19 @@ components:
             - 'null'
           format: date-time
           description: Cancellation time.
+        supplyId:
+          type: string
+          pattern: ^sup_[0-9A-HJKMNP-TV-Z]{16}$
+          description: >-
+            The supply id of the source the booking was ordered from: `sup_` and 16 characters (ADR-0030 items 14 and 15), in every scope. It
+            is the id the row was written with: after a rotation an older row keeps its old id, which still names its
+            source. Absent for a row stored without one; nothing is guessed.
+        supplyLabel:
+          type: string
+          description: >-
+            Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): who supplies the source of
+            `supplyId`, `Velexis` for a Velexis source and the supplier's name for the OTA's own source. Absent in
+            customer scope, and when the source of the id cannot be told.
     ConsoleBookingPage:
       type: object
       required:
@@ -41927,6 +41980,12 @@ components:
             type: string
             maxLength: 40
           description: Staff tags.
+        supplyLabel:
+          type: string
+          description: >-
+            Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): who supplies the source of
+            `supplyId`, `Velexis` for a Velexis source and the supplier's name for the OTA's own source. Absent in
+            customer scope, and when the source of the id cannot be told.
     ConsoleBookingPricing:
       type: object
       required:

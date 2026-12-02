@@ -8192,6 +8192,10 @@ export interface components {
              * @description When the offer was stored.
              */
             createdAt: string;
+            /** @description The supply id of the source the offer was found at: `sup_` and 16 characters (ADR-0030 items 14 and 15), in every scope. It is the id the row was written with: after a rotation an older row keeps its old id, which still names its source. Absent for a row stored without one; nothing is guessed. */
+            supplyId?: string;
+            /** @description Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): who supplies the source of `supplyId`, `Velexis` for a Velexis source and the supplier's name for the OTA's own source. Absent in customer scope, and when the source of the id cannot be told. */
+            supplyLabel?: string;
         };
         /** @description Normalised fields for result cards, filtering and sorting. */
         OfferSummary: {
@@ -8941,6 +8945,10 @@ export interface components {
              * @description Open a checkout before this time.
              */
             expiresAt: string;
+            /** @description The supply id of the source the offers were priced at: `sup_` and 16 characters (ADR-0030 items 14 and 15), in every scope. It is the id the row was written with: after a rotation an older row keeps its old id, which still names its source. Absent for a row stored without one; nothing is guessed. */
+            supplyId?: string;
+            /** @description Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): who supplies the source of `supplyId`, `Velexis` for a Velexis source and the supplier's name for the OTA's own source. Absent in customer scope, and when the source of the id cannot be told. */
+            supplyLabel?: string;
         };
         /** @description Comparison of the confirmed selling total with the search (or upsell) selling total. */
         PricingPriceChange: {
@@ -10113,6 +10121,8 @@ export interface components {
              * @description Cancellation time.
              */
             cancelledAt?: string | null;
+            /** @description The supply id of the source the booking was ordered from: `sup_` and 16 characters (ADR-0030 items 14 and 15), in every scope. It is the id the row was written with: after a rotation an older row keeps its old id, which still names its source. Absent for a row stored without one; nothing is guessed. */
+            supplyId?: string;
         };
         /** @description An Amadeus associatedRecords entry (booking_associated_records). */
         BookingRecordLocator: {
@@ -10383,6 +10393,8 @@ export interface components {
              * @description Cancellation time.
              */
             cancelledAt?: string | null;
+            /** @description The supply id of the source the booking was ordered from: `sup_` and 16 characters (ADR-0030 items 14 and 15), in every scope. It is the id the row was written with: after a rotation an older row keeps its old id, which still names its source. Absent for a row stored without one; nothing is guessed. */
+            supplyId?: string;
         };
         /** @description An issued travel document (booking_tickets, Amadeus tickets[] / AirTravelDocument). */
         Ticket: {
@@ -11222,6 +11234,10 @@ export interface components {
              * @description Cancellation time.
              */
             cancelledAt: string | null;
+            /** @description The supply id of the source the booking was ordered from: `sup_` and 16 characters (ADR-0030 items 14 and 15), in every scope. It is the id the row was written with: after a rotation an older row keeps its old id, which still names its source. Absent for a row stored without one; nothing is guessed. */
+            supplyId?: string;
+            /** @description Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): who supplies the source of `supplyId`, `Velexis` for a Velexis source and the supplier's name for the OTA's own source. Absent in customer scope, and when the source of the id cannot be told. */
+            supplyLabel?: string;
         };
         /** @description A page of console bookings. */
         ConsoleBookingPage: {
@@ -11298,6 +11314,8 @@ export interface components {
             };
             /** @description Staff tags. */
             tags: string[];
+            /** @description Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): who supplies the source of `supplyId`, `Velexis` for a Velexis source and the supplier's name for the OTA's own source. Absent in customer scope, and when the source of the id cannot be told. */
+            supplyLabel?: string;
         };
         /** @description How the selling total was built (bookings.net_amount, markup_amount, fees_amount; markup_rules / fee_rules applied). */
         ConsoleBookingPricing: {

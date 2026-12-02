@@ -556,6 +556,12 @@ function amadeusCallRecord(call: AmadeusCall): Record<string, unknown> {
 
 /** A generated id: `<prefix>_<ULID>` (src/common/ids.ts). */
 const GENERATED_ID = /\b([a-z]{2,4})_[0-9A-HJKMNP-TV-Z]{26}\b/g;
+/**
+ * A supply id: `sup_` and 16 base32 characters, new at each set-up (X-075's `newSupplyId`), numbered as the ULIDs are
+ * (OBE-148). Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may
+ * change it: the placeholder `<sup-n>`.
+ */
+const SUPPLY_ID = /\bsup_[0-9A-HJKMNP-TV-Z]{16}\b/g;
 /** An ISO 8601 date-time with a time zone: created, updated and expiry times, never a fixture's local times. */
 const ZONED_TIME = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})/g;
 /** Keys whose value is a request id (a UUID per API request). */
@@ -598,6 +604,7 @@ class GoldenPlaceholders {
     }
     return value
       .replace(GENERATED_ID, (id, prefix: string) => this.numbered(id, prefix))
+      .replace(SUPPLY_ID, (id) => this.numbered(id, "sup"))
       .replace(ZONED_TIME, "<timestamp>");
   }
 

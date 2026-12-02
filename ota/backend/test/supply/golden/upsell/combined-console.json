@@ -407,7 +407,9 @@
             "ruleId": "<mkr-1>",
             "ruleName": "Ten percent",
             "serviceFee": null
-          }
+          },
+          "supplyId": "<sup-1>",
+          "supplyLabel": "Velexis"
         },
         {
           "id": "<off-4>",
@@ -610,7 +612,9 @@
             "ruleId": "<mkr-1>",
             "ruleName": "Ten percent",
             "serviceFee": null
-          }
+          },
+          "supplyId": "<sup-1>",
+          "supplyLabel": "Velexis"
         },
         {
           "id": "<off-5>",
@@ -820,7 +824,9 @@
             "ruleId": "<mkr-1>",
             "ruleName": "Ten percent",
             "serviceFee": null
-          }
+          },
+          "supplyId": "<sup-1>",
+          "supplyLabel": "Velexis"
         }
       ],
       "comparison": {

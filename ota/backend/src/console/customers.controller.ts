@@ -9,7 +9,8 @@
 // with `@AuditedRead`, and the console audit interceptor writes its `succeeded` row `customer.view` with the customer
 // as the target; a refused or failed call (an unknown customer's `404` included) has its row as any console call. The
 // customer search writes none.
-import { Controller, Get, Res } from "@nestjs/common";
+import { SupplyLabelInterceptor } from "../supply/registry/supply-label.interceptor";
+import { Controller, Get, Res, UseInterceptors } from "@nestjs/common";
 import type { Response } from "express";
 import {
   OpenApiInput,
@@ -26,6 +27,7 @@ import {
 import { AuditedRead } from "./staff-actions.writer";
 
 @Controller("v1/console/customers")
+@UseInterceptors(SupplyLabelInterceptor)
 export class ConsoleCustomersController {
   constructor(private readonly customers: ConsoleCustomersService) {}
 

@@ -23,7 +23,9 @@ import { describe, expect, it } from "vitest";
 import { buildCreatedOrderBody } from "../../test/builders/bookings";
 import { FAKE_SUPPLIER, FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
 import { CANCEL_CUTOFF_MS } from "../bookings/allowed-actions";
+import type { BookingRow } from "../bookings/bookings.repository";
 import { localDayOf, type ModeTicket } from "../bookings/cancellation-mode";
+import type { Booking } from "../bookings/order-recorder";
 import { AMADEUS_SUPPLIER } from "../supply/readers";
 import type { ServicingCapability } from "../supply/interface";
 import {
@@ -31,11 +33,15 @@ import {
   consoleCancellationModeOf,
   consoleOrderOf,
   reviewClosureRefusalOf,
+  toConsoleBooking,
+  toConsoleBookingSummary,
   toConsoleStaffAction,
   VELEXIS_SUPPORT_NAME,
   type ConsoleActionsInput,
   type ConsoleCancellationModeInput,
+  type ConsoleDetailsInput,
 } from "./console-bookings.mapper";
+import type { ConsoleBookingDetailsRow, ConsoleBookingListRow } from "./console-bookings.repository";
 
 /** A source that serves every after-sales operation by API (OBE-136), as Amadeus does `cancel` and `void`. */
 const BY_API: ServicingCapability = Object.freeze({
@@ -444,5 +450,143 @@ describe("consoleOrderOf: the snapshot read by its booking's supplier (OBE-134)"
       );
       expect(() => consoleOrderOf(null, null, supplier)).toThrow("no order snapshot reader");
     }
+  });
+});
+
+describe("toConsoleBookingSummary supply members [OBE-148 AC1, AC2]", () => {
+  const SUPPLY_ID = "sup_0123456789ABCDEF";
+  const row: ConsoleBookingListRow = {
+    id: "bkg_01JTEST000000000000000001",
+    reference: "VX9M4TQ7",
+    status: "confirmed",
+    channel: "storefront",
+    environment: "test",
+    recordLocator: "ABC123",
+    supplier: AMADEUS_SUPPLIER,
+    supplierOrderRef: null,
+    amadeusOrderId: null,
+    customerId: null,
+    customerEmail: null,
+    customerFirstName: null,
+    customerLastName: null,
+    customerStatus: null,
+    leadTravelerName: "TESTA SAMPLE",
+    leadLastName: "SAMPLE",
+    travelersCount: 1,
+    tripType: "one_way",
+    originIata: "MAD",
+    destinationIata: "ORY",
+    firstDepartureLocal: "2030-01-10T07:15:00",
+    returnLocal: null,
+    validatingCarrier: "IB",
+    ticketingStatus: "pending",
+    ticketingDeadlineAt: null,
+    paymentStatus: "paid",
+    currency: "EUR",
+    totalAmount: "220.90",
+    netAmount: "200.00",
+    markupAmount: "20.90",
+    lastSyncedAt: null,
+    syncError: null,
+    hasScheduleChange: false,
+    tags: [],
+    createdByStaffId: null,
+    createdAt: new Date("2029-12-01T10:00:00Z"),
+    cancelledAt: null,
+    sortKey: null,
+    supplyId: SUPPLY_ID,
+  };
+
+  it("answers the row's supply id, and leaves the label to the console's interceptor", () => {
+    const summary = toConsoleBookingSummary(row, 2, now);
+    expect(summary.supplyId).toBe(SUPPLY_ID);
+    expect(summary).not.toHaveProperty("supplyLabel");
+  });
+
+  it("answers no supply id for a row without one", () => {
+    expect(toConsoleBookingSummary({ ...row, supplyId: null }, 2, now)).not.toHaveProperty("supplyId");
+  });
+});
+
+describe("toConsoleBooking supply members [OBE-148 AC1, AC2]", () => {
+  const SUPPLY_ID = "sup_0123456789ABCDEF";
+  const booking = {
+    id: "bkg_01JTEST000000000000000002",
+    environment: "test",
+    status: "confirmed",
+    amadeusOrderId: null,
+    queuingOfficeId: null,
+    ownerOfficeId: null,
+    checkoutId: null,
+    pricedOfferId: null,
+    customerId: null,
+    contactEmail: "traveller@example.com",
+    issueRequested: false,
+    currency: "EUR",
+    pricingMode: "markup",
+    netAmount: "200.00",
+    netBaseAmount: "180.00",
+    netFeesAmount: "0.00",
+    taxesAmount: "20.00",
+    markupAmount: "20.90",
+    feesAmount: "0.00",
+    cardFeeAmount: "0.00",
+    totalAmount: "220.90",
+  } as unknown as BookingRow;
+  const details: ConsoleBookingDetailsRow = {
+    environment: "test",
+    createdByStaffId: null,
+    netServicesAmount: null,
+    markupRuleId: null,
+    markupRuleName: null,
+    ticketingAgreement: null,
+    automatedProcess: null,
+    formOfPayments: null,
+    commissions: null,
+    formOfIdentifications: null,
+    failureCode: null,
+    failureMessage: null,
+    tags: [],
+    paymentStatus: "paid",
+    customerEmail: null,
+    customerFirstName: null,
+    customerLastName: null,
+    customerStatus: null,
+    reconcileOutcome: null,
+  };
+  const input: ConsoleDetailsInput = {
+    booking,
+    details,
+    minorUnits: 2,
+    supplierSync: {
+      status: "synced",
+      lastSyncedAt: null,
+      lastAttemptAt: null,
+      lastError: null,
+      lastSupplierRequestId: null,
+      nextScheduledSyncAt: null,
+      differences: [],
+    } as unknown as ConsoleDetailsInput["supplierSync"],
+    events: [],
+    notes: [],
+    supplierRequests: [],
+    staffActions: [],
+    consoleActions: {} as ConsoleDetailsInput["consoleActions"],
+    cancellationMode: null,
+  };
+  /** The customer-shaped booking it is built on (toCustomerBooking, unit-tested with bookings.mapper.ts). */
+  const base = (supplyId?: string): Booking =>
+    ({ id: booking.id, ...(supplyId === undefined ? {} : { supplyId }) }) as unknown as Booking;
+
+  it("keeps the base's supply id, and leaves the label to the console's interceptor", () => {
+    const answer = toConsoleBooking(base(SUPPLY_ID), input);
+    expect(answer.supplyId).toBe(SUPPLY_ID);
+    expect(answer).not.toHaveProperty("supplyLabel");
+  });
+
+  it("answers no supply id when the base has none", () => {
+    const answer = toConsoleBooking(base(), input);
+    expect(answer.id).toBe(booking.id);
+    expect(answer).not.toHaveProperty("supplyId");
   });
 });

@@ -14,8 +14,9 @@
 //   console_only_field    a key the document keeps to console scope: `markup*` (OfferMarkup, markupRuleId),
 //                         `margin*` (Amadeus `price.margins`, booking margins), `diagnostics`
 //                         (FlightSearchDiagnostics), `supplier*` (the error envelope's SupplierIssue,
-//                         supplierRequestId), and `amadeus` inside
-//                         `dictionaries` (the verbatim Amadeus dictionaries)
+//                         supplierRequestId), `supplyLabel` (who supplies an offer's or a booking's
+//                         source, OBE-148; `supplyId` itself is answered in every scope), and `amadeus`
+//                         inside `dictionaries` (the verbatim Amadeus dictionaries)
 //   net_amount            a string value equal to one of `netAmounts`: the supplier's own amounts (the net totals
 //                         the tenant stored for its offers), which a rewritten Amadeus block never carries
 //   amadeus_price         an object with a selling `price.total.amount` whose `amadeus.price.grandTotal` differs from
@@ -81,7 +82,7 @@ export function findInJson(value: unknown, predicate: (entry: JsonEntry) => bool
 export const NET_FIELD = /^net/i;
 
 /** Keys that only console scope may see (the file header). */
-export const CONSOLE_ONLY_FIELD = /^(?:markup|margin|diagnostics$|supplier)/i;
+export const CONSOLE_ONLY_FIELD = /^(?:markup|margin|diagnostics$|supplier|supplyLabel$)/i;
 
 /** Why a value must not be in a customer-scope answer. */
 export type LeakReason = "net_field" | "console_only_field" | "net_amount" | "amadeus_price";

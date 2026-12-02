@@ -5,7 +5,8 @@
 // against the OTA document and the idempotency interceptor stores the pricing's answer (its `409 PRICE_CHANGED`
 // included) under its `Idempotency-Key`. Every answer is `Cache-Control: no-store`: prices are live and a priced
 // offer may belong to a customer.
-import { Controller, Get, Post, Res } from "@nestjs/common";
+import { SupplyLabelInterceptor } from "../supply/registry/supply-label.interceptor";
+import { Controller, Get, Post, Res, UseInterceptors } from "@nestjs/common";
 import type { Response } from "express";
 import {
   OpenApiInput,
@@ -19,6 +20,7 @@ import { PricedOffersService } from "./priced-offers.service";
 export const PRICED_OFFER_CACHE_CONTROL = "no-store";
 
 @Controller("v1/priced-offers")
+@UseInterceptors(SupplyLabelInterceptor)
 export class PricedOffersController {
   constructor(private readonly pricedOffers: PricedOffersService) {}
 

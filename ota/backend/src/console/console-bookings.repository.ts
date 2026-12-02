@@ -132,6 +132,8 @@ export interface ConsoleBookingListRow {
   readonly cancelledAt: Date | null;
   /** The sort key as text (see the file header); `null` for a booking without a deadline. */
   readonly sortKey: string | null;
+  /** `bookings.supply_id`: answered as `supplyId` (OBE-148); `null` or absent without one. */
+  readonly supplyId?: string | null | undefined;
 }
 
 /** The console-only columns of one booking. */
@@ -454,6 +456,7 @@ export class ConsoleBookingsRepository {
         "b.environment as environment",
         "b.record_locator as recordLocator",
         "b.supplier as supplier",
+        "b.supply_id as supplyId",
         "b.supplier_order_ref as supplierOrderRef",
         "b.amadeus_order_id as amadeusOrderId",
         "b.customer_id as customerId",

@@ -4,7 +4,8 @@
 // counted the request, the validation interceptor checked the input against the OTA document and the idempotency
 // interceptor stores the search's answer under its `Idempotency-Key`. Every answer is `Cache-Control: no-store`: prices
 // are live and a search may belong to a customer.
-import { Controller, Get, Post, Res } from "@nestjs/common";
+import { SupplyLabelInterceptor } from "../supply/registry/supply-label.interceptor";
+import { Controller, Get, Post, Res, UseInterceptors } from "@nestjs/common";
 import type { Response } from "express";
 import {
   OpenApiInput,
@@ -17,6 +18,7 @@ import { SearchesService, type FlightSearch, type FlightSearchResultsPage } from
 export const SEARCH_CACHE_CONTROL = "no-store";
 
 @Controller("v1/flight-searches")
+@UseInterceptors(SupplyLabelInterceptor)
 export class SearchesController {
   constructor(private readonly searches: SearchesService) {}
 

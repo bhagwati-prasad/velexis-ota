@@ -42,6 +42,7 @@ import type {
   SearchRequestProblem as InterfaceSearchRequestProblem,
 } from "../supply/interface";
 import { readStoredOffer } from "../supply/readers";
+import { supplyMembersOf } from "../supply/registry/supply-label";
 import { tagsOf, type FacetRow, type FlightSearchHighlights } from "./facets";
 
 type Schemas = components["schemas"];
@@ -857,6 +858,8 @@ export interface StoredOffer {
   readonly searchId: string;
   /** The supplier of the row's source (OBE-113): its reader reads `payload` (OBE-118). */
   readonly supplier: string;
+  /** The row's supply id (OBE-147), answered as `supplyId` (OBE-148); `null` or absent for a row without one. */
+  readonly supplyId?: string | null | undefined;
   readonly source: string;
   readonly payload: unknown;
   readonly currency: string;
@@ -935,6 +938,9 @@ export function toFlightOffer(row: StoredOffer, context: OfferMappingContext): F
       serviceFee: null,
     };
   }
+  // OBE-148: the row's supply id in every scope; a row without one answers without it. Console scope's `supplyLabel`
+  // is added to the answer after its transaction (supply/registry/supply-label.interceptor.ts).
+  Object.assign(result, supplyMembersOf(row.supplyId));
   return result;
 }
 

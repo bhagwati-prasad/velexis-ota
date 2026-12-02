@@ -41,6 +41,7 @@
 // entry, the refusal of a version 2 entry without a text `offerId` and `supplierOfferRef`, and the refusal of an
 // unknown version with the message of a missing snapshot. 2026-11-29: accepted with the owner's go for wave 75 ("keep
 // the proposals").
+import { supplyMembersOf } from "../supply/registry/supply-label";
 import { isDeepStrictEqual } from "node:util";
 import type { components } from "@velexis/api-types";
 import {
@@ -1450,6 +1451,8 @@ export interface StoredPricedOffer {
   readonly createdAt: Date;
   readonly snapshot: PricingSnapshot;
   readonly reply: PricingReply;
+  /** The row's supply id (OBE-147), answered as `supplyId` (OBE-148); `null` or absent for a row without one. */
+  readonly supplyId?: string | null | undefined;
 }
 
 /** What the answer needs besides the stored row. */
@@ -1565,5 +1568,7 @@ export function toPricedOffer(stored: StoredPricedOffer, context: PricedOfferCon
       serviceFee: snapshot.feeLines.length === 0 ? null : money(stored.feeAmount, currency, minorUnits),
     };
   }
+  // OBE-148: the row's supply id in every scope; console scope's label is added after the transaction.
+  Object.assign(result, supplyMembersOf(stored.supplyId));
   return result;
 }

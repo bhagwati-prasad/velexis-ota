@@ -396,7 +396,8 @@
             "numberOfBookableSeats": 9,
             "validatingAirlineCodes": ["IB"],
             "instantTicketingRequired": false
-          }
+          },
+          "supplyId": "<sup-1>"
         }
       ],
       "price": {
@@ -935,7 +936,8 @@
         }
       },
       "createdAt": "<timestamp>",
-      "expiresAt": "<timestamp>"
+      "expiresAt": "<timestamp>",
+      "supplyId": "<sup-1>"
     }
   },
   "rows": {

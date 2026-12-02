@@ -632,7 +632,8 @@
           "oneWay": false,
           "isUpsellOffer": false,
           "upsellOfferIds": [],
-          "createdAt": "<timestamp>"
+          "createdAt": "<timestamp>",
+          "supplyId": "<sup-1>"
         },
         {
           "id": "<off-3>",
@@ -768,7 +769,8 @@
           "oneWay": false,
           "isUpsellOffer": false,
           "upsellOfferIds": [],
-          "createdAt": "<timestamp>"
+          "createdAt": "<timestamp>",
+          "supplyId": "<sup-1>"
         }
       ],
       "page": {

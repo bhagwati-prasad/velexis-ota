@@ -36,6 +36,7 @@
 // always answered, though not in the document's `required` list. The list cursor is opaque base64url JSON: the sort key
 // (an instant in UTC with microseconds, a total, or `null` for a booking without a ticketing deadline), the id and a
 // fingerprint of the environment, filters and sort, so a cursor of other filters is refused (`400 VALIDATION_FAILED`).
+import { supplyMembersOf } from "../supply/registry/supply-label";
 import type { components } from "@velexis/api-types";
 import { redactPayload } from "@velexis/logger";
 import { cancelDepartureReasonOf, STAFF_CANCEL_CUTOFF_MS } from "../bookings/allowed-actions";
@@ -285,6 +286,8 @@ export function toConsoleBookingSummary(
     createdByStaffId: row.createdByStaffId,
     createdAt: row.createdAt.toISOString(),
     cancelledAt: row.cancelledAt?.toISOString() ?? null,
+    // OBE-148: the row's supply id; the label is added after the transaction (supply-label.interceptor.ts).
+    ...supplyMembersOf(row.supplyId),
   };
 }
 

@@ -74,6 +74,8 @@ export interface BookingRow {
   readonly status: string;
   /** `bookings.supplier`: the supplier of the source the booking was ordered from (OBE-125). */
   readonly supplier: string;
+  /** `bookings.supply_id` (OBE-125, OBE-147): answered as `supplyId` (OBE-148); `null` or absent without one. */
+  readonly supplyId?: string | null | undefined;
   /** `bookings.supplier_order_ref`: the supplier's reference of the order (OBE-125; supplier-order.ts). */
   readonly supplierOrderRef: string | null;
   readonly amadeusOrderId: string | null;
@@ -320,6 +322,8 @@ export interface BookingListRow {
   readonly hasScheduleChange: boolean;
   readonly createdAt: Date;
   readonly cancelledAt: Date | null;
+  /** `bookings.supply_id`: answered as `supplyId` (OBE-148); `null` or absent without one. */
+  readonly supplyId?: string | null | undefined;
   /** The sort key in UTC with microseconds (`YYYY-MM-DDTHH:MM:SS.US`), the keyset position of the next page. */
   readonly sortKey: string;
 }
@@ -585,6 +589,7 @@ export class BookingsRepository {
         "priced_offer_id as pricedOfferId",
         "status",
         "supplier",
+        "supply_id as supplyId",
         "supplier_order_ref as supplierOrderRef",
         "amadeus_order_id as amadeusOrderId",
         "record_locator as recordLocator",
@@ -994,6 +999,7 @@ export class BookingsRepository {
       "b.lead_last_name as leadLastName",
       "b.created_at as createdAt",
       "b.cancelled_at as cancelledAt",
+      "b.supply_id as supplyId",
       sql<string | null>`b.origin_iata::text`.as("originIata"),
       sql<string | null>`b.destination_iata::text`.as("destinationIata"),
       sql<string>`b.currency::text`.as("currency"),

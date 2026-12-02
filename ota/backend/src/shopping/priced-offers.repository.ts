@@ -28,6 +28,8 @@ export interface PricedOfferRow {
   readonly environment: string;
   /** The supplier of the priced offer's source (OBE-113): its reader reads `response` (OBE-118). */
   readonly supplier: string;
+  /** The priced offer's supply id (OBE-147), answered as `supplyId` (OBE-148); `null` for a row without one. */
+  readonly supplyId?: string | null | undefined;
   readonly offerId: string;
   readonly offerIds: readonly string[];
   readonly forceClass: boolean;
@@ -82,6 +84,7 @@ export class PricedOffersRepository {
         "p.id as id",
         "p.environment as environment",
         "p.supplier as supplier",
+        "p.supply_id as supplyId",
         "p.offer_id as offerId",
         "p.offer_ids as offerIds",
         "p.force_class as forceClass",

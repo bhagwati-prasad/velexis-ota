@@ -1245,6 +1245,7 @@ export class PricedOffersService {
       createdAt: row.createdAt,
       snapshot,
       reply,
+      supplyId: row.supplyId,
     };
     return toPricedOffer(stored, {
       scope,

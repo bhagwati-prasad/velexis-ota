@@ -409,7 +409,9 @@
             "ruleId": "<mkr-1>",
             "ruleName": "Ten percent",
             "serviceFee": null
-          }
+          },
+          "supplyId": "<sup-1>",
+          "supplyLabel": "Velexis"
         }
       ],
       "price": {
@@ -976,7 +978,9 @@
           "amount": "11.08",
           "currency": "EUR"
         }
-      }
+      },
+      "supplyId": "<sup-1>",
+      "supplyLabel": "Velexis"
     }
   },
   "rows": {

@@ -18,6 +18,7 @@
 //
 // Lists use keyset cursors (`encodeListCursor`): the sort key of the last row in UTC with microseconds, its id, and a
 // fingerprint of the filters and sort, so a cursor of other filters is refused (`400 VALIDATION_FAILED`).
+import { supplyMembersOf } from "../supply/registry/supply-label";
 import { createHash } from "node:crypto";
 import type { components } from "@velexis/api-types";
 import { redactPayload } from "@velexis/logger";
@@ -260,6 +261,8 @@ export function toBookingSummary(input: SummaryInput): BookingSummary {
     hasScheduleChange: row.hasScheduleChange,
     createdAt: row.createdAt.toISOString(),
     cancelledAt: row.cancelledAt?.toISOString() ?? null,
+    // OBE-148: the row's supply id (every scope); a row without one answers without the member.
+    ...supplyMembersOf(row.supplyId),
   };
 }
 
@@ -1111,6 +1114,8 @@ export function toCustomerBooking(input: CustomerBookingInput): Booking {
     syncStatus: input.syncStatus,
     amadeus: input.amadeus,
     ...(input.warnings.length > 0 ? { warnings: [...input.warnings] } : {}),
+    // OBE-148: the row's supply id (every scope); console scope's label is added after the transaction.
+    ...supplyMembersOf(booking.supplyId),
   };
 }
 

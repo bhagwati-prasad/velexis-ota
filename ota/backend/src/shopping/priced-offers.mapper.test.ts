@@ -826,6 +826,18 @@ describe("the priced offer answer", () => {
     dictionaries: { locations: {}, carriers: {}, aircraft: {}, currencies: {} },
   };
 
+  it("answers the row's supply id in both scopes, and none for a row without one [OBE-148 AC1]", () => {
+    const supplyId = "sup_0123456789ABCDEF";
+    for (const scope of ["customer", "console"] as const) {
+      const answer = toPricedOffer({ ...stored, supplyId }, { ...context, scope });
+      expect(answer.supplyId, scope).toBe(supplyId);
+      expect(answer, scope).not.toHaveProperty("supplyLabel");
+    }
+    expect(toPricedOffer({ ...stored, supplyId: null }, { ...context, scope: "console" })).not.toHaveProperty(
+      "supplyId",
+    );
+  });
+
   it("answers selling amounts only in customer scope, with the Amadeus offers rewritten to them", () => {
     const answer = toPricedOffer(stored, context);
 

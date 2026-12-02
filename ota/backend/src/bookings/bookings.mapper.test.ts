@@ -30,8 +30,10 @@ import {
   toBookingEvent,
   toBookingFareRules,
   toBookingSummary,
+  toCustomerBooking,
   toTicketingStatus,
   type CancellationInput,
+  type CustomerBookingInput,
   type StoredFareRules,
 } from "./bookings.mapper";
 import {
@@ -370,6 +372,21 @@ describe("the list cards", () => {
     },
   ];
 
+  it("answers the row's supply id, and nothing for a row without one [OBE-148 AC1]", () => {
+    const card = (supplyId: string | null) =>
+      toBookingSummary({
+        row: { ...base, supplyId },
+        segments,
+        lead: { firstName: "TESTA", lastName: "SAMPLE" },
+        cityName: "Paris",
+        minorUnits: 2,
+        now,
+      });
+    expect(card("sup_0123456789ABCDEF").supplyId).toBe("sup_0123456789ABCDEF");
+    expect(card(null)).not.toHaveProperty("supplyId");
+    expect(card("sup_0123456789ABCDEF")).not.toHaveProperty("supplyLabel");
+  });
+
   it("shows the bounds, the return, the lead traveller and the selling total", () => {
     const card = toBookingSummary({
       row: base,
@@ -421,6 +438,85 @@ describe("the list cards", () => {
     expect(timeframeOf("confirmed", now, now)).toBe("upcoming");
     expect(timeframeOf("ticketed", at(-HOUR), now)).toBe("past");
     expect(timeframeOf("cancelled", at(DAY), now)).toBe("cancelled");
+  });
+});
+
+describe("toCustomerBooking supply members [OBE-148 AC1, AC2]", () => {
+  const SUPPLY_ID = "sup_0123456789ABCDEF";
+  const booking = {
+    id: "bkg_01JA4CG3S8W1Z4C7F0H3L6P9T3",
+    environment: "test",
+    reference: "VX7K2Q9N",
+    channel: "storefront",
+    customerId: null,
+    status: "confirmed",
+    supplier: AMADEUS_SUPPLIER,
+    recordLocator: "QX8P4M",
+    lastTicketingDate: null,
+    ticketingDeadlineAt: null,
+    issuedAt: null,
+    ticketingStatus: "pending",
+    tripType: "one_way",
+    currency: "EUR",
+    netBaseAmount: "180.00",
+    netFeesAmount: "20.00",
+    markupAmount: "20.90",
+    feesAmount: "0.00",
+    cardFeeAmount: "0.00",
+    ancillariesAmount: "0.00",
+    taxesAmount: "20.00",
+    totalAmount: "220.90",
+    amountPaid: "220.90",
+    amountRefunded: "0.00",
+    metadata: {},
+    lastSyncedAt: null,
+    cancelledAt: null,
+    version: 1,
+    createdAt: at(-DAY),
+    updatedAt: at(-DAY),
+    confirmationHeld: false,
+  } as unknown as BookingRow;
+  const input = (row: BookingRow, scope: "customer" | "console"): CustomerBookingInput => ({
+    booking: row,
+    children: { travelers: [], contacts: [], segments: [], tickets: [], remarks: [], associatedRecords: [] },
+    travelers: [],
+    payments: [],
+    policy: "issue_after_payment",
+    minorUnits: 2,
+    now,
+    allowedActions: {} as CustomerBookingInput["allowedActions"],
+    ancillaries: [],
+    refunds: [],
+    documents: [],
+    cancelledBy: null,
+    cancelReason: null,
+    cancellationFacts: {
+      cancelled: undefined,
+      state: { kind: "none" },
+      claimPending: false,
+      payments: new Map(),
+    },
+    scope,
+    amadeus: null,
+    fareConditions: null,
+    fareRules: null,
+    syncStatus: "fresh",
+    warnings: [],
+  });
+
+  it.each(["customer", "console"] as const)(
+    "answers the row's supply id in %s scope, and never a label",
+    (scope) => {
+      const answer = toCustomerBooking(input({ ...booking, supplyId: SUPPLY_ID }, scope));
+      expect(answer.supplyId).toBe(SUPPLY_ID);
+      expect(answer).not.toHaveProperty("supplyLabel");
+    },
+  );
+
+  it.each([null, undefined])("answers no supply id for a row without one (%s)", (supplyId) => {
+    const answer = toCustomerBooking(input({ ...booking, supplyId }, "console"));
+    expect(answer.id).toBe(booking.id);
+    expect(answer).not.toHaveProperty("supplyId");
   });
 });
 

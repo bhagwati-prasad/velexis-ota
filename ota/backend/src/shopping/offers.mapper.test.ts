@@ -688,3 +688,22 @@ describe("search requests", () => {
     });
   });
 });
+
+describe("toFlightOffer supply members [OBE-148 AC1, AC2]", () => {
+  const SUPPLY_ID = "sup_0123456789ABCDEF";
+
+  it.each(["customer", "console"] as const)(
+    "answers the row's supply id in %s scope, and never a label",
+    (scope) => {
+      const offer = toFlightOffer({ ...STORED, supplyId: SUPPLY_ID }, context({ scope }));
+      expect(offer?.supplyId).toBe(SUPPLY_ID);
+      expect(offer).not.toHaveProperty("supplyLabel");
+    },
+  );
+
+  it.each([null, undefined])("answers no supply id for a row without one (%s)", (supplyId) => {
+    const offer = toFlightOffer({ ...STORED, supplyId }, context({ scope: "console" }));
+    expect(offer).toBeDefined();
+    expect(offer).not.toHaveProperty("supplyId");
+  });
+});
