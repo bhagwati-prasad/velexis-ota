@@ -41,6 +41,7 @@ import {
 import type {
   BookingRequest,
   HookBinding,
+  HookSource,
   PricePostActionInput,
   PricePostActionResult,
   PricePreActionInput,
@@ -384,6 +385,98 @@ describe("the hooks' limits", () => {
       expect(answer.sources[0]).toEqual({ source: source(A), outcome: "skipped", reason: "pre_action" });
       expect(answer.sources[1]?.outcome).toBe("ok");
       expect(h.a.calls).toEqual([]);
+    });
+
+    // 2026-12-02 (OBE-190): a pre-action handler may name the rule that removed a source; the source answers skipped
+    // with that reason in place of `pre_action`.
+    it("[OBE-190] may name the reason of a source it removes: the rule's id and version, kept as the skip reason", async () => {
+      const reason = "rule:rul_01M4TAC3D4E5F6G7H8J9K0M1N2@3";
+      const h = harness([
+        searchPre(({ sources }) => ({
+          sources: sources.filter(({ supplier }) => supplier === B),
+          reasons: sources
+            .filter(({ supplier }) => supplier === A)
+            .map((removed) => ({ source: removed, reason })),
+        })),
+      ]);
+      h.b.scriptSearch({ outcome: "ok", offers: [fakeOffer()] });
+      const answer = searched(await h.engine.search(fakeCallContext(), QUERY));
+      expect(answer.sources[0]).toEqual({ source: source(A), outcome: "skipped", reason });
+      expect(answer.sources[1]?.outcome).toBe("ok");
+      expect(h.a.calls).toEqual([]);
+      expect(h.logger.error).not.toHaveBeenCalled();
+    });
+
+    it("[OBE-190] keeps the reasons of every handler of the point, and pre_action for a removed source without one", async () => {
+      const reason = "rule:rul_01M4TAC3D4E5F6G7H8J9K0M1N2@1";
+      const h = harness([
+        searchPre(({ sources }) => ({
+          sources: sources.filter(({ supplier }) => supplier === B),
+          reasons: [{ source: sources[0] as HookSource, reason }],
+        })),
+        searchPre(() => ({ sources: [] })),
+      ]);
+      const answer = searched(await h.engine.search(fakeCallContext(), QUERY));
+      expect(answer.sources).toEqual([
+        { source: source(A), outcome: "skipped", reason },
+        { source: source(B), outcome: "skipped", reason: "pre_action" },
+      ]);
+      expect([...h.a.calls, ...h.b.calls]).toEqual([]);
+    });
+
+    it.each([
+      { name: "a reason that is not a rule's id and version", reason: "rule 42: exclude fake-a", which: A },
+      {
+        name: "a reason with a rule's content beside its id",
+        reason: "rule:rul_01M4TAC3D4E5F6G7H8J9K0M1N2@1 MAD",
+        which: A,
+      },
+      { name: "a version of 0", reason: "rule:rul_01M4TAC3D4E5F6G7H8J9K0M1N2@0", which: A },
+      { name: "a reason for a source it keeps", reason: "rule:rul_01M4TAC3D4E5F6G7H8J9K0M1N2@1", which: B },
+    ])("[OBE-190] cannot name $name: the search fails closed", async ({ reason, which }) => {
+      const h = harness([
+        searchPre(
+          ({ sources }) =>
+            ({
+              sources: sources.filter(({ supplier }) => supplier === B),
+              reasons: sources
+                .filter(({ supplier }) => supplier === which)
+                .map((named) => ({ source: named, reason })),
+            }) as never,
+        ),
+      ]);
+      expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+      expect([...h.a.calls, ...h.b.calls]).toEqual([]);
+      expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          hook: "pre-action",
+          action: "search",
+          failure: "outside_row",
+          closed: true,
+        }),
+        HOOK_FAILED_EVENT,
+      );
+      expect(JSON.stringify(h.logger.error.mock.calls)).not.toContain(reason);
+    });
+
+    it("[OBE-190] cannot name a source it was not given, a source twice, or reasons that are no list of sources and reasons", async () => {
+      const reason = "rule:rul_01M4TAC3D4E5F6G7H8J9K0M1N2@1";
+      const other = Object.freeze({ supplier: "fake-c", supplyId: null });
+      for (const reasons of [
+        (sources: readonly HookSource[]) => [{ source: other, reason }, ...sources.slice(0, 0)],
+        (sources: readonly HookSource[]) => [
+          { source: sources[0], reason },
+          { source: sources[0], reason },
+        ],
+        (sources: readonly HookSource[]) => [{ source: sources[0], reason, note: "MAD" }],
+        () => ({ reason }),
+      ]) {
+        const h = harness([
+          searchPre(({ sources }) => ({ sources: sources.slice(1), reasons: reasons(sources) }) as never),
+        ]);
+        expectClosedSearch(await h.engine.search(fakeCallContext(), QUERY));
+        expect([...h.a.calls, ...h.b.calls]).toEqual([]);
+      }
     });
 
     it("gets the sources the registry would call, and the query, read-only", async () => {

@@ -33,6 +33,16 @@
 // `HookBinding` with its `name`, the token `SUPPLY_HOOK_BINDINGS`), the observing post-action input of the outcome
 // alone, and a bad binding as a plain `Error` at the start. 2026-11-29: accepted with the owner's go for wave 75 ("keep
 // the proposals").
+//
+// 2026-12-02 (OBE-190): the first handler is bound. `SupplyEngineModule` (the API's) binds the supplier selection of
+// src/supply/rules/supplier-selection.ts at the pre-action point of Search, first of the fixed order; its worker twin
+// `SupplyEngineWorkerModule` keeps `NO_HOOK_BINDINGS`, since Search runs in the API only. A pre-action handler of
+// Search may name, beside the sources it keeps, the reason of each source it removes (`reasons`): the id and version
+// of the rule that removed it, `rule:<id>@<version>` (`PreActionSkipReason`), which the search's
+// `flight_search_sources` row keeps as its skip reason in place of the engine's `pre_action`. A reason is checked
+// against its pattern (checks.ts), so no other text, and never a rule's content, reaches the row. Proposed (lead), made
+// after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the member `reasons`,
+// `HookSkip`, `PreActionSkipReason` and `PRE_ACTION_SKIP_REASON`, and the text `rule:<id>@<version>`.
 import type { AppError } from "@velexis/errors";
 import type { TenantEnvironment } from "../../tenancy/tenant-context";
 import type {
@@ -101,8 +111,29 @@ export interface SearchPreActionInput {
   /** The sources the search would call, in the registry's order. */
   readonly sources: readonly HookSource[];
 }
-/** Nothing (no change), the sources to keep (some of the input's, the same objects), or a refusal. */
-export type SearchPreActionResult = undefined | { readonly sources: readonly HookSource[] } | HookRefusal;
+/**
+ * Why a pre-action handler of Search removed a source (OBE-190; see the file header): the id and version of the rule
+ * that removed it.
+ */
+export type PreActionSkipReason = `rule:${string}@${number}`;
+
+/** The pattern of a `PreActionSkipReason`: `rule:`, a prefixed ULID (conventions §1), `@` and a version from 1. */
+export const PRE_ACTION_SKIP_REASON = /^rule:[a-z]{2,4}_[0-9A-HJKMNP-TV-Z]{26}@[1-9][0-9]{0,9}$/;
+
+/** A source a pre-action handler removed, with its reason. */
+export interface HookSkip {
+  readonly source: HookSource;
+  readonly reason: PreActionSkipReason;
+}
+
+/**
+ * Nothing (no change), the sources to keep (some of the input's, the same objects) with the reason of each source it
+ * removes (`reasons`, optional: a removed source without one keeps the engine's `pre_action`), or a refusal.
+ */
+export type SearchPreActionResult =
+  | undefined
+  | { readonly sources: readonly HookSource[]; readonly reasons?: readonly HookSkip[] }
+  | HookRefusal;
 
 export interface SearchPostActionInput {
   readonly call: HookCall;
@@ -191,7 +222,10 @@ export type HookBinding =
 /** Injection token of the bound handlers (`readonly HookBinding[]`). */
 export const SUPPLY_HOOK_BINDINGS = "SUPPLY_HOOK_BINDINGS";
 
-/** The handlers this task binds: none (step 6), so no request changes. */
+/**
+ * The handlers this task binds: none (step 6), so no request changes. 2026-12-02 (OBE-190): the worker's engine module
+ * binds these; the API's binds the supplier selection (supply-engine.module.ts).
+ */
 export const NO_HOOK_BINDINGS: readonly HookBinding[] = Object.freeze([]);
 
 /**

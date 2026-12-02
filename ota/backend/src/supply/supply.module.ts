@@ -71,6 +71,10 @@
 // modules' tenancy imports provide the cache, so their providers are unchanged. And `StaffAuthService` (IdentityModule)
 // now injects the registry through `ConsoleModule`'s re-export, so "nothing injects it outside the engine" above no
 // longer holds (console.module.ts).
+//
+// 2026-12-02 (OBE-190): this module's providers and exports stay as they are. PBE-088's `VelexisSupplyRulesReader` and
+// the supplier selection that reads it are provided by `SupplyEngineModule` (src/supply/engine/supply-engine.module.ts),
+// which imports `TenancyModule.forApi()` for their `PlatformCache`; the worker twin of this module provides neither.
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";

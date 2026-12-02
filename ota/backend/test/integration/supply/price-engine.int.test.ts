@@ -17,6 +17,10 @@
 // test/builders/platform-rows.ts) and alpha's connection with `setAmadeusConnection` of test/helpers, which writes
 // through the same builders (the lead's ruling S18, applied at the merge). The re-price is called on the API's
 // `PricedOffersService` in a tenant context, as checkout.complete calls it (the booking orchestrator).
+//
+// 2026-12-02 (OBE-190; ruling T): the API's engine binds one handler, the supplier selection at Search's pre-action;
+// no handler is bound to a point of Price, and this file writes no rule, so every assertion holds as before. Only the
+// first test's expected bindings change by design.
 import { randomBytes } from "node:crypto";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
 import {
@@ -46,7 +50,7 @@ import { jobTenant } from "../../../src/jobs/fan-out";
 import { seedDefaultMarkupRule } from "../../../src/provisioning/seeds/markup-rules.seed";
 import { seedStorefrontSettings } from "../../../src/provisioning/seeds/storefront-settings.seed";
 import { PricedOffersService } from "../../../src/shopping/priced-offers.service";
-import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS } from "../../../src/supply/engine";
+import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS, type HookBinding } from "../../../src/supply/engine";
 import { PlatformCache } from "../../../src/tenancy/platform-cache";
 import { TenantContext } from "../../../src/tenancy/tenant-context";
 import type { OtaPool } from "../../../src/tenancy/tenancy.module";
@@ -294,8 +298,13 @@ beforeEach(async () => {
 
 describe("flights.price through the engine", () => {
   it("prices through the engine with no hook bound and stores what the source sent and answered, as before [OBE-120 AC1]", async () => {
-    // No handler is bound to any hook point: the engine passes the adapter's answer on as it came.
-    expect(api.app.get(SUPPLY_HOOK_BINDINGS, { strict: false })).toBe(NO_HOOK_BINDINGS);
+    // No handler is bound to any hook point of Price: the engine passes the adapter's answer on as it came. Ruling T
+    // (OBE-190's note of 2026-12-02): until OBE-190 the API bound no handler at all; it now binds the supplier
+    // selection, at Search's pre-action alone, and this file writes no rule.
+    const bindings = api.app.get<readonly HookBinding[]>(SUPPLY_HOOK_BINDINGS, { strict: false });
+    expect(bindings.filter(({ action }) => action === "price")).toEqual([]);
+    expect(bindings.map(({ hook, action }) => `${action} ${hook}`)).toEqual(["search pre-action"]);
+    expect(NO_HOOK_BINDINGS).toEqual([]);
     const { searchId, offerId } = await offerToPrice();
     const payload = await storedPayload(offerId);
     stub.clearRequests();

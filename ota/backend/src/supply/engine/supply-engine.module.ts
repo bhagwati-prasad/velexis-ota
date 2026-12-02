@@ -22,25 +22,47 @@
 // after the owner's go for wave 75 and named in the wave's report, where the owner may change it: the module
 // `SupplyEngineWorkerModule` and its place in this file. 2026-11-30: accepted with the owner's go for wave 76 ("start
 // the next development wave").
-import { Module } from "@nestjs/common";
+//
+// 2026-12-02 (OBE-190): the first handler is bound, in the API's module alone. `SupplyEngineModule` binds the supplier
+// selection (src/supply/rules/supplier-selection.ts) at the pre-action point of Search, and provides what it reads:
+// PBE-088's `VelexisSupplyRulesReader` (no module provided it before) and the process's `PlatformCache`, through
+// `TenancyModule.forApi()`, which it now imports beside the supply module (the module object the supply module
+// imports too, so no second pool); the logger is the global `PinoLogger`, the clock the global `Clock`. The worker
+// twin keeps `NO_HOOK_BINDINGS`: Search runs in the API only (shopping/searches.service.ts), and the worker reads
+// orders, whose hooks the selection never joins. So the providers the twins shared split: both provide the engine, and
+// each its own bindings. The supply module's providers and exports stay as they were. Proposed (lead), made after the
+// owner's go for wave 79 and named in the wave's report, where the owner may change it: the bindings as a factory of
+// the handler's `binding` (`apiHookBindings`), the reader and the handler provided here (unexported), and the import of
+// `TenancyModule.forApi()` here rather than in the supply module.
+import { Module, type FactoryProvider } from "@nestjs/common";
+import { TenancyModule } from "../../tenancy/tenancy.module";
+import { SupplierSelection } from "../rules/supplier-selection";
+import { VelexisSupplyRulesReader } from "../rules/velexis-rules.reader";
 import { SupplyModule, SupplyWorkerModule } from "../supply.module";
-import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS } from "./hooks";
+import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS, type HookBinding } from "./hooks";
 import { SupplyEngine } from "./supply-engine";
 
-/** The providers of both modules: the bound handlers (none) and the engine. */
-const PROVIDERS = [{ provide: SUPPLY_HOOK_BINDINGS, useValue: NO_HOOK_BINDINGS }, SupplyEngine];
+/**
+ * The API's bound handlers, in the fixed order of plan §4.3: the supplier selection at the pre-action point of Search
+ * (OBE-190).
+ */
+export const apiHookBindings: FactoryProvider<readonly HookBinding[]> = {
+  provide: SUPPLY_HOOK_BINDINGS,
+  inject: [SupplierSelection],
+  useFactory: (selection: SupplierSelection): readonly HookBinding[] => Object.freeze([selection.binding]),
+};
 
 @Module({
-  imports: [SupplyModule],
-  providers: PROVIDERS,
+  imports: [SupplyModule, TenancyModule.forApi()],
+  providers: [VelexisSupplyRulesReader, SupplierSelection, apiHookBindings, SupplyEngine],
   exports: [SupplyEngine],
 })
 export class SupplyEngineModule {}
 
-/** The worker's engine module (see the file header); only worker modules import it. */
+/** The worker's engine module (see the file header): no handler bound. Only worker modules import it. */
 @Module({
   imports: [SupplyWorkerModule],
-  providers: PROVIDERS,
+  providers: [{ provide: SUPPLY_HOOK_BINDINGS, useValue: NO_HOOK_BINDINGS }, SupplyEngine],
   exports: [SupplyEngine],
 })
 export class SupplyEngineWorkerModule {}

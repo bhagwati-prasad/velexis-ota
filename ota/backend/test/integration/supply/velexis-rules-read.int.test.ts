@@ -11,6 +11,12 @@
 // (`insertAmadeusAccountRow`), the tenant's connection with `setAmadeusConnection`, which writes its source through the
 // same builders (the lead's ruling S18). The rules and a retired supply id (no builder) are written inline, as X-075's
 // grep allows, each change followed by the platform's event on `vx:invalidate`.
+//
+// 2026-12-02 (OBE-190; ruling T): since OBE-190 the API applies the rules with the effect "exclude a source" at Search's
+// pre-action (test/integration/supply/rules-selection.int.test.ts proves it), so this file's rule `exclude` (origin
+// MAD, alpha's Velexis source) now removes alpha's one source from a search from MAD, which then answers `424`. The
+// AC3 test's search, which must succeed to be priced, departs from BCN instead: no rule of the file matches it, and its
+// assertions stay as they were.
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { Global, Module, type DynamicModule } from "@nestjs/common";
 import { INVALIDATION_CHANNEL, type InvalidationEvent } from "@velexis/api-types/jobs";
@@ -451,7 +457,8 @@ describe("Velexis's supply rules read by the OTA backend (PBE-088)", () => {
     const search = await request(api.server)
       .post("/v1/flight-searches")
       .set({ "X-Api-Key": alpha.sk, "Idempotency-Key": randomBytes(16).toString("hex") })
-      .send({ ...SIMPLE, departureDate: "2027-02-11" });
+      // Ruling T (OBE-190's note of 2026-12-02): from BCN, which the rule `exclude` (origin MAD) does not match.
+      .send({ ...SIMPLE, originLocationCode: "BCN", departureDate: "2027-02-11" });
     expect(search.status).toBe(201);
     answers.push(["flights.search", search]);
     const searchId = (search.body as { id: string }).id;

@@ -96,7 +96,11 @@ export interface SearchSourceRecord {
   readonly id: string;
   readonly source: SupplySourceRef;
   readonly outcome: SearchOutcome;
-  /** Why the source was not called: set exactly when `outcome` is `skipped` (a CHECK refuses anything else). */
+  /**
+   * Why the source was not called: set exactly when `outcome` is `skipped` (a CHECK refuses anything else). 2026-12-02
+   * (OBE-190): for a source a Velexis rule removed at Search's pre-action, the rule's id and version,
+   * `rule:<id>@<version>`, written as the engine answers it.
+   */
   readonly skipReason: string | null;
   /** Offers in the source's answer, unreadable ones included. */
   readonly offersReceived: number;

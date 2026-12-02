@@ -222,6 +222,18 @@
 // (NOTIFICATION_DROP_REASONS), a booking of another source as `unknown_booking`, the event `supply.notification_dropped`
 // (NOTIFICATION_DROPPED_EVENT) at the level `warn` with its fields (`source`, `supplyId`, `reason`, `dropped`,
 // `operation`, `requestId`), its count kept in the process, and no deadline of the engine's own.
+//
+// The supplier selection at Search's pre-action (OBE-190; plan §4.3, plan key E8-04): since this task the API's engine
+// has one handler bound, the supplier selection of Velexis's rules (src/supply/rules/supplier-selection.ts), first of
+// the pre-action handlers of Search and of no other point; the worker's engine binds none (supply-engine.module.ts).
+// A source the handler removes gets no adapter call and answers `skipped` with the reason the handler named, the
+// rule's id and version (`rule:<id>@<version>`, checked against its pattern), where a removed source without one keeps
+// `pre_action`. A rule read that fails makes the handler throw, so the search fails closed with `503
+// SERVICE_UNAVAILABLE` and one `supply.hook_failed` event, which names the handler and no rule (OADR-0019 item 14). A
+// search whose every source is removed calls none and answers `424 SUPPLIER_NOT_CONFIGURED` (`searchFailureOf`, as
+// OBE-115 has it). Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the
+// owner may change it: the reasons of the pre-action point carried in `searchPreAction`'s answer, and the reason in
+// place of `pre_action` only for a source the handler names.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -295,6 +307,7 @@ import {
   type HookCall,
   type HookSource,
   type MergedHookOffer,
+  type PreActionSkipReason,
   type PriceRequestView,
 } from "./hooks";
 import { DEFAULT_MERGE_SETTINGS, mergeOffers, quotesCurrency, type SourceMerge } from "./merge";
@@ -318,8 +331,12 @@ export type NotificationDropReason = (typeof NOTIFICATION_DROP_REASONS)[number];
 
 // ---- Answers -------------------------------------------------------------------------------------------------------
 
-/** Why a source was not called: its adapter's reason, or a pre-action hook removed it. */
-export type SourceSkipReason = SearchSkipReason | "pre_action";
+/**
+ * Why a source was not called: its adapter's reason, or a pre-action hook removed it (`pre_action`). 2026-12-02
+ * (OBE-190): a pre-action handler that names its reason for a source it removes gives the rule's id and version
+ * instead (`PreActionSkipReason`, `rule:<id>@<version>`).
+ */
+export type SourceSkipReason = SearchSkipReason | "pre_action" | PreActionSkipReason;
 
 /** The deadline of a source's search that declares none (see the file header). */
 export const DEFAULT_SEARCH_DEADLINE_MS = 30_000;
@@ -699,8 +716,12 @@ export class SupplyEngine {
     const answers = new Map<SupplySource, SearchSourceAnswer>();
     const toSend: Array<{ source: SupplySource; search: TimedSearchCall; request: unknown }> = [];
     for (const source of sources) {
-      if (!pre.value.includes(source)) {
-        answers.set(source, { source, outcome: "skipped", reason: "pre_action" });
+      if (!pre.value.kept.includes(source)) {
+        answers.set(source, {
+          source,
+          outcome: "skipped",
+          reason: pre.value.reasons.get(source) ?? "pre_action",
+        });
         continue;
       }
       const search = calls.get(source) as TimedSearchCall;
@@ -788,17 +809,27 @@ export class SupplyEngine {
     return search.prepare(query);
   }
 
+  /**
+   * The pre-action point of Search: the sources to call, and the reason a handler named for each source it removed
+   * (2026-12-02, OBE-190; a removed source without one answers `pre_action`).
+   */
   private async searchPreAction(
     call: HookCall,
     query: () => DeepReadonly<SearchQuery>,
     sources: readonly SupplySource[],
-  ): Promise<Applied<readonly SupplySource[]>> {
+  ): Promise<
+    Applied<{
+      readonly kept: readonly SupplySource[];
+      readonly reasons: ReadonlyMap<SupplySource, PreActionSkipReason>;
+    }>
+  > {
     const bindings = this.handlersAt("search", "pre-action");
     if (bindings.length === 0) {
-      return { kind: "applied", value: sources };
+      return { kind: "applied", value: { kept: sources, reasons: new Map() } };
     }
     const views = sources.map(sourceView);
     let current: readonly HookSource[] = Object.freeze(views);
+    const reasons = new Map<HookSource, PreActionSkipReason>();
     for (const binding of bindings) {
       const input = Object.freeze({ call, query: query(), sources: current });
       const ran = await this.runHandler(binding, call, null, input);
@@ -808,13 +839,25 @@ export class SupplyEngine {
         return { kind: "closed", closing };
       }
       if (checked?.kind === "changed") {
-        current = Object.freeze([...checked.value]);
+        current = Object.freeze([...checked.value.sources]);
+        for (const [source, reason] of checked.value.reasons) {
+          reasons.set(source, reason);
+        }
       }
     }
-    return {
-      kind: "applied",
-      value: sources.filter((_, index) => current.includes(views[index] as HookSource)),
-    };
+    const kept: SupplySource[] = [];
+    const reasonOf = new Map<SupplySource, PreActionSkipReason>();
+    sources.forEach((source, index) => {
+      const view = views[index] as HookSource;
+      if (current.includes(view)) {
+        kept.push(source);
+      }
+      const reason = reasons.get(view);
+      if (reason !== undefined) {
+        reasonOf.set(source, reason);
+      }
+    });
+    return { kind: "applied", value: { kept, reasons: reasonOf } };
   }
 
   /**

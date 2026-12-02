@@ -2,7 +2,9 @@
 // its parser and its matcher, pure and without a supplier's name. Nothing binds them to the engine yet: the handlers
 // of OBE-190 to OBE-193 do. Since PBE-088 the folder also holds the reader of Velexis's supply rules
 // (velexis-rules.reader.ts), its one part that reads (the platform cache), which hands the parser the stored rules,
-// and the compile-time tie of the model's lists to the platform's contract (platform-contract.ts).
+// and the compile-time tie of the model's lists to the platform's contract (platform-contract.ts). 2026-12-02
+// (OBE-190): and the first handler, the supplier selection (supplier-selection.ts), which the API's engine binds at the
+// pre-action point of Search; the handlers of OBE-191 to OBE-193 follow.
 export {
   AMOUNT_PATTERN,
   CONDITION_CODES,
@@ -38,3 +40,4 @@ export {
 export { conditionsMatch, matchSupplyRules, supplyRuleFacts } from "./supply-rule-matcher";
 export type { SameValues, SupplyRuleContractTie, Tie } from "./platform-contract";
 export { VelexisSupplyRulesReader } from "./velexis-rules.reader";
+export { ruleSkipReason, searchRuleCodes, SUPPLIER_SELECTION, SupplierSelection } from "./supplier-selection";

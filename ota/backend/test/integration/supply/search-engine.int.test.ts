@@ -5,6 +5,9 @@
 // outcome the stub can give (`ok`, `empty`, `failed`, `timed_out`), what a tenant without a connection gets, and that,
 // with no hook handler bound (`NO_HOOK_BINDINGS`), the stored offer's price is the price the supplier answered. A
 // problem of the adapter's `prepare` answers today's error, path, code and message, before any search row or call.
+// 2026-12-02 (OBE-190; ruling T): the API's engine binds one handler, the supplier selection at Search's pre-action,
+// which applies Velexis's rules; this file writes none, so the selection changes nothing and every assertion of the
+// file holds as before. Only the first test's expected bindings change by design.
 //
 // The platform rows (the Velexis test Amadeus account, two tenants, alpha's connection, the API keys) are written in
 // one setup function, `writePlatformRows`: the account with X-075's builder (`insertAmadeusAccountRow` of
@@ -39,7 +42,7 @@ import { insertAmadeusAccountRow } from "../../builders/platform-rows";
 import { newId } from "../../../src/common/ids";
 import { seedDefaultMarkupRule } from "../../../src/provisioning/seeds/markup-rules.seed";
 import { seedStorefrontSettings } from "../../../src/provisioning/seeds/storefront-settings.seed";
-import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS } from "../../../src/supply/engine";
+import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS, type HookBinding } from "../../../src/supply/engine";
 import {
   AMADEUS_LIMITS,
   DEFAULT_AMADEUS_LIMITS,
@@ -319,8 +322,13 @@ const withoutIdAndDuration = ({
 }: Awaited<ReturnType<typeof stored>>["sources"][number]) => row;
 
 describe("flights.search through the engine [OBE-115]", () => {
-  it("binds no hook handler: the engine changes no request and no answer", () => {
-    expect(api.app.get(SUPPLY_HOOK_BINDINGS)).toBe(NO_HOOK_BINDINGS);
+  // Ruling T (OBE-190's note of 2026-12-02): until OBE-190 the API bound no handler; it now binds the supplier
+  // selection at Search's pre-action alone, and without a rule it changes no request and no answer (the tests below).
+  it("binds no hook handler but the supplier selection at Search's pre-action: without a rule the engine changes no request and no answer", () => {
+    const bindings = api.app.get<readonly HookBinding[]>(SUPPLY_HOOK_BINDINGS);
+    expect(bindings.map(({ name, hook, action }) => ({ name, hook, action }))).toEqual([
+      { name: "supplier selection", hook: "pre-action", action: "search" },
+    ]);
     expect(NO_HOOK_BINDINGS).toEqual([]);
   });
 

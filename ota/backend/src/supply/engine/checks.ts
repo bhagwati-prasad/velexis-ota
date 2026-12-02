@@ -19,7 +19,13 @@
 import { AppError } from "@velexis/errors";
 import { isDeepStrictEqual } from "node:util";
 import type { NeutralOffer, NeutralPrice } from "../interface";
-import type { DeepReadonly, HookSource, MergedHookOffer } from "./hooks";
+import {
+  PRE_ACTION_SKIP_REASON,
+  type DeepReadonly,
+  type HookSource,
+  type MergedHookOffer,
+  type PreActionSkipReason,
+} from "./hooks";
 
 /** What the engine does with a checked result. */
 export type Checked<T> =
@@ -50,10 +56,11 @@ function refusalOf(value: unknown): AppError | undefined {
 
 /** The list of a result that has the one member `key` (read once, and copied), or `undefined`. */
 function listOf(value: unknown, key: string): readonly unknown[] | undefined {
-  if (!hasExactly(value, key)) {
-    return undefined;
-  }
-  const list = value[key];
+  return hasExactly(value, key) ? copyOfList(value[key]) : undefined;
+}
+
+/** A copy of `list` when it is an array, else `undefined`. */
+function copyOfList(list: unknown): readonly unknown[] | undefined {
   return Array.isArray(list) ? [...(list as unknown[])] : undefined;
 }
 
@@ -102,13 +109,23 @@ function copy(value: unknown, seen: Map<object, unknown>): unknown {
 // ---- Pre-action ----------------------------------------------------------------------------------------------------
 
 /**
- * Search's pre-action: nothing, `{ sources }` with some of `given` (the same objects, none twice), or a refusal. Any
- * other source, a switched-off one included, is outside the row: no hook adds a source.
+ * What the engine keeps of a pre-action result of Search: the sources kept, and the reasons of removed ones (OBE-190).
+ * Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it:
+ * the name `KeptSources`, and a `reasons` member that names a source twice, a kept one or one not given as outside the
+ * row.
  */
-export function checkSearchPreAction(
-  given: readonly HookSource[],
-  result: unknown,
-): Checked<readonly HookSource[]> {
+export interface KeptSources {
+  readonly sources: readonly HookSource[];
+  readonly reasons: ReadonlyMap<HookSource, PreActionSkipReason>;
+}
+
+/**
+ * Search's pre-action: nothing, `{ sources }` with some of `given` (the same objects, none twice), or a refusal. Any
+ * other source, a switched-off one included, is outside the row: no hook adds a source. 2026-12-02 (OBE-190): the
+ * result may also hold `reasons`, a list of `{ source, reason }`: each source one of `given` that it removes, none
+ * twice, each reason a `PreActionSkipReason` (its pattern); anything else in it is outside the row too.
+ */
+export function checkSearchPreAction(given: readonly HookSource[], result: unknown): Checked<KeptSources> {
   if (result === undefined) {
     return UNCHANGED;
   }
@@ -116,11 +133,48 @@ export function checkSearchPreAction(
   if (refusal !== undefined) {
     return { kind: "refused", error: refusal };
   }
-  const kept = listOf(result, "sources");
+  const withReasons = hasExactly(result, "sources", "reasons");
+  const kept = withReasons ? copyOfList(result["sources"]) : listOf(result, "sources");
   if (kept === undefined || !isSubset(given, kept)) {
     return OUTSIDE_ROW;
   }
-  return { kind: "changed", value: given.filter((source) => kept.includes(source)) };
+  const sources = given.filter((source) => kept.includes(source));
+  const reasons = withReasons
+    ? reasonsOf(given, sources, result["reasons"])
+    : new Map<HookSource, PreActionSkipReason>();
+  return reasons === undefined ? OUTSIDE_ROW : { kind: "changed", value: { sources, reasons } };
+}
+
+/**
+ * The reasons of a pre-action result (read once): each a removed source of `given` with a reason of its pattern, none
+ * twice; `undefined` when one is not.
+ */
+function reasonsOf(
+  given: readonly HookSource[],
+  kept: readonly HookSource[],
+  value: unknown,
+): ReadonlyMap<HookSource, PreActionSkipReason> | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const reasons = new Map<HookSource, PreActionSkipReason>();
+  for (const item of [...(value as unknown[])]) {
+    if (!hasExactly(item, "source", "reason")) {
+      return undefined;
+    }
+    const { source, reason } = item;
+    if (
+      !given.includes(source as HookSource) ||
+      kept.includes(source as HookSource) ||
+      reasons.has(source as HookSource) ||
+      typeof reason !== "string" ||
+      !PRE_ACTION_SKIP_REASON.test(reason)
+    ) {
+      return undefined;
+    }
+    reasons.set(source as HookSource, reason as PreActionSkipReason);
+  }
+  return reasons;
 }
 
 /** A pre-action that may refuse only (Price, Create order): nothing, or a refusal. */

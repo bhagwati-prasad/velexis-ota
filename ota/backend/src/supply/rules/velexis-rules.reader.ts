@@ -20,6 +20,11 @@
 // whose source is not a Velexis source of the environment with a current supply id (or that stores its source ids
 // itself, or names a preferred source without `prefer_source`), the reasons' wording, and the log line
 // `supply_rules.rule_refused` with `ruleId` and `reason`.
+//
+// 2026-12-02 (OBE-190): the supplier selection (supplier-selection.ts) is the reader's first caller: it reads the
+// rules at the pre-action point of Search. The API's engine module provides the reader
+// (src/supply/engine/supply-engine.module.ts), where the process's `PlatformCache` and the logger resolve; before this
+// task no module provided it. `currentSupplyIdOf` still has no caller.
 import { Injectable } from "@nestjs/common";
 import { PinoLogger } from "nestjs-pino";
 import type { KeyEnvironment } from "../../common/redis/redis.keys";
