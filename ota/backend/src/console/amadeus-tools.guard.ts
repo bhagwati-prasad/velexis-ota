@@ -16,7 +16,8 @@
 // the pricing service (shopping/priced-offers.service.ts, `AmadeusTools.assertOpen`), where the body is read. Proposed
 // (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it: the
 // lookup refused by this gate (after the global guards and before validation, with the gate's `denied` staff action
-// `bookings.findByRecordLocator` and its message), and the raw offers' refusal in the pricing service.
+// `bookings.findByRecordLocator` and its message), and the raw offers' refusal in the pricing service. 2026-12-02:
+// accepted with the owner's go for wave 79.
 //
 // OBE-106's rule was one call (re-keyed by OBE-149, the note of 2026-12-01 below):
 // `ConnectionResolver.resolve(tenant, environment)` without an order office must answer the

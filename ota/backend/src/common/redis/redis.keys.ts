@@ -31,7 +31,8 @@
 // environment, by the pattern `supply:rules:*` (`redisKeyPatterns.supplyRulesOfEveryTenant`), scanned in steps. The
 // key's prefix `supply:rules:` with 60 s is the block's step 3, accepted with the owner's go for wave 78; the key's
 // full text, its kind `shared`, caching an empty list (no rule applies) and the pattern's name are Proposed (lead),
-// made after the owner's go for wave 78 and named in the wave's report, where the owner may change it.
+// made after the owner's go for wave 78 and named in the wave's report, where the owner may change it. 2026-12-02:
+// accepted with the owner's go for wave 79.
 //
 // Builders validate every part they put into a key (ids, environments, host names, hashes), so a key never holds a
 // `:` from user input or a raw secret where a hash belongs. Their errors name the part, never its value.

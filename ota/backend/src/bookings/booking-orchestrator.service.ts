@@ -139,7 +139,7 @@
 // This file keeps its other adapter imports, and its entry in X-060's list, for OBE-128 and OBE-132. Proposed (lead),
 // made after the owner's go for wave 78 and named in the wave's report, where the owner may change it: the refusal
 // read by its `reason` (`not_bookable_for_segment` logs no `bookings.extras_refused`), and an error the engine throws
-// answered as a failed re-price.
+// answered as a failed re-price. 2026-12-02: accepted with the owner's go for wave 79.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";

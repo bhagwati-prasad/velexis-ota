@@ -77,7 +77,8 @@
 // change is, the OTA's own order history). The read comes after rule 1, so a connection that is not active is refused
 // before it, and a platform that cannot be read answers `503` as the other reads do. Proposed (lead), made after the
 // owner's go for wave 78 and named in the wave's report, where the owner may change it: the member's name, the read on
-// every call (not only a sale's), and `null` for the releasing-office call of an own row.
+// every call (not only a sale's), and `null` for the releasing-office call of an own row. 2026-12-02: accepted with the
+// owner's go for wave 79.
 //
 // The reason of a 424 is the error's `cause` (`AmadeusConnectionUnusableError`), for the logs only: the response says
 // no more than the catalogue's message.

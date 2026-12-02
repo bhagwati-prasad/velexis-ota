@@ -11,7 +11,7 @@
 // 3); `packages/db` types the stored hook as text and the conditions and the effect as JSON, so the tie is with the API
 // contract, which takes and answers the same lists. No generated file changes. Proposed (lead), made after the
 // owner's go for wave 78 and named in the wave's report, where the owner may change it: this file's name and the
-// names of its types.
+// names of its types. 2026-12-02: accepted with the owner's go for wave 79.
 import type { components } from "@velexis/api-types/platform";
 import type { ScopeListField } from "../../pricing/pricing.types";
 import type { HOOKS } from "../engine/actions";

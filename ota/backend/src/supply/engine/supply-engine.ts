@@ -175,7 +175,8 @@
 // Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
 // the methods `extrasCatalogue` and `priceWithExtras`, `ExtrasPriceAnswer`, `sellsExtras` (bags or seats), the private
 // `pricePoints` shared with `price`, the pricing requests the hooks see, no post-action point for the price with
-// selections, the plain `Error` for a source that sells no extras, and no deadline of the engine's own.
+// selections, the plain `Error` for a source that sells no extras, and no deadline of the engine's own. 2026-12-02:
+// accepted with the owner's go for wave 79.
 //
 // The card-fee quote through the engine (OBE-131; plan §4.1, the row "Price, extras", and §4.2, plan key E3-08): the
 // card-fee quote joined the adapter interface (`cardFeeQuote`), and `quoteCardFee` here runs it for checkout.createPayment
@@ -189,7 +190,7 @@
 // the quote no deadline of its own: the adapter's (for Amadeus the client's timeout of Flight Offers Price) applies.
 // Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
 // the method `quoteCardFee`, no hook point for the quote, the plain `Error` for a source that declares no card-fee quote,
-// and no deadline of the engine's own.
+// and no deadline of the engine's own. 2026-12-02: accepted with the owner's go for wave 79.
 //
 // Service request and notification through the engine (OBE-139; plan §4.1, the row "Service request", §4.10 and §4.12,
 // plan key E3-16): the two optional members of the adapter interface, which no business code calls yet (the endpoint
@@ -221,7 +222,8 @@
 // `find` and `readOrder`, `NotificationAnswer`, the drop reasons `unreadable` and `unknown_booking`
 // (NOTIFICATION_DROP_REASONS), a booking of another source as `unknown_booking`, the event `supply.notification_dropped`
 // (NOTIFICATION_DROPPED_EVENT) at the level `warn` with its fields (`source`, `supplyId`, `reason`, `dropped`,
-// `operation`, `requestId`), its count kept in the process, and no deadline of the engine's own.
+// `operation`, `requestId`), its count kept in the process, and no deadline of the engine's own. 2026-12-02: accepted
+// with the owner's go for wave 79.
 //
 // The supplier selection at Search's pre-action (OBE-190; plan §4.3, plan key E8-04): since this task the API's engine
 // has one handler bound, the supplier selection of Velexis's rules (src/supply/rules/supplier-selection.ts), first of

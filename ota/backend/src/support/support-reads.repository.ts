@@ -6,7 +6,7 @@
 //
 // Like every tenant repository it takes the `tenantTx` transaction first, never opens one and never names a tenant
 // schema. Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may
-// change it: this file, its class and its row types.
+// change it: this file, its class and its row types. 2026-12-02: accepted with the owner's go for wave 79.
 import { Injectable } from "@nestjs/common";
 import { sql } from "@velexis/db";
 import type { TenantTransaction } from "../tenancy/tenant-tx";

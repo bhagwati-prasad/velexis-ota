@@ -9,7 +9,7 @@
 // hold no state); the engine's Read order through SupplyEngineModule (as BookingsModule and ConsoleModule import it);
 // and the tools class's `tenantOffices`, which the global ConsoleModule re-exports with SupplyModule (OBE-138). The API
 // graph only: the worker has no support interface. Proposed (lead), made after the owner's go for wave 78 and named in
-// the wave's report, where the owner may change it: this wiring.
+// the wave's report, where the owner may change it: this wiring. 2026-12-02: accepted with the owner's go for wave 79.
 import { Module } from "@nestjs/common";
 import { QueueSnapshotsRepository } from "../console/queue-snapshots.repository";
 import { SupplierLogRepository } from "../console/supplier-log.repository";

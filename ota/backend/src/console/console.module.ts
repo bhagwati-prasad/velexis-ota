@@ -76,7 +76,7 @@
 // tools class itself is still injected only by this module's providers. Neither module imports this one: both reach
 // its exports because it is global, as StaffAuthService has reached AmadeusTools since OBE-106, and no module file
 // changes. Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may
-// change it: the two injections through this global module.
+// change it: the two injections through this global module. 2026-12-02: accepted with the owner's go for wave 79.
 import { Global, Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";

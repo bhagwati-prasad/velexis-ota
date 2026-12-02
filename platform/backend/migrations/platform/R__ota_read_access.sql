@@ -39,7 +39,8 @@
 -- and nothing on supply_rule_versions (who wrote each version, when and why). No write: the platform admin's four
 -- operations write the rules (PBE-089), and the OTA backend never does. The reader's name, its join on each rule's
 -- current version and the table-level form of the grant are Proposed (lead), made after the owner's go for wave 78
--- and named in the wave's report, where the owner may change it.
+-- and named in the wave's report, where the owner may change it. 2026-12-02: accepted with the owner's go for
+-- wave 79.
 --
 -- Changing it:
 --   - a platform migration that adds a table or column the OTA backend must read grants it in that numbered

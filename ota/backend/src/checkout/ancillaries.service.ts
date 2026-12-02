@@ -61,7 +61,7 @@
 // call even when it expired (checkout.complete prices an expired priced offer again); a source whose catalogue is empty
 // answers every selection the same way before any price call. Proposed (lead), made after the owner's go for wave 78
 // and named in the wave's report, where the owner may change it: the revert without a call for such a source, and
-// `selectedExtrasOf` and `extrasPriceQueryOf`.
+// `selectedExtrasOf` and `extrasPriceQueryOf`. 2026-12-02: accepted with the owner's go for wave 79.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import type { Insertable, TenantDatabase } from "@velexis/db";

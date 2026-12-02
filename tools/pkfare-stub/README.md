@@ -113,7 +113,9 @@ An entry names one leaf by its path from the answer's root: keys joined by dots,
 | `src/scrub.ts` | The allow-lists and the scrubber |
 | `test/record.test.ts` | The recorder against a server of the test on `127.0.0.1`, with made-up ids, keys and secrets |
 | `test/scrub.test.ts` | The scrubber and the lists |
-| `fixtures/` | The recorded files ([`fixtures/README.md`](fixtures/README.md)); X-057 commits the set |
+| `test/fixtures-scan.test.ts` | The scan of the committed fixtures for unscrubbed values (X-057; 2026-12-02, wave-79 records) |
+| `test/manifest.test.ts` | The manifest against the fixture files and the facts rows that cite them (X-057; 2026-12-02, wave-79 records) |
+| `fixtures/` | The recorded files ([`fixtures/README.md`](fixtures/README.md)); X-057 commits the set. 2026-12-02 (wave-79 records): the set of 2026-12-02 is committed (X-057, the lead's sandbox run): two refusal fixtures, `shopping/supplier-offline.json` (`B009`) and `wallet-balance/wallet-not-activated.json` (`B207`), with `manifest.json`, which marks every other entry "missing" with its reason, and `README.md`; a person records the set again once PKFare's Shopping answers and the wallet is active |
 
 ## Commands
 

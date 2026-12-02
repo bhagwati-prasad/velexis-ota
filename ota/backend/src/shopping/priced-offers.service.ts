@@ -81,6 +81,7 @@
 // them (redacted, opaque), stores them redacted as before, and takes `fareRules` from the base's snapshot, which the
 // request carried. Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the
 // owner may change it: the empty catalogue's `loadedAt` and the capability asked after the feature and the read.
+// 2026-12-02: accepted with the owner's go for wave 79.
 //
 // 2026-12-01 (OBE-149 step 3; multi-supplier plan §4.7 and §4.8, plan key OS-04; ADR-0030 items 18 and 21): raw
 // `amadeusFlightOffers` are an Amadeus tool. In console scope an OTA without its own active Amadeus source in the
@@ -91,7 +92,7 @@
 // comes first, as before, and a body of `offerIds` is not affected. `AmadeusTools` comes from the global ConsoleModule
 // (console/console.module.ts). Proposed (lead), made after the owner's go for wave 78 and named in the wave's report,
 // where the owner may change it: the new constructor parameter `tools` and the refusal before the body's other checks
-// (also before the `400` for both members).
+// (also before the `400` for both members). 2026-12-02: accepted with the owner's go for wave 79.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";

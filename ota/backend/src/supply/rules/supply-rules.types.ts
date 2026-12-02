@@ -5,6 +5,8 @@
 // (supply-rule-matcher.ts) answers the rules that match the facts of a search or of an offer. All three are pure: no
 // I/O, no Nest provider, no supplier's name, and nothing binds them to the engine yet (OBE-190 to OBE-193 do). Since
 // PBE-088 the folder also holds the reader of Velexis's supply rules (velexis-rules.reader.ts), its one part that reads.
+// 2026-12-02 (wave-79 records): since OBE-190 the supplier selection (supplier-selection.ts) is the first handler that
+// applies them: the API's engine binds it at the pre-action point of Search; the handlers of OBE-191 to OBE-193 follow.
 //
 //   Effect           Fits the hook  Its values
 //   exclude_source   pre-action     none: it removes the source the conditions match (OBE-190)

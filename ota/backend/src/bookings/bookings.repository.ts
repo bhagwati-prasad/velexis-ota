@@ -34,7 +34,7 @@
 // build the booking's answers from this read pass it on unchanged (order-recorder.ts `toBooking`, bookings.mapper.ts
 // `toTicketingStatus`). Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where
 // the owner may change it: this reading of the fact (the block's note of 2026-12-01), the member's name and the
-// constant BOOKING_CREATED_EVENT.
+// constant BOOKING_CREATED_EVENT. 2026-12-02: accepted with the owner's go for wave 79.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase, type Updateable } from "@velexis/db";
 import type { SupplySourceRef } from "../shopping/offers.repository";

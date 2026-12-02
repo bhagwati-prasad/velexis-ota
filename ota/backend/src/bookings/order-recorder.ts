@@ -60,7 +60,7 @@
 // locale given by the caller, as the record step's) and answer (true when this call released), its refusal to act on a
 // booking that is `pending`, `failed` or `cancelled`, its event's statuses (from `pending` to the booking's status, as
 // the record step's), the sentence for a recorded booking whatever its ticketing status (a pending, failed or cancelled
-// booking keeps its own) and the full stop after the sentence.
+// booking keeps its own) and the full stop after the sentence. 2026-12-02: accepted with the owner's go for wave 79.
 //
 // `OrderRecorder.event` is the one way the bookings module writes a booking event, so it is where the booking documents
 // are asked for (OBE-053, documents/documents.processor.ts): `booking.created` (the itinerary, and the e-ticket receipts

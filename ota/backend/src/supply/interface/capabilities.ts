@@ -35,7 +35,8 @@
 // (payments/card-fees.ts). A source that declares it has a card-fee quote call (adapter.ts, `CardFeeQuoteCall`), which
 // the engine routes by the priced offer's row (supply-engine.ts). Proposed (lead), made after the owner's go for wave
 // 78 and named in the wave's report, where the owner may change it: the row's name `cardFeeQuote`, its values (a
-// boolean), its place after the upsell and the value `skip_step` of WHEN_CAPABILITY_MISSING for it.
+// boolean), its place after the upsell and the value `skip_step` of WHEN_CAPABILITY_MISSING for it. 2026-12-02:
+// accepted with the owner's go for wave 79.
 
 /** The rows of the declaration, in the order of the plan's table, then the upsell (OBE-121) and the card-fee quote. */
 export const CAPABILITY_ROWS = Object.freeze([

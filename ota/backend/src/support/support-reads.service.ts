@@ -39,7 +39,7 @@
 // wave's report, where the owner may change it: the token in `Authorization: Bearer`, the 404 for a booking whose
 // supply id is unknown or missing, the four audit actions and what their `after` holds, the call log operation
 // `support.readSupplierOrder`, the page size (20) and its cursor, the `unavailable` reading of a thrown `AppError`, and
-// an empty list for an OTA without a Velexis office.
+// an empty list for an OTA without a Velexis office. 2026-12-02: accepted with the owner's go for wave 79.
 import { Injectable } from "@nestjs/common";
 import { AppError, isAppError } from "@velexis/errors";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";

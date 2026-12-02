@@ -67,7 +67,7 @@
 // pattern, never by KEYS. The rows are cached as the platform stored them; the reader of src/supply/rules/ turns them
 // into rules with the parser of OBE-189. OBE-146's keys and readers stay as they are. Proposed (lead), made after the
 // owner's go for wave 78 and named in the wave's report, where the owner may change it: the reader's name, caching an
-// empty list, and the cached shape.
+// empty list, and the cached shape. 2026-12-02: accepted with the owner's go for wave 79.
 //
 // A `domain` invalidation also drops the storefront.get entries of the host's tenant, `t:<tenantId>:<env>:sf:*` of
 // both environments (lead decision (2g) of 2026-10-31, second batch, FIX-W38-OTA): they name the tenant's storefront

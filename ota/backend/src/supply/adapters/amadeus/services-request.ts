@@ -20,7 +20,8 @@
 //
 // Pure: no I/O, no clock, no injection. It imports the contract's types, its own folder and nothing else of the app: no
 // business module (X-060 step 2). Proposed (lead), made after the owner's go for wave 78 and named in the wave's report,
-// where the owner may change it: the file's name and `ServicesExtra`.
+// where the owner may change it: the file's name and `ServicesExtra`. 2026-12-02: accepted with the owner's go for
+// wave 79.
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { AMADEUS_ERROR_CODES, AmadeusCallError } from "./error-mapper";

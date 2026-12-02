@@ -296,6 +296,7 @@ The developer sends this list to PKFare (plan §8). It has one question for each
 | Q35 | Which scenarios does the UAT workbook require, and can the sandbox produce each of them? | PKF-106 |
 | Q36 | Who travels on the live co-test ticket: may it be a member of our staff? | PKF-107 |
 | Q37 | May we certify on the versions of your workflow image of 2024 (Shopping_V4, precisePricing_V6, ancillaryPricing V5, preciseBooking_V5, orderPricing_V4, orderDetail_V9, TicketIssuanceNotify V2) with your written exception, or must we certify on the newest set (Shopping V10, PrecisePricing V12, Penalty V4, AncillaryPricing V7, PreciseBooking V8, OrderPricing V6, OrderDetail V14, TicketIssuanceNotify_V3)? Which Penalty version goes with each set? | PKF-124 |
+| Q38 | Your sandbox answered every Shopping call of 2026-12-02, from 10:31 to 11:54 UTC, for every route we tried and also with no airline filter, with B009 "Supplier is offline." ("Supplier is not at working time, please contact PKFARE API support."). Why? Does the sandbox have working hours, or must search content be switched on for our Partner ID? (2026-12-02: Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it; a question for a row that is stated and observed, not assumed.) | PKF-125 |
 
 ## 14. Sandbox measurements
 

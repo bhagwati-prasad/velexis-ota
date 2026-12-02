@@ -123,6 +123,16 @@ ota/backend/
 │   │                               yet) and platform-contract.ts (the type tie to the platform contract), PBE-088; the
 │   │                               tools' own-account guard reads the OTA's own Amadeus source from the supply
 │   │                               registry, OBE-149.
+│   │                               2026-12-02 (wave-79 records): engine/'s supply-engine.module.ts binds the first
+│   │                               handler: SupplyEngineModule (the API) binds the supplier selection at Search's
+│   │                               pre-action and provides VelexisSupplyRulesReader, importing TenancyModule.forApi(),
+│   │                               while the worker twin SupplyEngineWorkerModule keeps NO_HOOK_BINDINGS (OBE-190), so
+│   │                               "no handler bound" and "nothing binds them to the engine yet" above, and "which no
+│   │                               module provides yet", no longer hold; rules/ gains supplier-selection.ts (the
+│   │                               handler: Velexis's rules with the effect exclude_source, OBE-190); registry/ gains
+│   │                               supply-label.ts (plain functions: the console's supply label, "Velexis" or the own
+│   │                               source's supplier) and supply-label.interceptor.ts (SupplyLabelInterceptor, which
+│   │                               adds supplyLabel to console answers after the tenant transaction), OBE-148.
 │   ├── pricing/                    markup and fee engine (pure), card fees
 │   ├── shopping/                   search, results, offers, upsell, pricing, ancillaries, fare rules, offers-purge.processor.ts
 │   ├── checkout/                   checkout aggregate, travellers (encryption), contacts, ancillaries, remarks,
@@ -660,7 +670,7 @@ Test names end with the plan's task id and criterion (`… [OBE-031 AC2]`). The 
 - the API answer: status and body;
 - the rows the request wrote to `flight_searches`, `flight_offers`, `offer_upsells`, `priced_offers` and `supplier_requests` of both tenants, on today's columns only (a column a later migration adds is not compared).
 
-What differs from run to run is replaced by fixed placeholders, and only that: generated ids (numbered, so a reference keeps its target), times with a time zone, durations, request ids and the result cursor. An Amadeus body is stored parsed; the test first checks that the body is exactly `JSON.stringify` of that value, so an equal file means a byte-equal body. The files are JSON as Prettier prints it, so `pnpm format:check` accepts them. Before it compares, the test fails when a golden text would hold the test account's client id or secret, an API key of the set-up, the token request or a token, or a card number (`holdsCardNumber` of `@velexis/logger`), so a recording cannot write one either.
+What differs from run to run is replaced by fixed placeholders, and only that: generated ids (numbered, so a reference keeps its target), times with a time zone, durations, request ids and the result cursor. An Amadeus body is stored parsed; the test first checks that the body is exactly `JSON.stringify` of that value, so an equal file means a byte-equal body. The files are JSON as Prettier prints it, so `pnpm format:check` accepts them. Before it compares, the test fails when a golden text would hold the test account's client id or secret, an API key of the set-up, the token request or a token, or a card number (`holdsCardNumber` of `@velexis/logger`), so a recording cannot write one either. 2026-12-02 (wave-79 records): since OBE-148 the offers and priced offers of the answers carry a supply id (`supplyId`), which the test numbers as it numbers the generated ids (`<sup-n>`), and the console-scope answers of `search/console.json`, `price/console.json` and `upsell/combined-console.json` also carry `supplyLabel` (`Velexis`); the 17 files OBE-148 recorded again differ from their last recording by these members only.
 
 Any difference fails the test, and the test never writes a golden file by itself: a missing file fails too. A new recording is an explicit run, which CI never does: `pnpm --filter @velexis/ota-backend test:int golden-shopping -u` (Vitest file snapshots), then `git diff test/supply/golden` to read what changed. A golden file changes only in a task whose block names the difference; any other difference is a regression to fix, not a file to record again.
 

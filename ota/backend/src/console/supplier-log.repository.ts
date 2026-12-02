@@ -32,7 +32,8 @@
 // later keeps both filters. Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where
 // the owner may change it: the own sources' current supply ids as the filter (an id a platform admin retired from an own
 // source is not among them, so the calls stored under it drop out of the log), and the filter as one condition of the
-// query (`supply_id IS NULL OR supply_id = ANY(…)`), without an index of its own.
+// query (`supply_id IS NULL OR supply_id = ANY(…)`), without an index of its own. 2026-12-02: accepted with the owner's
+// go for wave 79.
 //
 // Like every tenant repository it takes the `tenantTx` transaction first, never opens one and never names a tenant
 // schema.
@@ -42,7 +43,8 @@
 // `page` serves console.supplierRequests.list, which OBE-149 narrows to the OTA's own sources, and the support reads
 // serve only bookings on a Velexis source, which that filter would hide. The support service passes the bodies through
 // its allow-list again (support/support-reads.mapper.ts). Proposed (lead), made after the owner's go for wave 78 and
-// named in the wave's report, where the owner may change it: the method's name, its query and its row type.
+// named in the wave's report, where the owner may change it: the method's name, its query and its row type. 2026-12-02:
+// accepted with the owner's go for wave 79.
 import { Injectable } from "@nestjs/common";
 import type { components, operations } from "@velexis/api-types";
 import { sql } from "@velexis/db";

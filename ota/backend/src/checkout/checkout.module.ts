@@ -11,7 +11,7 @@
 // 2026-12-01 (OBE-130): AncillariesService prices the extras through the ingestion engine (SupplyEngineModule's
 // SupplyEngine), so this module imports SupplyEngineModule. It keeps AmadeusModule and its entry in X-060's list until
 // OBE-141 (the lead's ruling S4). Proposed (lead), made after the owner's go for wave 78 and named in the wave's
-// report, where the owner may change it.
+// report, where the owner may change it. 2026-12-02: accepted with the owner's go for wave 79.
 import { Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";

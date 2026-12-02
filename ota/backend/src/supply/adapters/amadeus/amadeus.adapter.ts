@@ -186,7 +186,7 @@
 //   - The engine gives the extras no deadline of their own: the client's timeout of Flight Offers Price applies.
 // Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
 // the class `AmadeusExtrasCall`, the files' names, the context's booking id (`AmadeusExtrasContext`), the outcome of each
-// client error, and the catalogue as the price call's load.
+// client error, and the catalogue as the price call's load. 2026-12-02: accepted with the owner's go for wave 79.
 //
 // Card-fee quote (OBE-131; plan §4.1 and §4.2, plan key E3-08). The declaration gains the row `cardFeeQuote`, true (the
 // row above), and the adapter its card-fee quote call, `AmadeusCardFeeCall` of card-fee-call.ts, on its one
@@ -210,7 +210,8 @@
 //     applies, as before the engine.
 // Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change
 // it: the class `AmadeusCardFeeCall`, the files' names, each client error's outcome by `failedPrice`, a moved fare as
-// `refused` and an unreadable fee as `unavailable`, and `cardFeeQuote: true` with the code behind it.
+// `refused` and an unreadable fee as `unavailable`, and `cardFeeQuote: true` with the code behind it. 2026-12-02:
+// accepted with the owner's go for wave 79.
 //
 // Service request and notification (OBE-139; plan key E3-16). The adapter declares neither optional member, so the
 // engine calls it for neither (amadeus.adapter.test.ts). Its declaration is unchanged: `void: api` stays the same-day

@@ -23,7 +23,7 @@
 //
 // Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
 // the schemas' names and every member beyond the view's accepted list, the outcome `no_order`, the card-number pass of
-// `supportBody`, and the queue item's members.
+// `supportBody`, and the queue item's members. 2026-12-02: accepted with the owner's go for wave 79.
 import type { components } from "@velexis/api-types";
 import { holdsCardNumber, REDACT_CENSOR, redactPayload } from "@velexis/logger";
 import { supplierOrderRefOf } from "../bookings/supplier-order";

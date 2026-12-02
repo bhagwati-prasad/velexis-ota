@@ -67,7 +67,8 @@
 // connection as before. The connection row is then not read. Proposed (lead), made after the owner's go for wave 78
 // and named in the wave's report, where the owner may change it: `connected` read as "at least one source the registry
 // answers" (every registered supplier), and the own case keyed to `supplierTools` (an own row that is not `active`
-// shows the neutral form, with `connected` false unless another source sells).
+// shows the neutral form, with `connected` false unless another source sells). 2026-12-02: accepted with the owner's go
+// for wave 79.
 //
 // Permissions follow the role matrix of scope §1.3 (`ROLE_PERMISSIONS`); `environments` is `["test"]`, or
 // `["test", "live"]` for a live tenant (`storefront_environment = live`) and a role other than `viewer` (point 5).

@@ -39,7 +39,7 @@
 // 2026-12-01 (OBE-131): the declaration gains a seventh row, `cardFeeQuote` (a boolean), so `ROW_CHECKS` gains its
 // check, the same as the upsell's, and the capability case checks all seven rows; the case names do not change.
 // Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
-// the row's check (a boolean).
+// the row's check (a boolean). 2026-12-02: accepted with the owner's go for wave 79.
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { AppError } from "@velexis/errors";

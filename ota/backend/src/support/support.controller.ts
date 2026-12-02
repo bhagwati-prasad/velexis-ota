@@ -10,7 +10,8 @@
 // log and the queue snapshots, each with the support token of the booking in `Authorization: Bearer` (security
 // `supportToken`), which the handler hands to the service as it came (the service checks it; never logged: pino
 // censors `req.headers.authorization`). Proposed (lead), made after the owner's go for wave 78 and named in the wave's
-// report, where the owner may change it: the four paths under the booking and the token's header.
+// report, where the owner may change it: the four paths under the booking and the token's header. 2026-12-02: accepted
+// with the owner's go for wave 79.
 import { Controller, Get, HttpCode, Post, Req, Res } from "@nestjs/common";
 import type { Request, Response } from "express";
 import {

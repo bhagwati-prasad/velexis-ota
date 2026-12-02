@@ -19,7 +19,7 @@
 // and named in the wave's report, where the owner may change it: the class and method names, the refusal of a rule
 // whose source is not a Velexis source of the environment with a current supply id (or that stores its source ids
 // itself, or names a preferred source without `prefer_source`), the reasons' wording, and the log line
-// `supply_rules.rule_refused` with `ruleId` and `reason`.
+// `supply_rules.rule_refused` with `ruleId` and `reason`. 2026-12-02: accepted with the owner's go for wave 79.
 //
 // 2026-12-02 (OBE-190): the supplier selection (supplier-selection.ts) is the reader's first caller: it reads the
 // rules at the pre-action point of Search. The API's engine module provides the reader

@@ -236,7 +236,8 @@ export function supplyRefusal(supply: PlatformSupply, need: SupplyNeed): SupplyR
 // version, when and why), which the role may not read. The hook, the conditions and the effect are passed on as the
 // platform stored them; the parser of OBE-189 (src/supply/rules/) checks them, so a row it refuses is skipped there
 // and logged by its id, and never fails the read of the others. Proposed (lead), made after the owner's go for wave 78
-// and named in the wave's report, where the owner may change it: the shapes and names below.
+// and named in the wave's report, where the owner may change it: the shapes and names below. 2026-12-02: accepted with
+// the owner's go for wave 79.
 
 /** A source that the current version of a rule names (`platform.supply_rule_sources`). */
 export interface PlatformSupplyRuleSource {

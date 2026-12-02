@@ -78,7 +78,7 @@
 // the wave's report, where the owner may change it: the names `ExtrasCall` and its `catalogue` and `price`,
 // `ExtrasCatalogueQuery`, `ExtrasPriceQuery`, `SelectedExtra` and their members, `ExtrasPriceCallResult` with
 // `response`, `storedRequest` and `pricingError`, the member `extras`, optional, and a source that sells extras as one
-// whose declaration has bags or seats.
+// whose declaration has bags or seats. 2026-12-02: accepted with the owner's go for wave 79.
 //
 // 2026-12-01 (OBE-131; plan §4.1, the row "Price, extras", and §4.2, plan key E3-08): the card-fee quote joins the
 // calls, as an optional member: an adapter whose declaration says `cardFeeQuote: true` (capabilities.ts) has it, and
@@ -92,7 +92,8 @@
 // cannot be read among them) with the public error. Proposed (lead), made after the owner's go for wave 78 and named
 // in the wave's report, where the owner may change it: the names `CardFeeQuoteCall` and its `send`, `CardFeeQuery`
 // with `offers`, `card`, `currency`, `minorUnits` and `forceClass`, `CardFeeOffer` with `grandTotal`, `CardFeeHint`,
-// `CardFeeQuoteCallResult` with `fee`, the member `cardFeeQuote`, optional, and a moved fare as `refused`.
+// `CardFeeQuoteCallResult` with `fee`, the member `cardFeeQuote`, optional, and a moved fare as `refused`. 2026-12-02:
+// accepted with the owner's go for wave 79.
 //
 // 2026-12-01 (OBE-139; plan key E3-16): two optional members join the calls; no business code calls them yet.
 //   - The service request (`serviceRequest`): `ask` asks the source for a void, a refund or a change of a booking's
@@ -110,7 +111,7 @@
 // SERVICE_REQUEST_STEPS with their types, `ServiceRequestQuery` and its members, `ServiceRequestCallResult` with
 // `amount` (the contract's `Money`) on `quoted` and the public error on `refused`, the steps a quote and a submit may
 // answer, `NotificationCall` and its pure `read`, `NotificationTrigger` with `reference`, and the members
-// `serviceRequest` and `notification`, both optional.
+// `serviceRequest` and `notification`, both optional. 2026-12-02: accepted with the owner's go for wave 79.
 //
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that

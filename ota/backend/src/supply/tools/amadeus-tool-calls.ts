@@ -28,13 +28,14 @@
 // not `active`, and an own row without its own source are refused; a `503` (the platform tables cannot be read) is
 // thrown. Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may
 // change it: the serving rule for the guard (the block's note of 2026-12-01), that an own row whose source is missing
-// or not its own is refused, and the function's name `ownAmadeusSource`. The gate of the Amadeus tools (console/amadeus-tools.guard.ts, OBE-106: the 15
-// tool operations and, since OBE-149, the PNR lookup), the raw offers of a console flights.price
-// (shopping/priced-offers.service.ts) and `ConsoleTenant.supplierTools` (identity/staff/staff-auth.service.ts
-// `toConsoleTenant`, through `AmadeusTools.supplierTools`) all ask it, so they always agree. The tools' connection
-// follows it: the client and `tenantOffices` resolve the same `platform.supplier_connections` row (one Amadeus row per
-// tenant and environment), and the client's selling rule still refuses a new sale (a raw search or price) of a source
-// that does not sell with `424 SUPPLIER_NOT_CONFIGURED` (OBE-146).
+// or not its own is refused, and the function's name `ownAmadeusSource`. 2026-12-02: accepted with the owner's go for
+// wave 79. The gate of the Amadeus tools (console/amadeus-tools.guard.ts, OBE-106: the 15 tool operations and, since
+// OBE-149, the PNR lookup), the raw offers of a console flights.price (shopping/priced-offers.service.ts) and
+// `ConsoleTenant.supplierTools` (identity/staff/staff-auth.service.ts `toConsoleTenant`, through
+// `AmadeusTools.supplierTools`) all ask it, so they always agree. The tools' connection follows it: the client and
+// `tenantOffices` resolve the same `platform.supplier_connections` row (one Amadeus row per tenant and environment),
+// and the client's selling rule still refuses a new sale (a raw search or price) of a source that does not sell with
+// `424 SUPPLIER_NOT_CONFIGURED` (OBE-146).
 //
 // The guard covers the console's calls only, and this class refuses nothing by itself: the gate decides for its
 // operations, the pricing service for raw offers; the worker's `queues.poll` keeps polling for every OTA
