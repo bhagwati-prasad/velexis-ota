@@ -129,7 +129,7 @@ Tenant actions (`repo:platform/admin/src/app/(app)/tenants/[tenantId]/actions.ts
 | **Set the daily limit** | Supply, Daily limit | Digits only, 0 to 9,007,199,254,740,991 (refused at the field); reason | `tenants.supply_daily_limit_minor`, audit `tenant.supply_daily_limit_changed`; the tab shows the saved value after the reload |
 | **Rotate id** | Supply, each source card | Confirm (no reason) | A new current supply id; the old one keeps its dates and still resolves; audit `supply_source.supply_id_rotated` |
 | **Find a supply id** → **Look up** | Supply | `sup_` and 16 characters | The id's dates and its source (an own source names its OTA); audit `supply_source.supply_id_resolved`; an unknown id says so |
-| **Save the settings** | Supply, "Ticketing defaults and monitored queues, Test" beside the Velexis Amadeus source (none for an own connection) | If-Match; structured fields: agreement and its delay in days, issue at once, automated processes (at most 31), monitored queues (at most 20, each once); offices of the connection only; read-only while the OTA is not active | `supplier_connections.ticketing_defaults` and `monitored_queues` with `version + 1`, audit `amadeus.settings_updated` (actor `platform_admin`); an office outside the connection's shows at its field; stale → reload link; the tab shows the stored values after the save |
+| **Save the settings** | Supply, one panel "Ticketing defaults and monitored queues, <environment>" (Test, Live) per Velexis Amadeus connection, right after the card of the source the connection is on (none for an own connection) | If-Match; structured fields: agreement and its delay in days, issue at once, automated processes (at most 31), monitored queues (at most 20, each once); offices of the connection only; read-only with the reason while the OTA is not active; a connection with no office yet shows a note (assign an office on the Connections tab first) instead of the form | `supplier_connections.ticketing_defaults` and `monitored_queues` with `version + 1`, audit `amadeus.settings_updated` (actor `platform_admin`); an office outside the connection's shows at its field; stale → reload link (`?tab=supply`); the tab shows the stored values after the save. The panel's place beside its source, its title and words, the read-only state while the OTA is not active and the reload link are Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it |
 
 ```diagram
 flow-suspend-resume
@@ -385,7 +385,8 @@ Audit "to" is inclusive in the form but the API gets the next day at 00:00Z — 
 ```bug-hunt
 **Accessibility and headers.** Every page: `X-Robots-Tag: noindex`, a CSP with a fresh nonce, `<main id="main-content">`
 reachable by the skip link, tables scrollable by keyboard, status shown in words not only colour. Proven by
-`admin-a11y.e2e.ts` and `admin-headers.e2e.ts`; a page they do not reach is worth checking by hand. Locally
+`admin-a11y.e2e.ts` and `admin-headers.e2e.ts` (since PAD-025 `admin-a11y` also runs axe on the tenant's Supply tab and its
+settings form); a page they do not reach is worth checking by hand. Locally
 `Referrer-Policy` is `same-origin`, and behind Caddy (production) too: the shared `security_headers` snippet sets its
 `strict-origin-when-cross-origin` only on answers without a policy (Caddy's own error pages).
 ```

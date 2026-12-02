@@ -128,7 +128,7 @@ the portal's "Page not found" page inside the shell (status `404`) with **Go to 
 | `/settings` | owner, admin | "OTA settings": name, legal name, support e-mail, country, time zone; key and currency read-only | Suspended OTA; stale tab | Fields disabled with the reason; "Reload the page" |
 | `/api-keys` | owner, admin | "API keys": Test keys tab (Live keys once live), create, edit, roll, revoke | Create, reload | Key shown once ([[show-once-secret]]), then only `prefix…last4` |
 | `/domains` | all (changes: owner, admin) | "Velexis address" and "Custom domains" with DNS records | Add `travel.acme.example` | Pending view with TXT and CNAME/A records and **Check now** |
-| `/suppliers` (since PFE-032; `/amadeus` redirects here) | owner, admin, finance (read) | "Suppliers": the section **Velexis** with one state per environment (Selling, Being set up by Velexis, Paused, Not set up) and the supply ids, never a supplier name, office id or host, and in it the live access request (owners only); below it the OTA's own connections, their settings and own credentials | Open `/otas/<id>/amadeus`; as finance; an OTA with its own connection, change monitored queues | Lands on `/suppliers`; with `FEATURE_LIVE_SWITCH` on, an admin or finance member reads "Only an owner of this OTA can request live access."; an own connection's settings save with "saved"; an OTA on Velexis supply has no card and no settings form |
+| `/suppliers` (since PFE-032; `/amadeus` redirects here) | owner, admin, finance (read) | "Suppliers": the section **Velexis** with one state per environment (Selling, Being set up by Velexis, Paused, Not set up) and the supply ids, never a supplier name, office id or host, and in it the live access request (owners only); since PFE-033, only while `FEATURE_OWN_AMADEUS` is on and `getSuppliersPage` lists Amadeus in `ownAccounts`, a section **Amadeus** below it with the OTA's own connection cards, the own-credentials forms (live only with `FEATURE_LIVE_SWITCH` on) and their submission status, and the settings form | Open `/otas/<id>/amadeus`; as finance; with the switch on, an OTA with its own connection: change monitored queues; the switch off | Lands on `/suppliers`; with `FEATURE_LIVE_SWITCH` on, an admin or finance member reads "Only an owner of this OTA can request live access."; an own connection's settings save with "saved"; finance reads the values without a form; an OTA on Velexis supply has no card and no settings form; with `FEATURE_OWN_AMADEUS` off (the default) the page shows the section Velexis alone |
 | `/payments` | owner, admin, finance (read) | Stripe cards, card statement suffix, Stripe Connect, own keys | Suffix `ACME*TRAVEL` | Refused in the browser, never sent |
 | `/payments/payout-account` | owner (edit), finance (read) | Masked bank account and review status | Save a test IBAN | Step-up, then "•••• 7947", "Pending review" |
 | `/payments/settlements` and `/<stl_…>` | owner, finance | Monthly statements, totals, CSV | Download the CSV | `velexis-statement-<yyyy-mm>-<CUR>.csv` |
@@ -223,8 +223,15 @@ flow-custom-domain
 Since PFE-032 the OTA's **Suppliers** page (`/otas/<tenantId>/suppliers`, `getSuppliersPage`) replaces the Amadeus page,
 and `/amadeus` redirects to it. Its section **Velexis** shows the test and the live environment, each with a state and
 its supply ids, and holds the live access request; it never names a supplier, an office or a host. The cards and
-settings below it are the OTA's own connections only (`listAmadeusConnections` lists no other since PFE-032), until
-PFE-033 rebuilds them. The page's words and state labels are Proposed (lead), made after the owner's go for wave 76 and
+settings of the OTA's own connections (`listAmadeusConnections` lists no other since PFE-032) are, since PFE-033, in a
+section of their own, **Amadeus** (titled with the name of `getSuppliersPage`'s descriptor), shown only while that
+descriptor is answered and `FEATURE_OWN_AMADEUS` is on: the own connection cards, the own-credentials forms (live only
+with `FEATURE_LIVE_SWITCH` on) with their submission status and step-up, and the settings form (ticketing defaults,
+automated processes, monitored queues). **Request live access** stays in the section Velexis. Each section is an `h2`,
+its cards and forms `h3`. The forms and actions moved from `amadeus/` to `suppliers/`; `amadeus/page.tsx` is only the
+redirect. The section's lookup per supplier with both the descriptor and the switch required, its attribute
+`data-own-account`, its intro text, the heading levels and the moved paths are Proposed (lead), made after the owner's
+go for wave 79 and named in the wave's report, where the owner may change it. The page's words and state labels are Proposed (lead), made after the owner's go for wave 76 and
 named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 77 ("and
 then start wave 77"). Since PFE-032 the texts elsewhere in the portal are neutral too: the test-mode banner, the set-up
 step, the public pages and the key scope labels, while the scope names `amadeus:read` and `amadeus:write` stay. That the
@@ -395,8 +402,9 @@ an admin seeing "owner" or "admin" in the role selector, and agents/viewers call
 - Custom domain inputs: `https://travel.acme.example`, `travel.acme.example/path`, a 254-character host, a host under
   `ota.example.com`, `github.io` sub-domains → refused (some by the portal, the rest by the API at the field).
 - **Check now** twice within a minute → "try again in …" from `Retry-After`.
-- Suppliers page: no supplier name, office id or host anywhere in the section Velexis (`main` must not contain
-  "amadeus", as `portal-roles.e2e.ts` checks); `/otas/<id>/amadeus` lands on `/suppliers`.
+- Suppliers page: no supplier name, office id or host anywhere in the section Velexis (since PFE-033 `main` outside the
+  section Amadeus, `[data-own-account]`, must not contain "amadeus", as `portal-roles.e2e.ts` checks with the switch
+  on); `/otas/<id>/amadeus` lands on `/suppliers`. With `FEATURE_OWN_AMADEUS` off, no section Amadeus at all.
 - Settings of an own connection: queue number 100, category 255, the same queue twice (`08` and `8`) → each refused at its row
   without a call; the add buttons stop at 20 monitored queues and 31 automated processes.
 - Statement suffix: 1 character, 23 characters, `ÄCME`, `ACME & CO`, `1234` (no letter) → refused; preview cuts at 22.

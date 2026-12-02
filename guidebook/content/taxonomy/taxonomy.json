@@ -967,7 +967,7 @@
             {
               "id": "amadeus-stub-tools",
               "label": "Amadeus stub",
-              "description": "The local Amadeus double with recorded fixtures, selectable failure scenarios and in-memory orders, and the PKFare sandbox recorder (X-056).",
+              "description": "The local Amadeus double with recorded fixtures, selectable failure scenarios and in-memory orders, and the PKFare sandbox recorder (X-056) with the fixture set it recorded (X-057).",
               "apps": ["packages", "ota-api"],
               "terms": [
                 "amadeus-stub",

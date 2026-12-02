@@ -20,7 +20,7 @@
       "id": "failed",
       "label": "failed",
       "kind": "error",
-      "detail": "No called source answered: the first failing source's timeout / 5xx / refusal (`error_code`), or `SUPPLIER_NOT_CONFIGURED` when no source was on. One `flight_search_sources` row per source the engine called or skipped (OBE-115)."
+      "detail": "No called source answered: the first failing source's timeout / 5xx / refusal (`error_code`), or `SUPPLIER_NOT_CONFIGURED` when no source was on (since OBE-190 also when a Velexis rule removed every source, each such row `skipped` with `rule:<rule id>@<version>`), or `SERVICE_UNAVAILABLE` when Velexis's rules could not be read (no source called). One `flight_search_sources` row per source the engine called or skipped (OBE-115)."
     },
     {
       "id": "purged",

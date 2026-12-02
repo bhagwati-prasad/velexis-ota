@@ -243,6 +243,10 @@ The milestone switches (`FEATURE_*`) belong to the platform API; the portal read
 The e2e specs are the best step-by-step scripts of real journeys; `repo:tools/e2e/README.md` says what each proves.
 Journeys that create an OTA need `E2E_WITH_OTA=1` (OTA worker and Amadeus stub); `portal-checkout` runs only in the
 `portal-stripe` project, which exists with `E2E_STRIPE=1` and also needs `E2E_WITH_OTA=1` and `E2E_STRIPE_BILLING=1`.
+The stack turns the platform switches `FEATURE_LIVE_SWITCH`, `FEATURE_CUSTOM_DOMAINS`, `FEATURE_SETTLEMENTS` and, since
+PFE-033, `FEATURE_OWN_AMADEUS` on for every journey (`PLATFORM_SWITCHES_ON` in `repo:tools/e2e/support/stack.ts`;
+the `.env.example` files keep them off), so the Suppliers page shows the section Amadeus there and the specs read the
+no-Amadeus checks outside `[data-own-account]`.
 
 ## Where to change things
 

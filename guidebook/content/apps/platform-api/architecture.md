@@ -96,7 +96,7 @@ platform-er
   `supply_rule_versions` (who wrote each version, when and why) and no write. The grant with its one reader (the lead's ruling S16, its
   PBE-088 sentence) is accepted with the owner's go for wave 78 on 2026-12-01; a grant on whole tables rather than
   columns is Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may
-  change it.
+  change it. 2026-12-02: accepted with the owner's go for wave 79.
 - **Conventions.** Ids are `<prefix>_<ULID>` (`acc_`, `ten_`, `job_`, `key_`, `eml_`, `stl_`, `ssr_`, `sac_`, `swr_`,
   and since PBE-090 `psr_`, `sld_`, `scs_` and `sce_` of the reconciliation tables…,
   `repo:platform/backend/src/common/ids.ts`; `swr_` is Proposed (lead), made after the owner's go for wave 72 and

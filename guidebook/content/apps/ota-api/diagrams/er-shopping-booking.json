@@ -46,7 +46,10 @@
         { "name": "search_id", "type": "text", "key": "fk" },
         { "name": "supplier / supply_id", "type": "text" },
         { "name": "outcome", "type": "ok|empty|failed|timed_out|skipped" },
-        { "name": "skip_reason", "type": "text (when skipped)" },
+        {
+          "name": "skip_reason",
+          "type": "text (when skipped; since OBE-190 rule:<rule id>@<version> for a source a Velexis rule removed)"
+        },
         { "name": "offers_received / offers_kept / offers_dropped", "type": "int" },
         { "name": "duration_ms", "type": "int" }
       ]

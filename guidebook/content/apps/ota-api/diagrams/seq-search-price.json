@@ -26,7 +26,7 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "Flight Offers Search through the engine: every source that is on at once, each within its own deadline (Amadeus: the client's 30 s; max = search_defaults.maxResults, default 150)",
+      "label": "Flight Offers Search through the engine (since OBE-190 after the supplier selection at Search's pre-action, which drops each Velexis source a Velexis rule excludes): every source that is on at once, each within its own deadline (Amadeus: the client's 30 s; max = search_defaults.maxResults, default 150)",
       "kind": "call"
     },
     {
@@ -46,7 +46,7 @@
       "to": "c",
       "label": "201 FlightSearch (srch_…, resultCount, facets)",
       "kind": "return",
-      "note": "No offers: 201 with zero. No called source answered: the first failing source's error (a timeout: 504 SUPPLIER_TIMEOUT), search failed. No connection, or since OBE-146 no source that sells (the supplier's or the OTA's switch off, a stop, no current supply id): 424 SUPPLIER_NOT_CONFIGURED."
+      "note": "No offers: 201 with zero. No called source answered: the first failing source's error (a timeout: 504 SUPPLIER_TIMEOUT), search failed. No connection, or since OBE-146 no source that sells (the supplier's or the OTA's switch off, a stop, no current supply id): 424 SUPPLIER_NOT_CONFIGURED. Since OBE-190 a Velexis rule that removes every source also answers 424 (each removed source's row skipped with rule:<rule id>@<version>), and rules that cannot be read answer 503 SERVICE_UNAVAILABLE with no source called. Since OBE-148 each offer and priced offer carries supplyId, and console scope adds supplyLabel."
     },
     {
       "from": "c",

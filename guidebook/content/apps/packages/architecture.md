@@ -32,7 +32,7 @@ Dependency direction: `db → config, logger`; `errors → api-types` (types onl
 | Tool | Kind | Entry point | Commands |
 |---|---|---|---|
 | `@velexis/amadeus-stub` | workspace package, Node `http` server | `repo:tools/amadeus-stub/src/cli.ts` (`dist/cli.js`), `createStubServer` | `pnpm stub:amadeus` (port 4900), `record`, `test` |
-| `@velexis/pkfare-stub` | workspace package, the recorder of PKFare's sandbox (X-056; X-058 adds a fake server) | `repo:tools/pkfare-stub/src/cli.ts` (`dist/cli.js`), `repo:tools/pkfare-stub/src/record.ts` | `pnpm pkfare:record <operation>`, `test` |
+| `@velexis/pkfare-stub` | workspace package, the recorder of PKFare's sandbox (X-056) and the fixture set it recorded on 2026-12-02 with its manifest (X-057); X-058 adds a fake server | `repo:tools/pkfare-stub/src/cli.ts` (`dist/cli.js`), `repo:tools/pkfare-stub/src/record.ts` | `pnpm pkfare:record <operation>`, `test` |
 | `@velexis/e2e` | workspace package, Playwright 1.65.1 | `repo:tools/e2e/playwright.config.ts`, `repo:tools/e2e/support/stack.ts` | `pnpm test:e2e -- …`, `pnpm --filter @velexis/e2e test` |
 | `@velexis/reference-data` | workspace package + plain scripts | `repo:tools/reference-data/src/cli/load.ts`, `repo:tools/reference-data/scripts/fetch.mjs` | `pnpm db:seed:reference`, `check`, `fetch`, `validate`, `test:int` |
 | `tools/ci` | plain Node, no package.json | `repo:tools/ci/check-package-json.mjs`, `repo:tools/ci/check-no-hardcoded-hosts.mjs`, `repo:tools/ci/check-pci-refs.mjs`, `repo:tools/ci/fix-pci-refs.mjs` | `node --test tools/ci/*.test.mjs` |

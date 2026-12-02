@@ -38,7 +38,7 @@ neighbours
 | `@velexis/api-types` | `repo:packages/api-types` | Types generated from both OpenAPI documents, operations index, queue messages | Inside every app (types erased) |
 | `@velexis/testing` | `repo:packages/testing` | Test databases, Redis, clock, builders, response check, Mailpit, stub, Stripe | Never (devDependency only) |
 | `@velexis/amadeus-stub` | `repo:tools/amadeus-stub` | Amadeus OAuth + 12 operations from fixtures, scenarios | Never (refuses production) |
-| `@velexis/pkfare-stub` | `repo:tools/pkfare-stub` | The PKFare sandbox recorder `pnpm pkfare:record` (X-056); X-058 adds the fake server | Never (refuses CI and production) |
+| `@velexis/pkfare-stub` | `repo:tools/pkfare-stub` | The PKFare sandbox recorder `pnpm pkfare:record` (X-056) and its committed fixtures with their manifest (X-057); X-058 adds the fake server | Never (refuses CI and production) |
 | `@velexis/e2e` | `repo:tools/e2e` | Playwright journeys against the built stack | Never |
 | `@velexis/reference-data` | `repo:tools/reference-data` | Vendored airports/airlines/… CSVs + loader | Loader runs at deploy |
 | `tools/ci`, `tools/plan-lint` | `repo:tools/ci`, `repo:tools/plan-lint` | CI checks, plan validation and progress | Never |
@@ -200,8 +200,14 @@ flow-drive-stub
 
 The [[pkfare-recorder]] (`repo:tools/pkfare-stub/README.md`, X-056) records one answer of PKFare's sandbox as a
 fixture. X-057 committed the set recorded on 2026-12-02 with its manifest (`repo:tools/pkfare-stub/fixtures/README.md`):
-two refusals only, because the sandbox's Shopping answered B009 and its WalletBalance B207, so every other entry is
-"missing" with its reason. No fake server exists yet (X-058); the tests need no credentials and no network beyond the
+two refusals only, because the sandbox's Shopping answered B009 throughout and its WalletBalance B207 (the wallet is
+not activated, and the owner deferred its testing), so every other entry is "missing" with its reason until a person
+records again. The facts file cites each fixture (B009 on Shopping in row PKF-125, B207 on WalletBalance in row
+PKF-059), and its section 14 records the sandbox measurements: none, since no call succeeded, the limits met (B009,
+B207) and, still open, the two numbers it derives from the times (the PKFare search deadline and the server budget of
+`checkout.complete`). The manifest's fields and entry names, the scan's rules, row PKF-125 and section 14's layout and
+formulas are Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may
+change it. No fake server exists yet (X-058); the tests need no credentials and no network beyond the
 loopback.
 
 | What to try | Command | What should happen |
