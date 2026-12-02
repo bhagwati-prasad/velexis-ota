@@ -103,7 +103,7 @@
       "label": "fixtures/",
       "group": "pkfare",
       "kind": "db",
-      "detail": "`fixtures/<folder>/<scenario>.json`; no fixture is committed yet (X-057 records the set; X-058 adds the fake server)."
+      "detail": "`fixtures/<folder>/<scenario>.json` and `manifest.json` (X-057): two refusals recorded on 2026-12-02 (Shopping B009, WalletBalance B207), every other entry missing with its reason; X-058 adds the fake server."
     },
     {
       "id": "pwcfg",

@@ -171,9 +171,9 @@ Restarting the stub forgets every order it created: bookings made before the res
 issue and cancel with a supplier "not found". That is the stub, not a bug; re-book after a stub restart.
 ```
 
-PKFare has no stub yet. `repo:tools/pkfare-stub` holds only the [[pkfare-recorder]] `pnpm pkfare:record` (X-056),
-which records fixtures from PKFare's sandbox with your own sandbox credentials; running the stack never needs it, and
-X-058 adds the fake server.
+PKFare has no stub yet. `repo:tools/pkfare-stub` holds the [[pkfare-recorder]] `pnpm pkfare:record` (X-056), which
+records fixtures from PKFare's sandbox with your own sandbox credentials, and the fixtures X-057 committed (two refusals
+recorded on 2026-12-02, with their manifest); running the stack never needs them, and X-058 adds the fake server.
 
 ## Mailpit
 

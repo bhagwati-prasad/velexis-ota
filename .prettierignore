@@ -30,6 +30,7 @@ guidebook/dist/
 # Vendored datasets and recorded fixtures stay exactly as produced.
 tools/reference-data/data/
 tools/amadeus-stub/fixtures/
+tools/pkfare-stub/fixtures/
 
 pnpm-lock.yaml
 deploy/caddy/Caddyfile

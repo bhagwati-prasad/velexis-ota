@@ -199,19 +199,23 @@ flow-drive-stub
 #### PKFare recorder (`pnpm pkfare:record`)
 
 The [[pkfare-recorder]] (`repo:tools/pkfare-stub/README.md`, X-056) records one answer of PKFare's sandbox as a
-fixture. No fixture is committed yet (X-057 records the set) and no fake server exists yet (X-058); the tests need no
-credentials and no network beyond the loopback.
+fixture. X-057 committed the set recorded on 2026-12-02 with its manifest (`repo:tools/pkfare-stub/fixtures/README.md`):
+two refusals only, because the sandbox's Shopping answered B009 and its WalletBalance B207, so every other entry is
+"missing" with its reason. No fake server exists yet (X-058); the tests need no credentials and no network beyond the
+loopback.
 
 | What to try | Command | What should happen |
 |---|---|---|
 | The tests | `pnpm --filter @velexis/pkfare-stub test` | The recorder against a server of the test on `127.0.0.1`, with made-up ids and keys; no real call |
+| The fixture checks | `pnpm --filter @velexis/pkfare-stub test fixtures-scan manifest` | No unscrubbed value in any fixture; every file has a manifest entry and a fact that cites it |
 | Without credentials | `pnpm pkfare:record WalletBalance` | Exit 1, naming every missing `PKFARE_RECORD_*` variable and never a value |
 | In CI | `CI=1 pnpm pkfare:record WalletBalance` | Refused at once (also when `APP_ENV` or `NODE_ENV` is `production`) |
 | Another host | `PKFARE_RECORD_BASE_URL` anything but `https://api.pkfare.com` | Refused before any request |
 | A request file inside the repository, or one with an `authentication` object | `--request ./x.json` | Refused: the credentials come from the environment only, and the request file stays outside the repository |
 
-`PKFARE_RECORD_SIGNATURE` (`legacy` or `v2`) has no default, because the signature mode of Velexis's Partner ID is not
-known (PKF-007 of `repo:ota/docs/suppliers/pkfare-facts.md`). Sandbox credentials only, in your git-ignored
+`PKFARE_RECORD_SIGNATURE` (`legacy` or `v2`) has no default, because the signature mode of Velexis's Partner ID is
+known for the sandbox only: on 2026-12-02 the sandbox accepted `legacy`, while the mode in production and Signature V2
+stay unknown (PKF-007 of `repo:ota/docs/suppliers/pkfare-facts.md`). Sandbox credentials only, in your git-ignored
 `.env.local`: the host check stops a wrong host, not production credentials.
 
 #### Playwright end-to-end harness (`pnpm test:e2e`)
@@ -317,7 +321,9 @@ flow-record-fixture
    scrubbed values and the file `tools/pkfare-stub/fixtures/<folder>/<scenario>.json`, and never a credential, a
    signature, a header or a body. A credential, a signature, a document number or a card number found in the answer
    stops it (exit 1, nothing written) and names where, never the value.
-5. Read the file before you commit it (X-057 lists and scans the set).
+5. Read the file before you commit it. Add its entry to `tools/pkfare-stub/fixtures/manifest.json`, cite it in the rows of
+   the facts file it shows, and run `pnpm --filter @velexis/pkfare-stub test fixtures-scan manifest`
+   (`repo:tools/pkfare-stub/fixtures/README.md`).
 
 #### … fix or refresh reference data
 

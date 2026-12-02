@@ -1,0 +1,19 @@
+{
+  "fixture": {
+    "operation": "shopping",
+    "scenario": "supplier-offline",
+    "source": "recorded",
+    "date": "2026-12-02",
+    "scrubbed": true,
+    "path": "/json/shoppingV10",
+    "signature": "legacy",
+    "description": "Recorded with Shopping (POST /json/shoppingV10) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 629,
+  "body": {
+    "errorCode": "B009",
+    "errorMsg": "Supplier is offline.",
+    "data": null
+  }
+}
