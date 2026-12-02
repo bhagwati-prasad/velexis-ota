@@ -1,0 +1,523 @@
+{
+  "scenario": "ticketing.issue: the next attempt, issued",
+  "steps": [
+    {
+      "worker": "ticketing.issue"
+    }
+  ],
+  "amadeus": [
+    {
+      "method": "GET",
+      "path": "/v1/booking/flight-orders/<order-1>",
+      "query": "",
+      "body": null
+    },
+    {
+      "method": "POST",
+      "path": "/v1/booking/flight-orders/<order-1>/issuance",
+      "query": "",
+      "body": {
+        "data": {
+          "formOfPayments": [
+            {
+              "other": {
+                "method": "ACCOUNT",
+                "flightOfferIds": ["2"]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "supplierRequests": [
+    {
+      "id": "<sreq-1>",
+      "environment": "test",
+      "provider": "amadeus",
+      "operation": "ticketing.issue",
+      "amadeus_api": "FlightOrderManagement",
+      "amadeus_operation_id": "getFlightOrder",
+      "http_method": "GET",
+      "path": "/v1/booking/flight-orders/<order-1>",
+      "office_id": "NCE1A0001",
+      "http_status": 200,
+      "outcome": "success",
+      "error_codes": [],
+      "duration_ms": "<duration>",
+      "correlation_id": null,
+      "request_id": "<request-1>",
+      "redacted": true,
+      "request_body": null,
+      "response_body": {
+        "data": {
+          "id": "<order-1>",
+          "type": "flight-order",
+          "remarks": {
+            "general": [
+              {
+                "text": "VEGETARIAN MEAL PLEASE",
+                "subType": "GENERAL_MISCELLANEOUS",
+                "travelerIds": ["1"]
+              },
+              {
+                "text": "VELEXIS <reference-1>",
+                "subType": "BACKOFFICE"
+              }
+            ]
+          },
+          "contacts": [
+            {
+              "phones": [
+                {
+                  "number": "*****4567",
+                  "deviceType": "MOBILE",
+                  "countryCallingCode": "46"
+                }
+              ],
+              "purpose": "STANDARD",
+              "language": "en",
+              "emailAddress": "c***@example.com",
+              "addresseeName": {
+                "lastName": "SAMPLE",
+                "firstName": "TESTA"
+              }
+            }
+          ],
+          "travelers": [
+            {
+              "id": "1",
+              "name": {
+                "lastName": "SAMPLE",
+                "firstName": "TESTA"
+              },
+              "gender": "FEMALE",
+              "contact": {
+                "phones": [
+                  {
+                    "number": "*****4567",
+                    "deviceType": "MOBILE",
+                    "countryCallingCode": "46"
+                  }
+                ],
+                "emailAddress": "t***@example.com"
+              },
+              "documents": [
+                {
+                  "holder": true,
+                  "number": "5678",
+                  "expiryDate": "2099-12-31",
+                  "nationality": "SE",
+                  "documentType": "PASSPORT",
+                  "issuanceDate": "2020-01-10",
+                  "issuanceCountry": "SE"
+                }
+              ],
+              "dateOfBirth": "1988-04-12",
+              "loyaltyPrograms": [
+                {
+                  "id": "2084471234",
+                  "programOwner": "IB"
+                }
+              ]
+            }
+          ],
+          "flightOffers": [
+            {
+              "id": "2",
+              "type": "flight-offer",
+              "price": {
+                "base": "56.00",
+                "fees": [
+                  {
+                    "type": "SUPPLIER",
+                    "amount": "0.00"
+                  },
+                  {
+                    "type": "TICKETING",
+                    "amount": "0.00"
+                  }
+                ],
+                "total": "98.47",
+                "currency": "EUR",
+                "grandTotal": "98.47"
+              },
+              "oneWay": false,
+              "source": "GDS",
+              "itineraries": [
+                {
+                  "duration": "PT2H5M",
+                  "segments": [
+                    {
+                      "id": "3",
+                      "number": "3436",
+                      "arrival": {
+                        "at": "2099-03-15T09:20:00",
+                        "iataCode": "ORY",
+                        "terminal": "1"
+                      },
+                      "aircraft": {
+                        "code": "32N"
+                      },
+                      "duration": "PT2H5M",
+                      "departure": {
+                        "at": "2099-03-15T07:15:00",
+                        "iataCode": "MAD",
+                        "terminal": "4"
+                      },
+                      "operating": {
+                        "carrierCode": "IB"
+                      },
+                      "carrierCode": "IB",
+                      "numberOfStops": 0,
+                      "blacklistedInEU": false
+                    }
+                  ]
+                }
+              ],
+              "isUpsellOffer": false,
+              "nonHomogeneous": false,
+              "pricingOptions": {
+                "fareType": ["PUBLISHED"],
+                "includedCheckedBagsOnly": false
+              },
+              "travelerPricings": [
+                {
+                  "price": {
+                    "base": "56.00",
+                    "total": "98.47",
+                    "currency": "EUR"
+                  },
+                  "fareOption": "STANDARD",
+                  "travelerId": "1",
+                  "travelerType": "ADULT",
+                  "fareDetailsBySegment": [
+                    {
+                      "cabin": "ECONOMY",
+                      "class": "A",
+                      "fareBasis": "ADNNALB4",
+                      "segmentId": "3",
+                      "brandedFare": "BASIC",
+                      "brandedFareLabel": "BASIC",
+                      "includedCheckedBags": {
+                        "quantity": 0
+                      }
+                    }
+                  ]
+                }
+              ],
+              "lastTicketingDate": "2099-03-01",
+              "numberOfBookableSeats": 9,
+              "validatingAirlineCodes": ["IB"],
+              "instantTicketingRequired": false
+            }
+          ],
+          "ownerOfficeId": "NCE1A0001",
+          "formOfPayments": [
+            {
+              "other": {
+                "method": "ACCOUNT",
+                "flightOfferIds": ["2"]
+              }
+            }
+          ],
+          "queuingOfficeId": "NCE1A0001",
+          "automatedProcess": [
+            {
+              "code": "IMMEDIATE",
+              "queue": {
+                "number": "50",
+                "category": "0"
+              },
+              "officeId": "NCE1A0001"
+            }
+          ],
+          "associatedRecords": [
+            {
+              "reference": "<locator-1>",
+              "creationDate": "<timestamp>",
+              "flightOfferId": "2",
+              "originSystemCode": "GDS"
+            }
+          ],
+          "ticketingAgreement": {
+            "option": "CONFIRM"
+          }
+        },
+        "dictionaries": {
+          "locations": {
+            "MAD": {
+              "cityCode": "MAD",
+              "countryCode": "ES"
+            },
+            "ORY": {
+              "cityCode": "PAR",
+              "countryCode": "FR"
+            }
+          }
+        }
+      },
+      "truncated": false,
+      "booking_id": "<bkg-1>",
+      "search_id": null,
+      "staff_id": null,
+      "supply_id": "<sup-1>",
+      "created_at": "<timestamp>",
+      "updated_at": "<timestamp>"
+    },
+    {
+      "id": "<sreq-2>",
+      "environment": "test",
+      "provider": "amadeus",
+      "operation": "ticketing.issue",
+      "amadeus_api": "FlightOrderIssue",
+      "amadeus_operation_id": "issueFlightOrder",
+      "http_method": "POST",
+      "path": "/v1/booking/flight-orders/<order-1>/issuance",
+      "office_id": "NCE1A0001",
+      "http_status": 200,
+      "outcome": "success",
+      "error_codes": [],
+      "duration_ms": "<duration>",
+      "correlation_id": null,
+      "request_id": "<request-1>",
+      "redacted": true,
+      "request_body": {
+        "data": {
+          "formOfPayments": [
+            {
+              "other": {
+                "method": "ACCOUNT",
+                "flightOfferIds": ["2"]
+              }
+            }
+          ]
+        }
+      },
+      "response_body": {
+        "data": {
+          "id": "<order-1>",
+          "type": "flight-order",
+          "remarks": {
+            "general": [
+              {
+                "text": "VEGETARIAN MEAL PLEASE",
+                "subType": "GENERAL_MISCELLANEOUS",
+                "travelerIds": ["1"]
+              },
+              {
+                "text": "VELEXIS <reference-1>",
+                "subType": "BACKOFFICE"
+              }
+            ]
+          },
+          "tickets": [
+            {
+              "segmentIds": ["3"],
+              "travelerId": "1",
+              "documentType": "ETICKET",
+              "documentNumber": "<ticket-1>",
+              "documentStatus": "ISSUED"
+            }
+          ],
+          "contacts": [
+            {
+              "phones": [
+                {
+                  "number": "*****4567",
+                  "deviceType": "MOBILE",
+                  "countryCallingCode": "46"
+                }
+              ],
+              "purpose": "STANDARD",
+              "language": "en",
+              "emailAddress": "c***@example.com",
+              "addresseeName": {
+                "lastName": "SAMPLE",
+                "firstName": "TESTA"
+              }
+            }
+          ],
+          "travelers": [
+            {
+              "id": "1",
+              "name": {
+                "lastName": "SAMPLE",
+                "firstName": "TESTA"
+              },
+              "gender": "FEMALE",
+              "contact": {
+                "phones": [
+                  {
+                    "number": "*****4567",
+                    "deviceType": "MOBILE",
+                    "countryCallingCode": "46"
+                  }
+                ],
+                "emailAddress": "t***@example.com"
+              },
+              "documents": [
+                {
+                  "holder": true,
+                  "number": "5678",
+                  "expiryDate": "2099-12-31",
+                  "nationality": "SE",
+                  "documentType": "PASSPORT",
+                  "issuanceDate": "2020-01-10",
+                  "issuanceCountry": "SE"
+                }
+              ],
+              "dateOfBirth": "1988-04-12",
+              "loyaltyPrograms": [
+                {
+                  "id": "2084471234",
+                  "programOwner": "IB"
+                }
+              ]
+            }
+          ],
+          "flightOffers": [
+            {
+              "id": "2",
+              "type": "flight-offer",
+              "price": {
+                "base": "56.00",
+                "fees": [
+                  {
+                    "type": "SUPPLIER",
+                    "amount": "0.00"
+                  },
+                  {
+                    "type": "TICKETING",
+                    "amount": "0.00"
+                  }
+                ],
+                "total": "98.47",
+                "currency": "EUR",
+                "grandTotal": "98.47"
+              },
+              "oneWay": false,
+              "source": "GDS",
+              "itineraries": [
+                {
+                  "duration": "PT2H5M",
+                  "segments": [
+                    {
+                      "id": "3",
+                      "number": "3436",
+                      "arrival": {
+                        "at": "2099-03-15T09:20:00",
+                        "iataCode": "ORY",
+                        "terminal": "1"
+                      },
+                      "aircraft": {
+                        "code": "32N"
+                      },
+                      "duration": "PT2H5M",
+                      "departure": {
+                        "at": "2099-03-15T07:15:00",
+                        "iataCode": "MAD",
+                        "terminal": "4"
+                      },
+                      "operating": {
+                        "carrierCode": "IB"
+                      },
+                      "carrierCode": "IB",
+                      "numberOfStops": 0,
+                      "blacklistedInEU": false
+                    }
+                  ]
+                }
+              ],
+              "isUpsellOffer": false,
+              "nonHomogeneous": false,
+              "pricingOptions": {
+                "fareType": ["PUBLISHED"],
+                "includedCheckedBagsOnly": false
+              },
+              "travelerPricings": [
+                {
+                  "price": {
+                    "base": "56.00",
+                    "total": "98.47",
+                    "currency": "EUR"
+                  },
+                  "fareOption": "STANDARD",
+                  "travelerId": "1",
+                  "travelerType": "ADULT",
+                  "fareDetailsBySegment": [
+                    {
+                      "cabin": "ECONOMY",
+                      "class": "A",
+                      "fareBasis": "ADNNALB4",
+                      "segmentId": "3",
+                      "brandedFare": "BASIC",
+                      "brandedFareLabel": "BASIC",
+                      "includedCheckedBags": {
+                        "quantity": 0
+                      }
+                    }
+                  ]
+                }
+              ],
+              "lastTicketingDate": "2099-03-01",
+              "numberOfBookableSeats": 9,
+              "validatingAirlineCodes": ["IB"],
+              "instantTicketingRequired": false
+            }
+          ],
+          "ownerOfficeId": "NCE1A0001",
+          "formOfPayments": [
+            {
+              "other": {
+                "method": "ACCOUNT",
+                "flightOfferIds": ["2"]
+              }
+            }
+          ],
+          "queuingOfficeId": "NCE1A0001",
+          "automatedProcess": [
+            {
+              "code": "IMMEDIATE",
+              "queue": {
+                "number": "50",
+                "category": "0"
+              },
+              "officeId": "NCE1A0001"
+            }
+          ],
+          "associatedRecords": [
+            {
+              "reference": "<locator-1>",
+              "creationDate": "<timestamp>",
+              "flightOfferId": "2",
+              "originSystemCode": "GDS"
+            }
+          ],
+          "ticketingAgreement": {
+            "option": "CONFIRM"
+          }
+        },
+        "dictionaries": {
+          "locations": {
+            "MAD": {
+              "cityCode": "MAD",
+              "countryCode": "ES"
+            },
+            "ORY": {
+              "cityCode": "PAR",
+              "countryCode": "FR"
+            }
+          }
+        }
+      },
+      "truncated": false,
+      "booking_id": "<bkg-1>",
+      "search_id": null,
+      "staff_id": null,
+      "supply_id": "<sup-1>",
+      "created_at": "<timestamp>",
+      "updated_at": "<timestamp>"
+    }
+  ]
+}

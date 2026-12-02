@@ -1,0 +1,63 @@
+{
+  "scenario": "bookings.cancel: an unticketed booking, the order cancelled",
+  "steps": [
+    {
+      "caller": "alpha's storefront server, secret key, with the booking's guest token",
+      "method": "GET",
+      "path": "/v1/bookings/<bkg-1>/cancellation-quote",
+      "stubScenario": null,
+      "body": null
+    },
+    {
+      "caller": "alpha's storefront server, secret key, with the booking's guest token",
+      "method": "POST",
+      "path": "/v1/bookings/<bkg-1>/cancellation",
+      "stubScenario": null,
+      "body": {
+        "reasonCode": "change_of_plans",
+        "comment": "Trip postponed",
+        "expectedRefund": {
+          "amount": "98.47",
+          "currency": "EUR"
+        }
+      }
+    }
+  ],
+  "amadeus": [
+    {
+      "method": "DELETE",
+      "path": "/v1/booking/flight-orders/<order-1>",
+      "query": "",
+      "body": null
+    }
+  ],
+  "supplierRequests": [
+    {
+      "id": "<sreq-1>",
+      "environment": "test",
+      "provider": "amadeus",
+      "operation": "bookings.cancel",
+      "amadeus_api": "FlightOrderManagement",
+      "amadeus_operation_id": "cancelFlightOrder",
+      "http_method": "DELETE",
+      "path": "/v1/booking/flight-orders/<order-1>",
+      "office_id": "NCE1A0001",
+      "http_status": 204,
+      "outcome": "success",
+      "error_codes": [],
+      "duration_ms": "<duration>",
+      "correlation_id": null,
+      "request_id": "<request-1>",
+      "redacted": true,
+      "request_body": null,
+      "response_body": null,
+      "truncated": false,
+      "booking_id": "<bkg-1>",
+      "search_id": null,
+      "staff_id": null,
+      "supply_id": "<sup-1>",
+      "created_at": "<timestamp>",
+      "updated_at": "<timestamp>"
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "scenario": "booking.sync: an order Amadeus no longer returns",
+  "steps": [
+    {
+      "worker": "booking.sync"
+    }
+  ],
+  "amadeus": [
+    {
+      "method": "GET",
+      "path": "/v1/booking/flight-orders/<order-1>",
+      "query": "include=bags",
+      "body": null
+    }
+  ],
+  "supplierRequests": [
+    {
+      "id": "<sreq-1>",
+      "environment": "test",
+      "provider": "amadeus",
+      "operation": "booking.sync",
+      "amadeus_api": "FlightOrderManagement",
+      "amadeus_operation_id": "getFlightOrder",
+      "http_method": "GET",
+      "path": "/v1/booking/flight-orders/<order-1>?include=bags",
+      "office_id": "NCE1A0001",
+      "http_status": 404,
+      "outcome": "client_error",
+      "error_codes": [1797],
+      "duration_ms": "<duration>",
+      "correlation_id": null,
+      "request_id": "<request-1>",
+      "redacted": true,
+      "request_body": {
+        "include": ["bags"]
+      },
+      "response_body": {
+        "errors": [
+          {
+            "code": 1797,
+            "title": "NOT FOUND",
+            "detail": "No flight order with this id",
+            "status": 404
+          }
+        ]
+      },
+      "truncated": false,
+      "booking_id": "<bkg-1>",
+      "search_id": null,
+      "staff_id": null,
+      "supply_id": "<sup-1>",
+      "created_at": "<timestamp>",
+      "updated_at": "<timestamp>"
+    }
+  ]
+}
