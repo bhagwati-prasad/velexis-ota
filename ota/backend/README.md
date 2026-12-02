@@ -71,7 +71,8 @@ ota/backend/
 │   │                               of settings/ (module-direction.test.ts)
 │   ├── reference/                  locations, airports, airlines, countries, currencies
 │   ├── supply/                     the ingestion engine (M7): interface/ (adapter interface, capabilities, outcome
-│   │                               sets, neutral offer types; types and constants only, OBE-110),
+│   │                               sets, neutral offer types; types and constants only, OBE-110; the optional
+│   │                               service request and notification members, OBE-139, 2026-12-01),
 │   │                               supplier-requests.repository.ts (the common call log of every adapter,
 │   │                               `supplier_requests`, OBE-111), readers/ (the pure look-up from a row's supplier to
 │   │                               its offer reader, OBE-118; the Amadeus reader is adapters/amadeus/offer-reader.ts;
@@ -100,8 +101,11 @@ ota/backend/
 │   │                               no handler bound; ShoppingModule imports it since OBE-115, for Search, and OBE-120,
 │   │                               for Price (2026-11-30: and OBE-121, for Upsell); BookingsModule imports it, and
 │   │                               BookingsWorkerModule its worker twin SupplyEngineWorkerModule, since OBE-134, for
-│   │                               Read order), rules/ (the supply rule model, its parser and its matcher, pure; rules
-│   │                               are data, OBE-189; nothing binds them to the engine yet), tools/
+│   │                               Read order; 2026-12-01: serviceRequest, which calls an adapter only for a kind its
+│   │                               declaration serves, and notification, whose only reaction is Read order of the
+│   │                               booking a message names, OBE-139, which no business code calls yet; the Amadeus
+│   │                               adapter declares neither), rules/ (the supply rule model, its parser and its
+│   │                               matcher, pure; rules are data, OBE-189; nothing binds them to the engine yet), tools/
 │   │                               (amadeus-tool-calls.ts, AmadeusToolCalls, the Amadeus tools class, OBE-138: the one
 │   │                               door from the console's Amadeus-only tools and the queue poller to the Amadeus
 │   │                               client, with the own-account guard; both supply modules provide and export it,

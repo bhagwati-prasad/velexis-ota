@@ -74,6 +74,8 @@ export interface ActionPolicy<A extends SupplyAction> {
  * 2026-11-30 (OBE-136): so has Cancel or release (`cancelOrRelease`, run by the engine's `cancelOrRelease`), which
  * stays in this list for the same reasons.
  * 2026-12-01 (OBE-135): so has Find order (`findOrder`, run by the engine's `findOrder`), which stays in this list too.
+ * 2026-12-01 (OBE-139): so has Service request, an optional member (`serviceRequest`, run by the engine's
+ * `serviceRequest` with this table's observing row), which stays in this list too.
  */
 export const BOOKING_ACTIONS = Object.freeze([
   "createOrder",

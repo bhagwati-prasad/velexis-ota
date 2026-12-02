@@ -59,6 +59,14 @@
 // `cardFeeQuote.send` answers the steps scripted with `scriptCardFeeQuote`, used in order, else `priced` with a fee of
 // zero in the query's minor units; each failure carries its scripted error, else a default one of its outcome. Each
 // quote is recorded as `cardFeeQuote.send` with its context and query.
+//
+// The service request and the notification (OBE-139) have their optional members of the interface too, there whatever
+// the declaration says. `serviceRequest.ask` answers the outcomes scripted with `scriptServiceRequest`, used in order,
+// else `quoted` with an amount of 0.00 EUR for a quote and `completed` for a submit; a refusal carries its scripted
+// error, else `SUPPLIER_REJECTED`. Each request is recorded as `serviceRequest.ask` (`serviceRequest.send` stays the
+// step's). `notification.read` reads the fake's own messages, which `notificationOf` builds (`{ supplier, reference }`
+// and whatever else a test makes it claim), into their trigger, the reference alone, and any other message into none;
+// each reading is recorded as `notification.read`.
 import { AppError } from "@velexis/errors";
 import type { BookingAction } from "../../src/supply/engine/actions";
 import type { BookingRequest } from "../../src/supply/engine/hooks";
@@ -85,6 +93,8 @@ import type {
   NeutralOffer,
   NeutralOrder,
   NeutralPricingReply,
+  NotificationCall,
+  NotificationTrigger,
   OutcomeOf,
   PriceCall,
   PriceCallResult,
@@ -99,6 +109,10 @@ import type {
   SearchCallResult,
   SearchPreparation,
   SearchQuery,
+  ServiceRequestCall,
+  ServiceRequestCallResult,
+  ServiceRequestContext,
+  ServiceRequestQuery,
   SupplierAdapter,
   SupplierCapabilities,
   SupplierReaders,
@@ -242,6 +256,17 @@ export type FakeCardFeeStep =
   | { readonly outcome: "priced"; readonly fee: string }
   | { readonly outcome: "sold_out" | "refused" | "unavailable"; readonly error?: AppError };
 
+/** One scripted service request answer (OBE-139). */
+export type FakeServiceRequestStep =
+  | { readonly outcome: "quoted"; readonly amount?: { readonly amount: string; readonly currency: string } }
+  | { readonly outcome: "submitted" | "completed" }
+  | {
+      readonly outcome: "refused";
+      readonly error?: AppError;
+      /** False when the source refused before anything was sent (no call log row); true by default. */
+      readonly sent?: boolean;
+    };
+
 /** One scripted answer of a booking action's step. */
 export interface FakeActionStep<A extends BookingAction> {
   readonly outcome: OutcomeOf<A>;
@@ -278,6 +303,22 @@ export type FakeCall =
       readonly query: CancelOrReleaseQuery;
       readonly outcome: CancelOrReleaseCallResult["outcome"];
       /** A cancellation answers at once, so nothing aborts it. */
+      readonly aborted: false;
+    }
+  | {
+      readonly action: "serviceRequest.ask";
+      readonly context: ServiceRequestContext;
+      readonly query: ServiceRequestQuery;
+      readonly outcome: ServiceRequestCallResult["outcome"];
+      /** A request answers at once, so nothing aborts it. */
+      readonly aborted: false;
+    }
+  | {
+      readonly action: "notification.read";
+      readonly message: unknown;
+      /** The trigger the fake read, or `undefined` for a message it does not read. */
+      readonly trigger: NotificationTrigger | undefined;
+      /** A reading is pure and answers at once, so nothing aborts it. */
       readonly aborted: false;
     }
   | {
@@ -398,6 +439,10 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   readonly extras: ExtrasCall;
   /** The card-fee quote (OBE-131): there whatever the declaration says (see the file header). */
   readonly cardFeeQuote: CardFeeQuoteCall;
+  /** The service request (OBE-139): there whatever the declaration says (see the file header). */
+  readonly serviceRequest: ServiceRequestCall;
+  /** The notification (OBE-139): reads the fake's own messages (see the file header). */
+  readonly notification: NotificationCall;
   /** The step of each booking action (see the file header). */
   readonly steps: Required<BookingSteps>;
   /** Every call received, in order. */
@@ -411,6 +456,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   private readonly cancelSteps: FakeCancelStep[] = [];
   private readonly findOrderSteps: FakeFindOrderStep[] = [];
   private readonly cardFeeSteps: FakeCardFeeStep[] = [];
+  private readonly serviceRequestSteps: FakeServiceRequestStep[] = [];
   private upsellPreparation: (query: UpsellQuery) => UpsellPreparation<FakePreparedUpsell>;
   private readonly upsellSteps: FakeUpsellStep[] = [];
   private readonly extrasCatalogueSteps: FakePriceStep[] = [];
@@ -450,6 +496,8 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
       price: (context, query) => this.sendExtrasPrice(context, query),
     };
     this.cardFeeQuote = { send: (context, query) => this.sendCardFeeQuote(context, query) };
+    this.serviceRequest = { ask: (context, query) => this.askServiceRequest(context, query) };
+    this.notification = { read: (message) => this.readNotification(message) };
     this.upsell = {
       prepare: (query) => {
         this.calls.push({ action: "upsell.prepare", query });
@@ -550,6 +598,20 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   scriptCardFeeQuote(...steps: FakeCardFeeStep[]): this {
     this.cardFeeSteps.push(...steps);
     return this;
+  }
+
+  /** Adds service request answers, used in order (OBE-139). */
+  scriptServiceRequest(...steps: FakeServiceRequestStep[]): this {
+    this.serviceRequestSteps.push(...steps);
+    return this;
+  }
+
+  /**
+   * A message of the fake source that names our reference `reference` (OBE-139), with whatever else `claims` makes it
+   * claim (a ticket, an amount, a status): its reader reads the reference alone.
+   */
+  notificationOf(reference: string, claims: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+    return { ...claims, supplier: this.supplier, reference };
   }
 
   /** The fake's snapshot of `order` with the fake's payloads of `offers` (as `readers.order` reads it). */
@@ -696,6 +758,45 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
         : { outcome: step.outcome, error: step.error ?? new AppError(DEFAULT_ERRORS[step.outcome]), call };
     this.calls.push({ action: "cardFeeQuote.send", context, query, outcome: result.outcome, aborted: false });
     return Promise.resolve(result);
+  }
+
+  private askServiceRequest(
+    context: ServiceRequestContext,
+    query: ServiceRequestQuery,
+  ): Promise<ServiceRequestCallResult> {
+    const step: FakeServiceRequestStep =
+      this.serviceRequestSteps.shift() ??
+      (query.step === "quote" ? { outcome: "quoted" } : { outcome: "completed" });
+    const call = { supplierRequestId: null, durationMs: 0 };
+    let result: ServiceRequestCallResult;
+    if (step.outcome === "quoted") {
+      result = { outcome: "quoted", amount: step.amount ?? { amount: "0.00", currency: "EUR" }, call };
+    } else if (step.outcome === "refused") {
+      result = {
+        outcome: "refused",
+        error: step.error ?? new AppError(DEFAULT_ERRORS.refused),
+        call: step.sent === false ? null : call,
+      };
+    } else {
+      result = { outcome: step.outcome, call };
+    }
+    this.calls.push({
+      action: "serviceRequest.ask",
+      context,
+      query,
+      outcome: result.outcome,
+      aborted: false,
+    });
+    return Promise.resolve(result);
+  }
+
+  /** The trigger of one of the fake's own messages: its reference alone; none for any other message. */
+  private readNotification(message: unknown): NotificationTrigger | undefined {
+    const reference =
+      isRecord(message) && message["supplier"] === this.supplier ? message["reference"] : undefined;
+    const trigger = typeof reference === "string" && reference !== "" ? { reference } : undefined;
+    this.calls.push({ action: "notification.read", message, trigger, aborted: false });
+    return trigger;
   }
 
   private readPricingReply(body: unknown): NeutralPricingReply {

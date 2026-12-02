@@ -189,6 +189,38 @@
 // Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
 // the method `quoteCardFee`, no hook point for the quote, the plain `Error` for a source that declares no card-fee quote,
 // and no deadline of the engine's own.
+//
+// Service request and notification through the engine (OBE-139; plan §4.1, the row "Service request", §4.10 and §4.12,
+// plan key E3-16): the two optional members of the adapter interface, which no business code calls yet (the endpoint
+// for notifications is OBE-182's).
+//   - `serviceRequest` runs the adapter's service request with the source its caller read from the booking row, so a
+//     row without a known source is refused before any hook or call (`unknown-source-refused`). It never calls an
+//     adapter that does not declare the kind: a kind that the declaration's `servicing` serves neither by API nor by
+//     request, and an adapter without the member (the Amadeus adapter), are refused with a plain `Error` before any
+//     hook or call, as Find order refuses a source declared `none`; the caller asks the declaration first
+//     (`capabilitiesOf`). A query whose step is neither `quote` nor `submit` is refused the same way, so a step the
+//     adapter does not know never reaches the source as the request itself. Its hooks observe at both points, as Cancel
+//     or release's do: the query and, after the call, the outcome, read-only; nothing they return is applied, and a
+//     failing hook writes `supply.hook_failed` while the request goes on. An answer outside the row's set, or one its
+//     step may not give (a quote answers `quoted` or `refused`, a submit `submitted`, `completed` or `refused`), is
+//     refused with a plain `Error`. The engine gives the call no deadline of its own.
+//   - `notification` reads an inbound message of a source into its trigger with the adapter's `read`: the source is
+//     routed as a row's, so an unknown one is refused, and an adapter without the member is refused with a plain
+//     `Error`. Its caller's look-up (`NotificationBookings.find`) gets the trigger alone, a new frozen object with its
+//     reference. A message the adapter cannot read, one that names no booking the look-up knows and one that names a
+//     booking of another source are dropped: nothing is read, and one warning log event `supply.notification_dropped`
+//     holds the source, the reason, how many messages of that source the process has dropped for that reason, and the
+//     call's ids, never the message or its reference. Otherwise the engine's only reaction is Read order of that
+//     booking, once, through its caller's `readOrder` (the engine's `readOrder` at once, or the booking sync's job
+//     queued). The message changes no booking, payment or ticket, and the engine stores it nowhere
+//     (`notification-triggers-read-only`).
+// Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
+// the methods `serviceRequest` and `notification`, the plain `Error` for a kind not served, for a step other than
+// `quote` and `submit` and for an adapter without the member, the outcomes each step may give, `NotificationContext`, `NotifiedBooking`, `NotificationBookings` with
+// `find` and `readOrder`, `NotificationAnswer`, the drop reasons `unreadable` and `unknown_booking`
+// (NOTIFICATION_DROP_REASONS), a booking of another source as `unknown_booking`, the event `supply.notification_dropped`
+// (NOTIFICATION_DROPPED_EVENT) at the level `warn` with its fields (`source`, `supplyId`, `reason`, `dropped`,
+// `operation`, `requestId`), its count kept in the process, and no deadline of the engine's own.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -210,6 +242,8 @@ import type {
   FindOrderQuery,
   NeutralOffer,
   NeutralPricedOffer,
+  NotificationCall,
+  NotificationTrigger,
   OutcomeOf,
   PriceCall,
   PriceCallResult,
@@ -225,6 +259,11 @@ import type {
   SearchRequestProblem,
   SearchSkipReason,
   SearchedOffer,
+  ServiceRequestCall,
+  ServiceRequestCallResult,
+  ServiceRequestContext,
+  ServiceRequestQuery,
+  ServiceRequestStep,
   SupplierCapabilities,
   SupplyAction,
   SupplyCallContext,
@@ -234,6 +273,7 @@ import type {
   UpsellPreparation,
   UpsellQuery,
 } from "../interface";
+import { SERVICE_REQUEST_KINDS, SERVICE_REQUEST_STEPS } from "../interface";
 import { SupplyRegistry, type RegisteredAdapter, type SupplySource } from "../registry/supply-registry";
 import { ACTION_POLICIES, isOutcomeOf, type BookingAction, type Hook } from "./actions";
 import {
@@ -264,6 +304,16 @@ export const HOOK_FAILED_EVENT = "supply.hook_failed";
 
 /** Why a hook failed: it threw, or it answered a result outside its row. */
 export type HookFailure = "threw" | "outside_row";
+
+/** The warning log event of a dropped notification (OBE-139; see the file header). */
+export const NOTIFICATION_DROPPED_EVENT = "supply.notification_dropped";
+
+/**
+ * Why a notification is dropped: the adapter read no trigger from it (`unreadable`), or it names no booking of its
+ * source that the caller's look-up knows (`unknown_booking`).
+ */
+export const NOTIFICATION_DROP_REASONS = Object.freeze(["unreadable", "unknown_booking"] as const);
+export type NotificationDropReason = (typeof NOTIFICATION_DROP_REASONS)[number];
 
 // ---- Answers -------------------------------------------------------------------------------------------------------
 
@@ -438,6 +488,10 @@ export interface EngineCalls {
   readonly extras?: ExtrasCall;
   /** The card-fee quote (OBE-131), for an adapter that declares it. */
   readonly cardFeeQuote?: CardFeeQuoteCall;
+  /** The service request (OBE-139), optional. */
+  readonly serviceRequest?: ServiceRequestCall;
+  /** The notification (OBE-139), optional. */
+  readonly notification?: NotificationCall;
   readonly steps?: BookingSteps;
 }
 
@@ -451,6 +505,49 @@ export type ExtrasPriceAnswer = ExtrasPriceCallResult;
 export function sellsExtras(capabilities: Pick<SupplierCapabilities, "extras">): boolean {
   return capabilities.extras.bags || capabilities.extras.seats;
 }
+
+/** Who receives an inbound message (OBE-139): the call's ids, before any tenant or booking is known. */
+export interface NotificationContext {
+  /** The use case that received the message; the log's operation. */
+  readonly operation: string;
+  /** `X-Request-Id` of the request that brought the message. */
+  readonly requestId: string;
+}
+
+/** The booking a notification names, as the caller's look-up found it (OBE-139). */
+export interface NotifiedBooking {
+  /** `bkg_…` */
+  readonly bookingId: string;
+  /** The booking row's source (`bookings.supplier`, `supply_id`): a source's message reads only its own bookings. */
+  readonly row: RowSource;
+}
+
+/**
+ * What the caller of `notification` gives the engine (OBE-139): its look-up of the booking a trigger names, and the one
+ * reaction the engine may ask of it. `B` is the caller's own record of the booking, handed back to `readOrder` as
+ * `find` gave it.
+ */
+export interface NotificationBookings<B extends NotifiedBooking = NotifiedBooking> {
+  /** The booking the trigger names, found by the trigger alone (through `tenantTx`); `undefined` when none is known. */
+  find(trigger: NotificationTrigger): Promise<B | undefined>;
+  /**
+   * Read order of `booking`: the engine's `readOrder` at once, or the booking sync's job queued, which runs it. Nothing
+   * else: the message changes no booking, payment or ticket.
+   */
+  readOrder(booking: B): Promise<void>;
+}
+
+/** The answer of `notification`: the booking whose order is read, or why the message is dropped. */
+export type NotificationAnswer =
+  | { readonly kind: "read"; readonly bookingId: string }
+  | { readonly kind: "dropped"; readonly reason: NotificationDropReason };
+
+/** The outcomes each step of a service request may give (see the file header). */
+const STEP_OUTCOMES: { readonly [S in ServiceRequestStep]: readonly ServiceRequestCallResult["outcome"][] } =
+  Object.freeze({
+    quote: Object.freeze(["quoted", "refused"] as const),
+    submit: Object.freeze(["submitted", "completed", "refused"] as const),
+  });
 
 // ---- The engine ----------------------------------------------------------------------------------------------------
 
@@ -523,6 +620,8 @@ function checkedOf<T>(ran: Ran, check: (result: unknown) => Checked<T>): Checked
 @Injectable()
 export class SupplyEngine {
   private readonly bound: ReadonlyMap<string, readonly HookBinding[]>;
+  /** The notifications this process dropped, by source and reason (OBE-139). */
+  private readonly dropped = new Map<string, number>();
 
   constructor(
     @Inject(SupplyRegistry) private readonly directory: SourceDirectory,
@@ -1190,6 +1289,107 @@ export class SupplyEngine {
     return answer;
   }
 
+  // ---- Service request -------------------------------------------------------------------------------------------
+
+  /**
+   * The service request (OBE-139): the source of the booking's row, its observing hooks and the adapter's call. A plain
+   * `Error`, before any hook or call, for a kind the declaration does not serve, a step other than `quote` and `submit`
+   * and an adapter without the call;
+   * and for an answer outside the row's set or one the query's step may not give (see the file header).
+   */
+  async serviceRequest(
+    context: ServiceRequestContext,
+    row: RowSource,
+    query: ServiceRequestQuery,
+  ): Promise<ServiceRequestCallResult> {
+    const { source, adapter } = routeByRow(this.directory, row);
+    const { kind, step } = query;
+    if (!(SERVICE_REQUEST_STEPS as readonly unknown[]).includes(step)) {
+      throw new Error(`A service request has no step ${String(step)}`);
+    }
+    const mode = (SERVICE_REQUEST_KINDS as readonly string[]).includes(kind)
+      ? adapter.capabilities.servicing[kind]
+      : undefined;
+    if (mode !== "api" && mode !== "request") {
+      throw new Error(
+        `The adapter of ${JSON.stringify(source.supplier)} declares no ${String(kind)} request`,
+      );
+    }
+    const { serviceRequest } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof serviceRequest?.ask !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no service request call`);
+    }
+    const action = "serviceRequest" as const;
+    const call = hookCall(context);
+    const requestView = once(() => readOnlyCopy(query) as DeepReadonly<BookingRequest>);
+    await this.observe(action, "pre-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView() }),
+    );
+    const answer = await serviceRequest.ask(context, query);
+    if (!isOutcomeOf(action, answer?.outcome) || !STEP_OUTCOMES[step].includes(answer.outcome)) {
+      throw new Error(
+        `The service request call of ${JSON.stringify(source.supplier)} answered no ${String(step)} outcome`,
+      );
+    }
+    await this.observe(action, "post-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView(), outcome: answer.outcome }),
+    );
+    return answer;
+  }
+
+  // ---- Notification ----------------------------------------------------------------------------------------------
+
+  /**
+   * A notification (OBE-139): the adapter of `source` reads `message` into its trigger, the caller's look-up finds the
+   * booking it names, and the engine's only reaction is Read order of that booking, through the caller's `readOrder`.
+   * A message read into no trigger, or naming no booking of the source, is dropped and counted (see the file header).
+   */
+  async notification<B extends NotifiedBooking>(
+    context: NotificationContext,
+    source: RowSource,
+    message: unknown,
+    bookings: NotificationBookings<B>,
+  ): Promise<NotificationAnswer> {
+    const routed = routeByRow(this.directory, source);
+    const { notification } = routed.adapter as RegisteredAdapter & EngineCalls;
+    if (typeof notification?.read !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(routed.source.supplier)} has no notification call`);
+    }
+    const trigger = triggerOf(notification.read(message));
+    if (trigger === undefined) {
+      return this.dropNotification(context, routed.source, "unreadable");
+    }
+    const booking = await bookings.find(trigger);
+    if (booking === undefined || booking.row.supplier !== routed.source.supplier) {
+      return this.dropNotification(context, routed.source, "unknown_booking");
+    }
+    await bookings.readOrder(booking);
+    return { kind: "read", bookingId: booking.bookingId };
+  }
+
+  /** Drops a notification: one warning event with the source's count of that reason and ids, nothing of the message. */
+  private dropNotification(
+    context: NotificationContext,
+    source: HookSource,
+    reason: NotificationDropReason,
+  ): NotificationAnswer {
+    const key = `${source.supplier}\u0000${reason}`;
+    const dropped = (this.dropped.get(key) ?? 0) + 1;
+    this.dropped.set(key, dropped);
+    this.logger.warn(
+      {
+        source: source.supplier,
+        supplyId: source.supplyId,
+        reason,
+        dropped,
+        operation: context.operation,
+        requestId: context.requestId,
+      },
+      NOTIFICATION_DROPPED_EVENT,
+    );
+    return { kind: "dropped", reason };
+  }
+
   // ---- Booking actions -------------------------------------------------------------------------------------------
 
   /** A booking action: the source of the booking's row, the action's hook points and the adapter's step. */
@@ -1416,4 +1616,17 @@ function closedPrice(kind: Closing["kind"]): Exclude<OutcomeOf<"price">, "priced
     throw new Error("A closed price answers no offer");
   }
   return outcome;
+}
+
+/**
+ * The trigger an adapter read, as the engine hands it on (OBE-139): a new frozen object with its reference alone, so
+ * nothing else the adapter's reading held reaches the caller; `undefined` when it read none (no object, or no reference
+ * that is a non-empty string).
+ */
+function triggerOf(read: unknown): NotificationTrigger | undefined {
+  if (typeof read !== "object" || read === null) {
+    return undefined;
+  }
+  const { reference } = read as { readonly reference?: unknown };
+  return typeof reference === "string" && reference !== "" ? Object.freeze({ reference }) : undefined;
 }

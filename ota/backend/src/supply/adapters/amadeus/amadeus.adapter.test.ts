@@ -15,10 +15,13 @@
 // The card-fee quote call that the adapter has since OBE-131 has its own tests (card-fee-call.test.ts). Ruling T: with
 // it the adapter's members and its declaration gain `cardFeeQuote` (an expected value that changes by design, an added
 // row).
+// The service request and the notification (OBE-139, step 4): the adapter declares neither, so the engine calls nothing
+// of it for either; its members and its declaration are unchanged.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import type { PinoLogger } from "nestjs-pino";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { PENDING_OPERATIONS } from "../../../common/http/pending-operations";
 import { APP_DIR } from "../../../config";
@@ -32,6 +35,7 @@ import {
   TICKET_PAYMENT,
   type SupplierCapabilities,
 } from "../../interface";
+import { SupplyEngine } from "../../engine/supply-engine";
 import { AMADEUS_CAPABILITIES, AMADEUS_SUPPLIER, AmadeusAdapter } from "./amadeus.adapter";
 import type { AmadeusClient } from "./amadeus.client";
 import { AmadeusCancelOrderCall } from "./cancel-order-call";
@@ -173,6 +177,50 @@ describe("the Amadeus adapter", () => {
 
     expect(adapter.capabilities.findOrder).toBe("queue_and_remark");
     expect(adapter.findOrder).toBeInstanceOf(AmadeusFindOrderCall);
+  });
+
+  it("declares neither the service request nor the notification (OBE-139), so the engine calls nothing of it for either", async () => {
+    const client = {} as unknown as AmadeusClient;
+    const adapter = new AmadeusAdapter(client);
+    expect("serviceRequest" in adapter).toBe(false);
+    expect("notification" in adapter).toBe(false);
+
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [], notOn: [] }), adapter: () => adapter },
+      [],
+      { setContext: vi.fn(), error: vi.fn(), warn: vi.fn() } as unknown as PinoLogger,
+    );
+    const context = {
+      tenantId: "ten_amadeus",
+      environment: "test" as const,
+      operation: "support.serviceRequest",
+      requestId: "req_amadeus",
+      signal: new AbortController().signal,
+      bookingId: "bkg_1",
+    };
+    const order = { supplierOrderRef: "MZQ7KX", ownerOfficeId: null, queuingOfficeId: null };
+    const row = { supplier: AMADEUS_SUPPLIER };
+    // Void by API and refund by request are today's paths, not a service request of the adapter's.
+    for (const kind of ["void", "refund"] as const) {
+      await expect(engine.serviceRequest(context, row, { ...order, kind, step: "quote" })).rejects.toThrow(
+        "has no service request call",
+      );
+    }
+    await expect(
+      engine.serviceRequest(context, row, { ...order, kind: "change", step: "quote" }),
+    ).rejects.toThrow("declares no change request");
+    const find = vi.fn();
+    const readOrder = vi.fn();
+    await expect(
+      engine.notification(
+        { operation: "supply.notification", requestId: "req_amadeus" },
+        row,
+        {},
+        { find, readOrder },
+      ),
+    ).rejects.toThrow("has no notification call");
+    expect(find).not.toHaveBeenCalled();
+    expect(readOrder).not.toHaveBeenCalled();
   });
 
   it("declares upsell and, since OBE-121, has its upsell call on the client", () => {

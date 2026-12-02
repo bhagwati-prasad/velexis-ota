@@ -94,6 +94,24 @@
 // with `offers`, `card`, `currency`, `minorUnits` and `forceClass`, `CardFeeOffer` with `grandTotal`, `CardFeeHint`,
 // `CardFeeQuoteCallResult` with `fee`, the member `cardFeeQuote`, optional, and a moved fare as `refused`.
 //
+// 2026-12-01 (OBE-139; plan key E3-16): two optional members join the calls; no business code calls them yet.
+//   - The service request (`serviceRequest`): `ask` asks the source for a void, a refund or a change of a booking's
+//     order (the operations of the row "Cancel, void, refund, change" of capabilities.ts but `cancel`, which is Cancel
+//     or release). A quote (`quote`) changes nothing at the source and answers `quoted` with the amount, or `refused`;
+//     the request itself (`submit`), which its caller sends only after the OTA confirmed the quote (plan §4.12),
+//     answers `submitted` (the result comes later, by polling), `completed` or `refused`. The engine calls it only
+//     for a kind that the declaration serves by API or by request, and only on an adapter that has the member.
+//   - The notification (`notification`): `read` reads an inbound message of the source into its neutral trigger,
+//     which order it names (our reference, as the order request wrote it) and nothing else. It is pure and never
+//     throws; a message that is not the source's, or names no order, gives none. Such messages may not be
+//     authenticated (plan §4.10), so the engine's only reaction to a trigger is Read order of the booking it names.
+// Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
+// the names `ServiceRequestCall` and its `ask`, `ServiceRequestContext` with `bookingId`, SERVICE_REQUEST_KINDS and
+// SERVICE_REQUEST_STEPS with their types, `ServiceRequestQuery` and its members, `ServiceRequestCallResult` with
+// `amount` (the contract's `Money`) on `quoted` and the public error on `refused`, the steps a quote and a submit may
+// answer, `NotificationCall` and its pure `read`, `NotificationTrigger` with `reference`, and the members
+// `serviceRequest` and `notification`, both optional.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -102,7 +120,7 @@
 import type { components } from "@velexis/api-types";
 import type { AppError } from "@velexis/errors";
 import type { TenantEnvironment } from "../../tenancy/tenant-context";
-import type { SupplierCapabilities } from "./capabilities";
+import type { ServiceOperation, SupplierCapabilities } from "./capabilities";
 import type {
   CabinClass,
   NeutralConfirmedOffer,
@@ -118,6 +136,7 @@ import type {
   PriceOutcome,
   ReadOrderOutcome,
   SearchOutcome,
+  ServiceRequestOutcome,
 } from "./outcomes";
 
 type Schemas = components["schemas"];
@@ -705,6 +724,94 @@ export interface CardFeeQuoteCall {
   send(context: SupplyCallContext, query: CardFeeQuery): Promise<CardFeeQuoteCallResult>;
 }
 
+/** Who asks a service request: the interface's context and the booking whose order it concerns (OBE-139). */
+export interface ServiceRequestContext extends SupplyCallContext {
+  /** `bkg_…`: the booking whose order the request concerns; the call log names it. */
+  readonly bookingId: string;
+}
+
+/**
+ * What a service request asks of the source (OBE-139): the operations of the row "Cancel, void, refund, change" but
+ * `cancel`, which is Cancel or release.
+ */
+export const SERVICE_REQUEST_KINDS = Object.freeze([
+  "void",
+  "refund",
+  "change",
+] as const satisfies readonly ServiceOperation[]);
+export type ServiceRequestKind = (typeof SERVICE_REQUEST_KINDS)[number];
+
+/**
+ * The two steps of a service request: `quote`, which changes nothing at the source, and `submit`, the request itself,
+ * which its caller sends only after the OTA confirmed the quote (plan §4.12).
+ */
+export const SERVICE_REQUEST_STEPS = Object.freeze(["quote", "submit"] as const);
+export type ServiceRequestStep = (typeof SERVICE_REQUEST_STEPS)[number];
+
+/** What a service request asks: the kind and the step, for the booking's order at its source. */
+export interface ServiceRequestQuery {
+  readonly kind: ServiceRequestKind;
+  readonly step: ServiceRequestStep;
+  /** The supplier's reference of the order (`bookings.supplier_order_ref`). */
+  readonly supplierOrderRef: string;
+  /** The booking's offices of the order (`bookings.owner_office_id`, `queuing_office_id`); `null` when unknown. */
+  readonly ownerOfficeId: string | null;
+  readonly queuingOfficeId: string | null;
+}
+
+/**
+ * The answer of a service request (plan §4.1, the row "Service request"). A quote answers `quoted` or `refused` only,
+ * and a submit `submitted`, `completed` or `refused` only: the engine refuses any other answer.
+ */
+export type ServiceRequestCallResult =
+  | {
+      readonly outcome: Extract<ServiceRequestOutcome, "quoted">;
+      /**
+       * The amount of the quote, in the order's currency: what the source would return to the agency for a void or a
+       * refund, or charge it for a change.
+       */
+      readonly amount: Schemas["Money"];
+      readonly call: SupplyCallRecord;
+    }
+  | {
+      /** `submitted`: the source took the request and its result comes later; `completed`: it is done. */
+      readonly outcome: Extract<ServiceRequestOutcome, "submitted" | "completed">;
+      readonly call: SupplyCallRecord;
+    }
+  | {
+      readonly outcome: Extract<ServiceRequestOutcome, "refused">;
+      /** The public error the caller answers. */
+      readonly error: AppError;
+      /** `null` when nothing was sent (the order does not allow it) or no call log row is known for the call. */
+      readonly call: SupplyCallRecord | null;
+    };
+
+/** The service request (OBE-139): one quote or one request of a void, a refund or a change at the source. */
+export interface ServiceRequestCall {
+  ask(context: ServiceRequestContext, query: ServiceRequestQuery): Promise<ServiceRequestCallResult>;
+}
+
+/**
+ * The neutral trigger of an inbound message of a source (OBE-139): which order it names, and nothing else. Whatever
+ * else the message claims (a ticket, an amount, a status) is not read into it.
+ */
+export interface NotificationTrigger {
+  /**
+   * Our reference of the order that the message names, as the order request wrote it in the source's own way; opaque
+   * to the engine, which hands it to its caller's look-up of the booking.
+   */
+  readonly reference: string;
+}
+
+/** The notification (OBE-139): reads an inbound message of the source into its trigger. */
+export interface NotificationCall {
+  /**
+   * Pure: no I/O, no clock, and it never throws. The trigger of `message` (the body as it came), or `undefined` when
+   * the message is not the source's or names no order.
+   */
+  read(message: unknown): NotificationTrigger | undefined;
+}
+
 /** The calls of an adapter, one member per action. */
 export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly search: SearchCall<Prepared>;
@@ -721,6 +828,13 @@ export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly extras?: ExtrasCall | undefined;
   /** The card-fee quote (OBE-131): present when the declaration's `cardFeeQuote` is true, and called only then. */
   readonly cardFeeQuote?: CardFeeQuoteCall | undefined;
+  /**
+   * The service request (OBE-139): optional, and called only for a kind that the declaration's `servicing` serves by
+   * API or by request.
+   */
+  readonly serviceRequest?: ServiceRequestCall | undefined;
+  /** The notification (OBE-139): optional; an adapter without it reads no inbound message. */
+  readonly notification?: NotificationCall | undefined;
 }
 
 /** An adapter: the supplier it serves, its capability declaration, its readers and its calls. */

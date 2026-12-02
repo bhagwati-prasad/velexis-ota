@@ -211,6 +211,11 @@
 // Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change
 // it: the class `AmadeusCardFeeCall`, the files' names, each client error's outcome by `failedPrice`, a moved fare as
 // `refused` and an unreadable fee as `unavailable`, and `cardFeeQuote: true` with the code behind it.
+//
+// Service request and notification (OBE-139; plan key E3-16). The adapter declares neither optional member, so the
+// engine calls it for neither (amadeus.adapter.test.ts). Its declaration is unchanged: `void: api` stays the same-day
+// void of Cancel or release and `refund: request` the request for the staff (bookings/cancellation-mode.ts), neither of
+// them a service request of the adapter's.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";

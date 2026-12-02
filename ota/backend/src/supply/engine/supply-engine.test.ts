@@ -8,6 +8,8 @@
 // whose declaration sells extras ("extras through the engine").
 // 2026-12-01 (OBE-131): the card-fee quote goes to the row's source, runs no hook and answers Price's outcomes ("the
 // card-fee quote through the engine").
+// 2026-12-01 (OBE-139): the service request, with its observing hooks and the missing-operation answer, and
+// `notification-triggers-read-only` ("Service request through the engine", and the notification's describe).
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -19,8 +21,11 @@ import {
   type ExtrasPriceQuery,
   type CardFeeQuery,
   type NeutralOffer,
+  type NotificationTrigger,
   type PriceQuery,
+  type ReadOrderQuery,
   type SearchQuery,
+  type ServiceRequestQuery,
   type SupplyAction,
   type UpsellQuery,
 } from "../interface";
@@ -51,8 +56,10 @@ import { UnknownSourceError, type SourceDirectory } from "./routing";
 import {
   DEFAULT_SEARCH_DEADLINE_MS,
   HOOK_FAILED_EVENT,
+  NOTIFICATION_DROPPED_EVENT,
   searchFailureOf,
   SupplyEngine,
+  type NotifiedBooking,
   type SearchAnswer,
   type SearchSourceAnswer,
 } from "./supply-engine";
@@ -2231,5 +2238,457 @@ describe("the card-fee quote through the engine [OBE-131]", () => {
     expect(seen).not.toHaveBeenCalled();
     expect(h.logger.error).not.toHaveBeenCalled();
     expect(h.b.callsOf("cardFeeQuote.send")).toHaveLength(1);
+  });
+});
+
+// ---- Service request (OBE-139) ---------------------------------------------------------------------------------------
+
+describe("Service request through the engine [OBE-139]", () => {
+  const ORDER = Object.freeze({
+    supplierOrderRef: "fake-order-9",
+    ownerOfficeId: "NCE1A0955",
+    queuingOfficeId: null,
+  });
+  const ask = (
+    step: ServiceRequestQuery["step"],
+    kind: ServiceRequestQuery["kind"] = "refund",
+  ): ServiceRequestQuery => Object.freeze({ ...ORDER, kind, step });
+  const serviceContext = () => ({
+    ...fakeCallContext({ operation: "support.serviceRequest" }),
+    bookingId: "bkg_1",
+  });
+
+  it("goes to the row's source only and answers each of the four outcomes of the adapter as it came", async () => {
+    const amount = { amount: "120.50", currency: "EUR" };
+    const error = new AppError("SUPPLIER_REJECTED");
+    const cases = [
+      { query: ask("quote", "refund"), step: { outcome: "quoted" as const, amount } },
+      { query: ask("submit", "refund"), step: { outcome: "submitted" as const } },
+      { query: ask("submit", "void"), step: { outcome: "completed" as const } },
+      { query: ask("quote", "change"), step: { outcome: "refused" as const, error, sent: false } },
+      { query: ask("submit", "change"), step: { outcome: "refused" as const, error } },
+    ];
+    for (const { query, step } of cases) {
+      const h = harness();
+      h.b.scriptServiceRequest(step);
+      const context = serviceContext();
+      const answer = await h.engine.serviceRequest(context, { supplier: B }, query);
+      expect(answer.outcome).toBe(step.outcome);
+      if (answer.outcome === "quoted") {
+        expect(answer.amount).toEqual(amount);
+      }
+      if (answer.outcome === "refused") {
+        expect(answer.error).toBe(error);
+        expect(answer.call).toEqual("sent" in step ? null : { supplierRequestId: null, durationMs: 0 });
+      }
+      expect(h.a.calls).toEqual([]);
+      expect(h.b.calls).toEqual([
+        { action: "serviceRequest.ask", context, query, outcome: step.outcome, aborted: false },
+      ]);
+    }
+  });
+
+  it("refuses a row without a known source before any hook and any call (unknown-source-refused)", async () => {
+    const seen = vi.fn();
+    const h = harness([
+      { name: "seen", hook: "pre-action", action: "serviceRequest", run: seen },
+      { name: "seen", hook: "post-action", action: "serviceRequest", run: seen },
+    ]);
+    for (const supplier of [null, undefined, "", "amadeus"]) {
+      await expect(
+        h.engine.serviceRequest(serviceContext(), { supplier }, ask("submit")),
+      ).rejects.toBeInstanceOf(UnknownSourceError);
+    }
+    expect(seen).not.toHaveBeenCalled();
+    expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+  });
+
+  it("never calls an adapter that does not declare the kind, nor one without the call: the missing-operation answer", async () => {
+    const seen = vi.fn();
+    const bindings: HookBinding[] = [
+      { name: "seen", hook: "pre-action", action: "serviceRequest", run: seen },
+      { name: "seen", hook: "post-action", action: "serviceRequest", run: seen },
+    ];
+    // A kind declared `none` is refused before any hook and any call; `request` and `api` are served.
+    const none = harness(bindings);
+    none.b.scriptCapabilities({
+      servicing: { cancel: "api", void: "none", refund: "request", change: "api" },
+    });
+    for (const step of ["quote", "submit"] as const) {
+      await expect(
+        none.engine.serviceRequest(serviceContext(), { supplier: B }, ask(step, "void")),
+      ).rejects.toThrow('The adapter of "fake-b" declares no void request');
+    }
+    // `cancel` is Cancel or release, never a service request, whatever the declaration says of it.
+    await expect(
+      none.engine.serviceRequest(
+        serviceContext(),
+        { supplier: B },
+        { ...ask("submit"), kind: "cancel" as never },
+      ),
+    ).rejects.toThrow("declares no cancel request");
+    expect(seen).not.toHaveBeenCalled();
+    expect(none.b.calls).toEqual([]);
+    expect(
+      (await none.engine.serviceRequest(serviceContext(), { supplier: B }, ask("submit", "refund"))).outcome,
+    ).toBe("completed");
+    expect(
+      (await none.engine.serviceRequest(serviceContext(), { supplier: B }, ask("quote", "change"))).outcome,
+    ).toBe("quoted");
+    expect(none.b.callsOf("serviceRequest.ask")).toHaveLength(2);
+
+    // An adapter without the call is never called, whatever it declares: the Amadeus adapter's case (step 4).
+    const without = harness(bindings);
+    seen.mockClear();
+    (without.b as { serviceRequest?: unknown }).serviceRequest = undefined;
+    await expect(
+      without.engine.serviceRequest(serviceContext(), { supplier: B }, ask("quote")),
+    ).rejects.toThrow('The adapter of "fake-b" has no service request call');
+    const bare = { supplier: A, capabilities: without.a.capabilities };
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [], notOn: [] }), adapter: () => bare },
+      bindings,
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    await expect(engine.serviceRequest(serviceContext(), { supplier: A }, ask("submit"))).rejects.toThrow(
+      "has no service request call",
+    );
+    expect(seen).not.toHaveBeenCalled();
+    expect(without.b.calls).toEqual([]);
+  });
+
+  it("refuses a step other than quote and submit before any hook and any call: it never reaches the source", async () => {
+    const seen = vi.fn();
+    const h = harness([
+      { name: "seen", hook: "pre-action", action: "serviceRequest", run: seen },
+      { name: "seen", hook: "post-action", action: "serviceRequest", run: seen },
+    ]);
+    for (const step of ["request", "", "toString", undefined, null]) {
+      await expect(
+        h.engine.serviceRequest(serviceContext(), { supplier: B }, { ...ask("quote"), step: step as never }),
+      ).rejects.toThrow(`A service request has no step ${String(step)}`);
+    }
+    expect(seen).not.toHaveBeenCalled();
+    expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+  });
+
+  it("refuses an answer outside the row's set, and one its step may not give: a quote never submits", async () => {
+    const outside = harness();
+    vi.spyOn(outside.b.serviceRequest, "ask").mockResolvedValueOnce({ outcome: "cancelled" } as never);
+    await expect(
+      outside.engine.serviceRequest(serviceContext(), { supplier: B }, ask("submit")),
+    ).rejects.toThrow("answered no submit outcome");
+    for (const outcome of ["submitted", "completed"] as const) {
+      const h = harness();
+      h.b.scriptServiceRequest({ outcome });
+      await expect(h.engine.serviceRequest(serviceContext(), { supplier: B }, ask("quote"))).rejects.toThrow(
+        'The service request call of "fake-b" answered no quote outcome',
+      );
+    }
+    const quotedOnSubmit = harness();
+    quotedOnSubmit.b.scriptServiceRequest({ outcome: "quoted" });
+    await expect(
+      quotedOnSubmit.engine.serviceRequest(serviceContext(), { supplier: B }, ask("submit")),
+    ).rejects.toThrow("answered no submit outcome");
+  });
+
+  it("lets its hooks observe the query and the outcome, read-only, and applies nothing they return", async () => {
+    const inputs: unknown[] = [];
+    const h = harness([
+      {
+        name: "pre",
+        hook: "pre-action",
+        action: "serviceRequest",
+        run: (input) => {
+          inputs.push(input);
+          return { refuse: new AppError("SERVICE_UNAVAILABLE") } as never;
+        },
+      },
+      {
+        name: "post",
+        hook: "post-action",
+        action: "serviceRequest",
+        run: (input) => {
+          inputs.push(input);
+          return { outcome: "refused", amount: { amount: "1.00", currency: "EUR" } } as never;
+        },
+      },
+    ]);
+    h.b.scriptServiceRequest({ outcome: "quoted", amount: { amount: "120.50", currency: "EUR" } });
+    // A writable query: the hooks get a frozen copy of it, never the query itself.
+    const query: ServiceRequestQuery = { ...ask("quote") };
+    const answer = await h.engine.serviceRequest(serviceContext(), { supplier: B, supplyId: "sup_b" }, query);
+    expect(answer).toEqual({
+      outcome: "quoted",
+      amount: { amount: "120.50", currency: "EUR" },
+      call: { supplierRequestId: null, durationMs: 0 },
+    });
+    expect(h.b.callsOf("serviceRequest.ask")).toHaveLength(1);
+    const call = {
+      tenantId: "ten_fake",
+      environment: "test",
+      operation: "support.serviceRequest",
+      requestId: "req_fake",
+    };
+    expect(inputs).toEqual([
+      { call, action: "serviceRequest", source: { supplier: B, supplyId: "sup_b" }, request: query },
+      {
+        call,
+        action: "serviceRequest",
+        source: { supplier: B, supplyId: "sup_b" },
+        request: query,
+        outcome: "quoted",
+      },
+    ]);
+    expect(inputs.every((input) => Object.isFrozen(input))).toBe(true);
+    for (const input of inputs as Array<{ request: unknown }>) {
+      expect(input.request).not.toBe(query);
+      expect(Object.isFrozen(input.request)).toBe(true);
+    }
+    expect(Object.isFrozen(query)).toBe(false);
+    expect(h.b.callsOf("serviceRequest.ask")[0]?.query).toBe(query);
+    expect(h.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("goes on when a hook fails (hook-failure-never-blocks-servicing): one supply.hook_failed event, no payload", async () => {
+    for (const hook of ["pre-action", "post-action"] as const) {
+      const after = vi.fn();
+      const h = harness([
+        failing(hook, "serviceRequest"),
+        { name: "after", hook, action: "serviceRequest", run: after },
+      ]);
+      h.b.scriptServiceRequest({ outcome: "submitted" });
+      const answer = await h.engine.serviceRequest(serviceContext(), { supplier: B }, ask("submit"));
+      expect(answer.outcome, hook).toBe("submitted");
+      expect(h.b.callsOf("serviceRequest.ask")).toHaveLength(1);
+      expect(after).toHaveBeenCalledOnce();
+      expectOneEvent(h.logger, hookFailed(hook, "serviceRequest", B, false, "support.serviceRequest"));
+    }
+  });
+});
+
+// ---- Notification (OBE-139) ------------------------------------------------------------------------------------------
+
+describe("notification-triggers-read-only [OBE-139]", () => {
+  /** The order of the booking a notification names, as the booking sync would read it. */
+  const READ_QUERY: ReadOrderQuery = Object.freeze({
+    supplierOrderRef: "fake-order-9",
+    ownerOfficeId: null,
+    queuingOfficeId: null,
+    include: [],
+    fareRules: [],
+  });
+  const CLAIMS = Object.freeze({
+    status: "TICKETED",
+    ticketNumber: "1259876543210",
+    amount: AMOUNT,
+    currency: "EUR",
+    paid: true,
+  });
+  const notificationContext = () => ({ operation: "supply.notification", requestId: "req_notification" });
+
+  type Booking = NotifiedBooking & { readonly query: ReadOrderQuery };
+
+  /**
+   * The caller's side: its look-up of a booking by our reference, its one reaction (Read order of the booking, through
+   * the engine), and every write a caller could make, each a spy that the engine must never call.
+   */
+  function caller(h: ReturnType<typeof harness>, bookings: Readonly<Record<string, Booking>>) {
+    const writes = {
+      updateBooking: vi.fn(),
+      recordPayment: vi.fn(),
+      issueTickets: vi.fn(),
+      storeMessage: vi.fn(),
+    };
+    const find = vi.fn((trigger: NotificationTrigger) => Promise.resolve(bookings[trigger.reference]));
+    const readOrder = vi.fn(async (booking: Booking) => {
+      await h.engine.readOrder(
+        {
+          ...fakeCallContext({ operation: "supply.notification" }),
+          bookingId: booking.bookingId,
+          priority: "background",
+        },
+        booking.row,
+        booking.query,
+      );
+    });
+    return { find, readOrder, writes, port: { find, readOrder, ...writes } };
+  }
+
+  const booking = (supplier = B): Booking =>
+    Object.freeze({
+      bookingId: "bkg_1",
+      row: Object.freeze({ supplier, supplyId: "sup_b" }),
+      query: READ_QUERY,
+    });
+
+  it("a message that claims a ticket, an amount and a payment leads to one Read order of its booking, and no other write", async () => {
+    const h = harness();
+    const known = booking();
+    const side = caller(h, { VXK7M2Q9: known });
+    const message = h.b.notificationOf("VXK7M2Q9", CLAIMS);
+
+    const answer = await h.engine.notification(notificationContext(), { supplier: B }, message, side.port);
+
+    expect(answer).toEqual({ kind: "read", bookingId: "bkg_1" });
+    // The look-up gets the trigger alone: the reference, frozen, nothing the message claims.
+    expect(side.find).toHaveBeenCalledOnce();
+    const [trigger] = side.find.mock.calls[0] as [NotificationTrigger];
+    expect(trigger).toStrictEqual({ reference: "VXK7M2Q9" });
+    expect(Object.isFrozen(trigger)).toBe(true);
+    // The one reaction: Read order of that booking, once, at its source.
+    expect(side.readOrder).toHaveBeenCalledExactlyOnceWith(known);
+    expect(h.b.calls.map(({ action }) => action)).toEqual(["notification.read", "readOrder.read"]);
+    expect(h.b.callsOf("readOrder.read")[0]?.query).toBe(READ_QUERY);
+    expect([...h.a.calls, ...h.off.calls]).toEqual([]);
+    // No other write, and the message reaches no log.
+    for (const write of Object.values(side.writes)) {
+      expect(write).not.toHaveBeenCalled();
+    }
+    for (const level of [h.logger.error, h.logger.warn, h.logger.info, h.logger.debug]) {
+      expect(level).not.toHaveBeenCalled();
+    }
+  });
+
+  it("drops and counts a message that names no known booking: nothing is read, and the log holds counts and ids only", async () => {
+    const h = harness();
+    const side = caller(h, {});
+    for (const dropped of [1, 2]) {
+      const answer = await h.engine.notification(
+        notificationContext(),
+        { supplier: B },
+        h.b.notificationOf("UNKNOWN42", CLAIMS),
+        side.port,
+      );
+      expect(answer).toEqual({ kind: "dropped", reason: "unknown_booking" });
+      expect(h.logger.warn).toHaveBeenLastCalledWith(
+        {
+          source: B,
+          supplyId: null,
+          reason: "unknown_booking",
+          dropped,
+          operation: "supply.notification",
+          requestId: "req_notification",
+        },
+        NOTIFICATION_DROPPED_EVENT,
+      );
+    }
+    // Each source counts its own drops.
+    await h.engine.notification(
+      notificationContext(),
+      { supplier: A },
+      h.a.notificationOf("UNKNOWN42"),
+      side.port,
+    );
+    expect(h.logger.warn).toHaveBeenLastCalledWith(
+      expect.objectContaining({ source: A, reason: "unknown_booking", dropped: 1 }),
+      NOTIFICATION_DROPPED_EVENT,
+    );
+    expect(side.find).toHaveBeenCalledTimes(3);
+    expect(side.readOrder).not.toHaveBeenCalled();
+    expect(h.b.callsOf("readOrder.read")).toEqual([]);
+    for (const write of Object.values(side.writes)) {
+      expect(write).not.toHaveBeenCalled();
+    }
+    const written = JSON.stringify(h.logger.warn.mock.calls);
+    for (const word of ["UNKNOWN42", CLAIMS.ticketNumber, AMOUNT, "TICKETED"]) {
+      expect(written).not.toContain(word);
+    }
+    expect(h.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("drops a message it cannot read without looking anything up, and counts it apart", async () => {
+    const h = harness();
+    const side = caller(h, { VXK7M2Q9: booking() });
+    const unreadable = [
+      h.a.notificationOf("VXK7M2Q9", CLAIMS), // another source's message
+      { ...h.b.notificationOf("VXK7M2Q9"), reference: "" },
+      null,
+      "VXK7M2Q9",
+      {},
+    ];
+    for (const [index, message] of unreadable.entries()) {
+      const answer = await h.engine.notification(notificationContext(), { supplier: B }, message, side.port);
+      expect(answer).toEqual({ kind: "dropped", reason: "unreadable" });
+      expect(h.logger.warn).toHaveBeenLastCalledWith(
+        expect.objectContaining({ source: B, reason: "unreadable", dropped: index + 1 }),
+        NOTIFICATION_DROPPED_EVENT,
+      );
+    }
+    expect(side.find).not.toHaveBeenCalled();
+    expect(side.readOrder).not.toHaveBeenCalled();
+    expect(h.b.callsOf("notification.read")).toHaveLength(unreadable.length);
+    expect(h.b.callsOf("readOrder.read")).toEqual([]);
+    // The same source's drops of the other reason have their own count, which starts at one.
+    expect(
+      await h.engine.notification(
+        notificationContext(),
+        { supplier: B },
+        h.b.notificationOf("UNKNOWN42"),
+        side.port,
+      ),
+    ).toEqual({ kind: "dropped", reason: "unknown_booking" });
+    expect(h.logger.warn).toHaveBeenLastCalledWith(
+      expect.objectContaining({ source: B, reason: "unknown_booking", dropped: 1 }),
+      NOTIFICATION_DROPPED_EVENT,
+    );
+  });
+
+  it("drops a booking of another source: a source's message reads only its own bookings", async () => {
+    const h = harness();
+    const side = caller(h, { VXK7M2Q9: booking(A) });
+    const answer = await h.engine.notification(
+      notificationContext(),
+      { supplier: B },
+      h.b.notificationOf("VXK7M2Q9"),
+      side.port,
+    );
+    expect(answer).toEqual({ kind: "dropped", reason: "unknown_booking" });
+    expect(side.readOrder).not.toHaveBeenCalled();
+    expect([...h.a.calls, ...h.b.callsOf("readOrder.read")]).toEqual([]);
+  });
+
+  it("hands the look-up the reference alone, whatever else the adapter's reading holds", async () => {
+    const h = harness();
+    const side = caller(h, { VXK7M2Q9: booking() });
+    vi.spyOn(h.b.notification, "read")
+      .mockReturnValueOnce({ reference: "VXK7M2Q9", ...CLAIMS } as never)
+      .mockReturnValueOnce({ reference: 42 } as never)
+      .mockReturnValueOnce({ reference: "" } as never)
+      .mockReturnValueOnce("VXK7M2Q9" as never);
+    const first = await h.engine.notification(notificationContext(), { supplier: B }, {}, side.port);
+    expect(first).toEqual({ kind: "read", bookingId: "bkg_1" });
+    expect(side.find.mock.calls[0]?.[0]).toStrictEqual({ reference: "VXK7M2Q9" });
+    for (let more = 0; more < 3; more += 1) {
+      expect(await h.engine.notification(notificationContext(), { supplier: B }, {}, side.port)).toEqual({
+        kind: "dropped",
+        reason: "unreadable",
+      });
+    }
+    expect(side.find).toHaveBeenCalledOnce();
+    expect(side.readOrder).toHaveBeenCalledOnce();
+  });
+
+  it("refuses an unknown source and an adapter without the call before reading anything: the missing-operation answer", async () => {
+    const h = harness();
+    const side = caller(h, { VXK7M2Q9: booking() });
+    for (const supplier of [null, undefined, "", "amadeus"]) {
+      await expect(
+        h.engine.notification(notificationContext(), { supplier }, h.b.notificationOf("VXK7M2Q9"), side.port),
+      ).rejects.toBeInstanceOf(UnknownSourceError);
+    }
+    (h.b as { notification?: unknown }).notification = undefined;
+    await expect(
+      h.engine.notification(
+        notificationContext(),
+        { supplier: B },
+        h.b.notificationOf("VXK7M2Q9"),
+        side.port,
+      ),
+    ).rejects.toThrow('The adapter of "fake-b" has no notification call');
+    expect(side.find).not.toHaveBeenCalled();
+    expect(side.readOrder).not.toHaveBeenCalled();
+    expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+    expect(h.logger.warn).not.toHaveBeenCalled();
   });
 });

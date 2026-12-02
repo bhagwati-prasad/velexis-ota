@@ -426,6 +426,94 @@ describe("the fake adapter", () => {
       ],
     );
   });
+
+  it("answers the service request steps it is scripted, in order, else quoted for a quote and completed for a submit (OBE-139)", async () => {
+    // Declared `none`, it keeps its member: the flow asks the declaration, not the member.
+    const adapter = new FakeAdapter({
+      capabilities: { servicing: { cancel: "api", void: "none", refund: "none", change: "none" } },
+    });
+    expect(typeof adapter.serviceRequest.ask).toBe("function");
+    const context = { ...fakeCallContext({ operation: "support.serviceRequest" }), bookingId: "bkg_1" };
+    const order = { supplierOrderRef: "fake-order-1", ownerOfficeId: null, queuingOfficeId: null };
+    const quote = { ...order, kind: "refund" as const, step: "quote" as const };
+    const submit = { ...order, kind: "refund" as const, step: "submit" as const };
+    const refusal = new AppError("SUPPLIER_REJECTED");
+    adapter.scriptServiceRequest(
+      { outcome: "quoted", amount: { amount: "80.00", currency: "EUR" } },
+      { outcome: "submitted" },
+      { outcome: "refused", error: refusal, sent: false },
+      { outcome: "refused" },
+    );
+    const call = { supplierRequestId: null, durationMs: 0 };
+
+    expect(await adapter.serviceRequest.ask(context, quote)).toEqual({
+      outcome: "quoted",
+      amount: { amount: "80.00", currency: "EUR" },
+      call,
+    });
+    expect(await adapter.serviceRequest.ask(context, submit)).toEqual({ outcome: "submitted", call });
+    expect(await adapter.serviceRequest.ask(context, submit)).toEqual({
+      outcome: "refused",
+      error: refusal,
+      call: null,
+    });
+    expect(await adapter.serviceRequest.ask(context, submit)).toMatchObject({
+      outcome: "refused",
+      error: { code: "SUPPLIER_REJECTED" },
+      call,
+    });
+    expect(await adapter.serviceRequest.ask(context, quote)).toEqual({
+      outcome: "quoted",
+      amount: { amount: "0.00", currency: "EUR" },
+      call,
+    });
+    expect(await adapter.serviceRequest.ask(context, submit)).toEqual({ outcome: "completed", call });
+    expect(adapter.callsOf("serviceRequest.ask").map((sent) => [sent.outcome, sent.query.step])).toEqual([
+      ["quoted", "quote"],
+      ["submitted", "submit"],
+      ["refused", "submit"],
+      ["refused", "submit"],
+      ["quoted", "quote"],
+      ["completed", "submit"],
+    ]);
+    expect(adapter.callsOf("serviceRequest.ask").every((sent) => sent.context === context)).toBe(true);
+  });
+
+  it("reads its own notifications into their reference alone, and no other message (OBE-139)", () => {
+    const adapter = new FakeAdapter();
+    const other = new FakeAdapter({ supplier: "fake-other" });
+    const message = adapter.notificationOf("VXK7M2Q9", { status: "TICKETED", amount: "1.00" });
+    expect(message).toEqual({
+      status: "TICKETED",
+      amount: "1.00",
+      supplier: FAKE_SUPPLIER,
+      reference: "VXK7M2Q9",
+    });
+
+    expect(adapter.notification.read(message)).toStrictEqual({ reference: "VXK7M2Q9" });
+    // A claim cannot pass for the fake's own supplier or reference.
+    expect(adapter.notificationOf("VXK7M2Q9", { supplier: "fake-other", reference: "OTHER" })).toMatchObject({
+      supplier: FAKE_SUPPLIER,
+      reference: "VXK7M2Q9",
+    });
+    for (const unread of [
+      other.notificationOf("VXK7M2Q9"),
+      { supplier: FAKE_SUPPLIER, reference: "" },
+      null,
+      "x",
+      [],
+    ]) {
+      expect(adapter.notification.read(unread)).toBeUndefined();
+    }
+    expect(adapter.callsOf("notification.read").map(({ trigger }) => trigger)).toEqual([
+      { reference: "VXK7M2Q9" },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
 });
 
 describe("the fake's card-fee quote (OBE-131)", () => {
