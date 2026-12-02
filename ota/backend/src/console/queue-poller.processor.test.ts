@@ -17,6 +17,7 @@ import type { TenantTx } from "../tenancy/tenant-tx";
 import { pollTargets, QUEUE_POLL_MAX, QUEUES_POLL_JOB, QueuePollerProcessor } from "./queue-poller.processor";
 import type { QueueKey, QueueSnapshotRecord, QueueSnapshotsRepository } from "./queue-snapshots.repository";
 import { QUEUE_POLL_OPERATION } from "./queues.service";
+import type { PlatformCache } from "../tenancy/platform-cache";
 
 const TENANT: PlatformTenant = Object.freeze({
   id: "ten_01JALPHA0000000000000000AA",
@@ -92,6 +93,8 @@ function poller(
     new AmadeusToolCalls(
       { listQueue } as unknown as AmadeusClient,
       resolver as unknown as ConnectionResolver,
+      // The own-account guard's registry read (OBE-149): the poller never asks it.
+      {} as PlatformCache,
     ),
     { run: (work: (trx: unknown) => Promise<unknown>) => work({}) } as unknown as TenantTx,
     {

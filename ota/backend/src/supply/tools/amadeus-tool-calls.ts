@@ -16,19 +16,31 @@
 // Besides the calls, `tenantOffices` answers the tenant's connection and the offices whose orders and queues are its
 // own (`ConnectionResolver.tenantOffices`), for the raw order and queue reads and the PNR lookup and import.
 //
-// The own-account guard is one method, `ownAccount`: whether the tenant's Amadeus connection of the environment is its
-// own and `active`, as `ConnectionResolver.resolve()` without an order office reports it (the credential source
-// `tenant`). A `velexis` connection, no connection and one that is not `active` (the resolver's
-// `424 SUPPLIER_NOT_CONFIGURED`) are not; a `503` (the platform tables cannot be read) is thrown. The gate of the 15
-// Amadeus tool operations (console/amadeus-tools.guard.ts, OBE-106) and `ConsoleTenant.supplierTools`
-// (identity/staff/staff-auth.service.ts `toConsoleTenant`, through `AmadeusTools.supplierTools`) call it, so the two
-// always agree. It stays on; OBE-149 re-keys it to supply sources.
+// The own-account guard is one method, `ownAccount`: whether the OTA has its own active Amadeus source in the
+// environment. Since OBE-149 (multi-supplier plan §4.7 and §4.8, plan key OS-04, its second part; ADR-0030 items 6, 18
+// and 21) it reads the supply registry of OBE-146, not the connection's `credentialSource`:
+// `PlatformCache.supplyOf(tenantId, environment, "amadeus")` must answer the OTA's own row (credential source
+// `tenant`) with its own supply source (credential source `tenant`, of this OTA), and that row must serve
+// (`supplyRefusal(supply, "serve")` is `null`: the row is `active`), whether or not the source sells now. So a stop or a
+// switched-off source stops sales, not the tools of the OTA's own account, and the OTAs that held the tools before
+// still hold them (the serving rule, today's rule). The registry's `sources` (SupplyRegistry) list only the sources
+// that sell and carry no credential source, so the guard does not read them. A `velexis` row, no row, a row that is
+// not `active`, and an own row without its own source are refused; a `503` (the platform tables cannot be read) is
+// thrown. Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may
+// change it: the serving rule for the guard (the block's note of 2026-12-01), that an own row whose source is missing
+// or not its own is refused, and the function's name `ownAmadeusSource`. The gate of the Amadeus tools (console/amadeus-tools.guard.ts, OBE-106: the 15
+// tool operations and, since OBE-149, the PNR lookup), the raw offers of a console flights.price
+// (shopping/priced-offers.service.ts) and `ConsoleTenant.supplierTools` (identity/staff/staff-auth.service.ts
+// `toConsoleTenant`, through `AmadeusTools.supplierTools`) all ask it, so they always agree. The tools' connection
+// follows it: the client and `tenantOffices` resolve the same `platform.supplier_connections` row (one Amadeus row per
+// tenant and environment), and the client's selling rule still refuses a new sale (a raw search or price) of a source
+// that does not sell with `424 SUPPLIER_NOT_CONFIGURED` (OBE-146).
 //
-// The guard covers the console's calls only, and this class refuses nothing by itself: the gate decides for its 15
-// operations; the worker's `queues.poll` keeps polling for every OTA (`pollQueue`); and
-// console.bookings.findByRecordLocator, which shares the call of `pnrOrdersByReference`, stays served for every OTA
-// until OBE-149 refuses it (OBE-138's note of 2026-11-25, the part it builds, accepted with the owner's go for wave 76
-// on 2026-11-30). The class keeps one Amadeus connection per tenant and environment: serving an OTA's own connection
+// The guard covers the console's calls only, and this class refuses nothing by itself: the gate decides for its
+// operations, the pricing service for raw offers; the worker's `queues.poll` keeps polling for every OTA
+// (`pollQueue`); and console.bookings.findByRecordLocator, which shares the call of `pnrOrdersByReference`, is refused
+// by the gate since OBE-149 (the lead's ruling S14, the part this task builds; accepted with the owner's go for wave 78
+// on 2026-12-01). The class keeps one Amadeus connection per tenant and environment: serving an OTA's own connection
 // beside Velexis's is OBE-216 (M8).
 //
 // What the tool files, the gate and staff-auth.service.ts need of the adapter's types, limits and error marks comes
@@ -45,34 +57,48 @@
 // the class's name and file, the names of its twelve methods and of `ownAccount`, `tenantOffices` as a member of the
 // class, and the re-exports. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 import { Injectable } from "@nestjs/common";
-import { isAppError } from "@velexis/errors";
+import { PlatformCache } from "../../tenancy/platform-cache";
 import type { AmadeusEnvironment } from "../../tenancy/platform-read.repository";
+import { supplyRefusal, type PlatformSupply } from "../../tenancy/platform-read.types";
 import { AmadeusClient } from "../adapters/amadeus/amadeus.client";
+import { AMADEUS_SUPPLIER } from "../adapters/amadeus/supplier";
 import { ConnectionResolver, type TenantOffices } from "../adapters/amadeus/connection-resolver";
+
+/**
+ * The own-account rule (see the file header) on what the supply registry holds of the tenant's Amadeus row: the
+ * OTA's own row (`tenant`) with its own source, and the row serves (`active`), whatever the switches and the stop.
+ * `supply` is `PlatformCache.supplyOf(tenantId, environment, "amadeus")` (`ownAccount`), which answers the Amadeus row
+ * only, so the rule compares no supplier's name.
+ */
+export function ownAmadeusSource(supply: PlatformSupply | null, tenantId: string): boolean {
+  return (
+    supply !== null &&
+    supply.row.tenantId === tenantId &&
+    supply.row.credentialSource === "tenant" &&
+    supply.source !== null &&
+    supply.source.credentialSource === "tenant" &&
+    supply.source.tenantId === tenantId &&
+    supplyRefusal(supply, "serve") === null
+  );
+}
 
 @Injectable()
 export class AmadeusToolCalls {
   constructor(
     private readonly client: AmadeusClient,
     private readonly resolver: ConnectionResolver,
+    private readonly cache: PlatformCache,
   ) {}
 
   // ---- The own-account guard and the tenant's offices ---------------------------------------------------------------
 
   /**
-   * Whether the tenant's Amadeus connection of `environment` is its own and `active` (see the file header): `resolve`
-   * without an order office answers the credential source `tenant`. `false` for the resolver's
-   * `424 SUPPLIER_NOT_CONFIGURED`; every other error (a `503`) is thrown.
+   * Whether the OTA `tenantId` has its own active Amadeus source in `environment` (see the file header):
+   * `PlatformCache.supplyOf` answers its own row with its own source, and the row serves (`ownAmadeusSource`). A
+   * platform that cannot be read rejects (`503`).
    */
   async ownAccount(tenantId: string, environment: AmadeusEnvironment): Promise<boolean> {
-    try {
-      return (await this.resolver.resolve(tenantId, environment)).credentialSource === "tenant";
-    } catch (error) {
-      if (isAppError(error) && error.code === "SUPPLIER_NOT_CONFIGURED") {
-        return false;
-      }
-      throw error;
-    }
+    return ownAmadeusSource(await this.cache.supplyOf(tenantId, environment, AMADEUS_SUPPLIER), tenantId);
   }
 
   /**
@@ -143,7 +169,7 @@ export class AmadeusToolCalls {
 
   /**
    * Get Flight Order By Record Locator of console.bookings.findByRecordLocator and console.bookings.import (one call
-   * line, served for every OTA until OBE-149; see the file header).
+   * line; both behind the gate since OBE-149, see the file header).
    */
   pnrOrdersByReference(
     ...call: Parameters<AmadeusClient["getFlightOrderByReference"]>

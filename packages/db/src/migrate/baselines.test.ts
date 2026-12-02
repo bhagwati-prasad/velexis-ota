@@ -153,6 +153,9 @@ describe("the baseline migrations", () => {
               // The table booking_supplier_orders (OBE-168): one row per supplier order of a booking whose source is
               // paid from a supplier balance.
               ["0011_add_booking_supplier_orders", "numbered", "expand", false],
+              // The supply id of each supplier call (OBE-149): supplier_requests.supply_id, the console's supplier log
+              // listing the OTA's own sources.
+              ["0012_add_supplier_request_supply_id", "numbered", "expand", false],
             ]
           : []),
       ]);

@@ -9,7 +9,17 @@
 //   console.queues.list, .listSnapshots    queues.controller.ts
 //   console.bookings.import                console-bookings.controller.ts
 //
-// The rule is one call: `ConnectionResolver.resolve(tenant, environment)` without an order office must answer the
+// Since OBE-149 (the lead's ruling S14, the part this task builds; accepted with the owner's go for wave 78 on
+// 2026-12-01) the gate also sits on the PNR lookup, console.bookings.findByRecordLocator (console-bookings.controller.ts),
+// which returns the Amadeus order verbatim (multi-supplier plan §4.7): it is not one of the 15 (`AMADEUS_TOOL_OPERATIONS`
+// lists those), but is answered alike. Raw `amadeusFlightOffers` in a console flights.price get the same refusal from
+// the pricing service (shopping/priced-offers.service.ts, `AmadeusTools.assertOpen`), where the body is read. Proposed
+// (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it: the
+// lookup refused by this gate (after the global guards and before validation, with the gate's `denied` staff action
+// `bookings.findByRecordLocator` and its message), and the raw offers' refusal in the pricing service.
+//
+// OBE-106's rule was one call (re-keyed by OBE-149, the note of 2026-12-01 below):
+// `ConnectionResolver.resolve(tenant, environment)` without an order office must answer the
 // credential source `tenant` (the OTA's own credentials, OBE-079). A `velexis` connection (the OTA on the Velexis
 // account), no connection and a connection that is not `active` (the resolver's `424 SUPPLIER_NOT_CONFIGURED`, with its
 // reason as the cause) are refused, so for these operations the resolver's `424` becomes this `403`; a `503` (the
@@ -38,14 +48,18 @@
 // request validation, the console credentials that reach it on the four `501` routes, the `denied` row of a bound
 // refusal, and the refusal's message.
 //
-// The tenant's other console operations are not affected: console.bookings.findByRecordLocator and
-// console.bookings.retrieve are not among the 15 (phase G closes them: OBE-149, OBE-152), and the queue poller
-// (`queues.poll`, a worker job) keeps storing the snapshots of every OTA's monitored queues.
+// The tenant's other console operations are not affected: console.bookings.retrieve is not gated (phase G closes it:
+// OBE-152), and the queue poller (`queues.poll`, a worker job) keeps storing the snapshots of every OTA's monitored
+// queues.
 //
 // 2026-11-30 (OBE-138): the rule's one call is the own-account guard of the Amadeus tools class
 // (src/supply/tools/amadeus-tool-calls.ts, `AmadeusToolCalls.ownAccount`), which asks the resolver as above and answers
 // as above; `AmadeusTools.open` asks it, so the gate and `supplierTools` still agree, and this file imports nothing
-// from the adapter folder (X-060). OBE-149 re-keys the guard to supply sources.
+// from the adapter folder (X-060). 2026-12-01 (OBE-149): the guard reads the OTA's own active Amadeus source from the
+// supply registry (OBE-146), no longer the resolver's credential source: the OTA's own row with its own source, while
+// the row is `active`, whether or not the source sells (the serving rule; see amadeus-tool-calls.ts). So a resolver's
+// `424` no longer decides here: a missing row, a `velexis` row and a row that is not `active` close the tools, and a
+// `503` of the platform tables stays a `503`.
 import { Injectable, type CanActivate, type ExecutionContext } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import type { OtaOperationId } from "@velexis/api-types/operations";
@@ -115,8 +129,8 @@ export class AmadeusTools {
 
   /**
    * Whether the OTA `tenantId` may use the Amadeus tools in `environment`: the tools class's own-account guard
-   * (`AmadeusToolCalls.ownAccount`), `resolve` without an order office answering its own credentials (`tenant`).
-   * `false` for the resolver's `424`; every other error (a `503`) is thrown.
+   * (`AmadeusToolCalls.ownAccount`, since OBE-149 the OTA's own active Amadeus source in the supply registry). A `503`
+   * of the platform tables is thrown.
    */
   async open(tenantId: string, environment: TenantEnvironment): Promise<boolean> {
     return await this.calls.ownAccount(tenantId, environment);

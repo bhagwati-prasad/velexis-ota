@@ -41,8 +41,10 @@ ota/backend/
 │       ├── 0008_allow_platform_staff_actor.sql  staff_actions actor platform_staff (OBE-196)
 │       ├── 0009_add_booking_source_columns.sql  bookings.supplier, supply_id, supplier_order_ref (OBE-125)
 │       ├── 0010_add_booking_supplier_fence.sql  the CHECK bookings_supplier_fence_ck (OBE-145)
-│       └── 0011_add_booking_supplier_orders.sql
-│                                                the table booking_supplier_orders (OBE-168)
+│       ├── 0011_add_booking_supplier_orders.sql
+│       │                                        the table booking_supplier_orders (OBE-168)
+│       └── 0012_add_supplier_request_supply_id.sql
+│                                                supplier_requests.supply_id, the source of each supplier call (OBE-149)
 ├── scripts/
 │   └── amadeus-types.mjs                        `amadeus:types`: src/supply/adapters/amadeus/generated/ from
 │                                                docs/amadeus-api/ (OBE-017)

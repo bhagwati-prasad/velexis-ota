@@ -583,7 +583,15 @@ export class AmadeusClient {
       const result = parse(
         await this.send(spec, connection, path, token, prepared.body, scenario, options.signal),
       );
-      const supplierRequestId = await this.record(context, spec, prepared, path, result, options);
+      const supplierRequestId = await this.record(
+        context,
+        spec,
+        prepared,
+        path,
+        result,
+        options,
+        connection.supplyId,
+      );
       this.logCall(context, spec, prepared.officeId, result, attempts, supplierRequestId);
 
       if (result.ok) {
@@ -751,6 +759,7 @@ export class AmadeusClient {
     path: string,
     result: Result,
     options: AmadeusCallOptions,
+    supplyId: string | null,
   ): Promise<string | null> {
     const record: SupplierRequestRecord = {
       id: this.ids.newId("sreq"),
@@ -773,6 +782,8 @@ export class AmadeusClient {
       bookingId: context.bookingId ?? null,
       searchId: context.searchId ?? null,
       staffId: context.staffId ?? null,
+      // The source the call was made through (OBE-149): the resolved connection's supply id.
+      supplyId,
     };
     try {
       try {

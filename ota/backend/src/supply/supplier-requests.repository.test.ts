@@ -547,6 +547,7 @@ function recordOf(overrides: Partial<SupplierRequestRecord> = {}): SupplierReque
     bookingId: null,
     searchId: null,
     staffId: null,
+    supplyId: null,
     ...overrides,
   };
 }
@@ -605,6 +606,31 @@ describe("SupplierRequestsRepository.insert [OBE-111]", () => {
       new SupplierRequestsRepository().insert(trx, withoutProvider);
 
     expect(provider).toBe("amadeus");
+    expect(insertWithout).toBeTypeOf("function");
+  });
+});
+
+describe("SupplierRequestsRepository.insert: the call's supply id [OBE-149 step 5]", () => {
+  it("[OBE-149 AC2] stores the supply id of the source the call was made through, and none when it names none", async () => {
+    const { trx, inserted } = capturingTransaction();
+    const repository = new SupplierRequestsRepository();
+
+    await repository.insert(trx, recordOf({ supplyId: "sup_0123456789ABCDEF" }));
+    await repository.insert(trx, recordOf({ id: "sreq_01JD0000000000000000000001" }));
+
+    expect(inserted.map(({ row }) => [row["id"], row["supply_id"]])).toEqual([
+      ["sreq_01JD0000000000000000000000", "sup_0123456789ABCDEF"],
+      ["sreq_01JD0000000000000000000001", null],
+    ]);
+  });
+
+  it("[OBE-149 AC2] takes no record without its supply id: a missing member does not compile", () => {
+    const { supplyId, ...withoutSupplyId } = recordOf();
+    const insertWithout = (trx: TenantTransaction): Promise<void> =>
+      // @ts-expect-error `supplyId` is required (`null` for none): `pnpm typecheck` fails if this call compiles.
+      new SupplierRequestsRepository().insert(trx, withoutSupplyId);
+
+    expect(supplyId).toBeNull();
     expect(insertWithout).toBeTypeOf("function");
   });
 });

@@ -38,6 +38,7 @@ import {
   type RawAmadeusRepository,
 } from "./raw-amadeus.service";
 import type { StaffActionEntry, StaffActionsWriter } from "./staff-actions.writer";
+import type { PlatformCache } from "../tenancy/platform-cache";
 
 type JsonObject = Record<string, unknown>;
 
@@ -454,6 +455,8 @@ function harness(reply: { readonly body: unknown; readonly officeId?: string }) 
     new AmadeusToolCalls(
       amadeus as unknown as AmadeusClient,
       { tenantOffices } as unknown as ConnectionResolver,
+      // The own-account guard's registry read (OBE-149): the gate asks it, the service never does.
+      {} as PlatformCache,
     ),
     audit as unknown as StaffActionsWriter,
     { require: () => TENANT, requestId: () => undefined } as unknown as TenantContext,

@@ -1,18 +1,17 @@
-// The gate of the Amadeus tools (OBE-106; amadeus-tools.guard.ts): the rule (`AmadeusTools.open`: the resolver's
-// credential source `tenant` opens, its 424 closes, a 503 stays), the tenant of a console credential on a deferred raw
-// write's route, and the guard on both kinds of route, with fakes for the resolver (behind the Amadeus tools class's
-// own-account guard since OBE-138), the staff tokens, the request context and the audit. The integration test
-// amadeus-tools-own-account.int.test.ts runs the 15 operations through the whole pipeline.
+// The gate of the Amadeus tools (OBE-106; amadeus-tools.guard.ts): the rule (`AmadeusTools.open`: since OBE-149 the
+// OTA's own active Amadeus source in the supply registry opens, a `velexis` row, no row and a row that is not active
+// close, a stopped own source stays open, a 503 stays), the tenant of a console credential on a deferred raw write's
+// route, and the guard on both kinds of route and on the PNR lookup, with fakes for the supply registry's read
+// (behind the Amadeus tools class's own-account guard since OBE-138, `PlatformCache.supplyOf` since OBE-149), the
+// staff tokens, the request context and the audit. The integration test amadeus-tools-own-account.int.test.ts runs
+// the 15 operations, raw offers and the PNR lookup through the whole pipeline.
 import type { ExecutionContext } from "@nestjs/common";
 import { GUARDS_METADATA } from "@nestjs/common/constants";
 import { Reflector } from "@nestjs/core";
 import { AppError, isAppError } from "@velexis/errors";
 import { describe, expect, it } from "vitest";
 import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
-import type {
-  ConnectionResolver,
-  ResolvedAmadeusConnection,
-} from "../supply/adapters/amadeus/connection-resolver";
+import type { ConnectionResolver } from "../supply/adapters/amadeus/connection-resolver";
 import { OPENAPI_OPERATION } from "../common/http/openapi-operation.decorator";
 import {
   NotImplementedController,
@@ -22,6 +21,8 @@ import {
 import { PENDING_OPERATIONS } from "../common/http/pending-operations";
 import type { StaffTokens } from "../identity/staff/staff-sessions";
 import type { Caller, CallerContext, KeyCaller } from "../tenancy/caller-resolver";
+import type { PlatformCache } from "../tenancy/platform-cache";
+import type { PlatformSupply, SupplySalesStop } from "../tenancy/platform-read.types";
 import { AmadeusToolCalls } from "../supply/tools/amadeus-tool-calls";
 import type { TenantContext } from "../tenancy/tenant-context";
 import {
@@ -30,27 +31,66 @@ import {
   AmadeusTools,
   AmadeusToolsGuard,
 } from "./amadeus-tools.guard";
+import { ConsoleBookingsController } from "./console-bookings.controller";
 import type { StaffActionsWriter } from "./staff-actions.writer";
 
 const TENANT = "ten_01JA2Z9W5K7Q3M8N4P6R2T0V1H";
 const OTHER_TENANT = "ten_01JA2Z9W5K7Q3M8N4P6R2T0V9Z";
+const THIRD_TENANT = "ten_01JA2Z9W5K7Q3M8N4P6R2T0V8Y";
 const STAFF_TOKEN = "staff.token.value";
 
-type Answer = "tenant" | "velexis" | AppError;
+/**
+ * What the supply registry holds of a tenant's Amadeus row (OBE-149): its own active source (`tenant`), the row on the
+ * Velexis account (`velexis`), its own row not `active` (`not_active`), its own source stopped (`stopped`), or the
+ * error the read rejects with. A tenant without an answer has no row.
+ */
+type Answer = "tenant" | "velexis" | "not_active" | "stopped" | AppError;
 
-/** A resolver that answers `answers[tenantId]` and records what it was asked. */
-function resolverOf(answers: Record<string, Answer>) {
-  const asked: Array<[string, string, string | undefined]> = [];
-  const resolver = {
-    resolve: (tenantId: string, environment: string, orderOffice?: string) => {
-      asked.push([tenantId, environment, orderOffice]);
-      const answer = answers[tenantId] ?? new AppError("SUPPLIER_NOT_CONFIGURED");
+/** `PlatformCache.supplyOf`'s answer for `answer` of `tenantId`. */
+function supplyOf(tenantId: string, answer: Exclude<Answer, AppError>): PlatformSupply {
+  const credentialSource = answer === "velexis" ? "velexis" : "tenant";
+  const salesStop: SupplySalesStop | null = answer === "stopped" ? "staff" : null;
+  return {
+    row: {
+      connectionId: "sc_01JA2Z9W5K7Q3M8N4P6R2T0V1G",
+      tenantId,
+      environment: "test",
+      supplier: "amadeus",
+      credentialSource,
+      supplySourceId: "ssr_01JA2Z9W5K7Q3M8N4P6R2T0V1S",
+      salesEnabled: true,
+      status: answer === "not_active" ? "invalid_credentials" : "active",
+    },
+    supplierSalesEnabled: true,
+    source: {
+      id: "ssr_01JA2Z9W5K7Q3M8N4P6R2T0V1S",
+      supplier: "amadeus",
+      environment: "test",
+      credentialSource,
+      tenantId: credentialSource === "tenant" ? tenantId : null,
+      salesStop,
+      supplyId: "sup_0123456789ABCDEF",
+      supplierAccountId: null,
+    },
+  };
+}
+
+/** A supply registry read that answers `answers[tenantId]` and records what it was asked. */
+function registryOf(answers: Record<string, Answer>) {
+  const asked: Array<[string, string, string]> = [];
+  const cache = {
+    supplyOf: (tenantId: string, environment: string, supplier: string) => {
+      asked.push([tenantId, environment, supplier]);
+      const answer = answers[tenantId];
+      if (answer === undefined) {
+        return Promise.resolve(null);
+      }
       return answer instanceof AppError
         ? Promise.reject(answer)
-        : Promise.resolve({ credentialSource: answer } as ResolvedAmadeusConnection);
+        : Promise.resolve(supplyOf(tenantId, answer));
     },
-  } as unknown as ConnectionResolver;
-  return { resolver, asked };
+  } as unknown as PlatformCache;
+  return { cache, asked };
 }
 
 /** Staff tokens whose `tenantOf` names `tenantId` for STAFF_TOKEN only. */
@@ -59,13 +99,16 @@ const tokensOf = (tenantId: string | undefined): StaffTokens =>
     tenantOf: (token: string) => Promise.resolve(token === STAFF_TOKEN ? tenantId : undefined),
   }) as unknown as StaffTokens;
 
-/** The Amadeus tools class (OBE-138) over a resolver that answers `answers`; no client call is made here. */
-const callsOf = (resolver: ConnectionResolver): AmadeusToolCalls =>
-  new AmadeusToolCalls({} as AmadeusClient, resolver);
+/**
+ * The Amadeus tools class (OBE-138) over a registry read that answers `answers`; no client call is made here, and the
+ * connection resolver is never asked (an empty object).
+ */
+const callsOf = (cache: PlatformCache): AmadeusToolCalls =>
+  new AmadeusToolCalls({} as AmadeusClient, {} as ConnectionResolver, cache);
 
 function toolsOf(answers: Record<string, Answer>, staffTenant: string | undefined = TENANT) {
-  const { resolver, asked } = resolverOf(answers);
-  return { tools: new AmadeusTools(callsOf(resolver), tokensOf(staffTenant)), asked };
+  const { cache, asked } = registryOf(answers);
+  return { tools: new AmadeusTools(callsOf(cache), tokensOf(staffTenant)), asked };
 }
 
 const key = (overrides: Partial<KeyCaller> = {}): KeyCaller => ({
@@ -91,7 +134,7 @@ const refusalOf = async (promise: Promise<unknown>): Promise<unknown> => {
 };
 
 describe("AmadeusTools.open, the rule of the gate and of ConsoleTenant.supplierTools [OBE-106 AC1]", () => {
-  it("opens for the OTA's own credentials only, asking the resolver without an order office", async () => {
+  it("[OBE-149 AC1] opens for the OTA's own active Amadeus source only, asking the supply registry for its Amadeus row", async () => {
     const { tools, asked } = toolsOf({ [TENANT]: "tenant", [OTHER_TENANT]: "velexis" });
 
     expect(await tools.open(TENANT, "live")).toBe(true);
@@ -99,17 +142,26 @@ describe("AmadeusTools.open, the rule of the gate and of ConsoleTenant.supplierT
     expect(await tools.supplierTools(TENANT, "live")).toEqual(["amadeus"]);
     expect(await tools.supplierTools(OTHER_TENANT, "test")).toEqual([]);
     expect(asked).toEqual([
-      [TENANT, "live", undefined],
-      [OTHER_TENANT, "test", undefined],
-      [TENANT, "live", undefined],
-      [OTHER_TENANT, "test", undefined],
+      [TENANT, "live", "amadeus"],
+      [OTHER_TENANT, "test", "amadeus"],
+      [TENANT, "live", "amadeus"],
+      [OTHER_TENANT, "test", "amadeus"],
     ]);
   });
 
-  it("closes on the resolver's 424 (no connection, or one that is not active) and keeps its 503", async () => {
-    const unavailable = new AppError("SERVICE_UNAVAILABLE");
-    const { tools } = toolsOf({ [OTHER_TENANT]: unavailable });
+  it("[OBE-149 AC3] stays open for an own source whose sales are stopped (the serving rule)", async () => {
+    const { tools } = toolsOf({ [TENANT]: "stopped" });
 
+    expect(await tools.open(TENANT, "test")).toBe(true);
+    expect(await tools.supplierTools(TENANT, "test")).toEqual(["amadeus"]);
+    await expect(tools.assertOpen({ tenantId: TENANT, environment: "test" })).resolves.toBeUndefined();
+  });
+
+  it("closes without an own active row (none, or one that is not active) and keeps the read's 503", async () => {
+    const unavailable = new AppError("SERVICE_UNAVAILABLE");
+    const { tools } = toolsOf({ [OTHER_TENANT]: unavailable, [THIRD_TENANT]: "not_active" });
+
+    expect(await tools.open(THIRD_TENANT, "test")).toBe(false);
     expect(await tools.open(TENANT, "test")).toBe(false);
     expect(await refusalOf(tools.assertOpen({ tenantId: TENANT, environment: "test" }))).toEqual([
       403,
@@ -153,7 +205,7 @@ describe("AmadeusTools.consoleTenantOf, the caller's tenant on a deferred raw wr
       environment: "test",
     });
     expect(await tools.consoleTenantOf(key({ scopes: ["console"] }), {})).toBeUndefined();
-    const otherTenantsToken = new AmadeusTools(callsOf(resolverOf({}).resolver), tokensOf(OTHER_TENANT));
+    const otherTenantsToken = new AmadeusTools(callsOf(registryOf({}).cache), tokensOf(OTHER_TENANT));
     expect(await otherTenantsToken.consoleTenantOf(key({ scopes: ["console"] }), bearer)).toBeUndefined();
   });
 
@@ -208,7 +260,7 @@ describe("AmadeusToolsGuard [OBE-106 AC1] [OBE-106 AC2]", () => {
     const { guard, context, denials } = guardHarness({ tools, operationId: "consoleListQueue" });
 
     expect(await guard.canActivate(context)).toBe(true);
-    expect([asked, denials]).toEqual([[[TENANT, "test", undefined]], []]);
+    expect([asked, denials]).toEqual([[[TENANT, "test", "amadeus"]], []]);
   });
 
   it("refuses a bound operation of an OTA on the Velexis account and records the denial as the permission guard does", async () => {
@@ -250,7 +302,7 @@ describe("AmadeusToolsGuard [OBE-106 AC1] [OBE-106 AC2]", () => {
       caller: { type: "edge", id: "edge", host: "x" } as Caller,
     });
     expect(await edge.guard.canActivate(edge.context)).toBe(true);
-    expect(closed.asked).toEqual([[TENANT, "test", undefined]]);
+    expect(closed.asked).toEqual([[TENANT, "test", "amadeus"]]);
 
     const open = toolsOf({ [TENANT]: "tenant" });
     const own = guardHarness({ tools: open.tools, caller: key() });
@@ -284,5 +336,48 @@ describe("AmadeusToolsGuard [OBE-106 AC1] [OBE-106 AC2]", () => {
     expect(gated.sort()).toEqual(
       AMADEUS_TOOL_OPERATIONS.filter((operationId) => operationId in PENDING_OPERATIONS).sort(),
     );
+  });
+});
+
+describe("the gate on the PNR lookup [OBE-149 AC1]", () => {
+  it("sits on console.bookings.findByRecordLocator's handler as on console.bookings.import's, and on no other handler of the bookings controller", () => {
+    const prototype = ConsoleBookingsController.prototype as unknown as Record<string, unknown>;
+    const gated = Object.getOwnPropertyNames(prototype).filter((name) => {
+      const handler = prototype[name];
+      if (typeof handler !== "function" || name === "constructor") {
+        return false;
+      }
+      const guards = (Reflect.getMetadata(GUARDS_METADATA, handler) ?? []) as unknown[];
+      return guards.includes(AmadeusToolsGuard);
+    });
+    const operations = gated.map(
+      (name) => Reflect.getMetadata(OPENAPI_OPERATION, prototype[name] as object) as string,
+    );
+
+    expect(operations.sort()).toEqual(["consoleFindBookingByRecordLocator", "consoleImportBooking"]);
+    // The lookup is not one of the 15 tool operations: it is gated alike, beside them.
+    expect(AMADEUS_TOOL_OPERATIONS).not.toContain("consoleFindBookingByRecordLocator");
+  });
+
+  it("refuses the lookup of an OTA on the Velexis account with the denial row, and lets an own source's through", async () => {
+    const closed = guardHarness({
+      tools: toolsOf({ [TENANT]: "velexis" }).tools,
+      operationId: "consoleFindBookingByRecordLocator",
+    });
+    expect(await refusalOf(closed.guard.canActivate(closed.context))).toEqual([
+      403,
+      "FEATURE_DISABLED",
+      { feature: AMADEUS_TOOLS_FEATURE },
+    ]);
+    expect(closed.denials.map((denial) => [denial.operationId, denial.code])).toEqual([
+      ["consoleFindBookingByRecordLocator", "FEATURE_DISABLED"],
+    ]);
+
+    const open = guardHarness({
+      tools: toolsOf({ [TENANT]: "stopped" }).tools,
+      operationId: "consoleFindBookingByRecordLocator",
+    });
+    expect(await open.guard.canActivate(open.context)).toBe(true);
+    expect(open.denials).toEqual([]);
   });
 });

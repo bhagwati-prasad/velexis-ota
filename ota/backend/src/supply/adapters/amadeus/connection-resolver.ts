@@ -67,6 +67,18 @@
 //   it: the parameter `need` and its default, the new reasons, and the `test` connection refused on the `live` host.
 //   2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 //
+// 2026-12-01 (OBE-149 step 5; multi-supplier plan §4.7): the resolved connection names the supply id of the source the
+// calls are made through (`supplyId`), so the common call log stores it on each `supplier_requests` row
+// (supplier-requests.repository.ts) and the console's supplier log can list the OTA's own sources only. It is the
+// current supply id of the tenant's supply row (`PlatformCache.supplyOf`, read once per `resolve` and `tenantOffices`,
+// and for a sale the same read the selling rule checks) when that row is this connection and names its source; else
+// `null`. A call on an existing order that the releasing-office rule serves through the Velexis account for an OTA whose
+// row is its own is not made through the row's source: `null` there too (such a row is listed as a row before this
+// change is, the OTA's own order history). The read comes after rule 1, so a connection that is not active is refused
+// before it, and a platform that cannot be read answers `503` as the other reads do. Proposed (lead), made after the
+// owner's go for wave 78 and named in the wave's report, where the owner may change it: the member's name, the read on
+// every call (not only a sale's), and `null` for the releasing-office call of an own row.
+//
 // The reason of a 424 is the error's `cause` (`AmadeusConnectionUnusableError`), for the logs only: the response says
 // no more than the catalogue's message.
 import { Injectable } from "@nestjs/common";
@@ -75,7 +87,12 @@ import { aadFor } from "@velexis/crypto";
 import { AppError } from "@velexis/errors";
 import type { ApiConfig } from "../../../config";
 import { PlatformCache, type CacheParser } from "../../../tenancy/platform-cache";
-import { supplyRefusal, type SupplyNeed, type SupplyRefusal } from "../../../tenancy/platform-read.types";
+import {
+  supplyRefusal,
+  type PlatformSupply,
+  type SupplyNeed,
+  type SupplyRefusal,
+} from "../../../tenancy/platform-read.types";
 import {
   AMADEUS_CREDENTIAL_STATUSES,
   AMADEUS_ENVIRONMENTS,
@@ -145,6 +162,11 @@ export interface ResolvedAmadeusConnection {
   readonly offices: AmadeusOffices;
   /** Every office the calls may act for: the connection's, or the one Velexis office of an existing order. */
   readonly officeIds: readonly string[];
+  /**
+   * The supply id (`sup_…`) of the source the calls are made through (OBE-149; see the file header), or `null` when the
+   * tenant's supply row is not this connection, names no source, or the Velexis account serves an own row's old order.
+   */
+  readonly supplyId: string | null;
 }
 
 /** The tenant's connection and the offices whose existing orders and queues are the tenant's (`tenantOffices`). */
@@ -422,6 +444,24 @@ function unusableFor(tenantId: string, environment: AmadeusEnvironment): Unusabl
     });
 }
 
+/**
+ * The supply id of the source `connection`'s calls are made through (OBE-149; see the file header): the current id of
+ * the tenant's supply row's source when that row is this connection, else `null`.
+ */
+function supplyIdOf(connection: PlatformAmadeusConnection, supply: PlatformSupply | null): string | null {
+  return supply !== null && supply.row.connectionId === connection.id
+    ? (supply.source?.supplyId ?? null)
+    : null;
+}
+
+/** What serves the calls before the supply id is known (the private builders of the class). */
+type UnsourcedConnection = Omit<ResolvedAmadeusConnection, "supplyId">;
+
+/** `resolved` with the supply id of its calls. */
+function withSupplyId(resolved: UnsourcedConnection, supplyId: string | null): ResolvedAmadeusConnection {
+  return Object.freeze({ ...resolved, supplyId });
+}
+
 @Injectable()
 export class ConnectionResolver {
   /** AMADEUS_BASE_URL_TEST and _LIVE: origins, or `undefined`. */
@@ -454,16 +494,19 @@ export class ConnectionResolver {
   ): Promise<ResolvedAmadeusConnection> {
     const unusable = unusableFor(tenantId, environment);
     const connection = await this.activeConnection(tenantId, environment, unusable);
+    const supply = await this.cache.supplyOf(connection.tenantId, connection.environment, AMADEUS_SUPPLIER);
     if (need === "sell") {
-      await this.checkSells(connection, unusable);
+      this.checkSells(connection, supply, unusable);
     }
+    const supplyId = supplyIdOf(connection, supply);
     if (orderOffice !== undefined) {
       const served = await this.velexisOrderOffice(connection, orderOffice, unusable);
       if (served !== undefined) {
-        return served;
+        // Through the Velexis account: the row's source only when the row is on that account (see the file header).
+        return withSupplyId(served, connection.credentialSource === "velexis" ? supplyId : null);
       }
     }
-    return await this.current(connection, unusable);
+    return withSupplyId(await this.current(connection, unusable), supplyId);
   }
 
   /**
@@ -475,7 +518,8 @@ export class ConnectionResolver {
   async tenantOffices(tenantId: string, environment: AmadeusEnvironment): Promise<TenantOffices> {
     const unusable = unusableFor(tenantId, environment);
     const row = await this.activeConnection(tenantId, environment, unusable);
-    const connection = await this.current(row, unusable);
+    const supply = await this.cache.supplyOf(row.tenantId, row.environment, AMADEUS_SUPPLIER);
+    const connection = withSupplyId(await this.current(row, unusable), supplyIdOf(row, supply));
     const velexis = await this.velexisOfficesOf(row);
     return Object.freeze({
       connection,
@@ -500,12 +544,15 @@ export class ConnectionResolver {
   }
 
   /**
-   * The selling rule for the connection's source (see the file header): through `PlatformCache.supplyOf`, the row of
-   * the connection's tenant and environment must be this connection and its source must sell; else 424 with the level
-   * that refuses it.
+   * The selling rule for the connection's source (see the file header): `supply`, read through
+   * `PlatformCache.supplyOf`, must be the row of this connection and its source must sell; else 424 with the level that
+   * refuses it.
    */
-  private async checkSells(connection: PlatformAmadeusConnection, unusable: Unusable): Promise<void> {
-    const supply = await this.cache.supplyOf(connection.tenantId, connection.environment, AMADEUS_SUPPLIER);
+  private checkSells(
+    connection: PlatformAmadeusConnection,
+    supply: PlatformSupply | null,
+    unusable: Unusable,
+  ): void {
     if (supply === null || supply.row.connectionId !== connection.id) {
       throw unusable("no_connection");
     }
@@ -519,7 +566,7 @@ export class ConnectionResolver {
   private async current(
     connection: PlatformAmadeusConnection,
     unusable: Unusable,
-  ): Promise<ResolvedAmadeusConnection> {
+  ): Promise<UnsourcedConnection> {
     return connection.credentialSource === "velexis"
       ? await this.velexisConnection(connection, unusable)
       : this.tenantConnection(connection, unusable);
@@ -547,7 +594,7 @@ export class ConnectionResolver {
   private async velexisConnection(
     connection: PlatformAmadeusConnection,
     unusable: Unusable,
-  ): Promise<ResolvedAmadeusConnection> {
+  ): Promise<UnsourcedConnection> {
     const accountId = connection.amadeusAccountId;
     if (accountId === null) {
       throw unusable("no_amadeus_account");
@@ -581,10 +628,7 @@ export class ConnectionResolver {
   }
 
   /** A `tenant` connection (OBE-079): the OTA's own credentials, base URL and offices; the connection is the set. */
-  private tenantConnection(
-    connection: PlatformAmadeusConnection,
-    unusable: Unusable,
-  ): ResolvedAmadeusConnection {
+  private tenantConnection(connection: PlatformAmadeusConnection, unusable: Unusable): UnsourcedConnection {
     const { clientId, clientSecretCiphertext } = connection;
     if (clientId === null || clientId === "" || clientSecretCiphertext === null) {
       throw unusable("no_tenant_credentials");
@@ -625,7 +669,7 @@ export class ConnectionResolver {
     connection: PlatformAmadeusConnection,
     orderOffice: string,
     unusable: Unusable,
-  ): Promise<ResolvedAmadeusConnection | undefined> {
+  ): Promise<UnsourcedConnection | undefined> {
     if (
       !AMADEUS_OFFICE_ID.test(orderOffice) ||
       (connection.credentialSource === "velexis" && connection.officeIds.includes(orderOffice))

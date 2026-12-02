@@ -3323,7 +3323,7 @@
     "term": "PNR import",
     "aliases": ["PNR lookup", "console.bookings.import", "booking.import"],
     "category": "travel",
-    "definition": "Staff look up an Amadeus order made outside Velexis by [[record-locator]] in the OTA admin and import it as a booking (`channel = import`, ticketing `manual_review`, no payment, priced by markup rules, at net or at an override), audited as `booking.import`. Orders of offices that are not the OTA's are refused by [[office-isolation]]. Since OBE-106 the import is refused with `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of its own; the lookup still answers. Since OAD-024 the OTA admin lists PNR lookup only for an OTA with such a connection, and `/pnr` shows \"Not available for this OTA\" to any other, before any lookup.",
+    "definition": "Staff look up an Amadeus order made outside Velexis by [[record-locator]] in the OTA admin and import it as a booking (`channel = import`, ticketing `manual_review`, no payment, priced by markup rules, at net or at an override), audited as `booking.import`. Orders of offices that are not the OTA's are refused by [[office-isolation]]. Since OBE-106 the import is refused with `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of its own, and since OBE-149 the lookup is refused alike (it returns the Amadeus order verbatim), so an OTA on Velexis supply has neither. Since OAD-024 the OTA admin lists PNR lookup only for an OTA with such a connection, and `/pnr` shows \"Not available for this OTA\" to any other, before any lookup.",
     "apps": ["ota-admin", "ota-api"],
     "related": [
       "record-locator",
@@ -5217,7 +5217,7 @@
     "term": "Supplier log",
     "aliases": ["supplier_requests", "/supplier-log"],
     "category": "operations",
-    "definition": "The OTA admin's `/supplier-log` page over [[supplier-request]] rows (`tenant_<key>.supplier_requests`, permission `supplier_requests:read`): every Amadeus call with operation, status, error codes, duration and redacted bodies, searchable by the Velexis [[request-id]]. It is where to see what Amadeus actually answered. An Amadeus tool: since OAD-024 the page is listed and opens only for an OTA with an active Amadeus connection of its own; any other OTA gets \"Not available for this OTA\".",
+    "definition": "The OTA admin's `/supplier-log` page over [[supplier-request]] rows (`tenant_<key>.supplier_requests`, permission `supplier_requests:read`): every Amadeus call with operation, status, error codes, duration and redacted bodies, searchable by the Velexis [[request-id]]. It is where to see what Amadeus actually answered. An Amadeus tool: since OAD-024 the page is listed and opens only for an OTA with an active Amadeus connection of its own; any other OTA gets \"Not available for this OTA\". Since OBE-149 the API lists only the calls of the OTA's own supply sources, and a row stored before tenant migration `0012` (no supply id) as before.",
     "apps": ["ota-admin", "ota-api"],
     "related": ["supplier-request", "request-id", "raw-amadeus", "staff-permission", "amadeus-enterprise"],
     "see": ["ota/admin/src/app/(console)/supplier-log/page.tsx"],
@@ -5228,7 +5228,7 @@
     "term": "Supplier request",
     "aliases": ["sreq_", "supplier_requests"],
     "category": "operations",
-    "definition": "One redacted log row per Amadeus call in `tenant_<key>.supplier_requests` (`sreq_…`): operation, API, status, outcome, duration, the request id and the request and response bodies after redaction, linked to its booking or search. The retention job deletes rows after 90 days, and the console shows them in the [[supplier-log]].",
+    "definition": "One redacted log row per Amadeus call in `tenant_<key>.supplier_requests` (`sreq_…`): operation, API, status, outcome, duration, the request id and the request and response bodies after redaction, linked to its booking or search. Since OBE-149 each row also names the supply id of the source its call was made through (`supply_id`, tenant migration `0012`; a row stored before has none). The retention job deletes rows after 90 days, and the console shows them in the [[supplier-log]].",
     "apps": ["ota-api", "ota-admin"],
     "related": [
       "supplier-log",

@@ -59,6 +59,15 @@
 // 2026-11-30 (OBE-138): `AmadeusTools.supplierTools` asks the own-account guard of the Amadeus tools class
 // (src/supply/tools/amadeus-tool-calls.ts, `ownAccount`), the gate's one rule; the connection's parser and the office
 // id pattern of `supplier` come through that file too, so this file imports nothing from the adapter folder (X-060).
+// 2026-12-01 (OBE-149 step 4; multi-supplier plan §4.7, plan key OS-04): `supplierTools` follows the re-keyed guard
+// (the OTA's own active Amadeus source in the supply registry, the serving rule), and `supplier` is neutral without
+// it: `officeIds` empty, `defaultOfficeId` and `queuingOfficeId` `null`, and `connected` true while a supply source of
+// the OTA sells in the console's environment (the selling rule: `SupplyRegistry.sources` answers at least one source),
+// so no office id of a Velexis account reaches an OTA on Velexis supply. With its own source, `supplier` is that
+// connection as before. The connection row is then not read. Proposed (lead), made after the owner's go for wave 78
+// and named in the wave's report, where the owner may change it: `connected` read as "at least one source the registry
+// answers" (every registered supplier), and the own case keyed to `supplierTools` (an own row that is not `active`
+// shows the neutral form, with `connected` false unless another source sells).
 //
 // Permissions follow the role matrix of scope §1.3 (`ROLE_PERMISSIONS`); `environments` is `["test"]`, or
 // `["test", "live"]` for a live tenant (`storefront_environment = live`) and a role other than `viewer` (point 5).
@@ -90,6 +99,7 @@ import { IdGenerator } from "../../common/ids";
 import type { SharedConfig } from "../../config";
 import { staffActionRow, type StaffActionActor } from "../../console/staff-actions.writer";
 import { primaryStorefrontHost, storefrontOrigins } from "../../notifications/storefront-host";
+import { SupplyRegistry } from "../../supply/registry/supply-registry";
 import { AMADEUS_OFFICE_ID, parseAmadeusConnection } from "../../supply/tools/amadeus-tool-calls";
 import { PlatformCache } from "../../tenancy/platform-cache";
 import {
@@ -171,6 +181,8 @@ export function toStaffMember(member: PlatformStaffMember): StaffMember {
  * environment (offices only, never credentials; `connected` when the connection is `active`), its storefront origin:
  * `https://<primaryHost>` (storefront-host.ts `primaryStorefrontHost`), else its sub-domain on `storefrontBaseDomain`
  * (STOREFRONT_BASE_DOMAIN; see the file header), and `supplierTools` as `AmadeusTools.supplierTools` answered it.
+ * With `neutral` (OBE-149: the OTA has no Amadeus source of its own) `supplier` names no supplier: no office, and
+ * `connected` as `neutral.sells` says (see the file header).
  */
 export function toConsoleTenant(
   tenant: PlatformTenant,
@@ -180,6 +192,7 @@ export function toConsoleTenant(
   storefrontBaseDomain: string,
   primaryHost: string | null = null,
   supplierTools: readonly SupplierTool[] = [],
+  neutral?: { readonly sells: boolean },
 ): ConsoleTenant {
   return {
     id: tenant.id,
@@ -193,12 +206,16 @@ export function toConsoleTenant(
     storefrontUrl: storefrontOrigins(tenant.key, storefrontBaseDomain, primaryHost).primary,
     // The Amadeus tools' rule (OBE-106; see the file header).
     supplierTools: [...supplierTools],
-    supplier: {
-      connected: connection?.status === "active",
-      officeIds: (connection?.officeIds ?? []).filter((office) => AMADEUS_OFFICE_ID.test(office)),
-      defaultOfficeId: connection?.defaultOfficeId ?? null,
-      queuingOfficeId: connection?.queuingOfficeId ?? null,
-    },
+    supplier:
+      neutral === undefined
+        ? {
+            connected: connection?.status === "active",
+            officeIds: (connection?.officeIds ?? []).filter((office) => AMADEUS_OFFICE_ID.test(office)),
+            defaultOfficeId: connection?.defaultOfficeId ?? null,
+            queuingOfficeId: connection?.queuingOfficeId ?? null,
+          }
+        : // Neutral (OBE-149; see the file header): no office id of a Velexis account.
+          { connected: neutral.sells, officeIds: [], defaultOfficeId: null, queuingOfficeId: null },
     // The platform's billing banner of the tenant row (see the file header); `null` when there is none.
     billingNotice: tenant.billingNotice,
   };
@@ -268,6 +285,7 @@ export class StaffAuthService {
     config: ConfigService<SharedConfig, true>,
     @InjectPinoLogger(StaffAuthService.name) private readonly logger: PinoLogger,
     private readonly tools: AmadeusTools,
+    private readonly registry: SupplyRegistry,
   ) {
     this.storefrontBaseDomain = config.get("STOREFRONT_BASE_DOMAIN", { infer: true });
   }
@@ -429,15 +447,7 @@ export class StaffAuthService {
     const tenant = await this.cachedTenant(tenantId);
     return {
       staff: toStaffMember(member),
-      tenant: toConsoleTenant(
-        tenant,
-        member.tenantTimeZone,
-        environment,
-        await this.connection(tenantId),
-        this.storefrontBaseDomain,
-        await primaryStorefrontHost(this.platform, tenant, this.logger),
-        await this.tools.supplierTools(tenantId, environment),
-      ),
+      tenant: await this.consoleTenant(tenant, member.tenantTimeZone, environment),
       permissions: permissionsOf(member.role),
       session: {
         id: family.id,
@@ -515,15 +525,7 @@ export class StaffAuthService {
         subject: { type: "staff", id: family.staffId, roles: [family.role] },
       },
       staff: toStaffMember(member),
-      tenant: toConsoleTenant(
-        tenant,
-        member.tenantTimeZone,
-        environment,
-        await this.connection(tenant.id),
-        this.storefrontBaseDomain,
-        await primaryStorefrontHost(this.platform, tenant, this.logger),
-        await this.tools.supplierTools(tenant.id, environment),
-      ),
+      tenant: await this.consoleTenant(tenant, member.tenantTimeZone, environment),
       permissions: permissionsOf(family.role),
       environments: environmentsOf(family.role, tenant.storefrontEnvironment),
     };
@@ -620,6 +622,30 @@ export class StaffAuthService {
       throw new AppError("SERVICE_UNAVAILABLE");
     }
     return tenant;
+  }
+
+  /**
+   * The contract's `ConsoleTenant` of `tenant` in `environment` (`toConsoleTenant`): `supplierTools` by the Amadeus
+   * tools' rule; with the tools, the OTA's own connection as `supplier`; without them, the neutral `supplier` with
+   * `connected` when a supply source sells (OBE-149; see the file header).
+   */
+  private async consoleTenant(
+    tenant: PlatformTenant,
+    timeZone: string,
+    environment: TenantEnvironment,
+  ): Promise<ConsoleTenant> {
+    const tools = await this.tools.supplierTools(tenant.id, environment);
+    const own = tools.includes("amadeus");
+    return toConsoleTenant(
+      tenant,
+      timeZone,
+      environment,
+      own ? await this.connection(tenant.id) : null,
+      this.storefrontBaseDomain,
+      await primaryStorefrontHost(this.platform, tenant, this.logger),
+      tools,
+      own ? undefined : { sells: (await this.registry.sources(tenant.id, environment)).sources.length > 0 },
+    );
   }
 
   /** The tenant's Amadeus connection of the request's environment, through the cache; `null` when there is none. */

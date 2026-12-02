@@ -144,7 +144,8 @@ describe("createTestDatabase", () => {
     // (FIX-W28-CANCEL), the cancellation's claim column and calling-code CHECKs of 0005 (FIX-W31-OTA), the source
     // columns of the offers and the table flight_search_sources of 0007 (OBE-113; 0006 is reserved for OBE-105), the
     // staff_actions actor platform_staff of 0008 (OBE-196), the source columns of the bookings of 0009 (OBE-125), the
-    // supplier fence of the bookings of 0010 (OBE-145) and the table booking_supplier_orders of 0011 (OBE-168).
+    // supplier fence of the bookings of 0010 (OBE-145), the table booking_supplier_orders of 0011 (OBE-168) and the
+    // supply id of the supplier calls of 0012 (OBE-149).
     const ledgers: Record<string, string[]> = {
       platform: [
         "0001_baseline",
@@ -171,6 +172,7 @@ describe("createTestDatabase", () => {
         "0009_add_booking_source_columns",
         "0010_add_booking_supplier_fence",
         "0011_add_booking_supplier_orders",
+        "0012_add_supplier_request_supply_id",
       ],
       tenant_beta: [
         "0001_baseline",
@@ -183,6 +185,7 @@ describe("createTestDatabase", () => {
         "0009_add_booking_source_columns",
         "0010_add_booking_supplier_fence",
         "0011_add_booking_supplier_orders",
+        "0012_add_supplier_request_supply_id",
       ],
     };
     for (const [schema, ids] of Object.entries(ledgers)) {

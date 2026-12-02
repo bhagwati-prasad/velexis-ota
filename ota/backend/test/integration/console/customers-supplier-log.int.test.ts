@@ -13,8 +13,15 @@
 // one as a row of before FIX-W26-SECURITY and FIX-W29-SECURITY would still hold it. Card and document numbers are made
 // up per run (the card is Visa's documented test number); every customer address of the run shares one random prefix,
 // so a list narrowed to it shows this file's customers only. Every answer is checked against the OTA document.
+//
+// 2026-12-01 (OBE-149 step 6, ruling T class 1): the supplier log lists the calls of the OTA's own supply sources only,
+// so alpha (test) and beta (test and live) get an Amadeus connection of their own with its own supply source (X-055's
+// helper, test/helpers/amadeus-connection.ts, through X-075's builders), and each seeded call carries the supply id of
+// its tenant's own source of its environment, as the client writes it since tenant migration 0012. Every assertion
+// stands. The last block is new (class 3): a call through a Velexis source is never listed, so an OTA on Velexis supply
+// sees an empty log for its calls, and a call stored before 0012 (no supply id) is listed as before.
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
-import { sha256Hex } from "@velexis/crypto";
+import { encryptValue, sha256Hex } from "@velexis/crypto";
 import {
   createPlatformDb,
   createPool,
@@ -34,7 +41,7 @@ import {
   type TestRedis,
 } from "@velexis/testing";
 import request, { type Response } from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AccountRepository } from "../../../src/account/account.repository";
 import { DELETED_ADDRESS_KEY_BYTES, deletedAddress } from "../../../src/account/account.service";
 import {
@@ -48,7 +55,9 @@ import { seedStorefrontSettings } from "../../../src/provisioning/seeds/storefro
 import type { OtaPool } from "../../../src/tenancy/tenancy.module";
 import type { TenantTransaction } from "../../../src/tenancy/tenant-tx";
 import { newDocumentNumber } from "../../builders/checkouts";
-import { testApiCredentials } from "../../helpers/api-env";
+import { insertAmadeusAccountRow } from "../../builders/platform-rows";
+import { setAmadeusConnection } from "../../helpers/amadeus-connection";
+import { testApiCredentials, testKeyProvider } from "../../helpers/api-env";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
@@ -87,6 +96,37 @@ let otaPool: OtaPool;
 let tenantDb: TenantDb;
 let alphaId: string;
 let betaId: string;
+/** The own Amadeus connection of each tenant and environment (OBE-149): its id and its source's current supply id. */
+const ownConnections = new Map<string, { readonly connectionId: string; readonly supplyId: string }>();
+/** Each tenant's own connection of each environment, as `ownConnections` keys it. */
+const OWN_CONNECTIONS = [
+  ["tenant_alpha", "test"],
+  // Alpha is not live, but a block below stores a live call of it, which must not show in test.
+  ["tenant_alpha", "live"],
+  ["tenant_beta", "test"],
+  ["tenant_beta", "live"],
+] as const satisfies ReadonlyArray<readonly [Schema, Environment]>;
+
+/** The supply id of `schema`'s own source in `environment`: the source a seeded call was made through (OBE-149). */
+function ownSupplyId(schema: Schema, environment: Environment): string {
+  const own = ownConnections.get(`${schema}:${environment}`);
+  if (own === undefined) {
+    throw new Error(`no own connection of ${schema} in ${environment}`);
+  }
+  return own.supplyId;
+}
+
+/** The current supply id of the source of the platform connection `connectionId`. */
+async function supplyIdOfConnection(connectionId: string): Promise<string> {
+  const row = await migrator
+    .selectFrom("platform.supplier_connections as c")
+    .innerJoin("platform.supply_source_ids as i", "i.supply_source_id", "c.supply_source_id")
+    .select("i.supply_id")
+    .where("c.id", "=", connectionId)
+    .where("i.retired_at", "is", null)
+    .executeTakeFirstOrThrow();
+  return row.supply_id;
+}
 
 const inTenant = <T>(schema: Schema, run: (trx: TenantTransaction) => Promise<T>): Promise<T> =>
   tenantTx(tenantDb, schema, run);
@@ -485,6 +525,8 @@ async function writeCall(record: Partial<SupplierRequestRecord>, time: CallTime 
       bookingId: null,
       searchId: null,
       staffId: null,
+      // A call through the OTA's own source (OBE-149): the log lists it (see the file header).
+      supplyId: ownSupplyId(schema, record.environment ?? "test"),
       ...record,
     });
     const at = new Date(base - agoMs);
@@ -555,6 +597,25 @@ beforeAll(async () => {
   tenantDb = createTenantDb(otaPool, { appEnv: "test" });
   alphaId = await insertTenant("alpha", false);
   betaId = await insertTenant("beta", true);
+  // Their own Amadeus connections (OBE-149; see the file header). No Amadeus call is made: the host is never reached.
+  const writer = { migrator, publisher: redis.client, keys: await testKeyProvider() };
+  for (const [schema, environment] of OWN_CONNECTIONS) {
+    const connectionId = await setAmadeusConnection(writer, {
+      tenantId: schema === "tenant_alpha" ? alphaId : betaId,
+      environment,
+      source: "tenant",
+      officeIds: [`NCE1A${randomBytes(2).toString("hex").toUpperCase()}`],
+      own: {
+        baseUrl: "https://own-amadeus.example.test",
+        clientId: `own-${randomBytes(4).toString("hex")}`,
+        clientSecret: randomBytes(24).toString("base64url"),
+      },
+    });
+    ownConnections.set(`${schema}:${environment}`, {
+      connectionId,
+      supplyId: await supplyIdOfConnection(connectionId),
+    });
+  }
   for (const [schema, name] of [
     ["tenant_alpha", "Alpha Travel"],
     ["tenant_beta", "Beta Trips"],
@@ -1451,5 +1512,102 @@ describe("console customers and supplier log: tenants and environments", () => {
     expect(ids(logPage(await betaLive.get(`${SUPPLIER_LOG}?requestId=${requestId}`)))).toEqual([
       calls["betaLive"],
     ]);
+  });
+});
+
+describe("console.supplierRequests.list: the OTA's own sources only (OBE-149)", () => {
+  /** Alpha's Velexis test account, the connection alpha switches to here, and its source's supply id. */
+  let velexisSupplyId: string;
+  let velexisAccountId: string;
+  const requestId = `req-obe149-${randomBytes(4).toString("hex")}`;
+  const legacyRequestId = `req-obe149-legacy-${randomBytes(4).toString("hex")}`;
+  const calls: Record<string, string> = {};
+
+  /** `console.auth.me`'s tenant for the owner: what the API's cache reads of alpha's supply now. */
+  const ownerTenant = async (): Promise<JsonObject> => {
+    const res = await staff("owner").get("/v1/console/auth/me");
+    expect(res.status).toBe(200);
+    return res.body.tenant as JsonObject;
+  };
+
+  /** Puts alpha's test connection on the Velexis account, then waits until the API reads it (its tools close). */
+  async function switchAlphaToVelexis(): Promise<void> {
+    const writer = { migrator, publisher: redis.client, keys: await testKeyProvider() };
+    const connectionId = await setAmadeusConnection(writer, {
+      tenantId: alphaId,
+      source: "velexis",
+      amadeusAccountId: velexisAccountId,
+      officeIds: [`NCE1A${randomBytes(2).toString("hex").toUpperCase()}`],
+    });
+    velexisSupplyId = await supplyIdOfConnection(connectionId);
+    await vi.waitFor(
+      async () => {
+        expect((await ownerTenant())["supplierTools"]).toEqual([]);
+      },
+      { timeout: 5000, interval: 25 },
+    );
+  }
+
+  beforeAll(async () => {
+    const keys = await testKeyProvider();
+    velexisAccountId = newId("ama");
+    const secret = randomBytes(24).toString("base64url");
+    const { ciphertext, kekId } = await encryptValue(secret, {
+      aad: `platform.amadeus_accounts.client_secret_ciphertext:${velexisAccountId}`,
+      keys,
+    });
+    await insertAmadeusAccountRow(migrator, {
+      id: velexisAccountId,
+      name: "Velexis test",
+      environment: "test",
+      base_url: "https://velexis-amadeus.example.test",
+      client_id: `velexis-${randomBytes(4).toString("hex")}`,
+      client_secret_ciphertext: ciphertext,
+      encryption_key_id: kekId,
+      status: "active",
+    });
+    await switchAlphaToVelexis();
+    // A call of alpha through its Velexis source, as the client writes it since 0012, and one stored before 0012.
+    calls["velexis"] = await writeCall({ requestId, supplyId: velexisSupplyId }, { agoMs: MINUTE });
+    calls["legacy"] = await writeCall({ requestId: legacyRequestId, supplyId: null }, { agoMs: MINUTE });
+  }, BLOCK_SETUP_TIMEOUT_MS);
+
+  // The last block of the file: alpha stays on the Velexis account (the file's afterAll drops the database).
+
+  it("[OBE-149 AC2] shows an OTA on Velexis supply an empty log for its calls, and no office id in its session", async () => {
+    const answer = await staff("owner").get(`${SUPPLIER_LOG}?requestId=${requestId}`);
+
+    expect(answer.status).toBe(200);
+    expectResponseToMatch("consoleListSupplierRequests", answer);
+    expect(answer.body.data).toEqual([]);
+    // Nor are the calls of the blocks above, made through alpha's own source before the switch: the whole log of
+    // alpha's test environment is now its rows without a supply id (stored before 0012), and nothing else.
+    const whole = await staff("owner").get(`${SUPPLIER_LOG}?limit=100`);
+    const withoutSupplyId = await alphaTx((trx) =>
+      trx
+        .selectFrom("supplier_requests")
+        .select("id")
+        .where("environment", "=", "test")
+        .where("supply_id", "is", null)
+        .execute(),
+    );
+    const listed = (whole.body.data as JsonObject[]).map((row) => row["id"]);
+    expect(whole.body.page.nextCursor).toBeNull();
+    expect(listed.sort()).toEqual(withoutSupplyId.map((row) => row.id).sort());
+    expect(listed).not.toContain(calls["velexis"]);
+    // `connected`: the Velexis source sells in test (the template's Amadeus is on).
+    expect((await ownerTenant())["supplier"]).toEqual({
+      connected: true,
+      officeIds: [],
+      defaultOfficeId: null,
+      queuingOfficeId: null,
+    });
+  });
+
+  it("[OBE-149 AC2] lists a call stored before tenant migration 0012 (no supply id) as before", async () => {
+    const answer = await staff("owner").get(`${SUPPLIER_LOG}?requestId=${legacyRequestId}`);
+
+    expect(answer.status).toBe(200);
+    expect((answer.body.data as JsonObject[]).map((row) => row["id"])).toEqual([calls["legacy"]]);
   });
 });

@@ -98,6 +98,11 @@ const TENANT_MIGRATION_0011 = {
   id: "0011_add_booking_supplier_orders",
   tables: ["booking_supplier_orders"],
 };
+/** Then migration 0012 (OBE-149), the column supplier_requests.supply_id, no table. */
+const TENANT_MIGRATION_0012 = {
+  file: "0012_add_supplier_request_supply_id.sql",
+  id: "0012_add_supplier_request_supply_id",
+};
 
 function testUrls(): { admin: string; migrator: string } {
   loadDevEnvFiles({ appDir: PACKAGE_DIR });
@@ -583,6 +588,7 @@ describe("migrateTenantSchema and migrate.js tenant on PostgreSQL", () => {
     const bookingSourceChecksum = await sha256(join(TENANT_DIR, TENANT_MIGRATION_0009.file));
     const supplierFenceChecksum = await sha256(join(TENANT_DIR, TENANT_MIGRATION_0010.file));
     const supplierOrdersChecksum = await sha256(join(TENANT_DIR, TENANT_MIGRATION_0011.file));
+    const supplierRequestSupplyChecksum = await sha256(join(TENANT_DIR, TENANT_MIGRATION_0012.file));
     expect(run.events).toEqual([
       {
         set: "tenant",
@@ -704,6 +710,18 @@ describe("migrateTenantSchema and migrate.js tenant on PostgreSQL", () => {
         transaction: true,
         executionMs: expect.any(Number),
       },
+      {
+        set: "tenant",
+        schema: "tenant_demo",
+        file: TENANT_MIGRATION_0012.file,
+        id: TENANT_MIGRATION_0012.id,
+        kind: "numbered",
+        phase: "expand",
+        status: "applied",
+        checksum: supplierRequestSupplyChecksum,
+        transaction: true,
+        executionMs: expect.any(Number),
+      },
     ]);
 
     expect(await ddlTables("tenant.sql")).toHaveLength(42);
@@ -724,6 +742,7 @@ describe("migrateTenantSchema and migrate.js tenant on PostgreSQL", () => {
       [TENANT_MIGRATION_0009.id, bookingSourceChecksum, "expand", "applied"],
       [TENANT_MIGRATION_0010.id, supplierFenceChecksum, "expand", "applied"],
       [TENANT_MIGRATION_0011.id, supplierOrdersChecksum, "expand", "applied"],
+      [TENANT_MIGRATION_0012.id, supplierRequestSupplyChecksum, "expand", "applied"],
     ]);
 
     // velexis_ota_app: USAGE and DML on every table, nothing more, and inserts into customers.
@@ -810,6 +829,7 @@ describe("migrateTenantSchema and migrate.js tenant on PostgreSQL", () => {
       [TENANT_MIGRATION_0009.id, "applied"],
       [TENANT_MIGRATION_0010.id, "applied"],
       [TENANT_MIGRATION_0011.id, "applied"],
+      [TENANT_MIGRATION_0012.id, "applied"],
     ]);
     expect(await tablesOf("tenant_prov")).toEqual(await repositoryTenantTables());
     expect(await ownersOf("tenant_prov")).toEqual([PROVISIONER]);
@@ -1053,16 +1073,16 @@ describe("migrateTenantSchema and migrate.js tenant on PostgreSQL", () => {
       await expect.poll(waiting, { timeout: 4_000, interval: 20 }).toBe(2);
       await holder.query("SELECT pg_advisory_unlock(hashtext('tenant_twice'))");
       const results = await Promise.all(runs);
-      // The first applies the baseline, 0002 to 0005 and 0007 to 0011; the second, once it gets the lock, finds
+      // The first applies the baseline, 0002 to 0005 and 0007 to 0012; the second, once it gets the lock, finds
       // nothing pending.
       expect(results.map((result) => [result.created, result.applied.length]).sort()).toEqual([
         [false, 0],
-        // Every file of the release, 0007 (OBE-113), 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145) and 0011 (OBE-168)
-        // included.
-        [true, 10],
+        // Every file of the release, 0007 (OBE-113), 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168)
+        // and 0012 (OBE-149) included.
+        [true, 11],
       ]);
     });
-    expect(await ledger("tenant_twice")).toHaveLength(10); // every file of the release, 0007 to 0011 included
+    expect(await ledger("tenant_twice")).toHaveLength(11); // every file of the release, 0007 to 0012 included
     expect(await ownersOf("tenant_twice")).toEqual([PROVISIONER]);
   });
 });
@@ -1135,6 +1155,7 @@ describe("migrateTenantSchema beforeCommit on PostgreSQL (OADR-0007 item 2)", ()
       TENANT_MIGRATION_0009.id,
       TENANT_MIGRATION_0010.id,
       TENANT_MIGRATION_0011.id,
+      TENANT_MIGRATION_0012.id,
     ]);
     expect(seen).toEqual([
       {
@@ -1160,9 +1181,9 @@ describe("migrateTenantSchema beforeCommit on PostgreSQL (OADR-0007 item 2)", ()
 
     // A re-run applies nothing, still reaches the callback, and reports the schema as existing.
     const second = await migrate();
-    // Every file of the release, 0007 (OBE-113), 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145) and 0011 (OBE-168)
-    // included.
-    expect(second).toMatchObject({ created: false, applied: [], upToDate: 10 });
+    // Every file of the release, 0007 (OBE-113), 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168) and
+    // 0012 (OBE-149) included.
+    expect(second).toMatchObject({ created: false, applied: [], upToDate: 11 });
     expect(seen.map(({ created, emails }) => [created, emails])).toEqual([
       [true, ["hook0@example.com"]],
       [false, ["hook0@example.com", "hook1@example.com"]],

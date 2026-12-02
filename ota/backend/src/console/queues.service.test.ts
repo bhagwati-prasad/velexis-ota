@@ -28,6 +28,7 @@ import {
   toQueueSnapshot,
   warningsOf,
 } from "./queues.service";
+import type { PlatformCache } from "../tenancy/platform-cache";
 
 /** A Queue List entry as the specification writes it (the stub's form). */
 const ENTRY = Object.freeze({
@@ -317,7 +318,11 @@ describe("QueuesService refusals", () => {
       tx as unknown as TenantTx,
       repository as unknown as QueueSnapshotsRepository,
       // The Amadeus tools class (OBE-138) over the fake client; these cases never resolve a connection.
-      new AmadeusToolCalls(amadeus as unknown as AmadeusClient, {} as ConnectionResolver),
+      new AmadeusToolCalls(
+        amadeus as unknown as AmadeusClient,
+        {} as ConnectionResolver,
+        {} as PlatformCache,
+      ),
       { require: () => tenant, requestId: () => tenant.requestId } as unknown as TenantContext,
       { get: () => undefined } as unknown as StaffContext,
       new IdGenerator(new Clock()),

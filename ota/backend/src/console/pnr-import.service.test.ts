@@ -675,6 +675,8 @@ function lookupHarness(answer: { readonly body: unknown } | { readonly error: un
     new AmadeusToolCalls(
       { getFlightOrderByReference } as unknown as AmadeusClient,
       { tenantOffices } as unknown as ConnectionResolver,
+      // The own-account guard's registry read (OBE-149): the gate asks it, the service never does.
+      {} as PlatformCache,
     ),
     unreached, // cache: the supply row is read with the order to import, after these cases end
     unreached, // audit: no office refusal here
@@ -896,6 +898,8 @@ function importHarness(
           }),
         ),
       } as unknown as ConnectionResolver,
+      // The own-account guard's registry read (OBE-149): the gate asks it, the service never does.
+      {} as PlatformCache,
     ),
     { supplyOf: supplyRead } as unknown as PlatformCache,
     unreached, // audit: no office refusal here

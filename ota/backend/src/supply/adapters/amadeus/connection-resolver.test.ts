@@ -258,6 +258,8 @@ describe("a connection on the Velexis shared account", () => {
       baseUrl: "https://test.travel.api.amadeus.com",
       offices: { queuing: OFFICE, owner: OFFICE, queue: OFFICE, retrieval: OFFICE },
       officeIds: [OFFICE],
+      // Ruling T (OBE-149 step 5): the supply id of the row's source, which the call log stores.
+      supplyId: "sup_0123456789ABCDEF",
     });
     expect(Object.isFrozen(resolved)).toBe(true);
     // Through the platform caches of OBE-012: conn:amadeus:<tenantId>:test, then amadeus:acct:<id>.
@@ -393,6 +395,8 @@ describe("a connection with the OTA's own credentials (OBE-079)", () => {
       baseUrl: "https://own.amadeus.example.net",
       offices: { queuing: OWN_OFFICE, owner: OWN_OFFICE, queue: OWN_OFFICE, retrieval: OWN_OFFICE },
       officeIds: [OWN_OFFICE, OWN_OTHER_OFFICE],
+      // Ruling T (OBE-149 step 5): the supply id of the row's own source, which the call log stores.
+      supplyId: "sup_0123456789ABCDEF",
     });
     expect(Object.isFrozen(resolved)).toBe(true);
     // A new search needs nothing of the Velexis account.
@@ -495,6 +499,8 @@ describe("an existing order (the releasing-office rule, OBE-079)", () => {
     baseUrl: "https://test.travel.api.amadeus.com",
     offices: { queuing: office, owner: office, queue: office, retrieval: office },
     officeIds: [office],
+    // Through the Velexis account for an own row: not the row's source (OBE-149).
+    supplyId: null,
   });
 
   it.each(["releasing", "assigned"] as const)(
@@ -584,9 +590,12 @@ describe("an existing order (the releasing-office rule, OBE-079)", () => {
     expect(await resolver.resolve(tenantId, "test", OFFICE)).toEqual(
       await resolver.resolve(tenantId, "test"),
     );
-    expect(await resolver.resolve(tenantId, "test", OTHER_OFFICE)).toEqual(
-      servedByVelexis(row, shared, OTHER_OFFICE),
-    );
+    // Ruling T (OBE-149 step 5): a `velexis` row's old office is served through the Velexis account, the row's own
+    // source, so the call keeps the row's supply id.
+    expect(await resolver.resolve(tenantId, "test", OTHER_OFFICE)).toEqual({
+      ...servedByVelexis(row, shared, OTHER_OFFICE),
+      supplyId: "sup_0123456789ABCDEF",
+    });
   });
 
   it("answers 424 when the Velexis account cannot serve the order, and for a connection that is not active", async () => {
@@ -980,5 +989,46 @@ describe("the cached rows", () => {
     ]) {
       expect(parseAmadeusConnection(broken)).toBeUndefined();
     }
+  });
+});
+
+describe("the supply id of the calls (OBE-149 step 5)", () => {
+  it("[OBE-149 AC2] is the current id of the tenant's supply row's source, read once with the row of a sale", async () => {
+    const tenantId = newId("ten");
+    const shared = account();
+    const row = connection(tenantId, shared);
+    const { resolver, cache } = harness({ connections: [row], accounts: [shared] });
+
+    expect((await resolver.resolve(tenantId, "test", undefined, "sell")).supplyId).toBe(
+      "sup_0123456789ABCDEF",
+    );
+    // One read serves the selling rule and the supply id.
+    expect(cache.supplyOf).toHaveBeenCalledTimes(1);
+    expect((await resolver.tenantOffices(tenantId, "test")).connection.supplyId).toBe("sup_0123456789ABCDEF");
+  });
+
+  it("[OBE-149 AC2] is null when the supply row is another connection's or names no source", async () => {
+    const tenantId = newId("ten");
+    const shared = account();
+    const row = connection(tenantId, shared);
+    for (const supply of [
+      selling(row, { connectionId: newId("sc") }),
+      selling(row, { source: null }),
+      null,
+    ]) {
+      const { resolver } = harness({ connections: [row], accounts: [shared], supply: () => supply });
+      expect((await resolver.resolve(tenantId, "test")).supplyId).toBeNull();
+    }
+  });
+
+  it("[OBE-149 AC2] is null for an own row's old order served through the Velexis account (not the row's source)", async () => {
+    const tenantId = newId("ten");
+    const shared = account({ offices: [serving(OFFICE, tenantId)] });
+    const row = ownConnection(tenantId, shared);
+    const { resolver } = harness({ connections: [row], accounts: [shared] });
+
+    expect((await resolver.resolve(tenantId, "test")).supplyId).toBe("sup_0123456789ABCDEF");
+    const served = await resolver.resolve(tenantId, "test", OFFICE);
+    expect([served.credentialSource, served.supplyId]).toEqual(["velexis", null]);
   });
 });

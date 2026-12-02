@@ -8,6 +8,9 @@
 // field and every property of its `ConsoleTenant` is still there as it was. Answers are checked with the checker every
 // integration test uses. OBE-082 fills the field; `pnpm contracts:lint` and the SDK's contract test (both sides read
 // `ConsoleTenant` from the generated @velexis/api-types) cover the rest of the acceptance.
+// 2026-12-01 (OBE-149, ruling T): `ConsoleTenant.supplier` and its `connected` get new descriptions by design (the
+// neutral supplier of an OTA without an Amadeus account of its own); everything else of the frozen properties holds
+// (`withObe149Descriptions`).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { components } from "@velexis/api-types";
@@ -57,6 +60,30 @@ function objectAt(value: unknown, ...keys: string[]): Json {
     current = current[key];
   }
   return current as Json;
+}
+
+/**
+ * A property of the frozen `ConsoleTenant` as the working document must hold it. Ruling T (OBE-149 step 1, by design):
+ * `supplier` keeps its type, members and required list, and only its description and that of `supplier.connected`
+ * change, to say that an OTA without an Amadeus account of its own gets a `supplier` that names no supplier (no office,
+ * `connected` when a supply source sells). Every other property stays exactly as frozen.
+ */
+function withObe149Descriptions(name: string, property: unknown): unknown {
+  if (name !== "supplier" || !isObject(property)) {
+    return property;
+  }
+  const members = objectAt(property, "properties");
+  return {
+    ...property,
+    description: expect.stringContaining("Without one it names no supplier (OBE-149"),
+    properties: {
+      ...members,
+      connected: {
+        ...objectAt(members, "connected"),
+        description: expect.stringContaining("Without one: a supply source sells in this environment"),
+      },
+    },
+  };
 }
 
 function readYaml(file: string): Json {
@@ -160,7 +187,7 @@ describe("ConsoleTenant.billingNotice (api-changes-console-and-internal §3.1)",
     expect(Object.keys(originalProperties)).not.toContain("billingNotice");
     expect(Object.keys(originalProperties).length).toBeGreaterThan(0);
     for (const [name, property] of Object.entries(originalProperties)) {
-      expect([name, currentProperties[name]]).toEqual([name, property]);
+      expect([name, currentProperties[name]]).toEqual([name, withObe149Descriptions(name, property)]);
     }
     expect(current["required"]).toEqual(original["required"]);
   });

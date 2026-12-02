@@ -21,6 +21,7 @@ import type { AmadeusTools, SupplierTool } from "../../console/amadeus-tools.gua
 import { hashMaterialOf, type IdempotentInput } from "../../common/http/idempotency.service";
 import { IdGenerator } from "../../common/ids";
 import type { ApiConfig, SharedConfig } from "../../config";
+import type { SupplyRegistry } from "../../supply/registry/supply-registry";
 import type { PlatformCache } from "../../tenancy/platform-cache";
 import type {
   PlatformAmadeusConnection,
@@ -870,6 +871,15 @@ interface ServiceHarness {
   readonly lines: Array<{ msg: string; fields: unknown }>;
   /** What the Amadeus tools' rule answers (OBE-106): its tools, or an error it throws; and whom it was asked about. */
   readonly tools: { answer: readonly SupplierTool[] | Error; asked: Array<[string, string]> };
+  /**
+   * The supply registry (OBE-149): how many sources sell for the tenant in the environment, and whom it was asked
+   * about; and the tenant's Amadeus connection row as the cache answers it.
+   */
+  readonly supply: {
+    selling: number;
+    asked: Array<[string, string]>;
+    connection: PlatformAmadeusConnection | null;
+  };
 }
 
 function serviceHarness(): ServiceHarness {
@@ -901,10 +911,18 @@ function serviceHarness(): ServiceHarness {
     }),
   };
   const tx = { run: (fn: (t: unknown) => Promise<unknown>) => fn(trx) } as unknown as TenantTx;
+  const supply: ServiceHarness["supply"] = { selling: 0, asked: [], connection: null };
   const cache = {
     tenantById: () => Promise.resolve(tenant.value),
-    connection: () => Promise.resolve(null),
+    connection: () => Promise.resolve(supply.connection),
   } as unknown as PlatformCache;
+  const registry = {
+    sources: (tenantId: string, environment: string) => {
+      supply.asked.push([tenantId, environment]);
+      const sources = Array.from({ length: supply.selling }, () => ({ supplier: "amadeus" }));
+      return Promise.resolve({ sources, notOn: [] });
+    },
+  } as unknown as SupplyRegistry;
   const platform = {
     tenantById: () => Promise.resolve(tenant.value),
     storefrontDomains: () => Promise.resolve([]),
@@ -931,8 +949,9 @@ function serviceHarness(): ServiceHarness {
     { get: () => "ota.example.com" } as unknown as ConfigService<SharedConfig, true>,
     logger,
     amadeusTools,
+    registry,
   );
-  return { service, sessions, rows, tenant, audit, lines, tools };
+  return { service, sessions, rows, tenant, audit, lines, tools, supply };
 }
 
 const grantFor = (overrides: Partial<PortalTokenGrant> = {}): PortalTokenGrant => ({
@@ -1400,5 +1419,77 @@ describe("ConsoleTenant.supplierTools (OBE-106)", () => {
       [TENANT_ID, "test"],
       [TENANT_ID, "test"],
     ]);
+  });
+});
+
+describe("ConsoleTenant.supplier without an Amadeus source of the OTA's own (OBE-149)", () => {
+  const ownConnection = {
+    id: "sc_01JA2Z9W5K7Q3M8N4P6R2T0V1G",
+    tenantId: TENANT_ID,
+    environment: "test",
+    credentialSource: "tenant",
+    amadeusAccountId: null,
+    velexisAccountId: "ama_01JA2Z9W5K7Q3M8N4P6R2T0V1H",
+    baseUrl: "https://own.example.com",
+    clientId: "own-client",
+    clientSecretCiphertext: "c2VjcmV0",
+    officeIds: ["NCE1A0950"],
+    defaultOfficeId: "NCE1A0950",
+    queuingOfficeId: "NCE1A0950",
+    ownerOfficeId: "NCE1A0950",
+    status: "active",
+  } satisfies PlatformAmadeusConnection;
+  const velexisConnection = {
+    ...ownConnection,
+    credentialSource: "velexis",
+    officeIds: ["PAR1A0951"],
+  } as const;
+
+  it("[OBE-149 AC2] toConsoleTenant names no office, and connected says whether a source sells", () => {
+    for (const sells of [true, false]) {
+      expect(
+        toConsoleTenant(tenantRow(), "UTC", "test", velexisConnection, "ota.example.com", null, [], { sells })
+          .supplier,
+      ).toEqual({ connected: sells, officeIds: [], defaultOfficeId: null, queuingOfficeId: null });
+    }
+  });
+
+  it("[OBE-149 AC2] answers the neutral supplier in the sign-in and in me, by the registry, without reading the connection", async () => {
+    const { service, sessions, tools, supply } = serviceHarness();
+    sessions.grant = grantFor();
+    sessions.freshMemberValue = member();
+    tools.answer = [];
+    supply.connection = velexisConnection;
+    supply.selling = 1;
+
+    const signedIn = await service.signIn(signInInput());
+    supply.selling = 0;
+    const profile = await service.me({ family: family(), member: member() });
+
+    expect([signedIn.tenant.supplier, profile.tenant.supplier]).toEqual([
+      { connected: true, officeIds: [], defaultOfficeId: null, queuingOfficeId: null },
+      { connected: false, officeIds: [], defaultOfficeId: null, queuingOfficeId: null },
+    ]);
+    expect(supply.asked).toEqual([
+      [TENANT_ID, "test"],
+      [TENANT_ID, "test"],
+    ]);
+  });
+
+  it("[OBE-149 AC3] answers the OTA's own connection as before when it has the tools, without asking the registry", async () => {
+    const { service, tools, supply } = serviceHarness();
+    tools.answer = ["amadeus"];
+    supply.connection = ownConnection;
+
+    const profile = await service.me({ family: family(), member: member() });
+
+    expect(profile.tenant.supplier).toEqual({
+      connected: true,
+      officeIds: ["NCE1A0950"],
+      defaultOfficeId: "NCE1A0950",
+      queuingOfficeId: "NCE1A0950",
+    });
+    expect(profile.tenant.supplierTools).toEqual(["amadeus"]);
+    expect(supply.asked).toEqual([]);
   });
 });

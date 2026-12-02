@@ -65,6 +65,12 @@
 // imported module and not one of its providers, re-exports the whole module (console.module.ts), not the class alone
 // as the OBE-138 note above says: the registry is injectable in the whole API graph, though nothing injects it outside
 // the engine. `JobsModule` imports `SupplyWorkerModule` directly (jobs/jobs.module.ts).
+//
+// 2026-12-01 (OBE-149): the Amadeus tools class also takes the process's `PlatformCache`: its own-account guard reads
+// the tenant's Amadeus row and source with `PlatformCache.supplyOf` (OBE-146), no longer through the resolver. Both
+// modules' tenancy imports provide the cache, so their providers are unchanged. And `StaffAuthService` (IdentityModule)
+// now injects the registry through `ConsoleModule`'s re-export, so "nothing injects it outside the engine" above no
+// longer holds (console.module.ts).
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";

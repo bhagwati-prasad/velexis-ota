@@ -251,7 +251,8 @@
         { "name": "outcome", "type": "success|client_error|server_error|timeout|network_error" },
         { "name": "http_status / duration_ms", "type": "int" },
         { "name": "booking_id / search_id", "type": "text", "key": "fk" },
-        { "name": "request_body / response_body", "type": "jsonb (redacted)" }
+        { "name": "request_body / response_body", "type": "jsonb (redacted)" },
+        { "name": "supply_id", "type": "text sup_… (OBE-149; NULL before 0012)" }
       ]
     },
     {

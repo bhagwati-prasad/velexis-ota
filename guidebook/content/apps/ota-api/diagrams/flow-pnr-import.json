@@ -2,7 +2,7 @@
   "id": "flow-pnr-import",
   "type": "flow",
   "title": "Console: look up a PNR and import it",
-  "caption": "Mirrors tools/e2e/specs/ota-admin/pnr-import.e2e.ts (console.bookings.findByRecordLocator, console.bookings.import; src/console/pnr-import.service.ts). Office isolation decides which orders an OTA may see. Since OBE-106 the import is one of the 15 Amadeus tool operations: `403 FEATURE_DISABLED` (`details.feature = console.rawAmadeus`) before validation unless the OTA has an active Amadeus connection of its own; the lookup does not.",
+  "caption": "Mirrors tools/e2e/specs/ota-admin/pnr-import.e2e.ts (console.bookings.findByRecordLocator, console.bookings.import; src/console/pnr-import.service.ts). Office isolation decides which orders an OTA may see. Since OBE-106 the import is one of the 15 Amadeus tool operations: `403 FEATURE_DISABLED` (`details.feature = console.rawAmadeus`) before validation unless the OTA has an active Amadeus connection of its own; since OBE-149 the lookup does too.",
   "steps": [
     {
       "title": "Look up",

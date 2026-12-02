@@ -158,7 +158,8 @@
         { "name": "request_id / correlation_id", "type": "Velexis X-Request-Id / Amadeus id" },
         { "name": "request_body / response_body", "type": "jsonb (redacted, may be truncated)" },
         { "name": "booking_id", "type": "text", "key": "fk" },
-        { "name": "staff_id", "type": "text stf_…" }
+        { "name": "staff_id", "type": "text stf_…" },
+        { "name": "supply_id", "type": "text sup_… (OBE-149: the log lists own sources)" }
       ]
     },
     {

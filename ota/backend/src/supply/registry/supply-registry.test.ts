@@ -698,7 +698,7 @@ describe("SupplyModule", () => {
     }
   });
 
-  it("[OBE-138] provides the Amadeus tools class in both modules, on the context's client and connection resolver", async () => {
+  it("[OBE-138] provides the Amadeus tools class in both modules, on the context's client, connection resolver and (OBE-149) platform cache", async () => {
     for (const module of [SupplyModule, SupplyWorkerModule]) {
       expect(Reflect.getMetadata("providers", module)).toContain(AmadeusToolCalls);
       expect(Reflect.getMetadata("exports", module)).toContain(AmadeusToolCalls);
@@ -707,7 +707,16 @@ describe("SupplyModule", () => {
         const tools = app.get(AmadeusToolCalls);
         expect((tools as unknown as { client: unknown }).client).toBe(app.get(AmadeusClient));
         expect((tools as unknown as { resolver: unknown }).resolver).toBe(app.get(ConnectionResolver));
-        expect(await tools.ownAccount(newId("ten"), "test")).toBe(true);
+        // Ruling T (OBE-149 step 2): the own-account guard reads the supply registry through the context's platform
+        // cache, no longer the resolver's credential source: the context's cache has no row for the tenant (no own
+        // source), so the tools stay closed although the fake resolver answers `tenant`.
+        expect((tools as unknown as { cache: unknown }).cache).toBe(app.get(PlatformCache));
+        const tenantId = newId("ten");
+        expect(await tools.ownAccount(tenantId, "test")).toBe(false);
+        const cache = app.get(PlatformCache) as unknown as { supplyOf: ReturnType<typeof vi.fn> };
+        expect(cache.supplyOf).toHaveBeenCalledWith(tenantId, "test", "amadeus");
+        const resolver = app.get(ConnectionResolver) as unknown as { resolve: ReturnType<typeof vi.fn> };
+        expect(resolver.resolve).not.toHaveBeenCalled();
       } finally {
         await app.close();
       }

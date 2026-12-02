@@ -112,6 +112,7 @@ async function connectionFor(
     baseUrl: BASE_URL,
     offices: { queuing: "NCE1A0955", owner: "NCE1A0955", queue: "NCE1A0955", retrieval: "NCE1A0955" },
     officeIds: ["NCE1A0955"],
+    supplyId: null,
   });
 }
 

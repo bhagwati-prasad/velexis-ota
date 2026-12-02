@@ -2,7 +2,9 @@
 // point 9; OBE-018): one row per Amadeus call, written by the client in a short tenant transaction of its own after
 // the call. Like every tenant repository it takes the `tenantTx` transaction first, never opens one and never names a
 // schema (ADR-0004). Since OBE-111 it is the common call log of src/supply/: the record names its supplier in
-// `provider` (the Amadeus client passes `amadeus`, the only value the table's CHECK allows today).
+// `provider` (the Amadeus client passes `amadeus`, the only value the table's CHECK allows today). Since OBE-149 (tenant
+// migration 0012) it also stores the supply id of the source the call was made through (`supplyId`, `null` when the
+// call names none), which the console's supplier log reads to list the OTA's own sources only.
 //
 // Bodies are stored as `supplierRequestBody` makes them (the column comments of tenant.sql):
 //   1. the shared redactor of @velexis/logger (`redactPayload`): document, discount and card numbers masked to their
@@ -67,6 +69,8 @@ export interface SupplierRequestRecord {
   readonly bookingId: string | null;
   readonly searchId: string | null;
   readonly staffId: string | null;
+  /** The supply id (`sup_…`) of the source the call was made through (OBE-149), or `null` when it names none. */
+  readonly supplyId: string | null;
 }
 
 /** A body as it is stored: the JSON text for the jsonb column (`null` for none), and whether it was truncated. */
@@ -471,6 +475,7 @@ export class SupplierRequestsRepository {
       booking_id: record.bookingId,
       search_id: record.searchId,
       staff_id: record.staffId,
+      supply_id: record.supplyId,
     };
     await trx.insertInto("supplier_requests").values(row).execute();
   }

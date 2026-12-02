@@ -320,6 +320,11 @@ const TENANT_MIGRATION_0011 = {
   file: "0011_add_booking_supplier_orders.sql",
   tables: ["booking_supplier_orders"],
 };
+/** Tenant migration 0012 (OBE-149): the column `supplier_requests.supply_id`, no table. */
+const TENANT_MIGRATION_0012 = {
+  id: "0012_add_supplier_request_supply_id",
+  file: "0012_add_supplier_request_supply_id.sql",
+};
 /** ADR-0004: the only platform.accounts columns velexis_ota_app may read, in table order. */
 const OTA_READABLE_ACCOUNT_COLUMNS = [
   "id",
@@ -886,6 +891,12 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       {
         id: TENANT_MIGRATION_0011.id,
         checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0011.file)),
+        phase: "expand",
+        status: "applied",
+      },
+      {
+        id: TENANT_MIGRATION_0012.id,
+        checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0012.file)),
         phase: "expand",
         status: "applied",
       },

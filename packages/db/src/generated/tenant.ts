@@ -1428,6 +1428,10 @@ export interface SupplierRequests {
   response_body: Json | null;
   search_id: string | null;
   staff_id: string | null;
+  /**
+   * Supply id (sup_) of the source the call was made through, by value; the console's supplier log lists the calls of the OTA's own sources. NULL on a row written before the column (listed as before) and on a call that names no source.
+   */
+  supply_id: string | null;
   truncated: Generated<boolean>;
   updated_at: Generated<Timestamp>;
 }

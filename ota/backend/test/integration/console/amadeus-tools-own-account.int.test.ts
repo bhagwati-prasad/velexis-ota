@@ -15,7 +15,17 @@
 // answers it `403 FEATURE_DISABLED` before validation, an open one lets it through to validation (`400
 // VALIDATION_FAILED`), as before this task, and the four deferred writes to their `501`. The tool suites themselves
 // (raw-amadeus, pnr-import, queues and the m4 files) run unchanged on OTAs with their own connection (X-055).
+//
+// 2026-12-01 (OBE-149; multi-supplier plan §4.7, plan key OS-04, its second part): the gate reads the OTA's own active
+// Amadeus source in the supply registry (X-075's helpers write each connection with its source, so the four states
+// stand as they were), and it also refuses the PNR lookup (console.bookings.findByRecordLocator) and raw
+// `amadeusFlightOffers` in a console flights.price (class 3: new cases on alpha; the lookup's answer of an open gate
+// moves to beta, class 1). A stopped own source keeps its tools. The session names no office of an OTA without its
+// own source, and the supplier log lists the calls of the OTA's own sources: alpha's polled queue call (through the
+// Velexis source) is not listed, beta's console queue read (through its own source) is.
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { getQueueToken } from "@nestjs/bullmq";
 import { Module, type INestApplicationContext } from "@nestjs/common";
 import { INVALIDATION_CHANNEL, type ConnectionInvalidation } from "@velexis/api-types/jobs";
@@ -58,6 +68,7 @@ import { minuteBucket, tenantJobId, type TenantJobResult } from "../../../src/jo
 import { FAN_OUT_JOB } from "../../../src/jobs/schedulers";
 import type { OtaPool } from "../../../src/tenancy/tenancy.module";
 import { createWorkerApp, createWorkerLogger, WorkerModule } from "../../../src/worker.module";
+import { SupplyRegistry } from "../../../src/supply/registry/supply-registry";
 import { setAmadeusConnection } from "../../helpers/amadeus-connection";
 import { journeyAmadeusLimitsModule } from "../../helpers/amadeus-limits";
 import {
@@ -87,6 +98,12 @@ const JOB_WAIT = { timeout: 4000, interval: 20 } as const;
 /** How long a switch of a connection waits at most for its invalidation (the subscriber applies it at once). */
 const INVALIDATION_WAIT = { timeout: 5000, interval: 20 } as const;
 const workerSink = new MemorySink();
+/** A raw Amadeus offer as Flight Offers Search answers it (the golden recording of OBE-109): a valid request body. */
+const RAW_OFFER = (
+  JSON.parse(
+    readFileSync(join(__dirname, "..", "..", "supply", "golden", "price", "raw-offers-console.json"), "utf8"),
+  ) as { request: { body: { amadeusFlightOffers: unknown[] } } }
+).request.body.amadeusFlightOffers[0];
 
 let db: TestDatabase;
 let redis: TestRedis;
@@ -105,6 +122,8 @@ const tenants = { alpha: "", beta: "" };
 const offices = { alpha: "", beta: "" };
 /** Alpha's console automation key (`amadeus:read`, `queues:read`, `bookings:write`) and its storefront key. */
 const alphaKeys = { automation: "", storefront: "" };
+/** Beta's console automation key (OBE-149): flights.price in console scope for the OTA with its own source. */
+let betaAutomationKey = "";
 
 // ---- Platform rows -------------------------------------------------------------------------------------------------
 
@@ -228,24 +247,24 @@ async function insertTenant(key: Key): Promise<string> {
   return id;
 }
 
-/** A secret test key of alpha with `scopes`, as the platform issues it. */
-async function issueKey(scopes: readonly string[]): Promise<string> {
-  const key = newApiKey("sk", "test");
+/** A secret test key of alpha (or `key`'s tenant) with `scopes`, as the platform issues it. */
+async function issueKey(scopes: readonly string[], key: Key = "alpha"): Promise<string> {
+  const secret = newApiKey("sk", "test");
   await migrator
     .insertInto("platform.api_keys")
     .values({
       id: newId("key"),
-      tenant_id: tenants.alpha,
+      tenant_id: tenants[key],
       name: `Test key (${scopes.join(" ")})`,
       kind: "secret",
       environment: "test",
-      prefix: key.slice(0, 14),
-      key_hash: hashApiKey(key, testApiCredentials().pepper),
-      last4: key.slice(-4),
+      prefix: secret.slice(0, 14),
+      key_hash: hashApiKey(secret, testApiCredentials().pepper),
+      last4: secret.slice(-4),
       scopes: [...scopes],
     })
     .execute();
-  return key;
+  return secret;
 }
 
 interface Member {
@@ -577,6 +596,7 @@ beforeAll(async () => {
     "bookings:write",
   ]);
   alphaKeys.storefront = await issueKey(["storefront"]);
+  betaAutomationKey = await issueKey(["console:automation", "amadeus:read"], "beta");
 
   api = await createTestApp({ database: db, redis, imports: [journeyAmadeusLimitsModule()] });
   const config = loadWorkerConfig({
@@ -667,16 +687,12 @@ describe("an OTA without an active Amadeus connection of its own", () => {
     }
   });
 
-  it("[OBE-106 AC1] leaves its other console operations alone: the bookings list, the PNR lookup, the order tab, the supplier log", async () => {
+  it("[OBE-106 AC1] leaves its other console operations alone: the bookings list, the order tab, the supplier log", async () => {
     const owner = await staff("alpha", "owner");
-    // Not among the 15 (the block's note of 2026-11-25: phase G closes the lookup and the order tab, OBE-149, OBE-152).
+    // Not among the 15 (the block's note of 2026-11-25: phase G closes the order tab, OBE-152). Ruling T (OBE-149): the
+    // PNR lookup is refused since OBE-149 (a new case below), and its answer of an open gate moved to beta (class 1).
     const calls: ReadonlyArray<[OtaOperationId, string, Answer]> = [
       ["consoleListBookings", "/v1/console/bookings", [200, undefined]],
-      [
-        "consoleFindBookingByRecordLocator",
-        "/v1/console/bookings/by-record-locator",
-        [400, "VALIDATION_FAILED"],
-      ],
       ["consoleRetrieveFlightOrder", "/v1/console/bookings/x/amadeus-order", [400, "VALIDATION_FAILED"]],
       ["consoleListSupplierRequests", "/v1/console/supplier-requests", [200, undefined]],
     ];
@@ -763,5 +779,200 @@ describe("an OTA with an active Amadeus connection of its own (X-055)", () => {
       answer(await request(api.server).get(`/v1/console/queues/${POLLED_QUEUE}`).set(owner.headers())),
     ).toEqual(refused());
     expect(await supplierToolsOf(owner)).toEqual([]);
+  });
+});
+
+// ---- OBE-149: the PNR lookup, raw offers, a stopped own source, the session and the supplier log -------------------
+
+/** The PNR lookup without its record locator: refused by a closed gate, `400 VALIDATION_FAILED` past an open one. */
+const lookUp = (headers: Record<string, string>) =>
+  request(api.server).get("/v1/console/bookings/by-record-locator").set(headers);
+
+/**
+ * flights.price with a raw Amadeus offer, with the secret key `key`, in console scope unless `customer` (the OTA admin's
+ * service key may not call flights.price, so a console automation key sends it, as the golden recording of OBE-109).
+ */
+const priceRaw = (key: string, customer = false) =>
+  request(api.server)
+    .post("/v1/priced-offers")
+    .set({
+      "X-Api-Key": key,
+      "Idempotency-Key": randomUUID(),
+      ...(customer ? {} : { "X-Velexis-Scope": "console" }),
+    })
+    .send({ amadeusFlightOffers: [RAW_OFFER] });
+
+/** The supply source (`ssr_…`) and its current supply id of `key`'s Amadeus test connection. */
+async function sourceOf(key: Key): Promise<{ readonly sourceId: string; readonly supplyId: string }> {
+  const row = await migrator
+    .selectFrom("platform.supplier_connections as c")
+    .innerJoin("platform.supply_source_ids as i", "i.supply_source_id", "c.supply_source_id")
+    .select(["c.supply_source_id as sourceId", "i.supply_id as supplyId"])
+    .where("c.tenant_id", "=", tenants[key])
+    .where("c.provider", "=", "amadeus")
+    .where("c.environment", "=", "test")
+    .where("i.retired_at", "is", null)
+    .executeTakeFirstOrThrow();
+  return { sourceId: row.sourceId as string, supplyId: row.supplyId };
+}
+
+/** Sets or clears the stop of `sourceId` as the platform does, publishes `supply_source`, waits until the API reads it. */
+async function setStop(key: Key, sourceId: string, stopped: boolean): Promise<void> {
+  await migrator
+    .updateTable("platform.supply_sources")
+    .set(
+      stopped
+        ? { sales_stop: "wallet_watch", sales_stop_at: new Date(), sales_stop_reason: "OBE-149 test stop" }
+        : { sales_stop: null, sales_stop_at: null, sales_stop_reason: null, sales_stop_by_account_id: null },
+    )
+    .where("id", "=", sourceId)
+    .execute();
+  await redis.client.publish(
+    INVALIDATION_CHANNEL,
+    JSON.stringify({ v: 1, type: "supply_source", id: sourceId }),
+  );
+  const registry = api.app.get(SupplyRegistry, { strict: false });
+  await vi.waitFor(async () => {
+    const { notOn } = await registry.sources(tenants[key], "test");
+    expect(notOn).toEqual(stopped ? [{ supplier: "amadeus", reason: "source_stopped" }] : []);
+  }, INVALIDATION_WAIT);
+}
+
+describe("the PNR lookup and raw offers (OBE-149 step 3)", () => {
+  for (const state of ["velexis", "none", "not_active"] as const) {
+    it(`[OBE-149 AC1] (${state}) refuses the PNR lookup and raw offers in flights.price with 403 FEATURE_DISABLED`, async () => {
+      try {
+        await setConnection("alpha", state);
+        const owner = await staff("alpha", "owner");
+        const since = new Date();
+
+        const lookup = await lookUp(owner.headers());
+        const raw = await priceRaw(alphaKeys.automation);
+
+        expect([...answer(lookup), lookup.body?.error?.details]).toEqual([
+          ...refused(),
+          { feature: AMADEUS_TOOLS_FEATURE },
+        ]);
+        expect([...answer(raw), raw.body?.error?.details]).toEqual([
+          ...refused(),
+          { feature: AMADEUS_TOOLS_FEATURE },
+        ]);
+        expectResponseToMatch("consoleFindBookingByRecordLocator", lookup);
+        expectResponseToMatch("priceFlightOffers", raw);
+        expect(amadeusCalls()).toEqual([]);
+        // The lookup's refusal is audited as a denial, as the gate's other refusals are.
+        expect(await staffActionsOf(owner.member.staffId, since)).toEqual([
+          { action: "bookings.findByRecordLocator", outcome: "denied" },
+        ]);
+      } finally {
+        await setConnection("alpha", "velexis");
+      }
+    });
+  }
+
+  it("[OBE-149 AC1] keeps the customer's 403 SCOPE_NOT_ALLOWED for raw offers sent with a storefront key", async () => {
+    const raw = await priceRaw(alphaKeys.storefront, true);
+
+    expect(answer(raw)).toEqual([403, "SCOPE_NOT_ALLOWED"]);
+  });
+
+  it("[OBE-149 AC3] answers an OTA with its own source as before: the lookup past the gate, raw offers 422", async () => {
+    const owner = await staff("beta", "owner");
+
+    // Ruling T, class 1: the lookup's answer of OBE-106's test above, now on the OTA with its own source.
+    expect(answer(await lookUp(owner.headers()))).toEqual([400, "VALIDATION_FAILED"]);
+    const raw = await priceRaw(betaAutomationKey);
+    expect([...answer(raw), raw.body?.error?.details]).toEqual([
+      422,
+      "UNPROCESSABLE",
+      { reason: "raw_offers_not_supported" },
+    ]);
+  });
+
+  it("[OBE-149 AC3] keeps the tools of an own source whose sales are stopped (the serving rule)", async () => {
+    const { sourceId } = await sourceOf("beta");
+    const owner = await staff("beta", "owner");
+    try {
+      await setStop("beta", sourceId, true);
+
+      expectAllOpen(await answersOf(owner.headers()));
+      expect(answer(await lookUp(owner.headers()))).toEqual([400, "VALIDATION_FAILED"]);
+      expect(await supplierToolsOf(owner)).toEqual(["amadeus"]);
+    } finally {
+      await setStop("beta", sourceId, false);
+    }
+  });
+});
+
+describe("the session and the supplier log (OBE-149 steps 4 and 5)", () => {
+  /** console.auth.me's tenant for `session`. */
+  const tenantOf = async (session: AdminSession): Promise<Record<string, unknown>> => {
+    const res = await request(api.server).get("/v1/console/auth/me").set(session.headers());
+    expect(answer(res)).toEqual([200, undefined]);
+    expectResponseToMatch("consoleGetMe", res);
+    return res.body.tenant as Record<string, unknown>;
+  };
+
+  /** The ids of `session`'s supplier log since `since` (of the calls of `staffId` only, when given). */
+  const logOf = async (session: AdminSession, since: Date, staffId?: string): Promise<string[]> => {
+    const query = `limit=100&createdFrom=${encodeURIComponent(since.toISOString())}`;
+    const res = await request(api.server)
+      .get(`/v1/console/supplier-requests?${query}${staffId === undefined ? "" : `&staffId=${staffId}`}`)
+      .set(session.headers());
+    expect(answer(res)).toEqual([200, undefined]);
+    expectResponseToMatch("consoleListSupplierRequests", res);
+    return (res.body.data as Array<{ id: string }>).map((row) => row.id);
+  };
+
+  /** The calls of `key` stored since `since`, with their supply id. */
+  const callsOf = (key: Key, since: Date) =>
+    tenantTx(tenantDb, SCHEMAS[key] as TenantSchema, (trx) =>
+      trx
+        .selectFrom("supplier_requests")
+        .select(["id", "amadeus_api", "supply_id", "staff_id"])
+        .where("created_at", ">=", since)
+        .orderBy("created_at")
+        .execute(),
+    );
+
+  it("[OBE-149 AC2] gives an OTA on Velexis supply no office id, and an empty log although its calls since wrote rows", async () => {
+    const owner = await staff("alpha", "owner");
+    const since = new Date(Date.now() - 1000);
+
+    await pollIteration(new Date(Math.floor(Date.now() / 60_000) * 60_000 + 60_000));
+
+    // The worker's queue read went through alpha's Velexis source, and its row names that source; every call row of
+    // alpha since names a source, none of which is alpha's own (it has none now), so none is listed.
+    const velexis = await sourceOf("alpha");
+    const calls = await callsOf("alpha", since);
+    expect(calls.map((row) => row.supply_id)).toContain(velexis.supplyId);
+    expect(calls.every((row) => row.amadeus_api === "QueueList" && row.supply_id !== null)).toBe(true);
+    expect(await logOf(owner, since)).toEqual([]);
+    expect((await tenantOf(owner))["supplier"]).toEqual({
+      connected: true,
+      officeIds: [],
+      defaultOfficeId: null,
+      queuingOfficeId: null,
+    });
+  });
+
+  it("[OBE-149 AC3] shows an OTA with its own source its offices and the calls of its own source, as before", async () => {
+    const owner = await staff("beta", "owner");
+    const since = new Date(Date.now() - 1000);
+
+    const queue = await request(api.server).get(`/v1/console/queues/${POLLED_QUEUE}`).set(owner.headers());
+    expect(answer(queue)).toEqual([200, undefined]);
+
+    const own = await sourceOf("beta");
+    // The staff member's own call: the worker may still be polling beta's queue from the test above.
+    const calls = (await callsOf("beta", since)).filter((row) => row.staff_id === owner.member.staffId);
+    expect(calls.map((row) => [row.amadeus_api, row.supply_id])).toEqual([["QueueList", own.supplyId]]);
+    expect(await logOf(owner, since, owner.member.staffId)).toEqual(calls.map((row) => row.id));
+    expect((await tenantOf(owner))["supplier"]).toEqual({
+      connected: true,
+      officeIds: [offices.beta],
+      defaultOfficeId: offices.beta,
+      queuingOfficeId: offices.beta,
+    });
   });
 });

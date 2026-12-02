@@ -1017,9 +1017,15 @@ describe("go-live (PBE-061's switch and its invalidations)", () => {
     const liveMe = await ownerStaff.get("/v1/console/auth/me", "live");
     expect(answer(liveMe)).toEqual([200, undefined]);
     expectResponseToMatch("consoleGetMe", liveMe);
+    // Ruling T, class 2 (OBE-149 step 4; the contract's ConsoleTenant.supplier): an OTA on the Velexis account gets the
+    // neutral supplier, no office id, and `connected` because its live source sells; the live office's use is proven by
+    // the stored order above.
     expect(liveMe.body).toMatchObject({
       environments: ["test", "live"],
-      tenant: { environment: "live", supplier: { connected: true, officeIds: [OFFICES.live] } },
+      tenant: {
+        environment: "live",
+        supplier: { connected: true, officeIds: [], defaultOfficeId: null, queuingOfficeId: null },
+      },
     });
     // A new sign-in says so too.
     const fresh = new Staff(owner);
@@ -1050,8 +1056,28 @@ describe("go-live (PBE-061's switch and its invalidations)", () => {
       ownerStaff.listIds("consoleListSupplierRequests", environment, `&bookingId=${booking.bookingId}`);
     expect(await supplierCalls(testBooking, "live")).toEqual([]);
     expect(await supplierCalls(liveBooking, "test")).toEqual([]);
-    expect((await supplierCalls(testBooking, "test")).length).toBeGreaterThan(0);
-    expect((await supplierCalls(liveBooking, "live")).length).toBeGreaterThan(0);
+    // Ruling T, class 2 (OBE-149 step 5; the contract's consoleListSupplierRequests): the log lists the calls of the
+    // OTA's own supply sources only, and this OTA is on the Velexis accounts, so neither console lists its calls. They
+    // were stored, each in its own environment with its source's supply id; customers-supplier-log.int.test.ts keeps the
+    // log's environments on the own sources of X-055's OTAs.
+    expect(await supplierCalls(testBooking, "test")).toEqual([]);
+    expect(await supplierCalls(liveBooking, "live")).toEqual([]);
+    const storedCalls = (booking: Booked) =>
+      alphaTx((trx) =>
+        trx
+          .selectFrom("supplier_requests")
+          .select(["environment", "supply_id"])
+          .where("booking_id", "=", booking.bookingId)
+          .execute(),
+      );
+    for (const [booking, environment] of [
+      [testBooking, "test"],
+      [liveBooking, "live"],
+    ] as const) {
+      const calls = await storedCalls(booking);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.every((call) => call.environment === environment && call.supply_id !== null)).toBe(true);
+    }
 
     // A viewer stays in test (OADR-0011 point 5).
     const viewerMe = await viewerStaff.get("/v1/console/auth/me", "test");

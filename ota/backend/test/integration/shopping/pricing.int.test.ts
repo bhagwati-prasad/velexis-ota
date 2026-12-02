@@ -43,6 +43,7 @@ import { Money } from "../../../src/pricing/pricing.types";
 import { seedDefaultMarkupRule } from "../../../src/provisioning/seeds/markup-rules.seed";
 import { seedStorefrontSettings } from "../../../src/provisioning/seeds/storefront-settings.seed";
 import type { OtaPool } from "../../../src/tenancy/tenancy.module";
+import { setAmadeusConnection } from "../../helpers/amadeus-connection";
 import { edgeWriteHeaders, newApiKey, testApiCredentials, testKeyProvider } from "../../helpers/api-env";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
@@ -124,6 +125,46 @@ async function insertAccount(clientId: string, secret: string): Promise<string> 
     status: "active",
   });
   return id;
+}
+
+/**
+ * Runs `run` while alpha's Amadeus test connection is its own (OBE-149: raw Amadeus offers are an Amadeus tool,
+ * refused with `403 FEATURE_DISABLED` to an OTA without its own active source), then puts it back on the Velexis
+ * account. Setup only (ruling T, class 1): the request and its expected answer are as before. The rows go through
+ * X-075's helper (test/helpers/amadeus-connection.ts), and the cache is emptied after each switch, as each test starts.
+ */
+async function withOwnConnection<T>(run: () => Promise<T>): Promise<T> {
+  const row = await migrator
+    .selectFrom("platform.supplier_connections")
+    .select("office_ids")
+    .where("tenant_id", "=", alphaId)
+    .where("provider", "=", "amadeus")
+    .where("environment", "=", "test")
+    .executeTakeFirstOrThrow();
+  const officeIds = row.office_ids as unknown as [string, ...string[]];
+  const writer = { migrator, publisher: redis.client, keys };
+  await setAmadeusConnection(writer, {
+    tenantId: alphaId,
+    source: "tenant",
+    officeIds,
+    own: {
+      baseUrl: stub.url,
+      clientId: "own-client-obe149",
+      clientSecret: randomBytes(24).toString("base64url"),
+    },
+  });
+  await redis.client.flushdb();
+  try {
+    return await run();
+  } finally {
+    await setAmadeusConnection(writer, {
+      tenantId: alphaId,
+      source: "velexis",
+      amadeusAccountId: accountId,
+      officeIds,
+    });
+    await redis.client.flushdb();
+  }
 }
 
 /** Inserts a tenant of a provisioned test schema and its connection on the shared account. */
@@ -854,7 +895,9 @@ describe("flights.price", () => {
     expect(raw.status).toBe(403);
     expectResponseToMatch("priceFlightOffers", raw);
     expect(raw.body).toMatchObject({ error: { code: "SCOPE_NOT_ALLOWED" } });
-    const consoleRaw = await price(alphaConsole, { amadeusFlightOffers: [payload] }, CONSOLE);
+    const consoleRaw = await withOwnConnection(() =>
+      price(alphaConsole, { amadeusFlightOffers: [payload] }, CONSOLE),
+    );
     expect(consoleRaw.status).toBe(422);
     expectResponseToMatch("priceFlightOffers", consoleRaw);
     expect(consoleRaw.body).toMatchObject({

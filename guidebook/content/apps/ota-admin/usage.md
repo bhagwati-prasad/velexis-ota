@@ -160,7 +160,7 @@ Booking actions (`repo:ota/admin/src/app/(console)/bookings/[bookingId]/actions.
 
 ### PNR lookup and import `/pnr`
 
-**Only with the OTA's own Amadeus account** (OBE-106 and OAD-024, 2026-11-28): the lookup's import and its **Advanced** panel are Amadeus tools (`console.bookings.import`, `console.amadeus.getFlightOrderByReference` and `.getFlightOrder`), which the OTA API refuses with `403 FEATURE_DISABLED` (`details.feature = console.rawAmadeus`) unless the OTA has an active Amadeus connection of its own in the console's environment ([[raw-amadeus]]). `console.auth.me` says which applies (`tenant.supplierTools`: `["amadeus"]` or `[]`, a missing member meaning `[]`). For an OTA on the Velexis account (the demo OTA, and an OTA made through the portal) the menu has no **PNR lookup**, and a direct link to `/pnr` shows "Not available for this OTA" ("This part of the console is not available for this OTA.", with **Go to the dashboard**) before any lookup, also with a `?recordLocator=`; it is not the permission refusal and names no supplier. The rows below hold for an OTA with its own connection.
+**Only with the OTA's own Amadeus account** (OBE-106 and OAD-024, 2026-11-28): the lookup's import and its **Advanced** panel are Amadeus tools (`console.bookings.import`, `console.amadeus.getFlightOrderByReference` and `.getFlightOrder`), and since OBE-149 the lookup itself (`console.bookings.findByRecordLocator`), which the OTA API refuses with `403 FEATURE_DISABLED` (`details.feature = console.rawAmadeus`) unless the OTA has an active Amadeus connection of its own in the console's environment ([[raw-amadeus]]). `console.auth.me` says which applies (`tenant.supplierTools`: `["amadeus"]` or `[]`, a missing member meaning `[]`). For an OTA on the Velexis account (the demo OTA, and an OTA made through the portal) the menu has no **PNR lookup**, and a direct link to `/pnr` shows "Not available for this OTA" ("This part of the console is not available for this OTA.", with **Go to the dashboard**) before any lookup, also with a `?recordLocator=`; it is not the permission refusal and names no supplier. The rows below hold for an OTA with its own connection.
 
 | Step | What to try | Should happen |
 |---|---|---|
@@ -258,7 +258,7 @@ iframe), **Save** and **Reset to default** (owner/admin).
 ### Supplier log `/supplier-log`
 
 Only with the OTA's own Amadeus account (OAD-024, 2026-11-28): for an OTA on the Velexis account the menu has no
-**Supplier log**, and a direct link shows "Not available for this OTA" before any read of the log.
+**Supplier log**, and a direct link shows "Not available for this OTA" before any read of the log. Since OBE-149 the API lists only the calls of the OTA's own supply sources (a row stored before tenant migration `0012`, without a supply id, is listed as before).
 
 The [[supplier-log]] (`supplier_requests:read`; not viewers): every Amadeus call of the environment with API,
 operation, method/path, office, outcome, HTTP status, Amadeus error codes, duration, booking link, Velexis

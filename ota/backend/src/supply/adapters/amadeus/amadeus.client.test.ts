@@ -46,6 +46,8 @@ import { AmadeusTokenRequestError, type AmadeusFetch, type TokenProvider } from 
 
 const BASE_URL = "http://127.0.0.1:4900";
 const OFFICE = "NCE1A0955";
+/** The supply id of the test connection's source (OBE-149). */
+const SUPPLY_ID = "sup_0123456789ABCDEF";
 const SECOND_OFFICE = "NCE1A0956";
 const FOREIGN_OFFICE = "PAR1A0911";
 const TOKEN = "token-AAAA";
@@ -204,6 +206,8 @@ beforeEach(() => {
     baseUrl: BASE_URL,
     offices: { queuing: OFFICE, owner: OFFICE, queue: OFFICE, retrieval: OFFICE },
     officeIds: [OFFICE, SECOND_OFFICE],
+    // The supply id of the connection's source (OBE-149): each call's row stores it.
+    supplyId: SUPPLY_ID,
   });
   tenant = {
     tenantId,
@@ -327,6 +331,18 @@ describe("the operations", () => {
     await CALLS.searchFlightOffers(client());
 
     expect(rows.map((row) => row.provider)).toEqual(["amadeus"]);
+  });
+
+  it("[OBE-149 AC2] records the supply id of the source the resolved connection serves through, on every attempt", async () => {
+    fetchMock.mockResolvedValueOnce(json({ data: [] }, 200));
+    await CALLS.searchFlightOffers(client());
+    expect(rows.map((row) => row.supplyId)).toEqual([SUPPLY_ID]);
+
+    rows.length = 0;
+    connection = Object.freeze({ ...connection, supplyId: null });
+    fetchMock.mockResolvedValueOnce(json({ data: [] }, 200));
+    await CALLS.searchFlightOffers(client());
+    expect(rows.map((row) => row.supplyId)).toEqual([null]);
   });
 
   it("answers a 204 without a body", async () => {

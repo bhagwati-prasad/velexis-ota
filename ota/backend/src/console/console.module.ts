@@ -67,6 +67,16 @@
 // longer uses the client or the resolver; the console's booking actions and the PNR import still do. Proposed (lead),
 // made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the import of
 // SupplyEngineModule here (the block's note of 2026-11-30).
+//
+// 2026-12-01 (OBE-149): two providers of other modules now inject what this global module exports. StaffAuthService
+// (IdentityModule) injects the supply registry of the re-exported SupplyModule, for `ConsoleTenant.supplier.connected`
+// of an OTA without the Amadeus tools (identity/staff/staff-auth.service.ts). PricedOffersService (ShoppingModule)
+// injects AmadeusTools, to refuse raw `amadeusFlightOffers` in a console flights.price
+// (shopping/priced-offers.service.ts). So "no business module injects the registry" above no longer holds; the Amadeus
+// tools class itself is still injected only by this module's providers. Neither module imports this one: both reach
+// its exports because it is global, as StaffAuthService has reached AmadeusTools since OBE-106, and no module file
+// changes. Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may
+// change it: the two injections through this global module.
 import { Global, Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";

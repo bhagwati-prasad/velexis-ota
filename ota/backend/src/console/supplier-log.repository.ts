@@ -20,6 +20,20 @@
 //   it from its own redacted copy, so it is as redacted as the writer was when the row was written. A stored body that
 //   is not a JSON object (the document's bodies are objects) is answered as `{ "value": … }`.
 //
+// 2026-12-01 (OBE-149 step 5; multi-supplier plan §4.7, plan key OS-04; ADR-0030 item 18; the lead's ruling S14, the
+// part this task builds, accepted with the owner's go for wave 78 on 2026-12-01): the log lists the calls of the OTA's
+// own supply sources only. Each row stores the supply id of the source its call was made through (tenant migration
+// 0012, `supply_id`; the common call log writes it), and a page keeps a row whose `supply_id` is one of `ownSupplyIds`
+// (the current supply ids of the OTA's own sources in the environment, which the controller reads through
+// PlatformCache), so a call made through a Velexis source is never listed and an OTA on Velexis supply sees an empty log
+// for its calls since that change. A row written before it has no `supply_id` and is listed as before: no read-time
+// filter is built for old rows (Proposed (lead); accepted with the owner's go for wave 78 on 2026-12-01; OBE-154's note
+// of 2026-11-25 states the limit). OBE-159 narrows this query too (`provider = 'amadeus'`): whichever of the two merges
+// later keeps both filters. Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where
+// the owner may change it: the own sources' current supply ids as the filter (an id a platform admin retired from an own
+// source is not among them, so the calls stored under it drop out of the log), and the filter as one condition of the
+// query (`supply_id IS NULL OR supply_id = ANY(…)`), without an index of its own.
+//
 // Like every tenant repository it takes the `tenantTx` transaction first, never opens one and never names a tenant
 // schema.
 import { Injectable } from "@nestjs/common";
@@ -70,6 +84,11 @@ export interface SupplierLogFilters {
 /** One page of console.supplierRequests.list. */
 export interface SupplierLogQuery extends SupplierLogFilters {
   readonly environment: string;
+  /**
+   * The supply ids (`sup_…`) of the OTA's own supply sources in the environment (OBE-149; see the file header): a row
+   * with another supply id is not listed; a row without one (written before) is.
+   */
+  readonly ownSupplyIds: readonly string[];
   readonly includeBodies: boolean;
   /** The keyset position of the previous page: its last row's `created_at` (cursor text) and id. */
   readonly after?: { readonly key: string; readonly id: string } | undefined;
@@ -264,6 +283,10 @@ export class SupplierLogRepository {
   /** One page of the log, newest first (see the file header). */
   async page(trx: TenantTransaction, query: SupplierLogQuery): Promise<SupplierLogRow[]> {
     const conditions = conditionsOf(query);
+    // The OTA's own sources only; a row stored before OBE-149 has no supply id and is listed as before.
+    conditions.push(
+      sql<boolean>`(r.supply_id IS NULL OR r.supply_id = ANY(${[...query.ownSupplyIds]}::text[]))`,
+    );
     if (query.after !== undefined) {
       conditions.push(
         sql<boolean>`(r.created_at, r.id) < (${query.after.key}::timestamp AT TIME ZONE 'UTC', ${query.after.id})`,

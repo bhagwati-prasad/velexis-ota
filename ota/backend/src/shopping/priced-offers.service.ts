@@ -81,6 +81,17 @@
 // them (redacted, opaque), stores them redacted as before, and takes `fareRules` from the base's snapshot, which the
 // request carried. Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the
 // owner may change it: the empty catalogue's `loadedAt` and the capability asked after the feature and the read.
+//
+// 2026-12-01 (OBE-149 step 3; multi-supplier plan §4.7 and §4.8, plan key OS-04; ADR-0030 items 18 and 21): raw
+// `amadeusFlightOffers` are an Amadeus tool. In console scope an OTA without its own active Amadeus source in the
+// request's environment is refused them with the Amadeus tools' `403 FEATURE_DISABLED` (`details.feature`
+// `console.rawAmadeus`; `AmadeusTools.assertOpen` of console/amadeus-tools.guard.ts, the own-account guard of the tools
+// class), before the body's other checks and before any supplier call; with one, today's checks stand (both members
+// given is `400 VALIDATION_FAILED`, raw offers `422 UNPROCESSABLE`). In customer scope the `403 SCOPE_NOT_ALLOWED`
+// comes first, as before, and a body of `offerIds` is not affected. `AmadeusTools` comes from the global ConsoleModule
+// (console/console.module.ts). Proposed (lead), made after the owner's go for wave 78 and named in the wave's report,
+// where the owner may change it: the new constructor parameter `tools` and the refusal before the body's other checks
+// (also before the `400` for both members).
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -102,6 +113,7 @@ import {
 import { RulesRepository } from "../pricing/rules.repository";
 import { displayLanguage, ReferenceNames } from "../reference/reference.mapper";
 import { DEFAULT_FEATURES } from "../storefront/storefront.mapper";
+import { AmadeusTools } from "../console/amadeus-tools.guard";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import {
@@ -322,6 +334,7 @@ export class PricedOffersService {
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly logger: PinoLogger,
+    private readonly tools: AmadeusTools,
   ) {
     logger.setContext(PricedOffersService.name);
   }
@@ -333,6 +346,10 @@ export class PricedOffersService {
     const tenant = this.tenants.require();
     const scope = this.offers.scope();
     const body = input.body;
+    if (body.amadeusFlightOffers !== undefined && scope === "console") {
+      // The Amadeus tools' refusal (OBE-149; see the file header), before the body's other checks.
+      await this.tools.assertOpen({ tenantId: tenant.tenantId, environment: tenant.environment });
+    }
     const offerIds = this.checkBody(body, scope);
     const language = new ReferenceNames(displayLanguage(input.acceptLanguage));
     const prepared = await this.tx.run((trx) => this.prepare(trx, tenant, offerIds, body, scope));

@@ -29,6 +29,7 @@
 // (`SupplyEngine.capabilitiesOf`), which routes by the row, so the two catalogue reads below expect one more routing:
 // `[OTHER]` where an embedded catalogue routed nothing, `[OTHER, OTHER]` where a later load routed once (expected answers
 // that change by design, the lead's ruling T). Neither makes another adapter call.
+import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import { amadeusFixtureBody } from "../../test/builders/bookings";
 import { FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
@@ -41,6 +42,7 @@ import { sourceOfRows, type OfferRow } from "./offers.repository";
 import { SNAPSHOT_KEY, type PricingSnapshotV1, type PricingSnapshotV2 } from "./priced-offers.mapper";
 import type { PricedOfferRow } from "./priced-offers.repository";
 import { PricedOffersService } from "./priced-offers.service";
+import { amadeusToolsRefusal, type AmadeusTools } from "../console/amadeus-tools.guard";
 
 /**
  * The look-up's record: the supplier of every priced-offer reader asked for, in order; and the offer readers of the
@@ -193,7 +195,14 @@ class StopAtInsert extends Error {}
 function harness(
   row: PricedOfferRow,
   quoted: unknown = ANSWER,
-  world: { readonly offers?: readonly OfferRow[]; readonly adapters?: readonly RegisteredAdapter[] } = {},
+  world: {
+    readonly offers?: readonly OfferRow[];
+    readonly adapters?: readonly RegisteredAdapter[];
+    /** The request's scope (console by default). */
+    readonly scope?: "console" | "customer";
+    /** Whether the Amadeus tools are open for the tenant (OBE-149; open by default). */
+    readonly toolsOpen?: boolean;
+  } = {},
 ) {
   lookUp.asked.length = 0;
   const insert = vi.fn((_trx: unknown, _source: unknown, _values: Record<string, unknown>) =>
@@ -224,6 +233,10 @@ function harness(
     { setContext: vi.fn(), error: vi.fn() } as never,
   );
   const offers = world.offers ?? [offerRow(row.supplier)];
+  // The Amadeus tools' gate (OBE-149): `assertOpen` throws its refusal while they are closed.
+  const assertOpen = vi.fn((_target: { tenantId: string; environment: string }) =>
+    world.toolsOpen === false ? Promise.reject(amadeusToolsRefusal()) : Promise.resolve(),
+  );
   let sequence = 0;
   const service = new PricedOffersService(
     { run: (work: (trx: unknown) => unknown) => Promise.resolve(work({})) } as never,
@@ -237,7 +250,7 @@ function harness(
       requestId: () => "req-1",
     } as never,
     {
-      scope: () => "console",
+      scope: () => world.scope ?? "console",
       readable: () => Promise.resolve([...offers]),
       minorUnits: () => Promise.resolve(2),
     } as never,
@@ -263,8 +276,9 @@ function harness(
     { now: () => NOW } as never,
     { newId: (prefix: string) => `${prefix}_${String((sequence += 1)).padStart(26, "0")}` } as never,
     { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() } as never,
+    { assertOpen } as unknown as AmadeusTools,
   );
-  return { service, insert, storeLoad, quoteAirOffers, routed };
+  return { service, insert, storeLoad, quoteAirOffers, routed, assertOpen };
 }
 
 /**
@@ -562,5 +576,74 @@ describe("offers of more than one supply source", () => {
       expect(quoteAirOffers, call).not.toHaveBeenCalled();
       expect(insert, call).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe("raw Amadeus offers in flights.price (OBE-149 step 3)", () => {
+  const RAW = { amadeusFlightOffers: [{ id: "1" }] } as never;
+  const TENANT_TARGET = { tenantId: "ten_01JA4CE5H8K1M4P7R0T3V6Y9B2", environment: "test" };
+
+  const refusalOf = (promise: Promise<unknown>) =>
+    promise.then(
+      () => "no refusal",
+      (error: unknown) =>
+        error instanceof AppError ? [error.status, error.code, error.details] : (error as Error).message,
+    );
+
+  it("[OBE-149 AC1] refuses them in console scope without the Amadeus tools, before any other check or supplier call", async () => {
+    const { service, assertOpen, quoteAirOffers, routed } = harness(
+      pricedRow(OTHER, snapshotV2([])),
+      ANSWER,
+      {
+        toolsOpen: false,
+      },
+    );
+
+    expect(await refusalOf(service.price({ body: RAW }))).toEqual([
+      403,
+      "FEATURE_DISABLED",
+      { feature: "console.rawAmadeus" },
+    ]);
+    // Both members given: the refusal still comes first.
+    expect(
+      await refusalOf(service.price({ body: { ...(RAW as object), offerIds: [OFFER_ID] } as never })),
+    ).toEqual([403, "FEATURE_DISABLED", { feature: "console.rawAmadeus" }]);
+    expect(assertOpen.mock.calls).toEqual([[TENANT_TARGET], [TENANT_TARGET]]);
+    expect([quoteAirOffers.mock.calls.length, routed]).toEqual([0, []]);
+  });
+
+  it("[OBE-149 AC3] keeps today's answers with the Amadeus tools: 422 for raw offers, 400 for both members", async () => {
+    const { service, assertOpen } = harness(pricedRow(OTHER, snapshotV2([])));
+
+    expect(await refusalOf(service.price({ body: RAW }))).toEqual([
+      422,
+      "UNPROCESSABLE",
+      { reason: "raw_offers_not_supported" },
+    ]);
+    expect(
+      (await refusalOf(service.price({ body: { ...(RAW as object), offerIds: [OFFER_ID] } as never })))[1],
+    ).toBe("VALIDATION_FAILED");
+    expect(assertOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it("[OBE-149 AC1] keeps the customer's 403 SCOPE_NOT_ALLOWED, without asking the tools' rule", async () => {
+    const { service, assertOpen } = harness(pricedRow(OTHER, snapshotV2([])), ANSWER, {
+      scope: "customer",
+      toolsOpen: false,
+    });
+
+    expect(await refusalOf(service.price({ body: RAW }))).toEqual([
+      403,
+      "SCOPE_NOT_ALLOWED",
+      { reason: "console_only" },
+    ]);
+    expect(assertOpen).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-149 AC1] leaves a body of offerIds alone in console scope without the Amadeus tools", async () => {
+    const { service, assertOpen } = harness(pricedRow(OTHER, snapshotV2([])), ANSWER, { toolsOpen: false });
+
+    await expect(service.price({ body: { offerIds: [OFFER_ID] } })).rejects.toBeInstanceOf(StopAtInsert);
+    expect(assertOpen).not.toHaveBeenCalled();
   });
 });

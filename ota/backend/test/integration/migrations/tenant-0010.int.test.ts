@@ -48,6 +48,8 @@ const MIGRATION_FILE = `${MIGRATION_ID}.sql`;
 const PREVIOUS_VERSION = "0009_add_booking_source_columns";
 /** The release's file after 0010: OBE-168's table booking_supplier_orders, which provisioning and the fan-out apply after it. */
 const NEXT_ID = "0011_add_booking_supplier_orders";
+/** The release's file after 0011: OBE-149's supply id of the supplier calls, which provisioning and the fan-out apply too. */
+const SUPPLY_ID_COLUMN_ID = "0012_add_supplier_request_supply_id";
 const CONSTRAINT = "bookings_supplier_fence_ck";
 /** SQLSTATE check_violation. */
 const CHECK_VIOLATION = "23514";
@@ -248,17 +250,23 @@ describe("tenant migration 0010 on PostgreSQL (OBE-145)", () => {
     const result = await provision(schema);
 
     expect(result.created).toBe(true);
-    // The release's folder also holds 0011 (OBE-168), which follows 0010 and does not touch bookings.
-    expect(result.applied.slice(-2).map((file) => [file.id, file.phase, file.status])).toEqual([
+    // The release's folder also holds 0011 (OBE-168) and 0012 (OBE-149), which follow 0010 and do not touch bookings.
+    expect(result.applied.slice(-3).map((file) => [file.id, file.phase, file.status])).toEqual([
       [MIGRATION_ID, "expand", "applied"],
       [NEXT_ID, "expand", "applied"],
+      [SUPPLY_ID_COLUMN_ID, "expand", "applied"],
     ]);
-    expect(result.applied.at(-2)?.checksum).toBe(
+    expect(result.applied.at(-3)?.checksum).toBe(
       createHash("sha256")
         .update(await readFile(join(TENANT_MIGRATIONS_DIR, MIGRATION_FILE)))
         .digest("hex"),
     );
-    expect((await ledgerIds(schema)).slice(-3)).toEqual([PREVIOUS_VERSION, MIGRATION_ID, NEXT_ID]);
+    expect((await ledgerIds(schema)).slice(-4)).toEqual([
+      PREVIOUS_VERSION,
+      MIGRATION_ID,
+      NEXT_ID,
+      SUPPLY_ID_COLUMN_ID,
+    ]);
 
     const check = await fence(schema);
     expect(check).toEqual({
@@ -304,7 +312,7 @@ describe("tenant migration 0010 on PostgreSQL (OBE-145)", () => {
       expect(fanOut.report?.failed).toEqual([]);
       expect(
         fanOut.report?.applied.find((entry) => entry.schema === schema)?.files.map((file) => file.id),
-      ).toEqual([MIGRATION_ID, NEXT_ID]);
+      ).toEqual([MIGRATION_ID, NEXT_ID, SUPPLY_ID_COLUMN_ID]);
       // The validation read the rows and rewrote none: the file node and every row's xmin are kept.
       expect(await fileNode(schema)).toBe(nodeBefore);
       expect(await xmins(schema)).toEqual(before);

@@ -26,7 +26,8 @@
 // it for the key's replays. Since OBE-106 the import is one of the 15 Amadeus tool operations: AmadeusToolsGuard
 // (amadeus-tools.guard.ts) refuses it with `403 FEATURE_DISABLED` to an OTA without an active Amadeus connection of
 // its own, after the global guards and before validation and the idempotency interceptor. The lookup is not one of
-// them (phase G closes it, OBE-149).
+// them, but since OBE-149 (the lead's ruling S14, the part this task builds; accepted with the owner's go for wave 78
+// on 2026-12-01) the same gate refuses it alike: it returns the Amadeus order verbatim (multi-supplier plan §4.7).
 //
 // Since OBE-099: console.bookings.closeReview (`bookings:cancel`, `If-Match` and `Idempotency-Key`) over
 // ReviewClosureService (review-closure.service.ts): it closes a booking in Reconciliation review with the order the
@@ -106,6 +107,7 @@ export class ConsoleBookingsController {
   @Get("by-record-locator")
   @OpenApiOperation("consoleFindBookingByRecordLocator")
   @AuditedRead({ action: "pnr.lookup" })
+  @UseGuards(AmadeusToolsGuard)
   async findByRecordLocator(
     @OpenApiInput() input: ValidatedInput<"consoleFindBookingByRecordLocator">,
     @Res({ passthrough: true }) res: Response,
