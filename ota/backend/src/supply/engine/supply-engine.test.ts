@@ -6,6 +6,8 @@
 // 2026-11-30 (OBE-121): the upsell runs the hooks of Price and fails closed as Price does ("upsell through the engine").
 // 2026-12-01 (OBE-130): the extras catalogue and the price with selections go to the row's source only, for a source
 // whose declaration sells extras ("extras through the engine").
+// 2026-12-01 (OBE-131): the card-fee quote goes to the row's source, runs no hook and answers Price's outcomes ("the
+// card-fee quote through the engine").
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -15,6 +17,7 @@ import type { PlatformReadRepository } from "../../tenancy/platform-read.reposit
 import {
   SUPPLY_ACTIONS,
   type ExtrasPriceQuery,
+  type CardFeeQuery,
   type NeutralOffer,
   type PriceQuery,
   type SearchQuery,
@@ -2136,5 +2139,97 @@ describe("extras through the engine [OBE-130]", () => {
     expect(seen).toHaveBeenCalledWith(1);
     expect(priced.pricedOffer.offers.map(({ parsed }) => parsed.price.total)).toEqual(["425.50"]);
     expect(adjusted.b.callsOf("extras.catalogue")).toHaveLength(1);
+  });
+});
+
+describe("the card-fee quote through the engine [OBE-131]", () => {
+  /** A card-fee query for one fake offer as `adapter` stored it. */
+  function cardFeeQuery(adapter: FakeAdapter): CardFeeQuery {
+    const offer = fakeOffer();
+    return Object.freeze({
+      offers: [
+        { supplierOfferRef: offer.supplierOfferRef, payload: adapter.payloadOf(offer), grandTotal: "400.00" },
+      ],
+      card: { brand: "VISA", bin: "424242" },
+      currency: "EUR",
+      minorUnits: 2,
+      forceClass: false,
+    });
+  }
+  const quoteContext = () => fakeCallContext({ operation: "checkout.updatePayment" });
+
+  it("goes to the row's source only and answers each outcome of Price's set as the adapter answered it", async () => {
+    for (const step of [
+      { outcome: "priced" as const, fee: "1.20" },
+      { outcome: "sold_out" as const, error: new AppError("SOLD_OUT") },
+      { outcome: "refused" as const, error: new AppError("PRICE_CHANGED") },
+      { outcome: "unavailable" as const, error: new AppError("SUPPLIER_ERROR") },
+    ]) {
+      const h = harness();
+      h.b.scriptCardFeeQuote(step);
+      const context = quoteContext();
+      const query = cardFeeQuery(h.b);
+      const answer = await h.engine.quoteCardFee(context, { supplier: B }, query);
+      expect(answer.outcome).toBe(step.outcome);
+      if (answer.outcome === "priced") {
+        expect(answer.fee).toBe("1.20");
+      } else {
+        expect(answer.error).toBe("error" in step ? step.error : undefined);
+      }
+      expect(h.a.calls).toEqual([]);
+      expect(h.b.callsOf("cardFeeQuote.send")).toEqual([
+        { action: "cardFeeQuote.send", context, query, outcome: step.outcome, aborted: false },
+      ]);
+    }
+  });
+
+  it("refuses a row without a known source before any call (unknown-source-refused)", async () => {
+    const h = harness();
+    for (const supplier of [null, undefined, "", "amadeus"]) {
+      await expect(
+        h.engine.quoteCardFee(quoteContext(), { supplier }, cardFeeQuery(h.b)),
+      ).rejects.toBeInstanceOf(UnknownSourceError);
+    }
+    expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+  });
+
+  it("never calls a source that declares no card-fee quote, an adapter without the call, nor passes another outcome", async () => {
+    const none = harness();
+    none.b.scriptCapabilities({ cardFeeQuote: false });
+    await expect(
+      none.engine.quoteCardFee(quoteContext(), { supplier: B }, cardFeeQuery(none.b)),
+    ).rejects.toThrow("declares no card-fee quote");
+    expect(none.b.calls).toEqual([]);
+
+    const without = harness();
+    (without.b as { cardFeeQuote?: unknown }).cardFeeQuote = undefined;
+    await expect(
+      without.engine.quoteCardFee(quoteContext(), { supplier: B }, cardFeeQuery(without.b)),
+    ).rejects.toThrow("has no card-fee quote call");
+
+    const other = harness();
+    vi.spyOn(other.b.cardFeeQuote, "send").mockResolvedValueOnce({ outcome: "order" } as never);
+    await expect(
+      other.engine.quoteCardFee(quoteContext(), { supplier: B }, cardFeeQuery(other.b)),
+    ).rejects.toThrow("answered no price outcome");
+  });
+
+  it("runs no hook, not even the hooks bound to Price", async () => {
+    const seen = vi.fn();
+    const h = harness([
+      pricePre((input) => {
+        seen(input);
+        return { refuse: new AppError("FORBIDDEN") };
+      }),
+      failing("post-action", "price"),
+    ]);
+    h.b.scriptCardFeeQuote({ outcome: "priced", fee: "2.50" });
+
+    const answer = await h.engine.quoteCardFee(quoteContext(), { supplier: B }, cardFeeQuery(h.b));
+
+    expect(answer).toMatchObject({ outcome: "priced", fee: "2.50" });
+    expect(seen).not.toHaveBeenCalled();
+    expect(h.logger.error).not.toHaveBeenCalled();
+    expect(h.b.callsOf("cardFeeQuote.send")).toHaveLength(1);
   });
 });

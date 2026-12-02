@@ -5,13 +5,25 @@
 // 2026-11-29 (OBE-119): the stored answer and the quote's answer are read by the priced-offer reader of the priced
 // offer's supplier, which the plan carries for the quote; the look-up of src/supply/readers is spied here, its made-up
 // supplier `other` answered with the Amadeus readers, so the tests show which supplier each read asked for.
+// 2026-12-01 (OBE-131): the quote goes through the ingestion engine to the adapter of the plan's supplier, built here
+// over the Amadeus adapter with a client double (the source `amadeus`, and `other` for the made-up supplier) or over the
+// fake adapter (a source with or without the capability "card-fee quote"). The tests of `quotedCardFee`,
+// `changedFares` and `cardFeeRequest` moved unchanged with them into supply/adapters/amadeus/card-fee-request.test.ts.
+// Ruling T: the plan carries the neutral query in place of the Amadeus request, ids and grand totals, the quote's
+// answer is read by the adapter of the plan's supplier rather than through the readers' look-up, and a supplier
+// without an adapter is refused by the engine's routing (`unknown-source-refused`) rather than by the look-up: expected
+// values that change by design, each assertion kept with its new path.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AppError } from "@velexis/errors";
+import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
-import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
+import { FAKE_SUPPLIER, FakeAdapter } from "../../test/supply/fake-adapter";
 import type { CheckoutPricedOffer } from "../shopping/priced-offers.service";
+import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
 import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
+import { SupplyEngine, type SourceDirectory } from "../supply/engine";
+import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
 import { APP_DIR } from "../config";
 import { priceOffer } from "../pricing/pricing-engine";
 import type { FeeLine, FeeRule } from "../pricing/pricing.types";
@@ -21,13 +33,10 @@ import type { ParsedOffer } from "../shopping/offers.mapper";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
 import {
   CardFees,
-  cardFeeRequest,
   cardFeeTotal,
-  changedFares,
   keptCardFeeOf,
   pricedOfferCardFee,
   pricingInputOfOffers,
-  quotedCardFee,
   type CardFeePlan,
 } from "./card-fees";
 import type { PaymentsRepository } from "./payments.repository";
@@ -112,60 +121,6 @@ describe("the Amadeus fee of the priced offer", () => {
     expect(pricedOfferCardFee(fees, "AMERICAN_EXPRESS", ["off_A"], "EUR", 2)).toBeUndefined();
     expect(pricedOfferCardFee(fees, "VISA", ["off_A"], "USD", 2)).toBeUndefined();
     expect(pricedOfferCardFee([], "VISA", [], "EUR", 2)).toBeUndefined();
-  });
-});
-
-describe("the Amadeus fee of a quote", () => {
-  const included = {
-    "credit-card-fees": {
-      "1": { brand: "VISA", amount: "1.20", currency: "EUR", flightOfferId: "2" },
-      "2": { brand: "VISA", amount: "0.30", currency: "EUR", flightOfferId: "3" },
-      "3": { brand: "MASTERCARD", amount: "1.50", currency: "EUR", flightOfferId: "2" },
-      "4": { brand: "VISA", amount: "9.99", currency: "EUR", flightOfferId: "7" },
-    },
-  };
-
-  it("sums the brand's entries of the priced offers only", () => {
-    expect(quotedCardFee(included, "VISA", ["2", "3"], "EUR", 2)).toBe("1.50");
-    expect(quotedCardFee(included, "MASTERCARD", ["2"], "EUR", 2)).toBe("1.50");
-  });
-
-  it("is zero when the answer lists no fee for the brand, and unusable in another currency or form", () => {
-    expect(quotedCardFee(included, "DINERS", ["2"], "EUR", 2)).toBe("0.00");
-    expect(quotedCardFee({}, "VISA", ["2"], "EUR", 0)).toBe("0");
-    expect(quotedCardFee(included, "VISA", ["2"], "USD", 2)).toBeUndefined();
-    expect(
-      quotedCardFee(
-        {
-          "credit-card-fees": { "1": { brand: "VISA", amount: "1,20", currency: "EUR", flightOfferId: "2" } },
-        },
-        "VISA",
-        ["2"],
-        "EUR",
-        2,
-      ),
-    ).toBeUndefined();
-  });
-
-  it("finds the offers whose grand total moved since pricing", () => {
-    const totals = new Map([
-      ["2", "98.47"],
-      ["3", "50.00"],
-    ]);
-
-    expect(
-      changedFares(totals, [
-        { id: "2", price: { grandTotal: "98.470" } },
-        { id: "3", price: { grandTotal: "50.00" } },
-      ]),
-    ).toEqual([]);
-    expect(
-      changedFares(totals, [
-        { id: "2", price: { grandTotal: "101.20" } },
-        { id: "3", price: { grandTotal: "50.00" } },
-      ]),
-    ).toEqual(["2"]);
-    expect(changedFares(totals, [{ id: "2", price: { grandTotal: "98.47" } }])).toEqual(["3"]);
   });
 });
 
@@ -293,6 +248,45 @@ describe("the card fee a cancellation keeps (FIX-W28-CANCEL)", () => {
   });
 });
 
+/** The engine over `adapters`, by supplier, with no hook bound: a supplier without an adapter is unknown (OBE-131). */
+function engineOver(adapters: Readonly<Record<string, RegisteredAdapter>>): SupplyEngine {
+  const directory: SourceDirectory = {
+    sources: vi.fn(() => Promise.resolve({ sources: [], notOn: [] })),
+    adapter: (supplier: string) => {
+      const adapter = adapters[supplier];
+      if (adapter === undefined) {
+        throw new UnknownSupplierError(supplier);
+      }
+      return adapter;
+    },
+  };
+  return new SupplyEngine(directory, [], { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger);
+}
+
+/** The Amadeus adapter over a client double whose Flight Offers Price answers `answer`, or throws it when an error. */
+function amadeusWith(answer: unknown): {
+  adapter: AmadeusAdapter;
+  quoteAirOffers: ReturnType<typeof vi.fn>;
+} {
+  const quoteAirOffers = vi.fn(() =>
+    answer instanceof Error ? Promise.reject(answer) : Promise.resolve({ body: answer, call: {} }),
+  );
+  return { adapter: new AmadeusAdapter({ quoteAirOffers } as unknown as AmadeusClient), quoteAirOffers };
+}
+
+const FEE_LINE: FeeLine = {
+  ruleId: "fee_all",
+  feeType: "payment_card",
+  label: "Card fee",
+  refundable: false,
+  extraRef: null,
+  appliesPer: "booking",
+  units: 1,
+  fixedApplied: true,
+  capped: null,
+  amount: "1.70",
+};
+
 describe("the quote", () => {
   const hint = { brand: "VISA", bin: "424242" };
   const plan = (pricedOfferFee: string | undefined, supplier = "amadeus"): CardFeePlan => ({
@@ -300,24 +294,15 @@ describe("the quote", () => {
     hint,
     currency: "EUR",
     minorUnits: 2,
-    feeLines: [
-      {
-        ruleId: "fee_all",
-        feeType: "payment_card",
-        label: "Card fee",
-        refundable: false,
-        extraRef: null,
-        appliesPer: "booking",
-        units: 1,
-        fixedApplied: true,
-        capped: null,
-        amount: "1.70",
-      },
-    ],
+    feeLines: [FEE_LINE],
     pricedOfferFee,
-    amadeusOfferIds: ["2"],
-    grandTotals: new Map([["2", "98.47"]]),
-    request: cardFeeRequest([PAYLOAD], ["2"], hint, false),
+    query: {
+      offers: [{ supplierOfferRef: "2", payload: PAYLOAD, grandTotal: "98.47" }],
+      card: hint,
+      currency: "EUR",
+      minorUnits: 2,
+      forceClass: false,
+    },
     searchId: "srch_01JA4CE5H8K1M4P7R0T3V6Y9B2",
   });
   const ctx = {
@@ -327,30 +312,14 @@ describe("the quote", () => {
   };
 
   function feesWith(answer: unknown): { fees: CardFees; quoteAirOffers: ReturnType<typeof vi.fn> } {
-    const quoteAirOffers = vi.fn(() => Promise.resolve({ body: answer, call: {} }));
+    const { adapter, quoteAirOffers } = amadeusWith(answer);
     const fees = new CardFees(
-      { quoteAirOffers } as unknown as AmadeusClient,
+      engineOver({ amadeus: adapter }),
       {} as RulesRepository,
       {} as PaymentsRepository,
     );
     return { fees, quoteAirOffers };
   }
-
-  it("asks the Amadeus card fee of the hint's brand and BIN for the priced offer's confirmed offers", () => {
-    expect(cardFeeRequest([PAYLOAD], ["2"], hint, true)).toEqual({
-      body: {
-        data: {
-          type: "flight-offers-pricing",
-          flightOffers: [PAYLOAD],
-          payments: [{ brand: "VISA", binNumber: 424242, flightOfferIds: ["2"] }],
-        },
-      },
-      query: { include: ["credit-card-fees"], forceClass: true },
-    });
-    expect(cardFeeRequest([PAYLOAD], ["2"], { brand: "VISA" }, false).body.data.payments).toEqual([
-      { brand: "VISA", flightOfferIds: ["2"] },
-    ]);
-  });
 
   it("takes the priced offer's fee without calling Amadeus", async () => {
     const { fees, quoteAirOffers } = feesWith({});
@@ -379,10 +348,24 @@ describe("the quote", () => {
     const quote = await fees.quote(ctx, plan(undefined), "checkout.updatePayment");
 
     expect([quote.amadeusFee, quote.total, quote.source]).toEqual(["1.20", "2.90", "amadeus"]);
+    // Today's request through the engine and the adapter, byte for byte (OBE-131 step 5): the confirmed offers
+    // verbatim, the hint's brand and BIN as an integer, the offers' Amadeus ids, `include=credit-card-fees`.
+    const sent = {
+      body: {
+        data: {
+          type: "flight-offers-pricing",
+          flightOffers: [PAYLOAD],
+          payments: [{ brand: "VISA", binNumber: 424242, flightOfferIds: ["2"] }],
+        },
+      },
+      query: { include: ["credit-card-fees"], forceClass: false },
+    };
     expect(quoteAirOffers).toHaveBeenCalledWith(
       { ...ctx, operation: "checkout.updatePayment", searchId: "srch_01JA4CE5H8K1M4P7R0T3V6Y9B2" },
-      { body: plan(undefined).request.body, query: { include: ["credit-card-fees"], forceClass: false } },
+      sent,
     );
+    expect(quoteAirOffers).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(quoteAirOffers.mock.calls[0]?.[1])).toBe(JSON.stringify(sent));
   });
 
   it("answers 409 PRICE_CHANGED when the fare moved, and 502 for a fee it cannot read", async () => {
@@ -408,6 +391,131 @@ describe("the quote", () => {
     expect(error).toBeInstanceOf(AppError);
     expect((error as AppError).code).toBe("SUPPLIER_ERROR");
   });
+
+  it("answers the client's own error of a failed call, as before the engine (OBE-131)", async () => {
+    for (const code of ["SOLD_OUT", "SUPPLIER_TIMEOUT", "SUPPLIER_REJECTED"] as const) {
+      const failure = new AppError(code);
+      const { fees } = feesWith(failure);
+
+      await expect(fees.quote(ctx, plan(undefined), "checkout.createPayment")).rejects.toBe(failure);
+    }
+    const defect = new TypeError("not the client's");
+    await expect(feesWith(defect).fees.quote(ctx, plan(undefined), "checkout.createPayment")).rejects.toBe(
+      defect,
+    );
+  });
+});
+
+describe("the card-fee quote as a capability (OBE-131)", () => {
+  const hint = { brand: "VISA", bin: "424242" };
+  const ctx = {
+    tenantId: "ten_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+    environment: "test" as const,
+    requestId: "req-1",
+  };
+  /** A plan of the fake source: its one offer, the OTA's 1.70 line, in EUR or in a currency without minor units. */
+  const plan = (fake: FakeAdapter, pricedOfferFee?: string, minorUnits = 2): CardFeePlan => ({
+    supplier: fake.supplier,
+    hint,
+    currency: "EUR",
+    minorUnits,
+    feeLines: [FEE_LINE],
+    pricedOfferFee,
+    query: {
+      offers: [{ supplierOfferRef: "fake-1", payload: { supplier: fake.supplier }, grandTotal: "400.00" }],
+      card: hint,
+      currency: "EUR",
+      minorUnits,
+      forceClass: false,
+    },
+    searchId: "srch_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+  });
+  /** `CardFees` over the engine of the fake alone. */
+  function feesOver(fake: FakeAdapter): { fees: CardFees; engine: SupplyEngine } {
+    const engine = engineOver({ [fake.supplier]: fake });
+    return { fees: new CardFees(engine, {} as RulesRepository, {} as PaymentsRepository), engine };
+  }
+
+  it("skips the step for a source without it: no adapter call, a supplier fee of zero, the OTA's lines alone", async () => {
+    const fake = new FakeAdapter({ capabilities: { cardFeeQuote: false } }).scriptCardFeeQuote({
+      outcome: "priced",
+      fee: "9.99",
+    });
+    const { fees, engine } = feesOver(fake);
+    const asked = vi.spyOn(engine, "capabilitiesOf");
+    const quoted = vi.spyOn(engine, "quoteCardFee");
+
+    const quote = await fees.quote(ctx, plan(fake), "checkout.updatePayment");
+
+    expect(quote).toEqual({
+      brand: "VISA",
+      bin: "424242",
+      amadeusFee: "0.00",
+      feeLines: [FEE_LINE],
+      total: "1.70",
+      source: "skipped",
+    });
+    expect(asked.mock.calls).toEqual([[{ supplier: FAKE_SUPPLIER }]]);
+    expect(quoted).not.toHaveBeenCalled();
+    expect(fake.calls).toEqual([]);
+    // In the currency's minor units, and whatever fee the priced offer holds.
+    expect(await fees.quote(ctx, plan(fake, undefined, 0), "checkout.createPayment")).toMatchObject({
+      amadeusFee: "0",
+      source: "skipped",
+    });
+    expect(await fees.quote(ctx, plan(fake, "1.20"), "checkout.createPayment")).toMatchObject({
+      amadeusFee: "0.00",
+      total: "1.70",
+      source: "skipped",
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("with it, quotes the fee through the engine with the plan's query and the call's ids", async () => {
+    const fake = new FakeAdapter().scriptCardFeeQuote({ outcome: "priced", fee: "2.25" });
+    const { fees } = feesOver(fake);
+    const planned = plan(fake);
+
+    const quote = await fees.quote(ctx, planned, "checkout.updatePayment");
+
+    expect([quote.amadeusFee, quote.total, quote.source]).toEqual(["2.25", "3.95", "amadeus"]);
+    const calls = fake.callsOf("cardFeeQuote.send");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.query).toBe(planned.query);
+    expect(calls[0]?.context).toEqual({
+      ...ctx,
+      operation: "checkout.updatePayment",
+      searchId: "srch_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+      signal: expect.any(AbortSignal) as unknown,
+    });
+    expect(calls[0]?.context.signal.aborted).toBe(false);
+  });
+
+  it("with it, takes a fee that the priced offer holds without a call", async () => {
+    const fake = new FakeAdapter();
+    const { fees } = feesOver(fake);
+
+    expect(await fees.quote(ctx, plan(fake, "1.20"), "checkout.updatePayment")).toMatchObject({
+      amadeusFee: "1.20",
+      total: "2.90",
+      source: "priced_offer",
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("answers the error of each outcome but priced", async () => {
+    for (const step of [
+      { outcome: "sold_out" as const, error: new AppError("SOLD_OUT") },
+      { outcome: "refused" as const, error: new AppError("PRICE_CHANGED") },
+      { outcome: "unavailable" as const, error: new AppError("SUPPLIER_ERROR") },
+    ]) {
+      const fake = new FakeAdapter().scriptCardFeeQuote(step);
+      const { fees } = feesOver(fake);
+
+      await expect(fees.quote(ctx, plan(fake), "checkout.createPayment")).rejects.toBe(step.error);
+      expect(fake.callsOf("cardFeeQuote.send").map((call) => call.outcome)).toEqual([step.outcome]);
+    }
+  });
 });
 
 describe("the plan's reading of the priced offer", () => {
@@ -431,7 +539,7 @@ describe("the plan's reading of the priced offer", () => {
 
   it("reads the offers through the reader of the priced offer's supplier, and refuses the fake supplier [OBE-118 AC1]", async () => {
     const fees = new CardFees(
-      {} as AmadeusClient,
+      {} as SupplyEngine,
       {} as RulesRepository,
       {
         airportCountries: vi.fn(() => Promise.reject(new Error("the countries"))),
@@ -447,7 +555,7 @@ describe("the plan's reading of the priced offer", () => {
 
   it("reads the stored answer by the priced offer's supplier, and gives the plan that supplier [OBE-119 AC1]", async () => {
     const fees = new CardFees(
-      {} as AmadeusClient,
+      {} as SupplyEngine,
       {
         loadActiveRules: vi.fn(() => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] })),
       } as never,
@@ -476,13 +584,65 @@ describe("the plan's reading of the priced offer", () => {
     );
 
     expect(plan.supplier).toBe("other");
-    expect(plan.amadeusOfferIds).toEqual([OFFER.supplierOfferRef]);
+    expect(plan.query.offers.map((offer) => offer.supplierOfferRef)).toEqual([OFFER.supplierOfferRef]);
     expect(lookUp.asked).toEqual(["other"]);
+    // OBE-131: the query holds each answered offer verbatim with its priced grand total, and the hint.
+    expect(plan.query.offers).toEqual([
+      { supplierOfferRef: OFFER.supplierOfferRef, payload: PAYLOAD, grandTotal: OFFER.price.grandTotal },
+    ]);
+    expect(plan.query.card).toEqual({ brand: "VISA" });
+  });
+
+  it("asks the source's quote at each offer's priced grand total, not its total before fees (OBE-131)", async () => {
+    const fees = new CardFees(
+      {} as SupplyEngine,
+      {
+        loadActiveRules: vi.fn(() => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] })),
+      } as never,
+      { airportCountries: vi.fn(() => Promise.resolve(new Map(Object.entries(COUNTRIES)))) } as never,
+    );
+    const stored = pricedOf("amadeus");
+    const response = stored.row.response as Record<string, Record<string, unknown>>;
+    // The offer with a ticketing fee: its grand total is above its total.
+    const withFee = {
+      ...(PAYLOAD as Record<string, unknown>),
+      price: { currency: "EUR", total: "98.47", base: "56.00", fees: [], grandTotal: "101.47" },
+    };
+    const priced = {
+      ...stored,
+      row: {
+        ...stored.row,
+        currency: "EUR",
+        forceClass: true,
+        response: {
+          ...response,
+          data: { ...response["data"], flightOffers: [withFee] },
+          velexis: { ...response["velexis"], channel: "storefront" },
+        },
+      },
+      pricedOffer: { creditCardFees: [], offerIds: ["off_01JA4CE5H8K1M4P7R0T3V6Y9B2"] },
+    };
+
+    const plan = await fees.prepare(
+      {} as never,
+      priced as never,
+      { brand: "VISA", bin: "424242" },
+      "98.47",
+      AT,
+    );
+
+    expect(plan.query).toEqual({
+      offers: [{ supplierOfferRef: OFFER.supplierOfferRef, payload: withFee, grandTotal: "101.47" }],
+      card: { brand: "VISA", bin: "424242" },
+      currency: "EUR",
+      minorUnits: 2,
+      forceClass: true,
+    });
   });
 });
 
 describe("the quote's reading of its answer (OBE-119)", () => {
-  it("reads it with the priced-offer reader of the plan's supplier, the priced offer's [OBE-119 AC1]", async () => {
+  it("reads it with the adapter of the plan's supplier, the priced offer's [OBE-119 AC1]", async () => {
     const answer = {
       data: { flightOffers: [PAYLOAD] },
       included: {
@@ -491,10 +651,11 @@ describe("the quote's reading of its answer (OBE-119)", () => {
         },
       },
     };
+    // The made-up supplier `other` is served by the Amadeus adapter, as the look-up above reads it with the Amadeus
+    // readers; the fake has no adapter here.
+    const { adapter, quoteAirOffers } = amadeusWith(answer);
     const fees = new CardFees(
-      {
-        quoteAirOffers: vi.fn(() => Promise.resolve({ body: answer, call: {} })),
-      } as unknown as AmadeusClient,
+      engineOver({ other: adapter }),
       {} as RulesRepository,
       {} as PaymentsRepository,
     );
@@ -505,9 +666,15 @@ describe("the quote's reading of its answer (OBE-119)", () => {
       minorUnits: 2,
       feeLines: [],
       pricedOfferFee: undefined,
-      amadeusOfferIds: [OFFER.supplierOfferRef],
-      grandTotals: new Map([[OFFER.supplierOfferRef, OFFER.price.grandTotal]]),
-      request: cardFeeRequest([PAYLOAD], [OFFER.supplierOfferRef], { brand: "VISA" }, false),
+      query: {
+        offers: [
+          { supplierOfferRef: OFFER.supplierOfferRef, payload: PAYLOAD, grandTotal: OFFER.price.grandTotal },
+        ],
+        card: { brand: "VISA" },
+        currency: "EUR",
+        minorUnits: 2,
+        forceClass: false,
+      },
       searchId: "srch_01JA4CE5H8K1M4P7R0T3V6Y9B2",
     });
     const ctx = {
@@ -520,9 +687,12 @@ describe("the quote's reading of its answer (OBE-119)", () => {
     const quote = await fees.quote(ctx, plan("other"), "checkout.updatePayment");
 
     expect([quote.amadeusFee, quote.source]).toEqual(["1.20", "amadeus"]);
-    expect(lookUp.asked).toEqual(["other"]);
+    expect(quoteAirOffers).toHaveBeenCalledTimes(1);
+    // The adapter reads its own answer: the readers' look-up is not asked any more (OBE-131).
+    expect(lookUp.asked).toEqual([]);
     await expect(fees.quote(ctx, plan(FAKE_SUPPLIER), "checkout.updatePayment")).rejects.toThrow(
-      'no priced-offer reader reads the supplier "fake"',
+      'No supplier adapter is registered for the row\'s source "fake"',
     );
+    expect(quoteAirOffers).toHaveBeenCalledTimes(1);
   });
 });

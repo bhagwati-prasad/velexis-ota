@@ -428,6 +428,61 @@ describe("the fake adapter", () => {
   });
 });
 
+describe("the fake's card-fee quote (OBE-131)", () => {
+  it("declares the card-fee quote by default and has its call either way", () => {
+    expect(FAKE_CAPABILITIES.cardFeeQuote).toBe(true);
+    const without = new FakeAdapter({ capabilities: { cardFeeQuote: false } });
+    expect(without.capabilities.cardFeeQuote).toBe(false);
+    expect(typeof without.cardFeeQuote.send).toBe("function");
+  });
+
+  it("answers the scripted quotes in order, then priced with a fee of zero, and records each", async () => {
+    const offer = fakeOffer();
+    const adapter = new FakeAdapter();
+    const query = {
+      offers: [
+        { supplierOfferRef: offer.supplierOfferRef, payload: adapter.payloadOf(offer), grandTotal: "400.00" },
+      ],
+      card: { brand: "VISA", bin: "424242" },
+      currency: "EUR",
+      minorUnits: 2,
+      forceClass: false,
+    };
+    const refusal = new AppError("PRICE_CHANGED");
+    adapter.scriptCardFeeQuote(
+      { outcome: "priced", fee: "1.20" },
+      { outcome: "refused", error: refusal },
+      { outcome: "unavailable" },
+    );
+    const context = fakeCallContext({ operation: "checkout.updatePayment" });
+
+    expect(await adapter.cardFeeQuote.send(context, query)).toEqual({
+      outcome: "priced",
+      fee: "1.20",
+      call: { supplierRequestId: null, durationMs: 0 },
+    });
+    expect(await adapter.cardFeeQuote.send(context, query)).toMatchObject({
+      outcome: "refused",
+      error: refusal,
+    });
+    expect(await adapter.cardFeeQuote.send(context, query)).toMatchObject({
+      outcome: "unavailable",
+      error: { code: "SUPPLIER_UNAVAILABLE" },
+    });
+    expect(await adapter.cardFeeQuote.send(context, { ...query, minorUnits: 0 })).toMatchObject({
+      outcome: "priced",
+      fee: "0",
+    });
+    expect(adapter.callsOf("cardFeeQuote.send").map((call) => [call.outcome, call.context])).toEqual([
+      ["priced", context],
+      ["refused", context],
+      ["unavailable", context],
+      ["priced", context],
+    ]);
+    expect(adapter.callsOf("cardFeeQuote.send")[0]?.query).toBe(query);
+  });
+});
+
 describe("the build output", () => {
   /** The files the OTA backend's build compiles (`pnpm build`: `tsc -p tsconfig.build.json`). */
   function buildFiles(): string[] {

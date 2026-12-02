@@ -80,6 +80,20 @@
 // `response`, `storedRequest` and `pricingError`, the member `extras`, optional, and a source that sells extras as one
 // whose declaration has bags or seats.
 //
+// 2026-12-01 (OBE-131; plan §4.1, the row "Price, extras", and §4.2, plan key E3-08): the card-fee quote joins the
+// calls, as an optional member: an adapter whose declaration says `cardFeeQuote: true` (capabilities.ts) has it, and
+// only such an adapter's call is ever made; a source without it gets no call, and the card fee of a payment for its
+// priced offer has a supplier fee of zero (payments/card-fees.ts). `send` asks the source's fee for a card brand (and
+// BIN, when known) on a priced offer's confirmed offers, each sent as the stored pricing answer holds it with the grand
+// total it was priced at, and answers an outcome of the row "Price, extras" of plan §4.1 (no outcome is added):
+// `priced` with the fee of the brand for those offers, in the priced offer's currency and minor units (zero when the
+// source lists none for the brand); `refused` when the answer shows that a fare moved since pricing, with the error the
+// caller answers (`409 PRICE_CHANGED`), or for any other refusal; `sold_out` and `unavailable` (an answer whose fee
+// cannot be read among them) with the public error. Proposed (lead), made after the owner's go for wave 78 and named
+// in the wave's report, where the owner may change it: the names `CardFeeQuoteCall` and its `send`, `CardFeeQuery`
+// with `offers`, `card`, `currency`, `minorUnits` and `forceClass`, `CardFeeOffer` with `grandTotal`, `CardFeeHint`,
+// `CardFeeQuoteCallResult` with `fee`, the member `cardFeeQuote`, optional, and a moved fare as `refused`.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -640,6 +654,57 @@ export interface FindOrderCall {
   find(context: FindOrderContext, query: FindOrderQuery): Promise<FindOrderCallResult>;
 }
 
+/** The card a fee is quoted for (OBE-131): its brand and, when known, the first six digits of its number. */
+export interface CardFeeHint {
+  /** The card brand, as the checkout's card hint names it (`VISA`). */
+  readonly brand: string;
+  /** The first six digits of the card number; never more. */
+  readonly bin?: string | undefined;
+}
+
+/** One offer a card fee is quoted on (OBE-131): a confirmed offer of the priced offer, as its stored answer holds it. */
+export interface CardFeeOffer {
+  readonly supplierOfferRef: string;
+  /** The confirmed offer as the stored pricing answer holds it, opaque: only the source's adapter opens it. */
+  readonly payload: unknown;
+  /** The offer's grand total as it was priced: an answer with another one shows that the fare moved. */
+  readonly grandTotal: string;
+}
+
+/** What the card-fee quote asks (OBE-131): the fee of a card for a priced offer's confirmed offers. */
+export interface CardFeeQuery {
+  /** The priced offer's confirmed offers, in the order of its stored answer. */
+  readonly offers: readonly CardFeeOffer[];
+  readonly card: CardFeeHint;
+  /** The priced offer's currency (ISO 4217): a fee in another one cannot be used. */
+  readonly currency: string;
+  /** The currency's minor units, which the fee is rounded to. */
+  readonly minorUnits: number;
+  /** The priced offer's forced booking class, as it was priced. */
+  readonly forceClass: boolean;
+}
+
+/** The answer of the card-fee quote (OBE-131): an outcome of the row "Price, extras". */
+export type CardFeeQuoteCallResult =
+  | {
+      readonly outcome: Extract<PriceOutcome, "priced">;
+      /** The source's fee of the card for the offers, a decimal string in the query's currency and minor units. */
+      readonly fee: string;
+      readonly call: SupplyCallRecord;
+    }
+  | {
+      readonly outcome: Extract<PriceOutcome, "sold_out" | "refused" | "unavailable">;
+      /** The public error the caller answers (`409 PRICE_CHANGED` for a fare that moved). */
+      readonly error: AppError;
+      /** `null` when no call log row is known for the call. */
+      readonly call: SupplyCallRecord | null;
+    };
+
+/** The card-fee quote (OBE-131): one quote of a source's card fee for a priced offer's offers. */
+export interface CardFeeQuoteCall {
+  send(context: SupplyCallContext, query: CardFeeQuery): Promise<CardFeeQuoteCallResult>;
+}
+
 /** The calls of an adapter, one member per action. */
 export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly search: SearchCall<Prepared>;
@@ -654,6 +719,8 @@ export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly findOrder?: FindOrderCall | undefined;
   /** Extras (OBE-130): present when the declaration's `extras` sells bags or seats, and called only then. */
   readonly extras?: ExtrasCall | undefined;
+  /** The card-fee quote (OBE-131): present when the declaration's `cardFeeQuote` is true, and called only then. */
+  readonly cardFeeQuote?: CardFeeQuoteCall | undefined;
 }
 
 /** An adapter: the supplier it serves, its capability declaration, its readers and its calls. */

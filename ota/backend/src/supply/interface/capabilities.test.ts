@@ -7,6 +7,10 @@
 // first test still reads the plan's table and compares it with the five rows below unchanged; the row of the upsell is
 // pinned against the plan's line of E2-14 instead, and the declaration's rows are the plan's five, then it. The
 // expected value of CAPABILITY_ROWS and WHEN_CAPABILITY_MISSING changes by design (an added row).
+//
+// 2026-12-01 (OBE-131): a seventh row, `cardFeeQuote`, after the upsell, from the plan's key E3-08 ("Card-fee quote as
+// a capability ...", Annex B), pinned against that line as the upsell's is. Ruling T: the expected value of
+// CAPABILITY_ROWS and WHEN_CAPABILITY_MISSING changes by design again (an added row).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, expectTypeOf, it } from "vitest";
@@ -84,6 +88,12 @@ const ROWS_BEYOND_THE_TABLE: ReadonlyArray<{
     row: "upsell",
     missing: "skip_step",
   },
+  {
+    planKey: "E3-08",
+    planLine: "Card-fee quote as a capability (`card-fees.ts:373` and its reader)",
+    row: "cardFeeQuote",
+    missing: "skip_step",
+  },
 ];
 
 /** The rows of the first table under `heading` in the plan, as trimmed cells (header and separator left out). */
@@ -112,6 +122,7 @@ const DECLARATION = {
   ticketing: { issuance: "later", payment: "supplier_balance", ticketNumbersMayBeAbsent: true },
   servicing: { cancel: "api", void: "request", refund: "request", change: "none" },
   upsell: false,
+  cardFeeQuote: false,
 } as const satisfies SupplierCapabilities;
 
 describe("the capability declaration (plan §4.2)", () => {
@@ -143,6 +154,18 @@ describe("the capability declaration (plan §4.2)", () => {
     // The step is skipped, as the extras' step is for a booking without extras: the same answer of the flow.
     expect(WHEN_CAPABILITY_MISSING.upsell).toBe(WHEN_CAPABILITY_MISSING.extras);
     expectTypeOf<SupplierCapabilities["upsell"]>().toEqualTypeOf<boolean>();
+  });
+
+  it("card-fee quote (OBE-131): the plan's line of E3-08, skipped when missing, true or false", () => {
+    const lines = readFileSync(PLAN, "utf8").split("\n");
+    const line = lines.find((candidate) => candidate.startsWith("| E3-08 |"));
+    expect(line?.split("|")[2]?.trim()).toBe(
+      "Card-fee quote as a capability (`card-fees.ts:373` and its reader)",
+    );
+    // The step is skipped, as the extras' step and the upsell are: the same answer of the flow.
+    expect(WHEN_CAPABILITY_MISSING.cardFeeQuote).toBe(WHEN_CAPABILITY_MISSING.extras);
+    expect(CAPABILITY_ROWS.indexOf("cardFeeQuote")).toBe(CAPABILITY_ROWS.indexOf("upsell") + 1);
+    expectTypeOf<SupplierCapabilities["cardFeeQuote"]>().toEqualTypeOf<boolean>();
   });
 
   it("search limits: journeys, travellers, currencies", () => {

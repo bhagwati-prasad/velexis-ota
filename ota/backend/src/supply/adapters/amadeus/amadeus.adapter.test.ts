@@ -12,6 +12,9 @@
 // The extras call that the adapter has since OBE-130 has its own tests (extras-call.test.ts). Ruling T: with it the
 // adapter's members gain `extras` (an expected value that changes by design, an added member); the declaration is
 // unchanged.
+// The card-fee quote call that the adapter has since OBE-131 has its own tests (card-fee-call.test.ts). Ruling T: with
+// it the adapter's members and its declaration gain `cardFeeQuote` (an expected value that changes by design, an added
+// row).
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
@@ -33,6 +36,7 @@ import { AMADEUS_CAPABILITIES, AMADEUS_SUPPLIER, AmadeusAdapter } from "./amadeu
 import type { AmadeusClient } from "./amadeus.client";
 import { AmadeusCancelOrderCall } from "./cancel-order-call";
 import { AmadeusExtrasCall } from "./extras-call";
+import { AmadeusCardFeeCall } from "./card-fee-call";
 import { AmadeusFindOrderCall } from "./find-order-call";
 import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
@@ -65,9 +69,11 @@ describe("the Amadeus adapter", () => {
     // OBE-134, OBE-121 and OBE-136).
     // Ruling T (OBE-135): the Find order call joins them, so the list gains `findOrder` by design.
     // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
+    // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
+      "cardFeeQuote",
       "client",
       "extras",
       "findOrder",
@@ -92,9 +98,11 @@ describe("the Amadeus adapter", () => {
     // OBE-134, OBE-121 and OBE-136).
     // Ruling T (OBE-135): the Find order call joins them, so the list gains `findOrder` by design.
     // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
+    // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
+      "cardFeeQuote",
       "client",
       "extras",
       "findOrder",
@@ -120,9 +128,11 @@ describe("the Amadeus adapter", () => {
     // OBE-134, OBE-121 and OBE-136).
     // Ruling T (OBE-135): the Find order call joins them, so the list gains `findOrder` by design.
     // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
+    // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
+      "cardFeeQuote",
       "client",
       "extras",
       "findOrder",
@@ -173,11 +183,19 @@ describe("the Amadeus adapter", () => {
     expect(adapter.upsell).toBeInstanceOf(AmadeusUpsellCall);
   });
 
+  it("declares the card-fee quote and, since OBE-131, has its card-fee quote call on the client", () => {
+    const client = {} as unknown as AmadeusClient;
+    const adapter = new AmadeusAdapter(client);
+
+    expect(adapter.capabilities.cardFeeQuote).toBe(true);
+    expect(adapter.cardFeeQuote).toBeInstanceOf(AmadeusCardFeeCall);
+  });
+
   it("declares a value for every row of plan §4.2, each one of the row's values", () => {
     const declaration: SupplierCapabilities = AMADEUS_CAPABILITIES;
 
     expect(Object.keys(declaration)).toEqual([...CAPABILITY_ROWS]);
-    const { searchLimits, extras, findOrder, ticketing, servicing, upsell } = declaration;
+    const { searchLimits, extras, findOrder, ticketing, servicing, upsell, cardFeeQuote } = declaration;
     expect(Number.isInteger(searchLimits.maxJourneys) && searchLimits.maxJourneys >= 1).toBe(true);
     expect(Number.isInteger(searchLimits.maxTravellers) && searchLimits.maxTravellers >= 1).toBe(true);
     expect(Object.keys(extras).sort()).toEqual([...EXTRAS].sort());
@@ -191,6 +209,7 @@ describe("the Amadeus adapter", () => {
       Object.values(servicing).every((mode) => (SERVICE_MODES as readonly string[]).includes(mode)),
     ).toBe(true);
     expect(typeof upsell).toBe("boolean");
+    expect(typeof cardFeeQuote).toBe("boolean");
     expect(deepFrozen(declaration)).toBe(true);
   });
 
@@ -202,6 +221,7 @@ describe("the Amadeus adapter", () => {
       ticketing: { issuance: "now", payment: "agency", ticketNumbersMayBeAbsent: false },
       servicing: { cancel: "api", void: "api", refund: "request", change: "none" },
       upsell: true,
+      cardFeeQuote: true,
     });
   });
 

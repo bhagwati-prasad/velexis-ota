@@ -24,8 +24,20 @@
 // made after the owner's go for wave 76 and named in the wave's report, where the owner may change it: the row's name
 // `upsell`, its values (a boolean), its place after the plan's rows and the value `skip_step` of
 // WHEN_CAPABILITY_MISSING for it. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
+//
+// 2026-12-01 (OBE-131; plan key E3-08, "Card-fee quote as a capability (`card-fees.ts:373` and its reader)"): a seventh
+// row, after the upsell, which the plan's table does not hold either:
+//
+//   cardFeeQuote   true or false                                             the step is skipped for that payment
+//
+// A source that declares `cardFeeQuote: false` gets no card-fee quote call: the card fee of a payment for its priced
+// offer is the OTA's own `payment_card` fee lines with a supplier fee of zero, and no adapter call is made
+// (payments/card-fees.ts). A source that declares it has a card-fee quote call (adapter.ts, `CardFeeQuoteCall`), which
+// the engine routes by the priced offer's row (supply-engine.ts). Proposed (lead), made after the owner's go for wave
+// 78 and named in the wave's report, where the owner may change it: the row's name `cardFeeQuote`, its values (a
+// boolean), its place after the upsell and the value `skip_step` of WHEN_CAPABILITY_MISSING for it.
 
-/** The rows of the declaration, in the order of the plan's table, then the upsell (OBE-121). */
+/** The rows of the declaration, in the order of the plan's table, then the upsell (OBE-121) and the card-fee quote. */
 export const CAPABILITY_ROWS = Object.freeze([
   "searchLimits",
   "extras",
@@ -33,6 +45,7 @@ export const CAPABILITY_ROWS = Object.freeze([
   "ticketing",
   "servicing",
   "upsell",
+  "cardFeeQuote",
 ] as const);
 export type CapabilityRow = (typeof CAPABILITY_ROWS)[number];
 
@@ -50,6 +63,8 @@ export const WHEN_CAPABILITY_MISSING = Object.freeze({
   servicing: "request_only",
   /** The upsell is skipped for that offer: no adapter call, today's `no_upsell` answer (OBE-121). */
   upsell: "skip_step",
+  /** The card-fee quote is skipped for that payment: no adapter call, a supplier fee of zero (OBE-131). */
+  cardFeeQuote: "skip_step",
 } as const satisfies Readonly<Record<CapabilityRow, string>>);
 
 /** The queries a source can serve; a query beyond one of them skips the source. */
@@ -104,4 +119,6 @@ export interface SupplierCapabilities {
   readonly servicing: ServicingCapability;
   /** True when the source offers the other fare families of an offer's flights (OBE-121). */
   readonly upsell: boolean;
+  /** True when the source quotes its fee for a card brand on a priced offer's offers (OBE-131). */
+  readonly cardFeeQuote: boolean;
 }

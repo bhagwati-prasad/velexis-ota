@@ -47,6 +47,10 @@
 //                                               (bookings/booking-changes.service.ts; ota/docs/scope.md §3.3)
 //   upsell                    true              flights.upsell calls Branded Fares Upsell (`upsellAirOffers`;
 //                                               shopping/upsell.service.ts, since OBE-121 through the engine)
+//   cardFeeQuote              true              checkout.createPayment and checkout.updatePayment quote the card fee
+//                                               of a hint's brand with Flight Offers Price `include=credit-card-fees`
+//                                               (`quoteAirOffers`; payments/card-fees.ts, since OBE-131 through the
+//                                               engine)
 //
 // Staff's console.bookings.patch passes Amadeus order elements, extras included, to Flight Order Management PATCH; it
 // is a console booking action, which the plan's E3-14 moves through the engine, not the extras step of the flow, so it
@@ -183,11 +187,36 @@
 // Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
 // the class `AmadeusExtrasCall`, the files' names, the context's booking id (`AmadeusExtrasContext`), the outcome of each
 // client error, and the catalogue as the price call's load.
+//
+// Card-fee quote (OBE-131; plan §4.1 and §4.2, plan key E3-08). The declaration gains the row `cardFeeQuote`, true (the
+// row above), and the adapter its card-fee quote call, `AmadeusCardFeeCall` of card-fee-call.ts, on its one
+// constructor parameter, the client. The engine (src/supply/engine/) calls it for checkout.createPayment and
+// checkout.updatePayment when the priced offer holds no fee of the hint's brand (payments/card-fees.ts); no business
+// module does.
+//   - Its pure step is today's `cardFeeRequest` (card-fee-request.ts, moved there from payments/card-fees.ts with its
+//     tests): the priced offer's confirmed Amadeus offers verbatim, as the stored pricing answer holds them, with
+//     `data.payments = [{brand, binNumber, flightOfferIds}]` and the query `include=credit-card-fees` and `forceClass`.
+//     The request is the one sent before the engine, byte for byte.
+//   - Its call is Flight Offers Price (`quoteAirOffers`) with the call's ids, the search's included, so its
+//     `supplier_requests` row links to the priced offer's search as before. A client error is the outcome, with the
+//     error of today, by the price call's `failedPrice`: `sold_out` for `409 SOLD_OUT`, `unavailable` for a `5xx` and
+//     `429 RATE_LIMITED`, `refused` for any other; any other error is a defect and is thrown.
+//   - Its reader is what `quotedCardFee` and `changedFares` read of the answer (card-fee-request.ts, moved there with
+//     their tests), through the adapter's priced-offer reader: an answer whose offers have another grand total than
+//     the priced ones is `refused` with today's `409 PRICE_CHANGED` (`details.reason: fare_changed`), an entry of the
+//     brand in another currency or form `unavailable` with today's `502 SUPPLIER_ERROR`, and otherwise `priced` with
+//     the brand's fee summed over the offers, zero when the answer lists none.
+//   - The engine gives the quote no deadline of its own: the client's timeout of Flight Offers Price (limits.ts)
+//     applies, as before the engine.
+// Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change
+// it: the class `AmadeusCardFeeCall`, the files' names, each client error's outcome by `failedPrice`, a moved fare as
+// `refused` and an unreadable fee as `unavailable`, and `cardFeeQuote: true` with the code behind it.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";
 import { AmadeusCancelOrderCall } from "./cancel-order-call";
 import { AmadeusExtrasCall } from "./extras-call";
+import { AmadeusCardFeeCall } from "./card-fee-call";
 import { AmadeusFindOrderCall } from "./find-order-call";
 import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
@@ -208,11 +237,12 @@ export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
   ticketing: Object.freeze({ issuance: "now", payment: "agency", ticketNumbersMayBeAbsent: false }),
   servicing: Object.freeze({ cancel: "api", void: "api", refund: "request", change: "none" }),
   upsell: true,
+  cardFeeQuote: true,
 });
 
 /**
  * The Amadeus adapter: its declaration, its search call, its price call, its Read order call, its upsell call, its
- * Cancel or release call, its Find order call and its extras call (see the file header).
+ * Cancel or release call, its Find order call, its extras call and its card-fee quote call (see the file header).
  */
 @Injectable()
 export class AmadeusAdapter implements Pick<
@@ -226,6 +256,7 @@ export class AmadeusAdapter implements Pick<
   | "cancelOrRelease"
   | "findOrder"
   | "extras"
+  | "cardFeeQuote"
 > {
   readonly supplier = AMADEUS_SUPPLIER;
   readonly capabilities = AMADEUS_CAPABILITIES;
@@ -236,6 +267,7 @@ export class AmadeusAdapter implements Pick<
   readonly cancelOrRelease: AmadeusCancelOrderCall;
   readonly findOrder: AmadeusFindOrderCall;
   readonly extras: AmadeusExtrasCall;
+  readonly cardFeeQuote: AmadeusCardFeeCall;
 
   constructor(private readonly client: AmadeusClient) {
     this.search = new AmadeusSearchCall(this.client);
@@ -245,5 +277,6 @@ export class AmadeusAdapter implements Pick<
     this.cancelOrRelease = new AmadeusCancelOrderCall(this.client);
     this.findOrder = new AmadeusFindOrderCall(this.client);
     this.extras = new AmadeusExtrasCall(this.client, this.price);
+    this.cardFeeQuote = new AmadeusCardFeeCall(this.client);
   }
 }

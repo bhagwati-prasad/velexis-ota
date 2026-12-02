@@ -175,6 +175,20 @@
 // the methods `extrasCatalogue` and `priceWithExtras`, `ExtrasPriceAnswer`, `sellsExtras` (bags or seats), the private
 // `pricePoints` shared with `price`, the pricing requests the hooks see, no post-action point for the price with
 // selections, the plain `Error` for a source that sells no extras, and no deadline of the engine's own.
+//
+// The card-fee quote through the engine (OBE-131; plan §4.1, the row "Price, extras", and §4.2, plan key E3-08): the
+// card-fee quote joined the adapter interface (`cardFeeQuote`), and `quoteCardFee` here runs it for checkout.createPayment
+// and checkout.updatePayment (payments/card-fees.ts) with the source its caller read from the priced offer's row, so a
+// row without a known source is refused before any call (`unknown-source-refused`). It answers the outcome set of the
+// row "Price, extras" as the adapter answered it. Its caller asks the capability first (`capabilitiesOf`): a source
+// that declares no card-fee quote is never called, and the engine refuses it with a plain `Error`, as it refuses an
+// adapter without the call or an answer outside Price's outcomes. No hook point runs: the quote asks the fee of a card
+// for offers that Price, with its hook points, already priced, and its answer holds no offer for a hook to read (a
+// post-action price rule would make the fare check compare an adjusted fare with the source's own). The engine gives
+// the quote no deadline of its own: the adapter's (for Amadeus the client's timeout of Flight Offers Price) applies.
+// Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
+// the method `quoteCardFee`, no hook point for the quote, the plain `Error` for a source that declares no card-fee quote,
+// and no deadline of the engine's own.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -187,6 +201,9 @@ import type {
   ExtrasCatalogueQuery,
   ExtrasPriceCallResult,
   ExtrasPriceQuery,
+  CardFeeQuery,
+  CardFeeQuoteCall,
+  CardFeeQuoteCallResult,
   FindOrderCall,
   FindOrderCallResult,
   FindOrderContext,
@@ -419,6 +436,8 @@ export interface EngineCalls {
   readonly findOrder?: FindOrderCall;
   /** Extras (OBE-130), for an adapter whose declaration sells extras (`sellsExtras`). */
   readonly extras?: ExtrasCall;
+  /** The card-fee quote (OBE-131), for an adapter that declares it. */
+  readonly cardFeeQuote?: CardFeeQuoteCall;
   readonly steps?: BookingSteps;
 }
 
@@ -1137,6 +1156,35 @@ export class SupplyEngine {
     if (!isOutcomeOf("findOrder", answer?.outcome)) {
       throw new Error(
         `The find order call of ${JSON.stringify(source.supplier)} answered no findOrder outcome`,
+      );
+    }
+    return answer;
+  }
+
+  // ---- Card-fee quote --------------------------------------------------------------------------------------------
+
+  /**
+   * The card-fee quote: the source of the priced offer's row and the adapter's call, with no hook (see the file
+   * header). A plain `Error` for a source that declares no card-fee quote (its caller asks `capabilitiesOf` first), an
+   * adapter without the call, or an answer outside Price's outcomes.
+   */
+  async quoteCardFee(
+    context: SupplyCallContext,
+    row: RowSource,
+    query: CardFeeQuery,
+  ): Promise<CardFeeQuoteCallResult> {
+    const { source, adapter } = routeByRow(this.directory, row);
+    if (adapter.capabilities.cardFeeQuote !== true) {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} declares no card-fee quote`);
+    }
+    const { cardFeeQuote } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof cardFeeQuote?.send !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no card-fee quote call`);
+    }
+    const answer = await cardFeeQuote.send(context, query);
+    if (!isOutcomeOf("price", answer?.outcome)) {
+      throw new Error(
+        `The card-fee quote call of ${JSON.stringify(source.supplier)} answered no price outcome`,
       );
     }
     return answer;

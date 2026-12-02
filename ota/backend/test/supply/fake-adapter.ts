@@ -52,6 +52,13 @@
 // declares bags, seats and extras after booking by default; a test scripts the declaration `extras` with neither bags
 // nor seats to have a source that sells none, and the member stays there either way, so a test proves that the flow asks
 // the declaration, not the member.
+//
+// The card-fee quote (OBE-131) has its member of the interface too, and the fake declares it by default
+// (`cardFeeQuote: true`); a test scripts the declaration `cardFeeQuote: false` to have a source without it, and the
+// member stays there either way, so a test proves that the flow asks the declaration, not the member.
+// `cardFeeQuote.send` answers the steps scripted with `scriptCardFeeQuote`, used in order, else `priced` with a fee of
+// zero in the query's minor units; each failure carries its scripted error, else a default one of its outcome. Each
+// quote is recorded as `cardFeeQuote.send` with its context and query.
 import { AppError } from "@velexis/errors";
 import type { BookingAction } from "../../src/supply/engine/actions";
 import type { BookingRequest } from "../../src/supply/engine/hooks";
@@ -66,6 +73,9 @@ import type {
   ExtrasCatalogueQuery,
   ExtrasPriceCallResult,
   ExtrasPriceQuery,
+  CardFeeQuery,
+  CardFeeQuoteCall,
+  CardFeeQuoteCallResult,
   FindOrderCall,
   FindOrderCallResult,
   FindOrderContext,
@@ -110,6 +120,7 @@ export const FAKE_CAPABILITIES: SupplierCapabilities = Object.freeze({
   ticketing: Object.freeze({ issuance: "now", payment: "agency", ticketNumbersMayBeAbsent: false }),
   servicing: Object.freeze({ cancel: "api", void: "api", refund: "api", change: "api" }),
   upsell: true,
+  cardFeeQuote: true,
 });
 
 /** The fake's prepared request: the query it was prepared from. */
@@ -226,6 +237,11 @@ export type FakeFindOrderStep =
       readonly queueEntries?: number;
     };
 
+/** One scripted card-fee quote answer (OBE-131): `priced` with the fee, or a failure. */
+export type FakeCardFeeStep =
+  | { readonly outcome: "priced"; readonly fee: string }
+  | { readonly outcome: "sold_out" | "refused" | "unavailable"; readonly error?: AppError };
+
 /** One scripted answer of a booking action's step. */
 export interface FakeActionStep<A extends BookingAction> {
   readonly outcome: OutcomeOf<A>;
@@ -270,6 +286,14 @@ export type FakeCall =
       readonly query: FindOrderQuery;
       readonly outcome: FindOrderCallResult["outcome"];
       /** A search answers at once, so nothing aborts it. */
+      readonly aborted: false;
+    }
+  | {
+      readonly action: "cardFeeQuote.send";
+      readonly context: SupplyCallContext;
+      readonly query: CardFeeQuery;
+      readonly outcome: CardFeeQuoteCallResult["outcome"];
+      /** A quote answers at once, so nothing aborts it. */
       readonly aborted: false;
     }
   | { readonly action: "search.prepare"; readonly query: SearchQuery }
@@ -372,6 +396,8 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   readonly findOrder: FindOrderCall;
   /** Extras (OBE-130): there whatever the declaration says (see the file header). */
   readonly extras: ExtrasCall;
+  /** The card-fee quote (OBE-131): there whatever the declaration says (see the file header). */
+  readonly cardFeeQuote: CardFeeQuoteCall;
   /** The step of each booking action (see the file header). */
   readonly steps: Required<BookingSteps>;
   /** Every call received, in order. */
@@ -384,6 +410,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   private readonly readOrderSteps: FakeReadOrderStep[] = [];
   private readonly cancelSteps: FakeCancelStep[] = [];
   private readonly findOrderSteps: FakeFindOrderStep[] = [];
+  private readonly cardFeeSteps: FakeCardFeeStep[] = [];
   private upsellPreparation: (query: UpsellQuery) => UpsellPreparation<FakePreparedUpsell>;
   private readonly upsellSteps: FakeUpsellStep[] = [];
   private readonly extrasCatalogueSteps: FakePriceStep[] = [];
@@ -422,6 +449,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
       catalogue: (context, query) => this.sendExtrasCatalogue(context, query),
       price: (context, query) => this.sendExtrasPrice(context, query),
     };
+    this.cardFeeQuote = { send: (context, query) => this.sendCardFeeQuote(context, query) };
     this.upsell = {
       prepare: (query) => {
         this.calls.push({ action: "upsell.prepare", query });
@@ -515,6 +543,12 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   /** Adds Find order answers, used in order (OBE-135). */
   scriptFindOrder(...steps: FakeFindOrderStep[]): this {
     this.findOrderSteps.push(...steps);
+    return this;
+  }
+
+  /** Adds card-fee quote answers, used in order (OBE-131). */
+  scriptCardFeeQuote(...steps: FakeCardFeeStep[]): this {
+    this.cardFeeSteps.push(...steps);
     return this;
   }
 
@@ -650,6 +684,17 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
       };
     }
     this.calls.push({ action: "findOrder.find", context, query, outcome: result.outcome, aborted: false });
+    return Promise.resolve(result);
+  }
+
+  private sendCardFeeQuote(context: SupplyCallContext, query: CardFeeQuery): Promise<CardFeeQuoteCallResult> {
+    const step = this.cardFeeSteps.shift() ?? { outcome: "priced", fee: (0).toFixed(query.minorUnits) };
+    const call = { supplierRequestId: null, durationMs: 0 };
+    const result: CardFeeQuoteCallResult =
+      step.outcome === "priced"
+        ? { outcome: "priced", fee: step.fee, call }
+        : { outcome: step.outcome, error: step.error ?? new AppError(DEFAULT_ERRORS[step.outcome]), call };
+    this.calls.push({ action: "cardFeeQuote.send", context, query, outcome: result.outcome, aborted: false });
     return Promise.resolve(result);
   }
 

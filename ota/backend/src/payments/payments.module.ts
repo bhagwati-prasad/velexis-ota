@@ -32,6 +32,13 @@
 //     caches.
 //
 // The API imports `PaymentsModule`, the worker `PaymentsWorkerModule`.
+//
+// 2026-12-01 (OBE-131): `CardFees` quotes the supplier's card fee through the ingestion engine (payments/card-fees.ts),
+// so `PaymentsModule` imports `SupplyEngineModule` (src/supply/engine/supply-engine.module.ts) for it. It keeps
+// `AmadeusModule` and that import's entry in X-060's list until OBE-141 (ruling S4), although no provider of this
+// module calls the Amadeus client any more. `PaymentsWorkerModule` provides no `CardFees` and imports no engine module.
+// Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
+// the import of `SupplyEngineModule` here.
 import { Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { CheckoutModule } from "../checkout/checkout.module";
@@ -40,6 +47,7 @@ import { QueuesModule } from "../common/queues/queues.module";
 import { IdentityModule } from "../identity/identity.module";
 import { PricingModule } from "../pricing/pricing.module";
 import { ShoppingModule } from "../shopping/shopping.module";
+import { SupplyEngineModule } from "../supply/engine/supply-engine.module";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { BookingsModule } from "../bookings/bookings.module";
 import { AirlineCardCompletionController } from "./airline-card/airline-card-completion.controller";
@@ -78,6 +86,8 @@ export { PaymentGatewayModule };
     ShoppingModule,
     PricingModule,
     AmadeusModule,
+    // The card-fee quote through the engine (OBE-131).
+    SupplyEngineModule,
     IdentityModule,
     QueuesModule,
     // checkout.completeWithAirlineCard's booking (OBE-051); BookingsModule never imports this module.

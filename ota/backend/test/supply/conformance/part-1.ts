@@ -36,6 +36,10 @@
 // 77 ("and then start wave 77").
 // 2026-11-30, at this task's merge after OBE-121's: `ROW_CHECKS` has the upsell row's check, so the capability case
 // checks all six rows of `CAPABILITY_ROWS`.
+// 2026-12-01 (OBE-131): the declaration gains a seventh row, `cardFeeQuote` (a boolean), so `ROW_CHECKS` gains its
+// check, the same as the upsell's, and the capability case checks all seven rows; the case names do not change.
+// Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
+// the row's check (a boolean).
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { AppError } from "@velexis/errors";
@@ -222,7 +226,8 @@ function exactMembers(
 
 /**
  * The check of each row's value, one per row of `CAPABILITY_ROWS`: the mapped type names every row, so a row added to
- * the declaration does not compile until its check is here (see the file header for the row `upsell`).
+ * the declaration does not compile until its check is here (see the file header for the rows `upsell` and
+ * `cardFeeQuote`).
  */
 export const ROW_CHECKS: { readonly [R in CapabilityRow]: (value: unknown, where: string) => void } = {
   searchLimits: (value, where) => {
@@ -265,6 +270,7 @@ export const ROW_CHECKS: { readonly [R in CapabilityRow]: (value: unknown, where
     }
   },
   upsell: (value, where) => expect(typeof value, where).toBe("boolean"),
+  cardFeeQuote: (value, where) => expect(typeof value, where).toBe("boolean"),
 };
 
 /**

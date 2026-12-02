@@ -15,10 +15,32 @@
 // offer's own `booking_service` fees were (the shopping context's engine input, OADR-0005 point 2), with the card
 // brand of the hint. Pure functions apart from `CardFees`, which loads the rules and the airports' countries in the
 // caller's transaction and calls Amadeus between transactions; money is decimal.js, never a JavaScript number.
+//
+// 2026-12-01 (OBE-131; multi-supplier plan §4.1 and §4.2, plan key E3-08; ADR-0030 items 1 and 4, OADR-0019 items 2
+// and 9): the supplier's card-fee quote is a capability (supply/interface/capabilities.ts, the row `cardFeeQuote`) and
+// goes through the ingestion engine (supply/engine/, "The card-fee quote through the engine"); this file imports
+// nothing from supply/adapters/.
+//   - `quote` asks the capability of the priced offer's source first (`SupplyEngine.capabilitiesOf`, routed by the
+//     priced offer's row: a row without a known source is refused there, `unknown-source-refused`). It never tests a
+//     supplier's name.
+//   - Without the capability the step is skipped: no adapter call, no `supplier_requests` row, and a supplier fee of
+//     zero (`amadeusFee` "0" in the currency's minor units, `source` `skipped`); the OTA's own `payment_card` fee lines
+//     apply as before. A fee that the priced offer holds is not used for such a source either.
+//   - With it, a fee that the priced offer holds is taken as before (`pricedOfferCardFee` sums `creditCardFees`, which
+//     the priced offer's answer gives through the priced-offer reader of its source, OBE-119); otherwise the engine's
+//     card-fee quote (`SupplyEngine.quoteCardFee`) goes to the source of the priced offer's row, with the plan's
+//     neutral query (the confirmed offers as the stored answer holds them, each with its priced grand total, the card
+//     hint, the currency and its minor units, the forced class). Its outcome other than `priced` answers its error,
+//     which is today's: `409 PRICE_CHANGED` (`fare_changed`) for a fare that moved, `502 SUPPLIER_ERROR` for a fee that
+//     cannot be read, and the client's own error of a failed call. For Amadeus the request (`cardFeeRequest`, moved
+//     with `quotedCardFee` and `changedFares` into supply/adapters/amadeus/card-fee-request.ts), the call and the answers
+//     are those of before.
+// Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
+// the capability asked before the fee that the priced offer holds, the value `skipped` of `CardFeeQuote.source`, the
+// plan's member `query` (in place of the Amadeus request and the Amadeus offer ids and grand totals), and the call's
+// context (the search's id, a signal that nothing aborts).
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
-import { AppError } from "@velexis/errors";
-import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import { priceOffer } from "../pricing/pricing-engine";
 import {
   Money,
@@ -37,6 +59,8 @@ import {
 } from "../shopping/offers.mapper";
 import { snapshotOf } from "../shopping/priced-offers.mapper";
 import type { CheckoutPricedOffer } from "../shopping/priced-offers.service";
+import { SupplyEngine } from "../supply/engine";
+import type { CardFeeQuery, SupplyCallContext } from "../supply/interface";
 import { offerReaderOf, pricedOfferReaderOf } from "../supply/readers";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import type { GatewayContext } from "./payment-gateway";
@@ -62,30 +86,20 @@ export interface CardHint {
 export interface CardFeeQuote {
   readonly brand: string;
   readonly bin: string | null;
-  /** The Amadeus credit-card fee of the brand for the offers, in the checkout currency. */
+  /**
+   * The Amadeus credit-card fee of the brand for the offers, in the checkout currency: the supplier's fee, zero when the
+   * source declares no card-fee quote (OBE-131).
+   */
   readonly amadeusFee: string;
   /** The OTA's `payment_card` fee lines. */
   readonly feeLines: readonly FeeLine[];
   /** `amadeusFee + Σ feeLines`: `totals.cardFee`. */
   readonly total: string;
-  /** Where the Amadeus fee came from. */
-  readonly source: "priced_offer" | "amadeus";
-}
-
-/** The Amadeus pricing request of a quote: the priced offer's confirmed offers, as Amadeus answered them. */
-export interface CardFeeRequest {
-  readonly body: {
-    readonly data: {
-      readonly type: "flight-offers-pricing";
-      readonly flightOffers: readonly unknown[];
-      readonly payments: ReadonlyArray<{
-        readonly brand: string;
-        readonly binNumber?: number;
-        readonly flightOfferIds: readonly string[];
-      }>;
-    };
-  };
-  readonly query: { readonly include: ["credit-card-fees"]; readonly forceClass: boolean };
+  /**
+   * Where the Amadeus fee came from: the priced offer, the source's quote through the engine, or nowhere, the step
+   * being skipped for a source that declares no card-fee quote (OBE-131).
+   */
+  readonly source: "priced_offer" | "amadeus" | "skipped";
 }
 
 /** Everything a quote needs, prepared in a transaction (`CardFees.prepare`). */
@@ -104,11 +118,12 @@ export interface CardFeePlan {
   readonly feeLines: readonly FeeLine[];
   /** The Amadeus fee from the priced offer, when it has one for every offer. */
   readonly pricedOfferFee: string | undefined;
-  /** The Amadeus offer ids of the priced offer, in its order. */
-  readonly amadeusOfferIds: readonly string[];
-  /** Amadeus offer id → its priced `price.grandTotal`. */
-  readonly grandTotals: ReadonlyMap<string, string>;
-  readonly request: CardFeeRequest;
+  /**
+   * What the source's card-fee quote asks (OBE-131): the priced offer's confirmed offers as its stored answer holds
+   * them, in its order, each with its priced `price.grandTotal`, the hint, the currency and its minor units, and the
+   * forced class.
+   */
+  readonly query: CardFeeQuery;
   /** The search the priced offer belongs to (the `supplier_requests` link). */
   readonly searchId: string;
 }
@@ -135,55 +150,6 @@ export function pricedOfferCardFee(
     total = total.plus(fee.amount.amount);
   }
   return offerIds.length === 0 ? undefined : total.toFixed(minorUnits);
-}
-
-/**
- * The Amadeus fee of `brand` in a Flight Offers Price answer (`included["credit-card-fees"]`), summed over the entries
- * of `amadeusOfferIds`; `0` when the answer lists none for the brand. An entry in another currency, or with an amount
- * that is not a decimal, cannot be used: `undefined`.
- */
-export function quotedCardFee(
-  included: JsonObject,
-  brand: string,
-  amadeusOfferIds: readonly string[],
-  currency: string,
-  minorUnits: number,
-): string | undefined {
-  const fees = isRecord(included["credit-card-fees"]) ? included["credit-card-fees"] : {};
-  let total = new Money(0);
-  for (const fee of Object.values(fees)) {
-    if (
-      !isRecord(fee) ||
-      fee["brand"] !== brand ||
-      !amadeusOfferIds.includes(text(fee["flightOfferId"]) ?? "")
-    ) {
-      continue;
-    }
-    const amount = text(fee["amount"]);
-    if (amount === undefined || !/^\d+(?:\.\d+)?$/.test(amount) || text(fee["currency"]) !== currency) {
-      return undefined;
-    }
-    total = total.plus(amount);
-  }
-  return total.toFixed(minorUnits);
-}
-
-/** The Amadeus offer ids of `answered` offers whose `price.grandTotal` differs from the priced one, or is missing. */
-export function changedFares(
-  grandTotals: ReadonlyMap<string, string>,
-  answered: readonly unknown[],
-): string[] {
-  const answeredTotals = new Map<string, string | undefined>();
-  for (const offer of answered) {
-    if (isRecord(offer) && typeof offer["id"] === "string") {
-      const price = isRecord(offer["price"]) ? offer["price"] : {};
-      answeredTotals.set(offer["id"], text(price["grandTotal"]));
-    }
-  }
-  return [...grandTotals].flatMap(([id, priced]) => {
-    const now = answeredTotals.get(id);
-    return now !== undefined && /^\d+(?:\.\d+)?$/.test(now) && new Money(now).equals(priced) ? [] : [id];
-  });
 }
 
 // ---- The OTA's payment_card fees ---------------------------------------------------------------------------------
@@ -248,44 +214,21 @@ export function cardFeeTotal(amadeusFee: string, lines: readonly FeeLine[], mino
   return lines.reduce((total, line) => total.plus(line.amount), new Money(amadeusFee)).toFixed(minorUnits);
 }
 
-/** The Amadeus pricing request of a card-fee quote. */
-export function cardFeeRequest(
-  flightOffers: readonly unknown[],
-  amadeusOfferIds: readonly string[],
-  hint: CardHint,
-  forceClass: boolean,
-): CardFeeRequest {
-  return {
-    body: {
-      data: {
-        type: "flight-offers-pricing",
-        flightOffers,
-        payments: [
-          {
-            brand: hint.brand,
-            ...(hint.bin === undefined ? {} : { binNumber: Number(hint.bin) }),
-            flightOfferIds: [...amadeusOfferIds],
-          },
-        ],
-      },
-    },
-    query: { include: ["credit-card-fees"], forceClass },
-  };
-}
-
 @Injectable()
 export class CardFees {
   constructor(
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     private readonly rules: RulesRepository,
     private readonly repository: PaymentsRepository,
   ) {}
 
   /**
    * Step 1, in the caller's transaction: the `payment_card` fee lines of the rules for the hint's brand on
-   * `baseAmount`, the Amadeus fee when the priced offer has it, and the request that quotes it otherwise. The reader of
-   * the priced offer's supplier reads its offers; a supplier without a reader is an internal error (OBE-118). Since
-   * OBE-119 its priced-offer reader reads the stored answer too, and the plan names the supplier for the quote's answer.
+   * `baseAmount`, the Amadeus fee when the priced offer has it, and what quotes it otherwise (since OBE-131 the neutral
+   * query of the source's card-fee quote, `query`, in place of the Amadeus request). The reader of the priced offer's
+   * supplier reads its offers; a supplier without a reader is an internal error (OBE-118). Since OBE-119 its
+   * priced-offer reader reads the stored answer too, and the plan names the supplier for the quote's answer (since
+   * OBE-131 the source that the engine routes the quote to, which reads its own answer).
    */
   async prepare(
     trx: TenantTransaction,
@@ -344,7 +287,6 @@ export class CardFees {
       }
       throw error;
     }
-    const amadeusOfferIds = parsed.map((offer) => offer.supplierOfferRef);
     return {
       supplier: row.supplier,
       hint,
@@ -358,16 +300,26 @@ export class CardFees {
         row.currency,
         minorUnits,
       ),
-      amadeusOfferIds,
-      grandTotals: new Map(parsed.map((offer) => [offer.supplierOfferRef, offer.price.grandTotal])),
-      request: cardFeeRequest(reply.flightOffers, amadeusOfferIds, hint, row.forceClass),
+      // Each answered offer verbatim, as before the engine: `parsed` reads `reply.flightOffers` one for one.
+      query: {
+        offers: parsed.map((offer, index) => ({
+          supplierOfferRef: offer.supplierOfferRef,
+          payload: reply.flightOffers[index],
+          grandTotal: offer.price.grandTotal,
+        })),
+        card: hint,
+        currency: row.currency,
+        minorUnits,
+        forceClass: row.forceClass,
+      },
       searchId: row.searchId,
     };
   }
 
   /**
-   * Step 2, outside any transaction: the quote, with one Flight Offers Price call when the priced offer has no fee of
-   * the brand (`operation` is the SDK method it belongs to, for `supplier_requests`).
+   * Step 2, outside any transaction: the quote, with one call of the source's card-fee quote through the engine when the
+   * priced offer has no fee of the brand (`operation` is the SDK method it belongs to, for `supplier_requests`); a
+   * supplier fee of zero, with no call, for a source that declares no card-fee quote (see the file header).
    */
   async quote(ctx: GatewayContext, plan: CardFeePlan, operation: string): Promise<CardFeeQuote> {
     const done = (amadeusFee: string, source: CardFeeQuote["source"]): CardFeeQuote => ({
@@ -378,41 +330,27 @@ export class CardFees {
       total: cardFeeTotal(amadeusFee, plan.feeLines, plan.minorUnits),
       source,
     });
+    // The capability of the priced offer's source, never its name (OBE-131): without it the step is skipped.
+    if (!this.engine.capabilitiesOf({ supplier: plan.supplier }).cardFeeQuote) {
+      return done(new Money(0).toFixed(plan.minorUnits), "skipped");
+    }
     if (plan.pricedOfferFee !== undefined) {
       return done(plan.pricedOfferFee, "priced_offer");
     }
-    const reply = await this.amadeus.quoteAirOffers(
-      {
-        tenantId: ctx.tenantId,
-        environment: ctx.environment,
-        operation,
-        requestId: ctx.requestId,
-        searchId: plan.searchId,
-      },
-      {
-        body: plan.request.body as unknown as Parameters<AmadeusClient["quoteAirOffers"]>[1]["body"],
-        query: plan.request.query,
-      },
-    );
-    const answer = pricedOfferReaderOf(plan.supplier).readPricingReply(reply.body);
-    const changed = changedFares(plan.grandTotals, answer.flightOffers);
-    if (changed.length > 0) {
-      throw new AppError("PRICE_CHANGED", {
-        message: "The fare changed while the card fee was quoted: price the offer again.",
-        details: { reason: "fare_changed" },
-      });
+    const context: SupplyCallContext = {
+      tenantId: ctx.tenantId,
+      environment: ctx.environment,
+      operation,
+      requestId: ctx.requestId,
+      searchId: plan.searchId,
+      signal: new AbortController().signal,
+    };
+    // The source of the priced offer's row; each outcome but `priced` carries today's error.
+    const answer = await this.engine.quoteCardFee(context, { supplier: plan.supplier }, plan.query);
+    if (answer.outcome !== "priced") {
+      throw answer.error;
     }
-    const fee = quotedCardFee(
-      answer.included,
-      plan.hint.brand,
-      plan.amadeusOfferIds,
-      plan.currency,
-      plan.minorUnits,
-    );
-    if (fee === undefined) {
-      throw new AppError("SUPPLIER_ERROR", { message: "The supplier's card fee could not be read." });
-    }
-    return done(fee, "amadeus");
+    return done(answer.fee, "amadeus");
   }
 }
 
