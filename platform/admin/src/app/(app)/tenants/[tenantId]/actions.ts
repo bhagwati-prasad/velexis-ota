@@ -10,6 +10,7 @@ import { platformApi, type ApiError } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
   ASSIGN_OFFICE_STRINGS,
+  CONNECTION_SETTINGS_STRINGS,
   CONNECTION_STATUS_STRINGS,
   DAILY_LIMIT_STRINGS,
   LIFECYCLE_STRINGS,
@@ -30,7 +31,8 @@ import {
  * resume (**reason**), migrate, disable or enable a connection (**reason**), edit the internal notes and the legal
  * name (`If-Match`), and assign an office of the pool to an OTA whose Amadeus connection waits for one. The supply tab
  * (PAD-019) adds the per-tenant switch of a supply source (**reason**), the OTA's daily limit (**reason**), the
- * rotation of a source's supply id and the look-up of any supply id.
+ * rotation of a source's supply id and the look-up of any supply id, and the ticketing defaults and monitored queues of
+ * an OTA's Velexis Amadeus connection (`If-Match`; PAD-025).
  *
  * Every action checks its form with Zod before it calls the platform API, so an action called with made-up fields
  * sends nothing. A reason is checked as `AdminReason` counts it (5 to 500 code points after trimming), as
@@ -890,4 +892,490 @@ export async function resolveSupplyId(
       supplyId: source.supplyId,
     },
   };
+}
+
+// ---- Ticketing defaults and monitored queues of a Velexis connection (PAD-025) ------------------------------------
+
+type TicketingDefaults = Schemas["AmadeusTicketingDefaults"];
+type AutomatedProcess = Schemas["AmadeusAutomatedProcessDefault"];
+type MonitoredQueue = Schemas["AmadeusMonitoredQueue"];
+type AgreementOption = NonNullable<TicketingDefaults["ticketingAgreement"]>["option"];
+type AutomatedCode = AutomatedProcess["code"];
+
+/** One automated process of the settings form, as typed (`AmadeusAutomatedProcessDefault`; the delay in days, no `D`). */
+export interface AutomatedProcessValues {
+  readonly code: string;
+  readonly queueNumber: string;
+  readonly queueCategory: string;
+  /** Empty: the process names no office. */
+  readonly officeId: string;
+  /** Days, without the `D` of the API. */
+  readonly delay: string;
+  readonly text: string;
+}
+
+/** One monitored queue of the settings form, as typed (`AmadeusMonitoredQueue`). */
+export interface MonitoredQueueValues {
+  readonly officeId: string;
+  readonly queueId: string;
+  readonly category: string;
+}
+
+/**
+ * The values of the settings form of a Velexis connection, as typed: the fields of `AdminUpdateAmadeusConnectionRequest`
+ * (the portal's settings form without the office defaults, which stay those of the office assignment).
+ */
+export interface ConnectionSettingsValues {
+  /** A `ticketingAgreement.option`, or empty for none. */
+  readonly agreementOption: string;
+  /** The `ticketingAgreement.delay` in days, without the `D`; only the delayed options send it. */
+  readonly agreementDelay: string;
+  /** `"true"`, `"false"`, or empty for not set. */
+  readonly issue: string;
+  readonly automatedProcess: readonly AutomatedProcessValues[];
+  readonly monitoredQueues: readonly MonitoredQueueValues[];
+}
+
+/**
+ * Where a problem of the settings form shows: a field (`agreementDelay`, …), a field of a row
+ * (`automatedProcess.<index>.<field>`, `monitoredQueues.<index>.<field>`, the index in the order sent) or a whole list
+ * (`automatedProcess`, `monitoredQueues`).
+ */
+export type ConnectionSettingsErrorKey = string;
+
+/** The state of the settings form of a Velexis connection. */
+export interface ConnectionSettingsState extends StepUpFlag {
+  readonly status: "idle" | "saved" | "failed";
+  /** The error code of a failure, for tests and the `data-code` of the notice; never shown. */
+  readonly code?: PlatformErrorCode;
+  /** The connection version the next submission sends in `If-Match` (the saved one after a success). */
+  readonly version: number;
+  /** Messages per field, row field or list, in the admin's own words. */
+  readonly fieldErrors: Readonly<Record<ConnectionSettingsErrorKey, string>>;
+  /** A problem that belongs to no field (stale version, own connection, OTA not active, rate limit, API unavailable). */
+  readonly message?: string;
+}
+
+const SETTINGS_PROBLEMS = CONNECTION_SETTINGS_STRINGS.problems;
+
+/** `AmadeusOfficeId` of the platform document. */
+const OFFICE_ID = /^[A-Z0-9]{9}$/;
+/** A count of days or a queue number or category of an automated process (`^[0-9]{1,3}$`, `^[0-9]{1,3}D$`). */
+const UP_TO_THREE_DIGITS = /^[0-9]{1,3}$/;
+/** `AmadeusMonitoredQueue`: `queueId` 0–99, `category` 0–254; `monitoredQueues` at most 20. */
+const QUEUE_ID_MAX = 99;
+const CATEGORY_MAX = 254;
+const MONITORED_QUEUES_MAX = 20;
+/** `AmadeusTicketingDefaults.automatedProcess`: at most 31 entries, the `maxItems` of the document and Amadeus's own. */
+const AUTOMATED_PROCESS_MAX = 31;
+/** `AmadeusAutomatedProcessDefault.text`: at most 200 characters (code points, as JSON Schema counts them). */
+const PROCESS_TEXT_MAX = 200;
+
+const AGREEMENT_OPTIONS: readonly AgreementOption[] = ["CONFIRM", "DELAY_TO_QUEUE", "DELAY_TO_CANCEL"];
+/** The agreements whose automatic step waits: only they send a delay (the form enables the field for them). */
+const DELAYED_AGREEMENTS: readonly string[] = ["DELAY_TO_QUEUE", "DELAY_TO_CANCEL"];
+const AUTOMATED_CODES: readonly AutomatedCode[] = ["IMMEDIATE", "DELAYED", "ERROR"];
+
+function isAgreementOption(value: string): value is AgreementOption {
+  return (AGREEMENT_OPTIONS as readonly string[]).includes(value);
+}
+
+function isAutomatedCode(value: string): value is AutomatedCode {
+  return (AUTOMATED_CODES as readonly string[]).includes(value);
+}
+
+/** A count written with up to three digits, without its leading zeros (`"007"` → `"7"`). */
+function withoutLeadingZeros(value: string): string {
+  return String(Number(value));
+}
+
+/** An office of a process's select: empty (none chosen) or an office id. */
+const OPTIONAL_OFFICE = z
+  .string()
+  .refine((value) => value === "" || OFFICE_ID.test(value), SETTINGS_PROBLEMS.office);
+
+/** Up to three digits, or empty. */
+const optionalDigits = (message: string) =>
+  z
+    .string()
+    .trim()
+    .refine((value) => value === "" || UP_TO_THREE_DIGITS.test(value), message);
+
+/** A whole number from 0 to `max`, written with up to three digits. */
+const boundedNumber = (max: number, message: string) =>
+  z
+    .string()
+    .trim()
+    .refine((value) => UP_TO_THREE_DIGITS.test(value) && Number(value) <= max, message);
+
+const AUTOMATED_PROCESS = z.object({
+  code: z.string().refine(isAutomatedCode, SETTINGS_PROBLEMS.automatedCode),
+  queueNumber: optionalDigits(SETTINGS_PROBLEMS.queueNumber),
+  queueCategory: optionalDigits(SETTINGS_PROBLEMS.queueCategory),
+  officeId: OPTIONAL_OFFICE,
+  delay: optionalDigits(SETTINGS_PROBLEMS.delay),
+  text: z
+    .string()
+    .trim()
+    .refine((value) => codePoints(value) <= PROCESS_TEXT_MAX, SETTINGS_PROBLEMS.text),
+});
+
+const MONITORED_QUEUE = z.object({
+  officeId: z.string().refine((value) => OFFICE_ID.test(value), SETTINGS_PROBLEMS.office),
+  queueId: boundedNumber(QUEUE_ID_MAX, SETTINGS_PROBLEMS.monitoredQueueId),
+  category: boundedNumber(CATEGORY_MAX, SETTINGS_PROBLEMS.monitoredCategory),
+});
+
+/**
+ * The settings form, checked as the portal's `saveAmadeusSettings` checks it (the shapes and limits of the platform
+ * document); the problems' paths are the error keys (`monitoredQueues.1.queueId`). Whether an office is one of the
+ * connection's is the API's check (the form offers no other): its `400` lands at the field.
+ */
+const CONNECTION_SETTINGS_FORM = z
+  .object({
+    agreementOption: z
+      .string()
+      .refine((value) => value === "" || isAgreementOption(value), SETTINGS_PROBLEMS.agreementOption),
+    agreementDelay: z.string().trim(),
+    issue: z
+      .string()
+      .refine((value) => value === "" || value === "true" || value === "false", SETTINGS_PROBLEMS.issue),
+    // `maxItems: 31` of the document. Zod checks the bound before any row, so an oversized list is refused with this
+    // one message: its rows and the rules below (`superRefine`) are not checked then.
+    automatedProcess: z
+      .array(AUTOMATED_PROCESS)
+      .max(AUTOMATED_PROCESS_MAX, SETTINGS_PROBLEMS.tooManyAutomated),
+    // `maxItems: 20` of the document, with the same order of checks.
+    monitoredQueues: z.array(MONITORED_QUEUE).max(MONITORED_QUEUES_MAX, SETTINGS_PROBLEMS.tooManyQueues),
+  })
+  .superRefine((form, context) => {
+    if (
+      DELAYED_AGREEMENTS.includes(form.agreementOption) &&
+      !(form.agreementDelay === "" || UP_TO_THREE_DIGITS.test(form.agreementDelay))
+    ) {
+      context.addIssue({ code: "custom", path: ["agreementDelay"], message: SETTINGS_PROBLEMS.delay });
+    }
+    // Each queue at most once (`uniqueItems`): the same office, number and category twice is refused at the later one.
+    const seen = new Set<string>();
+    form.monitoredQueues.forEach((queue, index) => {
+      if (
+        !OFFICE_ID.test(queue.officeId) ||
+        !UP_TO_THREE_DIGITS.test(queue.queueId) ||
+        !UP_TO_THREE_DIGITS.test(queue.category)
+      ) {
+        return;
+      }
+      const identity = `${queue.officeId}:${Number(queue.queueId)}:${Number(queue.category)}`;
+      if (seen.has(identity)) {
+        context.addIssue({
+          code: "custom",
+          path: ["monitoredQueues", index, "queueId"],
+          message: SETTINGS_PROBLEMS.duplicate,
+        });
+      }
+      seen.add(identity);
+    });
+  });
+
+type ConnectionSettingsForm = z.infer<typeof CONNECTION_SETTINGS_FORM>;
+
+/** Every value of a repeated field, in form order; a file reads as empty. */
+function texts(formData: FormData, name: string): string[] {
+  return formData.getAll(name).map((value) => (typeof value === "string" ? value : ""));
+}
+
+/**
+ * The rows of repeated fields: one row per position, each field from the list of its name. `undefined` when the lists
+ * differ in length (a forged or broken form: the rows cannot be told apart).
+ */
+function rowsOf<Field extends string>(
+  formData: FormData,
+  names: Readonly<Record<Field, string>>,
+): Record<Field, string>[] | undefined {
+  const fields = Object.keys(names) as Field[];
+  const columns = fields.map((field) => texts(formData, names[field]));
+  const length = columns[0]?.length ?? 0;
+  if (columns.some((column) => column.length !== length)) {
+    return undefined;
+  }
+  return Array.from({ length }, (_, index) => {
+    const row = {} as Record<Field, string>;
+    fields.forEach((field, position) => {
+      row[field] = columns[position]?.[index] ?? "";
+    });
+    return row;
+  });
+}
+
+/**
+ * The names of the settings form's row fields (`connection-settings-form.tsx`), the portal's names; each row repeats
+ * them once.
+ */
+const AUTOMATED_FIELD_NAMES = {
+  code: "automatedCode",
+  queueNumber: "automatedQueueNumber",
+  queueCategory: "automatedQueueCategory",
+  officeId: "automatedOfficeId",
+  delay: "automatedDelay",
+  text: "automatedText",
+} as const;
+
+const QUEUE_FIELD_NAMES = {
+  officeId: "queueOfficeId",
+  queueId: "queueId",
+  category: "queueCategory",
+} as const;
+
+/** The settings form's values as sent, or `undefined` when its rows cannot be read. Other fields are never read. */
+function settingsValuesFrom(formData: FormData): ConnectionSettingsValues | undefined {
+  const automatedProcess = rowsOf(formData, AUTOMATED_FIELD_NAMES);
+  const monitoredQueues = rowsOf(formData, QUEUE_FIELD_NAMES);
+  if (automatedProcess === undefined || monitoredQueues === undefined) {
+    return undefined;
+  }
+  return {
+    agreementOption: text(formData, "agreementOption"),
+    agreementDelay: text(formData, "agreementDelay"),
+    issue: text(formData, "issue"),
+    automatedProcess,
+    monitoredQueues,
+  };
+}
+
+/** One automated process of the checked form, as the API takes it: empty fields left out. */
+function automatedProcessOf(row: ConnectionSettingsForm["automatedProcess"][number]): AutomatedProcess {
+  const queue = {
+    ...(row.queueNumber === "" ? {} : { number: withoutLeadingZeros(row.queueNumber) }),
+    ...(row.queueCategory === "" ? {} : { category: withoutLeadingZeros(row.queueCategory) }),
+  };
+  return {
+    code: row.code as AutomatedCode,
+    ...(Object.keys(queue).length === 0 ? {} : { queue }),
+    ...(row.officeId === "" ? {} : { officeId: row.officeId }),
+    ...(row.delay === "" ? {} : { delay: `${withoutLeadingZeros(row.delay)}D` }),
+    ...(row.text === "" ? {} : { text: row.text }),
+  };
+}
+
+/**
+ * The request of the checked form: the ticketing defaults as a whole object (`{}` when nothing is set) and the
+ * monitored queues as a whole list, as `adminUpdateAmadeusConnection` replaces them; the API writes only what differs.
+ */
+function connectionSettingsRequestOf(
+  form: ConnectionSettingsForm,
+): Schemas["AdminUpdateAmadeusConnectionRequest"] {
+  const option = form.agreementOption;
+  const delayed = DELAYED_AGREEMENTS.includes(option) && form.agreementDelay !== "";
+  const ticketingDefaults: TicketingDefaults = {
+    ...(isAgreementOption(option)
+      ? {
+          ticketingAgreement: {
+            option,
+            ...(delayed ? { delay: `${withoutLeadingZeros(form.agreementDelay)}D` } : {}),
+          },
+        }
+      : {}),
+    ...(form.automatedProcess.length === 0
+      ? {}
+      : { automatedProcess: form.automatedProcess.map(automatedProcessOf) }),
+    ...(form.issue === "" ? {} : { issue: form.issue === "true" }),
+  };
+  const monitoredQueues: MonitoredQueue[] = form.monitoredQueues.map((queue) => ({
+    officeId: queue.officeId,
+    queueId: Number(queue.queueId),
+    category: Number(queue.category),
+  }));
+  return { ticketingDefaults, monitoredQueues };
+}
+
+/** The first message for each key of the form's problems. */
+function settingsProblemsOf(error: z.ZodError): Record<ConnectionSettingsErrorKey, string> {
+  const problems: Record<ConnectionSettingsErrorKey, string> = {};
+  for (const issue of error.issues) {
+    problems[issue.path.join(".")] ??= issue.message;
+  }
+  return problems;
+}
+
+/** The field of a form row each field of an automated process in the API's body maps to. */
+const API_AUTOMATED_FIELDS: Readonly<Record<string, keyof AutomatedProcessValues>> = {
+  code: "code",
+  "queue/number": "queueNumber",
+  "queue/category": "queueCategory",
+  officeId: "officeId",
+  delay: "delay",
+  text: "text",
+};
+
+/** The admin's message for each field of an automated process. */
+const AUTOMATED_MESSAGES: Readonly<Record<keyof AutomatedProcessValues, string>> = {
+  code: SETTINGS_PROBLEMS.automatedCode,
+  queueNumber: SETTINGS_PROBLEMS.queueNumber,
+  queueCategory: SETTINGS_PROBLEMS.queueCategory,
+  officeId: SETTINGS_PROBLEMS.office,
+  delay: SETTINGS_PROBLEMS.delay,
+  text: SETTINGS_PROBLEMS.text,
+};
+
+const QUEUE_MESSAGES: Readonly<Record<keyof MonitoredQueueValues, string>> = {
+  officeId: SETTINGS_PROBLEMS.office,
+  queueId: SETTINGS_PROBLEMS.monitoredQueueId,
+  category: SETTINGS_PROBLEMS.monitoredCategory,
+};
+
+/** The form field and message of each JSON pointer of the API that is not inside a list. */
+const API_SETTINGS_FIELDS: Readonly<Record<string, readonly [ConnectionSettingsErrorKey, string]>> = {
+  "/ticketingDefaults/ticketingAgreement": ["agreementOption", SETTINGS_PROBLEMS.agreementOption],
+  "/ticketingDefaults/ticketingAgreement/option": ["agreementOption", SETTINGS_PROBLEMS.agreementOption],
+  "/ticketingDefaults/ticketingAgreement/delay": ["agreementDelay", SETTINGS_PROBLEMS.delay],
+  "/ticketingDefaults/issue": ["issue", SETTINGS_PROBLEMS.issue],
+};
+
+const AUTOMATED_POINTER = /^\/ticketingDefaults\/automatedProcess\/(0|[1-9][0-9]*)\/(.+)$/;
+const QUEUE_POINTER = /^\/monitoredQueues\/(0|[1-9][0-9]*)\/(officeId|queueId|category)$/;
+
+/**
+ * The form's key and message of one API field error, or `undefined` for a path the form has no field for (the
+ * `If-Match` header, the path, a row the form did not send): the form is out of date then. The office rule of the
+ * service (`unknown`: an office outside the connection's) and the request validation's keywords get the field's own
+ * message.
+ */
+function apiSettingsProblem(
+  path: string,
+  code: string,
+  values: ConnectionSettingsValues,
+): readonly [ConnectionSettingsErrorKey, string] | undefined {
+  const field = Object.hasOwn(API_SETTINGS_FIELDS, path) ? API_SETTINGS_FIELDS[path] : undefined;
+  if (field !== undefined) {
+    return field;
+  }
+  if (path === "/ticketingDefaults/automatedProcess") {
+    return [
+      "automatedProcess",
+      code === "maxItems" ? SETTINGS_PROBLEMS.tooManyAutomated : SETTINGS_PROBLEMS.rules,
+    ];
+  }
+  if (path === "/monitoredQueues") {
+    return [
+      "monitoredQueues",
+      code === "maxItems"
+        ? SETTINGS_PROBLEMS.tooManyQueues
+        : code === "uniqueItems"
+          ? SETTINGS_PROBLEMS.duplicate
+          : SETTINGS_PROBLEMS.rules,
+    ];
+  }
+  const automated = AUTOMATED_POINTER.exec(path);
+  if (automated !== null) {
+    const [, index = "", pointer = ""] = automated;
+    const rowField = Object.hasOwn(API_AUTOMATED_FIELDS, pointer) ? API_AUTOMATED_FIELDS[pointer] : undefined;
+    if (rowField === undefined || Number(index) >= values.automatedProcess.length) {
+      return undefined;
+    }
+    return [`automatedProcess.${index}.${rowField}`, AUTOMATED_MESSAGES[rowField]];
+  }
+  const queue = QUEUE_POINTER.exec(path);
+  if (queue !== null) {
+    const [, index = "", rowField = ""] = queue;
+    if (Number(index) >= values.monitoredQueues.length) {
+      return undefined;
+    }
+    return [`monitoredQueues.${index}.${rowField}`, QUEUE_MESSAGES[rowField as keyof MonitoredQueueValues]];
+  }
+  return undefined;
+}
+
+/** The API's field errors on the form's fields, by key (the first per key); empty when none is about the form. */
+function apiSettingsErrors(
+  error: ApiError,
+  values: ConnectionSettingsValues,
+): Record<ConnectionSettingsErrorKey, string> {
+  const problems: Record<ConnectionSettingsErrorKey, string> = {};
+  for (const fieldError of error.fieldErrors) {
+    const problem = apiSettingsProblem(fieldError.path, fieldError.code, values);
+    if (problem !== undefined) {
+      problems[problem[0]] ??= problem[1];
+    }
+  }
+  return problems;
+}
+
+/**
+ * Messages of a failed `adminUpdateAmadeusConnection` that belong to no field. `VALIDATION_FAILED` without an error on
+ * a field of the form is a problem the admin cannot fix (the `If-Match` header, the path): the form is out of date.
+ */
+const CONNECTION_SETTINGS_FAILURES: FailureMessages = {
+  conflicts: { own_connection: CONNECTION_SETTINGS_STRINGS.ownConnection },
+  reasons: { FORBIDDEN: { platform_admin_required: CONNECTION_SETTINGS_STRINGS.platformAdminRequired } },
+  codes: {
+    ...COMMON_CODES,
+    PRECONDITION_FAILED: CONNECTION_SETTINGS_STRINGS.stale,
+    TENANT_NOT_ACTIVE: CONNECTION_SETTINGS_STRINGS.notActive,
+    NOT_FOUND: CONNECTION_SETTINGS_STRINGS.connectionGone,
+  },
+};
+
+/**
+ * Saves the ticketing defaults and the monitored queues of an OTA's Velexis Amadeus connection
+ * (`adminUpdateAmadeusConnection`, PBE-105; plan A25) from the settings form: the hidden fields `tenantId`,
+ * `environment` and `version` (the connection version the page was rendered with, sent in `If-Match` as
+ * `"<version>"`), the ticketing agreement, its delay and `issue`, and the rows of the automated processes and of the
+ * monitored queues. The form is checked with Zod first, so a form with made-up or broken fields sends nothing, and no
+ * other field of the submission is read. The body is always the two settings, as whole values. A field error of the
+ * answer lands at its field (an office outside the connection's offices among them); `412` asks to reload the page.
+ * A success revalidates the tenant's page, which then shows the stored values, and answers the new version; the state
+ * holds nothing else of the answer. The state's shape, the types' names and the wording of the refusals are Proposed
+ * (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it.
+ */
+export async function saveConnectionSettings(
+  previous: ConnectionSettingsState,
+  formData: FormData,
+): Promise<ConnectionSettingsState> {
+  const tenantId = TENANT_ID.safeParse(text(formData, "tenantId"));
+  const environment = ENVIRONMENT.safeParse(text(formData, "environment"));
+  const version = text(formData, "version");
+  const values = settingsValuesFrom(formData);
+  const refused = (
+    code: PlatformErrorCode,
+    problems: { fieldErrors?: Record<ConnectionSettingsErrorKey, string>; message?: string },
+  ): ConnectionSettingsState => ({
+    status: "failed",
+    code,
+    // A refused save changes nothing: the next one is checked against the same version.
+    version: VERSION.test(version) ? Number(version) : previous.version,
+    fieldErrors: problems.fieldErrors ?? {},
+    ...(problems.message === undefined ? {} : { message: problems.message }),
+  });
+
+  if (!tenantId.success || !environment.success || !VERSION.test(version) || values === undefined) {
+    // The form always carries all three and whole rows; without them a save could not name its connection, its
+    // version or its queues.
+    return refused("VALIDATION_FAILED", { message: TENANT_ACTION_STRINGS.formExpired });
+  }
+  const parsed = CONNECTION_SETTINGS_FORM.safeParse(values);
+  if (!parsed.success) {
+    return refused("VALIDATION_FAILED", { fieldErrors: settingsProblemsOf(parsed.error) });
+  }
+
+  const api = await platformApi();
+  const result = await api.PATCH("/v1/admin/tenants/{tenantId}/amadeus-connections/{environment}", {
+    params: {
+      path: { tenantId: tenantId.data, environment: environment.data },
+      header: { "If-Match": `"${version}"` },
+    },
+    body: connectionSettingsRequestOf(parsed.data),
+  });
+  if (result.error !== undefined) {
+    const { error } = result;
+    signInIfEnded(error, tenantId.data);
+    if (error.code === "REAUTH_REQUIRED") {
+      return { ...previous, stepUp: true };
+    }
+    const fieldErrors = error.code === "VALIDATION_FAILED" ? apiSettingsErrors(error, values) : {};
+    return Object.keys(fieldErrors).length > 0
+      ? refused(error.code, { fieldErrors })
+      : refused(error.code, { message: messageOf(error, CONNECTION_SETTINGS_FAILURES) });
+  }
+  revalidatePath(tenantPath(tenantId.data));
+  return { status: "saved", version: result.data.version, fieldErrors: {} };
 }

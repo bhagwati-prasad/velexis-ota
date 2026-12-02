@@ -1849,6 +1849,130 @@ export const SUPPLY_ID_STRINGS = Object.freeze({
   sourceSupplyId: "Its current supply id",
 });
 
+// ---- The staff settings of a Velexis connection on the supply tab (PAD-025) ---------------------------------------
+//
+// The ticketing defaults and the monitored queues of an OTA's Velexis Amadeus connection, which staff set
+// (`adminUpdateAmadeusConnection`, PBE-105; plan A25, the lead's ruling S10). The fields, their rules and most words
+// are those of the portal's settings form (`AMADEUS_SETTINGS_STRINGS` of platform/frontend, PFE-018), without the office
+// defaults. The panel's title and intro, the notes without an office and while the OTA is not active, the outcome and
+// the refusals are Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the
+// owner may change it.
+
+/** The settings form of one Velexis Amadeus connection on `/tenants/[tenantId]` (README §2; PAD-025). */
+export const CONNECTION_SETTINGS_STRINGS = Object.freeze({
+  /** The panel's title: "Ticketing defaults and monitored queues, Test". */
+  title: (environment: string) => `Ticketing defaults and monitored queues, ${environment}`,
+  intro:
+    "Staff settings of the OTA's connection on Velexis's Amadeus account in this environment: what Amadeus does with the OTA's new flight orders, and which of its queues the OTA backend reads. The office defaults stay those of the office assignment. Every change is in the audit log with your name.",
+  /** A connection that waits for an office: no office for a queue or a process yet. */
+  noOffices:
+    "This connection has no office yet, so its settings cannot be changed. Assign it an office on the Connections tab first.",
+  readOnlyTitle: "The settings cannot be changed right now",
+  /** Why the settings are read-only, for each OTA status but `active` (PADR-0014 item 5). */
+  readOnly: Object.freeze({
+    provisioning: "The OTA is still being set up, so its connections cannot be changed yet.",
+    suspended: "The OTA is suspended, so its connections are read-only until it is resumed.",
+    failed: "The set-up of this OTA failed, so its connections cannot be changed.",
+  }),
+  // Ticketing defaults.
+  ticketingLegend: "Ticketing defaults of new flight orders",
+  ticketingIntro:
+    "What Amadeus does with a new flight order of this OTA that is not issued at once. Orders made before a change keep their own settings.",
+  agreementLabel: "Ticketing agreement",
+  /** The ticketing agreement options, and "Not set" for none. */
+  agreementOptions: Object.freeze({
+    "": "Not set",
+    CONFIRM: "Confirm the order",
+    DELAY_TO_QUEUE: "Place the order on a queue after a delay",
+    DELAY_TO_CANCEL: "Cancel the order after a delay",
+  }) as Readonly<Record<string, string>>,
+  delayLabel: "Days before the automatic step",
+  delayHint: "0 to 999. Only the delayed agreements use it.",
+  issueLabel: "Issue tickets when the order is created",
+  /** The `issue` options, and "Not set" for none. */
+  issueOptions: Object.freeze({ "": "Not set", true: "Yes", false: "No" }) as Readonly<
+    Record<string, string>
+  >,
+  automatedTitle: "Automated processes",
+  automatedIntro:
+    "The automatic steps Amadeus applies to new orders, each with the queue and office it uses, at most 31.",
+  automatedNone: "No automated process is set.",
+  /** The legend of one automated process row: "Automated process 1". */
+  automatedRow: (position: number) => `Automated process ${position}`,
+  automatedCodeLabel: "When",
+  /** The `automatedProcess` codes. */
+  automatedCodes: Object.freeze({
+    IMMEDIATE: "At once",
+    DELAYED: "After a delay",
+    ERROR: "On an error",
+  }) as Readonly<Record<string, string>>,
+  queueNumberLabel: "Queue number",
+  queueCategoryLabel: "Queue category",
+  officeLabel: "Office",
+  /** The first option of an automated process's office select: the process names no office. */
+  officeNone: "No office",
+  /** The first option of a queue's office select while none of the connection's offices is chosen. */
+  officePlaceholder: "Choose an office",
+  automatedDelayLabel: "Delay in days",
+  textLabel: "Remark",
+  addAutomated: "Add an automated process",
+  /** The visible text of a row's remove button; its name for screen readers names the row. */
+  remove: "Remove",
+  /** The name of a row's remove button: "Remove automated process 2". */
+  removeAutomated: (position: number) => `Remove automated process ${position}`,
+  automatedFull: "An order takes at most 31 automated processes. Remove one to add another.",
+  // Monitored queues.
+  queuesTitle: "Monitored queues",
+  queuesIntro:
+    "The Amadeus queues the OTA backend reads for this OTA and keeps as queue snapshots, at most 20. Each queue is listed once.",
+  queuesNone: "No queue is monitored.",
+  /** The legend of one monitored queue row: "Queue 1". */
+  queueRow: (position: number) => `Queue ${position}`,
+  queueIdLabel: "Queue number",
+  queueIdHint: "0 to 99",
+  categoryLabel: "Category",
+  categoryHint: "0 to 254",
+  addQueue: "Add a queue",
+  /** The name of a row's remove button: "Remove queue 2". */
+  removeQueue: (position: number) => `Remove queue ${position}`,
+  queuesFull: "A connection monitors at most 20 queues. Remove one to add another.",
+  /** One message per rule a value breaks (the server action's checks and the API's field errors). */
+  problems: Object.freeze({
+    office: "Choose one of this connection's offices.",
+    agreementOption: "Choose a ticketing agreement from the list.",
+    delay: "Enter a number of days from 0 to 999.",
+    issue: "Choose yes, no or not set.",
+    automatedCode: "Choose when the process runs.",
+    queueNumber: "Enter a queue number from 0 to 999, or leave it empty.",
+    queueCategory: "Enter a queue category from 0 to 999, or leave it empty.",
+    text: "Use at most 200 characters.",
+    monitoredQueueId: "Enter a queue number from 0 to 99.",
+    monitoredCategory: "Enter a category from 0 to 254.",
+    duplicate: "This queue is already in the list. Remove one of them.",
+    tooManyQueues: "Monitor at most 20 queues.",
+    /** Amadeus's own limit of `automatedProcess` (31), the platform document's `maxItems`. */
+    tooManyAutomated: "Set at most 31 automated processes.",
+    /** The API refused a value by a rule the admin has no own words for. */
+    rules: "Check this value: it does not follow the rules of the setting.",
+  }),
+  save: "Save the settings",
+  saving: "Saving…",
+  saved:
+    "The settings are saved. The OTA backend uses them within a minute, for new flight orders and the next queue reads.",
+  /** `412 PRECONDITION_FAILED`: the connection changed since the page was loaded. */
+  stale:
+    "Someone else changed this connection since the page was loaded, so your change was not saved. Reload the page to see the current settings, then make your change again.",
+  /** `409 CONFLICT` with `details.reason` `own_connection`: the connection uses the OTA's own credentials now. */
+  ownConnection:
+    "This connection uses the OTA's own Amadeus credentials now, so its settings are the OTA's. Reload the page.",
+  /** `409 TENANT_NOT_ACTIVE`. */
+  notActive: "This OTA is not active any more, so its connections are read-only. Reload the page to see why.",
+  connectionGone: "This OTA has no Amadeus connection in this environment any more. Reload the page.",
+  /** `403 FORBIDDEN` with `details.reason` `platform_admin_required` (PBE-091). */
+  platformAdminRequired:
+    "Only a platform admin can change a connection's ticketing defaults and monitored queues.",
+});
+
 // ---- Amadeus accounts and office pool (PAD-007) -------------------------------------------------------------------
 
 /** `/amadeus/accounts`: the Velexis Amadeus account of each environment (`adminListAmadeusAccounts`, PF-90). */

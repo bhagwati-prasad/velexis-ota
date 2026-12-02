@@ -98,12 +98,16 @@ const ROUTES = Object.freeze({
 } as const);
 type AdminRoute = keyof typeof ROUTES;
 
-/** The tabs of an OTA's page (`TENANT_TAB_LABELS`), each opened by its `?tab=` (none for the overview). */
+/**
+ * The tabs of an OTA's page (`TENANT_TAB_LABELS`), each opened by its `?tab=` (none for the overview). "Supply" is
+ * PAD-019's tab, added by PAD-025 (its note of 2026-11-30), the next task to change the tenant page.
+ */
 const TENANT_TABS = Object.freeze([
   ["overview", "Overview"],
   ["members", "Members and invitations"],
   ["subscription", "Subscription and invoices"],
   ["connections", "Connections"],
+  ["supply", "Supply"],
   ["domains", "Domains"],
   ["jobs", "Provisioning jobs"],
   ["audit", "Audit"],
@@ -351,10 +355,16 @@ async function visitTenantTab(tab: (typeof TENANT_TABS)[number][0], label: strin
       // The payout account loads when the tab is shown: masked, with its review status.
       await expect(target.getByRole("button", { name: "Reveal bank details" })).toBeVisible();
     }
+    if (tab === "supply") {
+      // The settings form of the OTA's Velexis test connection, which has its office (PAD-025), is checked with the tab.
+      await expect(
+        target.getByRole("form", { name: "Ticketing defaults and monitored queues, Test" }),
+      ).toBeVisible();
+    }
   });
 }
 
-// The OTA's seven tabs are split over two steps, so no step comes near Playwright's 30 seconds on a slower runner.
+// The OTA's eight tabs are split over two steps, so no step comes near Playwright's 30 seconds on a slower runner.
 test("the dashboard, the OTAs and the OTA's overview, members and subscription tabs pass axe [PAD-016 step 1]", async () => {
   await visit("/", "/", "Dashboard", async (target) => {
     await expect(main(target).getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
@@ -367,7 +377,7 @@ test("the dashboard, the OTAs and the OTA's overview, members and subscription t
   }
 });
 
-test("the OTA's connections, domains, provisioning jobs and audit tabs pass axe [PAD-016 step 1]", async () => {
+test("the OTA's connections, supply, domains, provisioning jobs and audit tabs pass axe [PAD-016 step 1]", async () => {
   for (const [tab, label] of TENANT_TABS.slice(3)) {
     await visitTenantTab(tab, label);
   }

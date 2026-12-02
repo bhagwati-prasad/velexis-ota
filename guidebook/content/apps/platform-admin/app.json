@@ -140,7 +140,7 @@
     {
       "route": "/tenants/[tenantId]",
       "title": "Tenant",
-      "purpose": "Eight tabs (?tab=); suspend, resume, migrate, notes, connection status, assign office, payout account; Supply tab: per-OTA switch of each supply source, daily limit, rotate and look up supply ids",
+      "purpose": "Eight tabs (?tab=); suspend, resume, migrate, notes, connection status, assign office, payout account; Supply tab: per-OTA switch of each supply source, daily limit, rotate and look up supply ids, ticketing defaults and monitored queues of each Velexis Amadeus connection",
       "code": "platform/admin/src/app/(app)/tenants/[tenantId]/page.tsx"
     },
     {
@@ -396,6 +396,12 @@
       "path": "/v1/admin/supply-ids/{supplyId}",
       "operationId": "adminResolveSupplyId",
       "purpose": "Find the source of a current or old supply id (Supply tab, PAD-019)"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/admin/tenants/{tenantId}/amadeus-connections/{environment}",
+      "operationId": "adminUpdateAmadeusConnection",
+      "purpose": "Save the ticketing defaults and monitored queues of a Velexis Amadeus connection (If-Match; Supply tab, PAD-025)"
     },
     {
       "method": "GET",

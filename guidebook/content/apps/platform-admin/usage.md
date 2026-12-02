@@ -129,6 +129,7 @@ Tenant actions (`repo:platform/admin/src/app/(app)/tenants/[tenantId]/actions.ts
 | **Set the daily limit** | Supply, Daily limit | Digits only, 0 to 9,007,199,254,740,991 (refused at the field); reason | `tenants.supply_daily_limit_minor`, audit `tenant.supply_daily_limit_changed`; the tab shows the saved value after the reload |
 | **Rotate id** | Supply, each source card | Confirm (no reason) | A new current supply id; the old one keeps its dates and still resolves; audit `supply_source.supply_id_rotated` |
 | **Find a supply id** → **Look up** | Supply | `sup_` and 16 characters | The id's dates and its source (an own source names its OTA); audit `supply_source.supply_id_resolved`; an unknown id says so |
+| **Save the settings** | Supply, "Ticketing defaults and monitored queues, Test" beside the Velexis Amadeus source (none for an own connection) | If-Match; structured fields: agreement and its delay in days, issue at once, automated processes (at most 31), monitored queues (at most 20, each once); offices of the connection only; read-only while the OTA is not active | `supplier_connections.ticketing_defaults` and `monitored_queues` with `version + 1`, audit `amadeus.settings_updated` (actor `platform_admin`); an office outside the connection's shows at its field; stale → reload link; the tab shows the stored values after the save |
 
 ```diagram
 flow-suspend-resume

@@ -4,7 +4,9 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
+import type { ConnectionSettingsValues } from "@/app/(app)/tenants/[tenantId]/actions";
 import { AssignOfficeForm, type OfficeOption } from "@/app/(app)/tenants/[tenantId]/assign-office-form";
+import { ConnectionSettingsForm } from "@/app/(app)/tenants/[tenantId]/connection-settings-form";
 import { ConnectionStatusForm } from "@/app/(app)/tenants/[tenantId]/connection-status-form";
 import { DailyLimitForm } from "@/app/(app)/tenants/[tenantId]/daily-limit-form";
 import { NotesForm } from "@/app/(app)/tenants/[tenantId]/notes-form";
@@ -34,6 +36,7 @@ import {
   BILLING_INTERVAL_LABELS,
   BILLING_NOTICE_LABELS,
   BILLING_PROVIDER_LABELS,
+  CONNECTION_SETTINGS_STRINGS,
   CREDENTIAL_SOURCE_LABELS,
   DAILY_LIMIT_STRINGS,
   DOMAIN_KIND_LABELS,
@@ -800,6 +803,87 @@ function SupplySourceCard({
   );
 }
 
+// ---- The staff settings of a Velexis connection (PAD-025) ---------------------------------------------------------
+
+/** `ticketingAgreement.delay` and an automated process's `delay` as the API stores them: days and a `D`. */
+const DAYS = /^([0-9]{1,3})D$/;
+
+/** The days of a stored delay (`"2D"` → `"2"`); a value of another shape as it is, for the admin to fix. */
+function daysOf(delay: string | undefined): string {
+  return delay === undefined ? "" : (DAYS.exec(delay)?.[1] ?? delay);
+}
+
+/** `officeId` when it is one of the connection's offices, else empty: an office field offers no other office. */
+function connectionOffice(officeId: string | undefined, officeIds: readonly string[]): string {
+  return officeId !== undefined && officeIds.includes(officeId) ? officeId : "";
+}
+
+/**
+ * The settings form's values of a connection's stored ticketing defaults and monitored queues, as the portal's settings
+ * form reads them (`valuesOf` of platform/frontend). Computed here on the server, so only these named fields reach the
+ * browser, whatever else the answer holds.
+ */
+function settingsValuesOf(connection: AmadeusConnection): ConnectionSettingsValues {
+  const { officeIds, ticketingDefaults } = connection;
+  const { issue } = ticketingDefaults;
+  return {
+    agreementOption: ticketingDefaults.ticketingAgreement?.option ?? "",
+    agreementDelay: daysOf(ticketingDefaults.ticketingAgreement?.delay),
+    issue: issue === undefined ? "" : String(issue),
+    automatedProcess: (ticketingDefaults.automatedProcess ?? []).map((entry) => ({
+      code: entry.code,
+      queueNumber: entry.queue?.number ?? "",
+      queueCategory: entry.queue?.category ?? "",
+      officeId: connectionOffice(entry.officeId, officeIds),
+      delay: daysOf(entry.delay),
+      text: entry.text ?? "",
+    })),
+    monitoredQueues: connection.monitoredQueues.map((queue) => ({
+      officeId: connectionOffice(queue.officeId, officeIds),
+      queueId: String(queue.queueId),
+      category: String(queue.category),
+    })),
+  };
+}
+
+/**
+ * The ticketing defaults and the monitored queues of one of the OTA's Velexis Amadeus connections, the staff settings
+ * of plan A25 (PAD-025, the lead's ruling S10): the form of `adminUpdateAmadeusConnection`, or, while the connection
+ * has no office yet, a note that it needs one first (a queue and a process name one of its offices).
+ */
+function ConnectionSettingsPanel({
+  tenant,
+  connection,
+}: {
+  readonly tenant: AdminTenant;
+  readonly connection: AmadeusConnection;
+}) {
+  const titleId = `connection-settings-${connection.id}`;
+  return (
+    <Panel
+      id={titleId}
+      title={CONNECTION_SETTINGS_STRINGS.title(labelOf(ENVIRONMENTS, connection.environment))}
+    >
+      <p className="text-sm text-muted-foreground">{CONNECTION_SETTINGS_STRINGS.intro}</p>
+      {connection.officeIds.length === 0 ? (
+        <p className="text-sm" data-settings-no-office="">
+          {CONNECTION_SETTINGS_STRINGS.noOffices}
+        </p>
+      ) : (
+        <ConnectionSettingsForm
+          tenantId={tenant.id}
+          environment={connection.environment}
+          labelledBy={titleId}
+          officeIds={connection.officeIds}
+          version={connection.version}
+          values={settingsValuesOf(connection)}
+          tenantStatus={tenant.status}
+        />
+      )}
+    </Panel>
+  );
+}
+
 /**
  * The supply tab (PAD-019): the OTA's supply sources of `adminGetTenant` (an empty state without one), the OTA's daily
  * limit with its form, and the look-up of any supply id. Both values are optional in the platform document, so that a
@@ -807,16 +891,37 @@ function SupplySourceCard({
  * for that value (it is read-only), instead of showing an empty list or a limit of 0 that the API never answered. An
  * answer without the sources comes from an API older than PBE-082, and the supply id operations (PBE-080) came in the
  * same wave, so the look-up is offered only with the sources.
+ *
+ * PAD-025 adds the settings of each of the OTA's Velexis Amadeus connections (`velexisConnections`, one per environment
+ * that has one; none for a connection with the OTA's own credentials, whose settings are the OTA's): each panel follows
+ * the card of the source that connection is on (by its `connectionId`), and a connection on no source shown here (an
+ * answer without sources, for one) gets its panel after the sources. This place is Proposed (lead), made after the
+ * owner's go for wave 79 and named in the wave's report, where the owner may change it.
  */
 function SupplyPanel({
   tenant,
   sources,
   limit,
+  velexisConnections,
 }: {
   readonly tenant: AdminTenant;
   readonly sources: readonly SupplySource[] | undefined;
   readonly limit: Schemas["AdminSupplyDailyLimit"] | undefined;
+  readonly velexisConnections: readonly AmadeusConnection[];
 }) {
+  const besideSource = new Set<string>();
+  const sourceCards = (sources ?? []).flatMap((source) => {
+    const card = <SupplySourceCard key={source.id} tenant={tenant} source={source} />;
+    const connection = velexisConnections.find(
+      (candidate) => candidate.id === source.connectionId && !besideSource.has(candidate.id),
+    );
+    if (connection === undefined) {
+      return [card];
+    }
+    besideSource.add(connection.id);
+    return [card, <ConnectionSettingsPanel key={connection.id} tenant={tenant} connection={connection} />];
+  });
+  const otherSettings = velexisConnections.filter((connection) => !besideSource.has(connection.id));
   return (
     <div className="grid gap-6">
       <p className="text-sm text-muted-foreground">{SUPPLY_STRINGS.intro}</p>
@@ -831,9 +936,12 @@ function SupplyPanel({
           <p className="text-sm text-muted-foreground">{SUPPLY_STRINGS.empty}</p>
         </Panel>
       ) : (
+        <div className="grid gap-6 lg:grid-cols-2">{sourceCards}</div>
+      )}
+      {otherSettings.length === 0 ? null : (
         <div className="grid gap-6 lg:grid-cols-2">
-          {sources.map((source) => (
-            <SupplySourceCard key={source.id} tenant={tenant} source={source} />
+          {otherSettings.map((connection) => (
+            <ConnectionSettingsPanel key={connection.id} tenant={tenant} connection={connection} />
           ))}
         </div>
       )}
@@ -1085,7 +1193,16 @@ function tabsOf(detail: TenantDetail, offices: AvailableOffices): TenantTab[] {
     },
     {
       id: "supply",
-      content: <SupplyPanel tenant={tenant} sources={detail.supplySources} limit={detail.supplyDailyLimit} />,
+      content: (
+        <SupplyPanel
+          tenant={tenant}
+          sources={detail.supplySources}
+          limit={detail.supplyDailyLimit}
+          velexisConnections={detail.amadeusConnections.filter(
+            (connection) => connection.credentialSource === "velexis",
+          )}
+        />
+      ),
     },
     { id: "domains", content: <DomainsPanel domains={detail.domains} /> },
     { id: "jobs", content: <JobsPanel tenantId={tenant.id} jobs={detail.recentJobs} /> },
@@ -1160,7 +1277,9 @@ function BackLink() {
  *
  * The supply tab (PAD-019) shows the OTA's supply sources and daily limit of the same `adminGetTenant` answer, each
  * source with its per-tenant switch (reason) and "Rotate id", the limit with its form (reason), and the look-up of any
- * supply id; its forms are in `supply-source-form.tsx`, `daily-limit-form.tsx` and `supply-id-form.tsx`.
+ * supply id; its forms are in `supply-source-form.tsx`, `daily-limit-form.tsx` and `supply-id-form.tsx`. Beside the
+ * OTA's Velexis Amadeus source it holds the ticketing defaults and monitored queues of each Velexis Amadeus connection
+ * (PAD-025, `connection-settings-form.tsx`, `If-Match`), whose values this page computes from the same answer.
  */
 export default async function TenantDetailPage({
   params,

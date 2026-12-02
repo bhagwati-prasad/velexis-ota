@@ -46,15 +46,18 @@ import {
   resolveSupplyId,
   resumeTenant,
   rotateSupplyId,
+  saveConnectionSettings,
   saveTenantNotes,
   setConnectionStatus,
   setSupplyDailyLimit,
   setSupplySourceState,
   suspendTenant,
+  type ConnectionSettingsState,
   type LifecycleState,
   type NotesState,
 } from "@/app/(app)/tenants/[tenantId]/actions";
 import { AssignOfficeForm } from "@/app/(app)/tenants/[tenantId]/assign-office-form";
+import { ConnectionSettingsForm } from "@/app/(app)/tenants/[tenantId]/connection-settings-form";
 import { ConnectionStatusForm } from "@/app/(app)/tenants/[tenantId]/connection-status-form";
 import { DailyLimitForm, amountProblem } from "@/app/(app)/tenants/[tenantId]/daily-limit-form";
 import { NotesForm } from "@/app/(app)/tenants/[tenantId]/notes-form";
@@ -70,6 +73,7 @@ import { ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE } from "@/lib/session";
 import {
   ADMIN_LIST_STRINGS,
   ASSIGN_OFFICE_STRINGS,
+  CONNECTION_SETTINGS_STRINGS,
   CONNECTION_STATUS_STRINGS,
   DAILY_LIMIT_STRINGS,
   ERROR_MESSAGES,
@@ -447,6 +451,8 @@ const CLIENT_COMPONENTS: ReadonlySet<unknown> = new Set<unknown>([
   DailyLimitForm,
   RotateSupplyIdForm,
   SupplyIdLookupForm,
+  // PAD-025: the settings form of a Velexis connection on the supply tab.
+  ConnectionSettingsForm,
 ]);
 
 /** Roughly the React Server Components payload of the page (as in tenants.test.tsx): what reaches the browser. */
@@ -1969,6 +1975,531 @@ describe("the supply tab (PAD-019)", () => {
     expect(warning).toMatch(/servicing of existing bookings/);
     expect(warning).toMatch(
       /For a source that tickets later, it also stops the ticketing request and the polling of bookings whose payment is captured\./,
+    );
+  });
+});
+
+// ---- The ticketing defaults and monitored queues of a Velexis connection (PAD-025) --------------------------------
+
+describe("the settings of a Velexis connection on the supply tab (PAD-025)", () => {
+  const S = CONNECTION_SETTINGS_STRINGS;
+  const P = CONNECTION_SETTINGS_STRINGS.problems;
+  const SETTINGS_PATH = `${TENANT_PATH}/amadeus-connections/test`;
+  const TITLE = S.title("Test");
+  const IDLE_SETTINGS: ConnectionSettingsState = { status: "idle", version: 1, fieldErrors: {} };
+  /** The platform document's limits: `maxItems` of `automatedProcess` (Amadeus's own) and of `monitoredQueues`. */
+  const AUTOMATED_PROCESS_MAX = 31;
+  const MONITORED_QUEUES_MAX = 20;
+
+  /** The OTA's test connection on Velexis's account, with two offices and settings already stored. */
+  function settingsConnection(
+    overrides: Partial<Schemas["AmadeusConnection"]> = {},
+  ): Schemas["AmadeusConnection"] {
+    return amadeusConnection({
+      officeIds: ["NCE1A0955", "NCE1A0956"],
+      ticketingDefaults: {
+        ticketingAgreement: { option: "DELAY_TO_CANCEL", delay: "2D" },
+        automatedProcess: [
+          { code: "IMMEDIATE", queue: { number: "8", category: "0" }, officeId: "NCE1A0955" },
+        ],
+        issue: false,
+      },
+      monitoredQueues: [{ officeId: "NCE1A0955", queueId: 8, category: 0 }],
+      ...overrides,
+    });
+  }
+
+  /** Opens the supply tab of the tenant: the settings panel of the test connection, and its form. */
+  async function openSettings(): Promise<{ form: HTMLElement; rerender: () => Promise<void> }> {
+    const view = await openTenant();
+    const panel = within(openTab(TENANT_TAB_LABELS.supply)).getByRole("region", { name: TITLE });
+    return { form: within(panel).getByRole("form", { name: TITLE }), rerender: view.rerender };
+  }
+
+  /** A row of the form (`fieldset` named by its legend). */
+  function group(container: HTMLElement, name: string): HTMLElement {
+    return within(container).getByRole("group", { name });
+  }
+
+  /** The control of the field labelled `label` inside `container`. */
+  function control(container: HTMLElement, label: string): HTMLInputElement & HTMLSelectElement {
+    return within(container).getByLabelText(label) as HTMLInputElement & HTMLSelectElement;
+  }
+
+  /** The texts of the elements that describe `element` (`aria-describedby`). */
+  function descriptions(element: HTMLElement): (string | null | undefined)[] {
+    return (element.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent);
+  }
+
+  /** A field error answer of the platform API (`400 VALIDATION_FAILED`). */
+  function fieldErrorsAnswer(fieldErrors: readonly { path: string; code: string }[]): Response {
+    return json(
+      {
+        error: {
+          code: "VALIDATION_FAILED",
+          message: "The API's own text, never shown",
+          status: 400,
+          fieldErrors: fieldErrors.map((error) => ({ ...error, message: "The API's own text, never shown" })),
+        },
+      },
+      400,
+    );
+  }
+
+  /**
+   * A settings form as the page posts it, with one automated process and one queue; an array is a repeated field (one
+   * value per row), and `overrides` replaces whole fields.
+   */
+  function settingsForm(overrides: Record<string, string | readonly string[]> = {}): FormData {
+    const values: Record<string, string | readonly string[]> = {
+      tenantId: TENANT_ID,
+      environment: "test",
+      version: "1",
+      agreementOption: "DELAY_TO_CANCEL",
+      agreementDelay: "2",
+      issue: "false",
+      automatedCode: ["IMMEDIATE"],
+      automatedQueueNumber: ["8"],
+      automatedQueueCategory: ["0"],
+      automatedOfficeId: ["NCE1A0955"],
+      automatedDelay: [""],
+      automatedText: [""],
+      queueOfficeId: ["NCE1A0955"],
+      queueId: ["8"],
+      queueCategory: ["0"],
+      ...overrides,
+    };
+    const data = new FormData();
+    for (const [name, value] of Object.entries(values)) {
+      for (const entry of typeof value === "string" ? [value] : value) {
+        data.append(name, entry);
+      }
+    }
+    return data;
+  }
+
+  /** `count` automated process rows of the form, all valid. */
+  function processRows(count: number): Record<string, readonly string[]> {
+    const rows = (value: string) => Array.from({ length: count }, () => value);
+    return {
+      automatedCode: rows("IMMEDIATE"),
+      automatedQueueNumber: rows("8"),
+      automatedQueueCategory: rows("0"),
+      automatedOfficeId: rows(""),
+      automatedDelay: rows(""),
+      automatedText: rows(""),
+    };
+  }
+
+  /** `count` monitored queue rows of the form, all valid and different. */
+  function queueRows(count: number): Record<string, readonly string[]> {
+    return {
+      queueOfficeId: Array.from({ length: count }, () => "NCE1A0955"),
+      queueId: Array.from({ length: count }, (_, index) => String(index)),
+      queueCategory: Array.from({ length: count }, () => "0"),
+    };
+  }
+
+  it("[PAD-025 AC1] saves the ticketing defaults and monitored queues with If-Match, and the tab shows the stored values after the page follows", async () => {
+    let stored = settingsConnection();
+    routes({
+      [`GET ${TENANT_PATH}`]: () => json(detail({ amadeusConnections: [stored] }), 200),
+      [`PATCH ${SETTINGS_PATH}`]: async (request) => {
+        const body = (await request.clone().json()) as Schemas["AdminUpdateAmadeusConnectionRequest"];
+        stored = settingsConnection({
+          ticketingDefaults: body.ticketingDefaults ?? {},
+          monitoredQueues: body.monitoredQueues ?? [],
+          version: stored.version + 1,
+        });
+        return json(stored, 200);
+      },
+    });
+    const { form, rerender } = await openSettings();
+
+    // The stored settings, in structured fields.
+    expect(control(form, S.agreementLabel).value).toBe("DELAY_TO_CANCEL");
+    expect(control(form, S.delayLabel).value).toBe("2");
+    expect(control(form, S.issueLabel).value).toBe("false");
+    const process = group(form, S.automatedRow(1));
+    expect(control(process, S.automatedCodeLabel).value).toBe("IMMEDIATE");
+    expect(control(process, S.queueNumberLabel).value).toBe("8");
+    expect(control(process, S.queueCategoryLabel).value).toBe("0");
+    expect(control(process, S.officeLabel).value).toBe("NCE1A0955");
+    const queue = group(form, S.queueRow(1));
+    expect(control(queue, S.officeLabel).value).toBe("NCE1A0955");
+    expect(control(queue, S.queueIdLabel).value).toBe("8");
+    expect(control(queue, S.categoryLabel).value).toBe("0");
+    // An office field offers only the connection's offices (a process may name none).
+    expect([...control(process, S.officeLabel).options].map((option) => option.value)).toEqual([
+      "",
+      "NCE1A0955",
+      "NCE1A0956",
+    ]);
+    expect([...control(queue, S.officeLabel).options].map((option) => option.value)).toEqual([
+      "NCE1A0955",
+      "NCE1A0956",
+    ]);
+
+    // Every kind of change: the agreement and its delay, issue, a process added and one removed, a queue added.
+    fireEvent.change(control(form, S.agreementLabel), { target: { value: "DELAY_TO_QUEUE" } });
+    fireEvent.change(control(form, S.delayLabel), { target: { value: "007" } });
+    fireEvent.change(control(form, S.issueLabel), { target: { value: "true" } });
+    fireEvent.click(within(form).getByRole("button", { name: S.addAutomated }));
+    const added = group(form, S.automatedRow(2));
+    fireEvent.change(control(added, S.automatedCodeLabel), { target: { value: "DELAYED" } });
+    fireEvent.change(control(added, S.queueNumberLabel), { target: { value: "08" } });
+    fireEvent.change(control(added, S.queueCategoryLabel), { target: { value: "1" } });
+    fireEvent.change(control(added, S.officeLabel), { target: { value: "NCE1A0956" } });
+    fireEvent.change(control(added, S.automatedDelayLabel), { target: { value: "2" } });
+    fireEvent.change(control(added, S.textLabel), { target: { value: "  Check the fare  " } });
+    fireEvent.click(within(form).getByRole("button", { name: S.removeAutomated(1) }));
+    fireEvent.click(within(form).getByRole("button", { name: S.addQueue }));
+    const second = group(form, S.queueRow(2));
+    // A new queue starts on the connection's first office.
+    expect(control(second, S.officeLabel).value).toBe("NCE1A0955");
+    fireEvent.change(control(second, S.officeLabel), { target: { value: "NCE1A0956" } });
+    fireEvent.change(control(second, S.queueIdLabel), { target: { value: "12" } });
+    fireEvent.change(control(second, S.categoryLabel), { target: { value: "3" } });
+    submit(S.save, form);
+
+    expect(await within(form).findByText(S.saved, {}, UI_WAIT)).toBeTruthy();
+    // The next save sends the saved version, even before the page follows.
+    expect(form.querySelector<HTMLInputElement>('input[name="version"]')?.value).toBe("2");
+    const [patch] = calls("PATCH", SETTINGS_PATH);
+    expect(patch?.headers.get("if-match")).toBe('"1"');
+    expectSessionHeaders(patch);
+    expect(await bodies("PATCH", SETTINGS_PATH)).toEqual([
+      {
+        ticketingDefaults: {
+          ticketingAgreement: { option: "DELAY_TO_QUEUE", delay: "7D" },
+          automatedProcess: [
+            {
+              code: "DELAYED",
+              queue: { number: "8", category: "1" },
+              officeId: "NCE1A0956",
+              delay: "2D",
+              text: "Check the fare",
+            },
+          ],
+          issue: true,
+        },
+        monitoredQueues: [
+          { officeId: "NCE1A0955", queueId: 8, category: 0 },
+          { officeId: "NCE1A0956", queueId: 12, category: 3 },
+        ],
+      },
+    ]);
+    expect(nextCache.revalidatePath).toHaveBeenCalledWith(PAGE_PATH);
+    expect(document.body.textContent).not.toContain("The API's own text");
+
+    // Next.js renders the revalidated page: the tab shows the stored values, and the next save sends their version.
+    await rerender();
+    const again = within(screen.getByRole("tabpanel")).getByRole("form", { name: TITLE });
+    expect(control(again, S.agreementLabel).value).toBe("DELAY_TO_QUEUE");
+    expect(control(again, S.delayLabel).value).toBe("7");
+    expect(control(again, S.issueLabel).value).toBe("true");
+    expect(control(group(again, S.automatedRow(1)), S.textLabel).value).toBe("Check the fare");
+    expect(control(group(again, S.automatedRow(1)), S.queueNumberLabel).value).toBe("8");
+    expect(within(again).queryByRole("group", { name: S.automatedRow(2) })).toBeNull();
+    expect(control(group(again, S.queueRow(2)), S.queueIdLabel).value).toBe("12");
+    expect(again.querySelector<HTMLInputElement>('input[name="version"]')?.value).toBe("2");
+    submit(S.save, again);
+    await waitFor(() => expect(calls("PATCH", SETTINGS_PATH)).toHaveLength(2), UI_WAIT);
+    expect(calls("PATCH", SETTINGS_PATH)[1]?.headers.get("if-match")).toBe('"2"');
+  });
+
+  it("[PAD-025 AC2] a stale version shows the reload message, keeps what was typed and saves nothing", async () => {
+    routes({
+      [`GET ${TENANT_PATH}`]: () =>
+        json(detail({ amadeusConnections: [settingsConnection({ version: 4 })] }), 200),
+      [`PATCH ${SETTINGS_PATH}`]: () => apiError("PRECONDITION_FAILED", 412),
+    });
+    const { form } = await openSettings();
+    fireEvent.change(control(group(form, S.queueRow(1)), S.queueIdLabel), { target: { value: "15" } });
+    submit(S.save, form);
+
+    const notice = await failureNotice(form);
+    expect(calls("PATCH", SETTINGS_PATH)[0]?.headers.get("if-match")).toBe('"4"');
+    expect(notice.getAttribute("data-code")).toBe("PRECONDITION_FAILED");
+    expect(within(notice).getByText(S.stale)).toBeTruthy();
+    // A full reload of the supply tab, which loads the connection as it is now, with its version.
+    expect(
+      within(notice).getByRole("link", { name: TENANT_ACTION_STRINGS.reload }).getAttribute("href"),
+    ).toBe(`${PAGE_PATH}?tab=supply`);
+    expect(control(group(form, S.queueRow(1)), S.queueIdLabel).value).toBe("15");
+    expect(form.querySelector<HTMLInputElement>('input[name="version"]')?.value).toBe("4");
+    expect(within(form).queryByText(S.saved)).toBeNull();
+    expect(nextCache.revalidatePath).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("The API's own text");
+  });
+
+  it("[PAD-025 AC2] an office outside the connection's offices shows the refusal at its field, and nothing is saved", async () => {
+    routes({
+      [`GET ${TENANT_PATH}`]: () => json(detail({ amadeusConnections: [settingsConnection()] }), 200),
+      // The service's office rule (`officeProblems`, PBE-105): an office the connection no longer has.
+      [`PATCH ${SETTINGS_PATH}`]: () =>
+        fieldErrorsAnswer([
+          { path: "/monitoredQueues/0/officeId", code: "unknown" },
+          { path: "/ticketingDefaults/automatedProcess/0/officeId", code: "unknown" },
+        ]),
+    });
+    const { form } = await openSettings();
+    submit(S.save, form);
+
+    const queueOffice = control(group(form, S.queueRow(1)), S.officeLabel);
+    await waitFor(() => expect(queueOffice.getAttribute("aria-invalid")).toBe("true"), UI_WAIT);
+    expect(descriptions(queueOffice)).toContain(P.office);
+    const processOffice = control(group(form, S.automatedRow(1)), S.officeLabel);
+    expect(processOffice.getAttribute("aria-invalid")).toBe("true");
+    expect(descriptions(processOffice)).toContain(P.office);
+    // The fields without a problem are not marked, and the first field with one, in form order, takes the focus.
+    expect(control(group(form, S.queueRow(1)), S.queueIdLabel).getAttribute("aria-invalid")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(processOffice), UI_WAIT);
+    // A problem at a field needs no notice of its own.
+    expect(form.querySelector('[data-notice="failed"]')).toBeNull();
+    expect(within(form).queryByText(S.saved)).toBeNull();
+    expect(nextCache.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("[PAD-025] rows to add and remove, at most 31 processes and 20 queues, and a delay only for an agreement that waits", async () => {
+    routes({
+      [`GET ${TENANT_PATH}`]: () =>
+        json(
+          detail({
+            amadeusConnections: [settingsConnection({ ticketingDefaults: {}, monitoredQueues: [] })],
+          }),
+          200,
+        ),
+    });
+    const { form } = await openSettings();
+    expect(within(form).getByText(S.automatedNone)).toBeTruthy();
+    expect(within(form).getByText(S.queuesNone)).toBeTruthy();
+    expect(control(form, S.agreementLabel).value).toBe("");
+    expect(control(form, S.issueLabel).value).toBe("");
+
+    const delay = control(form, S.delayLabel);
+    expect(delay.disabled).toBe(true);
+    fireEvent.change(control(form, S.agreementLabel), { target: { value: "CONFIRM" } });
+    expect(delay.disabled).toBe(true);
+    fireEvent.change(control(form, S.agreementLabel), { target: { value: "DELAY_TO_CANCEL" } });
+    expect(delay.disabled).toBe(false);
+
+    const addProcess = within(form).getByRole("button", { name: S.addAutomated }) as HTMLButtonElement;
+    for (let row = 0; row <= AUTOMATED_PROCESS_MAX; row += 1) {
+      fireEvent.click(addProcess);
+    }
+    expect(form.querySelectorAll("[data-automated-row]")).toHaveLength(AUTOMATED_PROCESS_MAX);
+    expect(addProcess.disabled).toBe(true);
+    expect(within(form).getByText(S.automatedFull)).toBeTruthy();
+    expect(control(group(form, S.automatedRow(1)), S.automatedCodeLabel).value).toBe("IMMEDIATE");
+    expect(control(group(form, S.automatedRow(1)), S.officeLabel).value).toBe("");
+    fireEvent.click(within(form).getByRole("button", { name: S.removeAutomated(AUTOMATED_PROCESS_MAX) }));
+    expect(form.querySelectorAll("[data-automated-row]")).toHaveLength(AUTOMATED_PROCESS_MAX - 1);
+    expect(addProcess.disabled).toBe(false);
+    // The removed row's button went with it: the focus moves to the list's "Add" button.
+    await waitFor(() => expect(document.activeElement).toBe(addProcess), UI_WAIT);
+
+    const addQueue = within(form).getByRole("button", { name: S.addQueue }) as HTMLButtonElement;
+    for (let row = 0; row <= MONITORED_QUEUES_MAX; row += 1) {
+      fireEvent.click(addQueue);
+    }
+    expect(form.querySelectorAll("[data-queue-row]")).toHaveLength(MONITORED_QUEUES_MAX);
+    expect(addQueue.disabled).toBe(true);
+    expect(within(form).getByText(S.queuesFull)).toBeTruthy();
+    expect(control(group(form, S.queueRow(MONITORED_QUEUES_MAX)), S.categoryLabel).value).toBe("0");
+    // Each row's "Remove" button names its own row: "Remove queue 1" removes the first row, and the second moves up.
+    fireEvent.change(control(group(form, S.queueRow(1)), S.queueIdLabel), { target: { value: "5" } });
+    fireEvent.change(control(group(form, S.queueRow(2)), S.queueIdLabel), { target: { value: "6" } });
+    fireEvent.click(within(form).getByRole("button", { name: S.removeQueue(1) }));
+    expect(form.querySelectorAll("[data-queue-row]")).toHaveLength(MONITORED_QUEUES_MAX - 1);
+    expect(control(group(form, S.queueRow(1)), S.queueIdLabel).value).toBe("6");
+    await waitFor(() => expect(document.activeElement).toBe(addQueue), UI_WAIT);
+    expect(calls("PATCH", SETTINGS_PATH)).toHaveLength(0);
+  });
+
+  it("the server action checks the form before any call: broken or made-up fields send nothing, and nothing else is ever sent", async () => {
+    routes({ [`PATCH ${SETTINGS_PATH}`]: () => json(settingsConnection({ version: 2 }), 200) });
+
+    // Fields the admin cannot change (a hidden id, the version, whole rows): the form is out of date.
+    for (const broken of [
+      { tenantId: "acme" },
+      { environment: "production" },
+      { version: "0" },
+      { version: "1.5" },
+      { version: "" },
+      { queueId: ["8", "9"] },
+      { automatedText: [] },
+    ]) {
+      expect(await saveConnectionSettings(IDLE_SETTINGS, settingsForm(broken))).toEqual({
+        status: "failed",
+        code: "VALIDATION_FAILED",
+        version: 1,
+        fieldErrors: {},
+        message: TENANT_ACTION_STRINGS.formExpired,
+      });
+    }
+
+    // Values that break a rule of the platform document: the problem at its field.
+    for (const [overrides, key, message] of [
+      [{ agreementOption: "LATER" }, "agreementOption", P.agreementOption],
+      [{ agreementDelay: "1000" }, "agreementDelay", P.delay],
+      [{ agreementDelay: "2D" }, "agreementDelay", P.delay],
+      [{ issue: "maybe" }, "issue", P.issue],
+      [{ automatedCode: ["SOMETIMES"] }, "automatedProcess.0.code", P.automatedCode],
+      [{ automatedQueueNumber: ["1000"] }, "automatedProcess.0.queueNumber", P.queueNumber],
+      [{ automatedQueueCategory: ["x"] }, "automatedProcess.0.queueCategory", P.queueCategory],
+      [{ automatedOfficeId: ["nce1a0955"] }, "automatedProcess.0.officeId", P.office],
+      [{ automatedDelay: ["1D"] }, "automatedProcess.0.delay", P.delay],
+      [{ automatedText: ["😀".repeat(201)] }, "automatedProcess.0.text", P.text],
+      [{ queueOfficeId: [""] }, "monitoredQueues.0.officeId", P.office],
+      [{ queueId: ["100"] }, "monitoredQueues.0.queueId", P.monitoredQueueId],
+      [{ queueCategory: ["255"] }, "monitoredQueues.0.category", P.monitoredCategory],
+      [
+        { queueOfficeId: ["NCE1A0955", "NCE1A0955"], queueId: ["8", "08"], queueCategory: ["0", "0"] },
+        "monitoredQueues.1.queueId",
+        P.duplicate,
+      ],
+      [queueRows(MONITORED_QUEUES_MAX + 1), "monitoredQueues", P.tooManyQueues],
+      [processRows(AUTOMATED_PROCESS_MAX + 1), "automatedProcess", P.tooManyAutomated],
+    ] as const) {
+      expect(await saveConnectionSettings(IDLE_SETTINGS, settingsForm(overrides))).toEqual({
+        status: "failed",
+        code: "VALIDATION_FAILED",
+        version: 1,
+        fieldErrors: { [key]: message },
+      });
+    }
+    expect(calls("PATCH", SETTINGS_PATH)).toHaveLength(0);
+
+    // A valid form with fields the action does not know (the office defaults, a status, an account): only the two
+    // settings are sent, as the API takes them, and the answer is the new version only.
+    expect(
+      await saveConnectionSettings(
+        IDLE_SETTINGS,
+        settingsForm({
+          defaultOfficeId: "NCE1A0956",
+          ownerOfficeId: "NCE1A0956",
+          queuingOfficeId: "NCE1A0956",
+          status: "disabled",
+          credentialSource: "tenant",
+          clientSecret: "PAD025-SENTINEL-SECRET",
+          agreementOption: "CONFIRM",
+          // Not sent: only an agreement that waits takes a delay.
+          agreementDelay: "abc",
+          automatedQueueNumber: ["007"],
+          automatedQueueCategory: [""],
+          automatedOfficeId: [""],
+          automatedDelay: ["03"],
+          automatedText: ["  Note  "],
+          queueId: ["09"],
+          queueCategory: ["254"],
+        }),
+      ),
+    ).toEqual({ status: "saved", version: 2, fieldErrors: {} });
+    const [patch] = calls("PATCH", SETTINGS_PATH);
+    expect(patch?.headers.get("if-match")).toBe('"1"');
+    expectSessionHeaders(patch);
+    expect(await bodies("PATCH", SETTINGS_PATH)).toEqual([
+      {
+        ticketingDefaults: {
+          ticketingAgreement: { option: "CONFIRM" },
+          automatedProcess: [{ code: "IMMEDIATE", queue: { number: "7" }, delay: "3D", text: "Note" }],
+          issue: false,
+        },
+        monitoredQueues: [{ officeId: "NCE1A0955", queueId: 9, category: 254 }],
+      },
+    ]);
+    expect(nextCache.revalidatePath).toHaveBeenCalledWith(PAGE_PATH);
+
+    // Nothing set clears both settings; the limits themselves pass.
+    await saveConnectionSettings(
+      IDLE_SETTINGS,
+      settingsForm({
+        agreementOption: "",
+        agreementDelay: "",
+        issue: "",
+        ...processRows(0),
+        ...queueRows(0),
+      }),
+    );
+    await saveConnectionSettings(
+      IDLE_SETTINGS,
+      settingsForm({ ...processRows(AUTOMATED_PROCESS_MAX), ...queueRows(MONITORED_QUEUES_MAX) }),
+    );
+    const [, cleared, full] = (await bodies(
+      "PATCH",
+      SETTINGS_PATH,
+    )) as Schemas["AdminUpdateAmadeusConnectionRequest"][];
+    expect(cleared).toEqual({ ticketingDefaults: {}, monitoredQueues: [] });
+    expect(full?.ticketingDefaults?.automatedProcess).toHaveLength(AUTOMATED_PROCESS_MAX);
+    expect(full?.monitoredQueues).toHaveLength(MONITORED_QUEUES_MAX);
+  });
+
+  it("words the API's refusals in the admin's words, puts its field errors at their fields, and asks for sign-in or a step-up", async () => {
+    let answer: Response = apiError("CONFLICT", 409, { reason: "own_connection" });
+    routes({ [`PATCH ${SETTINGS_PATH}`]: () => answer });
+    const save = () => saveConnectionSettings(IDLE_SETTINGS, settingsForm());
+    const refusal = (code: string, message: string): ConnectionSettingsState =>
+      ({ status: "failed", code, version: 1, fieldErrors: {}, message }) as ConnectionSettingsState;
+
+    expect(await save()).toEqual(refusal("CONFLICT", S.ownConnection));
+    answer = apiError("TENANT_NOT_ACTIVE", 409, { status: "suspended" });
+    expect(await save()).toEqual(refusal("TENANT_NOT_ACTIVE", S.notActive));
+    answer = apiError("NOT_FOUND", 404);
+    expect(await save()).toEqual(refusal("NOT_FOUND", S.connectionGone));
+    answer = apiError("FORBIDDEN", 403, { reason: "platform_admin_required" });
+    expect(await save()).toEqual(refusal("FORBIDDEN", S.platformAdminRequired));
+    answer = new Response(
+      JSON.stringify({
+        error: { code: "RATE_LIMITED", message: "The API's own text, never shown", status: 429 },
+      }),
+      { status: 429, headers: { "content-type": "application/json", "retry-after": "90" } },
+    );
+    expect(await save()).toEqual(refusal("RATE_LIMITED", TENANT_ACTION_STRINGS.rateLimitedFor(90)));
+
+    // The API's field errors, each at the form's field or list.
+    answer = fieldErrorsAnswer([
+      { path: "/ticketingDefaults/ticketingAgreement/delay", code: "pattern" },
+      { path: "/ticketingDefaults/automatedProcess/0/queue/number", code: "pattern" },
+      { path: "/monitoredQueues/0/category", code: "maximum" },
+      { path: "/ticketingDefaults/automatedProcess", code: "maxItems" },
+      { path: "/monitoredQueues", code: "uniqueItems" },
+    ]);
+    expect(await save()).toEqual({
+      status: "failed",
+      code: "VALIDATION_FAILED",
+      version: 1,
+      fieldErrors: {
+        agreementDelay: P.delay,
+        "automatedProcess.0.queueNumber": P.queueNumber,
+        "monitoredQueues.0.category": P.monitoredCategory,
+        automatedProcess: P.tooManyAutomated,
+        monitoredQueues: P.duplicate,
+      },
+    });
+    answer = fieldErrorsAnswer([{ path: "/monitoredQueues", code: "maxItems" }]);
+    expect((await save()).fieldErrors).toEqual({ monitoredQueues: P.tooManyQueues });
+    // A field error the form has no field for (the header, a row it did not send): the form is out of date.
+    answer = fieldErrorsAnswer([
+      { path: "/If-Match", code: "pattern" },
+      { path: "/monitoredQueues/3/officeId", code: "unknown" },
+    ]);
+    expect(await save()).toEqual(refusal("VALIDATION_FAILED", TENANT_ACTION_STRINGS.formExpired));
+    expect(nextCache.revalidatePath).not.toHaveBeenCalled();
+    expect(calls("PATCH", SETTINGS_PATH)).toHaveLength(8);
+
+    // A step-up keeps the previous state and asks for the code; an ended session signs in and comes back.
+    answer = apiError("REAUTH_REQUIRED", 401);
+    const saved: ConnectionSettingsState = { status: "saved", version: 2, fieldErrors: {} };
+    expect(await saveConnectionSettings(saved, settingsForm({ version: "2" }))).toEqual({
+      ...saved,
+      stepUp: true,
+    });
+    answer = apiError("UNAUTHENTICATED", 401);
+    await expect(save()).rejects.toThrow(
+      `NEXT_REDIRECT /sign-in?${new URLSearchParams({ next: PAGE_PATH }).toString()}`,
     );
   });
 });

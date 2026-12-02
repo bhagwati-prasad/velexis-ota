@@ -42,6 +42,7 @@ vi.mock("@/lib/config", () => ({ getConfig: () => settings }));
 
 import DashboardPage from "@/app/(app)/page";
 import { AssignOfficeForm } from "@/app/(app)/tenants/[tenantId]/assign-office-form";
+import { ConnectionSettingsForm } from "@/app/(app)/tenants/[tenantId]/connection-settings-form";
 import { ConnectionStatusForm } from "@/app/(app)/tenants/[tenantId]/connection-status-form";
 import { DailyLimitForm } from "@/app/(app)/tenants/[tenantId]/daily-limit-form";
 import { NotesForm } from "@/app/(app)/tenants/[tenantId]/notes-form";
@@ -58,6 +59,7 @@ import * as tableComponents from "@/components/ui/table";
 import { BFF_KEY_HEADER, END_USER_AGENT_HEADER, END_USER_IP_HEADER } from "@/lib/end-user";
 import { ACCESS_TOKEN_COOKIE } from "@/lib/session";
 import {
+  CONNECTION_SETTINGS_STRINGS,
   DAILY_LIMIT_STRINGS,
   DASHBOARD_STRINGS,
   ERROR_MESSAGES,
@@ -611,6 +613,8 @@ const CLIENT_COMPONENTS: ReadonlySet<unknown> = new Set<unknown>([
   DailyLimitForm,
   RotateSupplyIdForm,
   SupplyIdLookupForm,
+  // PAD-025: the settings form of a Velexis connection on the supply tab.
+  ConnectionSettingsForm,
 ]);
 
 /**
@@ -1429,6 +1433,351 @@ describe("tenants/[tenantId]/page.tsx: the tenant detail", () => {
       "PAD019-SENTINEL-WALLET",
       // The OTA's connection on a source is not shown, so its id goes nowhere either.
       "sc_01JC9T3A2B4C6D8E0F2G4H6J8K",
+    ]) {
+      expect(payload).not.toContain(hidden);
+    }
+  });
+
+  // ---- The settings of a Velexis connection on the supply tab (PAD-025) ----
+
+  /** `detail()` with its Velexis test connection carrying stored settings, and the OTA in `status`. */
+  function settingsDetail(
+    status: Schemas["TenantStatus"],
+    connection: Partial<Schemas["AmadeusConnection"]> = {},
+  ): Schemas["AdminTenantDetail"] {
+    const answer = detail();
+    const [velexis, own] = answer.amadeusConnections;
+    if (velexis === undefined || own === undefined) {
+      throw new Error("detail() has a Velexis and an own connection");
+    }
+    return {
+      ...answer,
+      tenant: { ...answer.tenant, status, suspensionReason: null, suspendedAt: null },
+      amadeusConnections: [
+        {
+          ...velexis,
+          officeIds: ["NCE1A0955", "NCE1A0956"],
+          ticketingDefaults: {
+            ticketingAgreement: { option: "DELAY_TO_QUEUE", delay: "3D" },
+            automatedProcess: [
+              {
+                code: "DELAYED",
+                queue: { number: "8", category: "1" },
+                officeId: "NCE1A0956",
+                delay: "2D",
+                text: "Fare check",
+              },
+            ],
+            issue: true,
+          },
+          monitoredQueues: [{ officeId: "NCE1A0955", queueId: 12, category: 0 }],
+          ...connection,
+        },
+        own,
+      ],
+    };
+  }
+
+  /** The ids of the controls of `form` that no `<label for>` names. */
+  function unlabelledControls(form: HTMLElement): string[] {
+    return [...form.querySelectorAll<HTMLElement>("input:not([type=hidden]), select, textarea")]
+      .filter(
+        (element) =>
+          element.id === "" || form.querySelector(`label[for="${CSS.escape(element.id)}"]`) === null,
+      )
+      .map((element) => element.id || element.getAttribute("name") || element.tagName);
+  }
+
+  it("[PAD-025 AC3] the supply tab has the settings form of the Velexis connection, every field labelled, and none for the OTA's own connection", async () => {
+    // The second queue's office is no longer one of the connection's (it was released meanwhile).
+    const queues = [
+      { officeId: "NCE1A0955", queueId: 12, category: 0 },
+      { officeId: "PAR1A0001", queueId: 13, category: 0 },
+    ];
+    routes({
+      [`GET ${TENANT_PATH}`]: () => json(settingsDetail("active", { monitoredQueues: queues }), 200),
+    });
+    await openTenant();
+    const panel = openTab(TENANT_TAB_LABELS.supply);
+    const S = CONNECTION_SETTINGS_STRINGS;
+
+    const settings = within(panel).getByRole("region", { name: S.title("Test") });
+    expect(within(settings).getByText(S.intro)).toBeTruthy();
+    const form = within(settings).getByRole("form", { name: S.title("Test") });
+    // The live connection uses the OTA's own credentials: its settings are the OTA's, so it has no form here.
+    expect(within(panel).queryByRole("region", { name: S.title("Live") })).toBeNull();
+    expect(panel.querySelectorAll("[data-connection-settings-form]")).toHaveLength(1);
+    // The same one call: the form's values are the answer of adminGetTenant.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Every field has a visible label, and the values are the stored ones, in structured fields.
+    expect(unlabelledControls(form)).toEqual([]);
+    expect((within(form).getByLabelText(S.agreementLabel) as HTMLSelectElement).value).toBe("DELAY_TO_QUEUE");
+    expect((within(form).getByLabelText(S.delayLabel) as HTMLInputElement).value).toBe("3");
+    expect((within(form).getByLabelText(S.issueLabel) as HTMLSelectElement).value).toBe("true");
+    const process = within(form).getByRole("group", { name: S.automatedRow(1) });
+    expect((within(process).getByLabelText(S.automatedCodeLabel) as HTMLSelectElement).value).toBe("DELAYED");
+    expect((within(process).getByLabelText(S.officeLabel) as HTMLSelectElement).value).toBe("NCE1A0956");
+    expect((within(process).getByLabelText(S.automatedDelayLabel) as HTMLInputElement).value).toBe("2");
+    expect((within(process).getByLabelText(S.textLabel) as HTMLInputElement).value).toBe("Fare check");
+    const queue = within(form).getByRole("group", { name: S.queueRow(1) });
+    expect((within(queue).getByLabelText(S.queueIdLabel) as HTMLInputElement).value).toBe("12");
+    expect(within(queue).getByText(S.queueIdHint)).toBeTruthy();
+    // An office the connection no longer has is not offered: the field asks for one of its offices.
+    const released = within(within(form).getByRole("group", { name: S.queueRow(2) })).getByLabelText(
+      S.officeLabel,
+    ) as HTMLSelectElement;
+    expect(released.value).toBe("");
+    expect([...released.options].map((option) => option.textContent)).toEqual([
+      S.officePlaceholder,
+      "NCE1A0955",
+      "NCE1A0956",
+    ]);
+    // No raw JSON anywhere: no text area, and no field holds a JSON value.
+    expect(form.querySelector("textarea")).toBeNull();
+    for (const input of form.querySelectorAll<HTMLInputElement>("input")) {
+      expect(input.value).not.toMatch(/[{[]/);
+    }
+    // The office defaults are not part of this form (they stay those of the office assignment).
+    expect(within(form).queryByLabelText(/default office/i)).toBeNull();
+    expect(within(form).getByRole("button", { name: S.save })).toBeTruthy();
+  });
+
+  it("[PAD-025 AC3] a refused save shows each problem at its field, tied to it with aria-describedby", async () => {
+    routes({
+      [`GET ${TENANT_PATH}`]: () => json(settingsDetail("active"), 200),
+      [`PATCH ${TENANT_PATH}/amadeus-connections/test`]: () =>
+        json(
+          {
+            error: {
+              code: "VALIDATION_FAILED",
+              message: "The API's own text, never shown",
+              status: 400,
+              fieldErrors: [
+                {
+                  path: "/ticketingDefaults/ticketingAgreement/delay",
+                  code: "pattern",
+                  message: "never shown",
+                },
+                { path: "/monitoredQueues/0/officeId", code: "unknown", message: "never shown" },
+              ],
+            },
+          },
+          400,
+        ),
+    });
+    await openTenant();
+    const panel = openTab(TENANT_TAB_LABELS.supply);
+    const S = CONNECTION_SETTINGS_STRINGS;
+    const form = within(panel).getByRole("form", { name: S.title("Test") });
+    submit(S.save);
+
+    const delay = within(form).getByLabelText(S.delayLabel);
+    await vi.waitFor(() => expect(delay.getAttribute("aria-invalid")).toBe("true"), { timeout: 3_000 });
+    const describedBy = (element: HTMLElement) =>
+      (element.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent);
+    // The delay keeps its hint and gets its message.
+    expect(describedBy(delay)).toEqual([S.delayHint, S.problems.delay]);
+    const office = within(within(form).getByRole("group", { name: S.queueRow(1) })).getByLabelText(
+      S.officeLabel,
+    );
+    expect(office.getAttribute("aria-invalid")).toBe("true");
+    expect(describedBy(office)).toEqual([S.problems.office]);
+    // A field without a problem is neither marked nor described by one.
+    const issue = within(form).getByLabelText(S.issueLabel);
+    expect(issue.getAttribute("aria-invalid")).toBeNull();
+    expect(issue.getAttribute("aria-describedby")).toBeNull();
+    expect(document.body.textContent).not.toContain("The API's own text");
+    expect(document.body.textContent).not.toContain("never shown");
+  });
+
+  it("[PAD-025 AC3] a problem of a whole list is tied to its list, and the first such list takes the focus", async () => {
+    routes({
+      [`GET ${TENANT_PATH}`]: () => json(settingsDetail("active"), 200),
+      [`PATCH ${TENANT_PATH}/amadeus-connections/test`]: () =>
+        json(
+          {
+            error: {
+              code: "VALIDATION_FAILED",
+              message: "The API's own text, never shown",
+              status: 400,
+              fieldErrors: [
+                { path: "/monitoredQueues", code: "uniqueItems", message: "never shown" },
+                { path: "/ticketingDefaults/automatedProcess", code: "maxItems", message: "never shown" },
+              ],
+            },
+          },
+          400,
+        ),
+    });
+    await openTenant();
+    const panel = openTab(TENANT_TAB_LABELS.supply);
+    const S = CONNECTION_SETTINGS_STRINGS;
+    const form = within(panel).getByRole("form", { name: S.title("Test") });
+    const processes = within(form).getByRole("group", { name: S.automatedTitle });
+    const queues = within(form).getByRole("group", { name: S.queuesTitle });
+    // Before an answer, neither list is described by a problem.
+    expect(processes.getAttribute("aria-describedby")).toBeNull();
+    expect(queues.getAttribute("aria-describedby")).toBeNull();
+    submit(S.save);
+
+    const describedBy = (element: HTMLElement) =>
+      (element.getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent);
+    await vi.waitFor(() => expect(describedBy(queues)).toEqual([S.problems.duplicate]), { timeout: 3_000 });
+    expect(describedBy(processes)).toEqual([S.problems.tooManyAutomated]);
+    // The first list with a problem, in form order, takes the focus, so its message is read with its name. A browser
+    // moves the focus to a fieldset only with a tabindex: -1 keeps both lists out of the tab order.
+    await vi.waitFor(() => expect(document.activeElement).toBe(processes), { timeout: 3_000 });
+    expect(processes.getAttribute("tabindex")).toBe("-1");
+    expect(queues.getAttribute("tabindex")).toBe("-1");
+    // A problem of a list marks none of its rows' fields, and needs no notice of its own.
+    const queueRow = within(queues).getByRole("group", { name: S.queueRow(1) });
+    expect(within(queueRow).getByLabelText(S.queueIdLabel).getAttribute("aria-invalid")).toBeNull();
+    expect(form.querySelector('[data-notice="failed"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("never shown");
+  });
+
+  it("[PAD-025] the form is read-only with the reason while the OTA is not active, and a connection without an office has a note instead", async () => {
+    const S = CONNECTION_SETTINGS_STRINGS;
+    const settingsPath = `${TENANT_PATH}/amadeus-connections/test`;
+    routes({
+      [`GET ${TENANT_PATH}`]: () => json(settingsDetail("suspended"), 200),
+      [`PATCH ${settingsPath}`]: () => json(settingsDetail("suspended").amadeusConnections[0], 200),
+    });
+    await openTenant();
+    let panel = openTab(TENANT_TAB_LABELS.supply);
+    const form = within(panel).getByRole("form", { name: S.title("Test") });
+    expect(within(form).getByText(S.readOnlyTitle)).toBeTruthy();
+    expect(within(form).getByText(S.readOnly.suspended)).toBeTruthy();
+    // The stored values stay visible, and nothing can be changed or sent: every field and row button is in a disabled
+    // fieldset (which a browser disables with its contents), and the save button is disabled itself.
+    const delay = within(form).getByLabelText(S.delayLabel) as HTMLInputElement;
+    expect(delay.value).toBe("3");
+    const fields = form.querySelectorAll("input:not([type=hidden]), select, fieldset button");
+    expect(fields.length).toBeGreaterThan(10);
+    for (const field of fields) {
+      expect(field.closest("fieldset[disabled]")).not.toBeNull();
+    }
+    expect((within(form).getByRole("button", { name: S.save }) as HTMLButtonElement).disabled).toBe(true);
+    // Even a submission without the button (Enter in a field) sends nothing while the OTA is not active.
+    fireEvent.submit(form);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls("PATCH", settingsPath)).toHaveLength(0);
+    cleanup();
+
+    routes({
+      [`GET ${TENANT_PATH}`]: () =>
+        json(
+          settingsDetail("active", {
+            status: "pending_verification",
+            officeIds: [],
+            defaultOfficeId: null,
+            queuingOfficeId: null,
+            ownerOfficeId: null,
+            ticketingDefaults: {},
+            monitoredQueues: [],
+          }),
+          200,
+        ),
+    });
+    await openTenant();
+    panel = openTab(TENANT_TAB_LABELS.supply);
+    const settings = within(panel).getByRole("region", { name: S.title("Test") });
+    expect(within(settings).getByText(S.noOffices)).toBeTruthy();
+    expect(within(settings).queryByRole("form")).toBeNull();
+  });
+
+  it("[PAD-025] the settings panel follows the card of the source its connection is on", async () => {
+    const answer = settingsDetail("active");
+    const [velexis, own] = answer.amadeusConnections;
+    routes({
+      [`GET ${TENANT_PATH}`]: () =>
+        json(
+          {
+            ...answer,
+            // The Velexis test source is on the OTA's Velexis test connection.
+            amadeusConnections: [{ ...velexis, id: "sc_01JC9T3A2B4C6D8E0F2G4H6J8K" }, own],
+            supplySources: supplySources(),
+            supplyDailyLimit: { amount: 0 },
+          },
+          200,
+        ),
+    });
+    await openTenant();
+    const panel = openTab(TENANT_TAB_LABELS.supply);
+    const card = within(panel).getByRole("region", { name: "amadeus, Test, Velexis" });
+    const settings = within(panel).getByRole("region", { name: CONNECTION_SETTINGS_STRINGS.title("Test") });
+    expect(card.nextElementSibling).toBe(settings);
+    expect(
+      within(panel).getAllByRole("region", { name: CONNECTION_SETTINGS_STRINGS.title("Test") }),
+    ).toHaveLength(1);
+  });
+
+  it("[PAD-025] sends the browser only the form's values, offices and version, whatever else the connection holds", async () => {
+    const answer = settingsDetail("active", {
+      // An office the connection no longer has (released meanwhile) on the second queue.
+      monitoredQueues: [
+        { officeId: "NCE1A0955", queueId: 12, category: 0 },
+        { officeId: "PAR1A0001", queueId: 13, category: 0 },
+      ],
+    });
+    const [velexis, own] = answer.amadeusConnections;
+    if (velexis === undefined) {
+      throw new Error("no Velexis connection");
+    }
+    routes({
+      [`GET ${TENANT_PATH}`]: () =>
+        json(
+          {
+            ...(leakyDetail() as object),
+            amadeusConnections: [
+              {
+                ...velexis,
+                clientSecret: "PAD025-SENTINEL-SECRET",
+                ticketingDefaults: {
+                  ...velexis.ticketingDefaults,
+                  internalNote: "PAD025-SENTINEL-DEFAULTS",
+                  automatedProcess: [
+                    ...(velexis.ticketingDefaults.automatedProcess ?? []).map((entry) => ({
+                      ...entry,
+                      providerRef: "PAD025-SENTINEL-PROCESS",
+                    })),
+                    // A process on an office the connection no longer has (released meanwhile).
+                    { code: "ERROR", officeId: "PAR1A0002" },
+                  ],
+                },
+                monitoredQueues: velexis.monitoredQueues.map((queue) => ({
+                  ...queue,
+                  lastPolledBy: "PAD025-SENTINEL-QUEUE",
+                })),
+              },
+              own,
+            ],
+          },
+          200,
+        ),
+    });
+    const page = await TenantDetailPage({ params: Promise.resolve({ tenantId: TENANT_ID }) });
+    const payload = JSON.stringify(serverPayload(page));
+    for (const shown of ["DELAY_TO_QUEUE", "Fare check", "NCE1A0956", '"queueId":"13"']) {
+      expect(payload).toContain(shown);
+    }
+    for (const hidden of [
+      ...SENTINELS,
+      "PAD025-SENTINEL-SECRET",
+      "PAD025-SENTINEL-DEFAULTS",
+      "PAD025-SENTINEL-PROCESS",
+      "PAD025-SENTINEL-QUEUE",
+      // The stored delays travel as days, never in the API's own shape.
+      '"3D"',
+      '"2D"',
+      // An office the connection no longer has is not handed to the form, on a queue or on a process.
+      "PAR1A0001",
+      "PAR1A0002",
     ]) {
       expect(payload).not.toContain(hidden);
     }
