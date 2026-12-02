@@ -36,6 +36,13 @@
 //
 // Like every tenant repository it takes the `tenantTx` transaction first, never opens one and never names a tenant
 // schema.
+//
+// The support reads' call log (OBE-197; plan §4.13, the block's note of 2026-12-01): `bookingPage` reads one booking's
+// rows by its id, newest first, with their bodies, beside `page`. It is a read of its own, not `page` with a filter:
+// `page` serves console.supplierRequests.list, which OBE-149 narrows to the OTA's own sources, and the support reads
+// serve only bookings on a Velexis source, which that filter would hide. The support service passes the bodies through
+// its allow-list again (support/support-reads.mapper.ts). Proposed (lead), made after the owner's go for wave 78 and
+// named in the wave's report, where the owner may change it: the method's name, its query and its row type.
 import { Injectable } from "@nestjs/common";
 import type { components, operations } from "@velexis/api-types";
 import { sql } from "@velexis/db";
@@ -98,6 +105,40 @@ export interface SupplierLogQuery extends SupplierLogFilters {
 
 /** A row of the supplier log: the call, its bodies when asked for (`undefined` otherwise), and its sort key. */
 export interface SupplierLogRow extends ConsoleSupplierRequestRow {
+  readonly requestBody: unknown;
+  readonly responseBody: unknown;
+  /** `created_at` in UTC with microseconds. */
+  readonly sortKey: string;
+}
+
+/** One page of one booking's rows (`bookingPage`, the support reads of OBE-197). */
+export interface BookingSupplierLogQuery {
+  readonly environment: string;
+  readonly bookingId: string;
+  /** The keyset position of the previous page: its last row's `created_at` (cursor text) and id. */
+  readonly after?: { readonly key: string; readonly id: string } | undefined;
+  /** Rows to read (the page size plus one). */
+  readonly limit: number;
+}
+
+/** A row of one booking's call log, with its supplier and its bodies (`bookingPage`). */
+export interface BookingSupplierLogRow {
+  readonly id: string;
+  /** `provider`: the supplier called. */
+  readonly supplier: string;
+  readonly operation: string;
+  readonly amadeusApi: string;
+  readonly amadeusOperationId: string;
+  readonly httpMethod: string;
+  readonly path: string;
+  readonly officeId: string | null;
+  readonly httpStatus: number | null;
+  readonly outcome: string;
+  readonly errorCodes: number[];
+  readonly durationMs: number | null;
+  readonly correlationId: string | null;
+  readonly truncated: boolean;
+  readonly createdAt: Date;
   readonly requestBody: unknown;
   readonly responseBody: unknown;
   /** `created_at` in UTC with microseconds. */
@@ -325,6 +366,46 @@ export class SupplierLogRepository {
       .where("r.environment", "=", query.environment);
     if (conditions.length > 0) {
       select = select.where(sql<boolean>`${sql.join(conditions, sql` AND `)}`);
+    }
+    return await select.orderBy("r.created_at", "desc").orderBy("r.id", "desc").limit(query.limit).execute();
+  }
+
+  /**
+   * One page of the rows of one booking of the environment, newest first, with their bodies (see the file header): no
+   * other filter, and never the staff member who made a call.
+   */
+  async bookingPage(
+    trx: TenantTransaction,
+    query: BookingSupplierLogQuery,
+  ): Promise<BookingSupplierLogRow[]> {
+    let select = trx
+      .selectFrom("supplier_requests as r")
+      .select([
+        "r.id as id",
+        "r.provider as supplier",
+        "r.operation as operation",
+        "r.amadeus_api as amadeusApi",
+        "r.amadeus_operation_id as amadeusOperationId",
+        "r.http_method as httpMethod",
+        "r.path as path",
+        "r.office_id as officeId",
+        "r.http_status as httpStatus",
+        "r.outcome as outcome",
+        "r.error_codes as errorCodes",
+        "r.duration_ms as durationMs",
+        "r.correlation_id as correlationId",
+        "r.truncated as truncated",
+        "r.created_at as createdAt",
+        sql<unknown>`r.request_body`.as("requestBody"),
+        sql<unknown>`r.response_body`.as("responseBody"),
+        sql<string>`to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US')`.as("sortKey"),
+      ])
+      .where("r.environment", "=", query.environment)
+      .where("r.booking_id", "=", query.bookingId);
+    if (query.after !== undefined) {
+      select = select.where(
+        sql<boolean>`(r.created_at, r.id) < (${query.after.key}::timestamp AT TIME ZONE 'UTC', ${query.after.id})`,
+      );
     }
     return await select.orderBy("r.created_at", "desc").orderBy("r.id", "desc").limit(query.limit).execute();
   }

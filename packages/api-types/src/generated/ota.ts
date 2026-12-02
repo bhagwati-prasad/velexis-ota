@@ -3306,6 +3306,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the support view of one booking
+         * @description The booking view of the reconciliation role (OBE-197; plan §4.13): the booking of the path, read with the support token that redeemSupportHandoff answered for it, sent as `Authorization: Bearer sst_…` (security `supportToken`) beside the platform admin's key. A token that is unknown, ended, revoked or bound to another OTA, environment or booking answers `401 UNAUTHENTICATED`, one answer for every reason.
+         *
+         *     **The view.** An allow-list of its own, not the console's booking: the reference, the status, the supply id, the supplier and its order number, the flights, the travellers' names, the ticket numbers, the deadlines, and the amounts and status of the payments. Never a document number, a contact (e-mail address or phone number) or a card detail.
+         *
+         *     **Own source.** A booking that this OTA does not have in that environment, and a booking whose supply id names no Velexis source (the OTA's own account, an unknown id or none), answers `404 NOT_FOUND`, the same answer. No supplier is called.
+         *
+         *     **Audit.** Each view writes one `staff_actions` row (`action = support.booking_viewed`, the actor `platform_staff` with the platform account's id, the booking, the handoff's reason, the role holder's IP and user agent; never a key or a token), which the OTA sees among the booking's staff actions.
+         */
+        get: operations["getSupportBooking"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/supplier-order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the booking's order at its supplier, fresh
+         * @description One Read order of the booking's order through the ingestion engine (OBE-134), for the reconciliation role (OBE-197; plan §4.13), with the support token of the booking (`Authorization: Bearer sst_…`, security `supportToken`); a refused token answers `401 UNAUTHENTICATED`. The answer is the supplier's status, codes and deadlines: whether it cancelled the order, the order number, the record locators, the ticket numbers with their status, and the pay-by time. It changes no booking: what the supplier answers is not recorded on the booking.
+         *
+         *     **Outcome.** `order` when the supplier answered with the order; `not_found` when it has no such order; `unavailable` when the read failed (the supplier's error, a rate limit, a timeout), with the public error code in `errorCode`; `no_order` when the booking has no supplier order to read (no call is made).
+         *
+         *     **Own source.** A booking that this OTA does not have in that environment, and a booking whose supply id names no Velexis source (the OTA's own account, an unknown id or none), answers `404 NOT_FOUND`, the same answer. No supplier is called.
+         *
+         *     **Audit.** Each read writes one `staff_actions` row (`action = support.supplier_order_read`, the actor `platform_staff`, the booking, the handoff's reason, the role holder's IP and user agent): outcome `succeeded` for `order`, `failed` for every other outcome. The call itself is logged in `supplier_requests` with the booking, as every supplier call is.
+         */
+        get: operations["readSupportSupplierOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/supplier-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the booking's supplier calls with their bodies
+         * @description The booking's rows of the supplier call log (`supplier_requests` with this booking), newest first, with their stored bodies, for the reconciliation role (OBE-197; plan §4.13), with the support token of the booking (`Authorization: Bearer sst_…`, security `supportToken`); a refused token answers `401 UNAUTHENTICATED`.
+         *
+         *     **Bodies.** The stored copies, which the call log wrote redacted (card numbers, document numbers and security codes cut or dropped, tokens `[REDACTED]`, e-mail addresses and phone numbers masked), pass the redaction again on the way out (the shared redactor, the contact masking, and any text that holds a card number replaced by `[REDACTED]`). The row's members are an allow-list of their own: never the staff member who made a call.
+         *
+         *     **Own source.** A booking that this OTA does not have in that environment, and a booking whose supply id names no Velexis source (the OTA's own account, an unknown id or none), answers `404 NOT_FOUND`, the same answer.
+         *
+         *     **Audit.** Each page writes one `staff_actions` row (`action = support.supplier_requests_listed`, the actor `platform_staff`, the booking, the handoff's reason, the role holder's IP and user agent).
+         */
+        get: operations["listSupportSupplierRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/queue-snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the latest queue snapshots of the Velexis office of the OTA
+         * @description The latest stored snapshot of each queue (`queue_snapshots`, the newest of each office, queue and category) of the Velexis offices that serve this OTA in this environment, for the reconciliation role (OBE-197; plan §4.13), with the support token of a booking of the OTA (`Authorization: Bearer sst_…`, security `supportToken`); a refused token answers `401 UNAUTHENTICATED`. The worker's `queues.poll` stores them for an OTA on Velexis's connection (OBE-138). Never an OTA's own office: only the offices of the environment's Velexis account `assigned` or `releasing` for this OTA. No supplier is called; an OTA without such an office gets an empty list.
+         *
+         *     **Items.** An allow-list of their own: the record locator, the creation time, the air segments, and the reference and status of the OTA's booking of that record locator (`null` for an orphan). Never a traveller's name or contact.
+         *
+         *     **Own source.** A booking that this OTA does not have in that environment, and a booking whose supply id names no Velexis source (the OTA's own account, an unknown id or none), answers `404 NOT_FOUND`, the same answer.
+         *
+         *     **Audit.** Each list writes one `staff_actions` row (`action = support.queue_snapshots_listed`, the actor `platform_staff`, the booking of the token, the handoff's reason, the role holder's IP and user agent).
+         */
+        get: operations["listSupportQueueSnapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -11334,6 +11438,224 @@ export interface components {
             environment: "test" | "live";
             /** @description The booking the token is bound to. */
             bookingId: string;
+        };
+        /** @description The support view of one booking (getSupportBooking): an allow-list of its own, not the console's booking. Never a document number, a contact or a card detail. */
+        SupportBookingView: {
+            /** @description The booking. */
+            bookingId: string;
+            /**
+             * @description The booking's environment.
+             * @enum {string}
+             */
+            environment: "test" | "live";
+            /** @description The OTA's booking reference. */
+            reference: string;
+            status: components["schemas"]["BookingStatus"];
+            /** @description The supply id of the source the booking was ordered from. */
+            supplyId: string | null;
+            /** @description The supplier of that source (`amadeus`, …). */
+            supplier: string;
+            /** @description The supplier's order number; `null` while the booking has no supplier order. */
+            supplierOrderRef: string | null;
+            /** @description The flight segments, in the booking's order. */
+            flights: components["schemas"]["SupportFlight"][];
+            /** @description The travellers' names, in the booking's order. */
+            travelers: components["schemas"]["SupportTravelerName"][];
+            /** @description The ticket numbers with their status. */
+            tickets: components["schemas"]["SupportTicket"][];
+            deadlines: components["schemas"]["SupportDeadlines"];
+            /** @description The booking's payments, oldest first. */
+            payments: components["schemas"]["SupportPayment"][];
+        };
+        /** @description One flight segment of a booking (getSupportBooking). */
+        SupportFlight: {
+            /** @description The marketing carrier. */
+            carrierCode: string;
+            /** @description The flight number. */
+            flightNumber: string;
+            /** @description The departure airport. */
+            departureIata: string;
+            /**
+             * Format: date-time
+             * @description The departure (UTC).
+             */
+            departureAt: string;
+            /** @description The arrival airport. */
+            arrivalIata: string;
+            /**
+             * Format: date-time
+             * @description The arrival (UTC).
+             */
+            arrivalAt: string;
+            /** @description The segment's status as the booking stores it. */
+            status: string;
+        };
+        /** @description A traveller's name (getSupportBooking); nothing else of the traveller. */
+        SupportTravelerName: {
+            firstName: string;
+            middleName: string | null;
+            lastName: string;
+        };
+        /** @description A ticket of the booking (getSupportBooking, readSupportSupplierOrder). */
+        SupportTicket: {
+            /** @description The ticket number (a travel document's number, never an identity document's). */
+            number: string;
+            /** @description The ticket's status, as the booking or the supplier gives it. */
+            status: string;
+        };
+        /** @description The booking's deadlines (getSupportBooking). */
+        SupportDeadlines: {
+            /**
+             * Format: date-time
+             * @description When the order must be paid and ticketed by; `null` when unknown.
+             */
+            ticketingDeadlineAt: string | null;
+            /**
+             * Format: date
+             * @description The last ticketing date of the fare; `null` when unknown.
+             */
+            lastTicketingDate: string | null;
+        };
+        /** @description The amounts and status of one payment of the booking (getSupportBooking); never a card detail. */
+        SupportPayment: {
+            /** @description The payment's status (`payments.status`). */
+            status: string;
+            amount: components["schemas"]["Money"];
+            amountCaptured: components["schemas"]["Money"];
+            amountRefunded: components["schemas"]["Money"];
+        };
+        /** @description What the supplier answered of the booking's order (readSupportSupplierOrder): its status, codes and deadlines. Nothing of it is recorded on the booking. */
+        SupportSupplierRead: {
+            /** @description The booking. */
+            bookingId: string;
+            /**
+             * @description `order` with the order; `not_found` when the supplier has no such order; `unavailable` when the read failed; `no_order` when the booking has no supplier order to read (no call made).
+             * @enum {string}
+             */
+            outcome: "order" | "not_found" | "unavailable" | "no_order";
+            /** @description The public error code of a `not_found` or `unavailable` read; `null` otherwise. */
+            errorCode: string | null;
+            /**
+             * Format: date-time
+             * @description When the read ended.
+             */
+            readAt: string;
+            /** @description The call log row of the call (`supplier_requests`), when one was written. */
+            supplierRequestId: string | null;
+            /** @description The order, for the outcome `order`; `null` otherwise. */
+            order: components["schemas"]["SupportSupplierOrder"] | null;
+        };
+        /** @description The supplier's status, codes and deadlines of the order (readSupportSupplierOrder). */
+        SupportSupplierOrder: {
+            /** @description The supplier's order number. */
+            supplierOrderRef: string;
+            /** @description True when the supplier cancelled the order (every segment of it). */
+            cancelled: boolean;
+            /** @description The order's record locators, the main one first. */
+            recordLocators: string[];
+            /** @description The travel documents of the order with their status. */
+            tickets: components["schemas"]["SupportTicket"][];
+            /** @description When the order must be paid and ticketed by; `null` when the supplier gives none. */
+            payBy: components["schemas"]["SupportPayBy"] | null;
+        };
+        /** @description A pay-by time as the supplier gives it: `local` (a date-time without an offset, in the OTA's time zone) or `instant` (with its offset). */
+        SupportPayBy: {
+            /** @enum {string} */
+            kind: "local" | "instant";
+            at: string;
+        };
+        /** @description One page of a booking's supplier calls (listSupportSupplierRequests), newest first. */
+        SupportSupplierRequestPage: {
+            data: components["schemas"]["SupportSupplierRequest"][];
+            page: components["schemas"]["PageInfo"];
+        };
+        /** @description One supplier call of the booking (listSupportSupplierRequests), with its stored bodies redacted again on the way out. Never the staff member who made the call. */
+        SupportSupplierRequest: {
+            /** @description The call log row. */
+            id: string;
+            /** @description The supplier called. */
+            supplier: string;
+            /** @description The Velexis use case that made the call (e.g. bookings.sync). */
+            operation: string;
+            /** @description The supplier's API. */
+            supplierApi: string;
+            /** @description The supplier's operation. */
+            supplierOperationId: string;
+            /** @description The HTTP method. */
+            httpMethod: string;
+            /** @description Path and query sent (no host, secrets stripped). */
+            path: string;
+            /** @description The office the call acted for. */
+            officeId: string | null;
+            /** @description The supplier's HTTP status (`null` = no response). */
+            httpStatus: number | null;
+            /** @description The classified outcome (`success`, `client_error`, `server_error`, `timeout`, `network_error`). */
+            outcome: string;
+            /** @description The supplier's error codes. */
+            errorCodes: number[];
+            /** @description Latency. */
+            durationMs: number | null;
+            /** @description The supplier's correlation id of the call. */
+            correlationId: string | null;
+            /** @description True when a body was above 64 KB and only its first part was kept. */
+            truncated: boolean;
+            /**
+             * Format: date-time
+             * @description When the call was logged.
+             */
+            createdAt: string;
+            /** @description The request body, redacted again; `null` when none was stored. */
+            requestBody: {
+                [key: string]: unknown;
+            } | null;
+            /** @description The response body, redacted again; `null` when none was stored. */
+            responseBody: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** @description The latest snapshot of each queue of the OTA's Velexis offices (listSupportQueueSnapshots). */
+        SupportQueueSnapshotList: {
+            data: components["schemas"]["SupportQueueSnapshot"][];
+        };
+        /** @description A stored queue snapshot of a Velexis office (listSupportQueueSnapshots). */
+        SupportQueueSnapshot: {
+            /** @description The snapshot. */
+            id: string;
+            /** @description The Velexis office. */
+            officeId: string;
+            /** @description The queue. */
+            queueId: number;
+            /** @description The queue's category. */
+            category: number;
+            /** @description The number of PNRs the read answered. */
+            itemCount: number;
+            /**
+             * Format: date-time
+             * @description When the queue was read.
+             */
+            fetchedAt: string;
+            /** @description The PNRs of the queue, as stored. */
+            items: components["schemas"]["SupportQueueItem"][];
+        };
+        /** @description One PNR of a stored queue (listSupportQueueSnapshots); never a traveller's name or contact. */
+        SupportQueueItem: {
+            /** @description The PNR's record locator (empty when the entry gives none). */
+            recordLocator: string;
+            /** @description When the PNR was created, as the supplier gives it. */
+            creationDateTime: string | null;
+            /** @description The air segments of the PNR. */
+            segments: components["schemas"]["SupportQueueSegment"][];
+            /** @description The reference of the OTA's booking of that record locator; `null` for an orphan. */
+            bookingReference: string | null;
+            /** @description The status of that booking; `null` for an orphan. */
+            bookingStatus: components["schemas"]["BookingStatus"] | null;
+        };
+        /** @description An air segment of a queued PNR (listSupportQueueSnapshots). */
+        SupportQueueSegment: {
+            carrierCode: string | null;
+            number: string | null;
+            arrivalIataCode: string | null;
+            arrivalLocalDateTime: string | null;
         };
         /** @description An internal note (booking_events type staff.note). */
         ConsoleBookingNote: {
@@ -27745,6 +28067,320 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["SupportSession"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getSupportBooking: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Environment of the support call, `test` or `live`. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                "X-Velexis-Environment": components["parameters"]["SupportEnvironment"];
+                /** @description IP address (IPv4 or IPv6) of the holder of the reconciliation role, which the platform admin's server forwards (the right-most `X-Forwarded-For` entry Caddy gave it), as the OTA admin does for its staff (OADR-0009 point 8). Recorded in `staff_actions`; a missing or malformed value answers `400 VALIDATION_FAILED`. */
+                "X-Velexis-End-User-IP": components["parameters"]["SupportEndUserIp"];
+                /** @description User agent of the holder of the reconciliation role (longer values are truncated to 512 characters), recorded in `staff_actions`. */
+                "X-Velexis-End-User-Agent": components["parameters"]["SupportEndUserAgent"];
+            };
+            path: {
+                /** @description The OTA (`ten_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                tenantId: components["parameters"]["SupportTenantId"];
+                /** @description The booking (`bkg_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                bookingId: components["parameters"]["SupportBookingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The support view of the booking. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    /** @description `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "bookingId": "bkg_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+                     *       "environment": "test",
+                     *       "reference": "VX7K2M9P",
+                     *       "status": "ticketed",
+                     *       "supplyId": "sup_01JA2Z9W5K7Q3M8N",
+                     *       "supplier": "amadeus",
+                     *       "supplierOrderRef": "eJzTd9f3NjIJdjUBAAtfAkE%3D",
+                     *       "flights": [
+                     *         {
+                     *           "carrierCode": "IB",
+                     *           "flightNumber": "3456",
+                     *           "departureIata": "MAD",
+                     *           "departureAt": "2026-12-20T08:15:00Z",
+                     *           "arrivalIata": "ORY",
+                     *           "arrivalAt": "2026-12-20T10:20:00Z",
+                     *           "status": "CONFIRMED"
+                     *         }
+                     *       ],
+                     *       "travelers": [
+                     *         {
+                     *           "firstName": "ANNA",
+                     *           "middleName": null,
+                     *           "lastName": "BERG"
+                     *         }
+                     *       ],
+                     *       "tickets": [
+                     *         {
+                     *           "number": "0751234567890",
+                     *           "status": "ISSUED"
+                     *         }
+                     *       ],
+                     *       "deadlines": {
+                     *         "ticketingDeadlineAt": "2026-12-02T23:59:00Z",
+                     *         "lastTicketingDate": "2026-12-02"
+                     *       },
+                     *       "payments": [
+                     *         {
+                     *           "status": "captured",
+                     *           "amount": {
+                     *             "amount": "110.47",
+                     *             "currency": "EUR"
+                     *           },
+                     *           "amountCaptured": {
+                     *             "amount": "110.47",
+                     *             "currency": "EUR"
+                     *           },
+                     *           "amountRefunded": {
+                     *             "amount": "0.00",
+                     *             "currency": "EUR"
+                     *           }
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SupportBookingView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    readSupportSupplierOrder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Environment of the support call, `test` or `live`. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                "X-Velexis-Environment": components["parameters"]["SupportEnvironment"];
+                /** @description IP address (IPv4 or IPv6) of the holder of the reconciliation role, which the platform admin's server forwards (the right-most `X-Forwarded-For` entry Caddy gave it), as the OTA admin does for its staff (OADR-0009 point 8). Recorded in `staff_actions`; a missing or malformed value answers `400 VALIDATION_FAILED`. */
+                "X-Velexis-End-User-IP": components["parameters"]["SupportEndUserIp"];
+                /** @description User agent of the holder of the reconciliation role (longer values are truncated to 512 characters), recorded in `staff_actions`. */
+                "X-Velexis-End-User-Agent": components["parameters"]["SupportEndUserAgent"];
+            };
+            path: {
+                /** @description The OTA (`ten_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                tenantId: components["parameters"]["SupportTenantId"];
+                /** @description The booking (`bkg_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                bookingId: components["parameters"]["SupportBookingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the supplier answered of the booking's order. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    /** @description `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "bookingId": "bkg_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+                     *       "outcome": "order",
+                     *       "errorCode": null,
+                     *       "readAt": "2026-12-01T10:05:00Z",
+                     *       "supplierRequestId": "sreq_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+                     *       "order": {
+                     *         "supplierOrderRef": "eJzTd9f3NjIJdjUBAAtfAkE%3D",
+                     *         "cancelled": false,
+                     *         "recordLocators": [
+                     *           "K2M9PX"
+                     *         ],
+                     *         "tickets": [
+                     *           {
+                     *             "number": "0751234567890",
+                     *             "status": "ISSUED"
+                     *           }
+                     *         ],
+                     *         "payBy": {
+                     *           "kind": "local",
+                     *           "at": "2026-12-02T23:59:00"
+                     *         }
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SupportSupplierRead"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listSupportSupplierRequests: {
+        parameters: {
+            query?: {
+                /** @description Rows per page, 1 to 20 (default 20). */
+                limit?: number;
+                /** @description The `page.nextCursor` of the previous page of the same booking. */
+                cursor?: string;
+            };
+            header: {
+                /** @description Environment of the support call, `test` or `live`. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                "X-Velexis-Environment": components["parameters"]["SupportEnvironment"];
+                /** @description IP address (IPv4 or IPv6) of the holder of the reconciliation role, which the platform admin's server forwards (the right-most `X-Forwarded-For` entry Caddy gave it), as the OTA admin does for its staff (OADR-0009 point 8). Recorded in `staff_actions`; a missing or malformed value answers `400 VALIDATION_FAILED`. */
+                "X-Velexis-End-User-IP": components["parameters"]["SupportEndUserIp"];
+                /** @description User agent of the holder of the reconciliation role (longer values are truncated to 512 characters), recorded in `staff_actions`. */
+                "X-Velexis-End-User-Agent": components["parameters"]["SupportEndUserAgent"];
+            };
+            path: {
+                /** @description The OTA (`ten_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                tenantId: components["parameters"]["SupportTenantId"];
+                /** @description The booking (`bkg_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                bookingId: components["parameters"]["SupportBookingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the booking's supplier calls, newest first. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    /** @description `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "id": "sreq_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+                     *           "supplier": "amadeus",
+                     *           "operation": "bookings.sync",
+                     *           "supplierApi": "FlightOrderManagement",
+                     *           "supplierOperationId": "getFlightOrder",
+                     *           "httpMethod": "GET",
+                     *           "path": "/v1/booking/flight-orders/eJzTd9f3NjIJdjUBAAtfAkE%3D",
+                     *           "officeId": "MADVX2100",
+                     *           "httpStatus": 200,
+                     *           "outcome": "success",
+                     *           "errorCodes": [],
+                     *           "durationMs": 412,
+                     *           "correlationId": "0002B8V3RQFZ2X",
+                     *           "truncated": false,
+                     *           "createdAt": "2026-12-01T09:00:00Z",
+                     *           "requestBody": null,
+                     *           "responseBody": {
+                     *             "data": {
+                     *               "id": "eJzTd9f3NjIJdjUBAAtfAkE%3D"
+                     *             }
+                     *           }
+                     *         }
+                     *       ],
+                     *       "page": {
+                     *         "nextCursor": null,
+                     *         "limit": 20
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SupportSupplierRequestPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listSupportQueueSnapshots: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Environment of the support call, `test` or `live`. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                "X-Velexis-Environment": components["parameters"]["SupportEnvironment"];
+                /** @description IP address (IPv4 or IPv6) of the holder of the reconciliation role, which the platform admin's server forwards (the right-most `X-Forwarded-For` entry Caddy gave it), as the OTA admin does for its staff (OADR-0009 point 8). Recorded in `staff_actions`; a missing or malformed value answers `400 VALIDATION_FAILED`. */
+                "X-Velexis-End-User-IP": components["parameters"]["SupportEndUserIp"];
+                /** @description User agent of the holder of the reconciliation role (longer values are truncated to 512 characters), recorded in `staff_actions`. */
+                "X-Velexis-End-User-Agent": components["parameters"]["SupportEndUserAgent"];
+            };
+            path: {
+                /** @description The OTA (`ten_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                tenantId: components["parameters"]["SupportTenantId"];
+                /** @description The booking (`bkg_…`) of the support call. The support token or the handoff must have been issued for it, else `401 UNAUTHENTICATED`. */
+                bookingId: components["parameters"]["SupportBookingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest snapshot of each queue of the OTA's Velexis offices. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    /** @description `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "id": "qsn_01JA2Z9W5K7Q3M8N4P6R2T0V1X",
+                     *           "officeId": "MADVX2100",
+                     *           "queueId": 12,
+                     *           "category": 0,
+                     *           "itemCount": 1,
+                     *           "fetchedAt": "2026-12-01T09:45:00Z",
+                     *           "items": [
+                     *             {
+                     *               "recordLocator": "K2M9PX",
+                     *               "creationDateTime": "2026-11-30T17:02:00",
+                     *               "segments": [
+                     *                 {
+                     *                   "carrierCode": "IB",
+                     *                   "number": "3456",
+                     *                   "arrivalIataCode": "ORY",
+                     *                   "arrivalLocalDateTime": "2026-12-20T11:20:00"
+                     *                 }
+                     *               ],
+                     *               "bookingReference": "VX7K2M9P",
+                     *               "bookingStatus": "ticketed"
+                     *             }
+                     *           ]
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SupportQueueSnapshotList"];
                 };
             };
             400: components["responses"]["BadRequest"];

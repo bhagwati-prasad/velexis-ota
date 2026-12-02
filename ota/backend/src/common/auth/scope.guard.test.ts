@@ -94,8 +94,9 @@ describe("the operations index", () => {
   // the caller guard alone.
   // OBE-196 (ruling T: the expected answer changes by design): the tag Support is x-internal too, with a scope of its
   // own, `support`, which only the platform admin's support caller reaches ("the support caller" below); every other
-  // credential meets `support_operation` there instead of `no_scope`.
-  it("gives every x-internal operation the scope internal, which no credential reaches, or the tag Support's scope support [OBE-039] [OBE-196]", () => {
+  // credential meets `support_operation` there instead of `no_scope`. OBE-197 (ruling T, the block's note of
+  // 2026-12-01): the four support reads join the tag Support, with its scope.
+  it("gives every x-internal operation the scope internal, which no credential reaches, or the tag Support's scope support [OBE-039] [OBE-196] [OBE-197]", () => {
     const internal = otaOperations.filter((operation) => operation.internal);
 
     expect(internal.map((operation) => [operation.operationId, operation.scope])).toEqual([
@@ -105,6 +106,10 @@ describe("the operations index", () => {
       ["healthLive", "internal"],
       ["healthReady", "internal"],
       ["redeemSupportHandoff", "support"],
+      ["getSupportBooking", "support"],
+      ["readSupportSupplierOrder", "support"],
+      ["listSupportSupplierRequests", "support"],
+      ["listSupportQueueSnapshots", "support"],
     ]);
     for (const { operationId, scope } of internal) {
       const reason = scope === SUPPORT_SCOPE ? "support_operation" : "no_scope";

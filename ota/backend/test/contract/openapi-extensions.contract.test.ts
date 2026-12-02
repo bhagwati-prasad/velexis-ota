@@ -1656,16 +1656,18 @@ function addedGroup(spec: Json): AddedGroup | "unknown" {
 
 describe("the M4 totals (api-changes-console-and-internal §6)", () => {
   // OBE-196 (ruling T: the expected totals change by design): redeemSupportHandoff, the first operation of the tag
-  // Support (§9), is the 137th, served with its handler and without an SDK method.
-  it("[OBE-075 AC2] [OBE-099] [OBE-196] counts 137 operations, 129 of them with an x-sdk-method: the 96 of the design and the 41 the MVP and M7 add", () => {
+  // Support (§9), is the 137th, served with its handler and without an SDK method. OBE-197 (ruling T, the block's note
+  // of 2026-12-01): the four support reads of the tag Support are the 138th to 141st, served, without an SDK method.
+  it("[OBE-075 AC2] [OBE-099] [OBE-196] [OBE-197] counts 141 operations, 129 of them with an x-sdk-method: the 96 of the design and the 45 the MVP and M7 add", () => {
     const hasSdkMethod = ({ spec }: Operation): boolean => typeof spec["x-sdk-method"] === "string";
     const original = new Set(frozenOperations.map(({ operationId }) => operationId));
     const added = workingOperations.filter(({ operationId }) => !original.has(operationId));
 
-    // 135 at the M4 exit; OBE-099 (M6) adds console.bookings.closeReview, OBE-196 (M7) redeemSupportHandoff.
-    expect(workingOperations).toHaveLength(137);
+    // 135 at the M4 exit; OBE-099 (M6) adds console.bookings.closeReview, OBE-196 (M7) redeemSupportHandoff, OBE-197
+    // (M7) the four support reads.
+    expect(workingOperations).toHaveLength(141);
     expect(workingOperations.filter(hasSdkMethod)).toHaveLength(129);
-    // 96 + 41 operations, 96 + 33 SDK methods: every original operation is still there with its SDK method.
+    // 96 + 45 operations, 96 + 33 SDK methods: every original operation is still there with its SDK method.
     expect(frozenOperations.filter(hasSdkMethod)).toHaveLength(96);
     for (const { operationId, spec } of frozenOperations) {
       expect([operationId, operation(operationId).spec["x-sdk-method"]]).toEqual([
@@ -1673,13 +1675,13 @@ describe("the M4 totals (api-changes-console-and-internal §6)", () => {
         spec["x-sdk-method"],
       ]);
     }
-    expect(added).toHaveLength(41);
+    expect(added).toHaveLength(45);
     expect(added.filter(hasSdkMethod)).toHaveLength(33);
     // Each SDK method names one operation (the SDK's parity check maps one method to one operation).
     const methods = workingOperations.filter(hasSdkMethod).map(({ spec }) => String(spec["x-sdk-method"]));
     expect(new Set(methods).size).toBe(129);
-    // The eight without one: the two public plain URLs (x-sdk-exclude), the five internal endpoints and the support
-    // interface's redeem (x-internal).
+    // The twelve without one: the two public plain URLs (x-sdk-exclude), the five internal endpoints and the support
+    // interface's redeem and four reads (x-internal).
     const withoutMethod = workingOperations.filter((op) => !hasSdkMethod(op));
     expect(
       withoutMethod
@@ -1698,14 +1700,18 @@ describe("the M4 totals (api-changes-console-and-internal §6)", () => {
         ["receiveStripeConnectWebhook", "x-internal"],
         ["receiveStripeConnectionWebhook", "x-internal"],
         ["redeemSupportHandoff", "x-internal"],
+        ["getSupportBooking", "x-internal"],
+        ["readSupportSupplierOrder", "x-internal"],
+        ["listSupportSupplierRequests", "x-internal"],
+        ["listSupportQueueSnapshots", "x-internal"],
       ].sort(),
     );
     // The operations index that route parity and the SDK's checks read has the same totals.
-    expect(otaOperations).toHaveLength(137);
+    expect(otaOperations).toHaveLength(141);
     expect(otaOperations.filter(({ sdkMethod }) => sdkMethod !== null)).toHaveLength(129);
   });
 
-  it("[OBE-075 AC2] [OBE-099] [OBE-196] groups the 41 added operations as §6's table does, by milestone, and keeps 19 operations deferred", () => {
+  it("[OBE-075 AC2] [OBE-099] [OBE-196] [OBE-197] groups the 45 added operations as §6's table does, by milestone, and keeps 19 operations deferred", () => {
     const original = new Set(frozenOperations.map(({ operationId }) => operationId));
     const added = workingOperations.filter(({ operationId }) => !original.has(operationId));
     const groups: Record<string, number> = {};
@@ -1727,12 +1733,12 @@ describe("the M4 totals (api-changes-console-and-internal §6)", () => {
       "public asset, file download": 2,
       "health, webhooks": 5,
       "console booking review closure": 1,
-      "support interface": 1,
+      "support interface": 5,
     });
     // M3: the airline card, the Velexis webhook and the file download; M4: the 25 settings operations, the 4 console
     // payments and the 3 public ones; M0: health; M5: the two webhooks OBE-090 documented ahead of their handler; M6:
-    // OBE-099's review closure; M7: OBE-196's support redeem.
-    expect(milestones).toEqual({ M0: 2, M3: 3, M4: 32, M5: 2, M6: 1, M7: 1 });
+    // OBE-099's review closure; M7: OBE-196's support redeem and OBE-197's four support reads.
+    expect(milestones).toEqual({ M0: 2, M3: 3, M4: 32, M5: 2, M6: 1, M7: 5 });
     const deferred = workingOperations.filter(({ spec }) => spec["x-milestone"] === "deferred");
     expect(deferred).toHaveLength(19);
     // Every deferred operation is one of the design's: the MVP adds none.
@@ -2281,7 +2287,12 @@ describe("redeemSupportHandoff and the tag Support (api-changes-console-and-inte
         "M7",
         undefined,
       ]);
-      expect(spec["security"]).toEqual([{ platformAdminServiceKey: [] }]);
+      // OBE-197 (ruling T, by design): the support reads take the support token beside the key; the redeem the key alone.
+      expect(spec["security"]).toEqual(
+        spec["operationId"] === SUPPORT_REDEEM
+          ? [{ platformAdminServiceKey: [] }]
+          : [{ platformAdminServiceKey: [], supportToken: [] }],
+      );
     }
     const indexed = otaOperations.find((entry) => entry.operationId === SUPPORT_REDEEM);
     expect(indexed).toEqual({
@@ -2333,5 +2344,184 @@ describe("redeemSupportHandoff and the tag Support (api-changes-console-and-inte
     // Additive: every value of the design stays.
     expect(type["enum"]).toEqual(expect.arrayContaining(frozenType["enum"] as string[]));
     expect(frozenType["enum"]).not.toContain("platform_staff");
+  });
+});
+
+// ---- OBE-197: the support reads (api-changes-console-and-internal §9) --------------------------------------------
+
+/** The four support reads of OBE-197: operation id, path under the booking, answer schema. */
+const SUPPORT_READS: readonly (readonly [string, string, string])[] = [
+  ["getSupportBooking", "", "SupportBookingView"],
+  ["readSupportSupplierOrder", "/supplier-order", "SupportSupplierRead"],
+  ["listSupportSupplierRequests", "/supplier-requests", "SupportSupplierRequestPage"],
+  ["listSupportQueueSnapshots", "/queue-snapshots", "SupportQueueSnapshotList"],
+];
+const SUPPORT_BOOKING_PATH = "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}";
+
+/** Every property name of a schema and the schemas it references, walked once each. */
+function propertyNamesOf(schemaName: string, seen = new Set<string>()): string[] {
+  if (seen.has(schemaName)) {
+    return [];
+  }
+  seen.add(schemaName);
+  const names: string[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(walk);
+      return;
+    }
+    if (typeof value !== "object" || value === null) {
+      return;
+    }
+    const node = value as Json;
+    const ref = node["$ref"];
+    if (typeof ref === "string" && ref.startsWith("#/components/schemas/")) {
+      names.push(...propertyNamesOf(ref.slice("#/components/schemas/".length), seen));
+    }
+    if (typeof node["properties"] === "object" && node["properties"] !== null) {
+      names.push(...Object.keys(node["properties"] as Json));
+    }
+    Object.values(node).forEach(walk);
+  };
+  walk(objectAt(working, "components", "schemas", schemaName));
+  return names;
+}
+
+describe("the support reads of the tag Support (OBE-197; api-changes-console-and-internal §9)", () => {
+  it("[OBE-197] documents four GET operations under the booking: x-internal, x-scope support, M7, no SDK method, the key and the support token", () => {
+    for (const [operationId, suffix, schema] of SUPPORT_READS) {
+      const op = operation(operationId);
+      expect([operationId, op.method, op.path]).toEqual([
+        operationId,
+        "get",
+        `${SUPPORT_BOOKING_PATH}${suffix}`,
+      ]);
+      expect(op.spec["tags"]).toEqual(["Support"]);
+      expect([op.spec["x-internal"], op.spec["x-scope"], op.spec["x-milestone"]]).toEqual([
+        true,
+        "support",
+        "M7",
+      ]);
+      expect(op.spec).not.toHaveProperty("x-sdk-method");
+      expect(op.spec["security"]).toEqual([{ platformAdminServiceKey: [], supportToken: [] }]);
+      expect(objectAt(op.spec, "responses", "200", "content", "application/json", "schema")["$ref"]).toBe(
+        `#/components/schemas/${schema}`,
+      );
+      expect(objectAt(op.spec, "responses", "200", "headers")).toHaveProperty("Cache-Control");
+      // A refused token answers 401, a booking on an own source or unknown 404: codes of the catalogue only.
+      const codes = op.spec["x-error-codes"] as string[];
+      expect(codes).toEqual(expect.arrayContaining(["UNAUTHENTICATED", "SCOPE_NOT_ALLOWED", "NOT_FOUND"]));
+      for (const code of codes) {
+        expect(OTA_ERROR_CODES).toContain(code);
+      }
+      expect(otaOperations.find((entry) => entry.operationId === operationId)).toMatchObject({
+        method: "get",
+        sdkMethod: null,
+        scope: "support",
+        internal: true,
+        milestone: "M7",
+        permission: null,
+      });
+    }
+    const scheme = objectAt(working, "components", "securitySchemes", "supportToken");
+    expect(scheme).toMatchObject({ type: "http", scheme: "bearer", "x-internal": true });
+    // Only the support reads name the scheme.
+    const withToken = workingOperations.filter(({ spec }) =>
+      ((spec["security"] as Json[] | undefined) ?? []).some((alternative) => "supportToken" in alternative),
+    );
+    expect(withToken.map(({ operationId }) => operationId).sort()).toEqual(
+      SUPPORT_READS.map(([operationId]) => operationId).sort(),
+    );
+  });
+
+  it("[OBE-197 AC1] gives the answers allow-lists of their own: no document number, contact or card member, and not the console's booking", () => {
+    const forbidden = [
+      "documents",
+      "documentNumber",
+      "numberMasked",
+      "contact",
+      "contacts",
+      "contactEmail",
+      "email",
+      "emailAddress",
+      "phone",
+      "phones",
+      "card",
+      "cardLast4",
+      "cardBrand",
+      "last4",
+      "holder",
+      "expiryDate",
+      "formOfPayments",
+      "formOfIdentifications",
+      "staffId",
+      "amadeus",
+    ];
+    for (const [operationId, , schema] of SUPPORT_READS) {
+      const names = propertyNamesOf(schema);
+      expect([operationId, names.filter((name) => forbidden.includes(name))]).toEqual([operationId, []]);
+      // No console or customer booking schema is reused.
+      expect(JSON.stringify(objectAt(working, "components", "schemas", schema))).not.toMatch(
+        /#\/components\/schemas\/(ConsoleBooking|Booking|ConsoleSupplierRequest|QueueSnapshot|QueueItem)"/,
+      );
+    }
+    // The view's members are the block's reading of plan §4.13 (accepted with the owner's go for wave 78).
+    const view = objectAt(working, "components", "schemas", "SupportBookingView");
+    expect(view["additionalProperties"]).toBe(false);
+    expect(Object.keys(view["properties"] as Json).sort()).toEqual(
+      [
+        "bookingId",
+        "environment",
+        "reference",
+        "status",
+        "supplyId",
+        "supplier",
+        "supplierOrderRef",
+        "flights",
+        "travelers",
+        "tickets",
+        "deadlines",
+        "payments",
+      ].sort(),
+    );
+    expect(
+      Object.keys(objectAt(working, "components", "schemas", "SupportTravelerName", "properties")).sort(),
+    ).toEqual(["firstName", "lastName", "middleName"]);
+    expect(
+      Object.keys(objectAt(working, "components", "schemas", "SupportPayment", "properties")).sort(),
+    ).toEqual(["amount", "amountCaptured", "amountRefunded", "status"]);
+  });
+
+  it("[OBE-197] checks the documented examples and refuses a member outside the allow-list", () => {
+    for (const [operationId] of SUPPORT_READS) {
+      const example = objectAt(
+        operation(operationId).spec,
+        "responses",
+        "200",
+        "content",
+        "application/json",
+      )["example"];
+      expect([operationId, checker.check(operationId, { status: 200, body: example })]).toEqual([
+        operationId,
+        [],
+      ]);
+    }
+    const view = objectAt(
+      operation("getSupportBooking").spec,
+      "responses",
+      "200",
+      "content",
+      "application/json",
+    )["example"] as Json;
+    expect(
+      checker.check("getSupportBooking", { status: 200, body: { ...view, contactEmail: "a@example.com" } }),
+    ).not.toEqual([]);
+    const travelers = view["travelers"] as Json[];
+    expect(
+      checker.check("getSupportBooking", {
+        status: 200,
+        body: { ...view, travelers: [{ ...travelers[0], documentNumber: "X1234567" }] },
+      }),
+    ).not.toEqual([]);
   });
 });

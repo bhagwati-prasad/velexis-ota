@@ -13,7 +13,7 @@ own [[tenant-schema]] (`tenant_<key>`), reached only through [[tenant-tx]].
 
 | Process | Entry | Port (127.0.0.1) | Does |
 |---|---|---|---|
-| API | `repo:ota/backend/src/main.ts` → `dist/main.js` | 4000 | 118 operations of the OpenAPI contract (+19 deferred that answer `501`), Stripe webhooks, signed file and image downloads, health |
+| API | `repo:ota/backend/src/main.ts` → `dist/main.js` | 4000 | 122 operations of the OpenAPI contract (+19 deferred that answer `501`), Stripe webhooks, signed file and image downloads, health |
 | Worker | `repo:ota/backend/src/worker.ts` → `dist/worker.js` | 4001 (health only) | [[bullmq]] consumers and schedulers: provisioning, Stripe events, payments, booking sync and [[reconciliation]], ticketing, e-mails ([[outbox]]), PDFs, purges, queue polling |
 | CLI | `repo:ota/backend/src/cli.ts` → `dist/cli.js` | — | `dev:seed`, `tenants:report-migrations`, `amadeus:ping`, `secrets:rewrap`, `tenants:scrub-card-copies`, `supply:backfill-ids` |
 
@@ -34,7 +34,7 @@ Who calls it:
 
 The contract is `repo:ota/backend/openapi/velexis-ota-booking-api.openapi.yaml`; every operation names its SDK method
 (`x-sdk-method`), the tenant tables it touches (`x-tenant-tables`), the Amadeus calls (`x-amadeus`) and its error codes.
-`app.json` of this app lists all 137 operations.
+`app.json` of this app lists all 141 operations.
 
 ## Before you start
 
@@ -203,8 +203,9 @@ seq-search-price
 ### Support interface (since OBE-196) — `repo:ota/backend/src/support`
 
 The tag `Support` (`x-scope: support`, `x-internal`, milestone M7, no SDK method) serves only the platform admin's
-[[support-caller]]. No app calls it yet: the platform API's handoff (`createSupportHandoff`, PBE-093) and the
-platform admin's Reconciliation area (PAD-022) are planned. Until then a handoff exists only when you write
+[[support-caller]]. Since OBE-197 it also has four reads of one booking, each with the support token of the
+redeem in `Authorization: Bearer`. No app calls it yet: the platform API's handoff (`createSupportHandoff`, PBE-093)
+and the platform admin's Reconciliation area (PAD-022) are planned. Until then a handoff exists only when you write
 `support:handoff:<sha256 of the token>` into Redis yourself (its value is described in
 `repo:ota/backend/src/support/support-sessions.ts`), as
 `repo:ota/backend/test/integration/support/support-caller-route-fence.int.test.ts` does; call `127.0.0.1:4000` directly
@@ -213,6 +214,12 @@ with the dummy `PLATFORM_ADMIN_SERVICE_KEY` of the root `.env.example` (developm
 | Endpoint | Try | Should happen |
 |---|---|---|
 | `POST /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions` (`redeemSupportHandoff`) | Body `{"handoffToken": "sho_…"}`, `X-Api-Key: <PLATFORM_ADMIN_SERVICE_KEY>`, `X-Velexis-Environment: test`, `X-Velexis-End-User-IP` | `200` with `token` (`sst_…`), `expiresAt` (15 minutes), `tenantId`, `environment`, `bookingId`, `Cache-Control: no-store`; one [[staff-action]] `support.handoff_redeemed` with the actor `platform_staff`. The handoff works once (`GETDEL` of `support:handoff:<sha256>`): an unknown, used or expired one, one of another OTA, environment or booking, or one issued before the account's cut-off all answer the same `401 UNAUTHENTICATED`; a booking the OTA does not have in that environment `404` |
+| `GET /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}` (`getSupportBooking`, since OBE-197) | The redeem's headers plus `Authorization: Bearer sst_…` | `200` `SupportBookingView`: reference, status, supply id, the supplier and its order number, flights, travellers' names, ticket numbers, deadlines, and each payment's status and amounts; never a document number, a contact or a card detail; one [[staff-action]] `support.booking_viewed` |
+| `GET …/supplier-order` (`readSupportSupplierOrder`, since OBE-197) | The same headers | `200` `SupportSupplierRead`: one Read order through the ingestion engine, `outcome` `order` (cancelled, order number, record locators, ticket numbers, pay-by time), `not_found`, `unavailable` (with `errorCode`) or `no_order`; the booking is not changed; one row `support.supplier_order_read`, `failed` for every outcome but `order` |
+| `GET …/supplier-requests` (`listSupportSupplierRequests`, since OBE-197) | The same headers, `?limit=` (up to 20) and `?cursor=` | `200`: the booking's [[supplier-request]] rows, newest first, with their bodies redacted again (redactor, contact masking, any card number `[REDACTED]`); one row `support.supplier_requests_listed` |
+| `GET …/queue-snapshots` (`listSupportQueueSnapshots`, since OBE-197) | The same headers | `200`: the latest stored snapshot of each queue of the OTA's Velexis offices (never its own office), each PNR with its record locator, creation, segments and the OTA's booking; no traveller's name; one row `support.queue_snapshots_listed` |
+| A support read without a token, or with a token of another booking, OTA or environment | — | `401 UNAUTHENTICATED`, one answer for every reason |
+| A support read of a booking on the OTA's own account, or whose supply id is unknown or missing | A token redeemed for it | `404 NOT_FOUND`, the answer of an unknown booking; no supplier call, no row |
 | The same path with any other caller (a secret key, the OTA admin's service key) | — | `403 SCOPE_NOT_ALLOWED`, `details.reason = support_operation` |
 | Any other operation with the support caller's key, the `501` routes included | `GET /v1/console/bookings` | `403 SCOPE_NOT_ALLOWED`, `details.reason = support_only`; `/health/*` ignore the key |
 | The key through Caddy (`api.ota.example.com` or a storefront's `/api/*`) | — | Caddy answers `404` for `/internal/*` and `/api/internal/*`; a request that still arrives with forwarded headers is not the support caller (`401`, logged `caller.support_key_not_direct` without the value) |

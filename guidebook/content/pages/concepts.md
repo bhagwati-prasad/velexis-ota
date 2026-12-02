@@ -88,13 +88,14 @@ The OTA API recognises five kinds of caller (`repo:ota/backend/src/tenancy/calle
 | Platform admin server (since OBE-196) | `X-Api-Key: <PLATFORM_ADMIN_SERVICE_KEY>` ([[support-caller]]), accepted only on a direct loopback connection, plus `X-Velexis-Environment` and the role holder's IP and user agent; it reaches the tag `Support` only | The path's `tenantId` (active OTAs only) |
 | Customer in token mode | A publishable key + a bearer customer token | The key |
 
-The support caller is the fifth kind, added by OBE-196 for the reconciliation role of Velexis staff. Its only operation
-today is `redeemSupportHandoff` (`POST /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions`), which
-trades a one-time [[support-handoff]] for a support token of one booking. Nothing calls it yet: the platform API's
-handoff (PBE-093) and the platform admin's Reconciliation area (PAD-022) are still to come. The path, the scope value
-`support`, the token formats and the key format `sk_pad_…` are Proposed (lead), made after the owner's go for wave 72
-and named in the wave's report, where the owner may change it. 2026-11-28: accepted with the owner's go for wave 73
-("keep the proposals").
+The support caller is the fifth kind, added by OBE-196 for the reconciliation role of Velexis staff. Its first operation
+is `redeemSupportHandoff` (`POST /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions`), which trades
+a one-time [[support-handoff]] for a support token of one booking; since OBE-197 that token opens four reads of the
+booking (its view, a fresh supplier read, its call log and the queue snapshots of the OTA's Velexis offices). Nothing
+calls them yet: the platform API's handoff (PBE-093) and the platform admin's Reconciliation area (PAD-022) are still
+to come. The path, the scope value `support`, the token formats and the key format `sk_pad_…` are Proposed (lead),
+made after the owner's go for wave 72 and named in the wave's report, where the owner may change it. 2026-11-28:
+accepted with the owner's go for wave 73 ("keep the proposals").
 
 Keys: `pk_test_…`/`pk_live_…` (publishable, browser-safe, optional allowed origins) and `sk_test_…`/`sk_live_…`
 (secret, server only) with [[key-scope|scopes]] `storefront` (default; refused on console operations), `console` (needs

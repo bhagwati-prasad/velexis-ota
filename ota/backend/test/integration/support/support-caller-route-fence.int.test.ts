@@ -10,7 +10,11 @@
 //   - redeemSupportHandoff: a handoff of the platform's form (PBE-093) redeems once into a support token bound to the
 //     OTA, the environment and the booking; a handoff for another one, or under the account's cut-off, is refused with
 //     one `401`; the redeem writes one staff_actions row with the actor `platform_staff`, through tenantTx; no key,
-//     handoff or token is logged or stored.
+//     handoff or token is logged or stored;
+//   - the support reads of OBE-197 (getSupportBooking, readSupportSupplierOrder, listSupportSupplierRequests,
+//     listSupportQueueSnapshots): no other caller reaches one, and a support token of another booking, OTA or
+//     environment, or none, is refused on each with one `401`; a token of the right binding passes to the booking's
+//     source check (the template's bookings have no supply id: `404`).
 // Requests reach the API in-process through supertest (a direct connection from 127.0.0.1). Tenants alpha and beta are
 // the template's schemas; delta is suspended. Ids, tokens and names are made up per run.
 import { randomBytes, randomUUID } from "node:crypto";
@@ -260,6 +264,17 @@ function call(operation: Operation, headers: Record<string, string>): Promise<Re
       throw new Error(`no request for ${operation.method}`);
   }
 }
+
+/** The four support reads of OBE-197 on a booking: operation id and path. */
+const supportReads = (tenantId: string, bookingId: string): (readonly [OtaOperationId, string])[] => {
+  const path = `/internal/support/v1/tenants/${tenantId}/bookings/${bookingId}`;
+  return [
+    ["getSupportBooking", path],
+    ["readSupportSupplierOrder", `${path}/supplier-order`],
+    ["listSupportSupplierRequests", `${path}/supplier-requests`],
+    ["listSupportQueueSnapshots", `${path}/queue-snapshots`],
+  ];
+};
 
 const supportOperations = (): Operation[] =>
   otaOperations.filter((operation) => operation.scope === SUPPORT_SCOPE);
@@ -593,6 +608,91 @@ describe("support-caller-route-fence", () => {
       expect(stored).not.toContain(secret);
     }
     expect(await redis.client.exists(redisKeys.supportSession(sha256Hex(token)).key)).toBe(1);
+  });
+
+  it(
+    "[OBE-197] lets no other caller reach a support read: 403 support_operation, and no credential 401",
+    async () => {
+      const others: Record<string, Record<string, string>> = {
+        edge: { ...edgeWriteHeaders(`alpha.${TEST_STOREFRONT_BASE_DOMAIN}`) },
+        pk: { "X-Api-Key": keys.pk, Origin: STOREFRONT_ORIGIN },
+        skStorefront: { "X-Api-Key": keys.skStorefront },
+        skConsole: { "X-Api-Key": keys.skConsole, "X-Velexis-Scope": "console" },
+        sk: { "X-Api-Key": keys.sk, "X-Velexis-End-User-IP": newIp() },
+        service: serviceHeaders(),
+      };
+      for (const [operationId, path] of supportReads(alpha.id, alpha.bookings.test)) {
+        for (const [name, headers] of Object.entries(others)) {
+          const res = await request(api.server).get(path).set(headers);
+          expect([operationId, name, ...answer(res), res.body?.error?.details]).toEqual([
+            operationId,
+            name,
+            403,
+            "SCOPE_NOT_ALLOWED",
+            { reason: "support_operation" },
+          ]);
+          expectResponseToMatch(operationId, res);
+        }
+        const none = await request(api.server).get(path);
+        expect([operationId, ...answer(none)]).toEqual([operationId, 401, "INVALID_API_KEY"]);
+      }
+    },
+    SWEEP_TIMEOUT_MS,
+  );
+
+  it("[OBE-197 AC4] refuses a support token of another booking, OTA or environment, or none, on each support read with one 401", async () => {
+    const handoff = await storeHandoff(alpha, "test", alpha.bookings.test);
+    const redeemed = await redeem(alpha.id, alpha.bookings.test, handoff.token);
+    expect(redeemed.status).toBe(200);
+    const token = String(redeemed.body.token);
+    const bearer = { Authorization: `Bearer ${token}` };
+    const secondTest = await insertBooking(alpha.schema, "test");
+    // beta holds a booking with the id of alpha's test booking (an earlier test of the file may have written it).
+    const betaHasIt = await tenantTx(tenantDb, beta.schema, (trx) =>
+      trx.selectFrom("bookings").select("id").where("id", "=", alpha.bookings.test).executeTakeFirst(),
+    );
+    if (betaHasIt === undefined) {
+      await insertBooking(beta.schema, "test", alpha.bookings.test);
+    }
+    const wrong = [
+      // Another booking of the OTA and environment, the OTA's booking of the other environment, the same booking at
+      // another OTA that has one, and the token's booking with the other environment's header.
+      { tenantId: alpha.id, bookingId: secondTest, environment: "test" as const },
+      { tenantId: alpha.id, bookingId: alpha.bookings.live, environment: "live" as const },
+      { tenantId: beta.id, bookingId: alpha.bookings.test, environment: "test" as const },
+      { tenantId: alpha.id, bookingId: alpha.bookings.test, environment: "live" as const },
+    ];
+    for (const presented of wrong) {
+      for (const [operationId, path] of supportReads(presented.tenantId, presented.bookingId)) {
+        const res = await request(api.server)
+          .get(path)
+          .set({ ...supportHeaders(presented.environment), ...bearer });
+        expect([JSON.stringify(presented), operationId, ...answer(res)]).toEqual([
+          JSON.stringify(presented),
+          operationId,
+          401,
+          "UNAUTHENTICATED",
+        ]);
+        expectResponseToMatch(operationId, res);
+      }
+    }
+    for (const [operationId, path] of supportReads(alpha.id, alpha.bookings.test)) {
+      // No token, and a token that is no support token.
+      for (const extra of [{}, { Authorization: `Bearer sst_${"x".repeat(43)}` }, { Authorization: token }]) {
+        const res = await request(api.server)
+          .get(path)
+          .set({ ...supportHeaders(), ...extra });
+        expect([operationId, ...answer(res)]).toEqual([operationId, 401, "UNAUTHENTICATED"]);
+      }
+      // The right binding passes the token check: the booking has no supply id, so it is no Velexis booking.
+      const res = await request(api.server)
+        .get(path)
+        .set({ ...supportHeaders(), ...bearer });
+      expect([operationId, ...answer(res)]).toEqual([operationId, 404, "NOT_FOUND"]);
+    }
+    expect(api.sink.text()).not.toContain(token);
+    expect(await supportRows(alpha.schema, handoff.accountId)).toHaveLength(1);
+    expect(await supportRows(beta.schema, handoff.accountId)).toEqual([]);
   });
 
   it("[OBE-196] resolves the OTA of the path: a suspended one 403, an unknown one 401, a booking it lacks in that environment 404, and requires the environment and the role holder's address", async () => {

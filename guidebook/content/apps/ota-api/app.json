@@ -164,7 +164,7 @@
     },
     {
       "name": "Platform admin server (support caller, OBE-196)",
-      "can": "The tag Support only, for one booking at a time: redeemSupportHandoff (a one-time handoff for a 15-minute support token); its actions are staff_actions rows with the actor platform_staff ('Velexis support'); every other operation 403 SCOPE_NOT_ALLOWED (support_only)"
+      "can": "The tag Support only, for one booking at a time: redeemSupportHandoff (a one-time handoff for a 15-minute support token) and, since OBE-197, four reads with that token (getSupportBooking, readSupportSupplierOrder, listSupportSupplierRequests, listSupportQueueSnapshots; 404 for a booking on the OTA's own account); its actions are staff_actions rows with the actor platform_staff ('Velexis support'); every other operation 403 SCOPE_NOT_ALLOWED (support_only)"
     },
     {
       "name": "Stripe",
@@ -993,6 +993,30 @@
       "path": "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/sessions",
       "operationId": "redeemSupportHandoff",
       "purpose": "Support: Redeem a support handoff for one booking"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}",
+      "operationId": "getSupportBooking",
+      "purpose": "Support: Read the support view of one booking"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/supplier-order",
+      "operationId": "readSupportSupplierOrder",
+      "purpose": "Support: Read the booking's order at its supplier, fresh"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/supplier-requests",
+      "operationId": "listSupportSupplierRequests",
+      "purpose": "Support: List the booking's supplier calls with their bodies"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/queue-snapshots",
+      "operationId": "listSupportQueueSnapshots",
+      "purpose": "Support: List the latest queue snapshots of the Velexis office of the OTA"
     }
   ],
   "tags": [

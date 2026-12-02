@@ -401,9 +401,11 @@ tags:
       connection (`x-scope: support`, `x-internal: true`, no SDK method), under `/internal/support/`, which Caddy never
       serves publicly. A role holder opens one booking at a time: the platform issues a one-time handoff for it
       (createSupportHandoff, PBE-093) and redeemSupportHandoff exchanges it for a support token bound to the OTA, the
-      environment and the booking. Every call is audited in the OTA's `staff_actions` with the actor `platform_staff`,
-      which the OTA sees in its audit list. No other caller reaches these operations, and the support key reaches no
-      other operation.
+      environment and the booking. The support reads (OBE-197) take that token as `Authorization: Bearer` (security
+      `supportToken`): the booking view, a fresh read of the order at its supplier, the booking's supplier calls and the
+      latest queue snapshots of the OTA's Velexis offices; each answers `404 NOT_FOUND` for a booking on the OTA's own
+      account. Every call is audited in the OTA's `staff_actions` with the actor `platform_staff`, which the OTA sees in
+      its audit list. No other caller reaches these operations, and the support key reaches no other operation.
 x-tagGroups:
   - name: Storefront & identity
     tags:
@@ -21687,6 +21689,471 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}:
+    get:
+      operationId: getSupportBooking
+      summary: Read the support view of one booking
+      description: >-
+        The booking view of the reconciliation role (OBE-197; plan §4.13): the booking of the path, read with the
+        support token that redeemSupportHandoff answered for it, sent as `Authorization: Bearer sst_…` (security
+        `supportToken`) beside the platform admin's key. A token that is unknown, ended, revoked or bound to another
+        OTA, environment or booking answers `401 UNAUTHENTICATED`, one answer for every reason.
+
+
+        **The view.** An allow-list of its own, not the console's booking: the reference, the status, the supply id,
+        the supplier and its order number, the flights, the travellers' names, the ticket numbers, the deadlines, and
+        the amounts and status of the payments. Never a document number, a contact (e-mail address or phone number) or
+        a card detail.
+
+
+        **Own source.** A booking that this OTA does not have in that environment, and a booking whose supply id names
+        no Velexis source (the OTA's own account, an unknown id or none), answers `404 NOT_FOUND`, the same answer. No
+        supplier is called.
+
+
+        **Audit.** Each view writes one `staff_actions` row (`action = support.booking_viewed`, the actor
+        `platform_staff` with the platform account's id, the booking, the handoff's reason, the role holder's IP and
+        user agent; never a key or a token), which the OTA sees among the booking's staff actions.
+      tags:
+        - Support
+      security:
+        - platformAdminServiceKey: []
+          supportToken: []
+      x-internal: true
+      x-amadeus: []
+      x-tenant-tables:
+        - bookings
+        - booking_segments
+        - booking_travelers
+        - booking_tickets
+        - payments
+        - staff_actions
+      x-platform-tables:
+        - tenants
+        - supply_source_ids
+        - supply_sources
+      x-error-codes:
+        - VALIDATION_FAILED
+        - INVALID_REQUEST
+        - INVALID_API_KEY
+        - UNAUTHENTICATED
+        - SCOPE_NOT_ALLOWED
+        - ORIGIN_NOT_ALLOWED
+        - HOST_NOT_ALLOWED
+        - TENANT_SUSPENDED
+        - NOT_FOUND
+        - INTERNAL_ERROR
+        - SERVICE_UNAVAILABLE
+      x-scope: support
+      x-milestone: M7
+      parameters:
+        - $ref: '#/components/parameters/SupportTenantId'
+        - $ref: '#/components/parameters/SupportBookingId'
+        - $ref: '#/components/parameters/SupportEnvironment'
+        - $ref: '#/components/parameters/SupportEndUserIp'
+        - $ref: '#/components/parameters/SupportEndUserAgent'
+      responses:
+        '200':
+          description: The support view of the booking.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            Cache-Control:
+              description: '`no-store`.'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportBookingView'
+              example:
+                bookingId: bkg_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                environment: test
+                reference: VX7K2M9P
+                status: ticketed
+                supplyId: sup_01JA2Z9W5K7Q3M8N
+                supplier: amadeus
+                supplierOrderRef: eJzTd9f3NjIJdjUBAAtfAkE%3D
+                flights:
+                  - carrierCode: IB
+                    flightNumber: '3456'
+                    departureIata: MAD
+                    departureAt: '2026-12-20T08:15:00Z'
+                    arrivalIata: ORY
+                    arrivalAt: '2026-12-20T10:20:00Z'
+                    status: CONFIRMED
+                travelers:
+                  - firstName: ANNA
+                    middleName: null
+                    lastName: BERG
+                tickets:
+                  - number: '0751234567890'
+                    status: ISSUED
+                deadlines:
+                  ticketingDeadlineAt: '2026-12-02T23:59:00Z'
+                  lastTicketingDate: '2026-12-02'
+                payments:
+                  - status: captured
+                    amount:
+                      amount: '110.47'
+                      currency: EUR
+                    amountCaptured:
+                      amount: '110.47'
+                      currency: EUR
+                    amountRefunded:
+                      amount: '0.00'
+                      currency: EUR
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/supplier-order:
+    get:
+      operationId: readSupportSupplierOrder
+      summary: Read the booking's order at its supplier, fresh
+      description: >-
+        One Read order of the booking's order through the ingestion engine (OBE-134), for the reconciliation role
+        (OBE-197; plan §4.13), with the support token of the booking (`Authorization: Bearer sst_…`, security
+        `supportToken`); a refused token answers `401 UNAUTHENTICATED`. The answer is the supplier's status, codes and
+        deadlines: whether it cancelled the order, the order number, the record locators, the ticket numbers with their
+        status, and the pay-by time. It changes no booking: what the supplier answers is not recorded on the booking.
+
+
+        **Outcome.** `order` when the supplier answered with the order; `not_found` when it has no such order;
+        `unavailable` when the read failed (the supplier's error, a rate limit, a timeout), with the public error code
+        in `errorCode`; `no_order` when the booking has no supplier order to read (no call is made).
+
+
+        **Own source.** A booking that this OTA does not have in that environment, and a booking whose supply id names
+        no Velexis source (the OTA's own account, an unknown id or none), answers `404 NOT_FOUND`, the same answer. No
+        supplier is called.
+
+
+        **Audit.** Each read writes one `staff_actions` row (`action = support.supplier_order_read`, the actor
+        `platform_staff`, the booking, the handoff's reason, the role holder's IP and user agent): outcome `succeeded`
+        for `order`, `failed` for every other outcome. The call itself is logged in `supplier_requests` with the
+        booking, as every supplier call is.
+      tags:
+        - Support
+      security:
+        - platformAdminServiceKey: []
+          supportToken: []
+      x-internal: true
+      x-amadeus:
+        - api: FlightOrderManagement
+          operationId: getFlightOrder
+          method: GET
+          path: /v1/booking/flight-orders/{flight-orderId}
+      x-tenant-tables:
+        - bookings
+        - supplier_requests
+        - staff_actions
+      x-platform-tables:
+        - tenants
+        - supply_source_ids
+        - supply_sources
+        - supplier_connections
+        - amadeus_accounts
+      x-error-codes:
+        - VALIDATION_FAILED
+        - INVALID_REQUEST
+        - INVALID_API_KEY
+        - UNAUTHENTICATED
+        - SCOPE_NOT_ALLOWED
+        - ORIGIN_NOT_ALLOWED
+        - HOST_NOT_ALLOWED
+        - TENANT_SUSPENDED
+        - NOT_FOUND
+        - INTERNAL_ERROR
+        - SERVICE_UNAVAILABLE
+      x-scope: support
+      x-milestone: M7
+      parameters:
+        - $ref: '#/components/parameters/SupportTenantId'
+        - $ref: '#/components/parameters/SupportBookingId'
+        - $ref: '#/components/parameters/SupportEnvironment'
+        - $ref: '#/components/parameters/SupportEndUserIp'
+        - $ref: '#/components/parameters/SupportEndUserAgent'
+      responses:
+        '200':
+          description: What the supplier answered of the booking's order.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            Cache-Control:
+              description: '`no-store`.'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportSupplierRead'
+              example:
+                bookingId: bkg_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                outcome: order
+                errorCode: null
+                readAt: '2026-12-01T10:05:00Z'
+                supplierRequestId: sreq_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                order:
+                  supplierOrderRef: eJzTd9f3NjIJdjUBAAtfAkE%3D
+                  cancelled: false
+                  recordLocators:
+                    - K2M9PX
+                  tickets:
+                    - number: '0751234567890'
+                      status: ISSUED
+                  payBy:
+                    kind: local
+                    at: '2026-12-02T23:59:00'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/supplier-requests:
+    get:
+      operationId: listSupportSupplierRequests
+      summary: List the booking's supplier calls with their bodies
+      description: >-
+        The booking's rows of the supplier call log (`supplier_requests` with this booking), newest first, with their
+        stored bodies, for the reconciliation role (OBE-197; plan §4.13), with the support token of the booking
+        (`Authorization: Bearer sst_…`, security `supportToken`); a refused token answers `401 UNAUTHENTICATED`.
+
+
+        **Bodies.** The stored copies, which the call log wrote redacted (card numbers, document numbers and security
+        codes cut or dropped, tokens `[REDACTED]`, e-mail addresses and phone numbers masked), pass the redaction again
+        on the way out (the shared redactor, the contact masking, and any text that holds a card number replaced by
+        `[REDACTED]`). The row's members are an allow-list of their own: never the staff member who made a call.
+
+
+        **Own source.** A booking that this OTA does not have in that environment, and a booking whose supply id names
+        no Velexis source (the OTA's own account, an unknown id or none), answers `404 NOT_FOUND`, the same answer.
+
+
+        **Audit.** Each page writes one `staff_actions` row (`action = support.supplier_requests_listed`, the actor
+        `platform_staff`, the booking, the handoff's reason, the role holder's IP and user agent).
+      tags:
+        - Support
+      security:
+        - platformAdminServiceKey: []
+          supportToken: []
+      x-internal: true
+      x-amadeus: []
+      x-tenant-tables:
+        - bookings
+        - supplier_requests
+        - staff_actions
+      x-platform-tables:
+        - tenants
+        - supply_source_ids
+        - supply_sources
+      x-error-codes:
+        - VALIDATION_FAILED
+        - INVALID_REQUEST
+        - INVALID_API_KEY
+        - UNAUTHENTICATED
+        - SCOPE_NOT_ALLOWED
+        - ORIGIN_NOT_ALLOWED
+        - HOST_NOT_ALLOWED
+        - TENANT_SUSPENDED
+        - NOT_FOUND
+        - INTERNAL_ERROR
+        - SERVICE_UNAVAILABLE
+      x-scope: support
+      x-milestone: M7
+      parameters:
+        - $ref: '#/components/parameters/SupportTenantId'
+        - $ref: '#/components/parameters/SupportBookingId'
+        - $ref: '#/components/parameters/SupportEnvironment'
+        - $ref: '#/components/parameters/SupportEndUserIp'
+        - $ref: '#/components/parameters/SupportEndUserAgent'
+        - name: limit
+          in: query
+          required: false
+          description: Rows per page, 1 to 20 (default 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 20
+        - name: cursor
+          in: query
+          required: false
+          description: The `page.nextCursor` of the previous page of the same booking.
+          schema:
+            type: string
+            maxLength: 400
+      responses:
+        '200':
+          description: One page of the booking's supplier calls, newest first.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            Cache-Control:
+              description: '`no-store`.'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportSupplierRequestPage'
+              example:
+                data:
+                  - id: sreq_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                    supplier: amadeus
+                    operation: bookings.sync
+                    supplierApi: FlightOrderManagement
+                    supplierOperationId: getFlightOrder
+                    httpMethod: GET
+                    path: /v1/booking/flight-orders/eJzTd9f3NjIJdjUBAAtfAkE%3D
+                    officeId: MADVX2100
+                    httpStatus: 200
+                    outcome: success
+                    errorCodes: []
+                    durationMs: 412
+                    correlationId: 0002B8V3RQFZ2X
+                    truncated: false
+                    createdAt: '2026-12-01T09:00:00Z'
+                    requestBody: null
+                    responseBody:
+                      data:
+                        id: eJzTd9f3NjIJdjUBAAtfAkE%3D
+                page:
+                  nextCursor: null
+                  limit: 20
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /internal/support/v1/tenants/{tenantId}/bookings/{bookingId}/queue-snapshots:
+    get:
+      operationId: listSupportQueueSnapshots
+      summary: List the latest queue snapshots of the Velexis office of the OTA
+      description: >-
+        The latest stored snapshot of each queue (`queue_snapshots`, the newest of each office, queue and category) of
+        the Velexis offices that serve this OTA in this environment, for the reconciliation role (OBE-197; plan §4.13),
+        with the support token of a booking of the OTA (`Authorization: Bearer sst_…`, security `supportToken`); a
+        refused token answers `401 UNAUTHENTICATED`. The worker's `queues.poll` stores them for an OTA on Velexis's
+        connection (OBE-138). Never an OTA's own office: only the offices of the environment's Velexis account
+        `assigned` or `releasing` for this OTA. No supplier is called; an OTA without such an office gets an empty list.
+
+
+        **Items.** An allow-list of their own: the record locator, the creation time, the air segments, and the
+        reference and status of the OTA's booking of that record locator (`null` for an orphan). Never a traveller's
+        name or contact.
+
+
+        **Own source.** A booking that this OTA does not have in that environment, and a booking whose supply id names
+        no Velexis source (the OTA's own account, an unknown id or none), answers `404 NOT_FOUND`, the same answer.
+
+
+        **Audit.** Each list writes one `staff_actions` row (`action = support.queue_snapshots_listed`, the actor
+        `platform_staff`, the booking of the token, the handoff's reason, the role holder's IP and user agent).
+      tags:
+        - Support
+      security:
+        - platformAdminServiceKey: []
+          supportToken: []
+      x-internal: true
+      x-amadeus: []
+      x-tenant-tables:
+        - bookings
+        - booking_associated_records
+        - queue_snapshots
+        - staff_actions
+      x-platform-tables:
+        - tenants
+        - supply_source_ids
+        - supply_sources
+        - supplier_connections
+        - amadeus_accounts
+      x-error-codes:
+        - VALIDATION_FAILED
+        - INVALID_REQUEST
+        - INVALID_API_KEY
+        - UNAUTHENTICATED
+        - SCOPE_NOT_ALLOWED
+        - ORIGIN_NOT_ALLOWED
+        - HOST_NOT_ALLOWED
+        - TENANT_SUSPENDED
+        - NOT_FOUND
+        - INTERNAL_ERROR
+        - SERVICE_UNAVAILABLE
+      x-scope: support
+      x-milestone: M7
+      parameters:
+        - $ref: '#/components/parameters/SupportTenantId'
+        - $ref: '#/components/parameters/SupportBookingId'
+        - $ref: '#/components/parameters/SupportEnvironment'
+        - $ref: '#/components/parameters/SupportEndUserIp'
+        - $ref: '#/components/parameters/SupportEndUserAgent'
+      responses:
+        '200':
+          description: The latest snapshot of each queue of the OTA's Velexis offices.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            Cache-Control:
+              description: '`no-store`.'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportQueueSnapshotList'
+              example:
+                data:
+                  - id: qsn_01JA2Z9W5K7Q3M8N4P6R2T0V1X
+                    officeId: MADVX2100
+                    queueId: 12
+                    category: 0
+                    itemCount: 1
+                    fetchedAt: '2026-12-01T09:45:00Z'
+                    items:
+                      - recordLocator: K2M9PX
+                        creationDateTime: '2026-11-30T17:02:00'
+                        segments:
+                          - carrierCode: IB
+                            number: '3456'
+                            arrivalIataCode: ORY
+                            arrivalLocalDateTime: '2026-12-20T11:20:00'
+                        bookingReference: VX7K2M9P
+                        bookingStatus: ticketed
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     apiKey:
@@ -21762,6 +22229,15 @@ components:
         Caddy it is an unknown key (`401 INVALID_API_KEY`), or meets the edge header on a storefront's `/api/*` (`400
         INVALID_REQUEST`); on any other operation it answers `403 SCOPE_NOT_ALLOWED` (`details.reason =
         support_only`).
+    supportToken:
+      type: http
+      scheme: bearer
+      x-internal: true
+      description: >-
+        A support token (`sst_` and 43 base64url characters) that redeemSupportHandoff answered (OBE-197), sent as
+        `Authorization: Bearer sst_…` beside the platform admin's key on the support reads. It must be bound to the OTA,
+        the environment and the booking of the call, unended (15 minutes) and created after the role holder's account
+        cut-off, else `401 UNAUTHENTICATED`. Never sent by a browser; never logged or stored (Redis holds its SHA-256).
   headers:
     X-Request-Id:
       description: Request identifier; quote it to support.
@@ -41766,6 +42242,498 @@ components:
           type: string
           pattern: ^bkg_[0-9A-HJKMNP-TV-Z]{26}$
           description: The booking the token is bound to.
+    SupportBookingView:
+      type: object
+      additionalProperties: false
+      required:
+        - bookingId
+        - environment
+        - reference
+        - status
+        - supplyId
+        - supplier
+        - supplierOrderRef
+        - flights
+        - travelers
+        - tickets
+        - deadlines
+        - payments
+      description: >-
+        The support view of one booking (getSupportBooking): an allow-list of its own, not the console's booking.
+        Never a document number, a contact or a card detail.
+      properties:
+        bookingId:
+          type: string
+          pattern: ^bkg_[0-9A-HJKMNP-TV-Z]{26}$
+          description: The booking.
+        environment:
+          type: string
+          enum:
+            - test
+            - live
+          description: The booking's environment.
+        reference:
+          type: string
+          description: The OTA's booking reference.
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        supplyId:
+          type:
+            - string
+            - 'null'
+          pattern: ^sup_[0-9A-HJKMNP-TV-Z]{16}$
+          description: The supply id of the source the booking was ordered from.
+        supplier:
+          type: string
+          description: The supplier of that source (`amadeus`, …).
+        supplierOrderRef:
+          type:
+            - string
+            - 'null'
+          description: The supplier's order number; `null` while the booking has no supplier order.
+        flights:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportFlight'
+          description: The flight segments, in the booking's order.
+        travelers:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportTravelerName'
+          description: The travellers' names, in the booking's order.
+        tickets:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportTicket'
+          description: The ticket numbers with their status.
+        deadlines:
+          $ref: '#/components/schemas/SupportDeadlines'
+        payments:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportPayment'
+          description: The booking's payments, oldest first.
+    SupportFlight:
+      type: object
+      additionalProperties: false
+      required:
+        - carrierCode
+        - flightNumber
+        - departureIata
+        - departureAt
+        - arrivalIata
+        - arrivalAt
+        - status
+      description: One flight segment of a booking (getSupportBooking).
+      properties:
+        carrierCode:
+          type: string
+          description: The marketing carrier.
+        flightNumber:
+          type: string
+          description: The flight number.
+        departureIata:
+          type: string
+          description: The departure airport.
+        departureAt:
+          type: string
+          format: date-time
+          description: The departure (UTC).
+        arrivalIata:
+          type: string
+          description: The arrival airport.
+        arrivalAt:
+          type: string
+          format: date-time
+          description: The arrival (UTC).
+        status:
+          type: string
+          description: The segment's status as the booking stores it.
+    SupportTravelerName:
+      type: object
+      additionalProperties: false
+      required:
+        - firstName
+        - middleName
+        - lastName
+      description: A traveller's name (getSupportBooking); nothing else of the traveller.
+      properties:
+        firstName:
+          type: string
+        middleName:
+          type:
+            - string
+            - 'null'
+        lastName:
+          type: string
+    SupportTicket:
+      type: object
+      additionalProperties: false
+      required:
+        - number
+        - status
+      description: A ticket of the booking (getSupportBooking, readSupportSupplierOrder).
+      properties:
+        number:
+          type: string
+          description: The ticket number (a travel document's number, never an identity document's).
+        status:
+          type: string
+          description: The ticket's status, as the booking or the supplier gives it.
+    SupportDeadlines:
+      type: object
+      additionalProperties: false
+      required:
+        - ticketingDeadlineAt
+        - lastTicketingDate
+      description: The booking's deadlines (getSupportBooking).
+      properties:
+        ticketingDeadlineAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: When the order must be paid and ticketed by; `null` when unknown.
+        lastTicketingDate:
+          type:
+            - string
+            - 'null'
+          format: date
+          description: The last ticketing date of the fare; `null` when unknown.
+    SupportPayment:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - amount
+        - amountCaptured
+        - amountRefunded
+      description: The amounts and status of one payment of the booking (getSupportBooking); never a card detail.
+      properties:
+        status:
+          type: string
+          description: The payment's status (`payments.status`).
+        amount:
+          $ref: '#/components/schemas/Money'
+        amountCaptured:
+          $ref: '#/components/schemas/Money'
+        amountRefunded:
+          $ref: '#/components/schemas/Money'
+    SupportSupplierRead:
+      type: object
+      additionalProperties: false
+      required:
+        - bookingId
+        - outcome
+        - errorCode
+        - readAt
+        - supplierRequestId
+        - order
+      description: >-
+        What the supplier answered of the booking's order (readSupportSupplierOrder): its status, codes and deadlines.
+        Nothing of it is recorded on the booking.
+      properties:
+        bookingId:
+          type: string
+          pattern: ^bkg_[0-9A-HJKMNP-TV-Z]{26}$
+          description: The booking.
+        outcome:
+          type: string
+          enum:
+            - order
+            - not_found
+            - unavailable
+            - no_order
+          description: >-
+            `order` with the order; `not_found` when the supplier has no such order; `unavailable` when the read failed;
+            `no_order` when the booking has no supplier order to read (no call made).
+        errorCode:
+          type:
+            - string
+            - 'null'
+          description: The public error code of a `not_found` or `unavailable` read; `null` otherwise.
+        readAt:
+          type: string
+          format: date-time
+          description: When the read ended.
+        supplierRequestId:
+          type:
+            - string
+            - 'null'
+          description: The call log row of the call (`supplier_requests`), when one was written.
+        order:
+          anyOf:
+            - $ref: '#/components/schemas/SupportSupplierOrder'
+            - type: 'null'
+          description: The order, for the outcome `order`; `null` otherwise.
+    SupportSupplierOrder:
+      type: object
+      additionalProperties: false
+      required:
+        - supplierOrderRef
+        - cancelled
+        - recordLocators
+        - tickets
+        - payBy
+      description: The supplier's status, codes and deadlines of the order (readSupportSupplierOrder).
+      properties:
+        supplierOrderRef:
+          type: string
+          description: The supplier's order number.
+        cancelled:
+          type: boolean
+          description: True when the supplier cancelled the order (every segment of it).
+        recordLocators:
+          type: array
+          items:
+            type: string
+          description: The order's record locators, the main one first.
+        tickets:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportTicket'
+          description: The travel documents of the order with their status.
+        payBy:
+          anyOf:
+            - $ref: '#/components/schemas/SupportPayBy'
+            - type: 'null'
+          description: When the order must be paid and ticketed by; `null` when the supplier gives none.
+    SupportPayBy:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - at
+      description: >-
+        A pay-by time as the supplier gives it: `local` (a date-time without an offset, in the OTA's time zone) or
+        `instant` (with its offset).
+      properties:
+        kind:
+          type: string
+          enum:
+            - local
+            - instant
+        at:
+          type: string
+    SupportSupplierRequestPage:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - page
+      description: One page of a booking's supplier calls (listSupportSupplierRequests), newest first.
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportSupplierRequest'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+    SupportSupplierRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - supplier
+        - operation
+        - supplierApi
+        - supplierOperationId
+        - httpMethod
+        - path
+        - officeId
+        - httpStatus
+        - outcome
+        - errorCodes
+        - durationMs
+        - correlationId
+        - truncated
+        - createdAt
+        - requestBody
+        - responseBody
+      description: >-
+        One supplier call of the booking (listSupportSupplierRequests), with its stored bodies redacted again on the
+        way out. Never the staff member who made the call.
+      properties:
+        id:
+          type: string
+          pattern: ^sreq_[0-9A-Za-z]{16,40}$
+          description: The call log row.
+        supplier:
+          type: string
+          description: The supplier called.
+        operation:
+          type: string
+          description: The Velexis use case that made the call (e.g. bookings.sync).
+        supplierApi:
+          type: string
+          description: The supplier's API.
+        supplierOperationId:
+          type: string
+          description: The supplier's operation.
+        httpMethod:
+          type: string
+          description: The HTTP method.
+        path:
+          type: string
+          description: Path and query sent (no host, secrets stripped).
+        officeId:
+          type:
+            - string
+            - 'null'
+          description: The office the call acted for.
+        httpStatus:
+          type:
+            - integer
+            - 'null'
+          description: The supplier's HTTP status (`null` = no response).
+        outcome:
+          type: string
+          description: The classified outcome (`success`, `client_error`, `server_error`, `timeout`, `network_error`).
+        errorCodes:
+          type: array
+          items:
+            type: integer
+          description: The supplier's error codes.
+        durationMs:
+          type:
+            - integer
+            - 'null'
+          minimum: 0
+          description: Latency.
+        correlationId:
+          type:
+            - string
+            - 'null'
+          description: The supplier's correlation id of the call.
+        truncated:
+          type: boolean
+          description: True when a body was above 64 KB and only its first part was kept.
+        createdAt:
+          type: string
+          format: date-time
+          description: When the call was logged.
+        requestBody:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+          description: The request body, redacted again; `null` when none was stored.
+        responseBody:
+          type:
+            - object
+            - 'null'
+          additionalProperties: true
+          description: The response body, redacted again; `null` when none was stored.
+    SupportQueueSnapshotList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      description: The latest snapshot of each queue of the OTA's Velexis offices (listSupportQueueSnapshots).
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportQueueSnapshot'
+    SupportQueueSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - officeId
+        - queueId
+        - category
+        - itemCount
+        - fetchedAt
+        - items
+      description: A stored queue snapshot of a Velexis office (listSupportQueueSnapshots).
+      properties:
+        id:
+          type: string
+          pattern: ^qsn_[0-9A-Za-z]{16,40}$
+          description: The snapshot.
+        officeId:
+          type: string
+          description: The Velexis office.
+        queueId:
+          type: integer
+          description: The queue.
+        category:
+          type: integer
+          description: The queue's category.
+        itemCount:
+          type: integer
+          minimum: 0
+          description: The number of PNRs the read answered.
+        fetchedAt:
+          type: string
+          format: date-time
+          description: When the queue was read.
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportQueueItem'
+          description: The PNRs of the queue, as stored.
+    SupportQueueItem:
+      type: object
+      additionalProperties: false
+      required:
+        - recordLocator
+        - creationDateTime
+        - segments
+        - bookingReference
+        - bookingStatus
+      description: One PNR of a stored queue (listSupportQueueSnapshots); never a traveller's name or contact.
+      properties:
+        recordLocator:
+          type: string
+          description: The PNR's record locator (empty when the entry gives none).
+        creationDateTime:
+          type:
+            - string
+            - 'null'
+          description: When the PNR was created, as the supplier gives it.
+        segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportQueueSegment'
+          description: The air segments of the PNR.
+        bookingReference:
+          type:
+            - string
+            - 'null'
+          description: The reference of the OTA's booking of that record locator; `null` for an orphan.
+        bookingStatus:
+          anyOf:
+            - $ref: '#/components/schemas/BookingStatus'
+            - type: 'null'
+          description: The status of that booking; `null` for an orphan.
+    SupportQueueSegment:
+      type: object
+      additionalProperties: false
+      required:
+        - carrierCode
+        - number
+        - arrivalIataCode
+        - arrivalLocalDateTime
+      description: An air segment of a queued PNR (listSupportQueueSnapshots).
+      properties:
+        carrierCode:
+          type:
+            - string
+            - 'null'
+        number:
+          type:
+            - string
+            - 'null'
+        arrivalIataCode:
+          type:
+            - string
+            - 'null'
+        arrivalLocalDateTime:
+          type:
+            - string
+            - 'null'
     ConsoleBookingNote:
       type: object
       required:
