@@ -77,7 +77,7 @@ import BillingPage from "@/app/(app)/otas/[tenantId]/billing/page";
 import DomainsPage from "@/app/(app)/otas/[tenantId]/domains/page";
 import OtaLayout from "@/app/(app)/otas/[tenantId]/layout";
 import PaymentsPage from "@/app/(app)/otas/[tenantId]/payments/page";
-import { amadeusSummary, byEnvironment, paymentSummary } from "@/components/connection-card";
+import { amadeusSummary, byEnvironment, ConnectionCard, paymentSummary } from "@/components/connection-card";
 import { formatDateTime } from "@/components/date-time";
 import { dnsCheckMessage } from "@/components/dns-records-table";
 import { SideNav } from "@/components/side-nav";
@@ -271,6 +271,40 @@ function pendingAmadeusConnection(): AmadeusConnection {
   });
 }
 
+/**
+ * The test connection once the OTA's own credentials were applied (PBE-053): since PFE-032 `listAmadeusConnections`
+ * answers the OTA's own connections only, so the page tests list this one (PFE-033), the Velexis one above being the
+ * card's own words for a connection the API no longer lists.
+ */
+function ownAmadeusConnection(overrides: Partial<AmadeusConnection> = {}): AmadeusConnection {
+  return amadeusConnection({
+    credentialSource: "tenant",
+    officeIds: ["OSLN12345"],
+    defaultOfficeId: "OSLN12345",
+    queuingOfficeId: "OSLN12345",
+    ownerOfficeId: "OSLN12345",
+    clientId: "pfe013-dummy-test-client-id",
+    ...overrides,
+  });
+}
+
+/** The descriptor of the section "Amadeus" in `getSuppliersPage`'s `ownAccounts` while `FEATURE_OWN_AMADEUS` is on. */
+const AMADEUS_ACCOUNT = { supplierId: "amadeus", name: "Amadeus" } as const;
+
+/** A `getSuppliersPage` answer with the test state `test` and the descriptors `ownAccounts`. */
+function suppliersPage(test: string, ownAccounts: readonly unknown[]): unknown {
+  return {
+    velexis: {
+      environments: [
+        { environment: "test", state: test, supplyIds: ["sup_7K2M9Q4W8X3T6P1N"] },
+        { environment: "live", state: "none", supplyIds: [] },
+      ],
+      liveAccess: "unavailable",
+    },
+    ownAccounts,
+  };
+}
+
 /** The test row of provisioning (flows/stripe-payments-account.md §A): Velexis mode, active. */
 function paymentConnection(overrides: Partial<PaymentConnection> = {}): PaymentConnection {
   return {
@@ -373,6 +407,19 @@ function routes(overrides: Record<string, Route> = {}): void {
 /** `routes()` for an OTA in which the caller has `role`. */
 function routesAs(role: TenantRole, overrides: Record<string, Route> = {}): void {
   routes({ [`GET ${TENANT_PATH}`]: () => json(tenant({ myRole: role }), 200), ...overrides });
+}
+
+/**
+ * `routes()` with the section "Amadeus" on (PFE-033): `features.ownAmadeus` and its descriptor, and the OTA's own test
+ * connection, for the caller's `role`.
+ */
+function ownAccountRoutes(overrides: Record<string, Route> = {}, role: TenantRole = "owner"): void {
+  routesAs(role, {
+    [`GET ${ME_PATH}`]: () => json(account({ ownAmadeus: true }), 200),
+    [`GET ${TENANT_PATH}/suppliers`]: () => json(suppliersPage("none", [AMADEUS_ACCOUNT]), 200),
+    [`GET ${AMADEUS_PATH}`]: () => json({ data: [ownAmadeusConnection()] }, 200),
+    ...overrides,
+  });
 }
 
 /** The calls of `METHOD /path` so far. */
@@ -797,30 +844,34 @@ describe("/otas/[tenantId]/domains", () => {
 // ---- /amadeus ------------------------------------------------------------------------------------------------------
 
 describe("/otas/[tenantId]/amadeus", () => {
-  it("[PFE-013 AC2] shows the assigned test office of the Velexis test account [PF-50 AC1]", async () => {
+  it('[PFE-013 AC2] shows the assigned test office of the OTA\'s own test connection in the section "Amadeus" [PF-50 AC1]', async () => {
+    // Since PFE-032 the list holds the OTA's own connections only, and since PFE-033 their cards are in the section
+    // "Amadeus" while its switch is on; the Velexis test account's card was this test's before (ruling T).
+    ownAccountRoutes();
     await openPage("amadeus");
 
-    // PFE-032: the page is the Suppliers page; the card of a connection the list answers stays below its section.
     expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual([
       SUPPLIERS_STRINGS.title,
     ]);
     const test = card("test");
+    expect(screen.getByRole("region", { name: AMADEUS_ACCOUNT.name }).contains(test)).toBe(true);
     expect(test.querySelector("[data-summary]")?.textContent).toBe(
-      "Velexis test account, office NCE1A0955, active",
+      "Your own Amadeus credentials, office OSLN12345, active",
     );
     expect(test.querySelector("[data-status]")?.textContent).toBe("Active");
     expect(test.querySelector("[data-notice]")).toBeNull();
     expect(detailIds(test)).toEqual([
       "account",
+      "clientId",
       "offices",
       "defaultOffice",
       "queuingOffice",
       "ownerOffice",
       "lastVerifiedAt",
     ]);
-    expect(detail(test, "account")).toBe("Velexis test account");
-    expect(detail(test, "offices")).toBe("NCE1A0955");
-    expect(detail(test, "defaultOffice")).toBe("NCE1A0955");
+    expect(detail(test, "account")).toBe("Your own Amadeus credentials");
+    expect(detail(test, "offices")).toBe("OSLN12345");
+    expect(detail(test, "defaultOffice")).toBe("OSLN12345");
     expect(detail(test, "lastVerifiedAt")).toBe(
       formatDateTime(amadeusConnection().lastVerifiedAt ?? "", { timeZone: TIME_ZONE }),
     );
@@ -836,9 +887,22 @@ describe("/otas/[tenantId]/amadeus", () => {
   });
 
   it("[PFE-013 AC2] explains that Velexis assigns an office soon when the pool was empty at set-up [PF-50 AC2]", async () => {
-    routes({ [`GET ${AMADEUS_PATH}`]: () => json({ data: [pendingAmadeusConnection()] }, 200) });
+    // Since PFE-032 the list answers no Velexis connection: the page shows the test supply waiting for Velexis in the
+    // section "Velexis" (`getSuppliersPage`'s state `pending`), and no card. The card keeps its words for such a
+    // connection, which the rest of this test reads from the card itself (PFE-033, ruling T).
+    ownAccountRoutes({
+      [`GET ${TENANT_PATH}/suppliers`]: () => json(suppliersPage("pending", [AMADEUS_ACCOUNT]), 200),
+      [`GET ${AMADEUS_PATH}`]: () => json({ data: [] }, 200),
+    });
     await openPage("amadeus");
+    const velexis = screen.getByRole("region", { name: SUPPLIERS_STRINGS.velexisTitle });
+    expect(velexis.querySelector('[data-velexis-environment="test"] [data-velexis-state]')?.textContent).toBe(
+      SUPPLIERS_STRINGS.states["pending"],
+    );
+    expect(screen.queryByRole("region", { name: CONNECTION_STRINGS.title("test") })).toBeNull();
+    cleanup();
 
+    render(<ConnectionCard kind="amadeus" connection={pendingAmadeusConnection()} />);
     const test = card("test");
     expect(test.querySelector("[data-summary]")?.textContent).toBe(
       "Velexis test account, no office yet, pending",
@@ -868,9 +932,9 @@ describe("/otas/[tenantId]/amadeus", () => {
       pendingSubmission: { id: "crs_01JA2ZG8J2M6P0S4V8Y2A6C0E4", status: "failed", errorCode: NEVER_SHOWN },
     });
     // A field the document does not have (a secret's stand-in) is never rendered.
-    routes({
+    ownAccountRoutes({
       [`GET ${AMADEUS_PATH}`]: () =>
-        json({ data: [{ ...live, clientSecretCiphertext: NEVER_SHOWN }, amadeusConnection()] }, 200),
+        json({ data: [{ ...live, clientSecretCiphertext: NEVER_SHOWN }, ownAmadeusConnection()] }, 200),
     });
     await openPage("amadeus");
 
@@ -929,10 +993,10 @@ describe("/otas/[tenantId]/amadeus", () => {
 
   it("[PFE-013 AC2] shows the connections to owners, admins and finance members", async () => {
     for (const role of ["owner", "admin", "finance"] as const) {
-      routesAs(role);
+      ownAccountRoutes({}, role);
       await openPage("amadeus");
       expect(card("test").querySelector("[data-summary]")?.textContent).toBe(
-        "Velexis test account, office NCE1A0955, active",
+        "Your own Amadeus credentials, office OSLN12345, active",
       );
       cleanup();
     }
@@ -944,18 +1008,18 @@ describe("/otas/[tenantId]/amadeus", () => {
       ["RATE_LIMITED", 429],
       ["SERVICE_UNAVAILABLE", 503],
     ] as const) {
-      routes({ [`GET ${AMADEUS_PATH}`]: () => apiError(code, status) });
+      ownAccountRoutes({ [`GET ${AMADEUS_PATH}`]: () => apiError(code, status) });
       await openPage("amadeus");
-      const alert = screen.getByRole("alert");
+      // Since PFE-033 the message stands in the section "Amadeus", in place of its cards.
+      const alert = within(screen.getByRole("region", { name: AMADEUS_ACCOUNT.name })).getByRole("alert");
       expect(within(alert).getByText(AMADEUS_STRINGS.unavailableTitle)).toBeTruthy();
       expect(within(alert).getByText(ERROR_MESSAGES[code])).toBeTruthy();
       expect(document.body.textContent).not.toContain("The API's own text");
       cleanup();
     }
-    routes({ [`GET ${AMADEUS_PATH}`]: () => json({ data: [] }, 200) });
+    ownAccountRoutes({ [`GET ${AMADEUS_PATH}`]: () => json({ data: [] }, 200) });
     await openPage("amadeus");
-    // PFE-032: without an own connection the page names no supplier: the empty list adds no line of its own, and the
-    // section "Velexis" stays.
+    // PFE-032: without an own connection the empty list adds no line of its own, and the section "Velexis" stays.
     expect(screen.queryByText(AMADEUS_STRINGS.empty)).toBeNull();
     expect(screen.getByRole("region", { name: SUPPLIERS_STRINGS.velexisTitle })).toBeTruthy();
   });
@@ -1323,8 +1387,11 @@ describe("rendered on the server", () => {
     ["billing", BILLING_STRINGS.manualTrialTitle],
   ])("renders the %s page and hydrates it without an error or a change", async (name, text) => {
     routes({
-      [`GET ${ME_PATH}`]: () => json(account({ customDomains: true }), 200),
+      [`GET ${ME_PATH}`]: () => json(account({ customDomains: true, ownAmadeus: true }), 200),
       [`GET ${DOMAINS_PATH}`]: () => json({ data: [subdomain(), customDomain()] }, 200),
+      // The Suppliers page with its section "Amadeus" (PFE-033), whose title is the descriptor's name.
+      [`GET ${TENANT_PATH}/suppliers`]: () => json(suppliersPage("none", [AMADEUS_ACCOUNT]), 200),
+      [`GET ${AMADEUS_PATH}`]: () => json({ data: [ownAmadeusConnection()] }, 200),
     });
     rendered = await serverRenderAndHydrate(await pageElement(name));
 

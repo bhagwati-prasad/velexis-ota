@@ -138,10 +138,14 @@ function Submission({ submission }: { readonly submission: PendingSubmission }) 
   );
 }
 
+/** The level of a card's heading: 2 on a page of cards, 3 in a section with its own level-2 heading (PFE-033). */
+export type CardHeadingLevel = 2 | 3;
+
 /** The frame of a card: the environment as its heading, the status badge, the summary, a notice and the details. */
 function Card({
   kind,
   environment,
+  headingLevel,
   badge,
   summary,
   notice,
@@ -152,6 +156,7 @@ function Card({
 }: {
   readonly kind: "amadeus" | "payment";
   readonly environment: Environment;
+  readonly headingLevel: CardHeadingLevel;
   readonly badge: ReactNode;
   readonly summary: string;
   readonly notice: { readonly id: string; readonly text: string } | null;
@@ -162,6 +167,7 @@ function Card({
   readonly children?: ReactNode;
 }) {
   const headingId = `${kind}-connection-${environment}`;
+  const Heading = headingLevel === 3 ? "h3" : "h2";
   return (
     <section
       aria-labelledby={headingId}
@@ -170,9 +176,9 @@ function Card({
       className="grid content-start gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id={headingId} className="text-lg font-semibold tracking-tight">
+        <Heading id={headingId} className="text-lg font-semibold tracking-tight">
           {CONNECTION_STRINGS.title(environment)}
-        </h2>
+        </Heading>
         {badge}
       </div>
       <p className="font-medium" data-summary="">
@@ -206,9 +212,11 @@ function yesNo(value: boolean | undefined): string {
 function AmadeusCard({
   connection,
   timeZone,
+  headingLevel,
 }: {
   readonly connection: AmadeusConnection;
   readonly timeZone: string;
+  readonly headingLevel: CardHeadingLevel;
 }) {
   const details: Detail[] = [
     {
@@ -255,6 +263,7 @@ function AmadeusCard({
     <Card
       kind="amadeus"
       environment={connection.environment}
+      headingLevel={headingLevel}
       badge={<StatusBadge kind="amadeusConnection" status={connection.status} />}
       summary={amadeusSummary(connection)}
       notice={amadeusNotice(connection)}
@@ -268,10 +277,12 @@ function AmadeusCard({
 function PaymentCard({
   connection,
   timeZone,
+  headingLevel,
   children,
 }: {
   readonly connection: PaymentConnection;
   readonly timeZone: string;
+  readonly headingLevel: CardHeadingLevel;
   readonly children?: ReactNode;
 }) {
   const details: Detail[] = [
@@ -349,6 +360,7 @@ function PaymentCard({
     <Card
       kind="payment"
       environment={connection.environment}
+      headingLevel={headingLevel}
       badge={<StatusBadge kind="paymentConnection" status={connection.status} />}
       summary={paymentSummary(connection)}
       notice={paymentNotice(connection)}
@@ -367,12 +379,16 @@ export type ConnectionCardProps =
       readonly connection: AmadeusConnection;
       /** The IANA zone of the dates (the OTA's); UTC when absent. */
       readonly timeZone?: string;
+      /** The level of the card's heading; 2 when absent. */
+      readonly headingLevel?: CardHeadingLevel;
     }
   | {
       readonly kind: "payment";
       readonly connection: PaymentConnection;
       /** The IANA zone of the dates (the OTA's); UTC when absent. */
       readonly timeZone?: string;
+      /** The level of the card's heading; 2 when absent. */
+      readonly headingLevel?: CardHeadingLevel;
       /** What the page adds at the end of the card: the statement suffix form of PFE-016, or its role note. */
       readonly children?: ReactNode;
     };
@@ -384,13 +400,20 @@ export type ConnectionCardProps =
  * answers (offices; account mode, statement suffix, capabilities), and the state of a pending submission of the OTA's
  * own credentials (M5). It shows what the list operations answer and nothing more: they never hold a secret. A server
  * component; it holds no state.
+ *
+ * Since PFE-033 the Suppliers page renders the Amadeus cards inside its section "Amadeus", whose own heading is the
+ * level-2 one, so they take `headingLevel` 3 (one `h2` per section of the page); the payments page keeps level 2. Since
+ * PFE-032 `listAmadeusConnections` answers the OTA's own connections only, so the portal shows no Velexis connection's
+ * card; the card still words one, as the API's schema allows it. `headingLevel` and its values are Proposed (lead),
+ * made after the owner's go for wave 79 and named in the wave's report, where the owner may change it.
  */
 export function ConnectionCard(props: ConnectionCardProps) {
   const timeZone = props.timeZone ?? "UTC";
+  const headingLevel = props.headingLevel ?? 2;
   return props.kind === "amadeus" ? (
-    <AmadeusCard connection={props.connection} timeZone={timeZone} />
+    <AmadeusCard connection={props.connection} timeZone={timeZone} headingLevel={headingLevel} />
   ) : (
-    <PaymentCard connection={props.connection} timeZone={timeZone}>
+    <PaymentCard connection={props.connection} timeZone={timeZone} headingLevel={headingLevel}>
       {props.children}
     </PaymentCard>
   );

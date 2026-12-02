@@ -7,7 +7,7 @@ import { hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type * as ActionsModule from "@/app/(app)/otas/[tenantId]/amadeus/actions";
+import type * as ActionsModule from "@/app/(app)/otas/[tenantId]/suppliers/actions";
 
 // ---- Mocks: the request scope of Next.js and the configuration; the real API client talks to a mocked fetch ----
 
@@ -85,7 +85,7 @@ vi.mock("@/lib/config", () => ({ getConfig: () => settings }));
 
 /** The server actions as the page's components call them, counted: a form that is not sent must never reach them. */
 const actionCalls = vi.hoisted(() => ({ live: 0, credentials: 0, poll: 0 }));
-vi.mock("@/app/(app)/otas/[tenantId]/amadeus/actions", async (importOriginal) => {
+vi.mock("@/app/(app)/otas/[tenantId]/suppliers/actions", async (importOriginal) => {
   const actual = await importOriginal<typeof ActionsModule>();
   return {
     ...actual,
@@ -110,21 +110,24 @@ import {
   submitOwnCredentials,
   type LiveRequestState,
   type OwnCredentialsState,
-} from "@/app/(app)/otas/[tenantId]/amadeus/actions";
+} from "@/app/(app)/otas/[tenantId]/suppliers/actions";
 import {
   initialCredentialValues,
   officeChoices,
   officeIdsOf,
-} from "@/app/(app)/otas/[tenantId]/amadeus/own-credentials-form";
+} from "@/app/(app)/otas/[tenantId]/suppliers/own-credentials-form";
 import AmadeusRedirect from "@/app/(app)/otas/[tenantId]/amadeus/page";
 import AmadeusPage from "@/app/(app)/otas/[tenantId]/suppliers/page";
 import OtaLayout from "@/app/(app)/otas/[tenantId]/layout";
+import { ConnectionCard } from "@/components/connection-card";
 import { SUBMISSION_POLL_INTERVAL_MS, SubmissionStatus } from "@/components/submission-status";
 import { BFF_KEY_HEADER, END_USER_AGENT_HEADER, END_USER_IP_HEADER } from "@/lib/end-user";
 import type { MilestoneFeatures, TenantRole } from "@/lib/roles";
 import { ACCESS_TOKEN_COOKIE } from "@/lib/session";
 import {
   AMADEUS_LIVE_STRINGS,
+  AMADEUS_SETTINGS_STRINGS,
+  AMADEUS_STRINGS,
   SUPPLIERS_STRINGS,
   CONNECTION_STRINGS,
   ERROR_MESSAGES,
@@ -260,7 +263,10 @@ function plan(code: string, liveMode: boolean): Plan {
   };
 }
 
-/** The test connection on the Velexis account, as provisioning made it. */
+/**
+ * The test connection on the Velexis account, as provisioning made it. Since PFE-032 `listAmadeusConnections` answers
+ * no Velexis connection, so the page tests list own connections only (PFE-033); this one is the base of the others.
+ */
 function testConnection(overrides: Partial<AmadeusConnection> = {}): AmadeusConnection {
   return {
     id: "sc_01JA2ZB9C3E7G1J5M9Q3S7V1X5",
@@ -310,6 +316,31 @@ function pendingLiveConnection(overrides: Partial<AmadeusConnection> = {}): Amad
     version: 1,
     ...overrides,
   });
+}
+
+/** The descriptor of the section "Amadeus" in `getSuppliersPage`'s `ownAccounts` while `FEATURE_OWN_AMADEUS` is on. */
+const AMADEUS_ACCOUNT = { supplierId: "amadeus", name: "Amadeus" } as const;
+
+/**
+ * A `getSuppliersPage` answer: the states and supply ids of both environments, the live access, and the descriptors of
+ * the own-account sections (none unless given: the answer while `FEATURE_OWN_AMADEUS` is off).
+ */
+function suppliersPage(
+  test: { state: string; supplyIds: string[] },
+  live: { state: string; supplyIds: string[] },
+  liveAccess: string,
+  ownAccounts: readonly unknown[] = [],
+): unknown {
+  return {
+    velexis: {
+      environments: [
+        { environment: "test", ...test },
+        { environment: "live", ...live },
+      ],
+      liveAccess,
+    },
+    ownAccounts,
+  };
 }
 
 function submission(overrides: Partial<CredentialSubmission> = {}): CredentialSubmission {
@@ -425,8 +456,9 @@ function inTurn(...answers: readonly Route[]): Route {
 
 /**
  * Answers each call by `METHOD /path`: by default an active owner's OTA on a plan with live mode, the M5 switches on,
- * the Velexis test connection, and the submissions and the live request accepted. A new answer table is a new request,
- * with nothing cached from the one before.
+ * Velexis's test supply selling and no connection of the OTA's own (since PFE-032 `listAmadeusConnections` lists own
+ * connections only), the descriptor of the section "Amadeus" (PFE-033), and the submissions and the live request
+ * accepted. A new answer table is a new request, with nothing cached from the one before.
  */
 function routes(overrides: Record<string, Route> = {}): void {
   requestScope.next();
@@ -434,20 +466,17 @@ function routes(overrides: Record<string, Route> = {}): void {
     [`GET ${TENANT_PATH}`]: () => json(tenant(), 200),
     [`GET ${ME_PATH}`]: () => json(account(), 200),
     [`GET ${PLANS_PATH}`]: () => json({ data: [plan("starter", false), plan("growth", true)] }, 200),
-    [`GET ${AMADEUS_PATH}`]: () => json({ data: [testConnection()] }, 200),
-    // getSuppliersPage (PFE-032): the live access follows the connections of the test, as the API derives it.
+    [`GET ${AMADEUS_PATH}`]: () => json({ data: [] }, 200),
+    // getSuppliersPage (PFE-032): the live access follows the connections of the test, as the API derives it; the
+    // descriptor of the section "Amadeus" while FEATURE_OWN_AMADEUS is on, as `features.ownAmadeus` here (PFE-033).
     [`GET ${SUPPLIERS_PATH}`]: () =>
       json(
-        {
-          velexis: {
-            environments: [
-              { environment: "test", state: "selling", supplyIds: ["sup_7K2M9Q4W8X3T6P1N"] },
-              { environment: "live", state: "none", supplyIds: [] },
-            ],
-            liveAccess: "unavailable",
-          },
-          ownAccounts: [],
-        },
+        suppliersPage(
+          { state: "selling", supplyIds: ["sup_7K2M9Q4W8X3T6P1N"] },
+          { state: "none", supplyIds: [] },
+          "unavailable",
+          [AMADEUS_ACCOUNT],
+        ),
         200,
       ),
     [`POST ${LIVE_REQUEST_PATH}`]: () => json(pendingLiveConnection(), 202),
@@ -610,6 +639,20 @@ function ownSection(environment: Environment = "test"): HTMLElement {
 /** The connection card of an environment. */
 function card(environment: Environment = "test"): HTMLElement {
   return region(CONNECTION_STRINGS.title(environment));
+}
+
+/** The state of the Velexis supply in an environment, in the page's words (the section "Velexis", PFE-032). */
+function velexisState(environment: Environment): string {
+  return (
+    region(SUPPLIERS_STRINGS.velexisTitle).querySelector(
+      `[data-velexis-environment="${environment}"] [data-velexis-state]`,
+    )?.textContent ?? ""
+  );
+}
+
+/** The section "Amadeus" (PFE-033), titled with the descriptor's name. */
+function amadeusSection(): HTMLElement {
+  return region(AMADEUS_ACCOUNT.name);
 }
 
 function summaryOf(element: HTMLElement): string {
@@ -833,7 +876,7 @@ afterEach(() => {
 // ---- Live access (PF-51) -------------------------------------------------------------------------------------------
 
 describe("live access", () => {
-  it("[PFE-023 AC1] an owner requests live access and the page shows the pending live connection [PF-51 AC1]", async () => {
+  it("[PFE-023 AC1] an owner requests live access and the page shows the pending live supply [PF-51 AC1]", async () => {
     const view = await openAmadeus();
     const section = liveSection();
     // What the request starts: the operations team, the commercial onboarding, then a live office and the e-mail.
@@ -859,24 +902,52 @@ describe("live access", () => {
     await waitFor(() => expect(document.activeElement).toBe(confirmation), ACTION_WAIT);
     expect(within(section).queryByRole("form")).toBeNull();
 
-    // The revalidated page: the live connection waits for its office, and the confirmation stays in view.
+    // The revalidated page: the live supply is being set up by Velexis, and the confirmation stays in view. Since
+    // PFE-032 `listAmadeusConnections` answers no Velexis connection, so the section "Velexis" shows the live state
+    // that `getSuppliersPage` answers (`pending`, `requested`) in place of a live card (PFE-033; ruling T).
     await refresh(view, {
-      [`GET ${AMADEUS_PATH}`]: () => json({ data: [testConnection(), pendingLiveConnection()] }, 200),
+      [`GET ${SUPPLIERS_PATH}`]: () =>
+        json(
+          suppliersPage(
+            { state: "selling", supplyIds: ["sup_7K2M9Q4W8X3T6P1N"] },
+            { state: "pending", supplyIds: [] },
+            "requested",
+            [AMADEUS_ACCOUNT],
+          ),
+          200,
+        ),
     });
-    expect(summaryOf(card("live"))).toBe("Velexis live account, no office yet, pending");
-    expect(card("live").querySelector('[data-notice="pending-live-office"]')?.textContent).toBe(
-      CONNECTION_STRINGS.pendingLiveOffice,
-    );
+    expect(velexisState("live")).toBe(SUPPLIERS_STRINGS.states["pending"]);
+    expect(screen.queryByRole("region", { name: CONNECTION_STRINGS.title("live") })).toBeNull();
     expect(within(liveSection()).getByRole("status").textContent).toBe(
       `${LIVE.requestedTitle}${LIVE.requested}`,
     );
     expect(actionCalls.live).toBe(1);
     expect(writes()).toEqual([`POST ${LIVE_REQUEST_PATH}`]);
+
+    // The card keeps its words for the waiting live connection that `requestLiveAmadeus` inserts, which the list no
+    // longer answers: the assertions of the card the page showed before PFE-032, read from the card itself (PFE-033,
+    // ruling T).
+    cleanup();
+    render(<ConnectionCard kind="amadeus" connection={pendingLiveConnection()} />);
+    expect(summaryOf(card("live"))).toBe("Velexis live account, no office yet, pending");
+    expect(card("live").querySelector('[data-notice="pending-live-office"]')?.textContent).toBe(
+      CONNECTION_STRINGS.pendingLiveOffice,
+    );
   });
 
-  it("[PFE-023 AC1] a page load after the request shows the waiting live connection and what follows, without a form [PF-51 AC1]", async () => {
+  it("[PFE-023 AC1] a page load after the request shows the waiting live supply and what follows, without a form [PF-51 AC1]", async () => {
     routes({
-      [`GET ${AMADEUS_PATH}`]: () => json({ data: [testConnection(), pendingLiveConnection()] }, 200),
+      [`GET ${SUPPLIERS_PATH}`]: () =>
+        json(
+          suppliersPage(
+            { state: "selling", supplyIds: ["sup_7K2M9Q4W8X3T6P1N"] },
+            { state: "pending", supplyIds: [] },
+            "requested",
+            [AMADEUS_ACCOUNT],
+          ),
+          200,
+        ),
     });
     await openAmadeus();
     const section = liveSection();
@@ -884,11 +955,21 @@ describe("live access", () => {
       `${LIVE.requestedTitle}${LIVE.requested}`,
     );
     expect(within(section).queryByRole("form")).toBeNull();
-    // The test connection keeps the pool's notice; only the live one names the commercial onboarding.
+    // The test supply keeps selling; only the live one waits for Velexis (PFE-032: the section "Velexis" in place of
+    // the live card, which `listAmadeusConnections` no longer answers; PFE-033, ruling T).
+    expect([velexisState("test"), velexisState("live")]).toEqual([
+      SUPPLIERS_STRINGS.states["selling"],
+      SUPPLIERS_STRINGS.states["pending"],
+    ]);
+    expect(calls("GET", PLANS_PATH)).toHaveLength(0);
+
+    // Only the waiting live connection's card names the commercial onboarding, read from the card itself (PFE-033,
+    // ruling T: the list no longer answers it).
+    cleanup();
+    render(<ConnectionCard kind="amadeus" connection={pendingLiveConnection()} />);
     expect(card("live").querySelector("[data-notice]")?.getAttribute("data-notice")).toBe(
       "pending-live-office",
     );
-    expect(calls("GET", PLANS_PATH)).toHaveLength(0);
   });
 
   it("sends no note when none is typed, and refuses a note over 1000 characters without a call", async () => {
@@ -996,22 +1077,45 @@ describe("live access", () => {
     expect(writes()).toEqual([]);
   });
 
-  it("is not offered while the switch is off, once the live connection has an office, or for an own live connection", async () => {
+  it("is not offered while the switch is off, once the live access is granted, or for an own live connection", async () => {
     routes({ [`GET ${ME_PATH}`]: () => json(account({ liveSwitch: false }), 200) });
     await openAmadeus();
     expect(screen.queryByRole("region", { name: LIVE.title })).toBeNull();
     cleanup();
 
-    for (const live of [
-      pendingLiveConnection({ status: "active", officeIds: ["LIVE00001"], defaultOfficeId: "LIVE00001" }),
-      pendingLiveConnection({
-        credentialSource: "tenant",
-        status: "active",
-        officeIds: [OSLO],
-        clientId: CLIENT_ID,
-      }),
+    // Once Velexis's live connection has its office, `getSuppliersPage` answers `granted` (PFE-032: the list holds no
+    // Velexis connection; PFE-033, ruling T); an own live connection is in the list.
+    for (const answers of [
+      {
+        [`GET ${SUPPLIERS_PATH}`]: () =>
+          json(
+            suppliersPage(
+              { state: "selling", supplyIds: [] },
+              { state: "selling", supplyIds: [] },
+              "granted",
+              [AMADEUS_ACCOUNT],
+            ),
+            200,
+          ),
+      },
+      {
+        [`GET ${AMADEUS_PATH}`]: () =>
+          json(
+            {
+              data: [
+                pendingLiveConnection({
+                  credentialSource: "tenant",
+                  status: "active",
+                  officeIds: [OSLO],
+                  clientId: CLIENT_ID,
+                }),
+              ],
+            },
+            200,
+          ),
+      },
     ]) {
-      routes({ [`GET ${AMADEUS_PATH}`]: () => json({ data: [testConnection(), live] }, 200) });
+      routes(answers);
       await openAmadeus();
       expect(screen.queryByRole("region", { name: LIVE.title })).toBeNull();
       cleanup();
@@ -1104,13 +1208,15 @@ describe("own credentials", () => {
     await advance(SUBMISSION_POLL_INTERVAL_MS);
     await eventually(() => expect(statusBlock()?.dataset["submissionStatus"]).toBe("failed"));
 
-    // The rejection in words, never the code or the API's message, and the Velexis connection as it was.
+    // The rejection in words, never the code or the API's message, and the Velexis supply as it was (since PFE-032 the
+    // section "Velexis" shows it in place of a card of the Velexis connection; PFE-033, ruling T).
     const block = statusBlock();
     expect(block?.querySelector("[data-submission-reason]")?.textContent).toBe(
       SUBMISSION.reasons["AMADEUS_CREDENTIALS_INVALID"],
     );
     expect(within(block ?? document.body).getByRole("status").textContent).toContain(SUBMISSION.failed);
-    expect(summaryOf(card("test"))).toBe(`Velexis test account, office ${NICE}, active`);
+    expect(velexisState("test")).toBe(SUPPLIERS_STRINGS.states["selling"]);
+    expect(screen.queryByRole("region", { name: CONNECTION_STRINGS.title("test") })).toBeNull();
     expect(document.body.textContent).not.toContain("AMADEUS_CREDENTIALS_INVALID");
     expect(document.body.innerHTML).not.toContain(API_TEXT);
     expect(document.body.innerHTML).not.toContain(CLIENT_SECRET);
@@ -1161,7 +1267,7 @@ describe("own credentials", () => {
         json(
           {
             data: [
-              testConnection({
+              ownTestConnection({
                 pendingSubmission: { id: SUBMISSION_ID, status: "verifying", errorCode: null },
               }),
             ],
@@ -1257,7 +1363,7 @@ describe("own credentials", () => {
         json(
           {
             data: [
-              testConnection({
+              ownTestConnection({
                 pendingSubmission: {
                   id: OTHER_SUBMISSION_ID,
                   status: "failed",
@@ -1527,7 +1633,7 @@ describe("own credentials", () => {
         json(
           {
             data: [
-              testConnection({
+              ownTestConnection({
                 pendingSubmission: { id: SUBMISSION_ID, status: "failed", errorCode: "PROVIDER_UNAVAILABLE" },
               }),
             ],
@@ -1620,7 +1726,9 @@ describe("own credentials", () => {
   });
 
   it("says why nothing can be submitted for a disabled connection or while the OTA is suspended", async () => {
-    routes({ [`GET ${AMADEUS_PATH}`]: () => json({ data: [testConnection({ status: "disabled" })] }, 200) });
+    routes({
+      [`GET ${AMADEUS_PATH}`]: () => json({ data: [ownTestConnection({ status: "disabled" })] }, 200),
+    });
     await openAmadeus();
     expect(ownSection("test").textContent).toContain(OWN.connectionDisabled);
     expect(within(ownSection("test")).queryByRole("button")).toBeNull();
@@ -1648,7 +1756,7 @@ describe("own credentials", () => {
         json(
           {
             data: [
-              testConnection({
+              ownTestConnection({
                 pendingSubmission: { id: SUBMISSION_ID, status: "verifying", errorCode: null },
               }),
             ],
@@ -1735,10 +1843,17 @@ describe("the verification read and the page", () => {
     }
   });
 
-  it("a failed getMe hides live access and the own credentials and keeps the connections; an ended session signs in again", async () => {
-    routes({ [`GET ${ME_PATH}`]: () => apiError("SERVICE_UNAVAILABLE", 503) });
+  it('a failed getMe hides live access and the whole section "Amadeus" and keeps the section "Velexis"; an ended session signs in again', async () => {
+    // Every switch reads as off then, `ownAmadeus` included, so no own-account part renders, the own connection's card
+    // neither (PFE-033 step 3; before, the card stayed: ruling T).
+    routes({
+      [`GET ${ME_PATH}`]: () => apiError("SERVICE_UNAVAILABLE", 503),
+      [`GET ${AMADEUS_PATH}`]: () => json({ data: [ownTestConnection()] }, 200),
+    });
     await openAmadeus();
-    expect(summaryOf(card("test"))).toBe(`Velexis test account, office ${NICE}, active`);
+    expect(velexisState("test")).toBe(SUPPLIERS_STRINGS.states["selling"]);
+    expect(screen.queryByRole("region", { name: AMADEUS_ACCOUNT.name })).toBeNull();
+    expect(screen.queryByRole("region", { name: CONNECTION_STRINGS.title("test") })).toBeNull();
     expect(screen.queryByRole("region", { name: LIVE.title })).toBeNull();
     expect(screen.queryByRole("region", { name: OWN.title("test") })).toBeNull();
     cleanup();
@@ -1748,11 +1863,15 @@ describe("the verification read and the page", () => {
       `NEXT_REDIRECT /sign-in?next=${encodeURIComponent(AMADEUS_PAGE)}`,
     );
 
-    // Without the connections the page cannot tell what the OTA has: no M5 section.
+    // Without the connections the page cannot tell what the OTA has: no M5 section, and the section "Amadeus" shows the
+    // portal's message in their place.
     routes({ [`GET ${AMADEUS_PATH}`]: () => apiError("SERVICE_UNAVAILABLE", 503) });
     await openAmadeus();
     expect(screen.queryByRole("region", { name: LIVE.title })).toBeNull();
     expect(screen.queryByRole("region", { name: OWN.title("test") })).toBeNull();
+    expect(within(amadeusSection()).getByRole("alert").textContent).toBe(
+      `${AMADEUS_STRINGS.unavailableTitle}${ERROR_MESSAGES.SERVICE_UNAVAILABLE}`,
+    );
   });
 
   it("renders on the server and hydrates without an error or a change, with every M5 section and a followed submission", async () => {
@@ -1761,7 +1880,7 @@ describe("the verification read and the page", () => {
         json(
           {
             data: [
-              testConnection({
+              ownTestConnection({
                 pendingSubmission: { id: SUBMISSION_ID, status: "failed", errorCode: "PROVIDER_UNAVAILABLE" },
               }),
             ],
@@ -1791,24 +1910,6 @@ describe("the verification read and the page", () => {
 });
 
 // ---- The Suppliers page (PFE-032) ----------------------------------------------------------------------------------
-
-/** A `getSuppliersPage` answer: the states and supply ids of both environments, and the live access. */
-function suppliersPage(
-  test: { state: string; supplyIds: string[] },
-  live: { state: string; supplyIds: string[] },
-  liveAccess: string,
-): unknown {
-  return {
-    velexis: {
-      environments: [
-        { environment: "test", ...test },
-        { environment: "live", ...live },
-      ],
-      liveAccess,
-    },
-    ownAccounts: [],
-  };
-}
 
 /** The routes of an OTA on Velexis supply only: no own connection is listed (PFE-032), `ownAmadeus` off. */
 function velexisOnly(page: unknown, overrides: Record<string, Route> = {}): void {
@@ -1943,5 +2044,154 @@ describe("the Suppliers page (PFE-032)", () => {
     const velexis = region(SUPPLIERS_STRINGS.velexisTitle);
     expect(within(velexis).getByText(SUPPLIERS_STRINGS.unavailableTitle)).toBeTruthy();
     expect(document.body.textContent).not.toContain(API_TEXT);
+  });
+});
+
+// ---- The section "Amadeus" (PFE-033) -------------------------------------------------------------------------------
+
+/** The texts of the page's headings of one level, in order. */
+function headingTexts(level: number): string[] {
+  return screen.queryAllByRole("heading", { level }).map((heading) => heading.textContent ?? "");
+}
+
+/** The routes of an owner's OTA with its own test connection, the switch and the descriptor of the section on. */
+function withOwnTestConnection(overrides: Record<string, Route> = {}): void {
+  routes({ [`GET ${AMADEUS_PATH}`]: () => json({ data: [ownTestConnection()] }, 200), ...overrides });
+}
+
+describe('the section "Amadeus" (PFE-033)', () => {
+  it("[PFE-033 AC1] shows an owner the section with the card, the own credentials and the settings of the old page, one h1 and one h2 per section", async () => {
+    withOwnTestConnection();
+    await openAmadeus();
+
+    const section = amadeusSection();
+    expect(section.dataset["ownAccount"]).toBe("amadeus");
+    // The card of the own connection with its offices, the own credentials of both environments (the live switch is
+    // on) and the settings form, all inside the section.
+    expect(summaryOf(within(section).getByRole("region", { name: CONNECTION_STRINGS.title("test") }))).toBe(
+      `${CONNECTION_STRINGS.amadeusAccount("tenant", "test")}, offices ${OSLO}, ${OSLO_2}, active`,
+    );
+    expect(within(section).getByRole("region", { name: OWN.title("test") })).toBe(ownSection("test"));
+    expect(within(section).getByRole("region", { name: OWN.title("live") })).toBe(ownSection("live"));
+    const settings = within(section).getByRole("region", { name: AMADEUS_SETTINGS_STRINGS.title("test") });
+    expect(within(settings).getByRole("form", { name: AMADEUS_SETTINGS_STRINGS.title("test") })).toBeTruthy();
+    expect(section.textContent).toContain(AMADEUS_STRINGS.intro);
+    // The live access request stays in the section "Velexis", which names no supplier.
+    const velexis = region(SUPPLIERS_STRINGS.velexisTitle);
+    expect(within(velexis).getByRole("region", { name: LIVE.title })).toBe(liveSection());
+    expect(velexis.textContent).not.toMatch(/amadeus|pkfare/i);
+    expect(section.contains(liveSection())).toBe(false);
+    // One h1, one h2 per section; the cards, forms and settings below them have level-3 headings.
+    expect(headingTexts(1)).toEqual([SUPPLIERS_STRINGS.title]);
+    expect(headingTexts(2)).toEqual([SUPPLIERS_STRINGS.velexisTitle, AMADEUS_ACCOUNT.name]);
+    expect(headingTexts(3)).toEqual([
+      LIVE.title,
+      CONNECTION_STRINGS.title("test"),
+      OWN.title("test"),
+      OWN.title("live"),
+      AMADEUS_SETTINGS_STRINGS.title("test"),
+    ]);
+    // No PKFare text or form.
+    expect(pageWords()).not.toMatch(/pkfare/i);
+  });
+
+  it("[PFE-033 AC1] is titled with the name of the supplier's descriptor", async () => {
+    withOwnTestConnection({
+      [`GET ${SUPPLIERS_PATH}`]: () =>
+        json(
+          suppliersPage({ state: "none", supplyIds: [] }, { state: "none", supplyIds: [] }, "unavailable", [
+            { supplierId: "amadeus", name: "Amadeus Enterprise" },
+          ]),
+          200,
+        ),
+    });
+    await openAmadeus();
+    expect(headingTexts(2)).toEqual([SUPPLIERS_STRINGS.velexisTitle, "Amadeus Enterprise"]);
+    expect(region("Amadeus Enterprise").dataset["ownAccount"]).toBe("amadeus");
+  });
+
+  it.each([
+    ["the switch off and no descriptor, as the API answers then", { ownAmadeus: false }, []],
+    ["the switch off while a descriptor is answered", { ownAmadeus: false }, [AMADEUS_ACCOUNT]],
+    ["no descriptor while the switch reads on", { ownAmadeus: true }, []],
+  ] as const)(
+    '[PFE-033 AC1] shows the section "Velexis" alone with %s, even for an own connection',
+    async (_case, features, ownAccounts) => {
+      withOwnTestConnection({
+        [`GET ${ME_PATH}`]: () => json(account(features), 200),
+        [`GET ${SUPPLIERS_PATH}`]: () =>
+          json(
+            suppliersPage(
+              { state: "none", supplyIds: [] },
+              { state: "none", supplyIds: [] },
+              "requestable",
+              ownAccounts,
+            ),
+            200,
+          ),
+      });
+      await openAmadeus();
+
+      expect(screen.queryByRole("region", { name: AMADEUS_ACCOUNT.name })).toBeNull();
+      expect(document.querySelector("[data-own-account]")).toBeNull();
+      expect(document.querySelector("[data-connection]")).toBeNull();
+      expect(document.querySelector("[data-own-credentials]")).toBeNull();
+      expect(document.querySelector("[data-amadeus-settings]")).toBeNull();
+      expect(headingTexts(2)).toEqual([SUPPLIERS_STRINGS.velexisTitle]);
+      // The live access request stays, and the page names no supplier and no office of the own connection.
+      expect(liveSection()).toBeTruthy();
+      const text = pageWords();
+      expect(text).not.toMatch(/amadeus|pkfare/i);
+      expect(text).not.toContain(OSLO);
+      expect(calls("GET", submissionPath())).toHaveLength(0);
+    },
+  );
+
+  it("[PFE-033 AC1] renders nothing for the descriptor of a supplier it has no section for, so no PKFare text or form appears", async () => {
+    withOwnTestConnection({
+      [`GET ${SUPPLIERS_PATH}`]: () =>
+        json(
+          suppliersPage(
+            { state: "selling", supplyIds: [] },
+            { state: "none", supplyIds: [] },
+            "unavailable",
+            [AMADEUS_ACCOUNT, { supplierId: "pkfare", name: "PKFare" }],
+          ),
+          200,
+        ),
+    });
+    await openAmadeus();
+    expect(headingTexts(2)).toEqual([SUPPLIERS_STRINGS.velexisTitle, AMADEUS_ACCOUNT.name]);
+    expect(
+      [...document.querySelectorAll<HTMLElement>("[data-own-account]")].map(
+        (element) => element.dataset["ownAccount"],
+      ),
+    ).toEqual(["amadeus"]);
+    expect(pageWords()).not.toMatch(/pkfare/i);
+  });
+
+  it("[PFE-033 AC1] shows a finance member the card and the settings as text, read-only: no form, no field and no own credentials", async () => {
+    routesAs("finance", { [`GET ${AMADEUS_PATH}`]: () => json({ data: [ownTestConnection()] }, 200) });
+    await openAmadeus();
+
+    const section = amadeusSection();
+    expect(summaryOf(within(section).getByRole("region", { name: CONNECTION_STRINGS.title("test") }))).toBe(
+      `${CONNECTION_STRINGS.amadeusAccount("tenant", "test")}, offices ${OSLO}, ${OSLO_2}, active`,
+    );
+    const settings = within(section).getByRole("region", { name: AMADEUS_SETTINGS_STRINGS.title("test") });
+    expect(settings.querySelector("[data-settings-view]")).not.toBeNull();
+    expect(settings.querySelector('[data-setting="defaultOffice"] dd')?.textContent).toBe(OSLO);
+    expect(settings.querySelector("[data-settings-role-note]")?.textContent).toBe(
+      AMADEUS_SETTINGS_STRINGS.roleNote,
+    );
+    expect(within(section).queryByRole("form")).toBeNull();
+    expect(section.querySelector("input, select, textarea")).toBeNull();
+    expect(within(section).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("region", { name: OWN.title("test") })).toBeNull();
+    expect(screen.queryByRole("region", { name: OWN.title("live") })).toBeNull();
+    // The live access request is the owners'; finance members read that an owner requests it.
+    expect(liveSection().textContent).toContain(LIVE.ownerOnly);
+    expect(headingTexts(2)).toEqual([SUPPLIERS_STRINGS.velexisTitle, AMADEUS_ACCOUNT.name]);
+    expect(writes()).toEqual([]);
   });
 });

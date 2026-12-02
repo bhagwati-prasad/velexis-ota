@@ -350,11 +350,13 @@ describe("Stripe Billing in the stack: E2E_STRIPE_BILLING (lead decision 5(l) of
         STRIPE_BILLING_WEBHOOK_SECRET: HARNESS_SECRET,
       });
     }
-    // The other switches as the stack has them anyway (PLATFORM_SWITCHES_ON, the .env.example ones).
+    // The other switches as the stack has them anyway (PLATFORM_SWITCHES_ON, the .env.example ones). Since PFE-033 own
+    // Amadeus credentials are one of PLATFORM_SWITCHES_ON (ruling T: they were an .env.example one before).
     for (const name of PLATFORM_PROCESSES) {
       const values = serviceEnv(name, context);
       expect(values, name).toMatchObject(PLATFORM_SWITCHES_ON);
-      for (const variable of ["FEATURE_OWN_STRIPE", "FEATURE_OWN_AMADEUS"]) {
+      expect(values["FEATURE_OWN_AMADEUS"], name).toBe("true");
+      for (const variable of ["FEATURE_OWN_STRIPE"]) {
         expect(values[variable], `${name} ${variable}`).toBe(examples[variable]);
       }
     }
@@ -442,8 +444,9 @@ describe("serviceEnv", () => {
     for (const name of ["platform-api", "platform-worker", "platform-cli"] as const) {
       const values = serviceEnv(name, context);
       expect(values, name).toMatchObject(PLATFORM_SWITCHES_ON);
-      // The switches the stack leaves alone (PFE-027 turned on custom domains and settlements, below).
-      for (const variable of ["FEATURE_STRIPE_BILLING", "FEATURE_OWN_STRIPE", "FEATURE_OWN_AMADEUS"]) {
+      // The switches the stack leaves alone (PFE-027 turned on custom domains and settlements, and PFE-033 own Amadeus
+      // credentials, below).
+      for (const variable of ["FEATURE_STRIPE_BILLING", "FEATURE_OWN_STRIPE"]) {
         expect(values[variable], `${name} ${variable}`).toBe(examples[variable]);
       }
     }
@@ -453,11 +456,13 @@ describe("serviceEnv", () => {
   });
 
   it("[PFE-027 AC1] turns on custom domains and settlements for the platform processes, with what they need and DNS kept on the machine", () => {
-    // The live switch (OFE-022), and the two switches of the portal's domains and payments journeys: nothing else.
+    // The live switch (OFE-022), the two switches of the portal's domains and payments journeys, and since PFE-033 own
+    // Amadeus credentials (their test below): nothing else.
     expect(PLATFORM_SWITCHES_ON).toEqual({
       FEATURE_LIVE_SWITCH: "true",
       FEATURE_CUSTOM_DOMAINS: "true",
       FEATURE_SETTLEMENTS: "true",
+      FEATURE_OWN_AMADEUS: "true",
     });
     const examples = exampleEnv([".env.example", "platform/backend/.env.example"]);
     // Off in the .env.example files, so each one is the stack's own choice.
@@ -483,6 +488,20 @@ describe("serviceEnv", () => {
       expect(values["FEATURE_CUSTOM_DOMAINS"], name).not.toBe("true");
       expect(values["FEATURE_SETTLEMENTS"], name).not.toBe("true");
       expect(values["DNS_RESOLVERS"], name).not.toBe(STACK_DNS_RESOLVERS);
+    }
+  });
+
+  it("[PFE-033 AC1] turns on own Amadeus credentials for the platform processes only, off in the .env.example files", () => {
+    const examples = exampleEnv([".env.example", "platform/backend/.env.example"]);
+    // Off by default, and at launch (PADR-0015): turning it on is the stack's own choice, so the Suppliers page shows its
+    // section "Amadeus" in every journey.
+    expect(examples["FEATURE_OWN_AMADEUS"]).toBe("false");
+    for (const name of ["platform-api", "platform-worker", "platform-cli"] as const) {
+      expect(serviceEnv(name, context)["FEATURE_OWN_AMADEUS"], name).toBe("true");
+    }
+    // Only the platform backend reads the switch: the portal reads getMe's `features.ownAmadeus`.
+    for (const name of ["ota-api", "ota-worker", "portal", "platform-admin", "storefront"] as const) {
+      expect(serviceEnv(name, context)["FEATURE_OWN_AMADEUS"], name).not.toBe("true");
     }
   });
 
@@ -596,8 +615,9 @@ describe("serviceEnv", () => {
     const values = serviceEnv("platform-api", context);
     expect(values["PLATFORM_BFF_KEY"]).toBe(platform["PLATFORM_BFF_KEY"]);
     expect(values["MAIL_FROM"]).toBe(platform["MAIL_FROM"]);
-    // A switch the stack does not turn on (FEATURE_CUSTOM_DOMAINS was this example until PFE-027 turned it on).
-    expect(values["FEATURE_OWN_AMADEUS"]).toBe("false");
+    // A switch the stack does not turn on (FEATURE_CUSTOM_DOMAINS was this example until PFE-027 turned it on, and
+    // FEATURE_OWN_AMADEUS until PFE-033 did).
+    expect(values["FEATURE_OWN_STRIPE"]).toBe("false");
     expect(serviceEnv("portal", context)["PLATFORM_BFF_KEY"]).toBe(platform["PLATFORM_BFF_KEY"]);
     expect(serviceEnv("ota-worker", context)["AIRLINE_CARD_ENABLED"]).toBe(
       exampleEnv(["ota/backend/.env.example"])["AIRLINE_CARD_ENABLED"],

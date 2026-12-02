@@ -24,6 +24,11 @@
 // The steps are tests in order (`mode: "serial"`): a failed step stops the rest. Every page the journey visits passes
 // `expectNoSeriousA11yViolations` once its title is in place. The live account's client secret is random, typed into
 // its field and never logged.
+//
+// Since PFE-033 the stack turns FEATURE_OWN_AMADEUS on (support/stack.ts `PLATFORM_SWITCHES_ON`), so the owner's
+// Suppliers page also shows its section "Amadeus" (the own credentials forms; the OTA has no connection of its own): the
+// journey reads the state in the section "Velexis" and checks that the page names no supplier outside the section
+// "Amadeus" (`textOutsideOwnAccounts`), and the office id nowhere.
 import { randomBytes } from "node:crypto";
 import { type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { expectNoSeriousA11yViolations } from "../support/a11y";
@@ -131,6 +136,20 @@ function main(page: Page): Locator {
   return page.getByRole("main");
 }
 
+/**
+ * The text of a portal page's main region without its own-account sections (`[data-own-account]`, PFE-033): the
+ * section "Amadeus" names its supplier while FEATURE_OWN_AMADEUS is on, and nothing else of the Suppliers page does.
+ */
+async function textOutsideOwnAccounts(page: Page): Promise<string> {
+  return await main(page).evaluate((element) => {
+    const copy = element.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll("[data-own-account]").forEach((section) => {
+      section.remove();
+    });
+    return copy.textContent ?? "";
+  });
+}
+
 test("the OTA's test connection waits for an office, on the admin's OTA page and the owner's Suppliers page [PAD-010 AC1]", async () => {
   await adminPage.goto(`/tenants/${ota.id}?tab=connections`);
   const card = adminPage.getByRole("region", { name: "Amadeus, Test" });
@@ -144,7 +163,10 @@ test("the OTA's test connection waits for an office, on the admin's OTA page and
   await expect(velexis.locator('[data-velexis-environment="test"] [data-velexis-state]')).toHaveText(
     "Being set up by Velexis",
   );
-  await expect(main(ownerPage)).not.toContainText(/amadeus/i);
+  // PFE-033: the section "Amadeus" is the one part of the page that names the supplier (the switch is on in the stack).
+  await expect(main(ownerPage).getByRole("region", { name: "Amadeus", exact: true })).toBeVisible();
+  await expect(velexis).not.toContainText(/amadeus/i);
+  expect(await textOutsideOwnAccounts(ownerPage)).not.toMatch(/amadeus/i);
   await expectAccessible(ownerPage, "Suppliers", "portal");
 });
 
@@ -250,7 +272,8 @@ test("the owner's Suppliers page shows the test supply selling, without the offi
     "Selling",
   );
   await expect(main(ownerPage)).not.toContainText(testOffices.assign);
-  await expect(main(ownerPage)).not.toContainText(/amadeus/i);
+  await expect(velexis).not.toContainText(/amadeus/i);
+  expect(await textOutsideOwnAccounts(ownerPage)).not.toMatch(/amadeus/i);
   await expectAccessible(ownerPage, "Suppliers", "portal");
 });
 

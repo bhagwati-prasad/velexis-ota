@@ -18,9 +18,10 @@ import {
 import { ifMatchOf, isTenantId } from "@/lib/tenant";
 
 /**
- * The server actions of the Amadeus page (README §2 `/otas/[tenantId]/amadeus`; flows/amadeus-connection.md §C to §E;
- * PF-51 to PF-53): the connection settings (PFE-018, below), and live access, the OTA's own credentials and the
- * verification they wait for (PFE-023, at the end of the module).
+ * The server actions of the Suppliers page (README §2 `/otas/[tenantId]/suppliers`; flows/amadeus-connection.md §C to
+ * §E; PF-51 to PF-53): the connection settings of the section "Amadeus" (PFE-018, below), and live access (the section
+ * "Velexis"), the OTA's own credentials and the verification they wait for (PFE-023, at the end of the module). Since
+ * PFE-033 the module sits beside the page, in `suppliers/`; before, it was in `amadeus/`.
  *
  * `saveAmadeusSettings` checks the settings form with Zod (the shapes of the platform document's
  * `UpdateAmadeusConnectionRequest`), then calls `updateAmadeusConnection` (`PATCH

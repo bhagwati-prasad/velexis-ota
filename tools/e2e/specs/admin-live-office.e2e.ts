@@ -19,8 +19,10 @@
 //     by the platform worker) and the journey's live office in its pool (`adminAddAmadeusOffices`);
 //   - support/seed.ts (as the platform API's own role): the own-credentials apply of step 5 (`applyOwnLiveCredentials`,
 //     the client secret sealed with the stack's KEK by support/ota.ts's `sealedClientSecret`, then the `connection`
-//     and `amadeus_account` invalidations), which submitting own credentials cannot reach in the stack:
-//     FEATURE_OWN_AMADEUS stays off (its portal and admin pages change what admin-amadeus-pool.e2e.ts reads).
+//     and `amadeus_account` invalidations), written as the platform worker applies verified own credentials. Since
+//     PFE-033 the stack turns FEATURE_OWN_AMADEUS on (support/stack.ts `PLATFORM_SWITCHES_ON`), so the owner's
+//     Suppliers page has its section "Amadeus", where the own live connection's card is read; the journey still
+//     submits no credentials (PFE-033's note of 2026-12-02 keeps the fixture).
 //
 // The Velexis live pool. There is one Velexis Amadeus account per environment, and admin-amadeus-pool.e2e.ts (PAD-010)
 // creates the live one in the browser and counts its offices exactly. So both journeys hold the live pool for their
@@ -249,9 +251,28 @@ function liveState(): Locator {
   return ownerPage.locator('[data-velexis-environment="live"] [data-velexis-state]');
 }
 
-/** A card of the owner's own connections on the Suppliers page, by its environment ("Live environment"). */
+/**
+ * A card of the owner's own connections on the Suppliers page, by its environment ("Live environment"): since PFE-033
+ * inside the section "Amadeus".
+ */
 function ownerCard(name: "Live environment"): Locator {
-  return ownerPage.getByRole("region", { name, exact: true });
+  return ownerPage
+    .getByRole("region", { name: "Amadeus", exact: true })
+    .getByRole("region", { name, exact: true });
+}
+
+/**
+ * The text of the owner's Suppliers page without its own-account sections (`[data-own-account]`, PFE-033): the section
+ * "Amadeus" names its supplier while FEATURE_OWN_AMADEUS is on, and nothing else of the page does.
+ */
+async function textOutsideOwnAccounts(): Promise<string> {
+  return await ownerPage.getByRole("main").evaluate((element) => {
+    const copy = element.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll("[data-own-account]").forEach((section) => {
+      section.remove();
+    });
+    return copy.textContent ?? "";
+  });
 }
 
 /** The journey's office in the office pool's list. */
@@ -333,10 +354,12 @@ test("the owner gets the e-mail and sees the live connection active [PAD-015 AC1
     origin: PORTAL_URL,
   });
   await ownerPage.goto(link.href);
-  // PFE-032: the state of the live supply, never the office id or the supplier.
+  // PFE-032: the state of the live supply, never the office id or the supplier; since PFE-033 the section "Amadeus" is
+  // the one part of the page that names the supplier.
   await expect(liveState()).toHaveText("Selling");
   await expect(ownerPage.getByRole("main")).not.toContainText(liveOfficeId);
-  await expect(ownerPage.getByRole("main")).not.toContainText(/amadeus/i);
+  await expect(ownerPage.getByRole("region", { name: "Velexis" })).not.toContainText(/amadeus/i);
+  expect(await textOutsideOwnAccounts()).not.toMatch(/amadeus/i);
   // Live access is granted: the request section is gone.
   await expect(ownerPage.getByRole("region", { name: "Live access" })).toHaveCount(0);
   expect(await amadeusConnectionOf(owned.ota.id, "live")).toEqual({

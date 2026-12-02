@@ -1551,11 +1551,17 @@ export const CONNECTION_STRINGS = Object.freeze({
   submissionFailed: "The credentials you submitted could not be verified. The connection above stays in use.",
 });
 
-/** `/otas/[tenantId]/amadeus` (PF-50; live access and own credentials: `AMADEUS_LIVE_STRINGS`, PFE-023). */
+/**
+ * The section "Amadeus" of `/otas/[tenantId]/suppliers` (PFE-033; PF-50 to PF-53): today's parts for an OTA's own
+ * Amadeus account, shown while `FEATURE_OWN_AMADEUS` is on; live access and own credentials: `AMADEUS_LIVE_STRINGS` and
+ * `OWN_CREDENTIALS_STRINGS` (PFE-023). Until PFE-032 these were the words of the page `/otas/[tenantId]/amadeus`. The
+ * section's title is the supplier's name of `getSuppliersPage`'s descriptor, not `title`. The words of `intro` are
+ * Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it.
+ */
 export const AMADEUS_STRINGS = Object.freeze({
   title: "Amadeus",
   intro:
-    "The Amadeus connection your storefront searches and books flights through, one per environment. Velexis connects the test environment when it sets up your OTA.",
+    "Your OTA's own Amadeus account, one connection per environment, with its offices and settings. Owners and admins can submit the credentials Amadeus issued to your OTA.",
   empty: "This OTA has no Amadeus connection yet.",
   unavailableTitle: "Your own connections could not be loaded",
 });
@@ -1589,9 +1595,10 @@ export const SUPPLIERS_STRINGS = Object.freeze({
 });
 
 /**
- * The settings of an Amadeus connection on `/otas/[tenantId]/amadeus` (PFE-018; flows/amadeus-connection.md §E; PF-53):
- * the office defaults, the ticketing defaults of new flight orders and the monitored queues, their rules (those of the
- * platform document's `UpdateAmadeusConnectionRequest`) and the answers of `updateAmadeusConnection`.
+ * The settings of an Amadeus connection in the section "Amadeus" of `/otas/[tenantId]/suppliers` (PFE-018, PFE-033;
+ * flows/amadeus-connection.md §E; PF-53): the office defaults, the ticketing defaults of new flight orders and the
+ * monitored queues, their rules (those of the platform document's `UpdateAmadeusConnectionRequest`) and the answers of
+ * `updateAmadeusConnection`.
  */
 export const AMADEUS_SETTINGS_STRINGS = Object.freeze({
   /** The heading of one connection's settings: "Settings of the test connection". */
@@ -1731,9 +1738,9 @@ export const AMADEUS_SETTINGS_STRINGS = Object.freeze({
 });
 
 /**
- * Live Amadeus access on `/otas/[tenantId]/amadeus` (PFE-023; flows/amadeus-connection.md §C; PF-51): the owners'
- * request for a live office on the Velexis account (`requestLiveAmadeus`), the commercial onboarding that follows it,
- * and the answers of the request.
+ * Live access in the section "Velexis" of `/otas/[tenantId]/suppliers` (PFE-023, PFE-032; flows/amadeus-connection.md
+ * §C; PF-51): the owners' request for a live office on the Velexis account (`requestLiveAmadeus`), the commercial
+ * onboarding that follows it, and the answers of the request.
  */
 export const AMADEUS_LIVE_STRINGS = Object.freeze({
   title: "Live access",
@@ -1785,9 +1792,10 @@ export const AMADEUS_LIVE_STRINGS = Object.freeze({
 });
 
 /**
- * The OTA's own Amadeus credentials on `/otas/[tenantId]/amadeus` (PFE-023; flows/amadeus-connection.md §D; PF-52):
- * the form of one environment (`submitAmadeusCredentials`, behind a step-up), its rules (those of the platform
- * document's `SubmitAmadeusCredentialsRequest`) and the answers of the submission. No message holds a typed value.
+ * The OTA's own Amadeus credentials in the section "Amadeus" of `/otas/[tenantId]/suppliers` (PFE-023, PFE-033;
+ * flows/amadeus-connection.md §D; PF-52): the form of one environment (`submitAmadeusCredentials`, behind a step-up),
+ * its rules (those of the platform document's `SubmitAmadeusCredentialsRequest`) and the answers of the submission. No
+ * message holds a typed value.
  */
 export const OWN_CREDENTIALS_STRINGS = Object.freeze({
   /** The heading of one environment's section: "Your own Amadeus credentials: test environment". */
@@ -1865,9 +1873,9 @@ export const OWN_CREDENTIALS_STRINGS = Object.freeze({
 });
 
 /**
- * `SubmissionStatus` (`components/submission-status.tsx`) on `/otas/[tenantId]/amadeus` (PFE-023; PADR-0010; PF-52
- * AC2): the verification of submitted Amadeus credentials (`getCredentialSubmission`), and each verification result in
- * words, never its code.
+ * `SubmissionStatus` (`components/submission-status.tsx`) in the section "Amadeus" of `/otas/[tenantId]/suppliers`
+ * (PFE-023, PFE-033; PADR-0010; PF-52 AC2): the verification of submitted Amadeus credentials
+ * (`getCredentialSubmission`), and each verification result in words, never its code.
  */
 export const SUBMISSION_STRINGS = Object.freeze({
   title: "Verification of your credentials",

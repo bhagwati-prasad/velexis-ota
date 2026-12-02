@@ -18,7 +18,7 @@ import {
   type AmadeusSettingsValues,
   type AutomatedProcessValues,
   type MonitoredQueueValues,
-} from "@/app/(app)/otas/[tenantId]/amadeus/actions";
+} from "@/app/(app)/otas/[tenantId]/suppliers/actions";
 import { FormErrorSummary, type FormErrorItem } from "@/components/form-error-summary";
 import { FormField } from "@/components/form-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -28,14 +28,15 @@ import { AMADEUS_SETTINGS_STRINGS } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 /**
- * The settings form of one Amadeus connection (README §2 `/otas/[tenantId]/amadeus`; flows/amadeus-connection.md §E;
- * PF-53), for owners and admins: the default, queuing and owner offices (selects that offer only the connection's
- * offices), the ticketing defaults of new flight orders (the ticketing agreement and its delay, whether orders are issued
- * at once, and the automated processes, rows to add and remove, at most 31) and the monitored queues (rows to add and
- * remove, at most 20). `saveAmadeusSettings` checks the form and calls `updateAmadeusConnection` with the connection's
- * version in `If-Match`; after a save the form shows the settings as the API saved them, and a stale version shows the
- * reload message. While the OTA is not `active` the form is disabled with the reason (PADR-0014 item 5: the API answers
- * `TENANT_NOT_ACTIVE` then). The form holds nothing secret.
+ * The settings form of one Amadeus connection of the OTA's own credentials (README §2 `/otas/[tenantId]/suppliers`, the
+ * section "Amadeus"; flows/amadeus-connection.md §E; PF-53), for owners and admins: the default, queuing and owner
+ * offices (selects that offer only the connection's offices), the ticketing defaults of new flight orders (the
+ * ticketing agreement and its delay, whether orders are issued at once, and the automated processes, rows to add and
+ * remove, at most 31) and the monitored queues (rows to add and remove, at most 20). `saveAmadeusSettings` checks the
+ * form and calls `updateAmadeusConnection` with the connection's version in `If-Match`; after a save the form shows the
+ * settings as the API saved them, and a stale version shows the reload message. While the OTA is not `active` the form
+ * is disabled with the reason (PADR-0014 item 5: the API answers `TENANT_NOT_ACTIVE` then). The form holds nothing
+ * secret.
  */
 
 type Schemas = components["schemas"];
@@ -529,7 +530,7 @@ export function AmadeusSettingsForm({
 
           <div className="grid gap-3" id={ids.automatedList} data-list="automatedProcess">
             <div className="grid gap-1">
-              <h3 className="text-sm font-semibold">{STRINGS.automatedTitle}</h3>
+              <h4 className="text-sm font-semibold">{STRINGS.automatedTitle}</h4>
               <p className="text-sm text-muted-foreground">{STRINGS.automatedIntro}</p>
             </div>
             {problems.byId[ids.automatedList] === undefined ? null : (

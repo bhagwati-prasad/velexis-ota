@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { requestLiveAccess, type LiveRequestState } from "@/app/(app)/otas/[tenantId]/amadeus/actions";
+import { requestLiveAccess, type LiveRequestState } from "@/app/(app)/otas/[tenantId]/suppliers/actions";
 import { FormErrorSummary, type FormErrorItem } from "@/components/form-error-summary";
 import { FormField } from "@/components/form-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -23,14 +23,16 @@ import { AMADEUS_LIVE_STRINGS } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 /**
- * "Request live access" (README §2 `/otas/[tenantId]/amadeus`; flows/amadeus-connection.md §C; PF-51 AC1): what the
- * request starts (Velexis's operations team is told, the commercial onboarding with the contract and the ticketing
- * agreement, then a live office and the owners' e-mail) and, for owners while the plan has live mode, the request
- * itself with an optional note for Velexis (`requestLiveAccess`, `requestLiveAmadeus`; no step-up). The page renders
- * it while `features.liveSwitch` is on and the OTA has no live connection, or its live Velexis connection still waits
- * for an office; it keeps its place in the page, so after the request (which revalidates the page, so the live
- * connection's card appears) the confirmation stays in view. While the OTA is not `active` nothing can be requested
- * (PADR-0014 item 5), and the section says why.
+ * "Request live access" (README §2 `/otas/[tenantId]/suppliers`, the section "Velexis"; flows/amadeus-connection.md §C;
+ * PF-51 AC1): what the request starts (Velexis's operations team is told, the commercial onboarding with the contract
+ * and the ticketing agreement, then a live office and the owners' e-mail) and, for owners while the plan has live mode,
+ * the request itself with an optional note for Velexis (`requestLiveAccess`, `requestLiveAmadeus`; no step-up). The
+ * page renders it inside the section "Velexis" while `features.liveSwitch` is on, `getSuppliersPage`'s `liveAccess` is
+ * not `granted` and the OTA has no live connection of its own; it keeps its place in the page, so after the request
+ * (which revalidates the page: `liveAccess` is then `requested` and the live environment's state `pending`, "Being set
+ * up by Velexis") the confirmation stays in view. While the OTA is not `active` nothing can be requested (PADR-0014
+ * item 5), and the section says why. Its heading is a level-3 heading below the section's own (PFE-033: one `h2` per
+ * section of the page).
  */
 
 type TenantStatus = components["schemas"]["TenantStatus"];
@@ -202,13 +204,13 @@ export function LiveAccessForm({
       className="grid content-start gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-xs"
     >
       <div className="grid gap-1">
-        <h2 id="live-access-title" className="text-lg font-semibold tracking-tight">
+        <h3 id="live-access-title" className="text-lg font-semibold tracking-tight">
           {STRINGS.title}
-        </h2>
+        </h3>
         <p className="text-sm text-muted-foreground">{STRINGS.intro}</p>
       </div>
       <div className="grid gap-2 text-sm">
-        <h3 className="font-medium">{STRINGS.stepsLabel}</h3>
+        <h4 className="font-medium">{STRINGS.stepsLabel}</h4>
         <ol className="grid list-decimal gap-1 pl-5">
           {STRINGS.steps.map((step) => (
             <li key={step}>{step}</li>

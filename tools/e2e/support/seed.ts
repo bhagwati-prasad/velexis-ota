@@ -597,9 +597,9 @@ async function applyOwnCredentials(
 /**
  * Applies verified own live Amadeus credentials to the OTA `tenantId` as the platform worker does (see
  * `applyOwnCredentials`): its active live `velexis` connection becomes its own on the stub, and every Velexis live office
- * assigned to it becomes `releasing`. Submitting own credentials needs FEATURE_OWN_AMADEUS, which the stack keeps off
- * (its portal and admin pages change what PAD-010's journey reads), so the apply is written here, as OFE-022's own live
- * connection is. The caller publishes the `connection` and `amadeus_account` invalidations.
+ * assigned to it becomes `releasing`. The journeys submit no own credentials: the apply is written here, as OFE-022's
+ * own live connection is (since PFE-033 the stack turns FEATURE_OWN_AMADEUS on, so the portal shows the connection in
+ * the Suppliers page's section "Amadeus"). The caller publishes the `connection` and `amadeus_account` invalidations.
  */
 export async function applyOwnLiveCredentials(
   input: OwnLiveCredentialsInput,
@@ -613,8 +613,8 @@ export async function applyOwnLiveCredentials(
  * Velexis test office assigned to it becomes `releasing`, as the platform worker applies verified own test credentials.
  * The Amadeus tools (the 12 `console.amadeus.*` operations, two queue operations and PNR import) are for an OTA with its
  * own active Amadeus connection, so the OTA admin's tool journeys run on an OTA this makes (support/ota.ts
- * `newOwnerWithOwnTestConnection`). Submitting own credentials needs FEATURE_OWN_AMADEUS, which the stack keeps off.
- * The caller publishes the `connection` and `amadeus_account` invalidations.
+ * `newOwnerWithOwnTestConnection`). The journeys submit no own credentials, though since PFE-033 the stack turns
+ * FEATURE_OWN_AMADEUS on. The caller publishes the `connection` and `amadeus_account` invalidations.
  */
 export async function applyOwnTestCredentials(input: OwnCredentialsInput): Promise<OwnCredentialsApplied> {
   return await applyOwnCredentials("test", input);

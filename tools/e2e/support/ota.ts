@@ -1899,11 +1899,12 @@ export async function forgetStorefrontCopies(page: StorageEvaluator): Promise<vo
 // it and asks the stack's Amadeus stub, which hands any client a token, for a token), a Stripe Connect test connection
 // as the platform's Connect callback leaves it (the OAuth runs on Stripe's pages; go-live copies it to live), and the
 // custom domain verified with its certificate issued (no DNS or ACME in the stack). The live Amadeus connection is no
-// submission through the platform API because that needs FEATURE_OWN_AMADEUS, whose portal and admin pages change what
-// PAD-010's journey reads (a second region named after the test environment), and the Velexis live account and its
-// pool belong to the two platform admin journeys that hold them in turn (admin-amadeus-pool.e2e.ts, which counts its
-// offices exactly, and admin-live-office.e2e.ts since PAD-015: `holdVelexisLivePool` of support/seed.ts), so no
-// Velexis live office is used here either. goLive itself, the owner's MFA and step-up are real.
+// submission through the platform API: it is written as the platform worker applies verified own credentials (since
+// PFE-033 the stack turns FEATURE_OWN_AMADEUS on, so the portal shows it in the Suppliers page's section "Amadeus";
+// the fixture stays). The Velexis live account and its pool belong to the two platform admin journeys that hold them
+// in turn (admin-amadeus-pool.e2e.ts, which counts its offices exactly, and admin-live-office.e2e.ts since PAD-015:
+// `holdVelexisLivePool` of support/seed.ts), so no Velexis live office is used here either. goLive itself, the owner's
+// MFA and step-up are real.
 //
 // In the browser, the OTA's two hosts are its own origins: its sub-domain `<key>.ota.example.com` is mapped to the
 // preview on STOREFRONT_URL with Chromium's host-resolver rules (`hostResolverRules`; the preview allows the storefront

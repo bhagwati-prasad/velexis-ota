@@ -8,15 +8,17 @@
 // The roles' rights are the matrix of scope §1.2, written out below as this journey's own oracle (`MATRIX`), not read
 // from the portal's lib/roles.ts: a change of either one fails here until both agree. The stack turns the switches of
 // the settlements, the custom domains and the go-live on (tools/e2e/README.md, the stack), so the navigation has every
-// entry a role may get; Stripe Billing, own Amadeus credentials and own Stripe stay off, so no page offers their forms
-// to anyone. What each page offers to whom:
+// entry a role may get; since PFE-033 it turns own Amadeus credentials on too, so the Suppliers page has its section
+// "Amadeus"; Stripe Billing and own Stripe stay off, so no page offers their forms to anyone. What each page offers to
+// whom:
 //   overview        everyone: the OTA, its storefront and "Open console"; owners and admins also "Edit the OTA profile"
 //   settings        owners and admins: the profile form; the others the not-allowed page
 //   API keys        owners and admins: the create form; the others the not-allowed page
 //   domains         everyone: the Velexis address; owners and admins also "Add a custom domain"
 //   suppliers       owners, admins and finance: the section "Velexis" without a supplier name (PFE-032; the Amadeus
 //                   page before it); the live access request for owners, the note that an owner requests it for admins
-//                   and finance; the others the not-allowed page
+//                   and finance; the section "Amadeus" (PFE-033), the one part that names the supplier, with the own
+//                   credentials forms for owners and admins; the others the not-allowed page
 //   payments        the same rows: the card statement suffix form for owners and admins, a note for finance
 //   payout account  owners and finance: the account; finance with the note that only owners change it
 //   settlements     owners and finance
@@ -200,6 +202,20 @@ async function open(page: Page, path: string, title: string): Promise<void> {
 /** The main region of a page. */
 const main = (page: Page): Locator => page.getByRole("main");
 
+/**
+ * The text of a portal page's main region without its own-account sections (`[data-own-account]`, PFE-033): the
+ * section "Amadeus" names its supplier while FEATURE_OWN_AMADEUS is on, and nothing else of the Suppliers page does.
+ */
+async function textOutsideOwnAccounts(page: Page): Promise<string> {
+  return await main(page).evaluate((element) => {
+    const copy = element.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll("[data-own-account]").forEach((section) => {
+      section.remove();
+    });
+    return copy.textContent ?? "";
+  });
+}
+
 /** The not-allowed page of `role` (`NotAllowed`): its heading, the role named, and nothing of the page it replaces. */
 async function expectNotAllowed(page: Page, role: MemberRole): Promise<void> {
   await expect(main(page).getByRole("heading", { level: 1 })).toHaveText("You cannot open this page");
@@ -359,12 +375,21 @@ async function everyOtherPage(role: MemberRole): Promise<void> {
 
   // The connections, masked, for owners, admins and finance; their forms for owners and admins.
   // PFE-032: the Suppliers page (`/amadeus` redirects there); an OTA on Velexis supply has no settings form of its own,
-  // and only owners get the live access request.
+  // and only owners get the live access request. PFE-033: the stack turns FEATURE_OWN_AMADEUS on, so the section
+  // "Amadeus" is there, the one part of the page that names the supplier, with the own credentials forms for the roles
+  // that manage connections.
   await open(page, "/suppliers", "Suppliers");
   if (may(role, "viewConnections")) {
     await expect(main(page).getByRole("heading", { level: 1, name: "Suppliers" })).toBeVisible();
-    await expect(main(page).getByRole("region", { name: "Velexis" })).toBeVisible();
-    await expect(main(page)).not.toContainText(/amadeus/i);
+    const velexis = main(page).getByRole("region", { name: "Velexis" });
+    await expect(velexis).toBeVisible();
+    await expect(main(page).getByRole("region", { name: "Amadeus", exact: true })).toBeVisible();
+    await expect(velexis).not.toContainText(/amadeus/i);
+    expect(await textOutsideOwnAccounts(page)).not.toMatch(/amadeus/i);
+    await expectShownWhen(
+      main(page).getByRole("region", { name: "Your own Amadeus credentials: test environment" }),
+      may(role, "manageConnections"),
+    );
     // The stack turns the live switch on, so the section holds the live access request: owners only.
     await expectShownWhen(
       main(page).getByRole("button", { name: "Request live access" }),

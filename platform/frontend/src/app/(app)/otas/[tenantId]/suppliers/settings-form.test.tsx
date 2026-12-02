@@ -7,7 +7,7 @@ import { hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type * as ActionsModule from "@/app/(app)/otas/[tenantId]/amadeus/actions";
+import type * as ActionsModule from "@/app/(app)/otas/[tenantId]/suppliers/actions";
 
 // ---- Mocks: the request scope of Next.js and the configuration; the real API client talks to a mocked fetch ----
 
@@ -79,7 +79,7 @@ vi.mock("@/lib/config", () => ({ getConfig: () => settings }));
 
 /** The server action as the form calls it, counted: a form that is not sent must never reach it. */
 const actionCalls = vi.hoisted(() => ({ count: 0 }));
-vi.mock("@/app/(app)/otas/[tenantId]/amadeus/actions", async (importOriginal) => {
+vi.mock("@/app/(app)/otas/[tenantId]/suppliers/actions", async (importOriginal) => {
   const actual = await importOriginal<typeof ActionsModule>();
   return {
     ...actual,
@@ -94,13 +94,13 @@ import {
   saveAmadeusSettings,
   type AmadeusSettingsState,
   type AmadeusSettingsValues,
-} from "@/app/(app)/otas/[tenantId]/amadeus/actions";
+} from "@/app/(app)/otas/[tenantId]/suppliers/actions";
 import AmadeusPage from "@/app/(app)/otas/[tenantId]/suppliers/page";
 import {
   AUTOMATED_PROCESS_MAX,
   MONITORED_QUEUES_MAX,
   valuesOf,
-} from "@/app/(app)/otas/[tenantId]/amadeus/settings-form";
+} from "@/app/(app)/otas/[tenantId]/suppliers/settings-form";
 import OtaLayout from "@/app/(app)/otas/[tenantId]/layout";
 import { BFF_KEY_HEADER, END_USER_AGENT_HEADER, END_USER_IP_HEADER } from "@/lib/end-user";
 import type { TenantRole } from "@/lib/roles";
@@ -114,6 +114,7 @@ const PROBLEMS = STRINGS.problems;
 
 type Schemas = components["schemas"];
 type Tenant = Schemas["Tenant"];
+type Account = Schemas["Account"];
 type AmadeusConnection = Schemas["AmadeusConnection"];
 type UpdateAmadeusConnectionRequest = Schemas["UpdateAmadeusConnectionRequest"];
 type Environment = "test" | "live";
@@ -123,6 +124,7 @@ const FORWARDED_FOR = "198.51.100.23, 203.0.113.7";
 const USER_AGENT = "Mozilla/5.0 (PFE-018 test)";
 const TENANT_ID = "ten_01JA2Z7Q4M9R2T6V0X3Z8B1D5F";
 const TENANT_PATH = `/v1/tenants/${TENANT_ID}`;
+const ME_PATH = "/v1/me";
 const AMADEUS_PATH = `${TENANT_PATH}/amadeus-connections`;
 const TEST_PATH = `${AMADEUS_PATH}/test`;
 const LIVE_PATH = `${AMADEUS_PATH}/live`;
@@ -167,20 +169,61 @@ function tenant(overrides: Partial<Tenant> = {}): Tenant {
 }
 
 /**
- * The test connection on the Velexis account with two offices, a ticketing agreement, one automated process and one
- * monitored queue, at version 3.
+ * The signed-in owner, with the switch of the OTA's own Amadeus credentials on and the other milestone switches off:
+ * since PFE-033 the settings render in the section "Amadeus", which shows only while `features.ownAmadeus` is on.
+ */
+function account(): Account {
+  return {
+    id: "acc_01JA2Z5K8N3Q6S9V2X5Z8B1D4F",
+    email: "owner@example.com",
+    emailVerified: true,
+    fullName: "Ines Owner",
+    locale: "en",
+    timeZone: "UTC",
+    mfaEnabled: true,
+    mfaEnabledAt: daysFromStart(-5),
+    mfaEnrolmentRequired: false,
+    isPlatformAdmin: false,
+    createdAt: daysFromStart(-7),
+    version: 2,
+    memberships: [
+      {
+        membershipId: "stf_01JA2ZA1C5E9G3J7K2M6P0R4T8",
+        tenantId: TENANT_ID,
+        tenantKey: "acme",
+        tenantName: "Acme Travel",
+        tenantStatus: "active",
+        role: "owner",
+      },
+    ],
+    features: {
+      stripeBilling: false,
+      ownStripe: false,
+      settlements: false,
+      ownAmadeus: true,
+      customDomains: false,
+      liveSwitch: false,
+    },
+  };
+}
+
+/**
+ * The test connection of the OTA's own credentials with two offices, a ticketing agreement, one automated process and
+ * one monitored queue, at version 3. Since PFE-032 `listAmadeusConnections` answers own connections only, and
+ * `updateAmadeusConnection` refuses a Velexis one (PFE-033 lists an own connection here, where it listed the Velexis
+ * one before).
  */
 function testConnection(overrides: Partial<AmadeusConnection> = {}): AmadeusConnection {
   return {
     id: "sc_01JA2ZB9C3E7G1J5M9Q3S7V1X5",
     environment: "test",
-    credentialSource: "velexis",
+    credentialSource: "tenant",
     status: "active",
     officeIds: [NICE, NICE_2],
     defaultOfficeId: NICE,
     queuingOfficeId: NICE,
     ownerOfficeId: NICE_2,
-    clientId: null,
+    clientId: "pfe018-dummy-test-client-id",
     ticketingDefaults: {
       ticketingAgreement: { option: "DELAY_TO_CANCEL", delay: "2D" },
       automatedProcess: [{ code: "IMMEDIATE", queue: { number: "8", category: "0" }, officeId: NICE }],
@@ -269,14 +312,16 @@ async function updated(request: Request, connection: AmadeusConnection): Promise
 type Route = (request: Request) => Response | Promise<Response>;
 
 /**
- * Answers each call by `METHOD /path`: by default an active owner's OTA with its test connection, which saves any
- * settings. A new answer table is a new request, with nothing cached from the one before.
+ * Answers each call by `METHOD /path`: by default an active owner's OTA with its own test connection, which saves any
+ * settings, the switch of own Amadeus credentials on and the descriptor of the section "Amadeus" (PFE-033). A new
+ * answer table is a new request, with nothing cached from the one before.
  */
 function routes(overrides: Record<string, Route> = {}): void {
   requestScope.next();
   const table: Record<string, Route> = {
     [`GET ${TENANT_PATH}`]: () => json(tenant(), 200),
-    // getSuppliersPage (PFE-032): the OTA's Velexis supply.
+    [`GET ${ME_PATH}`]: () => json(account(), 200),
+    // getSuppliersPage (PFE-032): the OTA's Velexis supply, and the section "Amadeus" (PFE-033).
     [`GET ${TENANT_PATH}/suppliers`]: () =>
       json(
         {
@@ -287,7 +332,7 @@ function routes(overrides: Record<string, Route> = {}): void {
             ],
             liveAccess: "unavailable",
           },
-          ownAccounts: [],
+          ownAccounts: [{ supplierId: "amadeus", name: "Amadeus" }],
         },
         200,
       ),

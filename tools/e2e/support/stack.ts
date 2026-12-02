@@ -597,18 +597,24 @@ function otaStripeOverrides(name: "ota-api" | "ota-worker", context: StackContex
  *   DNS lookups go to STACK_DNS_RESOLVERS and so never leave the machine, and whose TLS probe finds no listener;
  * - settlements (PFE-027), so the portal's payments journey sets a payout account (`setPayoutAccount`). They need
  *   STRIPE_SECRET_KEY, which `platform/backend/.env.example` sets to a test-mode dummy; the monthly settlement run
- *   (05:00 UTC on the 3rd) would fail on it, and no journey waits for it.
+ *   (05:00 UTC on the 3rd) would fail on it, and no journey waits for it;
+ * - own Amadeus credentials (PFE-033), so the portal's Suppliers page shows its section "Amadeus" (`getSuppliersPage`
+ *   answers its descriptor, `getMe` the switch): the journeys with an own live or test connection keep their
+ *   assertions inside the section, and the others read the section "Velexis" as before. It adds no schedule and needs
+ *   no other setting; no journey submits own credentials (`submitAmadeusCredentials`): the journeys write their OTA's
+ *   own connection as the platform worker applies it, as fixtures (support/seed.ts, support/ota.ts). The switch stays
+ *   off at launch (PADR-0015; ADR-0030 item 21), so a stack with it off is the base's, whose portal-a11y run covers
+ *   that state (PFE-033's note of 2026-12-02).
  *
  * The other switches stay off: Stripe Billing would open a Stripe Checkout at `createTenant`, so it is on only in a stack
  * of E2E_STRIPE_BILLING=1 (the nightly `portal-stripe` step, `stripeBillingOverrides`), whose Checkout journey wants
- * exactly that; own Stripe needs Connect values the stack does not have; and own Amadeus credentials would add their
- * forms to the portal's Amadeus page, whose regions admin-amadeus-pool.e2e.ts reads by name (the live journeys write
- * their OTA's own live connection as a fixture instead, support/ota.ts).
+ * exactly that; and own Stripe needs Connect values the stack does not have.
  */
 export const PLATFORM_SWITCHES_ON = Object.freeze({
   FEATURE_LIVE_SWITCH: "true",
   FEATURE_CUSTOM_DOMAINS: "true",
   FEATURE_SETTLEMENTS: "true",
+  FEATURE_OWN_AMADEUS: "true",
 } as const);
 
 /**

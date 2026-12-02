@@ -11,12 +11,13 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 /**
- * The verification of submitted credentials (README §2 `/otas/[tenantId]/amadeus` and `/otas/[tenantId]/payments`, §5
- * polling; PADR-0010; flows/amadeus-connection.md §D, flows/stripe-payments-account.md §D; PF-52 AC2, PF-62 AC1): one
- * component for the OTA's own Amadeus credentials (PFE-023) and its own Stripe keys (PFE-024), since FIX-W40-PLATFORM
- * (lead decision (2h) of 2026-11-03) in place of PFE-023's `SubmissionStatus` and PFE-024's `KeysSubmissionStatus`,
- * with the same behaviour. The caller gives the submission (`submission`, its id and status), the read (`poll`: the
- * page's server action over `getCredentialSubmission`) and the words of its kind (`wording`).
+ * The verification of submitted credentials (README §2 `/otas/[tenantId]/suppliers`, its section "Amadeus" since
+ * PFE-033, and `/otas/[tenantId]/payments`, §5 polling; PADR-0010; flows/amadeus-connection.md §D,
+ * flows/stripe-payments-account.md §D; PF-52 AC2, PF-62 AC1): one component for the OTA's own Amadeus credentials
+ * (PFE-023) and its own Stripe keys (PFE-024), since FIX-W40-PLATFORM (lead decision (2h) of 2026-11-03) in place of
+ * PFE-023's `SubmissionStatus` and PFE-024's `KeysSubmissionStatus`, with the same behaviour. The caller gives the
+ * submission (`submission`, its id and status), the read (`poll`: the page's server action over
+ * `getCredentialSubmission`) and the words of its kind (`wording`).
  *
  * It starts from the submission the page or the form has (`pending`, `verifying`, or a `failed` one the page found)
  * and reads it with `poll` every 2 seconds, one read at a time, until it is final: `applied` (the connection uses the

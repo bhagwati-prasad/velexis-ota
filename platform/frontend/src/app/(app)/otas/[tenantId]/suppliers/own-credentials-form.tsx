@@ -11,7 +11,7 @@ import {
   type OwnCredentialsState,
   type OwnCredentialsValues,
   type SubmissionView,
-} from "@/app/(app)/otas/[tenantId]/amadeus/actions";
+} from "@/app/(app)/otas/[tenantId]/suppliers/actions";
 import { FormErrorSummary, type FormErrorItem } from "@/components/form-error-summary";
 import { FormField } from "@/components/form-field";
 import { useStepUpAction } from "@/components/step-up-dialog";
@@ -23,15 +23,16 @@ import { OWN_CREDENTIALS_STRINGS, SUBMISSION_STRINGS } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 /**
- * "Use my own Amadeus credentials" for one environment (README §2 `/otas/[tenantId]/amadeus`; flows/amadeus-connection.md
- * §D; PF-52 AC1), for owners and admins while `features.ownAmadeus` is on: the client id, the client secret, the office
- * ids (one per line) and the default, queuing and owner offices, offered as selects of the office ids typed (the
- * queuing and owner office default to the default office). `submitOwnCredentials` checks the form and calls
- * `submitAmadeusCredentials`, which needs a TOTP step-up: `useStepUpAction` opens `StepUpDialog` on `REAUTH_REQUIRED`
- * and sends the same form again after the code. The accepted submission is then followed by `SubmissionStatus`
- * (`components/submission-status.tsx`, with `getSubmissionStatus` and the Amadeus words), which polls it until Amadeus
- * accepted or refused the credentials; the connection keeps working as it did until then. A
- * submission the page found (`pendingSubmission`: open, or failed) is followed the same way.
+ * "Use my own Amadeus credentials" for one environment (README §2 `/otas/[tenantId]/suppliers`, the section "Amadeus";
+ * flows/amadeus-connection.md §D; PF-52 AC1), for owners and admins while `features.ownAmadeus` is on (and the page
+ * shows the section, PFE-033): the client id, the client secret, the office ids (one per line) and the default, queuing
+ * and owner offices, offered as selects of the office ids typed (the queuing and owner office default to the default
+ * office). `submitOwnCredentials` checks the form and calls `submitAmadeusCredentials`, which needs a TOTP step-up:
+ * `useStepUpAction` opens `StepUpDialog` on `REAUTH_REQUIRED` and sends the same form again after the code. The
+ * accepted submission is then followed by `SubmissionStatus` (`components/submission-status.tsx`, with
+ * `getSubmissionStatus` and the Amadeus words), which polls it until Amadeus accepted or refused the credentials; the
+ * connection keeps working as it did until then. A submission the page found (`pendingSubmission`: open, or failed) is
+ * followed the same way.
  *
  * **The client secret** is a password field whose value only the browser holds: it is not a controlled field (React
  * would copy a controlled value into the `value` attribute), the action never returns it, it is never rendered, and it
@@ -229,9 +230,9 @@ export function OwnCredentialsForm({
       className="grid content-start gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-xs"
     >
       <div className="grid gap-1">
-        <h2 id={titleId} className="text-lg font-semibold tracking-tight">
+        <h3 id={titleId} className="text-lg font-semibold tracking-tight">
           {STRINGS.title(environment)}
-        </h2>
+        </h3>
         <p className="text-sm text-muted-foreground">{intro}</p>
       </div>
 

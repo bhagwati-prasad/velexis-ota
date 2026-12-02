@@ -280,13 +280,13 @@
     {
       "route": "/otas/[tenantId]/suppliers",
       "title": "Suppliers",
-      "purpose": "Since PFE-032: the section Velexis (one state per environment and the supply ids, never a supplier name, office id or host) with the live access request, then the OTA's own connections, their settings and own credentials",
+      "purpose": "Since PFE-032: the section Velexis (one state per environment and the supply ids, never a supplier name, office id or host) with the live access request; since PFE-033, while FEATURE_OWN_AMADEUS is on, the section Amadeus with the OTA's own connections, their settings and own credentials (off at launch: then the section Velexis alone)",
       "code": "platform/frontend/src/app/(app)/otas/[tenantId]/suppliers/page.tsx"
     },
     {
       "route": "/otas/[tenantId]/amadeus",
       "title": "Amadeus (redirect)",
-      "purpose": "Since PFE-032 redirects to /otas/[tenantId]/suppliers; its forms and actions stay in this folder until PFE-033",
+      "purpose": "Since PFE-032 redirects to /otas/[tenantId]/suppliers; since PFE-033 its forms and actions are in suppliers/",
       "code": "platform/frontend/src/app/(app)/otas/[tenantId]/amadeus/page.tsx"
     },
     {

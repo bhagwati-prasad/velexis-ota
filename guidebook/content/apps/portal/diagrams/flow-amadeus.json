@@ -2,7 +2,7 @@
   "id": "flow-amadeus",
   "type": "flow",
   "title": "Suppliers page: Velexis supply, live access, own connections",
-  "caption": "PF-50 to PF-53; since PFE-032 the Suppliers page (/amadeus redirects to it). Owners and admins change an own connection; finance reads; only owners request live access.",
+  "caption": "PF-50 to PF-53; since PFE-032 the Suppliers page (/amadeus redirects to it), since PFE-033 with the section Amadeus while FEATURE_OWN_AMADEUS is on. Owners and admins change an own connection; finance reads; only owners request live access.",
   "steps": [
     {
       "title": "Read the section Velexis",
@@ -15,7 +15,7 @@
     {
       "title": "Settings of an own connection",
       "actor": "Owner",
-      "body": "Only for an OTA with its own Amadeus connection (since PFE-032 `listAmadeusConnections` lists no Velexis one): change the default/queuing/owner office, the ticketing agreement and delay, automated processes (≤31) and monitored queues (≤20), **Save**.",
+      "body": "Only for an OTA with its own Amadeus connection (since PFE-032 `listAmadeusConnections` lists no Velexis one), in the section **Amadeus**, which shows only while `FEATURE_OWN_AMADEUS` is on (PFE-033): change the default/queuing/owner office, the ticketing agreement and delay, automated processes (≤31) and monitored queues (≤20), **Save**.",
       "expect": "\"saved\" with the new version; `supplier_connections.ticketing_defaults`/`monitored_queues` and `version` change. A stale tab gets PRECONDITION_FAILED with \"Reload the page\". An OTA on Velexis supply has no card and no form (`PATCH` on its connection answers `404`)."
     },
     {
@@ -27,7 +27,7 @@
     {
       "title": "Own credentials",
       "actor": "Owner",
-      "body": "With `FEATURE_OWN_AMADEUS` on: **Use my own Amadeus credentials**, client id, secret, office ids; step-up.",
+      "body": "With `FEATURE_OWN_AMADEUS` on, in the section **Amadeus** (PFE-033): **Use my own Amadeus credentials**, client id, secret, office ids; step-up.",
       "expect": "202 then \"being verified\"; `credential_submissions` row; final applied/failed in words; secret field emptied."
     }
   ]
