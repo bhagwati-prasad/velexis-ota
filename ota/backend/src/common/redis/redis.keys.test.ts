@@ -44,6 +44,7 @@ const SAMPLES: Readonly<Record<RedisKeyBuilderName, readonly unknown[]>> = {
   supplier: ["pkfare", "test"],
   supplySource: [SUPPLY_SOURCE_ID],
   supplyId: [SUPPLY_ID],
+  supplyRules: [TENANT_ID, "test"],
   supplierAccount: [SUPPLIER_ACCOUNT_ID],
   amadeusAccount: [AMADEUS_ACCOUNT_ID],
   amadeusToken: [AMADEUS_ACCOUNT_ID, "live", 1799],
@@ -86,6 +87,8 @@ const EXPECTED: Readonly<Record<RedisKeyBuilderName, Omit<RedisKey, "key"> & { r
   supplier: { key: "supplier:pkfare:test", ttlSeconds: 60, kind: "shared" },
   supplySource: { key: `supply:src:${SUPPLY_SOURCE_ID}`, ttlSeconds: 60, kind: "shared" },
   supplyId: { key: `supply:id:${SUPPLY_ID}`, ttlSeconds: 60, kind: "shared" },
+  // PBE-088: Velexis's supply rules of one tenant and environment, 60 s.
+  supplyRules: { key: `supply:rules:${TENANT_ID}:test`, ttlSeconds: 60, kind: "shared" },
   supplierAccount: { key: `supplier:acct:${SUPPLIER_ACCOUNT_ID}`, ttlSeconds: 60, kind: "credential" },
   amadeusAccount: { key: `amadeus:acct:${AMADEUS_ACCOUNT_ID}`, ttlSeconds: 60, kind: "credential" },
   amadeusToken: { key: `amadeus:token:${AMADEUS_ACCOUNT_ID}:live`, ttlSeconds: 1739, kind: "credential" },
@@ -287,6 +290,31 @@ describe("redisKeys", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
+  it("[PBE-088 AC2] builds supply:rules:<tenantId>:<env> for 60 s, one key per tenant and environment, and refuses other parts", () => {
+    expect(redisKeys.supplyRules.pattern).toBe("supply:rules:<tenantId>:<env>");
+    expect({ ...redisKeys.supplyRules(TENANT_ID, "live") }).toEqual({
+      key: `supply:rules:${TENANT_ID}:live`,
+      ttlSeconds: 60,
+      kind: "shared",
+    });
+    const keys = [
+      redisKeys.supplyRules(TENANT_ID, "test").key,
+      redisKeys.supplyRules(TENANT_ID, "live").key,
+      redisKeys.supplyRules(OTHER_TENANT_ID, "test").key,
+      redisKeys.connSupply(TENANT_ID, "test").key,
+      redisKeys.supplySource(SUPPLY_SOURCE_ID).key,
+      redisKeys.supplyId(SUPPLY_ID).key,
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(() => redisKeys.supplyRules(ACCOUNT_ID, "test")).toThrow(
+      /redisKeys\.supplyRules: tenantId must be a tenant id/,
+    );
+    expect(() => redisKeys.supplyRules(`${TENANT_ID}:x`, "test")).toThrow(/tenantId must be a tenant id/);
+    expect(() => redisKeys.supplyRules(TENANT_ID, "prod" as never)).toThrow(
+      /redisKeys\.supplyRules: env must be one of test, live/,
+    );
+  });
+
   it("keeps the tenants and environments of tenant data apart", () => {
     const keys = [
       redisKeys.sf(TENANT_ID, "test", "en").key,
@@ -382,6 +410,35 @@ describe("redisKeys", () => {
 });
 
 describe("redisKeyPatterns", () => {
+  it("[PBE-088 AC2] matches the cached Velexis supply rules of every tenant and environment, and rebuilds only their keys", () => {
+    const pattern = redisKeyPatterns.supplyRulesOfEveryTenant();
+
+    expect(pattern.match).toBe("supply:rules:*");
+    for (const [tenantId, env] of [
+      [TENANT_ID, "test"],
+      [TENANT_ID, "live"],
+      [OTHER_TENANT_ID, "live"],
+    ] as const) {
+      expect(pattern.keyOf(redisKeys.supplyRules(tenantId, env).key)).toEqual(
+        redisKeys.supplyRules(tenantId, env),
+      );
+    }
+    for (const name of [
+      redisKeys.supplySource(SUPPLY_SOURCE_ID).key,
+      redisKeys.supplyId(SUPPLY_ID).key,
+      redisKeys.connSupply(TENANT_ID, "test").key,
+      `supply:rules:${TENANT_ID}`,
+      `supply:rules:${TENANT_ID}:test:extra`,
+      `supply:rules:${TENANT_ID}:prod`,
+      `supply:rules:ten_x:test`,
+      `supply:rules:*`,
+      `supply:rules:`,
+    ]) {
+      expect([name, pattern.keyOf(name)]).toEqual([name, undefined]);
+    }
+    expect(Object.isFrozen(pattern)).toBe(true);
+  });
+
   it("matches the cached memberships of one account and rebuilds only the keys of the member builder [OBE-012]", () => {
     const pattern = redisKeyPatterns.membersOfAccount(ACCOUNT_ID);
 

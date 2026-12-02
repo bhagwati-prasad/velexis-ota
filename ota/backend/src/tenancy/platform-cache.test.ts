@@ -8,12 +8,20 @@
 // also the tenant's `conn:supply:` keys of both environments, none deletes a key of another tenant, supplier,
 // environment, source or account, no other event deletes a key of the registry, and no event deletes a `supply:id:`
 // key.
+//
+// The cached Velexis supply rules (PBE-088): `supply:rules:<tenantId>:<env>` for 60 s, an empty list included, and the
+// `supply_rule` event's pattern `supply:rules:*`, whose keys of every tenant `invalidate` deletes by SCAN.
 import { INVALIDATION_TYPES, type InvalidationEvent, type InvalidationType } from "@velexis/api-types/jobs";
 import type { Redis } from "ioredis";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
 import { redisKeys } from "../common/redis/redis.keys";
-import { PLATFORM_CACHE_FORMAT, PlatformCache, invalidatedKeys } from "./platform-cache";
+import {
+  PLATFORM_CACHE_FORMAT,
+  PlatformCache,
+  invalidatedKeys,
+  parseVelexisSupplyRules,
+} from "./platform-cache";
 import type { PlatformReadRepository } from "./platform-read.repository";
 
 const ALPHA = "ten_01M4T9E68084G7ZWYRD6Z1RV0W";
@@ -149,6 +157,8 @@ const SUPPLIER_ACCOUNT = "sac_01M4TABZ2A3B4C5D6E7F8G9H0J";
 const OTHER_SUPPLIER_ACCOUNT = "sac_01M4TABZ2A3B4C5D6E7F8G9H0K";
 const SUPPLY_ID = "sup_7K3QX9M2V8TB4N6H";
 const SUPPLY_RULE = "rul_01M4TAC3D4E5F6G7H8J9K0M1N2";
+/** The `MATCH` glob of the cached Velexis supply rules of every tenant (PBE-088). */
+const SUPPLY_RULES_GLOB = "supply:rules:*";
 
 /** One event of every type, typed by the type, so a new type does not compile until it is listed here. */
 const EVENT_OF: { readonly [T in InvalidationType]: Extract<InvalidationEvent, { type: T }> } = {
@@ -269,8 +279,13 @@ describe("invalidatedKeys: the supply registry (X-061)", () => {
         keys.filter(({ key }) => key.startsWith("supply:id:")),
         type,
       ).toEqual([]);
+      // PBE-088 (ruling T, by design): the `supply_rule` event's pattern of the cached rules, `supply:rules:*`, is the one
+      // pattern under `supply:`; the checks below still prove it reaches no supply id.
       expect(
-        patterns.filter(({ match }) => match.startsWith("supply:") || match.startsWith("*")),
+        patterns.filter(
+          ({ match }) =>
+            (match.startsWith("supply:") && match !== SUPPLY_RULES_GLOB) || match.startsWith("*"),
+        ),
         type,
       ).toEqual([]);
       // Whatever its text, no pattern matches a supply id's key or claims it as one of its keys.
@@ -314,30 +329,168 @@ describe("invalidatedKeys: the supply registry (X-061)", () => {
   });
 });
 
-// ---- A supply rule (PBE-089) --------------------------------------------------------------------------------------
+// ---- A supply rule (PBE-089, PBE-088) -----------------------------------------------------------------------------
+// PBE-088 replaces PBE-089's two cases by design (ruling T; the block's note of 2026-12-01): the `supply_rule` case
+// deleted nothing until PBE-088 added the rules' key; now it deletes the cached rules of every tenant.
 
-describe("invalidatedKeys: a Velexis supply rule (PBE-089)", () => {
-  it("[PBE-089] deletes no key and no pattern: no key of the OTA backend holds a Velexis rule before PBE-088", () => {
-    expect(invalidatedKeys(EVENT_OF.supply_rule)).toEqual({ keys: [], patterns: [] });
+/** The cached Velexis supply rules of alpha in both environments and of beta in `live`. */
+function supplyRuleKeys() {
+  return {
+    alphaTest: redisKeys.supplyRules(ALPHA, "test").key,
+    alphaLive: redisKeys.supplyRules(ALPHA, "live").key,
+    betaLive: redisKeys.supplyRules(BETA, "live").key,
+  };
+}
+
+describe("invalidatedKeys: a Velexis supply rule (PBE-088)", () => {
+  it("[PBE-088 AC2] answers the pattern of every tenant's cached rules, and no exact key", () => {
+    const { keys, patterns } = invalidatedKeys(EVENT_OF.supply_rule);
+    expect(keys).toEqual([]);
+    expect(patterns.map(({ match }) => match)).toEqual([SUPPLY_RULES_GLOB]);
+    const [pattern] = patterns;
+    for (const key of Object.values(supplyRuleKeys())) {
+      expect(pattern?.keyOf(key)?.key).toBe(key);
+      expect(globMatches(SUPPLY_RULES_GLOB, key)).toBe(true);
+    }
+    // Nothing else of the registry: no source, supply id, supply row or supplier.
+    for (const key of Object.values(supplyRegistryKeys())) {
+      expect([key, pattern?.keyOf(key)]).toEqual([key, undefined]);
+      expect([key, globMatches(SUPPLY_RULES_GLOB, key)]).toEqual([key, false]);
+    }
   });
 
-  it("[PBE-089] leaves every entry of the cache in Redis on invalidate, and counts the invalidation", async () => {
+  it("[PBE-088 AC2] no other event reaches the cached rules", () => {
+    const ruleKeys = Object.values(supplyRuleKeys());
+    for (const type of INVALIDATION_TYPES.filter((candidate) => candidate !== "supply_rule")) {
+      const { keys, patterns } = invalidatedKeys(EVENT_OF[type]);
+      expect(
+        keys.filter(({ key }) => ruleKeys.includes(key)),
+        type,
+      ).toEqual([]);
+      expect(
+        patterns.filter((pattern) =>
+          ruleKeys.some((key) => globMatches(pattern.match, key) || pattern.keyOf(key) !== undefined),
+        ),
+        type,
+      ).toEqual([]);
+    }
+  });
+
+  it("[PBE-088 AC2] deletes the cached rules of every tenant and environment by SCAN on invalidate, and nothing else", async () => {
     const registry = supplyRegistryKeys();
-    const entries: Record<string, string> = {
+    const rules = supplyRuleKeys();
+    const others: Record<string, string> = {
       ...storefrontEntries(ALPHA),
       ...Object.fromEntries(Object.values(registry).map((key) => [key, "{}"])),
       [redisKeys.tenant(ALPHA).key]: "{}",
       [redisKeys.host(HOST).key]: cachedTenantId(ALPHA),
       [redisKeys.conn("amadeus", ALPHA, "test").key]: "{}",
     };
-    const { cache, store, platform } = harness(entries, () => Promise.resolve(ALPHA));
+    const entries = { ...others, ...Object.fromEntries(Object.values(rules).map((key) => [key, "[]"])) };
+    const { redis, store } = memoryRedis(entries);
+    const platform = { storefrontDomainTenantId: vi.fn(() => Promise.resolve(ALPHA)) };
+    const cache = new PlatformCache(
+      redis as unknown as Redis,
+      platform as unknown as PlatformReadRepository,
+      { setContext: vi.fn(), warn: vi.fn() } as unknown as PinoLogger,
+    );
     const before = cache.invalidationGeneration();
 
-    expect(await cache.invalidate(EVENT_OF.supply_rule)).toBe(0);
+    expect(await cache.invalidate(EVENT_OF.supply_rule)).toBe(3);
 
-    expect([...store.keys()].sort()).toEqual(Object.keys(entries).sort());
+    expect([...store.keys()].sort()).toEqual(Object.keys(others).sort());
+    expect(redis.scan).toHaveBeenCalledWith("0", "MATCH", SUPPLY_RULES_GLOB, "COUNT", 200);
+    expect(redis.del).toHaveBeenCalledWith(...Object.values(rules));
     expect(platform.storefrontDomainTenantId).not.toHaveBeenCalled();
     expect(cache.invalidationGeneration()).toBe(before + 1);
+  });
+});
+
+// The reader of Velexis's supply rules (PBE-088 step 3): one entry per tenant and environment for 60 s, an empty list
+// cached too, the rows as the repository answers them.
+describe("PlatformCache.velexisSupplyRules (PBE-088)", () => {
+  const RULE = Object.freeze({
+    id: SUPPLY_RULE,
+    version: 2,
+    hook: "pre-action",
+    conditions: { origins: ["MAD"] },
+    effect: { exclude_source: {} },
+    priority: 100,
+    activeFrom: "2026-12-01T00:00:00.000Z",
+    activeUntil: null,
+    sources: [{ role: "condition", supplySourceId: SOURCE }],
+  });
+
+  function rulesHarness(entries: Readonly<Record<string, string>> = {}, rows: readonly unknown[] = [RULE]) {
+    const { redis, store } = memoryRedis(entries);
+    const platform = { velexisSupplyRules: vi.fn(() => Promise.resolve(rows)) };
+    const cache = new PlatformCache(
+      redis as unknown as Redis,
+      platform as unknown as PlatformReadRepository,
+      { setContext: vi.fn(), warn: vi.fn() } as unknown as PinoLogger,
+    );
+    return { cache, store, redis, platform };
+  }
+
+  it("[PBE-088] reads a miss through the repository and keeps it 60 s under supply:rules:<tenantId>:<env>", async () => {
+    const { cache, store, redis, platform } = rulesHarness();
+    const key = redisKeys.supplyRules(ALPHA, "live").key;
+
+    expect(await cache.velexisSupplyRules(ALPHA, "live")).toEqual([RULE]);
+    expect(platform.velexisSupplyRules).toHaveBeenCalledWith(ALPHA, "live");
+    expect(redis.set).toHaveBeenCalledWith(
+      key,
+      JSON.stringify({ v: PLATFORM_CACHE_FORMAT, value: [RULE] }),
+      "EX",
+      60,
+    );
+    expect([...store.keys()]).toEqual([key]);
+
+    // A hit: the repository is not asked again, and the other environment and tenant have their own entries.
+    expect(await cache.velexisSupplyRules(ALPHA, "live")).toEqual([RULE]);
+    expect(platform.velexisSupplyRules).toHaveBeenCalledTimes(1);
+    await cache.velexisSupplyRules(ALPHA, "test");
+    await cache.velexisSupplyRules(BETA, "live");
+    expect(platform.velexisSupplyRules).toHaveBeenCalledTimes(3);
+  });
+
+  it("[PBE-088] caches an empty list: no rule applies until the next supply_rule event or the 60 s", async () => {
+    const { cache, store, platform } = rulesHarness({}, []);
+
+    expect(await cache.velexisSupplyRules(ALPHA, "test")).toEqual([]);
+    expect(await cache.velexisSupplyRules(ALPHA, "test")).toEqual([]);
+    expect(platform.velexisSupplyRules).toHaveBeenCalledTimes(1);
+    expect(store.get(redisKeys.supplyRules(ALPHA, "test").key)).toBe(
+      JSON.stringify({ v: PLATFORM_CACHE_FORMAT, value: [] }),
+    );
+  });
+
+  it("[PBE-088] reads an entry that does not parse as a miss and replaces it", async () => {
+    const key = redisKeys.supplyRules(ALPHA, "test").key;
+    const { sources: _sources, ...withoutSources } = RULE;
+    const { cache, store, platform } = rulesHarness({
+      [key]: JSON.stringify({ v: PLATFORM_CACHE_FORMAT, value: [withoutSources] }),
+    });
+
+    expect(await cache.velexisSupplyRules(ALPHA, "test")).toEqual([RULE]);
+    expect(platform.velexisSupplyRules).toHaveBeenCalledTimes(1);
+    expect(store.get(key)).toBe(JSON.stringify({ v: PLATFORM_CACHE_FORMAT, value: [RULE] }));
+  });
+
+  it("[PBE-088] parses a cached list only when every rule has its shape", () => {
+    expect(parseVelexisSupplyRules([])).toEqual([]);
+    expect(parseVelexisSupplyRules([RULE])).toEqual([RULE]);
+    for (const broken of [
+      { ...RULE, version: "2" },
+      { ...RULE, conditions: [] },
+      { ...RULE, effect: null },
+      { ...RULE, activeFrom: 1 },
+      { ...RULE, sources: [{ role: "condition" }] },
+      { ...RULE, sources: "ssr" },
+    ]) {
+      expect(parseVelexisSupplyRules([RULE, broken])).toBeUndefined();
+    }
+    expect(parseVelexisSupplyRules({})).toBeUndefined();
   });
 });
 

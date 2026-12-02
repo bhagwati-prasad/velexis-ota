@@ -59,6 +59,16 @@
 // `supplier_account` event deletes `supplier:acct:` only, so a `supply:src:` entry read before its source's account
 // exists keeps `supplierAccountId: null` until its 60 s run out (OBE-146's review; OBE-177's block holds the fix).
 //
+// Velexis's supply rules (PBE-088): `supply:rules:<tenantId>:<env>` holds the rules of one environment that apply to one
+// tenant, as `PlatformReadRepository.velexisSupplyRules` reads them (each with the sources of its current version), for
+// 60 s; an empty list (no rule applies) is cached too, since a new or switched rule publishes its event. A
+// `supply_rule` event names the rule, not the tenants or environments it applies to, so `invalidatedKeys` answers the
+// pattern `supply:rules:*` and `invalidate` deletes the keys of every tenant by SCAN in steps, as the `account` case's
+// pattern, never by KEYS. The rows are cached as the platform stored them; the reader of src/supply/rules/ turns them
+// into rules with the parser of OBE-189. OBE-146's keys and readers stay as they are. Proposed (lead), made after the
+// owner's go for wave 78 and named in the wave's report, where the owner may change it: the reader's name, caching an
+// empty list, and the cached shape.
+//
 // A `domain` invalidation also drops the storefront.get entries of the host's tenant, `t:<tenantId>:<env>:sf:*` of
 // both environments (lead decision (2g) of 2026-10-31, second batch, FIX-W38-OTA): they name the tenant's storefront
 // hosts, the primary one and the servable custom domains (storefront/storefront.service.ts), and live 5 minutes. The
@@ -114,6 +124,7 @@ import {
   type PlatformSupply,
   type PlatformSupplyIdSource,
   type PlatformSupplyRow,
+  type PlatformSupplyRule,
   type PlatformSupplySource,
   type PlatformTenant,
 } from "./platform-read.types";
@@ -152,8 +163,9 @@ const only = (...keys: RedisKey[]): InvalidatedKeys => ({ keys, patterns: [] });
  * features exist); the feature that caches plan rows adds its key here. A `domain` event's storefront.get entries
  * depend on the host's tenant, which `PlatformCache.invalidate` resolves first (see the file header). The supply
  * registry's events (X-061) delete the one key of their row, and `connection` also the tenant's `conn:supply:` keys of
- * both environments; `supply:id:` is never invalidated (see the file header). `supply_rule` (PBE-089) deletes nothing
- * yet: no key holds a Velexis supply rule before PBE-088 adds the rules' key and its reader.
+ * both environments; `supply:id:` is never invalidated (see the file header). `supply_rule` (PBE-089) deletes the
+ * cached Velexis supply rules of every tenant and environment (PBE-088), by their pattern: the event names a rule, not
+ * the tenants it applies to.
  */
 export function invalidatedKeys(event: InvalidationEvent): InvalidatedKeys {
   switch (event.type) {
@@ -186,9 +198,9 @@ export function invalidatedKeys(event: InvalidationEvent): InvalidatedKeys {
     case "supply_source":
       return only(redisKeys.supplySource(event.id));
     case "supply_rule":
-      // PBE-089: a Velexis supply rule changed. No key of this backend holds a rule yet, so nothing is deleted, as for
-      // `plan`; PBE-088 adds the key of a tenant's Velexis rules with its reader and maps this event to it.
-      return only();
+      // PBE-089's event of a created, changed or switched Velexis supply rule: the rules of every tenant, scanned by
+      // `invalidate` (PBE-088).
+      return { keys: [], patterns: [redisKeyPatterns.supplyRulesOfEveryTenant()] };
   }
 }
 
@@ -462,6 +474,65 @@ export const parseSupplyIdSource: CacheParser<PlatformSupplyIdSource> = (value) 
   return Object.freeze({ supplyId, supplySourceId, current });
 };
 
+/** One cached source of a rule, or `undefined`. */
+function parseRuleSource(value: unknown): PlatformSupplyRule["sources"][number] | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const { role, supplySourceId } = value;
+  return typeof role === "string" && typeof supplySourceId === "string"
+    ? Object.freeze({ role, supplySourceId })
+    : undefined;
+}
+
+/** One cached `PlatformSupplyRule`, or `undefined`: the conditions and the effect stay as stored (JSON objects). */
+function parseVelexisSupplyRule(value: unknown): PlatformSupplyRule | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const { id, version, hook, conditions, effect, priority, activeFrom, activeUntil, sources } = value;
+  if (
+    typeof id !== "string" ||
+    !Number.isSafeInteger(version) ||
+    typeof hook !== "string" ||
+    !isRecord(conditions) ||
+    !isRecord(effect) ||
+    !Number.isSafeInteger(priority) ||
+    !nullableString(activeFrom) ||
+    !nullableString(activeUntil) ||
+    !Array.isArray(sources)
+  ) {
+    return undefined;
+  }
+  const parsed = (sources as readonly unknown[]).map(parseRuleSource);
+  if (parsed.some((source) => source === undefined)) {
+    return undefined;
+  }
+  return Object.freeze({
+    id,
+    version: version as number,
+    hook,
+    conditions,
+    effect,
+    priority: priority as number,
+    activeFrom,
+    activeUntil,
+    sources: Object.freeze(parsed as PlatformSupplyRule["sources"][number][]),
+  });
+}
+
+/**
+ * A cached list of Velexis supply rules (`supply:rules:<tenantId>:<env>`), an empty list included; one rule that does
+ * not parse makes the entry a miss.
+ */
+export const parseVelexisSupplyRules: CacheParser<readonly PlatformSupplyRule[]> = (value) => {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const rules = (value as readonly unknown[]).map(parseVelexisSupplyRule);
+  return rules.some((rule) => rule === undefined) ? undefined : Object.freeze(rules as PlatformSupplyRule[]);
+};
+
 /**
  * `source` when it is the source `row` names and of the row's supplier, environment, credential source and owner (a
  * Velexis source has none), else `null`: nothing of another tenant or environment serves the row.
@@ -654,6 +725,23 @@ export class PlatformCache {
       () => this.platform.supplySourceOfId(supplyId),
       parseSupplyIdSource,
     );
+  }
+
+  /**
+   * Velexis's supply rules of `environment` that apply to `tenantId` (`supply:rules:<tenantId>:<env>`, PBE-088), each
+   * with the sources of its current version, as the platform stored them; an empty list is cached too (see the file
+   * header).
+   */
+  async velexisSupplyRules(
+    tenantId: string,
+    environment: KeyEnvironment,
+  ): Promise<readonly PlatformSupplyRule[]> {
+    const rules = await this.readThrough(
+      keyOf(() => redisKeys.supplyRules(tenantId, environment)),
+      () => this.platform.velexisSupplyRules(tenantId, environment),
+      parseVelexisSupplyRules,
+    );
+    return rules ?? [];
   }
 
   /**

@@ -370,3 +370,129 @@ describe("PlatformReadRepository: the reads of the supply registry (OBE-146)", (
     expect(fake.queries).toEqual([]);
   });
 });
+
+describe("PlatformReadRepository.velexisSupplyRules (PBE-088)", () => {
+  const RULE_ID = "rul_01M4TAC3D4E5F6G7H8J9K0M1N2";
+  const OTHER_RULE_ID = "rul_01M4TAC3D4E5F6G7H8J9K0M1N3";
+  const SOURCE_A = newId("ssr");
+  const SOURCE_B = newId("ssr");
+
+  /** A pool whose rule select answers `rows`; every other statement answers no row. */
+  function rulesPool(rows: readonly Record<string, unknown>[]) {
+    const queries: RecordedQuery[] = [];
+    const client = {
+      query: (text: string, parameters: readonly unknown[] = []) => {
+        const sql = text.replace(/\s+/g, " ").trim();
+        queries.push({ sql, parameters });
+        const result = sql.includes('from "platform"."supply_rules"') ? rows : [];
+        return Promise.resolve({ command: "SELECT", rowCount: result.length, rows: result });
+      },
+      release: vi.fn(),
+    };
+    const pool = {
+      connect: vi.fn(() => Promise.resolve(client)),
+      end: () => Promise.resolve(),
+    } as unknown as Pool;
+    return { pool, queries };
+  }
+
+  const row = (overrides: Record<string, unknown>): Record<string, unknown> => ({
+    id: RULE_ID,
+    version: 3,
+    hook: "pre-action",
+    conditions: { origins: ["MAD"] },
+    effect: { exclude_source: {} },
+    priority: 10,
+    active_from: new Date("2026-12-01T08:00:00.000Z"),
+    active_until: null,
+    role: "condition",
+    supply_source_id: SOURCE_A,
+    ...overrides,
+  });
+
+  it("[PBE-088] reads the rules that are on, of the environment, for every OTA or naming the tenant, with the sources of the current version, in one statement", async () => {
+    const fake = rulesPool([]);
+    const repository = new PlatformReadRepository(createPlatformDb(fake.pool));
+
+    await expect(repository.velexisSupplyRules(TENANT_ID, "live")).resolves.toEqual([]);
+    expect(fake.queries).toEqual([
+      { sql: START_READ_ONLY, parameters: [] },
+      { sql: SET_STATEMENT_TIMEOUT, parameters: [String(PLATFORM_READ_STATEMENT_TIMEOUT_MS)] },
+      {
+        sql:
+          'select "r"."id", "r"."version", "r"."hook", "r"."conditions", "r"."effect", "r"."priority", "r"."active_from", "r"."active_until", "s"."role", "s"."supply_source_id" ' +
+          'from "platform"."supply_rules" as "r" ' +
+          'left join "platform"."supply_rule_sources" as "s" on "s"."supply_rule_id" = "r"."id" and "s"."version" = "r"."version" ' +
+          'where "r"."environment" = $1 and "r"."state" = $2 and ("r"."all_tenants" = $3 or exists (' +
+          'select "t"."tenant_id" from "platform"."supply_rule_tenants" as "t" ' +
+          'where "t"."supply_rule_id" = "r"."id" and "t"."version" = "r"."version" and "t"."tenant_id" = $4)) ' +
+          'order by "r"."priority", "r"."id", "s"."role", "s"."supply_source_id"',
+        parameters: ["live", "on", true, TENANT_ID],
+      },
+      { sql: "commit", parameters: [] },
+    ]);
+    // Never the versions (who wrote them, when and why), and never the other OTAs a rule names.
+    expect(fake.queries.map((query) => query.sql).join(" ")).not.toMatch(
+      /supply_rule_versions|reason|updated_by/,
+    );
+  });
+
+  it("[PBE-088] groups the joined rows into one rule each, in the statement's order, with its sources", async () => {
+    const fake = rulesPool([
+      row({}),
+      row({ role: "preferred", supply_source_id: SOURCE_B, effect: { prefer_source: {} } }),
+      row({
+        id: OTHER_RULE_ID,
+        version: 1,
+        priority: 20,
+        active_from: null,
+        role: null,
+        supply_source_id: null,
+      }),
+    ]);
+    const repository = new PlatformReadRepository(createPlatformDb(fake.pool));
+
+    const rules = await repository.velexisSupplyRules(TENANT_ID, "test");
+
+    expect(rules).toEqual([
+      {
+        id: RULE_ID,
+        version: 3,
+        hook: "pre-action",
+        conditions: { origins: ["MAD"] },
+        effect: { exclude_source: {} },
+        priority: 10,
+        activeFrom: "2026-12-01T08:00:00.000Z",
+        activeUntil: null,
+        sources: [
+          { role: "condition", supplySourceId: SOURCE_A },
+          { role: "preferred", supplySourceId: SOURCE_B },
+        ],
+      },
+      {
+        id: OTHER_RULE_ID,
+        version: 1,
+        hook: "pre-action",
+        conditions: { origins: ["MAD"] },
+        effect: { exclude_source: {} },
+        priority: 20,
+        activeFrom: null,
+        activeUntil: null,
+        sources: [],
+      },
+    ]);
+    expect(Object.isFrozen(rules[0])).toBe(true);
+    expect(Object.isFrozen(rules[0]?.sources)).toBe(true);
+  });
+
+  it("[PBE-088] answers a value that cannot be a tenant id or an environment as no rule, without a query", async () => {
+    const fake = rulesPool([row({})]);
+    const repository = new PlatformReadRepository(createPlatformDb(fake.pool));
+
+    await expect(
+      repository.velexisSupplyRules("x'; drop table platform.supply_rules; --", "test"),
+    ).resolves.toEqual([]);
+    await expect(repository.velexisSupplyRules(TENANT_ID, "staging" as "test")).resolves.toEqual([]);
+    expect(fake.queries).toEqual([]);
+  });
+});

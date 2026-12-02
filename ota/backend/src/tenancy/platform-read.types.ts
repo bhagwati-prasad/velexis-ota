@@ -224,3 +224,48 @@ export function supplyRefusal(supply: PlatformSupply, need: SupplyNeed): SupplyR
   }
   return null;
 }
+
+// ---- Velexis's supply rules (PBE-088) ------------------------------------------------------------------------------
+//
+// What the OTA backend reads of Velexis's supply rules (PBE-089's tables of platform migration 0010; multi-supplier
+// plan §4.3; ADR-0030 item 20; OADR-0019 item 13 in its Velexis part), as the OTA role's SELECT of
+// R__ota_read_access.sql allows (PBE-088): for one tenant and one environment, each rule that is `on`, of that
+// environment and for every OTA or naming the tenant, with the sources of its current version (the
+// `supply_rule_sources` rows of `supply_rules.version`). Nothing else: not the state, the environment or `all_tenants`
+// (the read filters on them), not the other OTAs a rule names, and nothing of `supply_rule_versions` (who wrote a
+// version, when and why), which the role may not read. The hook, the conditions and the effect are passed on as the
+// platform stored them; the parser of OBE-189 (src/supply/rules/) checks them, so a row it refuses is skipped there
+// and logged by its id, and never fails the read of the others. Proposed (lead), made after the owner's go for wave 78
+// and named in the wave's report, where the owner may change it: the shapes and names below.
+
+/** A source that the current version of a rule names (`platform.supply_rule_sources`). */
+export interface PlatformSupplyRuleSource {
+  /** `condition` (a source of `conditions.supplyIds`) or `preferred` (the source of `prefer_source`), as stored. */
+  readonly role: string;
+  /** `ssr_` + ULID: the `supply_sources` row; never shown to an OTA. */
+  readonly supplySourceId: string;
+}
+
+/**
+ * A Velexis supply rule that applies to one tenant in one environment (`platform.supply_rules`, the current version's
+ * content): plain and JSON-safe, so `PlatformCache` stores it as it is.
+ */
+export interface PlatformSupplyRule {
+  /** `rul_` + ULID. */
+  readonly id: string;
+  /** The current version (a priced offer pins it with the id, A20). */
+  readonly version: number;
+  /** `pre-action`, `post-action` or `post-merge`, as stored. */
+  readonly hook: string;
+  /** The stored conditions, a JSON object without `supplyIds` (the `condition` sources hold them). */
+  readonly conditions: unknown;
+  /** The stored effect, a JSON object; `prefer_source` without its `supplyId` (the `preferred` source holds it). */
+  readonly effect: unknown;
+  readonly priority: number;
+  /** ISO 8601 instant of the window's start (inclusive), or `null` for an open start. */
+  readonly activeFrom: string | null;
+  /** ISO 8601 instant of the window's end (exclusive), or `null` for an open end. */
+  readonly activeUntil: string | null;
+  /** The sources of the current version, by role and then id. */
+  readonly sources: readonly PlatformSupplyRuleSource[];
+}

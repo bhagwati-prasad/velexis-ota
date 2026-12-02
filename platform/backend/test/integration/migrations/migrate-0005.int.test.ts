@@ -19,7 +19,7 @@
 // Databases are created as TEST_DATABASE_ADMIN_URL with the development role passwords of .env.example (TEST_ROLES),
 // named velexis_test_<runId>_<random> so the global teardown removes any left behind.
 import { createHash, randomBytes } from "node:crypto";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -42,6 +42,7 @@ import {
   testDatabaseAdminUrl,
   type TestDatabase,
 } from "@velexis/testing";
+import { copyPreviousMigrations, REPEATABLE_GRANTS_APPLIED } from "../../support/previous-migrations";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { SupplierConnectionsRepository } from "../../../src/supplier-connections/supplier-connections.repository";
 import {
@@ -732,9 +733,7 @@ describe("migration 0005 as an upgrade from 0004 holding the rows of today's see
     platformApp = pool(databaseUrl(adminUrl, name, TEST_ROLES.platform));
 
     previousDir = await mkdtemp(join(tmpdir(), "velexis-pbe078-0004-"));
-    for (const file of PREVIOUS_FILES) {
-      await copyFile(join(PLATFORM_MIGRATIONS, file), join(previousDir, file));
-    }
+    await copyPreviousMigrations(PLATFORM_MIGRATIONS, PREVIOUS_FILES, previousDir);
     previousRun = await runMigrations({ set: "platform", dir: previousDir, url: migratorUrl });
 
     // The platform dev:seed: the Velexis test account (active) and its office pool; the end-to-end harness's live
@@ -826,17 +825,19 @@ describe("migration 0005 as an upgrade from 0004 holding the rows of today's see
       "R__ota_read_access",
     ]);
     expect(before.connections).toHaveLength(5);
-    // 0005 first, then only the later numbered files; the unchanged repeatable grants are not applied again.
+    // 0005 first, then only the later numbered files, then the repeatable grants again (ruling T: PBE-088 grants the
+    // tables of 0010 in them, so the previous version's file is copied without that grant and differs).
     expect(
       upgradeRun.applied.map(({ id, phase, status, transaction }) => ({ id, phase, status, transaction })),
-    ).toEqual(
-      [MIGRATION_ID, ...LATER_IDS].map((id) => ({
+    ).toEqual([
+      ...[MIGRATION_ID, ...LATER_IDS].map((id) => ({
         id,
         phase: "expand",
         status: "applied",
         transaction: true,
       })),
-    );
+      REPEATABLE_GRANTS_APPLIED,
+    ]);
     // The sources, their ids and the ledger row were written by one transaction.
     const xids = await rowsOf(
       migrator,

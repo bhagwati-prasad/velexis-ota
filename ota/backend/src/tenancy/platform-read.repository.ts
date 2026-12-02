@@ -19,7 +19,9 @@
 // the Connect and `c/<ppc_id>` receivers of src/payments/webhooks/), and a tenant's primary custom storefront host in
 // OBE-080, which FIX-W38-OTA replaced with the tenant's verified storefront domains (`storefrontDomains`, for the
 // links and storefront.get through src/notifications/storefront-host.ts) and the tenant of a storefront host whatever
-// its verification state (`storefrontDomainTenantId`, for the `domain` invalidation of platform-cache.ts).
+// its verification state (`storefrontDomainTenantId`, for the `domain` invalidation of platform-cache.ts). Since PBE-088
+// it reads Velexis's supply rules of a tenant and an environment (`velexisSupplyRules`, for the reader of
+// src/supply/rules/ through platform-cache.ts), the only reader of the OTA role's SELECT on the rule tables.
 import { Inject, Injectable } from "@nestjs/common";
 import {
   assertTenantSchema,
@@ -41,6 +43,7 @@ import {
   type PlatformSupplierState,
   type PlatformSupplyIdSource,
   type PlatformSupplyRow,
+  type PlatformSupplyRule,
   type PlatformSupplySource,
   type PlatformTenant,
   type TenantStatus,
@@ -1251,6 +1254,91 @@ export class PlatformReadRepository {
           supplySourceId: row.supply_source_id,
           current: row.retired_at === null,
         });
+  }
+
+  // ---- Velexis's supply rules (PBE-088) -----------------------------------------------------------------------------
+  // The tables of platform migration 0010 that R__ota_read_access.sql lets the OTA role read (supply_rules,
+  // supply_rule_sources, supply_rule_tenants; never supply_rule_versions), in one statement, so the rules, their OTAs
+  // and their sources come from one snapshot.
+
+  /**
+   * The Velexis supply rules of `environment` that apply to `tenantId`: each rule that is `on`, of that environment and
+   * for every OTA or naming the tenant at its current version, with the sources of its current version (both joined on
+   * `supply_rules.version`, never an older version's rows), in evaluation order (priority, then id). An empty list
+   * when none applies, or for a value that cannot be a tenant id or an environment (no query).
+   */
+  async velexisSupplyRules(tenantId: string, environment: AmadeusEnvironment): Promise<PlatformSupplyRule[]> {
+    if (!TENANT_ID_PATTERN.test(tenantId) || !isOneOf(environment, AMADEUS_ENVIRONMENTS)) {
+      return [];
+    }
+    const rows = await this.read((trx) =>
+      trx
+        .selectFrom("platform.supply_rules as r")
+        .leftJoin("platform.supply_rule_sources as s", (join) =>
+          join.onRef("s.supply_rule_id", "=", "r.id").onRef("s.version", "=", "r.version"),
+        )
+        .select([
+          "r.id",
+          "r.version",
+          "r.hook",
+          "r.conditions",
+          "r.effect",
+          "r.priority",
+          "r.active_from",
+          "r.active_until",
+          "s.role",
+          "s.supply_source_id",
+        ])
+        .where("r.environment", "=", environment)
+        .where("r.state", "=", "on")
+        .where((eb) =>
+          eb.or([
+            eb("r.all_tenants", "=", true),
+            eb.exists(
+              eb
+                .selectFrom("platform.supply_rule_tenants as t")
+                .select("t.tenant_id")
+                .whereRef("t.supply_rule_id", "=", "r.id")
+                .whereRef("t.version", "=", "r.version")
+                .where("t.tenant_id", "=", tenantId),
+            ),
+          ]),
+        )
+        .orderBy("r.priority")
+        .orderBy("r.id")
+        .orderBy("s.role")
+        .orderBy("s.supply_source_id")
+        .execute(),
+    );
+    const rules = new Map<
+      string,
+      { rule: Omit<PlatformSupplyRule, "sources">; sources: PlatformSupplyRule["sources"][number][] }
+    >();
+    for (const row of rows) {
+      let entry = rules.get(row.id);
+      if (entry === undefined) {
+        entry = {
+          rule: {
+            id: row.id,
+            version: row.version,
+            hook: row.hook,
+            conditions: row.conditions,
+            effect: row.effect,
+            priority: row.priority,
+            activeFrom: row.active_from === null ? null : row.active_from.toISOString(),
+            activeUntil: row.active_until === null ? null : row.active_until.toISOString(),
+          },
+          sources: [],
+        };
+        rules.set(row.id, entry);
+      }
+      if (row.role !== null && row.supply_source_id !== null) {
+        entry.sources.push(Object.freeze({ role: row.role, supplySourceId: row.supply_source_id }));
+      }
+    }
+    return [...rules.values()].map(({ rule, sources }) =>
+      Object.freeze({ ...rule, sources: Object.freeze(sources) }),
+    );
   }
 
   /**

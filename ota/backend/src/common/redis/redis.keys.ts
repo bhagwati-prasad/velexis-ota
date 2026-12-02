@@ -25,6 +25,14 @@
 // in the wave's report, where the owner may change it. 2026-11-29: accepted with the owner's go for wave 74 ("keep the
 // proposals").
 //
+// Velexis's supply rules (PBE-088: `supply:rules:<tenantId>:<env>`, 60 s) are a platform row cache of the same kind:
+// the rules of one environment that apply to one tenant, which the reader of src/supply/rules/ hands to the parser of
+// OBE-189. A `supply_rule` event names a rule, not the tenants it applies to, so it deletes the key of every tenant and
+// environment, by the pattern `supply:rules:*` (`redisKeyPatterns.supplyRulesOfEveryTenant`), scanned in steps. The
+// key's prefix `supply:rules:` with 60 s is the block's step 3, accepted with the owner's go for wave 78; the key's
+// full text, its kind `shared`, caching an empty list (no rule applies) and the pattern's name are Proposed (lead),
+// made after the owner's go for wave 78 and named in the wave's report, where the owner may change it.
+//
 // Builders validate every part they put into a key (ids, environments, host names, hashes), so a key never holds a
 // `:` from user input or a raw secret where a hash belongs. Their errors name the part, never its value.
 
@@ -351,6 +359,23 @@ export const redisKeys = Object.freeze({
     ttlSeconds: PLATFORM_CACHE_TTL_SECONDS,
   })),
   /**
+   * `supply:rules:<tenantId>:<env>`: Velexis's supply rules of one environment that apply to one tenant, each with the
+   * sources of its current version (PBE-088), deleted for every tenant by a `supply_rule` event.
+   */
+  supplyRules: builder(
+    "shared",
+    "supply:rules:<tenantId>:<env>",
+    (tenantId: string, env: KeyEnvironment) => ({
+      segments: [
+        "supply",
+        "rules",
+        part("supplyRules", "tenantId", "tenantId", tenantId),
+        oneOf("supplyRules", "env", ENVIRONMENTS, env),
+      ],
+      ttlSeconds: PLATFORM_CACHE_TTL_SECONDS,
+    }),
+  ),
+  /**
    * `supplier:acct:<id>`: a Velexis supplier account of a supplier other than Amadeus, the columns the OTA role may
    * read (PBE-079); ciphertext stays encrypted. Deleted by its `supplier_account` event.
    */
@@ -607,8 +632,9 @@ export type RedisKeyBuilderName = keyof typeof redisKeys;
 /**
  * The keys of one builder that share a prefix, for `SCAN … MATCH` (OBE-012: the `account` invalidation drops every
  * cached membership of the account; FIX-W38-OTA: the `domain` invalidation drops every storefront.get entry of the
- * host's tenant). `match` is the glob of the scan; `keyOf` turns a name the scan returned back into the builder's key,
- * or `undefined` when the name is not one (so only keys this file would build are deleted).
+ * host's tenant; PBE-088: the `supply_rule` invalidation drops the cached Velexis supply rules of every tenant).
+ * `match` is the glob of the scan; `keyOf` turns a name the scan returned back into the builder's key, or `undefined`
+ * when the name is not one (so only keys this file would build are deleted).
  */
 export interface RedisKeyPattern<K extends RedisKeyKind = RedisKeyKind> {
   /** The `MATCH` glob, such as `member:acc_…:*`; its fixed part has no glob characters. */
@@ -643,6 +669,26 @@ export const redisKeyPatterns = Object.freeze({
       keyOf(name: string): RedisKey<"tenant"> | undefined {
         const locale = name.startsWith(prefix) ? name.slice(prefix.length) : "";
         return PARTS.locale.pattern.test(locale) ? redisKeys.sf(tenant, environment, locale) : undefined;
+      },
+    });
+  },
+  /**
+   * `supply:rules:*`: the cached Velexis supply rules of every tenant and environment (PBE-088). A `supply_rule` event
+   * names a rule, not the tenants it applies to, so it drops all of them.
+   */
+  supplyRulesOfEveryTenant(): RedisKeyPattern<"shared"> {
+    const prefix = "supply:rules:";
+    return Object.freeze({
+      match: `${prefix}*`,
+      keyOf(name: string): RedisKey<"shared"> | undefined {
+        const parts = name.startsWith(prefix) ? name.slice(prefix.length).split(":") : [];
+        const [tenantId, env] = parts;
+        return parts.length === 2 &&
+          tenantId !== undefined &&
+          PARTS.tenantId.pattern.test(tenantId) &&
+          (ENVIRONMENTS as readonly string[]).includes(env ?? "")
+          ? redisKeys.supplyRules(tenantId, env as KeyEnvironment)
+          : undefined;
       },
     });
   },

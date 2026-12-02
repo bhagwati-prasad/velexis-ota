@@ -21,7 +21,8 @@
 -- one-time console token. If a password grant for third-party consoles is built later, the platform verifies
 -- the credentials, not the OTA backend (ADR-0008), so these columns stay out of this file.
 -- The other platform tables (subscriptions, invoices, account_sessions, tenant_invitations,
--- tenant_schema_migrations, provisioning_jobs, platform_audit_log, schema_migrations) are not readable either.
+-- tenant_schema_migrations, provisioning_jobs, platform_audit_log, schema_migrations, supply_rule_versions) are not
+-- readable either.
 -- packages/db/test/integration/baselines.int.test.ts proves every denial with a "permission denied" error.
 -- The tables added after the baseline are granted by the numbered file that adds them, not here: the shared Amadeus
 -- account tables of ADR-0012 by 0002_add_mvp_platform_deltas.sql, and the columns of the supply registry that the
@@ -30,6 +31,15 @@
 -- sign a request, with the wallet's currency (never the floor, the warning level or a balance, and nothing of
 -- supplier_wallet_readings), by 0006_add_supplier_accounts.sql (PBE-079). The columns that 0005 adds to
 -- supplier_connections fall under the table-level grant below.
+-- One exception: Velexis's supply rules of 0010_add_supply_rules.sql (PBE-089) are granted here, by PBE-088, in the
+-- same pull request as their only reader (PlatformReadRepository.velexisSupplyRules of the OTA backend), so that the
+-- OTA role holds no grant that nothing reads (ADR-0004; the lead's ruling S16, accepted with the owner's go for wave
+-- 78). It reads the rules of one environment that are on and are for every OTA or name its tenant, with the sources
+-- and the OTAs of each rule's current version: SELECT on supply_rules, supply_rule_sources and supply_rule_tenants,
+-- and nothing on supply_rule_versions (who wrote each version, when and why). No write: the platform admin's four
+-- operations write the rules (PBE-089), and the OTA backend never does. The reader's name, its join on each rule's
+-- current version and the table-level form of the grant are Proposed (lead), made after the owner's go for wave 78
+-- and named in the wave's report, where the owner may change it.
 --
 -- Changing it:
 --   - a platform migration that adds a table or column the OTA backend must read grants it in that numbered
@@ -48,4 +58,7 @@ GRANT SELECT ON platform.tenants, platform.tenant_domains, platform.api_keys, pl
 
 GRANT SELECT (id, email, email_verified_at, full_name, locale, time_zone, mfa_enabled, status, deleted_at, version)
   ON platform.accounts
+  TO velexis_ota_app;
+
+GRANT SELECT ON platform.supply_rules, platform.supply_rule_sources, platform.supply_rule_tenants
   TO velexis_ota_app;

@@ -51,6 +51,12 @@ const NEVER_GRANTED_ACCOUNT_COLUMNS = [
   "locked_until",
   "is_platform_admin",
 ];
+/**
+ * Velexis's supply rules (platform migration 0010, PBE-089) that velexis_ota_app may read in full: granted by
+ * R__ota_read_access.sql with their only reader (PBE-088; the lead's ruling S16, accepted with the owner's go for wave
+ * 78), never supply_rule_versions.
+ */
+const OTA_READABLE_RULE_TABLES = ["supply_rules", "supply_rule_sources", "supply_rule_tenants"];
 /** Platform tables the OTA backend must not read (X-012 AC4). */
 const OTA_DENIED_TABLES = [
   "subscriptions",
@@ -58,6 +64,7 @@ const OTA_DENIED_TABLES = [
   "account_sessions",
   "provisioning_jobs",
   "platform_audit_log",
+  "supply_rule_versions",
 ];
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -183,14 +190,28 @@ describe("the baseline migrations", () => {
 });
 
 describe("R__ota_read_access.sql", () => {
-  it("grants SELECT on exactly the eight platform tables of ADR-0004 and the listed accounts columns [X-012 AC2]", async () => {
+  it("grants SELECT on exactly the eight platform tables of ADR-0004, the listed accounts columns and the three rule tables of PBE-088 [X-012 AC2] [PBE-088 AC1]", async () => {
     const file = await repeatableFile();
     expect(file.description).toBe(
       "OTA backend read access: SELECT for velexis_ota_app on the baseline platform tables it needs.",
     );
+    // PBE-088 adds the third statement by design (ruling T): the read of Velexis's supply rules merges with its grant.
     expect(splitSqlStatements(file.sql).map(normalise)).toEqual([
       `GRANT SELECT ON ${OTA_READABLE_TABLES.map((table) => `platform.${table}`).join(", ")} TO velexis_ota_app`,
       `GRANT SELECT (${OTA_READABLE_ACCOUNT_COLUMNS.join(", ")}) ON platform.accounts TO velexis_ota_app`,
+      `GRANT SELECT ON ${OTA_READABLE_RULE_TABLES.map((table) => `platform.${table}`).join(", ")} TO velexis_ota_app`,
+    ]);
+
+    // The rule tables exist in the numbered file that adds them, so the grant applies after it on every database.
+    const rules = await readFile(
+      resolve(REPO, "platform/backend/migrations/platform/0010_add_supply_rules.sql"),
+      "utf8",
+    );
+    expect(platformTables(rules)).toEqual([
+      "supply_rules",
+      "supply_rule_versions",
+      "supply_rule_sources",
+      "supply_rule_tenants",
     ]);
 
     // Every name exists in the baseline, so the grants apply and a typo cannot pass unnoticed.
@@ -234,7 +255,9 @@ describe("R__ota_read_access.sql", () => {
     const named = statements.flatMap((statement) =>
       [...statement.matchAll(/\bplatform\.([a-z_]+)/g)].map((match) => match[1]),
     );
-    expect(new Set(named)).toEqual(new Set([...OTA_READABLE_TABLES, "accounts"]));
+    expect(new Set(named)).toEqual(
+      new Set([...OTA_READABLE_TABLES, "accounts", ...OTA_READABLE_RULE_TABLES]),
+    );
     for (const table of OTA_DENIED_TABLES) {
       expect(named).not.toContain(table);
     }

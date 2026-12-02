@@ -22,7 +22,8 @@
 //     0009_add_tenant_supply_daily_limit.sql (PBE-082), one column of
 //     tenants and no table, which the OTA role reads under its table-level SELECT on tenants (no grant is added), and
 //     0010_add_supply_rules.sql (PBE-089), Velexis's supply rules in four tables, of which the OTA role may read
-//     and write nothing (PBE-088 grants its read) and the platform role may not delete a rule or change a version;
+//     three since PBE-088 (R__ota_read_access.sql grants them with their only reader) and write none, and the
+//     platform role may not delete a rule or change a version;
 //   - the tenant set is applied to tenant_alpha through the runner library (readMigrationFiles, recordMigration)
 //     in one provisioning transaction as velexis_provisioner (db README §3; migrateTenantSchema of X-013 replaces
 //     this helper). The tenant folder also holds 0002_add_mvp_tenant_deltas.sql (OBE-008), so its 2 tables are
@@ -210,15 +211,30 @@ const MIGRATION_0008 = {
   historyUpdatableColumn: "retired_at",
 };
 /**
- * Platform migration 0010 (PBE-089): Velexis's supply rules (data-model.md §4.15). The OTA role holds no privilege on
- * any of the four tables (PBE-088 grants its read with its reader); the platform role may not delete or truncate a
- * rule, and may only read and insert the three tables of the versions.
+ * Platform migration 0010 (PBE-089): Velexis's supply rules (data-model.md §4.15). The platform role may not delete or
+ * truncate a rule, and may only read and insert the three tables of the versions. The OTA role reads the three tables
+ * that the OTA backend's read of the rules needs, granted by R__ota_read_access.sql with that reader (PBE-088), and
+ * nothing of supply_rule_versions; it writes none.
  */
 const MIGRATION_0010 = {
   file: "0010_add_supply_rules.sql",
   tables: ["supply_rule_sources", "supply_rule_tenants", "supply_rule_versions", "supply_rules"],
   appendOnlyTables: ["supply_rule_sources", "supply_rule_tenants", "supply_rule_versions"],
   noDeleteTables: ["supply_rules"],
+  /** PBE-088: the tables velexis_ota_app may read in full (R__ota_read_access.sql). */
+  otaReadableTables: ["supply_rule_sources", "supply_rule_tenants", "supply_rules"],
+  /** PBE-088: the table velexis_ota_app may not read at all: who wrote each version, when and why. */
+  otaDeniedTables: ["supply_rule_versions"],
+};
+/**
+ * One Velexis supply rule, current at version 1, written in beforeAll as velexis_platform_app: for tenant alpha only, on
+ * SOURCE (made-up id, conditions, effect and reason).
+ */
+const RULE = {
+  id: "rul_01J9ZK3V5Q8X2M4N6P7R9S1TEK",
+  conditions: '{"origins": ["MAD"]}',
+  effect: '{"exclude_source": {}}',
+  reason: "Keep the source out of Madrid",
 };
 /** The rows of the four reconciliation tables velexis_platform_app writes in beforeAll (made-up ids and values). */
 const RECONCILIATION = {
@@ -627,6 +643,27 @@ beforeAll(async () => {
       "VALUES ($1, $2, 'opened', 'ota', now())",
     [RECONCILIATION.eventId, RECONCILIATION.caseId],
   );
+  // A supply rule as the platform admin's service writes it (PBE-089): the rule, its version, its source and its OTA.
+  await platformApp.query(
+    "INSERT INTO platform.supply_rules (id, environment, state, version, hook, conditions, effect, priority, " +
+      "all_tenants, updated_by_account_id) VALUES ($1, 'test', 'on', 1, 'pre-action', $2, $3, 100, false, $4)",
+    [RULE.id, RULE.conditions, RULE.effect, ACCOUNT.id],
+  );
+  await platformApp.query(
+    "INSERT INTO platform.supply_rule_versions (supply_rule_id, version, hook, conditions, effect, priority, " +
+      "all_tenants, changed_by_account_id, reason) VALUES ($1, 1, 'pre-action', $2, $3, 100, false, $4, $5)",
+    [RULE.id, RULE.conditions, RULE.effect, ACCOUNT.id, RULE.reason],
+  );
+  await platformApp.query(
+    "INSERT INTO platform.supply_rule_sources (supply_rule_id, version, role, supply_source_id) " +
+      "VALUES ($1, 1, 'condition', $2)",
+    [RULE.id, SOURCE.id],
+  );
+  await platformApp.query(
+    "INSERT INTO platform.supply_rule_tenants (supply_rule_id, version, tenant_id) " +
+      "VALUES ($1, 1, 'ten_01J9ZK3V5Q8X2M4N6P7R9S1T3X')",
+    [RULE.id],
+  );
 });
 
 afterAll(async () => {
@@ -914,10 +951,11 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
         "CROSS JOIN LATERAL aclexplode(c.relacl) a " +
         "WHERE c.relnamespace = 'platform'::regnamespace AND a.grantee = 'velexis_ota_app'::regrole ORDER BY 1, 2",
     );
-    // ADR-0004's list: the eight baseline tables of R__ota_read_access.sql, and the shared Amadeus account tables of
-    // ADR-0012, which migration 0002 grants itself.
+    // ADR-0004's list: the eight baseline tables of R__ota_read_access.sql, the shared Amadeus account tables of
+    // ADR-0012, which migration 0002 grants itself, and the three tables of Velexis's supply rules that
+    // R__ota_read_access.sql grants since PBE-088.
     expect(tableGrants).toEqual(
-      [...OTA_READABLE_TABLES, ...MIGRATION_0002.otaReadableTables]
+      [...OTA_READABLE_TABLES, ...MIGRATION_0002.otaReadableTables, ...MIGRATION_0010.otaReadableTables]
         .sort()
         .map((table) => ({ table, privilege: "SELECT" })),
     );
@@ -1415,25 +1453,46 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
     }
   });
 
-  it("[PBE-089] gives velexis_ota_app no privilege on the four supply rule tables, and velexis_platform_app no DELETE of a rule and only SELECT and INSERT on the versions", async () => {
+  // PBE-088 replaces PBE-089's pin "no privilege on the four tables, and R__ota_read_access.sql names no rule table" by
+  // design (ruling T; the block's note of 2026-12-01): the OTA role reads three of the tables with their only reader.
+  it("[PBE-088 AC1] gives velexis_ota_app only SELECT on supply_rules, supply_rule_sources and supply_rule_tenants, nothing on supply_rule_versions, and velexis_platform_app no DELETE of a rule and only SELECT and INSERT on the versions", async () => {
     const { ota } = clients();
     const held = await catalog(
       "SELECT c.relname AS table, p.privilege FROM pg_class c CROSS JOIN unnest($2::text[]) AS p(privilege) " +
         "WHERE c.relnamespace = 'platform'::regnamespace AND c.relname = ANY($1::text[]) " +
         "AND (has_table_privilege('velexis_ota_app', c.oid, p.privilege) " +
         "OR (p.privilege IN ('SELECT','INSERT','UPDATE','REFERENCES') " +
-        "AND has_any_column_privilege('velexis_ota_app', c.oid, p.privilege)))",
+        "AND has_any_column_privilege('velexis_ota_app', c.oid, p.privilege))) ORDER BY 1, 2",
       [MIGRATION_0010.tables, TABLE_PRIVILEGES],
     );
-    expect(held).toEqual([]);
-    for (const table of MIGRATION_0010.tables) {
+    expect(held).toEqual(MIGRATION_0010.otaReadableTables.map((table) => ({ table, privilege: "SELECT" })));
+    // Table-level grants only, no column privilege, nothing to PUBLIC.
+    const entries = await catalog(
+      "SELECT c.relname AS object, a.grantee::regrole::text AS grantee FROM pg_class c " +
+        "CROSS JOIN LATERAL aclexplode(c.relacl) a " +
+        "WHERE c.relnamespace = 'platform'::regnamespace AND c.relname = ANY($1::text[]) " +
+        "AND a.grantee IN (0, 'velexis_ota_app'::regrole) " +
+        "UNION ALL SELECT c.relname || '.' || att.attname, a.grantee::regrole::text FROM pg_attribute att " +
+        "JOIN pg_class c ON c.oid = att.attrelid CROSS JOIN LATERAL aclexplode(att.attacl) a " +
+        "WHERE c.relnamespace = 'platform'::regnamespace AND c.relname = ANY($1::text[]) " +
+        "AND a.grantee IN (0, 'velexis_ota_app'::regrole) ORDER BY 1",
+      [MIGRATION_0010.tables],
+    );
+    expect(entries).toEqual(
+      MIGRATION_0010.otaReadableTables.map((object) => ({ object, grantee: "velexis_ota_app" })),
+    );
+    for (const table of MIGRATION_0010.otaDeniedTables) {
       await expect(ota.query(`SELECT 1 FROM platform.${table} LIMIT 1`)).rejects.toMatchObject(denied(table));
     }
+    // The repeatable file grants them, one statement for the three, and never names the versions.
     const repeatable = await readFile(
       join(REPO, "platform/backend/migrations/platform/R__ota_read_access.sql"),
       "utf8",
     );
-    expect(repeatable).not.toContain("supply_rule");
+    expect(repeatable).toContain(
+      "GRANT SELECT ON platform.supply_rules, platform.supply_rule_sources, platform.supply_rule_tenants\n  TO velexis_ota_app;",
+    );
+    expect(repeatable).not.toMatch(/GRANT[^;]*supply_rule_versions/);
     const grants = await catalog(
       "SELECT c.relname AS table, a.privilege_type AS privilege FROM pg_class c " +
         "CROSS JOIN LATERAL aclexplode(c.relacl) a " +
@@ -1449,6 +1508,105 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
         ).map((privilege) => ({ table, privilege })),
       ),
     );
+  });
+
+  it("[PBE-088 AC1] lets velexis_ota_app read the rule, its sources and its OTAs with real rows, and denies every write on the four rule tables, as the platform role makes them", async () => {
+    const { ota, platformApp, admin } = clients();
+    const { rows: rules } = await ota.query(
+      "SELECT id, environment, state, version, hook, conditions, effect, priority, active_from, active_until, " +
+        "all_tenants FROM platform.supply_rules",
+    );
+    expect(rules).toEqual([
+      {
+        id: RULE.id,
+        environment: "test",
+        state: "on",
+        version: 1,
+        hook: "pre-action",
+        conditions: JSON.parse(RULE.conditions),
+        effect: JSON.parse(RULE.effect),
+        priority: 100,
+        active_from: null,
+        active_until: null,
+        all_tenants: false,
+      },
+    ]);
+    // The read of PlatformReadRepository: the rows of the rule's current version, joined on supply_rules.version.
+    const { rows: sources } = await ota.query(
+      "SELECT s.role, s.supply_source_id FROM platform.supply_rule_sources s JOIN platform.supply_rules r " +
+        "ON r.id = s.supply_rule_id AND r.version = s.version WHERE r.id = $1",
+      [RULE.id],
+    );
+    expect(sources).toEqual([{ role: "condition", supply_source_id: SOURCE.id }]);
+    const { rows: tenants } = await ota.query(
+      "SELECT t.tenant_id FROM platform.supply_rule_tenants t JOIN platform.supply_rules r " +
+        "ON r.id = t.supply_rule_id AND r.version = t.version WHERE r.id = $1",
+      [RULE.id],
+    );
+    expect(tenants).toEqual([{ tenant_id: "ten_01J9ZK3V5Q8X2M4N6P7R9S1T3X" }]);
+    // Nothing of the versions: not a column, not a count, not a join.
+    for (const text of [
+      "SELECT reason FROM platform.supply_rule_versions",
+      "SELECT count(*) FROM platform.supply_rule_versions",
+      "SELECT r.id FROM platform.supply_rules r JOIN platform.supply_rule_versions v ON v.supply_rule_id = r.id",
+    ]) {
+      await expect(ota.query(text)).rejects.toMatchObject(denied("supply_rule_versions"));
+    }
+
+    const otherRule = "rul_01J9ZK3V5Q8X2M4N6P7R9S1TFM";
+    // [table, statement, values, who may run it: the platform role, or only the owner (0010's revokes)].
+    const writes: ReadonlyArray<readonly [string, string, unknown[], "platform" | "owner"]> = [
+      ["supply_rules", "UPDATE platform.supply_rules SET state = 'off' WHERE id = $1", [RULE.id], "platform"],
+      [
+        "supply_rules",
+        "INSERT INTO platform.supply_rules (id, environment, hook, effect, priority, all_tenants) " +
+          "VALUES ($1, 'test', 'pre-action', '{\"exclude_source\": {}}', 10, true)",
+        [otherRule],
+        "platform",
+      ],
+      ["supply_rules", "DELETE FROM platform.supply_rules WHERE id = $1", [otherRule], "owner"],
+      [
+        "supply_rule_versions",
+        "INSERT INTO platform.supply_rule_versions (supply_rule_id, version, hook, effect, priority, all_tenants, " +
+          "reason) VALUES ($1, 2, 'pre-action', '{\"exclude_source\": {}}', 10, false, 'A second version')",
+        [RULE.id],
+        "platform",
+      ],
+      [
+        "supply_rule_sources",
+        "INSERT INTO platform.supply_rule_sources (supply_rule_id, version, role, supply_source_id) " +
+          "VALUES ($1, 1, 'preferred', $2)",
+        [RULE.id, SOURCE.id],
+        "platform",
+      ],
+      [
+        "supply_rule_sources",
+        "UPDATE platform.supply_rule_sources SET role = role WHERE supply_rule_id = $1",
+        [RULE.id],
+        "owner",
+      ],
+      [
+        "supply_rule_tenants",
+        "DELETE FROM platform.supply_rule_tenants WHERE supply_rule_id = $1",
+        [RULE.id],
+        "owner",
+      ],
+    ];
+    for (const [table, text, values, runnerRole] of writes) {
+      await expect(ota.query(text, values), text).rejects.toMatchObject(denied(table));
+      // The same statement is valid, run in a transaction that is rolled back: by the platform role, or by the owner
+      // (velexis_test_admin is a member of velexis_migrator) where 0010 withdrew it from the platform role.
+      const runner = runnerRole === "platform" ? platformApp : admin;
+      if (runnerRole === "owner") {
+        await expect(platformApp.query(text, values), text).rejects.toMatchObject(denied(table));
+      }
+      await runner.query("BEGIN");
+      try {
+        await expect(runner.query(text, values), text).resolves.toBeDefined();
+      } finally {
+        await runner.query("ROLLBACK");
+      }
+    }
   });
 
   it("[PBE-090 AC2] denies velexis_ota_app every read and write on the four reconciliation tables, as the platform role makes them", async () => {

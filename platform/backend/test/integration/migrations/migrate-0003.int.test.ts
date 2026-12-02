@@ -12,7 +12,7 @@
 // Databases are created as TEST_DATABASE_ADMIN_URL with the development role passwords of .env.example (TEST_ROLES),
 // named velexis_test_<runId>_<random> so the global teardown removes any left behind.
 import { createHash, randomBytes } from "node:crypto";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createPool } from "@velexis/db";
@@ -29,6 +29,7 @@ import {
   testDatabaseAdminUrl,
   type TestDatabase,
 } from "@velexis/testing";
+import { copyPreviousMigrations, REPEATABLE_GRANTS_APPLIED } from "../../support/previous-migrations";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { insertTenant, testId } from "../../builders/platform-rows";
 
@@ -209,9 +210,7 @@ describe("migration 0003 as an upgrade from 0002", () => {
     platformApp = pool(databaseUrl(adminUrl, name, TEST_ROLES.platform));
 
     previousDir = await mkdtemp(join(tmpdir(), "velexis-fix-w29-0002-"));
-    for (const file of PREVIOUS_FILES) {
-      await copyFile(join(PLATFORM_MIGRATIONS, file), join(previousDir, file));
-    }
+    await copyPreviousMigrations(PLATFORM_MIGRATIONS, PREVIOUS_FILES, previousDir);
     previousRun = await runMigrations({ set: "platform", dir: previousDir, url: migratorUrl });
     tenantBefore = await insertTenant(platformApp);
 
@@ -234,17 +233,19 @@ describe("migration 0003 as an upgrade from 0002", () => {
       "0002_add_mvp_platform_deltas",
       "R__ota_read_access",
     ]);
-    // 0003 first, then only the later numbered files; the unchanged repeatable grants are not applied again.
+    // 0003 first, then only the later numbered files, then the repeatable grants again (ruling T: PBE-088 grants the
+    // tables of 0010 in them, so the previous version's file is copied without that grant and differs).
     expect(
       upgradeRun.applied.map(({ id, phase, status, transaction }) => ({ id, phase, status, transaction })),
-    ).toEqual(
-      [MIGRATION_ID, ...LATER_IDS].map((id) => ({
+    ).toEqual([
+      ...[MIGRATION_ID, ...LATER_IDS].map((id) => ({
         id,
         phase: "expand",
         status: "applied",
         transaction: true,
       })),
-    );
+      REPEATABLE_GRANTS_APPLIED,
+    ]);
     expect(await columnsOf(migrator)).toHaveLength(3);
     expect(
       (await platformApp.query("SELECT * FROM platform.tenants WHERE id = $1", [tenantBefore["id"]])).rows,

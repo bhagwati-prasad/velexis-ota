@@ -1,6 +1,8 @@
 // The supply rules (OBE-189; multi-supplier plan §4.3; A2 and A20): the rule model with its fixed lists and bounds,
 // its parser and its matcher, pure and without a supplier's name. Nothing binds them to the engine yet: the handlers
-// of OBE-190 to OBE-193 do, and PBE-088's reader hands the parser the stored rules.
+// of OBE-190 to OBE-193 do. Since PBE-088 the folder also holds the reader of Velexis's supply rules
+// (velexis-rules.reader.ts), its one part that reads (the platform cache), which hands the parser the stored rules,
+// and the compile-time tie of the model's lists to the platform's contract (platform-contract.ts).
 export {
   AMOUNT_PATTERN,
   CONDITION_CODES,
@@ -34,3 +36,5 @@ export {
   type SupplyRuleParseResult,
 } from "./supply-rule-parser";
 export { conditionsMatch, matchSupplyRules, supplyRuleFacts } from "./supply-rule-matcher";
+export type { SameValues, SupplyRuleContractTie, Tie } from "./platform-contract";
+export { VelexisSupplyRulesReader } from "./velexis-rules.reader";

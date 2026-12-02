@@ -98,8 +98,10 @@ er-customers-settings-ops
   `payment_provider_connections` and, since OBE-146, the supply registry (`supplier_environments`, `supply_sources`,
   `supply_source_ids` and the granted columns of `supplier_accounts`, read through `PlatformCache` for the selling and
   servicing rule); cached 60 s in Redis and deleted on `vx:invalidate` ([[vx-invalidate]]). The OTA backend reads no
-  `subscriptions` or `plans` row (the events `plan` and, since PBE-089, `supply_rule` delete nothing; PBE-088 adds the
-  read of Velexis's supply rules). The OTA role cannot write them; only the development `dev:seed` writes them, as
+  `subscriptions` or `plans` row (the event `plan` deletes nothing). Since PBE-088 it also reads Velexis's supply rules
+  (`supply_rules`, `supply_rule_sources` and `supply_rule_tenants`, never `supply_rule_versions`): the rules of one
+  environment that apply to the tenant, with the sources of each rule's current version, cached 60 s under
+  `supply:rules:<tenantId>:<env>`, whose keys of every tenant the `supply_rule` event deletes; nothing applies them yet. The OTA role cannot write them; only the development `dev:seed` writes them, as
   migrator.
 - **Migrations** `repo:ota/backend/migrations/tenant`: `0001_baseline` (byte copy of the reference DDL), `0002` MVP
   deltas (airline card, pricing mode, reconciliation columns, settings columns, assets, pages), `0003` sync claim,

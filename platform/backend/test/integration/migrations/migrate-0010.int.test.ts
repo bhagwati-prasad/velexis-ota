@@ -7,12 +7,13 @@
 //     applied, in one transaction, and the rows written before it are unchanged.
 // The tables' rules are checked as the roles that use them: velexis_platform_app writes a rule, its version, a source
 // and an OTA (the CHECKs refuse what the service must never write; it may not delete a rule or change a version), and
-// velexis_ota_app may read and write none of the four (PBE-088 grants its read). supply-rules.int.test.ts uses them
-// through the platform admin's operations. Supply sources are written with X-075's builder (the lead's ruling S18).
+// velexis_ota_app reads three of the four (PBE-088's grant: not supply_rule_versions) and writes none.
+// supply-rules.int.test.ts uses them through the platform admin's operations. Supply sources are written with X-075's
+// builder (the lead's ruling S18).
 // Databases are created as TEST_DATABASE_ADMIN_URL with the development role passwords of .env.example (TEST_ROLES),
 // named velexis_test_<runId>_<random> so the global teardown removes any left behind.
 import { createHash, randomBytes } from "node:crypto";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createPool } from "@velexis/db";
@@ -29,6 +30,7 @@ import {
   testDatabaseAdminUrl,
   type TestDatabase,
 } from "@velexis/testing";
+import { copyPreviousMigrations, REPEATABLE_GRANTS_APPLIED } from "../../support/previous-migrations";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { insertSupplySource } from "@velexis/testing";
 import { insertTenant } from "../../builders/platform-rows";
@@ -157,7 +159,7 @@ describe("migration 0010 from scratch", () => {
     expect(await rulesTables(migrator)).toEqual(TABLES);
   });
 
-  it("[PBE-089] lets velexis_platform_app write a rule within its CHECKs, never delete it nor change a version, and gives velexis_ota_app nothing", async () => {
+  it("[PBE-089] lets velexis_platform_app write a rule within its CHECKs, never delete it nor change a version, and gives velexis_ota_app only PBE-088's read", async () => {
     const tenant = await insertTenant(platformApp, {
       id: `ten_01J9ZK3V5Q8X2M4N6P7R9S${String(FIRST_TENANT).padStart(4, "0")}`,
       key: `agency${FIRST_TENANT}`,
@@ -278,9 +280,17 @@ describe("migration 0010 from scratch", () => {
     );
     expect(kept).toEqual([{ version: 1, sources: 2 }]);
 
-    // PBE-088 grants the OTA role its read; until then it reads and writes none of the four.
+    // PBE-088 grants the OTA role the read of three of the four (ruling T: this answer changes by design); it reads no
+    // version and writes none of the four.
     for (const table of TABLES) {
-      await expect(ota.query(`SELECT 1 FROM platform.${table}`), table).rejects.toMatchObject({
+      if (table === "supply_rule_versions") {
+        await expect(ota.query(`SELECT 1 FROM platform.${table}`), table).rejects.toMatchObject({
+          code: "42501",
+        });
+      } else {
+        await expect(ota.query(`SELECT 1 FROM platform.${table}`), table).resolves.toBeDefined();
+      }
+      await expect(ota.query(`DELETE FROM platform.${table}`), table).rejects.toMatchObject({
         code: "42501",
       });
     }
@@ -304,9 +314,7 @@ describe("migration 0010 as an upgrade from the previous version", () => {
     platformApp = pool(databaseUrl(adminUrl, name, TEST_ROLES.platform));
 
     previousDir = await mkdtemp(join(tmpdir(), "velexis-pbe-089-0009-"));
-    for (const file of PREVIOUS_FILES) {
-      await copyFile(join(PLATFORM_MIGRATIONS, file), join(previousDir, file));
-    }
+    await copyPreviousMigrations(PLATFORM_MIGRATIONS, PREVIOUS_FILES, previousDir);
     previousRun = await runMigrations({ set: "platform", dir: previousDir, url: migratorUrl });
     tenantBefore = await insertTenant(platformApp, {
       id: `ten_01J9ZK3V5Q8X2M4N6P7R9S${String(FIRST_TENANT + 1).padStart(4, "0")}`,
@@ -333,14 +341,18 @@ describe("migration 0010 as an upgrade from the previous version", () => {
     }
   });
 
-  it("[PBE-089] applies only 0010 on top of the previous version, in a transaction, and leaves the rows written before it as they were", async () => {
+  it("[PBE-089] applies 0010 on top of the previous version (then PBE-088's repeatable grants again), in a transaction, and leaves the rows written before it as they were", async () => {
     expect(previousRun.applied.map((event) => event.id)).toEqual(
       PREVIOUS_FILES.map((file) => file.replace(/\.sql$/, "")),
     );
     expect(tablesBefore).toEqual([]);
     expect(
       upgradeRun.applied.map(({ id, phase, status, transaction }) => ({ id, phase, status, transaction })),
-    ).toEqual([{ id: MIGRATION_ID, phase: "expand", status: "applied", transaction: true }]);
+    ).toEqual([
+      { id: MIGRATION_ID, phase: "expand", status: "applied", transaction: true },
+      // Then the repeatable grants again (ruling T: PBE-088 grants three of 0010's tables in them).
+      REPEATABLE_GRANTS_APPLIED,
+    ]);
     expect(await rulesTables(migrator)).toEqual(TABLES);
     const { rows } = await platformApp.query("SELECT * FROM platform.tenants WHERE id = $1", [
       tenantBefore["id"],

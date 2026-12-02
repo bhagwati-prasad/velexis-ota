@@ -1,7 +1,11 @@
 // The read-only platform repository against PostgreSQL 16 (OBE-003; ADR-0004 Database roles, OADR-0009 point 5). The
 // file clones the @velexis/testing template (platform and reference migrated, tenant_alpha and tenant_beta
 // provisioned), inserts platform.tenants rows as velexis_migrator, the owner of the platform tables, and reads them
-// through TenancyModule inside the real worker and API module graphs: its pool logs in as velexis_ota_app.
+// through TenancyModule inside the real worker and API module graphs: its pool logs in as velexis_ota_app. Since PBE-088
+// it also reads Velexis's supply rules as velexis_ota_app: the rules that are on, of the asked environment and for
+// every OTA or naming the tenant, with the sources and OTAs of each rule's current version only. The supply sources
+// are written with X-075's builder (`insertSupplySource` of @velexis/testing, the lead's ruling S18); the rules inline,
+// as the platform admin's service writes them.
 import { Injectable, Module, type INestApplicationContext, type Type } from "@nestjs/common";
 import {
   createPlatformDb,
@@ -15,7 +19,7 @@ import {
   type Kysely,
   type PlatformDatabase,
 } from "@velexis/db";
-import { createTestDatabase, type TestDatabase } from "@velexis/testing";
+import { createTestDatabase, insertSupplySource, type TestDatabase } from "@velexis/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { AppModule, createApiApp, createApiLogger } from "../../../src/app.module";
 import { newId } from "../../../src/common/ids";
@@ -428,5 +432,149 @@ describe("TenancyModule", () => {
 
     expect(fromProvisioning).toBe(tenancy.repository);
     expect(fromJobs).toBe(tenancy.repository);
+  });
+});
+
+// ---- Velexis's supply rules (PBE-088) ------------------------------------------------------------------------------
+
+describe("PlatformReadRepository.velexisSupplyRules on PostgreSQL (PBE-088)", () => {
+  /** One version of a rule: the OTAs and sources it names. */
+  interface VersionRows {
+    readonly version: number;
+    readonly tenants?: readonly string[];
+    readonly sources?: ReadonlyArray<readonly ["condition" | "preferred", string]>;
+  }
+
+  /** Writes a rule as velexis_migrator, current at the last of `versions`, as PBE-089's service writes it. */
+  async function insertRule(rule: {
+    readonly environment: "test" | "live";
+    readonly state: "on" | "off";
+    readonly allTenants: boolean;
+    readonly priority: number;
+    readonly versions: readonly VersionRows[];
+  }): Promise<string> {
+    const id = newId("rul");
+    const current = rule.versions.at(-1)?.version ?? 1;
+    const conditions = JSON.stringify({ origins: ["MAD"] });
+    const effect = JSON.stringify({ exclude_source: {} });
+    await sql`INSERT INTO platform.supply_rules (id, environment, state, version, hook, conditions, effect, priority,
+      all_tenants) VALUES (${id}, ${rule.environment}, ${rule.state}, ${current}, 'pre-action', ${conditions}::jsonb,
+      ${effect}::jsonb, ${rule.priority}, ${rule.allTenants})`.execute(migrator);
+    for (const version of rule.versions) {
+      await sql`INSERT INTO platform.supply_rule_versions (supply_rule_id, version, hook, conditions, effect, priority,
+        all_tenants, reason) VALUES (${id}, ${version.version}, 'pre-action', ${conditions}::jsonb, ${effect}::jsonb,
+        ${rule.priority}, ${(version.tenants ?? []).length === 0}, 'Written by the test')`.execute(migrator);
+      for (const tenantId of version.tenants ?? []) {
+        await sql`INSERT INTO platform.supply_rule_tenants (supply_rule_id, version, tenant_id)
+          VALUES (${id}, ${version.version}, ${tenantId})`.execute(migrator);
+      }
+      for (const [role, sourceId] of version.sources ?? []) {
+        await sql`INSERT INTO platform.supply_rule_sources (supply_rule_id, version, role, supply_source_id)
+          VALUES (${id}, ${version.version}, ${role}, ${sourceId})`.execute(migrator);
+      }
+    }
+    return id;
+  }
+
+  let sourceA: string;
+  let sourceB: string;
+  let sourceLive: string;
+  const ids: Record<string, string> = {};
+
+  beforeAll(async () => {
+    const velexis = (environment: string) =>
+      insertSupplySource(migratorPool, { supplierId: "pkfare", environment, credentialSource: "velexis" });
+    [sourceA, sourceB, sourceLive] = (
+      await Promise.all([velexis("test"), velexis("test"), velexis("live")])
+    ).map((written) => written.sourceId) as [string, string, string];
+    // For every OTA, in test, on source A.
+    ids["everyOta"] = await insertRule({
+      environment: "test",
+      state: "on",
+      allTenants: true,
+      priority: 10,
+      versions: [{ version: 1, sources: [["condition", sourceA]] }],
+    });
+    // Version 1 named alpha with source A; the current version 2 names beta with source B.
+    ids["movedToBeta"] = await insertRule({
+      environment: "test",
+      state: "on",
+      allTenants: false,
+      priority: 20,
+      versions: [
+        { version: 1, tenants: [alphaId], sources: [["condition", sourceA]] },
+        { version: 2, tenants: [betaId], sources: [["condition", sourceB]] },
+      ],
+    });
+    // Switched off: never read.
+    ids["off"] = await insertRule({
+      environment: "test",
+      state: "off",
+      allTenants: true,
+      priority: 5,
+      versions: [{ version: 1 }],
+    });
+    // For every OTA, in live.
+    ids["live"] = await insertRule({
+      environment: "live",
+      state: "on",
+      allTenants: true,
+      priority: 10,
+      versions: [{ version: 1, sources: [["condition", sourceLive]] }],
+    });
+    // Names alpha only, at its current version.
+    ids["alphaOnly"] = await insertRule({
+      environment: "test",
+      state: "on",
+      allTenants: false,
+      priority: 30,
+      versions: [{ version: 1, tenants: [alphaId] }],
+    });
+  });
+
+  const shape = (id: string, version: number, priority: number, sources: Array<[string, string]>) => ({
+    id,
+    version,
+    hook: "pre-action",
+    conditions: { origins: ["MAD"] },
+    effect: { exclude_source: {} },
+    priority,
+    activeFrom: null,
+    activeUntil: null,
+    sources: sources.map(([role, supplySourceId]) => ({ role, supplySourceId })),
+  });
+
+  it("[PBE-088 AC2] answers the rules that are on, of the asked environment, for every OTA or naming the tenant, never one that is off or names only another OTA", async () => {
+    await expect(worker.repository.velexisSupplyRules(alphaId, "test")).resolves.toEqual([
+      shape(ids["everyOta"] as string, 1, 10, [["condition", sourceA]]),
+      shape(ids["alphaOnly"] as string, 1, 30, []),
+    ]);
+    await expect(worker.repository.velexisSupplyRules(alphaId, "live")).resolves.toEqual([
+      shape(ids["live"] as string, 1, 10, [["condition", sourceLive]]),
+    ]);
+  });
+
+  it("[PBE-088 AC2] reads the OTAs and the sources of each rule's current version, never those of an older version", async () => {
+    // Beta is named by version 2 only, with source B; version 1's alpha and source A are not read.
+    await expect(worker.repository.velexisSupplyRules(betaId, "test")).resolves.toEqual([
+      shape(ids["everyOta"] as string, 1, 10, [["condition", sourceA]]),
+      shape(ids["movedToBeta"] as string, 2, 20, [["condition", sourceB]]),
+    ]);
+    const forAlpha = await worker.repository.velexisSupplyRules(alphaId, "test");
+    expect(forAlpha.map((rule) => rule.id)).not.toContain(ids["movedToBeta"]);
+  });
+
+  it("[PBE-088 AC1] reads as velexis_ota_app, which may not write a rule table or read the versions: 42501", async () => {
+    const statements = [
+      `UPDATE platform.supply_rules SET state = 'off' WHERE id = '${ids["everyOta"] as string}'`,
+      `DELETE FROM platform.supply_rule_sources WHERE supply_rule_id = '${ids["everyOta"] as string}'`,
+      `INSERT INTO platform.supply_rule_tenants (supply_rule_id, version, tenant_id) VALUES ('${ids["everyOta"] as string}', 1, '${betaId}')`,
+      "SELECT reason FROM platform.supply_rule_versions",
+    ];
+    for (const statement of statements) {
+      await expect(worker.pool.query(statement), statement).rejects.toMatchObject({
+        code: PERMISSION_DENIED,
+      });
+    }
   });
 });

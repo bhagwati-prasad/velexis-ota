@@ -431,8 +431,8 @@ after the owner's go for wave 73 and named in the wave's report, where the owner
 with the owner's go for wave 74 ("keep the proposals"). Since PBE-080, `adminRotateSupplyId` publishes
 `supply_source`; since PBE-081 the global switch of a supplier publishes `supplier` and the stop of a Velexis source
 `supply_source`; no mutation publishes `supplier_account` yet. Since PBE-089 the platform admin's three supply-rule
-writes (create, change, switch; not the list) publish `supply_rule` with the rule's `id`, and the OTA API deletes
-nothing for it yet.
+writes (create, change, switch; not the list) publish `supply_rule` with the rule's `id`, and since PBE-088 the OTA
+API deletes the cached rules of every tenant for it (`supply:rules:*`, by SCAN).
 ```
 
 ```bug-hunt

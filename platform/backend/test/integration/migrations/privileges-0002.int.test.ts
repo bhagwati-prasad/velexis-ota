@@ -60,6 +60,12 @@ const OTA_READ_ACCESS_TABLES: readonly PlatformTable[] = [
   "tenant_memberships",
   "tenants",
 ];
+/** Velexis's supply rules, which R__ota_read_access.sql grants since PBE-088 (0010 creates them; not their versions). */
+const OTA_READ_RULE_TABLES: readonly PlatformTable[] = [
+  "supply_rule_sources",
+  "supply_rule_tenants",
+  "supply_rules",
+];
 /** ADR-0004: the only columns of platform.accounts velexis_ota_app may read (R__ota_read_access.sql). */
 const OTA_ACCOUNT_COLUMNS = [
   "id",
@@ -389,7 +395,7 @@ describe("migration 0002 privileges on a fresh test database", () => {
       .filter((line) => !line.startsWith("--"))
       .join("\n");
     const granted = [...new Set([...statements.matchAll(/platform\.([a-z_]+)/g)].map((match) => match[1]))];
-    expect(granted.sort()).toEqual([...OTA_READ_ACCESS_TABLES, "accounts"].sort());
+    expect(granted.sort()).toEqual([...OTA_READ_ACCESS_TABLES, ...OTA_READ_RULE_TABLES, "accounts"].sort());
 
     for (const table of OTA_READ_ACCESS_TABLES) {
       const asOta = await pools.ota.query(`SELECT * FROM ${platformTable(table)} ORDER BY 1`);
@@ -397,6 +403,12 @@ describe("migration 0002 privileges on a fresh test database", () => {
       expect({ table, rows: asOta.rows }).toEqual({ table, rows: asPlatform.rows });
       // beforeAll wrote one row into each (plans: the seeded early_access plan).
       expect({ table, count: asOta.rowCount }).toEqual({ table, count: table === "api_keys" ? 2 : 1 });
+    }
+    // beforeAll writes no rule (ruling T: PBE-088 adds these to the file's list), so both roles read the same empty
+    // tables; the read of real rows is in packages/db's baselines.int.test.ts and the OTA backend's platform-read tests.
+    for (const table of OTA_READ_RULE_TABLES) {
+      const asOta = await pools.ota.query(`SELECT * FROM ${platformTable(table)}`);
+      expect({ table, rows: asOta.rows }).toEqual({ table, rows: [] });
     }
 
     const { rows: accounts } = await pools.ota.query(

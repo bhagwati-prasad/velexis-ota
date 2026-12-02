@@ -18,7 +18,7 @@
 // Databases are created as TEST_DATABASE_ADMIN_URL with the development role passwords of .env.example (TEST_ROLES),
 // named velexis_test_<runId>_<random> so the global teardown removes any left behind.
 import { createHash, randomBytes } from "node:crypto";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createPool } from "@velexis/db";
@@ -35,6 +35,7 @@ import {
   testDatabaseAdminUrl,
   type TestDatabase,
 } from "@velexis/testing";
+import { copyPreviousMigrations, REPEATABLE_GRANTS_APPLIED } from "../../support/previous-migrations";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import {
   insertAccount,
@@ -790,9 +791,7 @@ describe("migration 0007 as an upgrade from 0006 holding the rows of today's see
     platformApp = pool(databaseUrl(adminUrl, name, TEST_ROLES.platform));
 
     previousDir = await mkdtemp(join(tmpdir(), "velexis-pbe090-0006-"));
-    for (const file of PREVIOUS_FILES) {
-      await copyFile(join(PLATFORM_MIGRATIONS, file), join(previousDir, file));
-    }
+    await copyPreviousMigrations(PLATFORM_MIGRATIONS, PREVIOUS_FILES, previousDir);
     previousRun = await runMigrations({ set: "platform", dir: previousDir, url: migratorUrl });
 
     // A platform admin, an OTA and a Velexis PKFare source with its supply id, as the seeds write them.
@@ -825,17 +824,19 @@ describe("migration 0007 as an upgrade from 0006 holding the rows of today's see
       "R__ota_read_access",
     ]);
     // 0007 first, then only the later numbered files (LATER_IDS, which migrate-0008.int.test.ts and
-    // migrate-0009.int.test.ts test); the unchanged repeatable grants are not applied again.
+    // migrate-0009.int.test.ts test), then the repeatable grants again (ruling T: PBE-088 grants the tables of 0010 in
+    // them, so the previous version's file is copied without that grant and differs).
     expect(
       upgradeRun.applied.map(({ id, phase, status, transaction }) => ({ id, phase, status, transaction })),
-    ).toEqual(
-      [MIGRATION_ID, ...LATER_IDS].map((id) => ({
+    ).toEqual([
+      ...[MIGRATION_ID, ...LATER_IDS].map((id) => ({
         id,
         phase: "expand",
         status: "applied",
         transaction: true,
       })),
-    );
+      REPEATABLE_GRANTS_APPLIED,
+    ]);
     // The four tables and the ledger row were written by one transaction.
     const xids = await rowsOf(
       migrator,

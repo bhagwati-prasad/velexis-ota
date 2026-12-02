@@ -3,7 +3,8 @@
 // list, a priority, an active window and a version. This file holds the fixed lists, the bounds and the types; the
 // parser (supply-rule-parser.ts) turns a stored rule into a `SupplyRule` or refuses it with a reason, and the matcher
 // (supply-rule-matcher.ts) answers the rules that match the facts of a search or of an offer. All three are pure: no
-// I/O, no Nest provider, no supplier's name, and nothing binds them to the engine yet (OBE-190 to OBE-193 do).
+// I/O, no Nest provider, no supplier's name, and nothing binds them to the engine yet (OBE-190 to OBE-193 do). Since
+// PBE-088 the folder also holds the reader of Velexis's supply rules (velexis-rules.reader.ts), its one part that reads.
 //
 //   Effect           Fits the hook  Its values
 //   exclude_source   pre-action     none: it removes the source the conditions match (OBE-190)

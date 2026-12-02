@@ -22,7 +22,7 @@
 // Databases are created as TEST_DATABASE_ADMIN_URL with the development role passwords of .env.example (TEST_ROLES),
 // named velexis_test_<runId>_<random> so the global teardown removes any left behind.
 import { randomBytes } from "node:crypto";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createPool } from "@velexis/db";
@@ -39,6 +39,7 @@ import {
   testDatabaseAdminUrl,
   type TestDatabase,
 } from "@velexis/testing";
+import { copyPreviousMigrations, REPEATABLE_GRANTS_APPLIED } from "../../support/previous-migrations";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import {
   insertAmadeusAccount,
@@ -131,9 +132,7 @@ async function previousVersion(prefix: string): Promise<{
   const name = await createEmptyDatabase();
   const migratorUrl = databaseUrl(adminUrl, name, TEST_ROLES.migrator);
   const dir = await mkdtemp(join(tmpdir(), prefix));
-  for (const file of PREVIOUS_FILES) {
-    await copyFile(join(PLATFORM_MIGRATIONS, file), join(dir, file));
-  }
+  await copyPreviousMigrations(PLATFORM_MIGRATIONS, PREVIOUS_FILES, dir);
   const run = await runMigrations({ set: "platform", dir, url: migratorUrl });
   return { name, dir, run, migratorUrl };
 }
@@ -630,16 +629,19 @@ describe("migration 0008 as an upgrade from 0007 holding the rows written since 
     expect(previousRun.applied.map((event) => event.id)).toEqual(
       PREVIOUS_FILES.map((file) => file.replace(/\.sql$/, "")),
     );
+    // 0008, then only the later numbered files, then the repeatable grants again (ruling T: PBE-088 grants the tables
+    // of 0010 in them, so the previous version's file is copied without that grant and differs).
     expect(
       upgradeRun.applied.map(({ id, phase, status, transaction }) => ({ id, phase, status, transaction })),
-    ).toEqual(
-      [MIGRATION_ID, ...LATER_IDS].map((id) => ({
+    ).toEqual([
+      ...[MIGRATION_ID, ...LATER_IDS].map((id) => ({
         id,
         phase: "expand",
         status: "applied",
         transaction: true,
       })),
-    );
+      REPEATABLE_GRANTS_APPLIED,
+    ]);
     // The new sources, their ids and the ledger row were written by one transaction.
     const old = before.sources.map((source) => source["id"] as string);
     const xids = await rowsOf(
