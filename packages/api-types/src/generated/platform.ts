@@ -2631,7 +2631,7 @@ export interface paths {
          * List Velexis's supply rules with their versions
          * @description Every supply rule of Velexis in both environments (M7, PBE-089; plan §4.3, ADR-0030 item 20, OADR-0019 items 12 and 13), ordered by id, that is in the order they were created, each with its content, its state and every version, newest first, with who wrote it, when and why. A rule keeps its sources as supply sources (`supply_sources` rows), so a rotated supply id (`adminRotateSupplyId`) changes nothing it matches; the answer names each source by the supply id that is current now. A read-only call: it writes nothing. OTAs never see these rules.
          *
-         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path, the tag `Admin supply rules`, the answer `AdminSupplyRuleList` and its fields, and the order of the rules and of their versions.
+         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path, the tag `Admin supply rules`, the answer `AdminSupplyRuleList` and its fields, and the order of the rules and of their versions. 2026-12-01: accepted with the owner's go for wave 78.
          */
         get: operations["adminListSupplyRules"];
         put?: never;
@@ -2639,7 +2639,7 @@ export interface paths {
          * Create a supply rule of Velexis
          * @description Creates one supply rule for one environment (M7, PBE-089). The rule starts switched off (`state: off`) at version 1; `adminSetSupplyRuleState` switches it on. The request names the rule's sources by their current supply ids, and the rule keeps the sources themselves. The lists of hooks, condition fields and effects are closed: an unknown field, hook, effect or code answers `400 VALIDATION_FAILED`. The service checks the rest and answers `400 VALIDATION_FAILED` with a field error each, writing nothing: exactly one effect, one that fits the hook, the numbers inside their bounds, the dates, days and active window in order, `block_carrier` only with `conditions.carriers`, every source a current supply id of a Velexis source of the rule's environment (never an OTA's own account, never the other environment), and every named OTA one that exists. The rule, its first version and one audit row `supply_rule.created` (the rule after, the environment and the `reason` of 5–500 characters after trimming) are written in one transaction, and one `supply_rule` invalidation is published after the commit. The answer is the rule as `adminListSupplyRules` lists it, with its version in `ETag`.
          *
-         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path, the request `CreateSupplyRuleRequest`, the answer, that a new rule starts switched off, the audit action, and the field errors' paths and codes.
+         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path, the request `CreateSupplyRuleRequest`, the answer, that a new rule starts switched off, the audit action, and the field errors' paths and codes. 2026-12-01: accepted with the owner's go for wave 78.
          */
         post: operations["adminCreateSupplyRule"];
         delete?: never;
@@ -2666,7 +2666,7 @@ export interface paths {
          * Change a supply rule, keeping its earlier version
          * @description Replaces the content of one supply rule (M7, PBE-089): its hook, conditions, effect, priority, active window and OTAs. The environment and the state stay. `If-Match` carries the rule's `version`; a stale version answers `412 PRECONDITION_FAILED` and writes nothing. The change is the next version: the earlier version is kept as it was, with who wrote it, when and why, and the answer lists both. The checks are those of `adminCreateSupplyRule`, for the rule's own environment. The new version and one audit row `supply_rule.updated` (the rule before and after, the environment and the `reason` of 5–500 characters after trimming) are written in one transaction, and one `supply_rule` invalidation is published after the commit. The answer is the rule as `adminListSupplyRules` lists it, with its new version in `ETag`.
          *
-         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path and method, the request `UpdateSupplyRuleRequest`, that the environment and the state stay, that every accepted change is a new version, and the audit action.
+         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path and method, the request `UpdateSupplyRuleRequest`, that the environment and the state stay, that every accepted change is a new version, and the audit action. 2026-12-01: accepted with the owner's go for wave 78.
          */
         put: operations["adminUpdateSupplyRule"];
         post?: never;
@@ -2695,7 +2695,7 @@ export interface paths {
          * Switch a supply rule on or off
          * @description Switches one supply rule on or off (M7, PBE-089). A switch is no new version: the content and `version` stay. A change writes one audit row `supply_rule.state_changed` (the state before and after, the environment and the `reason` of 5–500 characters after trimming) in the same transaction, and publishes one `supply_rule` invalidation after the commit. A request for the state the rule already has changes nothing: no audit row and no invalidation. No operation deletes a rule: one that is no longer wanted is switched off. The answer is the rule as `adminListSupplyRules` lists it.
          *
-         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path, the request `SetSupplyRuleStateRequest`, that a switch is no new version, the audit action, and that a request for the current state writes nothing.
+         *     Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the path, the request `SetSupplyRuleStateRequest`, that a switch is no new version, the audit action, and that a request for the current state writes nothing. 2026-12-01: accepted with the owner's go for wave 78.
          */
         post: operations["adminSetSupplyRuleState"];
         delete?: never;
@@ -6029,7 +6029,7 @@ export interface components {
             reason: components["schemas"]["AdminReason"];
         };
         /**
-         * @description Supply rule id (`rul_` + ULID). The prefix `rul_` is the block's (PBE-089, plan A27), accepted with the owner's go for wave 77 on 2026-11-30. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the schema's name.
+         * @description Supply rule id (`rul_` + ULID). The prefix `rul_` is the block's (PBE-089, plan A27), accepted with the owner's go for wave 77 on 2026-11-30. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the schema's name. 2026-12-01: accepted with the owner's go for wave 78.
          * @example rul_01JD2A3B4C5D6E7F8G9H0J1K2M
          */
         SupplyRuleId: string;
@@ -6039,11 +6039,11 @@ export interface components {
          */
         SupplyRuleHook: "pre-action" | "post-action" | "post-merge";
         /**
-         * @description `on`: the rule is applied, once the engine binds the rules (PBE-088, OBE-190 to OBE-193); `off`: it is kept and never applied. A new rule starts `off`. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the values and that a new rule starts `off`.
+         * @description `on`: the rule is applied, once the engine binds the rules (PBE-088, OBE-190 to OBE-193); `off`: it is kept and never applied. A new rule starts `off`. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the values and that a new rule starts `off`. 2026-12-01: accepted with the owner's go for wave 78.
          * @enum {string}
          */
         SupplyRuleState: "on" | "off";
-        /** @description When a rule applies. Every field present must match; `{}` matches everything. The lists are "any of" (one of the facts' values is listed), as the scope of a markup rule without its net bounds; `supplyIds` names Velexis sources of the rule's environment by their current supply ids (the rule keeps the sources themselves, so a rotated id changes nothing it matches, and the answer shows the id current now); the dates and the days bound the first departure, both inclusive. The fields are the closed list of the rule model of the OTA backend (`CONDITION_FIELDS`, OBE-189); PBE-088 ties the two. The service checks the rest (`400 VALIDATION_FAILED`, a field error each): every supply id is the current id of a Velexis source of the rule's environment, `travelDateFrom` is not after `travelDateTo`, the days are whole numbers from 0 to 365, and `minDaysBeforeDeparture` is not above `maxDaysBeforeDeparture`. Each list holds at most 250 codes, the rule model's bound, and an empty list matches everything. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the schema's name, and that the codes of `tripTypes` and `channels` are written in lower case, as the OTA contract's markup scope writes them. */
+        /** @description When a rule applies. Every field present must match; `{}` matches everything. The lists are "any of" (one of the facts' values is listed), as the scope of a markup rule without its net bounds; `supplyIds` names Velexis sources of the rule's environment by their current supply ids (the rule keeps the sources themselves, so a rotated id changes nothing it matches, and the answer shows the id current now); the dates and the days bound the first departure, both inclusive. The fields are the closed list of the rule model of the OTA backend (`CONDITION_FIELDS`, OBE-189); PBE-088 ties the two. The service checks the rest (`400 VALIDATION_FAILED`, a field error each): every supply id is the current id of a Velexis source of the rule's environment, `travelDateFrom` is not after `travelDateTo`, the days are whole numbers from 0 to 365, and `minDaysBeforeDeparture` is not above `maxDaysBeforeDeparture`. Each list holds at most 250 codes, the rule model's bound, and an empty list matches everything. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the schema's name, and that the codes of `tripTypes` and `channels` are written in lower case, as the OTA contract's markup scope writes them. 2026-12-01: accepted with the owner's go for wave 78. */
         SupplyRuleConditions: {
             /** @description IATA codes of the first departure airport or city. */
             origins?: string[];
@@ -6084,7 +6084,7 @@ export interface components {
         };
         /** @description An effect without values. */
         SupplyRuleNoValues: Record<string, never>;
-        /** @description What a rule does: exactly one of the six effects of plan §4.3, with its values. The effects are the closed list of the rule model of the OTA backend (`SUPPLY_EFFECTS`, OBE-189); PBE-088 ties the two. Each effect fits one hook: `exclude_source` and `set_deadline` pre-action, `block_carrier` and `adjust_price` post-action, `prefer_source` and `set_share` post-merge. The service checks the rest (`400 VALIDATION_FAILED`, a field error each): exactly one effect, one that fits the rule's hook, `block_carrier` only with `conditions.carriers`, `adjust_price` with either a `percentage` from −100 to 1000 or an `amount` with its `currency`, `set_share`'s `percent` a whole number from 0 to 100, `set_deadline`'s `milliseconds` a whole number from 1000 to 30000, and `prefer_source`'s `supplyId` the current id of a Velexis source of the rule's environment, which the rule keeps as that source. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the schema's name; the effect codes, their values and their hooks are OBE-189's. */
+        /** @description What a rule does: exactly one of the six effects of plan §4.3, with its values. The effects are the closed list of the rule model of the OTA backend (`SUPPLY_EFFECTS`, OBE-189); PBE-088 ties the two. Each effect fits one hook: `exclude_source` and `set_deadline` pre-action, `block_carrier` and `adjust_price` post-action, `prefer_source` and `set_share` post-merge. The service checks the rest (`400 VALIDATION_FAILED`, a field error each): exactly one effect, one that fits the rule's hook, `block_carrier` only with `conditions.carriers`, `adjust_price` with either a `percentage` from −100 to 1000 or an `amount` with its `currency`, `set_share`'s `percent` a whole number from 0 to 100, `set_deadline`'s `milliseconds` a whole number from 1000 to 30000, and `prefer_source`'s `supplyId` the current id of a Velexis source of the rule's environment, which the rule keeps as that source. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the schema's name; the effect codes, their values and their hooks are OBE-189's. 2026-12-01: accepted with the owner's go for wave 78. */
         SupplyRuleEffect: {
             exclude_source?: components["schemas"]["SupplyRuleNoValues"];
             block_carrier?: components["schemas"]["SupplyRuleNoValues"];
@@ -6116,11 +6116,11 @@ export interface components {
                 milliseconds: number;
             };
         };
-        /** @description The OTAs the rule is for: `null` for every OTA, or the named ones, 1 to 250, each an OTA that exists (`400 VALIDATION_FAILED` otherwise). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: `null` for every OTA, and the bound of 250. */
+        /** @description The OTAs the rule is for: `null` for every OTA, or the named ones, 1 to 250, each an OTA that exists (`400 VALIDATION_FAILED` otherwise). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: `null` for every OTA, and the bound of 250. 2026-12-01: accepted with the owner's go for wave 78. */
         SupplyRuleTenantIds: components["schemas"]["TenantId"][] | null;
         /** @description A bound of the active window, a timestamp with a time zone; `null` for an open bound. */
         SupplyRuleWindowBound: string | null;
-        /** @description A new supply rule (`adminCreateSupplyRule`). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. */
+        /** @description A new supply rule (`adminCreateSupplyRule`). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. 2026-12-01: accepted with the owner's go for wave 78. */
         CreateSupplyRuleRequest: {
             environment: components["schemas"]["Environment"];
             hook: components["schemas"]["SupplyRuleHook"];
@@ -6133,7 +6133,7 @@ export interface components {
             tenantIds: components["schemas"]["SupplyRuleTenantIds"];
             reason: components["schemas"]["AdminReason"];
         };
-        /** @description The new content of a supply rule (`adminUpdateSupplyRule`): every field, as a new version; a window bound left out is open. The environment and the state stay. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. */
+        /** @description The new content of a supply rule (`adminUpdateSupplyRule`): every field, as a new version; a window bound left out is open. The environment and the state stay. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. 2026-12-01: accepted with the owner's go for wave 78. */
         UpdateSupplyRuleRequest: {
             hook: components["schemas"]["SupplyRuleHook"];
             conditions: components["schemas"]["SupplyRuleConditions"];
@@ -6145,12 +6145,12 @@ export interface components {
             tenantIds: components["schemas"]["SupplyRuleTenantIds"];
             reason: components["schemas"]["AdminReason"];
         };
-        /** @description The state to set (`adminSetSupplyRuleState`). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. */
+        /** @description The state to set (`adminSetSupplyRuleState`). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. 2026-12-01: accepted with the owner's go for wave 78. */
         SetSupplyRuleStateRequest: {
             state: components["schemas"]["SupplyRuleState"];
             reason: components["schemas"]["AdminReason"];
         };
-        /** @description One version of a supply rule: its content, who wrote it, when and why. Kept as it was when a later change replaces it. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. */
+        /** @description One version of a supply rule: its content, who wrote it, when and why. Kept as it was when a later change replaces it. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. 2026-12-01: accepted with the owner's go for wave 78. */
         AdminSupplyRuleVersion: {
             version: number;
             hook: components["schemas"]["SupplyRuleHook"];
@@ -6166,7 +6166,7 @@ export interface components {
             changedAt: string;
             reason: components["schemas"]["AdminReason"];
         };
-        /** @description A supply rule of Velexis: its current content, its state and every version, newest first. `version` is what `If-Match` carries, and what a priced offer will pin with the id (A20, OBE-192). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. */
+        /** @description A supply rule of Velexis: its current content, its state and every version, newest first. `version` is what `If-Match` carries, and what a priced offer will pin with the id (A20, OBE-192). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the name and the fields. 2026-12-01: accepted with the owner's go for wave 78. */
         AdminSupplyRule: {
             id: components["schemas"]["SupplyRuleId"];
             environment: components["schemas"]["Environment"];
@@ -6192,7 +6192,7 @@ export interface components {
             /** @description Every version, newest first; the first is the current one. */
             versions: components["schemas"]["AdminSupplyRuleVersion"][];
         };
-        /** @description Every supply rule of Velexis, ordered by id. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it. */
+        /** @description Every supply rule of Velexis, ordered by id. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it. 2026-12-01: accepted with the owner's go for wave 78. */
         AdminSupplyRuleList: {
             data: components["schemas"]["AdminSupplyRule"][];
         };

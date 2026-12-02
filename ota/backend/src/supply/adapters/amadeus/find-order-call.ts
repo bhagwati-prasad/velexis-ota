@@ -43,6 +43,7 @@
 // remark's prefix and sub-type (VELEXIS_REMARK_PREFIX and VELEXIS_REMARK_SUBTYPE, compared with bookings/ in the test)
 // and of the office rule, `incomplete` with `500 INTERNAL_ERROR` for a failure of Queue List that is no client error
 // (the search's `INTERNAL_ERROR` code before the move), and the answers of the read by record locator above.
+// 2026-12-01: accepted with the owner's go for wave 78.
 import { AppError, isAppError } from "@velexis/errors";
 import type {
   FindOrderCall,

@@ -31,7 +31,8 @@
 // capture time is the earliest such `captured_at`. A ticket (status `ticketed`) or a full refund ends it. They read;
 // the watch still marks a case only through `markOpenCase`. Proposed (lead), made after the owner's go for wave 77 and
 // named in the wave's report, where the owner may change it: the three methods, their names, and this reading of
-// "captured money without a ticket" (a partly ticketed or cancelled booking with captured money counts).
+// "captured money without a ticket" (a partly ticketed or cancelled booking with captured money counts). 2026-12-01:
+// accepted with the owner's go for wave 78.
 import { Injectable } from "@nestjs/common";
 import { sql } from "@velexis/db";
 import { newId } from "../common/ids";

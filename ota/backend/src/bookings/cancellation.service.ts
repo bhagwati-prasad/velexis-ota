@@ -227,7 +227,7 @@
 // Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it:
 // a throw of the engine handled as a DELETE that raised a defect (the claim released, the error answered), `null` for a
 // supplier without an adapter, the names `cancelOrRelease`, `servicingOf`, `unreadable` and NO_DEADLINE, and
-// `orderCancelled` kept with its test though no longer called.
+// `orderCancelled` kept with its test though no longer called. 2026-12-01: accepted with the owner's go for wave 78.
 //
 // Log lines carry ids, modes and codes, never an amount with a person's data, an address or an Amadeus body.
 import { InjectQueue } from "@nestjs/bullmq";

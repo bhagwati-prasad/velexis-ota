@@ -197,7 +197,7 @@ export const OTA_SCHEDULES: readonly ScheduleDefinition[] = Object.freeze([
     id: "supply.paid_unticketed_watch",
     // Every 5 minutes, so a case opens at most 5 minutes after N; the daily alert is once per case and UTC day,
     // whatever the pattern (OBE-175). The pattern is Proposed (lead), made after the owner's go for wave 77 and named
-    // in the wave's report, where the owner may change it.
+    // in the wave's report, where the owner may change it. 2026-12-01: accepted with the owner's go for wave 78.
     pattern: "*/5 * * * *",
     milestone: "M7",
     // Captured money without a ticket is owed to the travellers of a suspended OTA too, and the watch reads the

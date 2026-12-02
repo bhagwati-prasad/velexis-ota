@@ -39,7 +39,8 @@
 // (no case open, or no run of the watch for a day: the key's lifetime). It is read with the queues and is unknown with
 // them, so the readiness body has neither then; nothing of a booking or a tenant reaches the answer. Proposed (lead),
 // made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the report's
-// `report()` method and the `WorkerReport` type beside `read()`, which still answers the queues alone.
+// `report()` method and the `WorkerReport` type beside `read()`, which still answers the queues alone. 2026-12-01:
+// accepted with the owner's go for wave 78.
 import type { components } from "@velexis/api-types";
 import { Queue, type JobType } from "bullmq";
 import { Redis } from "ioredis";

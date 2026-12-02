@@ -139,7 +139,8 @@
 // void, refund, change" (`capabilitiesOf`); the engine sends what it is asked to. `run("cancelOrRelease")` still runs
 // the step of an adapter that gives one (`steps`; the fake's), for OBE-114's tests. Proposed (lead), made after the
 // owner's go for wave 77 and named in the wave's report, where the owner may change it: the method `cancelOrRelease`,
-// the hooks' input of the query as the booking action's `request`, and no deadline of the engine's own.
+// the hooks' input of the query as the booking action's `request`, and no deadline of the engine's own. 2026-12-01:
+// accepted with the owner's go for wave 78.
 //
 // Find order through the engine (OBE-135; plan §4.1, the row "Find order", and §4.2, the capability "Find order", plan
 // key E3-12): Find order joined the adapter interface (`findOrder`), and `findOrder` here runs it for the
@@ -152,7 +153,7 @@
 // gives the call no deadline of its own: the adapter's (for Amadeus the client's timeouts of Queue List and of each
 // read) applies. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the
 // owner may change it: the method `findOrder`, the plain `Error` for a source declared `none`, and no deadline of the
-// engine's own.
+// engine's own. 2026-12-01: accepted with the owner's go for wave 78.
 //
 // Extras through the engine (OBE-130; plan §4.1, the row "Price, extras", §4.2, the capability "Extras", and §4.11, plan
 // key E3-07): the extras joined the adapter interface (`extras`), and two methods here run them with the source their

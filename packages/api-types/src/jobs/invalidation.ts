@@ -112,7 +112,7 @@ export interface SupplySourceInvalidation extends InvalidationBase<"supply_sourc
  * rule value. The OTA backend deletes nothing yet: PBE-088 adds the key of a tenant's Velexis rules and maps this event
  * to it. The type `supply_rule` is the block's (plan A27), accepted with the owner's go for wave 77 on 2026-11-30; the
  * field name `id` is Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the
- * owner may change it.
+ * owner may change it. 2026-12-01: accepted with the owner's go for wave 78.
  */
 export interface SupplyRuleInvalidation extends InvalidationBase<"supply_rule"> {
   /** Supply rule id (`rul_` + ULID). */

@@ -10,7 +10,7 @@
 //     ended, which the adapter's Cancel or release call (cancel-order-call.ts) reads into the outcomes of the interface.
 // Like every file of the folder it imports no business module (X-060 step 2): only `@velexis/errors` and the folder's
 // error mapper. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner
-// may change it: this file and its name.
+// may change it: this file and its name. 2026-12-01: accepted with the owner's go for wave 78.
 import { AppError, isAppError } from "@velexis/errors";
 import { AmadeusCallError } from "./error-mapper";
 

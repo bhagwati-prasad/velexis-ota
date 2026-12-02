@@ -26,7 +26,8 @@
 //   supply registry holds for the booking's `supplier` (`SupplyRegistry.capabilities`; ConsoleModule imports
 //   SupplyModule since OBE-138), `null` for a supplier without an adapter, which counts as a missing capability.
 //   Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change
-//   it: the registry injected here and `null` for a supplier the registry does not know.
+//   it: the registry injected here and `null` for a supplier the registry does not know. 2026-12-01: accepted with the
+//   owner's go for wave 78.
 //
 // Neither read is audited (the document: "Read-only; not audited per call", "Viewing is not audited"): their handlers
 // do not opt in with `@AuditedRead`, so the console audit interceptor writes a row only for a refused or failed call

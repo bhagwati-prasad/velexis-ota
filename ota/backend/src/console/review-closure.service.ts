@@ -67,7 +67,7 @@
 // (`heldQueryOf`: the neutral order's `associatedRecords` and `supplierOrderRef`, the Amadeus order's records and id as
 // before). Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may
 // change it: `closureRefusalOf` and the closure's errors read from Find order's `absent` and `incomplete`, these two
-// log lines, and `heldQueryOf`.
+// log lines, and `heldQueryOf`. 2026-12-01: accepted with the owner's go for wave 78.
 //
 // Log lines carry ids, codes and outcomes, never a name, a note or a body.
 import { InjectQueue } from "@nestjs/bullmq";

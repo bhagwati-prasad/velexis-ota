@@ -39,7 +39,8 @@
 // Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change
 // it: the class and constant names, the batch of 100, a transaction per case with the re-check under the booking's key
 // share lock, the alert's kind `paid_unticketed` in its dedupe key and its text, the log line's name, the removal of
-// a gone tenant's member, and that both environments' bookings are watched.
+// a gone tenant's member, and that both environments' bookings are watched. 2026-12-01: accepted with the owner's go
+// for wave 78.
 import { Inject, Injectable } from "@nestjs/common";
 import type { Job } from "bullmq";
 import type { Redis } from "ioredis";

@@ -10,7 +10,10 @@
 // the Amadeus adapter's price-request.ts, which the adapter's price call uses (the ingestion engine's Price action).
 // `pricingQuery` and `AmadeusPricingRequest` stay here for checkout/ancillaries.service.ts and
 // bookings/booking-orchestrator.service.ts until OBE-130, and `PricingInputOffer` for supply/interface/offers.test.ts;
-// the adapter keeps its own copies.
+// the adapter keeps its own copies. 2026-12-02 (wave-78 records): since OBE-130 neither file uses them (the adapter's
+// extras call builds its own request in supply/adapters/amadeus/services-request.ts); only unit tests still do, this
+// file's and supply/adapters/amadeus/price-request.test.ts, which compares the adapter's copies with them, and
+// OBE-141's note of 2026-12-02 names their move or removal.
 //
 // Storage side: `priced_offers.response` holds the Amadeus answer verbatim (data, included, dictionaries, warnings)
 // plus `velexis`, the pricing snapshot of OADR-0005 point 8 (`PricingSnapshot`): the owner, the include flags, the

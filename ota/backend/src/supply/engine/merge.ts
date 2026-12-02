@@ -71,7 +71,8 @@
 // wins, whatever the minimum saving); each source represented by its cheapest offer of the key, and the winner keeping
 // all its offers of the key; the cabin and the bags compared for each traveller type, as values (an unknown cabin or
 // allowance equals another unknown one); an offer whose total is no decimal string never a duplicate; and a minimum
-// saving that is no decimal string, or is negative, refused as a plain `Error`.
+// saving that is no decimal string, or is negative, refused as a plain `Error`. 2026-12-01: accepted with the owner's
+// go for wave 78.
 import { Decimal } from "decimal.js";
 import type { NeutralOffer, SearchLimits } from "../interface";
 import type { SupplySource } from "../registry/supply-registry";

@@ -35,7 +35,7 @@
 //
 // Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it:
 // the file and function names, the three passes in this order, a priced offer and an offer following the rows they led
-// to, `SUPPLY_ID_BATCH_SIZE`, and the outcome's counts.
+// to, `SUPPLY_ID_BATCH_SIZE`, and the outcome's counts. 2026-12-01: accepted with the owner's go for wave 78.
 import {
   sql,
   tenantTx,

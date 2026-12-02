@@ -160,7 +160,7 @@
 // says how each answer comes). The client gives the call the tenant's own offices (`tenantOffices`, its connection
 // resolver's), so the adapter keeps its one constructor parameter. Proposed (lead), made after the owner's go for wave
 // 77 and named in the wave's report, where the owner may change it: the member `findOrder` and the client's
-// `tenantOffices`.
+// `tenantOffices`. 2026-12-01: accepted with the owner's go for wave 78.
 //
 // Extras (OBE-130; plan §4.1, the row "Price, extras", §4.2, the capability "Extras", and §4.11, plan key E3-07). The
 // adapter gets its extras call, `AmadeusExtrasCall` of extras-call.ts, on its one constructor parameter, the client, and

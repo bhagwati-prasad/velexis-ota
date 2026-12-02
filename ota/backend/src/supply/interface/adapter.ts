@@ -45,7 +45,7 @@
 // report, where the owner may change it: the names `CancelOrReleaseCall` and its `cancel`, `CancelOrReleaseContext`
 // with `bookingId`, `CancelOrReleaseQuery` and its members (the order's reference and offices, as Read order takes
 // them), `CancelOrReleaseCallResult` with the public error of every outcome but `cancelled`, and the member
-// `cancelOrRelease`.
+// `cancelOrRelease`. 2026-12-01: accepted with the owner's go for wave 78.
 //
 // 2026-12-01 (OBE-135; plan key E3-12): Find order joins the calls, as an optional member: an adapter whose
 // declaration's `findOrder` (capabilities.ts) is not `none` has it, and only such an adapter's call is ever made; a
@@ -61,7 +61,7 @@
 // `FindOrderContext`, `FindOrderQuery` with `reference`, `queuingOfficeId` and `where`, `FindOrderWhere` and its two
 // kinds and members, FIND_ORDER_GAPS (today's gaps of the reconciliation, moved), FIND_ORDER_ABSENCES,
 // `FindOrderCallResult` with `reason`, `error`, `gap`, `transient`, `candidates`, `read`, `unreadable` and
-// `queueEntries`, and the member `findOrder`, optional.
+// `queueEntries`, and the member `findOrder`, optional. 2026-12-01: accepted with the owner's go for wave 78.
 //
 // 2026-12-01 (OBE-130; plan §4.1, the row "Price, extras", §4.2, the capability "Extras", and §4.11): the extras join
 // the calls, as an optional member: an adapter whose declaration's `extras` (capabilities.ts) sells bags or seats

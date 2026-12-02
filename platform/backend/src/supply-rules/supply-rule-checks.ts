@@ -17,7 +17,8 @@
 // platform types.
 //
 // Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change
-// it: the field errors' paths, codes and messages, and the names of this file's exports.
+// it: the field errors' paths, codes and messages, and the names of this file's exports. 2026-12-01: accepted with the
+// owner's go for wave 78.
 import type { components } from "@velexis/api-types/platform";
 import type { FieldError } from "@velexis/errors";
 

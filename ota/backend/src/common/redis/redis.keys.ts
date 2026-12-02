@@ -128,7 +128,7 @@ export const API_KEY_USED_TTL_SECONDS = DAY;
  * The opening times of the tenants' oldest open cases (OBE-175, `opencases:oldest`): every run of the watchdog
  * `supply.paid_unticketed_watch` (every 5 minutes) writes it again with this lifetime, so it ends a day after the last
  * run. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may
- * change it.
+ * change it. 2026-12-01: accepted with the owner's go for wave 78.
  */
 export const OPEN_CASES_TTL_SECONDS = DAY;
 
@@ -535,7 +535,7 @@ export const redisKeys = Object.freeze({
    * (epoch ms) of the tenant's oldest open case; a tenant without an open case has no member. No booking data. The
    * watchdog `supply.paid_unticketed_watch` writes it; the worker's readiness reads its first member
    * (health/queue-age.ts). The key's text is Proposed (lead), made after the owner's go for wave 77 and named in the
-   * wave's report, where the owner may change it.
+   * wave's report, where the owner may change it. 2026-12-01: accepted with the owner's go for wave 78.
    */
   openCases: builder("shared", "opencases:oldest", () => ({
     segments: ["opencases", "oldest"],

@@ -117,7 +117,7 @@ export const AUDIT_ACTIONS = Object.freeze([
   "supply_source.stop_changed", // adminSetSupplySourceStop, the wallet watch (system), a balance refusal (system)
   // Velexis's supply rules (PBE-089; plan §4.3): every write stores the reason with the rule before and after. The three
   // names and their target type `supply_rule` are Proposed (lead), made after the owner's go for wave 77 and named in
-  // the wave's report, where the owner may change it.
+  // the wave's report, where the owner may change it. 2026-12-01: accepted with the owner's go for wave 78.
   "supply_rule.created", // adminCreateSupplyRule
   "supply_rule.updated", // adminUpdateSupplyRule (a new version; the earlier one is kept)
   "supply_rule.state_changed", // adminSetSupplyRuleState

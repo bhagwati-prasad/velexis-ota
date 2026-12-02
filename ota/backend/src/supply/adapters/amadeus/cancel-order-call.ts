@@ -16,7 +16,7 @@
 //   - Any other error is a defect and is thrown, as the other calls of the folder throw it.
 // Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it:
 // the class `AmadeusCancelOrderCall`, this file's name, the client error itself as the outcome's public error, and no
-// call record (`null`) on a failure.
+// call record (`null`) on a failure. 2026-12-01: accepted with the owner's go for wave 78.
 import { isAppError } from "@velexis/errors";
 import type {
   CancelOrReleaseCall,

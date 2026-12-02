@@ -66,7 +66,7 @@
 // one instance of each module, so the registry and the Amadeus client stay one per process. The review closure no
 // longer uses the client or the resolver; the console's booking actions and the PNR import still do. Proposed (lead),
 // made after the owner's go for wave 77 and named in the wave's report, where the owner may change it: the import of
-// SupplyEngineModule here (the block's note of 2026-11-30).
+// SupplyEngineModule here (the block's note of 2026-11-30). 2026-12-01: accepted with the owner's go for wave 78.
 //
 // 2026-12-01 (OBE-149): two providers of other modules now inject what this global module exports. StaffAuthService
 // (IdentityModule) injects the supply registry of the re-exported SupplyModule, for `ConsoleTenant.supplier.connected`

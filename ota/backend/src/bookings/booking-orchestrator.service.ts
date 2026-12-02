@@ -595,7 +595,7 @@ export function notSentAnswer(error: unknown): unknown {
 // console/console-booking-actions.service.ts) and this file's tests. The re-export is removed with this file's last
 // adapter import, by whichever of OBE-128, OBE-130 and OBE-132 takes it away (X-060's list in eslint.config.mjs).
 // Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change
-// it.
+// it. 2026-12-01: accepted with the owner's go for wave 78.
 export { createFailureKind, type CreateFailureKind };
 
 /** True for an airline-card payment (`payments.method = airline_card`): the airline charges it (OADR-0004). */

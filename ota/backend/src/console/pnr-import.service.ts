@@ -76,7 +76,9 @@
 // import's Management GET through `pnrImportOrder`, and the tenant's offices through its `tenantOffices`; this file
 // imports nothing from the adapter folder (X-060). The gate of OBE-106 refuses the import for an OTA without an active
 // Amadeus connection of its own; the lookup stays served for every OTA until OBE-149 refuses it (OBE-138's note of
-// 2026-11-25, the part it builds, accepted with the owner's go for wave 76 on 2026-11-30).
+// 2026-11-25, the part it builds, accepted with the owner's go for wave 76 on 2026-11-30). 2026-12-02 (wave-78
+// records): since OBE-149 the gate (`AmadeusToolsGuard` on the controller's route) refuses the lookup too, with `403
+// FEATURE_DISABLED`, for an OTA without a served Amadeus source of its own; this file is unchanged.
 //
 // 2026-12-01 (OBE-147; ADR-0030 items 3, 11 and 14): the imported booking names its supply source with its supply id.
 // The import follows a `retrieval` read, not a sale, so it takes the current supply id of the tenant's Amadeus supply

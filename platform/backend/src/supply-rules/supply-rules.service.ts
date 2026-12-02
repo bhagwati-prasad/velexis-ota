@@ -21,7 +21,8 @@
 //
 // Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change
 // it: the answers' shapes, the order of the rules and their versions, the audit rows' values, that a new rule starts
-// switched off, that a switch is no new version and the current state writes nothing, and the field errors.
+// switched off, that a switch is no new version and the current state writes nothing, and the field errors. 2026-12-01:
+// accepted with the owner's go for wave 78.
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types/platform";
 import { AppError, type FieldError } from "@velexis/errors";

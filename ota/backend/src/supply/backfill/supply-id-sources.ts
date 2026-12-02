@@ -27,7 +27,8 @@
 //
 // Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it:
 // the three kinds of candidate, the Velexis source as a candidate of every tenant with an own source, the office of a
-// booking, the reasons `no_source`, `no_supply_id` and `several_sources`, and the names of this file.
+// booking, the reasons `no_source`, `no_supply_id` and `several_sources`, and the names of this file. 2026-12-01:
+// accepted with the owner's go for wave 78.
 import { sql, type Transaction, type PlatformDatabase, type ReferenceDatabase } from "@velexis/db";
 import { AMADEUS_SUPPLIER } from "../readers";
 import type { PlatformDb, PlatformReadRepository } from "../../tenancy/platform-read.repository";

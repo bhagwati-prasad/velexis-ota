@@ -62,6 +62,7 @@
 // ticket of a source whose `cancel` is not by API is a request too, by the plan's column "When missing"), `null` for a
 // booking whose supplier has no declaration (it counts as a missing capability, as does a `servicing` left out of
 // cancellationModeOf's input), and the names `servicedModeOf`, `MODE_OPERATIONS` and `servicing` of the inputs.
+// 2026-12-01: accepted with the owner's go for wave 78.
 import type { components } from "@velexis/api-types";
 import { knownTimeZoneOr } from "../common/time-zones";
 import { Money, type MoneyValue } from "../pricing/pricing.types";

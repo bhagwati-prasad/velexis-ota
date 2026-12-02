@@ -117,6 +117,7 @@
 // `reconcileCallContext`), the gap `not_searchable` with the code `FEATURE_DISABLED`, the log line
 // `bookings.reconcile_not_searchable`, the one log line per incomplete search in place of the lines of each failed
 // call, `notSearchableReason` and its text, the re-export of `queueRecordLocatorOf`, and the alert after the search.
+// 2026-12-01: accepted with the owner's go for wave 78.
 //
 // Log lines carry ids, attempt numbers, counts and codes, never a name, a record locator of another booking or a body.
 import { Inject, Injectable } from "@nestjs/common";
@@ -297,7 +298,8 @@ export const unknownSourceAlertReason = (reference: string): string =>
 /**
  * The text of the staff alert of a booking whose supply source cannot look for an order (`not_searchable`, plan
  * §4.10; OBE-135): neutral, it names no supplier, and says what staff can do. Proposed (lead), made after the owner's
- * go for wave 77 and named in the wave's report, where the owner may change it: this text.
+ * go for wave 77 and named in the wave's report, where the owner may change it: this text. 2026-12-01: accepted with
+ * the owner's go for wave 78.
  */
 export const notSearchableReason = (reference: string): string =>
   `The order of booking ${reference} was not confirmed, and its supply source cannot look for it automatically. ` +

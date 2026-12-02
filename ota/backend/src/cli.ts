@@ -9,10 +9,10 @@
 // `supply:backfill-ids` (supply/backfill/supply-id-backfill.command.ts, the batched job that gives the rows
 // written before OBE-147 their supply id and the old Amadeus bookings their `supplier_order_ref`; its name, shorter
 // than the block note's example so that `help`'s column keeps its width, is Proposed (lead), made after the owner's go
-// for wave 77 and named in the wave's report, where the owner may change it). A command's module is loaded
-// only when it runs, so `help` needs neither a configuration nor a connection. Exit codes: 0 success, 1 error or
-// unknown command; `secrets:rewrap` also exits 1 while a value remains under an old master key and 2 on invalid
-// arguments.
+// for wave 77 and named in the wave's report, where the owner may change it). 2026-12-01: accepted with the owner's go
+// for wave 78. A command's module is loaded only when it runs, so `help` needs neither a configuration nor a
+// connection. Exit codes: 0 success, 1 error or unknown command; `secrets:rewrap` also exits 1 while a value remains
+// under an old master key and 2 on invalid arguments.
 import type { EnvSource } from "@velexis/config";
 import type * as AmadeusPingCommand from "./supply/adapters/amadeus/amadeus-ping.command";
 import type * as DevSeedCommand from "./dev/dev-seed.command";

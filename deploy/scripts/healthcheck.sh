@@ -23,6 +23,7 @@
 #                         without the member (unknown with the queues, or a worker without it) is not checked; `null`
 #                         (no open case) passes. The check's id, label and problem text are Proposed (lead), made after
 #                         the owner's go for wave 77 and named in the wave's report, where the owner may change it.
+#                         2026-12-01: accepted with the owner's go for wave 78.
 #   disk-<path>           `/` and `/var/lib/postgresql` are at most 80 % full (each file system once).
 #   redis-memory          Redis `used_memory` is at most 70 % of `maxmemory` (password from .provision-secrets, given to
 #                         redis-cli in its environment, never on a command line; no answer within 10 s fails).
@@ -114,7 +115,8 @@ FAILED_JOBS_MAX=20
 QUEUE_AGE_MAX=600
 # H (multi-supplier plan A32; OBE-175): an open case may be this old before the check alerts. A named constant of 24
 # hours until the owner sets H (plan §8; OADR-0020 item 7, proposed). The variable's name is Proposed (lead), made after
-# the owner's go for wave 77 and named in the wave's report, where the owner may change it.
+# the owner's go for wave 77 and named in the wave's report, where the owner may change it. 2026-12-01: accepted with
+# the owner's go for wave 78.
 OPEN_CASE_AGE_MAX=$((24 * 3600))
 TLS_MIN_SECONDS=$((14 * 86400))
 # Time limits, so that a service that accepts connections but never answers cannot hold the run past the unit's

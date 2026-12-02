@@ -23,7 +23,8 @@
 // Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change it:
 // the command's name (the block's note leaves it to the task; shorter than its example `supply:backfill-supply-ids`, so
 // that the column of `help` keeps its width), this file's names, the report's lines, the log events
-// `supply_ids.backfilled` and `supply_ids.backfill_failed`, and exit code 0 with unmapped rows.
+// `supply_ids.backfilled` and `supply_ids.backfill_failed`, and exit code 0 with unmapped rows. 2026-12-01: accepted
+// with the owner's go for wave 78.
 import { ConfigError, defineConfig, loadDevEnvFiles, type EnvSource } from "@velexis/config";
 import { createPlatformDb, createPool, createTenantDb, isTenantSchema } from "@velexis/db";
 import { createLogger, type Logger } from "@velexis/logger";
