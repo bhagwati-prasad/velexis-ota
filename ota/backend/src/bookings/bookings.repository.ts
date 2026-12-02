@@ -25,6 +25,16 @@
 // column's default (the orchestrator's claim passes the priced offer's supplier, the PNR import `amadeus`). The reads
 // of a booking give `supplier` and `supplier_order_ref` with `amadeus_order_id`, the columns of `hasSupplierOrder`
 // (supplier-order.ts).
+//
+// Since OBE-143 `booking` also derives whether the booking's confirmation is held back (multi-supplier plan §4.9 step
+// 5 and §4.10; A34's other half and the part of OADR-0020 item 11 that OBE-143 builds, accepted with the owner's go for
+// wave 78 on 2026-12-01): the booking has a `booking_supplier_orders` row (OBE-168; only a source paid from a supplier
+// balance gets one, an Amadeus booking never) and none of its `booking_events` is a `booking.created` event visible to
+// the customer. No column holds it. It is the optional member `confirmationHeld` of BookingRow, so the services that
+// build the booking's answers from this read pass it on unchanged (order-recorder.ts `toBooking`, bookings.mapper.ts
+// `toTicketingStatus`). Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where
+// the owner may change it: this reading of the fact (the block's note of 2026-12-01), the member's name and the
+// constant BOOKING_CREATED_EVENT.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase, type Updateable } from "@velexis/db";
 import type { SupplySourceRef } from "../shopping/offers.repository";
@@ -110,7 +120,16 @@ export interface BookingRow {
   readonly version: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+  /**
+   * The booking's confirmation is held back (OBE-143; see the file header): it has a `booking_supplier_orders` row and
+   * no customer-visible `booking.created` event. Derived by `booking`, never stored; a row built elsewhere may leave it
+   * out, which reads as not held.
+   */
+  readonly confirmationHeld?: boolean;
 }
+
+/** The booking event of the confirmation, visible to the customer (order-recorder.ts writes it; OBE-143 reads it). */
+export const BOOKING_CREATED_EVENT = "booking.created";
 
 /** A `booking_travelers` row. */
 export interface BookingTravelerRow {
@@ -548,7 +567,11 @@ export class BookingsRepository {
     return row === undefined ? undefined : { supplier: row.supplier, supplyId: row.supplyId };
   }
 
-  /** The booking `id`, locked `FOR UPDATE` when `lock`; `undefined` for an unknown id. */
+  /**
+   * The booking `id`, locked `FOR UPDATE` when `lock`; `undefined` for an unknown id. `confirmationHeld` is read in the
+   * statement's snapshot: a caller that must see what a transaction it waited for on the lock committed reads the
+   * booking again in a statement of its own (`OrderRecorder.releaseConfirmation`).
+   */
   async booking(trx: TenantTransaction, id: string, lock = false): Promise<BookingRow | undefined> {
     let query = trx
       .selectFrom("bookings")
@@ -606,6 +629,13 @@ export class BookingsRepository {
         sql<string>`total_amount::text`.as("totalAmount"),
         sql<string>`amount_paid::text`.as("amountPaid"),
         sql<string>`amount_refunded::text`.as("amountRefunded"),
+        sql<boolean>`(
+          EXISTS (SELECT 1 FROM booking_supplier_orders o WHERE o.booking_id = bookings.id)
+          AND NOT EXISTS (
+            SELECT 1 FROM booking_events e
+            WHERE e.booking_id = bookings.id AND e.type = ${BOOKING_CREATED_EVENT} AND e.visible_to_customer
+          )
+        )`.as("confirmationHeld"),
       ])
       .where("id", "=", id);
     if (lock) {

@@ -421,8 +421,13 @@ describe("tenant migration 0009 on PostgreSQL (OBE-125)", () => {
       setUp = (async () => {
         // A schema at 0009: since OBE-145's 0010 the CHECK bookings_supplier_fence_ck refuses another supplier's
         // booking that holds amadeus_order_id, so the rule meets such a row only on a schema that the deploy fan-out
-        // has not brought to 0010 yet (tenant-0010.int.test.ts shows the refusal).
-        await provision(schema, await previousReleaseFolder(FILES_UP_TO_0009));
+        // has not brought to 0010 yet (tenant-0010.int.test.ts shows the refusal). Since OBE-143
+        // BookingsRepository.booking also reads OBE-168's table booking_supplier_orders (the held-back confirmation),
+        // so the schema gets 0011's table too, without 0010's CHECK.
+        await provision(
+          schema,
+          await previousReleaseFolder([...FILES_UP_TO_0009, `${SUPPLIER_ORDERS_ID}.sql`]),
+        );
         await tenantTx(app, schema, async (trx) => {
           await bookings.insertBooking(trx, AMADEUS_SOURCE, rows.amadeusOrderIdOnly);
           await bookings.insertBooking(trx, { supplier: "fake", supplyId: null }, rows.supplierOrderRefOnly);

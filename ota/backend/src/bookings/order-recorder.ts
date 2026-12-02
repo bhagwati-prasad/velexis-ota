@@ -40,6 +40,28 @@
 // 75 ("keep the proposals"), except the write of `amadeus_order_id` for an `amadeus` booking only: 2026-11-29: not
 // settled by the owner's go for wave 75; the test of a supplier's name stays for the owner (plan §4.2).
 //
+// The held-back confirmation (OBE-143; multi-supplier plan §4.9 step 5 and §4.10, plan key BM3-02; A34's other half and
+// the part of OADR-0020 item 11 that this builds, accepted with the owner's go for wave 78 on 2026-12-01): for an order
+// of a source that tickets later and is paid from a supplier balance, the traveller's confirmation waits until
+// ticketing is accepted. The ticketing capability of the order's source decides it (`ticketing` of RecordOrderInput,
+// `holdsConfirmation`: `issuance` `later` and `payment` `supplier_balance`), never a supplier's name. With it the
+// record step writes the booking and its children as without it, but queues no `booking.confirmed` e-mail and writes no
+// `booking.created` event (the customer-visible "confirmed by the airline"); its other events are written as before.
+// `releaseConfirmation`, the second entry, serves the moment ticketing is accepted (OBE-178 calls it where Request
+// ticketing answers `accepted`; no caller sets the option or calls it before then): under the booking's row lock it
+// queues the e-mail (the same dedupe key `booking.confirmed:<bkg_…>`) and writes the event, from the stored rows, once;
+// a repeated or concurrent call, or one for a booking whose confirmation is not held back (an Amadeus booking among
+// them), changes nothing. The fact "held back" is stored as rows, not a column: the booking has a
+// `booking_supplier_orders` row and no customer-visible `booking.created` event (BookingsRepository.booking derives it
+// as `confirmationHeld`). While it holds, `ticketingMessageOf` answers "We are finalising your booking." for a recorded
+// booking. Without the option nothing changes; Amadeus tickets now and never sets it. Proposed (lead), made after the
+// owner's go for wave 78 and named in the wave's report, where the owner may change it: the option as the source's
+// ticketing capability (the member `ticketing`) and `holdsConfirmation`, the second entry's name, input (the e-mail's
+// locale given by the caller, as the record step's) and answer (true when this call released), its refusal to act on a
+// booking that is `pending`, `failed` or `cancelled`, its event's statuses (from `pending` to the booking's status, as
+// the record step's), the sentence for a recorded booking whatever its ticketing status (a pending, failed or cancelled
+// booking keeps its own) and the full stop after the sentence.
+//
 // `OrderRecorder.event` is the one way the bookings module writes a booking event, so it is where the booking documents
 // are asked for (OBE-053, documents/documents.processor.ts): `booking.created` (the itinerary, and the e-ticket receipts
 // of an order that came back issued), `booking.ticketed` (the receipts and a new itinerary, whichever path stored the
@@ -79,11 +101,12 @@ import { InvalidNotificationError, OutboxService } from "../notifications/outbox
 import { Money } from "../pricing/pricing.types";
 import type { ParsedOffer } from "../shopping/offers.mapper";
 import type { CreatedOrder, OrderTicket } from "../supply/adapters/amadeus/order-reader";
-import type { NeutralOrder, NeutralOrderTicket } from "../supply/interface";
+import type { NeutralOrder, NeutralOrderTicket, TicketingCapability } from "../supply/interface";
 import { TenantContext, type ContextActor } from "../tenancy/tenant-context";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import { velexisRemarkText } from "./booking-reference";
 import {
+  BOOKING_CREATED_EVENT,
   BookingsRepository,
   type BookingChildren,
   type BookingRow,
@@ -418,6 +441,35 @@ export interface RecordOrderInput {
   readonly requestId: string;
   readonly supplierRequestId: string | null;
   readonly now: Date;
+  /**
+   * The option of OBE-143: the ticketing capability of the order's source (supply/interface/capabilities.ts). For a
+   * source that tickets later and is paid from a supplier balance (`holdsConfirmation`) the record step holds the
+   * confirmation back until `releaseConfirmation`. Left out, or any other capability: as before (an Amadeus order).
+   */
+  readonly ticketing?: TicketingCapability;
+}
+
+/**
+ * True for a source whose confirmation waits until ticketing is accepted: it tickets later and is paid from a supplier
+ * balance (A34's other half; the capability decides, never a supplier's name).
+ */
+export function holdsConfirmation(ticketing: TicketingCapability | undefined): boolean {
+  return ticketing?.issuance === "later" && ticketing.payment === "supplier_balance";
+}
+
+/** The booking statuses the record step writes: those of a booking whose order is recorded. */
+const RECORDED_STATUSES: ReadonlySet<string> = new Set(["confirmed", "ticketed", "partially_ticketed"]);
+
+/** What the second entry needs: the moment ticketing is accepted (OBE-178 calls it; see the file header). */
+export interface ReleaseConfirmationInput {
+  readonly tenantKey: string;
+  readonly bookingId: string;
+  /** The e-mail's locale, as the record step's (the checkout's, else the OTA's default). */
+  readonly locale: string;
+  readonly actor: ContextActor;
+  readonly requestId: string;
+  readonly supplierRequestId: string | null;
+  readonly now: Date;
 }
 
 /** What the record step decided. */
@@ -432,6 +484,37 @@ export interface RecordedOrder {
 /** `booking_events.actor_type` of a request's actor. */
 export function eventActorOf(actor: ContextActor): { readonly type: string; readonly id: string | null } {
   return { type: actor.type, id: actor.id };
+}
+
+/** The summary of the `booking.created` event: "confirmed by the airline" when the order has a record locator. */
+function createdSummaryOf(reference: string, recordLocator: string | null): string {
+  return recordLocator === null
+    ? `Booking ${reference} confirmed.`
+    : `Booking ${reference} confirmed by the airline (record locator ${recordLocator}).`;
+}
+
+/** What the `booking.confirmed` e-mail shows, from the record step's rows or from the stored ones. */
+interface ConfirmationContent {
+  readonly booking: Pick<
+    BookingRow,
+    "id" | "reference" | "customerId" | "contactEmail" | "totalAmount" | "currency"
+  >;
+  readonly tenantKey: string;
+  readonly locale: string;
+  readonly recordLocator: string | null;
+  readonly primary:
+    | { readonly email: string | null; readonly firstName: string | null; readonly lastName: string | null }
+    | undefined;
+  readonly travellers: ReadonlyArray<{ readonly firstName: string; readonly lastName: string }>;
+  readonly segments: ReadonlyArray<{
+    readonly origin: string;
+    readonly destination: string;
+    /** Local times as the record step writes them (`YYYY-MM-DDTHH:MM:SS`). */
+    readonly departureAt: string | Date;
+    readonly arrivalAt: string | Date;
+    readonly carrierCode: string;
+    readonly flightNumber: string;
+  }>;
 }
 
 /** The main document of a traveller (the first one the traveller holds, else the first), for the readable columns. */
@@ -589,26 +672,45 @@ export class OrderRecorder {
       last_synced_at: now,
       updated_at: now,
     });
-    // The confirmation first, so it is queued (and, its itinerary ready, sent) before an e-ticket e-mail of the same
-    // transaction.
-    await this.confirmationEmail(trx, input, segments, travelers);
     const actor = eventActorOf(input.actor);
     const recordLocator = order.recordLocator?.reference ?? null;
-    await this.event(trx, booking.id, {
-      type: "booking.created",
-      actor,
-      statusFrom: "pending",
-      statusTo: state.status,
-      summary:
-        recordLocator === null
-          ? `Booking ${booking.reference} confirmed.`
-          : `Booking ${booking.reference} confirmed by the airline (record locator ${recordLocator}).`,
-      data: { recordLocator, issueRequested: input.issueRequested },
-      visibleToCustomer: true,
-      supplierRequestId: input.supplierRequestId,
-      requestId: input.requestId,
-      now,
-    });
+    // A source that tickets later and is paid from a supplier balance gets neither until ticketing is accepted
+    // (OBE-143, `releaseConfirmation`; see the file header).
+    if (!holdsConfirmation(input.ticketing)) {
+      // The confirmation first, so it is queued (and, its itinerary ready, sent) before an e-ticket e-mail of the same
+      // transaction.
+      await this.confirmationEmail(trx, booking.id, {
+        booking,
+        tenantKey: input.tenantKey,
+        locale: input.locale,
+        recordLocator,
+        primary: input.contacts.find((contact) => contact.isPrimary) ?? input.contacts[0],
+        travellers: travelers.map((traveler) => ({
+          firstName: traveler.first_name,
+          lastName: traveler.last_name,
+        })),
+        segments: segments.map((segment) => ({
+          origin: segment.departure_iata,
+          destination: segment.arrival_iata,
+          departureAt: segment.departure_local,
+          arrivalAt: segment.arrival_local,
+          carrierCode: segment.carrier_code,
+          flightNumber: segment.flight_number,
+        })),
+      });
+      await this.event(trx, booking.id, {
+        type: BOOKING_CREATED_EVENT,
+        actor,
+        statusFrom: "pending",
+        statusTo: state.status,
+        summary: createdSummaryOf(booking.reference, recordLocator),
+        data: { recordLocator, issueRequested: input.issueRequested },
+        visibleToCustomer: true,
+        supplierRequestId: input.supplierRequestId,
+        requestId: input.requestId,
+        now,
+      });
+    }
     if (coverage !== "none") {
       await this.event(trx, booking.id, {
         type: TICKETED_EVENT,
@@ -642,6 +744,58 @@ export class OrderRecorder {
       coverage,
       issueFailed: state.issueFailed,
     };
+  }
+
+  /**
+   * The second entry (OBE-143; see the file header): the moment ticketing is accepted, the confirmation that the record
+   * step held back. It takes the booking's row lock first, then reads the booking again in a statement of its own, so
+   * a concurrent call it waited for, once committed, is seen. Only while the confirmation is held back
+   * (`BookingRow.confirmationHeld`) and the booking is recorded (`confirmed`, `ticketed` or `partially_ticketed`) does
+   * it queue the `booking.confirmed` e-mail and write the `booking.created` event, from the stored rows, in the
+   * caller's transaction; the event ends the hold, so a repeated or concurrent call changes nothing. True when this
+   * call released the confirmation.
+   */
+  async releaseConfirmation(trx: TenantTransaction, input: ReleaseConfirmationInput): Promise<boolean> {
+    if ((await this.repository.booking(trx, input.bookingId, true)) === undefined) {
+      return false;
+    }
+    const booking = await this.repository.booking(trx, input.bookingId);
+    if (booking?.confirmationHeld !== true || !RECORDED_STATUSES.has(booking.status)) {
+      return false;
+    }
+    const children = await this.repository.children(trx, booking.id);
+    await this.confirmationEmail(trx, booking.id, {
+      booking,
+      tenantKey: input.tenantKey,
+      locale: input.locale,
+      recordLocator: booking.recordLocator,
+      primary: children.contacts.find((contact) => contact.isPrimary) ?? children.contacts[0],
+      travellers: children.travelers.map((traveler) => ({
+        firstName: traveler.firstName,
+        lastName: traveler.lastName,
+      })),
+      segments: children.segments.map((segment) => ({
+        origin: segment.departureIata,
+        destination: segment.arrivalIata,
+        departureAt: segment.departureLocal,
+        arrivalAt: segment.arrivalLocal,
+        carrierCode: segment.carrierCode,
+        flightNumber: segment.flightNumber,
+      })),
+    });
+    await this.event(trx, booking.id, {
+      type: BOOKING_CREATED_EVENT,
+      actor: eventActorOf(input.actor),
+      statusFrom: "pending",
+      statusTo: booking.status,
+      summary: createdSummaryOf(booking.reference, booking.recordLocator),
+      data: { recordLocator: booking.recordLocator, issueRequested: booking.issueRequested },
+      visibleToCustomer: true,
+      supplierRequestId: input.supplierRequestId,
+      requestId: input.requestId,
+      now: input.now,
+    });
+    return true;
   }
 
   /**
@@ -938,60 +1092,47 @@ export class OrderRecorder {
   }
 
   /**
-   * The outbox `booking.confirmed` e-mail to the primary contact (or the booking's contact e-mail). A call the outbox
-   * refuses (InvalidNotificationError, raised before any SQL) is logged and skipped: the order exists at Amadeus and
-   * must be recorded even when its e-mail cannot be sent.
+   * The outbox `booking.confirmed` e-mail to the primary contact (or the booking's contact e-mail), from the record
+   * step's rows or, for a confirmation held back (OBE-143), from the stored ones. A call the outbox refuses
+   * (InvalidNotificationError, raised before any SQL) is logged and skipped: the order exists at its supplier and must
+   * be recorded even when its e-mail cannot be sent.
    */
   private async confirmationEmail(
     trx: TenantTransaction,
-    input: RecordOrderInput,
-    segments: ReadonlyArray<Insertable<Db["booking_segments"]>>,
-    travelers: ReadonlyArray<Insertable<Db["booking_travelers"]>>,
+    bookingId: string,
+    content: ConfirmationContent,
   ): Promise<void> {
     try {
-      await this.enqueueConfirmation(trx, input, segments, travelers);
+      await this.enqueueConfirmation(trx, content);
     } catch (error) {
       if (!(error instanceof InvalidNotificationError)) {
         throw error;
       }
-      this.logger.error({ bookingId: input.booking.id, err: error }, "bookings.confirmation_email_invalid");
+      this.logger.error({ bookingId, err: error }, "bookings.confirmation_email_invalid");
     }
   }
 
-  private async enqueueConfirmation(
-    trx: TenantTransaction,
-    input: RecordOrderInput,
-    segments: ReadonlyArray<Insertable<Db["booking_segments"]>>,
-    travelers: ReadonlyArray<Insertable<Db["booking_travelers"]>>,
-  ): Promise<void> {
-    const { booking } = input;
-    const primary = input.contacts.find((contact) => contact.isPrimary) ?? input.contacts[0];
+  private async enqueueConfirmation(trx: TenantTransaction, content: ConfirmationContent): Promise<void> {
+    const { booking, primary } = content;
     await this.outbox.enqueue(trx, {
       templateKey: "booking.confirmed",
       to: primary?.email ?? booking.contactEmail,
-      locale: input.locale,
+      locale: content.locale,
       customerId: booking.customerId,
       bookingId: booking.id,
       dedupeKey: `booking.confirmed:${booking.id}`,
       data: {
         booking: {
           reference: booking.reference,
-          recordLocator: input.order.recordLocator?.reference ?? "",
-          url: `${storefrontUrl(input.tenantKey, this.baseDomain)}/booking.html?id=${booking.id}`,
+          recordLocator: content.recordLocator ?? "",
+          url: `${storefrontUrl(content.tenantKey, this.baseDomain)}/booking.html?id=${booking.id}`,
           total: { amount: booking.totalAmount, currency: booking.currency },
           contact: { firstName: primary?.firstName ?? "", lastName: primary?.lastName ?? "" },
-          travellers: travelers.map((traveler) => ({
-            firstName: traveler.first_name,
-            lastName: traveler.last_name,
+          travellers: content.travellers.map((traveler) => ({
+            firstName: traveler.firstName,
+            lastName: traveler.lastName,
           })),
-          segments: segments.map((segment) => ({
-            origin: segment.departure_iata,
-            destination: segment.arrival_iata,
-            departureAt: segment.departure_local,
-            arrivalAt: segment.arrival_local,
-            carrierCode: segment.carrier_code,
-            flightNumber: segment.flight_number,
-          })),
+          segments: content.segments.map((segment) => ({ ...segment })),
         },
       },
     });
@@ -1023,13 +1164,24 @@ const money = (amount: string, currency: string, minorUnits: number): MoneyAmoun
   currency,
 });
 
-/** The customer's line about the ticketing state (BookingTicketing.message). */
-export function ticketingMessageOf(bookingStatus: string, ticketingStatus: string): string | null {
+/**
+ * The customer's line about the ticketing state (BookingTicketing.message). `confirmationHeld` is the stored fact of
+ * OBE-143 (BookingRow.confirmationHeld): while the confirmation of a source that tickets later is held back, a
+ * recorded booking reads "We are finalising your booking." (multi-supplier plan §4.10) whatever its ticketing status.
+ */
+export function ticketingMessageOf(
+  bookingStatus: string,
+  ticketingStatus: string,
+  confirmationHeld = false,
+): string | null {
   if (bookingStatus === "pending") {
     return "We are confirming your booking with the airline.";
   }
   if (bookingStatus === "failed" || bookingStatus === "cancelled") {
     return null;
+  }
+  if (confirmationHeld) {
+    return "We are finalising your booking.";
   }
   switch (ticketingStatus) {
     case "issued":
@@ -1296,7 +1448,7 @@ export function toBooking(input: BookingViewInput): Booking {
       deadlineAt: booking.ticketingDeadlineAt?.toISOString() ?? null,
       lastTicketingDate: booking.lastTicketingDate,
       issuedAt: booking.issuedAt?.toISOString() ?? null,
-      message: ticketingMessageOf(booking.status, booking.ticketingStatus),
+      message: ticketingMessageOf(booking.status, booking.ticketingStatus, booking.confirmationHeld === true),
     },
     allowedActions: allowedActionsOf(booking),
     cancellation: null,

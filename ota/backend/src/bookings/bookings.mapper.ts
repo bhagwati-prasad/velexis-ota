@@ -1168,7 +1168,8 @@ export function toTicketingStatus(input: TicketingStatusInput): BookingTicketing
         ? "We are confirming your booking with the airline. This can take a few minutes."
         : failed
           ? "Your booking could not be confirmed by the airline."
-          : ticketingMessageOf(booking.status, booking.ticketingStatus),
+          : // The stored fact of a confirmation held back (OBE-143), derived by BookingsRepository.booking.
+            ticketingMessageOf(booking.status, booking.ticketingStatus, booking.confirmationHeld === true),
     tickets: [...input.tickets],
     pollAfterSeconds: pollAfterSecondsOf(booking.status, booking.ticketingStatus),
     lastSyncedAt: booking.lastSyncedAt?.toISOString() ?? null,

@@ -649,6 +649,15 @@ describe("the booking and ticketing status after the order", () => {
     expect(ticketingMessageOf("failed", "not_applicable")).toBeNull();
   });
 
+  it("[OBE-143] keeps the manual_review sentence for a confirmation not held back, and finalises one held back", () => {
+    // The stored fact of OBE-143 (BookingRow.confirmationHeld) as the third input: false, or left out, keeps the pin.
+    expect(ticketingMessageOf("confirmed", "manual_review", false)).toMatch(
+      /our team will issue your e-tickets/i,
+    );
+    expect(ticketingMessageOf("confirmed", "manual_review", true)).toBe("We are finalising your booking.");
+    expect(ticketingMessageOf("failed", "not_applicable", true)).toBeNull();
+  });
+
   it("has its ticketing deadline at the start of the last ticketing day, or the order's earlier agreement date", () => {
     expect(deadlineLocalOf("2027-01-15", null)).toBe("2027-01-15T00:00:00");
     expect(deadlineLocalOf("2027-01-15", { option: "DELAY_TO_CANCEL", dateTime: "2027-01-10T18:30" })).toBe(

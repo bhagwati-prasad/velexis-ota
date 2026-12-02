@@ -11,6 +11,14 @@
 // redacting nothing. order-recorder.ts still exports `readCreatedOrder` and the names that moved with it, the adapter's
 // own functions (the re-export of step 4). The whole record step of both orders against PostgreSQL is
 // test/integration/supply/order-recorder.int.test.ts.
+//
+// OBE-143: the held-back confirmation. The ticketing capability of the order's source decides it (`holdsConfirmation`:
+// tickets later, paid from a supplier balance), never a supplier's name; with it the record step queues no
+// `booking.confirmed` e-mail and writes no `booking.created` event, and the second entry `releaseConfirmation` takes
+// the booking's row lock, reads the booking again and writes both only while the confirmation is held back (the stored
+// fact `BookingRow.confirmationHeld`). `ticketingMessageOf` answers "We are finalising your booking." while it is held
+// back and keeps its other sentences. Against PostgreSQL, with a repeated and a concurrent call:
+// test/integration/supply/held-confirmation.int.test.ts.
 import type { ConfigService } from "@nestjs/config";
 import type { TenantSchema } from "@velexis/db";
 import type { PinoLogger } from "nestjs-pino";
@@ -20,18 +28,29 @@ import type { IdGenerator } from "../common/ids";
 import type { SharedConfig } from "../config";
 import type { DocumentRequests } from "../documents/documents.processor";
 import type { OutboxService } from "../notifications/outbox.service";
+import { AMADEUS_CAPABILITIES } from "../supply/adapters/amadeus/amadeus.adapter";
 import * as orderReader from "../supply/adapters/amadeus/order-reader";
 import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
-import { FAKE_SUPPLIER, fakeOrder } from "../../test/supply/fake-adapter";
+import type { TicketingCapability } from "../supply/interface";
+import { FAKE_CAPABILITIES, FAKE_SUPPLIER, fakeOrder } from "../../test/supply/fake-adapter";
 import type { TenantContext } from "../tenancy/tenant-context";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
-import type { BookingRow, BookingSettingsRow, BookingsRepository } from "./bookings.repository";
+import { toTicketingStatus } from "./bookings.mapper";
+import type {
+  BookingChildren,
+  BookingRow,
+  BookingSettingsRow,
+  BookingsRepository,
+} from "./bookings.repository";
 import * as orderRecorder from "./order-recorder";
 import {
+  holdsConfirmation,
   OrderRecorder,
   readCreatedOrder,
+  ticketingMessageOf,
   type BookingTravelerDocuments,
   type RecordOrderInput,
+  type ReleaseConfirmationInput,
 } from "./order-recorder";
 import { AMADEUS_SUPPLIER, hasSupplierOrder, supplierOrderRefOf } from "./supplier-order";
 
@@ -356,5 +375,302 @@ describe("order-recorder.ts's re-export of the Amadeus order reader (OBE-127 ste
     expect(orderRecorder.readCreatedOrder).toBe(orderReader.readCreatedOrder);
     expect(orderRecorder.ticketsOf).toBe(orderReader.ticketsOf);
     expect(orderRecorder.deadlineLocalOf).toBe(orderReader.deadlineLocalOf);
+  });
+});
+
+// ---- OBE-143: the held-back confirmation ---------------------------------------------------------------------------
+
+/** Tickets later, paid from a supplier balance: the capability that holds the confirmation back (A34). */
+const TICKETS_LATER: TicketingCapability = {
+  issuance: "later",
+  payment: "supplier_balance",
+  ticketNumbersMayBeAbsent: false,
+};
+
+/** The record step's booking events by type. */
+const eventTypes = (h: ReturnType<typeof harness>): unknown[] =>
+  h.insertEvent.mock.calls.map(([, event]) => event["type"]);
+
+describe("the option of a source that tickets later (OBE-143 steps 1, 2 and 4)", () => {
+  it("[OBE-143] holds the confirmation back for the capability tickets later, paid from a supplier balance, only", () => {
+    expect(holdsConfirmation(TICKETS_LATER)).toBe(true);
+    // Each half alone, the capability of a source that tickets at once, and no capability: as before.
+    expect(holdsConfirmation({ ...TICKETS_LATER, payment: "agency" })).toBe(false);
+    expect(holdsConfirmation({ ...TICKETS_LATER, issuance: "now" })).toBe(false);
+    expect(holdsConfirmation(AMADEUS_CAPABILITIES.ticketing)).toBe(false);
+    expect(holdsConfirmation(FAKE_CAPABILITIES.ticketing)).toBe(false);
+    expect(holdsConfirmation(undefined)).toBe(false);
+  });
+
+  it("[OBE-143] records the booking and its children as before, but queues no booking.confirmed and writes no booking.created", async () => {
+    const held = harness();
+    const asBefore = harness();
+    const order = fakeOrder();
+
+    await held.recorder.record(TRX, { ...inputOf(PENDING_FAKE, order), ticketing: TICKETS_LATER });
+    await asBefore.recorder.record(TRX, inputOf(PENDING_FAKE, order));
+
+    expect(held.enqueue).not.toHaveBeenCalled();
+    expect(eventTypes(held)).not.toContain("booking.created");
+    // The booking row and its children are written as without the option (the ids come from the same sequence).
+    expect(updated(held)).toEqual(updated(asBefore));
+    expect(held.insertChildren.mock.calls[0]?.[1]).toEqual(asBefore.insertChildren.mock.calls[0]?.[1]);
+    // Without the option the confirmation and its event are there.
+    expect(asBefore.enqueue).toHaveBeenCalledOnce();
+    expect(asBefore.enqueue.mock.calls[0]?.[1]).toMatchObject({
+      templateKey: "booking.confirmed",
+      dedupeKey: `booking.confirmed:${PENDING.id}`,
+    });
+    expect(eventTypes(asBefore)).toEqual(["booking.created"]);
+  });
+
+  it("[OBE-143] writes the record step's other events as without the option", async () => {
+    const held = harness();
+    const asBefore = harness();
+    const order = fakeOrder();
+    // An issue asked with the order that came back without tickets: the staff-only booking.ticketing_failed.
+    const issued = { ...inputOf(PENDING_FAKE, order), issueRequested: true };
+
+    await held.recorder.record(TRX, { ...issued, ticketing: TICKETS_LATER });
+    await asBefore.recorder.record(TRX, issued);
+
+    expect(eventTypes(asBefore)).toEqual(["booking.created", "booking.ticketing_failed"]);
+    expect(eventTypes(held)).toEqual(["booking.ticketing_failed"]);
+    // The same event, but for its id (each harness has its own sequence of ids).
+    const { id: _held, ...heldEvent } = held.insertEvent.mock.calls[0]?.[1] ?? {};
+    const { id: _before, ...eventBefore } = asBefore.insertEvent.mock.calls[1]?.[1] ?? {};
+    expect(heldEvent).toEqual(eventBefore);
+    expect(updated(held)).toMatchObject({
+      ticketing_status: "failed",
+      ticketing_error_code: "TICKETING_FAILED",
+    });
+  });
+
+  it("[OBE-143] changes nothing for the capability of a source that tickets at once", async () => {
+    const amadeus = harness();
+    const none = harness();
+    const order = readCreatedOrder(buildCreatedOrderBody());
+    if (order === undefined) {
+      throw new Error("the fixture's order does not read");
+    }
+
+    await amadeus.recorder.record(TRX, {
+      ...inputOf(PENDING, neutralOrderOf(order)),
+      ticketing: AMADEUS_CAPABILITIES.ticketing,
+    });
+    await none.recorder.record(TRX, inputOf(PENDING, neutralOrderOf(order)));
+
+    expect(amadeus.enqueue.mock.calls).toEqual(none.enqueue.mock.calls);
+    expect(amadeus.insertEvent.mock.calls).toEqual(none.insertEvent.mock.calls);
+    expect(eventTypes(amadeus)).toContain("booking.created");
+    expect(amadeus.enqueue).toHaveBeenCalledOnce();
+  });
+});
+
+/** A recorded booking of the fake source whose confirmation is held back, as BookingsRepository.booking reads it. */
+const HELD = {
+  ...PENDING_FAKE,
+  status: "confirmed",
+  ticketingStatus: "pending",
+  recordLocator: null,
+  issueRequested: false,
+  confirmationHeld: true,
+} as BookingRow;
+
+const STORED_CHILDREN = {
+  travelers: [{ firstName: "TESTA", lastName: "SAMPLE" }],
+  contacts: [
+    { isPrimary: false, email: "other@example.com", firstName: "OTHER", lastName: "CONTACT" },
+    { isPrimary: true, email: "primary@example.com", firstName: "TESTA", lastName: "SAMPLE" },
+  ],
+  segments: [
+    {
+      departureIata: "MAD",
+      arrivalIata: "ORY",
+      departureLocal: "2027-02-26T08:00:00",
+      arrivalLocal: "2027-02-26T10:05:00",
+      carrierCode: "ZZ",
+      flightNumber: "123",
+    },
+  ],
+  tickets: [],
+  remarks: [],
+  associatedRecords: [],
+} as unknown as BookingChildren;
+
+const RELEASE: ReleaseConfirmationInput = {
+  tenantKey: "alpha",
+  bookingId: HELD.id,
+  locale: "en",
+  actor: { type: "system", id: null },
+  requestId: "req_01JA4H1A3C5E7G9J1L3N5Q7S9V",
+  supplierRequestId: null,
+  now: NOW,
+};
+
+/** The second entry around stand-ins: `booking` answers the rows given, in turn (the locked read, then the re-read). */
+function releaseHarness(...rows: Array<BookingRow | undefined>) {
+  const reads = [...rows];
+  const booking = vi.fn((_trx: TenantTransaction, _id: string, _lock?: boolean) =>
+    Promise.resolve(reads.shift()),
+  );
+  const children = vi.fn(() => Promise.resolve(STORED_CHILDREN));
+  const insertEvent = vi.fn((_trx: TenantTransaction, _event: Record<string, unknown>) => Promise.resolve());
+  const enqueue = vi.fn((_trx: TenantTransaction, _message: Record<string, unknown>) => Promise.resolve());
+  const recorder = new OrderRecorder(
+    { booking, children, insertEvent } as unknown as BookingsRepository,
+    unreached as BookingTravelerDocuments,
+    { enqueue } as unknown as OutboxService,
+    { newId: (prefix: string) => `${prefix}_${"1".padStart(26, "0")}` } as unknown as IdGenerator,
+    { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    { get: () => "example.test" } as unknown as ConfigService<SharedConfig, true>,
+    { afterBookingEvent: vi.fn(() => Promise.resolve()) } as unknown as DocumentRequests,
+    unreached as TenantContext,
+  );
+  return { recorder, booking, children, insertEvent, enqueue };
+}
+
+describe("the second entry: ticketing accepted (OBE-143 step 3)", () => {
+  it("[OBE-143] takes the booking's row lock first, then reads it again, and releases a held confirmation once", async () => {
+    const h = releaseHarness(HELD, HELD);
+
+    await expect(h.recorder.releaseConfirmation(TRX, RELEASE)).resolves.toBe(true);
+
+    expect(h.booking.mock.calls.map(([, id, lock]) => [id, lock === true])).toEqual([
+      [HELD.id, true],
+      [HELD.id, false],
+    ]);
+    expect(h.enqueue).toHaveBeenCalledOnce();
+    expect(h.enqueue.mock.calls[0]?.[1]).toEqual({
+      templateKey: "booking.confirmed",
+      to: "primary@example.com",
+      locale: "en",
+      customerId: null,
+      bookingId: HELD.id,
+      dedupeKey: `booking.confirmed:${HELD.id}`,
+      data: {
+        booking: {
+          reference: HELD.reference,
+          recordLocator: "",
+          url: `https://alpha.example.test/booking.html?id=${HELD.id}`,
+          total: { amount: "440.00", currency: "EUR" },
+          contact: { firstName: "TESTA", lastName: "SAMPLE" },
+          travellers: [{ firstName: "TESTA", lastName: "SAMPLE" }],
+          segments: [
+            {
+              origin: "MAD",
+              destination: "ORY",
+              departureAt: "2027-02-26T08:00:00",
+              arrivalAt: "2027-02-26T10:05:00",
+              carrierCode: "ZZ",
+              flightNumber: "123",
+            },
+          ],
+        },
+      },
+    });
+    expect(h.insertEvent).toHaveBeenCalledOnce();
+    expect(h.insertEvent.mock.calls[0]?.[1]).toMatchObject({
+      booking_id: HELD.id,
+      type: "booking.created",
+      status_from: "pending",
+      status_to: "confirmed",
+      summary: `Booking ${HELD.reference} confirmed.`,
+      data: JSON.stringify({ recordLocator: null, issueRequested: false }),
+      visible_to_customer: true,
+      request_id: RELEASE.requestId,
+    });
+  });
+
+  it("[OBE-143] changes nothing once the confirmation is released, for a booking never held back, or one not recorded", async () => {
+    const released = { ...HELD, confirmationHeld: false } as BookingRow;
+    const asBefore = { ...HELD } as Record<string, unknown>;
+    delete asBefore["confirmationHeld"];
+    for (const [locked, current] of [
+      // A repeated or concurrent call: the re-read after the lock sees the event of the call before.
+      [HELD, released],
+      // A booking of a source that tickets at once, read without the fact.
+      [asBefore as unknown as BookingRow, asBefore as unknown as BookingRow],
+      // A booking that is not recorded: pending, failed, cancelled.
+      [HELD, { ...HELD, status: "pending" } as BookingRow],
+      [HELD, { ...HELD, status: "failed" } as BookingRow],
+      [HELD, { ...HELD, status: "cancelled" } as BookingRow],
+      // An unknown booking.
+      [undefined, undefined],
+    ] as const) {
+      const h = releaseHarness(locked, current);
+
+      await expect(h.recorder.releaseConfirmation(TRX, RELEASE)).resolves.toBe(false);
+
+      expect(h.enqueue).not.toHaveBeenCalled();
+      expect(h.insertEvent).not.toHaveBeenCalled();
+    }
+  });
+
+  it("[OBE-143] releases a ticketed booking's held confirmation with its record locator", async () => {
+    const ticketed = { ...HELD, status: "ticketed", recordLocator: "ABC123" } as BookingRow;
+    const h = releaseHarness(ticketed, ticketed);
+
+    await expect(h.recorder.releaseConfirmation(TRX, RELEASE)).resolves.toBe(true);
+
+    expect(h.insertEvent.mock.calls[0]?.[1]).toMatchObject({
+      status_to: "ticketed",
+      summary: `Booking ${HELD.reference} confirmed by the airline (record locator ABC123).`,
+    });
+    expect(h.enqueue.mock.calls[0]?.[1]).toMatchObject({ data: { booking: { recordLocator: "ABC123" } } });
+  });
+});
+
+describe("ticketingMessageOf with the held-back confirmation (OBE-143 step 5)", () => {
+  it("[OBE-143] answers the finalising sentence while the confirmation is held back", () => {
+    for (const status of ["pending", "in_progress", "issued", "failed", "manual_review"]) {
+      expect(ticketingMessageOf("confirmed", status, true)).toBe("We are finalising your booking.");
+    }
+    // A booking not yet recorded, or one that failed or was cancelled, keeps its sentence.
+    expect(ticketingMessageOf("pending", "pending", true)).toBe(
+      "We are confirming your booking with the airline.",
+    );
+    expect(ticketingMessageOf("failed", "not_applicable", true)).toBeNull();
+    expect(ticketingMessageOf("cancelled", "pending", true)).toBeNull();
+  });
+
+  it("[OBE-143] keeps every other sentence, the manual_review one with 'Our team will issue your e-tickets'", () => {
+    const sentences = {
+      pending: "Your booking is confirmed. E-tickets are being issued.",
+      issued: "Your booking is confirmed and your e-tickets are issued.",
+      manual_review: "Your booking is confirmed. Our team will issue your e-tickets shortly.",
+    };
+    for (const [status, sentence] of Object.entries(sentences)) {
+      expect(ticketingMessageOf("confirmed", status)).toBe(sentence);
+      expect(ticketingMessageOf("confirmed", status, false)).toBe(sentence);
+    }
+    expect(ticketingMessageOf("confirmed", "manual_review")).toMatch(/Our team will issue your e-tickets/);
+  });
+
+  it("[OBE-143] reaches the ticketing status and the booking from the stored fact", () => {
+    const status = (booking: BookingRow) =>
+      toTicketingStatus({
+        booking,
+        policy: "issue_after_payment",
+        requestedAt: null,
+        lastAttemptAt: null,
+        errorCode: null,
+        tickets: [],
+      }).message;
+    const row = {
+      ...HELD,
+      ticketingDeadlineAt: null,
+      issuedAt: null,
+      ticketingNextAttemptAt: null,
+      ticketingAttempts: 0,
+      lastSyncedAt: null,
+    } as BookingRow;
+
+    expect(status(row)).toBe("We are finalising your booking.");
+    expect(status({ ...row, confirmationHeld: false } as BookingRow)).toBe(
+      "Your booking is confirmed. E-tickets are being issued.",
+    );
+    const { confirmationHeld: _left, ...withoutFact } = row;
+    expect(status(withoutFact as BookingRow)).toBe("Your booking is confirmed. E-tickets are being issued.");
   });
 });
