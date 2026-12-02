@@ -157,7 +157,6 @@ export const ADAPTER_IMPORT_LIST = Object.freeze([
   // queueRecordLocatorOf, which console/queues.service.ts reads from it.
   { file: "src/bookings/reconcile.service.ts", removedBy: ["OBE-141"] },
   { file: "src/bookings/ticketing.service.ts", removedBy: ["OBE-133"] },
-  { file: "src/checkout/ancillaries.service.ts", removedBy: ["OBE-130"] },
   { file: "src/checkout/checkout.module.ts", removedBy: ["OBE-141"] },
   // The `amadeus:ping` command, a type import and a lazy import.
   { file: "src/cli.ts", removedBy: ["OBE-141"] },

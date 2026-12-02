@@ -42,6 +42,16 @@
 // without an order gets a `fakeOrder` of the query's reference. Each search is recorded as `findOrder.find`. The fake
 // declares `our_reference` by default; a test scripts the declaration `findOrder: "none"` to have a source without it,
 // and the member stays there either way, so a test proves that the flow asks the declaration, not the member.
+//
+// Extras (OBE-130) have their member of the interface too: `extras.catalogue` answers the steps scripted with
+// `scriptExtrasCatalogue`, used in order, else `priced` with every offer confirmed as asked, as Price answers; and
+// `extras.price` the steps scripted with `scriptExtrasPrice`, used in order, else `priced` with the fake's answer of the
+// query's offers (`{ supplier, data, flightOffers, warnings }`, which its priced-offer reader reads) and the query as the
+// stored request; a failure carries its scripted error, else a default one of its outcome, as both its public error and
+// its `pricingError` unless one is scripted. Each call is recorded (`extras.catalogue`, `extras.price`). The fake
+// declares bags, seats and extras after booking by default; a test scripts the declaration `extras` with neither bags
+// nor seats to have a source that sells none, and the member stays there either way, so a test proves that the flow asks
+// the declaration, not the member.
 import { AppError } from "@velexis/errors";
 import type { BookingAction } from "../../src/supply/engine/actions";
 import type { BookingRequest } from "../../src/supply/engine/hooks";
@@ -52,6 +62,10 @@ import type {
   CancelOrReleaseCallResult,
   CancelOrReleaseContext,
   CancelOrReleaseQuery,
+  ExtrasCall,
+  ExtrasCatalogueQuery,
+  ExtrasPriceCallResult,
+  ExtrasPriceQuery,
   FindOrderCall,
   FindOrderCallResult,
   FindOrderContext,
@@ -149,6 +163,23 @@ export type FakeUpsellStep = Delayed &
         readonly warnings?: unknown;
       }
     | { readonly outcome: "sold_out" | "refused" | "unavailable"; readonly error?: AppError }
+  );
+
+/** One scripted answer of the price with selections (OBE-130). */
+export type FakeExtrasPriceStep = Delayed &
+  (
+    | {
+        readonly outcome: "priced";
+        /** How the supplier confirms each offer with its extras (a changed price, say); as it was asked by default. */
+        readonly confirm?: (offer: NeutralOffer) => NeutralOffer;
+        readonly warnings?: unknown;
+      }
+    | {
+        readonly outcome: "sold_out" | "refused" | "unavailable";
+        readonly error?: AppError;
+        /** The error as Price would answer it; the public error by default. */
+        readonly pricingError?: AppError;
+      }
   );
 
 /** One scripted Read order answer (OBE-134). */
@@ -257,6 +288,20 @@ export type FakeCall =
       readonly outcome: PriceCallResult["outcome"];
       readonly aborted: boolean;
     }
+  | {
+      readonly action: "extras.catalogue";
+      readonly context: SupplyCallContext;
+      readonly query: ExtrasCatalogueQuery;
+      readonly outcome: PriceCallResult["outcome"];
+      readonly aborted: boolean;
+    }
+  | {
+      readonly action: "extras.price";
+      readonly context: SupplyCallContext;
+      readonly query: ExtrasPriceQuery;
+      readonly outcome: ExtrasPriceCallResult["outcome"];
+      readonly aborted: boolean;
+    }
   | { readonly action: "upsell.prepare"; readonly query: UpsellQuery }
   | {
       readonly action: "upsell.send";
@@ -325,6 +370,8 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   readonly upsell: UpsellCall<FakePreparedUpsell>;
   /** Find order (OBE-135): there whatever the declaration says (see the file header). */
   readonly findOrder: FindOrderCall;
+  /** Extras (OBE-130): there whatever the declaration says (see the file header). */
+  readonly extras: ExtrasCall;
   /** The step of each booking action (see the file header). */
   readonly steps: Required<BookingSteps>;
   /** Every call received, in order. */
@@ -339,6 +386,8 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   private readonly findOrderSteps: FakeFindOrderStep[] = [];
   private upsellPreparation: (query: UpsellQuery) => UpsellPreparation<FakePreparedUpsell>;
   private readonly upsellSteps: FakeUpsellStep[] = [];
+  private readonly extrasCatalogueSteps: FakePriceStep[] = [];
+  private readonly extrasPriceSteps: FakeExtrasPriceStep[] = [];
   private readonly actionSteps = new Map<BookingAction, unknown[]>();
 
   constructor(options: FakeAdapterOptions = {}) {
@@ -369,6 +418,10 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
     this.readOrder = { read: (context, query) => this.sendReadOrder(context, query) };
     this.cancelOrRelease = { cancel: (context, query) => this.sendCancel(context, query) };
     this.findOrder = { find: (context, query) => this.sendFindOrder(context, query) };
+    this.extras = {
+      catalogue: (context, query) => this.sendExtrasCatalogue(context, query),
+      price: (context, query) => this.sendExtrasPrice(context, query),
+    };
     this.upsell = {
       prepare: (query) => {
         this.calls.push({ action: "upsell.prepare", query });
@@ -432,6 +485,18 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   /** Adds Upsell answers, used in order. */
   scriptUpsell(...steps: FakeUpsellStep[]): this {
     this.upsellSteps.push(...steps);
+    return this;
+  }
+
+  /** Adds answers of the extras catalogue, used in order (OBE-130). */
+  scriptExtrasCatalogue(...steps: FakePriceStep[]): this {
+    this.extrasCatalogueSteps.push(...steps);
+    return this;
+  }
+
+  /** Adds answers of the price with selections, used in order (OBE-130). */
+  scriptExtrasPrice(...steps: FakeExtrasPriceStep[]): this {
+    this.extrasPriceSteps.push(...steps);
     return this;
   }
 
@@ -721,6 +786,81 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
       action: "upsell.send",
       context,
       request,
+      outcome: result.outcome,
+      aborted: waited === "aborted",
+    });
+    return result;
+  }
+
+  private async sendExtrasCatalogue(
+    context: SupplyCallContext,
+    query: ExtrasCatalogueQuery,
+  ): Promise<PriceCallResult> {
+    const step = this.extrasCatalogueSteps.shift() ?? { outcome: "priced" };
+    const started = Date.now();
+    const waited = await wait(step.delayMs ?? 0, context.signal);
+    const call = { supplierRequestId: null, durationMs: Date.now() - started };
+    let result: PriceCallResult;
+    if (waited === "aborted") {
+      result = { outcome: "unavailable", error: new AppError(DEFAULT_ERRORS.unavailable), call };
+    } else if (step.outcome !== "priced") {
+      result = {
+        outcome: step.outcome,
+        error: step.error ?? new AppError(DEFAULT_ERRORS[step.outcome]),
+        call,
+      };
+    } else {
+      result = this.priced(
+        { offers: query.offers, body: {}, include: [], forceClass: query.forceClass },
+        step,
+        call,
+      );
+    }
+    this.calls.push({
+      action: "extras.catalogue",
+      context,
+      query,
+      outcome: result.outcome,
+      aborted: waited === "aborted",
+    });
+    return result;
+  }
+
+  private async sendExtrasPrice(
+    context: SupplyCallContext,
+    query: ExtrasPriceQuery,
+  ): Promise<ExtrasPriceCallResult> {
+    const step = this.extrasPriceSteps.shift() ?? { outcome: "priced" };
+    const started = Date.now();
+    const waited = await wait(step.delayMs ?? 0, context.signal);
+    const call = { supplierRequestId: null, durationMs: Date.now() - started };
+    let result: ExtrasPriceCallResult;
+    if (waited === "aborted") {
+      const error = new AppError(DEFAULT_ERRORS.unavailable);
+      result = { outcome: "unavailable", error, pricingError: error, call };
+    } else if (step.outcome !== "priced") {
+      const error = step.error ?? new AppError(DEFAULT_ERRORS[step.outcome]);
+      result = { outcome: step.outcome, error, pricingError: step.pricingError ?? error, call };
+    } else {
+      const priced = this.priced(
+        {
+          offers: query.offers,
+          body: { travelers: [...query.travelers], fareRules: query.fareRules },
+          include: [],
+          forceClass: query.forceClass,
+        },
+        step,
+        call,
+      );
+      result =
+        priced.outcome === "priced"
+          ? { outcome: "priced", response: priced.response, storedRequest: { query }, call }
+          : { ...priced, pricingError: priced.error };
+    }
+    this.calls.push({
+      action: "extras.price",
+      context,
+      query,
       outcome: result.outcome,
       aborted: waited === "aborted",
     });

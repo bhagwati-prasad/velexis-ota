@@ -157,10 +157,37 @@
 // resolver's), so the adapter keeps its one constructor parameter. Proposed (lead), made after the owner's go for wave
 // 77 and named in the wave's report, where the owner may change it: the member `findOrder` and the client's
 // `tenantOffices`.
+//
+// Extras (OBE-130; plan §4.1, the row "Price, extras", §4.2, the capability "Extras", and §4.11, plan key E3-07). The
+// adapter gets its extras call, `AmadeusExtrasCall` of extras-call.ts, on its one constructor parameter, the client, and
+// its price call. The engine (src/supply/engine/) calls it for the catalogue of flights.getAncillaries and of
+// checkout.setAncillaries, for checkout.setAncillaries' price with selections and for checkout.complete's re-price with
+// the checkout's extras; no business module does. The declaration is unchanged: `extras` says bags and seats, as
+// checkout.setAncillaries sells them today, and no extras after booking.
+//   - `catalogue` is today's later load of flights.getAncillaries: Flight Offers Price of the priced offer's stored
+//     offers with `include=bags,other-services` and `fareRules` false, sent and read by the price call, so it answers as
+//     Price answers (`failedPrice`; an answer that does not confirm every offer is `unavailable` with `502
+//     SUPPLIER_ERROR`). The request is byte-equal to the load's of before.
+//   - `price` builds the request as before the engine: `buildServicesRequest` (services-request.ts, moved there from
+//     checkout/ancillaries.service.ts with `selectionOfPointer`, `servicesErrorOf` and their unit tests), from the base
+//     priced offer's confirmed offers, the selected extras, the travellers entered so far and `fareRules`. An extra the
+//     stored offers cannot carry answers `refused` with today's `422 ANCILLARY_NOT_AVAILABLE`, and nothing is sent. Then
+//     Flight Offers Price (`quoteAirOffers`, `include=bags,other-services`) with the call's ids: the booking's for
+//     checkout.complete, the search's for checkout.setAncillaries, as before. A client error answers today's public
+//     error of the extras step (`servicesErrorOf`) with the outcome of the client's error by `failedPrice`, or `refused`
+//     when Amadeus refused a selection, and keeps the client's error as Price answers it (`pricingError`), which
+//     checkout.complete answers as before; any other error is a defect and is thrown. An answer is `priced`, with the
+//     answer to store and the request as sent, both redacted as checkout.setAncillaries stored them; the base priced
+//     offer's priced-offer reader reads the answer, as before.
+//   - The engine gives the extras no deadline of their own: the client's timeout of Flight Offers Price applies.
+// Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
+// the class `AmadeusExtrasCall`, the files' names, the context's booking id (`AmadeusExtrasContext`), the outcome of each
+// client error, and the catalogue as the price call's load.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";
 import { AmadeusCancelOrderCall } from "./cancel-order-call";
+import { AmadeusExtrasCall } from "./extras-call";
 import { AmadeusFindOrderCall } from "./find-order-call";
 import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
@@ -185,12 +212,20 @@ export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
 
 /**
  * The Amadeus adapter: its declaration, its search call, its price call, its Read order call, its upsell call, its
- * Cancel or release call and its Find order call (see the file header).
+ * Cancel or release call, its Find order call and its extras call (see the file header).
  */
 @Injectable()
 export class AmadeusAdapter implements Pick<
   SupplierAdapter<AmadeusSearchRequest, AmadeusUpsellRequest>,
-  "supplier" | "capabilities" | "search" | "price" | "readOrder" | "upsell" | "cancelOrRelease" | "findOrder"
+  | "supplier"
+  | "capabilities"
+  | "search"
+  | "price"
+  | "readOrder"
+  | "upsell"
+  | "cancelOrRelease"
+  | "findOrder"
+  | "extras"
 > {
   readonly supplier = AMADEUS_SUPPLIER;
   readonly capabilities = AMADEUS_CAPABILITIES;
@@ -200,6 +235,7 @@ export class AmadeusAdapter implements Pick<
   readonly upsell: AmadeusUpsellCall;
   readonly cancelOrRelease: AmadeusCancelOrderCall;
   readonly findOrder: AmadeusFindOrderCall;
+  readonly extras: AmadeusExtrasCall;
 
   constructor(private readonly client: AmadeusClient) {
     this.search = new AmadeusSearchCall(this.client);
@@ -208,5 +244,6 @@ export class AmadeusAdapter implements Pick<
     this.upsell = new AmadeusUpsellCall(this.client);
     this.cancelOrRelease = new AmadeusCancelOrderCall(this.client);
     this.findOrder = new AmadeusFindOrderCall(this.client);
+    this.extras = new AmadeusExtrasCall(this.client, this.price);
   }
 }

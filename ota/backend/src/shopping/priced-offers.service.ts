@@ -68,6 +68,19 @@
 // re-price's (`store`), and checkout.setAncillaries' (`storeServicesPricing`). Offers stored without a supply id (before
 // OBE-146) give a priced offer without one, which the batched job of supply/backfill/ fills. The check of
 // `different_source` stays on the rows' supplier alone (OBE-120's choice, accepted with the owner's go for wave 76).
+//
+// 2026-12-01 (OBE-130; multi-supplier plan §4.1, the row "Price, extras", §4.2 and §4.11, plan key E3-07; ADR-0030 items 4
+// and 12, OADR-0019 items 2 and 6): the catalogue (`ancillaries`, `ancillariesForCheckout`) asks the capability of the
+// priced offer's source first (`SupplyEngine.capabilitiesOf`, `sellsExtras`), after the storefront feature and the
+// priced offer's read: a source that sells no extras (neither bags nor seats) answers an empty catalogue (its
+// travellers and segments, no option, `loadedAt` the priced offer's creation), with no adapter call and no
+// `supplier_requests` row. Otherwise a catalogue the pricing answer or an earlier load holds is answered as before, and
+// a later load goes through the engine's extras catalogue (`SupplyEngine.extrasCatalogue`), whose Amadeus call is the
+// load's Flight Offers Price of before (`include=bags,other-services`, `fareRules` false); `sold_out` stays `410
+// OFFER_EXPIRED`. `storeServicesPricing` takes the request and the answer of the price with extras as the source gave
+// them (redacted, opaque), stores them redacted as before, and takes `fareRules` from the base's snapshot, which the
+// request carried. Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the
+// owner may change it: the empty catalogue's `loadedAt` and the capability asked after the feature and the read.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -114,7 +127,6 @@ import {
   SNAPSHOT_KEY,
   storedSnapshotOf,
   toPricedOffer,
-  type AmadeusPricingRequest,
   type AncillaryCatalogue,
   type AncillaryLoad,
   type CatalogueSource,
@@ -140,7 +152,7 @@ import {
   SearchesService,
   type AmadeusDictionaries,
 } from "./searches.service";
-import { SupplyEngine, type PriceAnswer, type PriceCallContext } from "../supply/engine";
+import { sellsExtras, SupplyEngine, type PriceAnswer, type PriceCallContext } from "../supply/engine";
 import type { NeutralPricedOffer, NeutralPricingReply, PriceOffer, PriceQuery } from "../supply/interface";
 import { pricedOfferReaderOf } from "../supply/readers";
 
@@ -184,7 +196,10 @@ type JsonObject = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The `include` of the later ancillary and fare-rule loads. */
+/**
+ * The `include` of the later ancillary and fare-rule loads. Since OBE-130 the source's extras catalogue sends its own,
+ * and the ancillary load keeps these members of the answer's `included`.
+ */
 const ANCILLARY_INCLUDE: readonly PricingInclude[] = Object.freeze(["bags", "other-services"]);
 const FARE_RULES_INCLUDE: readonly PricingInclude[] = Object.freeze(["detailed-fare-rules"]);
 
@@ -263,10 +278,13 @@ interface PricingOutcome {
 export interface ServicesPricingInput {
   /** The checkout's base priced offer (`forCheckout(…).row`). */
   readonly base: PricedOfferRow;
-  /** The Flight Offers Price request as sent: the base's confirmed offers with the extras merged in. */
-  readonly request: AmadeusPricingRequest;
+  /**
+   * The request of the price with the extras as the source sent it, which the child stores redacted (since OBE-130 the
+   * source's own, opaque: the source redacted it already).
+   */
+  readonly request: unknown;
   readonly include: readonly PricingInclude[];
-  /** Its answer (its body; the call's facts are the caller's). */
+  /** Its answer (its body; the call's facts are the caller's), which the base's reader reads and the child stores. */
   readonly reply: { readonly body: unknown };
   /** The selected extras with their net amounts: one `ancillary_service` fee each (OADR-0005 point 7). */
   readonly extras: readonly PricingExtra[];
@@ -694,6 +712,13 @@ export class PricedOffersService {
       }
       const row = await read(trx);
       const priced = await this.pricedParts(trx, row);
+      // The capability first (OBE-130): a source that sells no extras has an empty catalogue, with no adapter call.
+      if (!sellsExtras(this.engine.capabilitiesOf({ supplier: row.supplier }))) {
+        return {
+          kind: "ready" as const,
+          catalogue: catalogueOf(row, priced, noCatalogue(row), options.view),
+        };
+      }
       const source = catalogueSourceOf(row, priced.snapshot, priced.reply.included);
       return source === undefined
         ? { kind: "load" as const, row, priced }
@@ -702,11 +727,8 @@ export class PricedOffersService {
     if (first.kind === "ready") {
       return first.catalogue;
     }
-    // The answer as the priced offer's source read it (OBE-120: through the engine).
-    const answer = await this.reload(first.row, first.priced.offerRows, options.operation, {
-      include: ANCILLARY_INCLUDE,
-      fareRules: false,
-    });
+    // The answer as the priced offer's source read it (OBE-130: the engine's extras catalogue).
+    const answer = await this.loadCatalogue(first.row, first.priced.offerRows, options.operation);
     return await this.tx.run(async (trx) => {
       const now = this.clock.now();
       const included: JsonObject = {};
@@ -879,7 +901,8 @@ export class PricedOffersService {
       supplier: base.supplier,
       include: input.include,
       forceClass: base.forceClass,
-      fareRules: input.request.data.additionalInformation.fareRules,
+      // The request asked for the base's `fareRules` (OBE-130: the base's snapshot says it, as the request did).
+      fareRules: snapshot.fareRules,
       currency: base.currency,
       minorUnits: units,
       offerTtlMinutes: settings.offerTtlMinutes,
@@ -1247,6 +1270,32 @@ export class PricedOffersService {
     return pricedOf(result).pricedOffer.reply;
   }
 
+  /**
+   * The extras catalogue of the priced offer's offers (the stored offers, as first sent) through the engine (OBE-130),
+   * outside any transaction, routed to the priced offer's own source, which the caller found selling extras: the answer
+   * as its adapter read it. A fare that is gone (`sold_out`) is `410 OFFER_EXPIRED`, as for `reload`; any other outcome
+   * answers its error.
+   */
+  private async loadCatalogue(
+    row: PricedOfferRow,
+    offerRows: readonly OfferRow[],
+    operation: string,
+  ): Promise<NeutralPricingReply> {
+    const tenant = this.tenants.require();
+    const result = await this.engine.extrasCatalogue(
+      this.callContext(tenant, operation, { searchId: row.searchId }),
+      { supplier: row.supplier },
+      { offers: offerRows.map(priceOfferOf), forceClass: row.forceClass },
+    );
+    if (result.outcome === "sold_out") {
+      throw new AppError("OFFER_EXPIRED", {
+        message: "The priced fare is no longer available: price the offer again.",
+        cause: result.error,
+      });
+    }
+    return pricedOf(result).pricedOffer.reply;
+  }
+
   /** The context of an engine call of this request: its ids, and no deadline of its own (see the file header). */
   private callContext(
     tenant: RequestTenant,
@@ -1356,6 +1405,14 @@ function catalogueSourceOf(
         loadedAt: new Date(load.loadedAt),
         warnings: load.warnings,
       };
+}
+
+/**
+ * The catalogue source of a priced offer whose source sells no extras (OBE-130): no option, as of the priced offer's
+ * pricing, without warnings.
+ */
+function noCatalogue(row: PricedOfferRow): CatalogueSource {
+  return { included: {}, optionIds: {}, loadedAt: row.createdAt, warnings: [] };
 }
 
 function catalogueOf(

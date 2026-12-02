@@ -46,30 +46,40 @@
 // that is not confirmed yet is re-quoted by checkout.updatePayment or replaced by checkout.createPayment, whose
 // amounts start from the checkout's offer and extras, and checkout.complete compares the authorised amount with the
 // checkout's total.
+//
+// 2026-12-01 (OBE-130; multi-supplier plan §4.1, the row "Price, extras", §4.2 and §4.11, plan key E3-07; ADR-0030 items 4
+// and 12, OADR-0019 items 2 and 6): step 3 goes through the ingestion engine (src/supply/engine/
+// `SupplyEngine.priceWithExtras`) with the source of the base priced offer's row, and this file imports nothing from
+// src/supply/adapters/ (X-060). `buildServicesRequest`, `selectionOfPointer` and `servicesErrorOf` moved, unchanged, to
+// the Amadeus adapter's services-request.ts, whose extras call builds and sends the request as before and answers
+// today's public error of the step (`422 ANCILLARY_NOT_AVAILABLE` for a refused selection, the operation's supplier
+// codes, `502 SUPPLIER_ERROR` for anything else), which this service answers. The answer it stores and the request as
+// sent come from the adapter redacted; the base priced offer's priced-offer reader reads the answer, as before. The
+// step asks the capability first: for a source whose declaration sells no extras (`sellsExtras`: neither bags nor
+// seats) the catalogue is empty with no adapter call (PricedOffersService.ancillariesForCheckout), so a selection answers
+// `422 ANCILLARY_NOT_AVAILABLE` (`unknown_option`), and an empty `selections` reverts to the base priced offer without a
+// call even when it expired (checkout.complete prices an expired priced offer again); a source whose catalogue is empty
+// answers every selection the same way before any price call. Proposed (lead), made after the owner's go for wave 78
+// and named in the wave's report, where the owner may change it: the revert without a call for such a source, and
+// `selectedExtrasOf` and `extrasPriceQueryOf`.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import type { Insertable, TenantDatabase } from "@velexis/db";
 import { AppError, type FieldError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
-import { AmadeusClient, type AmadeusResponse } from "../supply/adapters/amadeus/amadeus.client";
-import { AMADEUS_ERROR_CODES, AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import { Money, type FeeLine, type MoneyValue, type PricingExtra } from "../pricing/pricing.types";
 import { distribute } from "../shopping/offers.mapper";
-import {
-  pricingQuery,
-  snapshotOf,
-  type AmadeusPricingRequest,
-  type ConfirmedOffer,
-  type PricingInclude,
-} from "../shopping/priced-offers.mapper";
+import { snapshotOf, type ConfirmedOffer, type PricingInclude } from "../shopping/priced-offers.mapper";
 import type { PricedOfferRow } from "../shopping/priced-offers.repository";
 import {
   additionalServiceAmounts,
   PricedOffersService,
   type CheckoutPricedOffer,
 } from "../shopping/priced-offers.service";
+import { sellsExtras, SupplyEngine, type PriceCallContext } from "../supply/engine";
+import type { ExtrasPriceQuery, SelectedExtra } from "../supply/interface";
 import { pricedOfferReaderOf } from "../supply/readers";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
@@ -95,26 +105,11 @@ type AmadeusTraveler = Schemas["AmadeusTraveler"];
 type MoneyAmount = Schemas["Money"];
 type CheckoutAncillaryInsert = Insertable<TenantDatabase["checkout_ancillaries"]>;
 
-/** The `include` of the re-pricing (the document: `include=bags,other-services`). */
+/**
+ * The `include` the child priced offer of the re-pricing records (the document: `include=bags,other-services`); the
+ * source's extras call sends its own (OBE-130).
+ */
 export const SERVICES_INCLUDE: readonly PricingInclude[] = Object.freeze(["bags", "other-services"]);
-
-/** The Amadeus data errors that, on a selection, mean the airline rejected it. */
-const REJECTION_CODES: ReadonlySet<number> = new Set([
-  AMADEUS_ERROR_CODES.invalidData,
-  AMADEUS_ERROR_CODES.mandatoryDataMissing,
-]);
-
-/** The supplier errors answered as the client mapped them (the operation's `x-error-codes`). */
-const SUPPLIER_CODES_KEPT: ReadonlySet<string> = new Set([
-  "SOLD_OUT",
-  "OFFER_EXPIRED",
-  "SUPPLIER_ERROR",
-  "SUPPLIER_UNAVAILABLE",
-  "SUPPLIER_TIMEOUT",
-  "SUPPLIER_NOT_CONFIGURED",
-  "SERVICE_UNAVAILABLE",
-  "RATE_LIMITED",
-]);
 
 /** `details.reason` of `422 ANCILLARY_NOT_AVAILABLE` (the error catalogue's list). */
 export type UnavailableReason =
@@ -387,24 +382,12 @@ export function planExtras(
   return extras;
 }
 
-// ---- The Amadeus request -----------------------------------------------------------------------------------------
+// ---- The request -------------------------------------------------------------------------------------------------
 
 type JsonObject = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const records = (value: unknown): JsonObject[] => (Array.isArray(value) ? value.filter(isRecord) : []);
-
-/** A fare detail of a request offer: where an extra's `additionalServices` go, and its JSON pointer. */
-interface FareDetailSlot {
-  readonly detail: JsonObject;
-  readonly pointer: string;
-}
-
-/** The request and, per fare detail that carries extras, the selections it carries (to read Amadeus's pointers). */
-export interface ServicesRequest {
-  readonly request: AmadeusPricingRequest;
-  readonly pointers: ReadonlyMap<string, readonly number[]>;
-}
 
 /** The travellers entered so far as Amadeus travellers (name, date of birth, gender), those with anything entered. */
 export function travelersOf(travelers: Checkout["travelers"]): AmadeusTraveler[] {
@@ -424,172 +407,45 @@ export function travelersOf(travelers: Checkout["travelers"]): AmadeusTraveler[]
   });
 }
 
+/** The extras as the source's price with selections takes them: each by its confirmed offer's supplier offer reference. */
+export function selectedExtrasOf(extras: readonly ServiceExtra[]): SelectedExtra[] {
+  return extras.map((extra) => ({
+    index: extra.index,
+    type: extra.type,
+    supplierOfferRef: extra.amadeusOfferId,
+    travelerId: extra.travelerId,
+    segmentIds: extra.segmentIds,
+    quantity: extra.quantity,
+    weight: extra.weight,
+    weightUnit: extra.weightUnit,
+    serviceName: extra.serviceName,
+    seatNumber: extra.seatNumber,
+  }));
+}
+
 /**
- * The Flight Offers Price request (see the file header, step 3): copies of the base priced offer's confirmed offers
- * whose fare details carry exactly the selected extras (any `additionalServices` the stored offers had are dropped).
- * An extra whose traveller or segment the stored offer lacks is `422 ANCILLARY_NOT_AVAILABLE`.
+ * What the engine's price with selections sends (OBE-130): the base priced offer's confirmed offers (net, verbatim, as
+ * Price takes them), the extras, the travellers, the base's `fareRules` and forced class.
  */
-export function buildServicesRequest(
-  offers: ReadonlyArray<{ readonly supplierOfferRef: string; readonly payload: unknown }>,
+export function extrasPriceQueryOf(
+  base: PricedOfferRow,
+  stored: readonly ConfirmedOffer[],
   extras: readonly ServiceExtra[],
-  travelers: readonly AmadeusTraveler[],
-  fareRules: boolean,
-): ServicesRequest {
-  const payloads = offers.map((offer) => structuredClone(offer.payload));
-  for (const payload of payloads) {
-    for (const pricing of records(isRecord(payload) ? payload["travelerPricings"] : undefined)) {
-      for (const detail of records(pricing["fareDetailsBySegment"])) {
-        delete detail["additionalServices"];
-      }
-    }
-  }
-  const slotOfDetail = (extra: ServiceExtra, segmentId: string): FareDetailSlot | undefined => {
-    const offerIndex = offers.findIndex((offer) => offer.supplierOfferRef === extra.amadeusOfferId);
-    const payload = payloads[offerIndex];
-    const pricings = records(isRecord(payload) ? payload["travelerPricings"] : undefined);
-    const pricingIndex = pricings.findIndex((pricing) => pricing["travelerId"] === extra.travelerId);
-    const details = records(pricings[pricingIndex]?.["fareDetailsBySegment"]);
-    const detailIndex = details.findIndex((detail) => detail["segmentId"] === segmentId);
-    const detail = details[detailIndex];
-    return detail === undefined
-      ? undefined
-      : {
-          detail,
-          pointer: `/data/flightOffers/${offerIndex}/travelerPricings/${pricingIndex}/fareDetailsBySegment/${detailIndex}`,
-        };
-  };
-  const pointers = new Map<string, number[]>();
-  for (const extra of extras) {
-    for (const segmentId of extra.segmentIds) {
-      const slot = slotOfDetail(extra, segmentId);
-      if (slot === undefined) {
-        throw unavailable(
-          extra.index,
-          "not_bookable_for_segment",
-          "This extra cannot be booked for these flights.",
-        );
-      }
-      const services = isRecord(slot.detail["additionalServices"]) ? slot.detail["additionalServices"] : {};
-      const allowance = {
-        quantity: extra.quantity,
-        ...(extra.weight === null ? {} : { weight: extra.weight }),
-        ...(extra.weightUnit === null ? {} : { weightUnit: extra.weightUnit }),
-      };
-      switch (extra.type) {
-        case "CHECKED_BAGS":
-          services["chargeableCheckedBags"] = allowance;
-          break;
-        case "CABIN_BAGS":
-          services["chargeableCabinBags"] = allowance;
-          break;
-        case "SEATS":
-          services["chargeableSeat"] = { number: extra.seatNumber };
-          break;
-        case "OTHER_SERVICES":
-          services["otherServices"] = [
-            ...(Array.isArray(services["otherServices"]) ? services["otherServices"] : []),
-            extra.serviceName,
-          ];
-          break;
-      }
-      slot.detail["additionalServices"] = services;
-      pointers.set(slot.pointer, [...(pointers.get(slot.pointer) ?? []), extra.index]);
-    }
-  }
+  travelers: ExtrasPriceQuery["travelers"],
+): ExtrasPriceQuery {
   return {
-    request: {
-      data: {
-        type: "flight-offers-pricing",
-        flightOffers: payloads,
-        ...(travelers.length === 0 ? {} : { travelers: [...travelers] }),
-        additionalInformation: { fareRules },
-      },
-    },
-    pointers,
+    offers: stored.map((offer) => ({
+      id: offer.offerId,
+      supplierOfferRef: offer.supplierOfferRef,
+      payload: offer.payload,
+      travelerIds: offer.parsed.travelerPricings.map((pricing) => pricing.travelerId),
+      currency: base.currency,
+    })),
+    extras: selectedExtrasOf(extras),
+    travelers,
+    fareRules: snapshotOf(base.response).fareRules,
+    forceClass: base.forceClass,
   };
-}
-
-/** The `additionalServices` member an Amadeus pointer names below a fare detail, as the kind of extra it holds. */
-const MEMBER_TYPES: ReadonlyArray<readonly [string, AncillaryType]> = [
-  ["chargeableCheckedBags", "CHECKED_BAGS"],
-  ["chargeableCabinBags", "CABIN_BAGS"],
-  ["chargeableSeat", "SEATS"],
-  ["otherServices", "OTHER_SERVICES"],
-];
-
-/** The selection an Amadeus `source.pointer` points at (`/data/flightOffers/0/travelerPricings[0]/…`), if any. */
-export function selectionOfPointer(
-  pointer: unknown,
-  pointers: ReadonlyMap<string, readonly number[]>,
-  extras: readonly ServiceExtra[],
-): number | undefined {
-  if (typeof pointer !== "string") {
-    return undefined;
-  }
-  const normalised = pointer.replace(/\[(\d+)\]/g, "/$1");
-  for (const [prefix, indexes] of pointers) {
-    if (normalised !== prefix && !normalised.startsWith(`${prefix}/`)) {
-      continue;
-    }
-    const member = MEMBER_TYPES.find(([name]) => normalised.includes(`/additionalServices/${name}`));
-    const ofType = member === undefined ? [] : indexes.filter((index) => extras[index]?.type === member[1]);
-    return ofType[0] ?? indexes[0];
-  }
-  return undefined;
-}
-
-/**
- * The API error of a failed re-pricing (see the file header, step 3): a rejection (4926, 32171) of a selection is
- * `422 ANCILLARY_NOT_AVAILABLE`; the supplier codes of the operation stay; any other answer is `502 SUPPLIER_ERROR`.
- */
-export function servicesErrorOf(
-  error: unknown,
-  pointers: ReadonlyMap<string, readonly number[]>,
-  extras: readonly ServiceExtra[],
-): unknown {
-  if (!(error instanceof AppError) || SUPPLIER_CODES_KEPT.has(error.code)) {
-    return error;
-  }
-  const cause = error.cause;
-  const rejected = (message: string, details: Readonly<Record<string, unknown>>): AppError =>
-    new AppError("ANCILLARY_NOT_AVAILABLE", {
-      message,
-      details,
-      ...(error.supplier === undefined ? {} : { supplier: error.supplier }),
-      cause,
-    });
-  if (cause instanceof AmadeusCallError && extras.length > 0) {
-    for (const issue of cause.issues) {
-      if (issue.code === undefined || !REJECTION_CODES.has(issue.code)) {
-        continue;
-      }
-      const index = selectionOfPointer(issue.source?.pointer, pointers, extras);
-      const extra = index === undefined ? undefined : extras[index];
-      if (index === undefined || extra === undefined) {
-        // A data error the travellers did not cause (that is TRAVELER_DATA_INVALID): the base priced, so the extras.
-        if (error.code === "SUPPLIER_REJECTED") {
-          return rejected("The airline rejected the extras.", { reason: "rejected_by_airline" });
-        }
-        continue;
-      }
-      return extra.type === "SEATS"
-        ? rejected("This seat cannot be booked.", {
-            selectionIndex: index,
-            reason: "seat_unavailable",
-            seatNumber: extra.seatNumber,
-            segmentId: extra.segmentIds[0],
-          })
-        : rejected("The airline rejected this extra.", {
-            selectionIndex: index,
-            reason: "rejected_by_airline",
-          });
-    }
-  }
-  return new AppError("SUPPLIER_ERROR", {
-    message: "The supplier could not price the extras.",
-    ...(error.supplier === undefined ? {} : { supplier: error.supplier }),
-    cause: cause ?? error,
-  });
 }
 
 // ---- Prices ------------------------------------------------------------------------------------------------------
@@ -833,10 +689,13 @@ export function checkoutTotalOf(
 
 // ---- The service -------------------------------------------------------------------------------------------------
 
-/** What the re-pricing gave: the request and answer, and the extras with their nets for the engine. */
+/**
+ * What the re-pricing gave: the request as sent and the answer, both redacted by the source (OBE-130), and the extras
+ * with their nets for the pricing engine.
+ */
 interface ServicesQuote {
-  readonly request: AmadeusPricingRequest;
-  readonly reply: AmadeusResponse<unknown>;
+  readonly storedRequest: unknown;
+  readonly response: unknown;
   readonly nets: readonly string[];
   readonly extras: readonly PricingExtra[];
 }
@@ -903,7 +762,7 @@ export class AncillariesService {
     private readonly checkouts: CheckoutService,
     private readonly repository: CheckoutRepository,
     private readonly pricedOffers: PricedOffersService,
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly logger: PinoLogger,
@@ -933,7 +792,11 @@ export class AncillariesService {
       }
       return priced;
     });
-    const revert = extras.length === 0 && base.row.expiresAt.getTime() > this.clock.now().getTime();
+    // A source that sells no extras gets no extras step (OBE-130): without selections the base priced offer is kept.
+    const revert =
+      extras.length === 0 &&
+      (base.row.expiresAt.getTime() > this.clock.now().getTime() ||
+        !sellsExtras(this.engine.capabilitiesOf({ supplier: base.row.supplier })));
     const quote = revert ? undefined : await this.quote(tenant, base, extras, view);
     const applied = await this.tx.run((trx) => this.apply(trx, input, base, extras, quote));
     if (applied.kind === "price_changed") {
@@ -960,7 +823,10 @@ export class AncillariesService {
     return await this.checkouts.get(view.id, input.acceptLanguage);
   }
 
-  /** Step 3 (see the file header): Flight Offers Price with the extras, outside any transaction. */
+  /**
+   * Step 3 (see the file header): the price with the extras through the engine, routed to the base priced offer's
+   * source, outside any transaction.
+   */
   private async quote(
     tenant: RequestTenant,
     base: CheckoutPricedOffer,
@@ -968,30 +834,22 @@ export class AncillariesService {
     view: Checkout,
   ): Promise<ServicesQuote> {
     const stored = storedOffersOf(base.row);
-    const { request, pointers } = buildServicesRequest(
-      stored,
-      extras,
-      travelersOf(view.travelers),
-      snapshotOf(base.row.response).fareRules,
+    const context: PriceCallContext = {
+      tenantId: tenant.tenantId,
+      environment: tenant.environment,
+      operation: "checkout.setAncillaries",
+      requestId: this.tenants.requestId() ?? tenant.requestId,
+      searchId: base.row.searchId,
+      // The engine gives the call no deadline of its own: the source's applies.
+      signal: new AbortController().signal,
+    };
+    const answer = await this.engine.priceWithExtras(
+      context,
+      { supplier: base.row.supplier },
+      extrasPriceQueryOf(base.row, stored, extras, travelersOf(view.travelers)),
     );
-    let reply: AmadeusResponse<unknown>;
-    try {
-      reply = await this.amadeus.quoteAirOffers(
-        {
-          tenantId: tenant.tenantId,
-          environment: tenant.environment,
-          operation: "checkout.setAncillaries",
-          requestId: this.tenants.requestId() ?? tenant.requestId,
-          searchId: base.row.searchId,
-        },
-        {
-          // The stored Amadeus offers verbatim with the extras, as the specification defines them.
-          body: request as unknown as Parameters<AmadeusClient["quoteAirOffers"]>[1]["body"],
-          query: pricingQuery(SERVICES_INCLUDE, base.row.forceClass),
-        },
-      );
-    } catch (error) {
-      throw servicesErrorOf(error, pointers, extras);
+    if (answer.outcome !== "priced") {
+      throw answer.error;
     }
     // The answer re-prices the base priced offer's offers: its supplier's priced-offer reader reads it.
     const reader = pricedOfferReaderOf(base.row.supplier);
@@ -1001,7 +859,7 @@ export class AncillariesService {
         supplierOfferRef: offer.supplierOfferRef,
         currency: base.row.currency,
       })),
-      reader.readPricingReply(reply.body),
+      reader.readPricingReply(answer.response),
     );
     if (confirmed === undefined) {
       throw new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." });
@@ -1017,7 +875,12 @@ export class AncillariesService {
         : unavailable(missing.index, "rejected_by_airline", "The airline rejected this extra.");
     }
     const nets = extraNets(extras, confirmed, base.minorUnits);
-    return { request, reply, nets, extras: pricingExtrasOf(extras, nets) };
+    return {
+      storedRequest: answer.storedRequest,
+      response: answer.response,
+      nets,
+      extras: pricingExtrasOf(extras, nets),
+    };
   }
 
   /** Step 4 (see the file header), in one transaction. */
@@ -1052,9 +915,9 @@ export class AncillariesService {
     if (quote !== undefined) {
       const stored = await this.pricedOffers.storeServicesPricing(trx, {
         base: base.row,
-        request: quote.request,
+        request: quote.storedRequest,
         include: SERVICES_INCLUDE,
-        reply: quote.reply,
+        reply: { body: quote.response },
         extras: quote.extras,
         acceptLanguage: input.acceptLanguage,
       });

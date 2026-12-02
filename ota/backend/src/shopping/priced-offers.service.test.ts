@@ -24,6 +24,11 @@
 // where it named `amadeus` without a supply id: the stored offers here are of `other` with the supply id `SUPPLY_ID`,
 // so the source the three writes expect is that one (an expected answer that changes by design, the lead's ruling T),
 // and the cases of offers without a supply id and of two supply ids prove that nothing is guessed.
+//
+// 2026-12-01 (OBE-130, its step 4): the catalogue asks the capability of the priced offer's source first
+// (`SupplyEngine.capabilitiesOf`), which routes by the row, so the two catalogue reads below expect one more routing:
+// `[OTHER]` where an embedded catalogue routed nothing, `[OTHER, OTHER]` where a later load routed once (expected answers
+// that change by design, the lead's ruling T). Neither makes another adapter call.
 import { describe, expect, it, vi } from "vitest";
 import { amadeusFixtureBody } from "../../test/builders/bookings";
 import { FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
@@ -300,7 +305,9 @@ describe("the reads of a stored priced offer", () => {
 
     expect(catalogue.pricedOfferId).toBe(PRICED_ID);
     expect(quoteAirOffers).not.toHaveBeenCalled();
-    expect(routed).toEqual([]);
+    // Ruling T (OBE-130, its step 4): the catalogue asks the capability of the priced offer's source first, which routes
+    // by its row once; before OBE-130 an embedded catalogue asked the engine nothing (`[]`). No adapter call still.
+    expect(routed).toEqual([OTHER]);
     // The stored answer once for its offers, once for the catalogue's warnings.
     expect(lookUp.asked).toEqual([OTHER, OTHER]);
   });
@@ -315,7 +322,9 @@ describe("the reads of a stored priced offer", () => {
     expect(catalogue.checkedBags.length).toBeGreaterThan(0);
     // The stored answer through the look-up; the load's answer by the adapter of the priced offer's source (OBE-120).
     expect(lookUp.asked).toEqual([OTHER]);
-    expect(routed).toEqual([OTHER]);
+    // Ruling T (OBE-130, its step 4): the capability first, then the engine's extras catalogue, each routed by the row;
+    // before OBE-130 the load alone routed (`[OTHER]`).
+    expect(routed).toEqual([OTHER, OTHER]);
   });
 
   it("reads a later fare-rules load's answer by the priced offer's supplier, keyed by the offer's reference [OBE-119 AC1, OBE-120 AC1]", async () => {

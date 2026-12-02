@@ -7,11 +7,16 @@
 // offers the request and its reading take are named by their supplier offer reference; the look-up of
 // src/supply/readers is spied here, its made-up supplier `other` answered with the Amadeus readers, so the tests show
 // which supplier each read asked for.
+// 2026-12-01 (OBE-130): the Flight Offers Price request with the extras and the errors of a failed re-pricing moved
+// with `buildServicesRequest`, `selectionOfPointer` and `servicesErrorOf` into the Amadeus adapter, and their tests to
+// its services-request.test.ts, unchanged; the FIX-W22 tests below still build the request with it. The service prices
+// the extras through the engine (ruling T: its constructor takes the engine, not the client), and the tests of "the
+// extras step through the engine" run it on the Amadeus adapter with a stub client and on the fake adapter, whose
+// priced-offer reader the look-up answers for its own supplier.
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import { amadeusFixtureBody } from "../../test/builders/bookings";
-import { mapAmadeusError, type AmadeusIssue } from "../supply/adapters/amadeus/error-mapper";
 import { priceOffer } from "../pricing/pricing-engine";
 import type { FeeLine, FeeRule, PricingInput } from "../pricing/pricing.types";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
@@ -22,18 +27,21 @@ import {
   flightNetOf,
   type CheckoutPricedOffer,
 } from "../shopping/priced-offers.service";
+import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
+import { buildServicesRequest } from "../supply/adapters/amadeus/services-request";
+import { NO_HOOK_BINDINGS, SupplyEngine } from "../supply/engine";
+import type { StoredPricedOfferReader, SupplierCapabilities } from "../supply/interface";
 import type * as Readers from "../supply/readers";
+import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
+import { FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
 import {
   AncillariesService,
   ancillaryRows,
-  buildServicesRequest,
   checkoutTotalOf,
   extraNets,
   extrasMissingFrom,
   planExtras,
   pricingExtrasOf,
-  selectionOfPointer,
-  servicesErrorOf,
   storedExtrasOf,
   storedOffersOf,
   travelersOf,
@@ -42,7 +50,7 @@ import {
 import type { CheckoutAncillaryRow } from "./checkout.repository";
 
 /** The look-up's record: the supplier of every priced-offer reader asked for, in order (OBE-119). */
-const lookUp = vi.hoisted(() => ({ asked: [] as string[] }));
+const lookUp = vi.hoisted(() => ({ asked: [] as string[], fakes: new Map<string, unknown>() }));
 
 vi.mock("../supply/readers", async (importOriginal) => {
   const actual = await importOriginal<typeof Readers>();
@@ -52,7 +60,9 @@ vi.mock("../supply/readers", async (importOriginal) => {
     ...actual,
     pricedOfferReaderOf: (supplier: string) => {
       lookUp.asked.push(supplier);
-      return actual.pricedOfferReaderOf(as(supplier));
+      // A fake source of a test (OBE-130) is read by its own priced-offer reader.
+      const fake = lookUp.fakes.get(supplier) as StoredPricedOfferReader | undefined;
+      return fake ?? actual.pricedOfferReaderOf(as(supplier));
     },
   };
 });
@@ -174,6 +184,24 @@ function thrown(run: () => unknown): AppError {
 }
 
 const plan = (selections: AncillarySelection[]): PlannedExtra[] => planExtras(selections, CATALOGUE);
+
+/** The engine over the adapters given by supplier, with no hook bound (OBE-130). */
+function engineOf(adapters: Readonly<Record<string, unknown>>): SupplyEngine {
+  return new SupplyEngine(
+    {
+      sources: () => Promise.reject(new Error("the extras read no sources")),
+      adapter: (supplier: string) => {
+        const adapter = adapters[supplier];
+        if (adapter === undefined) {
+          throw new UnknownSupplierError(supplier);
+        }
+        return adapter as RegisteredAdapter;
+      },
+    },
+    NO_HOOK_BINDINGS,
+    { setContext: vi.fn(), error: vi.fn() } as never,
+  );
+}
 
 describe("planExtras", () => {
   it("resolves an option id with the option's segments, quantity, weight and catalogue price", () => {
@@ -314,73 +342,6 @@ function storedOffer(): { supplierOfferRef: string; payload: Record<string, unkn
     },
   };
 }
-
-describe("buildServicesRequest", () => {
-  const extras = plan([
-    { optionId: BAG.id, travelerId: "1" },
-    { optionId: PRIORITY.id, travelerId: "1" },
-    { optionId: FAST_TRACK.id, travelerId: "1" },
-    { optionId: SEAT.id, travelerId: "1", seatNumber: "12C" },
-  ]);
-
-  it("puts exactly the extras into copies of the stored offers' fare details, with the travellers entered", () => {
-    const stored = storedOffer();
-    const travelers = [{ id: "1", dateOfBirth: "1988-04-12" }];
-
-    const { request, pointers } = buildServicesRequest([stored], extras, travelers, true);
-
-    const details = (
-      request.data.flightOffers[0] as { travelerPricings: Array<{ fareDetailsBySegment: unknown[] }> }
-    ).travelerPricings[0]?.fareDetailsBySegment;
-    expect(details).toEqual([
-      {
-        segmentId: "3",
-        cabin: "ECONOMY",
-        class: "A",
-        additionalServices: {
-          chargeableCheckedBags: { quantity: 1, weight: 23, weightUnit: "KG" },
-          otherServices: ["PRIORITY_BOARDING", "FAST_TRACK"],
-        },
-      },
-      {
-        segmentId: "4",
-        cabin: "ECONOMY",
-        class: "A",
-        additionalServices: {
-          chargeableCheckedBags: { quantity: 1, weight: 23, weightUnit: "KG" },
-          otherServices: ["PRIORITY_BOARDING"],
-          chargeableSeat: { number: "12C" },
-        },
-      },
-    ]);
-    expect(request.data).toMatchObject({
-      type: "flight-offers-pricing",
-      travelers,
-      additionalInformation: { fareRules: true },
-    });
-    expect([...pointers]).toEqual([
-      ["/data/flightOffers/0/travelerPricings/0/fareDetailsBySegment/0", [0, 1, 2]],
-      ["/data/flightOffers/0/travelerPricings/0/fareDetailsBySegment/1", [0, 1, 3]],
-    ]);
-    // The stored offer is left as it was.
-    expect(stored).toEqual(storedOffer());
-  });
-
-  it("drops the stored offers' own additionalServices without extras, and leaves travellers out when none", () => {
-    const { request } = buildServicesRequest([storedOffer()], [], [], false);
-    expect(JSON.stringify(request)).not.toContain("additionalServices");
-    expect(request.data).not.toHaveProperty("travelers");
-  });
-
-  it("answers 422 for an extra of a segment the stored offer does not fly", () => {
-    const [bag] = plan([{ optionId: BAG.id, travelerId: "1" }]);
-    const short = storedOffer();
-    const pricing = (short.payload["travelerPricings"] as Array<{ fareDetailsBySegment: unknown[] }>)[0];
-    pricing?.fareDetailsBySegment.pop();
-    const error = thrown(() => buildServicesRequest([short], bag === undefined ? [] : [bag], [], true));
-    expect(error.details).toEqual({ selectionIndex: 0, reason: "not_bookable_for_segment" });
-  });
-});
 
 describe("travelersOf", () => {
   it("sends what was entered: the name when complete, the date of birth and the gender", () => {
@@ -602,107 +563,6 @@ describe("ancillaryRows and checkoutTotalOf", () => {
   });
 });
 
-describe("servicesErrorOf and selectionOfPointer", () => {
-  const extras = plan([
-    { optionId: BAG.id, travelerId: "1" },
-    { optionId: SEAT.id, travelerId: "1", seatNumber: "12C" },
-  ]);
-  const { pointers } = buildServicesRequest([storedOffer()], extras, [], true);
-  const amadeus400 = (issues: AmadeusIssue[]) =>
-    mapAmadeusError("quoteAirOffers", { kind: "http", status: 400, issues });
-  const detail = "/data/flightOffers/0/travelerPricings/0/fareDetailsBySegment";
-
-  it("finds the selection of an Amadeus pointer, in either notation", () => {
-    expect(selectionOfPointer(`${detail}/1/additionalServices/chargeableSeat/number`, pointers, extras)).toBe(
-      1,
-    );
-    expect(
-      selectionOfPointer(
-        "/data/flightOffers[0]/travelerPricings[0]/fareDetailsBySegment[1]",
-        pointers,
-        extras,
-      ),
-    ).toBe(0);
-    expect(selectionOfPointer(`${detail}/0/additionalServices/chargeableCheckedBags`, pointers, extras)).toBe(
-      0,
-    );
-    expect(selectionOfPointer("/data/travelers/0", pointers, extras)).toBeUndefined();
-    expect(selectionOfPointer(undefined, pointers, extras)).toBeUndefined();
-  });
-
-  it("answers 422 ANCILLARY_NOT_AVAILABLE for a rejected selection, with the seat of a seat", () => {
-    const bag = servicesErrorOf(
-      amadeus400([
-        {
-          code: 4926,
-          title: "INVALID DATA RECEIVED",
-          source: { pointer: `${detail}/0/additionalServices/chargeableCheckedBags` },
-        },
-      ]),
-      pointers,
-      extras,
-    ) as AppError;
-    expect([bag.code, bag.status, bag.details]).toEqual([
-      "ANCILLARY_NOT_AVAILABLE",
-      422,
-      { selectionIndex: 0, reason: "rejected_by_airline" },
-    ]);
-    expect(bag.supplier).toMatchObject({ provider: "amadeus", code: 4926 });
-
-    const seat = servicesErrorOf(
-      amadeus400([
-        {
-          code: 32171,
-          title: "MANDATORY DATA MISSING",
-          source: { pointer: `${detail}/1/additionalServices/chargeableSeat` },
-        },
-      ]),
-      pointers,
-      extras,
-    ) as AppError;
-    expect(seat.details).toEqual({
-      selectionIndex: 1,
-      reason: "seat_unavailable",
-      seatNumber: "12C",
-      segmentId: "4",
-    });
-
-    const anywhere = servicesErrorOf(
-      amadeus400([{ code: 4926, title: "INVALID DATA RECEIVED" }]),
-      pointers,
-      extras,
-    ) as AppError;
-    expect([anywhere.code, anywhere.details]).toEqual([
-      "ANCILLARY_NOT_AVAILABLE",
-      { reason: "rejected_by_airline" },
-    ]);
-  });
-
-  it("keeps the operation's supplier codes and answers 502 SUPPLIER_ERROR for anything else", () => {
-    const soldOut = amadeus400([{ code: 34651, title: "SEGMENT SELL FAILURE" }]);
-    expect(servicesErrorOf(soldOut, pointers, extras)).toBe(soldOut);
-    const timeout = mapAmadeusError("quoteAirOffers", { kind: "timeout" });
-    expect(servicesErrorOf(timeout, pointers, extras)).toBe(timeout);
-    for (const failure of [
-      // Traveller data Amadeus refused is no extra's fault; the operation has no TRAVELER_DATA_INVALID.
-      amadeus400([
-        { code: 4926, title: "INVALID DATA RECEIVED", source: { pointer: "/data/travelers/0/dateOfBirth" } },
-      ]),
-      amadeus400([{ code: 477, title: "INVALID FORMAT" }]),
-      mapAmadeusError("quoteAirOffers", { kind: "http", status: 409, issues: [{ code: 2552 }] }),
-    ]) {
-      const mapped = servicesErrorOf(failure, pointers, extras) as AppError;
-      expect([mapped.code, mapped.status]).toEqual(["SUPPLIER_ERROR", 502]);
-    }
-    // Without extras a rejection is the supplier's; errors that are no AppError pass as they are.
-    expect((servicesErrorOf(amadeus400([{ code: 4926 }]), new Map(), []) as AppError).code).toBe(
-      "SUPPLIER_ERROR",
-    );
-    const bug = new TypeError("bug");
-    expect(servicesErrorOf(bug, pointers, extras)).toBe(bug);
-  });
-});
-
 describe("the extras of a checkout at checkout.complete's re-pricing (FIX-W22)", () => {
   const extras = plan([
     { optionId: BAG.id, travelerId: "1" },
@@ -860,13 +720,14 @@ describe("the reads of the base priced offer's answers (OBE-119)", () => {
   it("reads the answer of the extras' Flight Offers Price by the base priced offer's supplier [OBE-119 AC1]", async () => {
     lookUp.asked.length = 0;
     const quoteAirOffers = vi.fn(() => Promise.resolve({ body: answer, call: { durationMs: 1 } }));
+    // Ruling T (OBE-130): the service prices through the engine, here on the Amadeus adapter with the stub client.
     const service = new AncillariesService(
       {} as never,
       { requestId: () => "req-1" } as never,
       {} as never,
       {} as never,
       {} as never,
-      { quoteAirOffers } as never,
+      engineOf({ other: new AmadeusAdapter({ quoteAirOffers } as never) }),
       {} as never,
       {} as never,
       { setContext: vi.fn() } as never,
@@ -894,5 +755,207 @@ describe("the reads of the base priced offer's answers (OBE-119)", () => {
     expect(quote.nets).toEqual([]);
     // The base's stored answer (its offers), then the answer of the call.
     expect(lookUp.asked).toEqual(["other", "other"]);
+  });
+});
+
+describe("the extras step through the engine (OBE-130)", () => {
+  const FAKE = "fake-extras";
+  const NOW = new Date("2026-12-01T10:00:00.000Z");
+  const NONE: SupplierCapabilities["extras"] = { bags: false, seats: false, afterBooking: false };
+  const tenant = { tenantId: "ten_01JA4CC3B6E9H2L5N8R1U4X7A0", environment: "test", requestId: "req-1" };
+
+  class Stop extends Error {}
+
+  /** A fake source and a base priced offer of it: the fake's offer "2" and its own pricing answer. */
+  function fakeBase(expired: boolean) {
+    const fake = new FakeAdapter({ supplier: FAKE });
+    lookUp.fakes.set(FAKE, fake.readers.pricedOffer);
+    const offer = fakeOffer({ supplierOfferRef: "2" });
+    const row = {
+      id: "prc_01JA4CC3B6E9H2L5N8R1U4X7A0",
+      supplier: FAKE,
+      currency: "EUR",
+      forceClass: false,
+      searchId: "srch_01JA4CC3B6E9H2L5N8R1U4X7A0",
+      expiresAt: new Date(NOW.getTime() + (expired ? -60_000 : 60_000)),
+      response: {
+        supplier: FAKE,
+        data: {},
+        flightOffers: [fake.payloadOf(offer)],
+        [SNAPSHOT_KEY]: {
+          version: 2,
+          searchId: "srch_01JA4CC3B6E9H2L5N8R1U4X7A0",
+          resultsTotal: "400.00",
+          minorUnits: 2,
+          // Priced with fare rules: the price with selections asks for the base's `fareRules`, not a constant.
+          fareRules: true,
+          offers: [{ offerId: OFFER, supplierOfferRef: "2" }],
+          feeLines: [],
+          optionIds: {},
+          loads: {},
+        },
+      },
+    } as unknown as PricedOfferRow;
+    const base = { row, owner: null, minorUnits: 2, pricedOffer: {} } as unknown as CheckoutPricedOffer;
+    return { fake, offer, base };
+  }
+
+  /**
+   * The service over `engine`, up to the writing transaction, which stops the test (`Stop`); `catalogue` is what the
+   * priced offer's catalogue answers for a selection.
+   */
+  function serviceOver(engine: SupplyEngine, base: CheckoutPricedOffer, catalogue = CATALOGUE) {
+    const view = {
+      id: "chk_1",
+      status: "open",
+      bookingId: null,
+      version: 1,
+      basePricedOfferId: base.row.id,
+      travelers: [],
+    };
+    const reached = vi.fn(() => Promise.reject(new Stop("stop at the writing transaction")));
+    const service = new AncillariesService(
+      { run: (work: (trx: unknown) => unknown) => Promise.resolve(work({})) } as never,
+      { require: () => tenant, requestId: () => "req-1" } as never,
+      { get: () => Promise.resolve(view), refuseWhileCompleting: () => Promise.resolve() } as never,
+      { checkout: reached } as never,
+      {
+        checkAncillariesForCheckout: () => Promise.resolve(),
+        ancillariesForCheckout: () => Promise.resolve(catalogue),
+        forCheckout: () => Promise.resolve(base),
+      } as never,
+      engine,
+      { now: () => NOW } as never,
+      {} as never,
+      { setContext: vi.fn(), info: vi.fn() } as never,
+    );
+    const input = {
+      checkoutId: view.id,
+      body: { selections: [] },
+      ifMatch: undefined,
+      acceptLanguage: undefined,
+    };
+    return { service, reached, input: input as never, view };
+  }
+
+  it("[OBE-130 AC1] skips the step for a source whose declaration sells no extras: no adapter call, even expired", async () => {
+    const { fake, base } = fakeBase(true);
+    fake.scriptCapabilities({ extras: NONE });
+    const { service, reached, input } = serviceOver(engineOf({ [FAKE]: fake }), base);
+
+    await expect(service.setAncillaries(input)).rejects.toBeInstanceOf(Stop);
+
+    expect(reached).toHaveBeenCalledOnce();
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("[OBE-130 AC1] answers a selection 422 ANCILLARY_NOT_AVAILABLE before any adapter call when the catalogue is empty", async () => {
+    const { fake, base } = fakeBase(false);
+    const empty: AncillaryCatalogue = {
+      ...CATALOGUE,
+      checkedBags: [],
+      cabinBags: [],
+      otherServices: [],
+      seats: [],
+      seatsSupported: false,
+    };
+    const { service, reached, input } = serviceOver(engineOf({ [FAKE]: fake }), base, empty);
+    const select = (selection: AncillarySelection) =>
+      service.setAncillaries({ ...(input as object), body: { selections: [selection] } } as never);
+
+    for (const selection of [
+      { optionId: BAG.id, travelerId: "1" },
+      { type: "CHECKED_BAGS", travelerId: "1", quantity: 1 },
+    ] as AncillarySelection[]) {
+      await expect(select(selection)).rejects.toMatchObject({
+        code: "ANCILLARY_NOT_AVAILABLE",
+        status: 422,
+        details: { selectionIndex: 0, reason: "unknown_option" },
+      });
+    }
+
+    expect(reached).not.toHaveBeenCalled();
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("[OBE-130 AC1] prices an expired base again through the engine for a source that sells extras", async () => {
+    const { fake, base } = fakeBase(true);
+    const { service, reached, input } = serviceOver(engineOf({ [FAKE]: fake }), base);
+
+    await expect(service.setAncillaries(input)).rejects.toBeInstanceOf(Stop);
+
+    expect(reached).toHaveBeenCalledOnce();
+    expect(fake.calls.map(({ action }) => action)).toEqual(["extras.price"]);
+  });
+
+  it("[OBE-130 AC2] routes the price with selections to the base priced offer's source and answers each outcome's error", async () => {
+    const quoteAirOffers = vi.fn(() => Promise.reject(new Error("the other source is never called")));
+    const { fake, offer, base } = fakeBase(false);
+    const engine = engineOf({ [FAKE]: fake, other: new AmadeusAdapter({ quoteAirOffers } as never) });
+    const { service, view } = serviceOver(engine, base);
+    const quote = (extras: readonly PlannedExtra[]) =>
+      (
+        service as unknown as {
+          quote(
+            tenant: unknown,
+            base: CheckoutPricedOffer,
+            extras: readonly PlannedExtra[],
+            view: unknown,
+          ): Promise<unknown>;
+        }
+      ).quote(tenant, base, extras, view);
+    const refusal = new AppError("ANCILLARY_NOT_AVAILABLE", {
+      details: { selectionIndex: 0, reason: "rejected_by_airline" },
+    });
+    fake.scriptExtrasPrice(
+      { outcome: "sold_out" },
+      { outcome: "refused", error: refusal, pricingError: new AppError("SUPPLIER_REJECTED") },
+      { outcome: "unavailable" },
+    );
+    const extras = plan([{ optionId: BAG.id, travelerId: "1" }]);
+
+    await expect(quote(extras)).rejects.toMatchObject({ code: "SOLD_OUT" });
+    await expect(quote(extras)).rejects.toBe(refusal);
+    await expect(quote(extras)).rejects.toMatchObject({ code: "SUPPLIER_UNAVAILABLE" });
+    // The default answer, priced: read by the base priced offer's (the fake's) reader.
+    lookUp.asked.length = 0;
+    await expect(quote([])).resolves.toMatchObject({ nets: [], extras: [] });
+    expect(lookUp.asked).toEqual([FAKE, FAKE]);
+
+    expect(quoteAirOffers).not.toHaveBeenCalled();
+    const [first] = fake.callsOf("extras.price");
+    expect(first?.context).toMatchObject({
+      operation: "checkout.setAncillaries",
+      searchId: base.row.searchId,
+    });
+    expect(first?.query).toEqual({
+      offers: [
+        {
+          id: OFFER,
+          supplierOfferRef: "2",
+          payload: fake.payloadOf(offer),
+          travelerIds: ["1"],
+          currency: "EUR",
+        },
+      ],
+      extras: [
+        {
+          index: 0,
+          type: "CHECKED_BAGS",
+          supplierOfferRef: "2",
+          travelerId: "1",
+          segmentIds: ["3", "4"],
+          quantity: 1,
+          weight: 23,
+          weightUnit: "KG",
+          serviceName: null,
+          seatNumber: null,
+        },
+      ],
+      travelers: [],
+      // The base's own `fareRules` (its snapshot says true).
+      fareRules: true,
+      forceClass: false,
+    });
   });
 });

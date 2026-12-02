@@ -7,6 +7,10 @@
 // 2026-11-29 (OBE-119): a priced offer's answers are read by the priced-offer reader of its supplier, and its offers
 // matched by their supplier offer reference; the look-up of src/supply/readers is spied here, its made-up supplier
 // `other` answered with the Amadeus readers, so a test shows which supplier each read asked for.
+// 2026-12-01 (OBE-130): the re-price with the checkout's extras goes through the engine's price with selections, so the
+// orchestrator's constructor takes the engine (ruling T: the positional harnesses below gain it, and OBE-119's test of
+// `repriceWithExtras` runs it on the Amadeus adapter with its stub client instead of the client); the fake source shows
+// the fall-back to the flights alone for a refused extra and the source's error as Price answers it otherwise.
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -14,7 +18,10 @@ import {
   buildCreatedOrderBody,
   buildOrderRequestInput,
 } from "../../test/builders/bookings";
-import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
+import { FAKE_SUPPLIER, FakeAdapter } from "../../test/supply/fake-adapter";
+import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
+import { NO_HOOK_BINDINGS, SupplyEngine } from "../supply/engine";
+import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
 import { AmadeusCallError, mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
 import { SensitiveCard } from "../payments/airline-card/sensitive-card";
 import type { ParsedOffer } from "../shopping/offers.mapper";
@@ -384,8 +391,10 @@ describe("the re-price with the checkout's extras (OBE-119)", () => {
       unreached, // bookingDocuments
       unreached, // recorder
       { forCheckout: vi.fn(() => Promise.resolve(base)), storeServicesPricing } as never,
-      { quoteAirOffers } as never,
+      unreached, // amadeus: since OBE-130 the price with extras goes through the engine
       unreached, // connections
+      // Ruling T (OBE-130): the engine joins the constructor; here over the Amadeus adapter with the stub client.
+      engineOf({ other: new AmadeusAdapter({ quoteAirOffers } as never) }),
       unreached, // gateway
       unreached, // staffRecipients
       unreached, // paymentsQueue
@@ -424,6 +433,179 @@ describe("the re-price with the checkout's extras (OBE-119)", () => {
     expect(quote).toEqual({ priced: child.priced, warnings, extras: [] });
     // The base's stored answer (its offers, checkout/ancillaries.service.ts), then the answer of the call.
     expect(lookUp.asked).toEqual(["other", "other"]);
+  });
+});
+
+/** The engine over the adapters given by supplier, with no hook bound (OBE-130). */
+function engineOf(adapters: Readonly<Record<string, unknown>>): SupplyEngine {
+  return new SupplyEngine(
+    {
+      sources: () => Promise.reject(new Error("the re-price reads no sources")),
+      adapter: (supplier: string) => {
+        const adapter = adapters[supplier];
+        if (adapter === undefined) {
+          throw new UnknownSupplierError(supplier);
+        }
+        return adapter as RegisteredAdapter;
+      },
+    },
+    NO_HOOK_BINDINGS,
+    { setContext: vi.fn(), error: vi.fn() } as never,
+  );
+}
+
+describe("the re-price with the checkout's extras through the engine (OBE-130)", () => {
+  const answer = amadeusFixtureBody("flight-offers-price");
+  const [offer] = (answer["data"] as { flightOffers: Array<{ id: string }> }).flightOffers;
+  /** A base priced offer of the supplier `other` (read with the Amadeus readers), routed to a fake source. */
+  const base = {
+    row: {
+      id: "prc_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+      supplier: "other",
+      currency: "EUR",
+      forceClass: false,
+      response: {
+        ...answer,
+        [SNAPSHOT_KEY]: {
+          version: 2,
+          searchId: "srch_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+          resultsTotal: "98.47",
+          minorUnits: 2,
+          fareRules: false,
+          offers: [{ offerId: "off_01JA4H1A3C5E7G9J1L3N5Q7S9U", supplierOfferRef: offer?.id }],
+          feeLines: [],
+          optionIds: {},
+          loads: {},
+        },
+      },
+    },
+    owner: null,
+    minorUnits: 2,
+    pricedOffer: {},
+  };
+
+  function harness() {
+    const fake = new FakeAdapter({ supplier: "other" });
+    const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() };
+    const flightsAlone = { current: { row: { id: "prc_flights" } }, warnings: [] };
+    const repriceForCheckout = vi.fn(() => Promise.resolve(flightsAlone));
+    const unreached = new Proxy(
+      {},
+      {
+        get: (_target, name) => {
+          throw new Error(`not reached in this case: ${String(name)}`);
+        },
+      },
+    ) as never;
+    const orchestrator = new BookingOrchestrator(
+      { run: (work: (trx: unknown) => unknown) => Promise.resolve(work({})) } as never,
+      { requestId: () => "req-1" } as never,
+      unreached, // callers
+      unreached, // requestContext
+      unreached, // customers
+      unreached, // repository
+      unreached, // checkouts
+      unreached, // payments
+      unreached, // checkoutDocuments
+      unreached, // bookingDocuments
+      unreached, // recorder
+      { forCheckout: vi.fn(() => Promise.resolve(base)), repriceForCheckout } as never,
+      unreached, // amadeus
+      unreached, // connections
+      engineOf({ other: fake }),
+      unreached, // gateway
+      unreached, // staffRecipients
+      unreached, // paymentsQueue
+      unreached, // bookingsQueue
+      unreached, // reconcile
+      unreached, // guestAccess
+      unreached, // clock
+      unreached, // ids
+      logger as never,
+      { get: () => "example.test" } as never,
+    );
+    const failed = new Error("the failed re-price");
+    const repriceFailed = vi
+      .spyOn(
+        orchestrator as unknown as { repriceFailed: (...args: unknown[]) => Promise<unknown> },
+        "repriceFailed",
+      )
+      .mockResolvedValue(failed);
+    const run = () =>
+      (
+        orchestrator as unknown as {
+          repriceWithExtras(
+            ...args: unknown[]
+          ): Promise<{ readonly priced: unknown; readonly extras: unknown[] }>;
+        }
+      ).repriceWithExtras(
+        { tenantId: "ten_01JA4H1A3C5E7G9J1L3N5Q7S9U", environment: "test", requestId: "req-1" },
+        {},
+        {
+          checkout: { basePricedOfferId: base.row.id },
+          priced: { row: { id: "prc_01JA4H1A3C5E7G9J1L3N5Q7S9W" } },
+          children: { ancillaries: [] },
+        },
+        { booking: { id: "bkg_01JA4H1A3C5E7G9J1L3N5Q7S9U" } },
+        {},
+        undefined,
+      );
+    return { fake, run, repriceForCheckout, repriceFailed, failed, flightsAlone, logger };
+  }
+
+  it("prices the flights alone when the source refuses an extra, through the engine of the base's source [OBE-130 AC2]", async () => {
+    const h = harness();
+    h.fake.scriptExtrasPrice({
+      outcome: "refused",
+      error: new AppError("ANCILLARY_NOT_AVAILABLE", { details: { reason: "rejected_by_airline" } }),
+      pricingError: new AppError("SUPPLIER_REJECTED"),
+    });
+
+    const quote = await h.run();
+
+    expect(quote.priced).toBe(h.flightsAlone.current);
+    expect(h.repriceForCheckout).toHaveBeenCalledOnce();
+    expect(h.repriceFailed).not.toHaveBeenCalled();
+    const [call] = h.fake.callsOf("extras.price");
+    expect(call?.context).toMatchObject({
+      operation: "checkout.complete",
+      bookingId: "bkg_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    });
+    // The airline's refusal is logged as before the engine, with the booking and the number of extras only.
+    expect(h.logger.warn).toHaveBeenCalledOnce();
+    expect(h.logger.warn).toHaveBeenCalledWith(
+      { bookingId: "bkg_01JA4H1A3C5E7G9J1L3N5Q7S9U", extras: 0 },
+      "bookings.extras_refused",
+    );
+  });
+
+  it("prices the flights alone without the refusal's log line for an extra the stored offers cannot carry [OBE-130]", async () => {
+    const h = harness();
+    h.fake.scriptExtrasPrice({
+      outcome: "refused",
+      error: new AppError("ANCILLARY_NOT_AVAILABLE", {
+        details: { selectionIndex: 0, reason: "not_bookable_for_segment" },
+      }),
+    });
+
+    const quote = await h.run();
+
+    expect(quote.priced).toBe(h.flightsAlone.current);
+    expect(h.repriceForCheckout).toHaveBeenCalledOnce();
+    expect(h.repriceFailed).not.toHaveBeenCalled();
+    expect(h.logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("answers any other failure as a failed re-price of the flights, with the source's error as Price answers it [OBE-130]", async () => {
+    const h = harness();
+    const pricingError = new AppError("TRAVELER_DATA_INVALID");
+    h.fake.scriptExtrasPrice({ outcome: "refused", error: new AppError("SUPPLIER_ERROR"), pricingError });
+
+    await expect(h.run()).rejects.toBe(h.failed);
+
+    expect(h.repriceFailed).toHaveBeenCalledOnce();
+    expect(h.repriceFailed.mock.calls[0]?.[4]).toBe(pricingError);
+    expect(h.repriceForCheckout).not.toHaveBeenCalled();
   });
 });
 
@@ -728,6 +910,7 @@ function claimHarness(supplier: string, supplyId: string | null = null) {
     unreached, // pricedOffers
     unreached, // amadeus
     unreached, // connections
+    unreached, // engine (OBE-130; ruling T)
     unreached, // gateway
     unreached, // staffRecipients
     unreached, // paymentsQueue

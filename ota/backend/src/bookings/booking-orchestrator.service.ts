@@ -129,6 +129,17 @@
 //   4. and 5. Nothing: the airline charged the card, and the order was issued at its creation.
 // Same-key retries of a `504` are answered from the booking as for checkout.complete
 // (AirlineCardCompletionIdempotencyHooks of payments/airline-card/airline-card-completion.service.ts).
+//
+// 2026-12-01 (OBE-130; multi-supplier plan §4.1, the row "Price, extras", and §4.11, plan key E3-07): step 2's re-price
+// with the checkout's extras (`repriceWithExtras`) goes through the ingestion engine's price with selections
+// (`SupplyEngine.priceWithExtras`), routed to the base priced offer's source; the request moved with
+// `buildServicesRequest` into the Amadeus adapter and is byte-equal to the one of before. An extra the source refuses,
+// or one the stored offers cannot carry (`422 ANCILLARY_NOT_AVAILABLE`), prices the flights again alone as before; any
+// other failure answers the source's error as Price answers it (`pricingError`) in this operation's codes, as before.
+// This file keeps its other adapter imports, and its entry in X-060's list, for OBE-128 and OBE-132. Proposed (lead),
+// made after the owner's go for wave 78 and named in the wave's report, where the owner may change it: the refusal
+// read by its `reason` (`not_bookable_for_segment` logs no `bookings.extras_refused`), and an error the engine throws
+// answered as a failed re-price.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -147,16 +158,14 @@ import {
 import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
 import { createFailureKind, type CreateFailureKind } from "../supply/adapters/amadeus/order-failures";
 import {
-  buildServicesRequest,
   extraNets,
   extrasMissingFrom,
+  extrasPriceQueryOf,
   pricingExtrasOf,
   SERVICES_INCLUDE,
-  servicesErrorOf,
   storedExtrasOf,
   storedOffersOf,
   type ServiceExtra,
-  type ServicesRequest,
 } from "../checkout/ancillaries.service";
 import { effectiveStatus, progressOf, type TravelerView } from "../checkout/checkout.mapper";
 import { CheckoutRepository, type CheckoutChildren, type CheckoutRow } from "../checkout/checkout.repository";
@@ -199,12 +208,14 @@ import { stateValues, toPayment } from "../payments/payments.service";
 import { Money, type FeeLine } from "../pricing/pricing.types";
 import type { ParsedOffer } from "../shopping/offers.mapper";
 import { AMADEUS_SUPPLIER, offerReaderOf, pricedOfferReaderOf } from "../supply/readers";
-import { pricingQuery, snapshotOf, warningsOf } from "../shopping/priced-offers.mapper";
+import { snapshotOf, warningsOf } from "../shopping/priced-offers.mapper";
 import {
   PricedOffersService,
   type CheckoutPricedOffer,
   type ServicesPricing,
 } from "../shopping/priced-offers.service";
+import { SupplyEngine, type ExtrasPriceAnswer } from "../supply/engine";
+import type { ExtrasPriceQuery } from "../supply/interface";
 import { CallerContext } from "../tenancy/caller-resolver";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { afterCommit, TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
@@ -382,8 +393,8 @@ interface Claimed {
   readonly payment: PaymentRow;
 }
 
-/** The travellers a re-price sends (`pricingTravelersOf`), as Flight Offers Price takes them. */
-type AmadeusTravelers = Parameters<typeof buildServicesRequest>[2];
+/** The travellers a re-price sends (`pricingTravelersOf`), as the pricing request takes them. */
+type AmadeusTravelers = ExtrasPriceQuery["travelers"];
 
 /** The new prices of one stored extra after a re-price: selling and Amadeus price, its `ancillary_service` lines. */
 interface ExtraPrices extends SelectionPrices {
@@ -685,6 +696,7 @@ export class BookingOrchestrator {
     private readonly pricedOffers: PricedOffersService,
     private readonly amadeus: AmadeusClient,
     private readonly connections: ConnectionResolver,
+    private readonly engine: SupplyEngine,
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
     private readonly staffRecipients: StaffRecipients,
     @InjectQueue(OTA_QUEUE.payments) private readonly paymentsQueue: Queue,
@@ -1587,8 +1599,9 @@ export class BookingOrchestrator {
   }
 
   /**
-   * The base priced offer's confirmed offers priced again with the checkout's extras (the same additional services as
-   * checkout.setAncillaries sent: `storedExtrasOf`, `buildServicesRequest`), stored as a child of the base as
+   * The base priced offer's confirmed offers priced again with the checkout's extras through the engine's price with
+   * selections (the same additional services as checkout.setAncillaries sent: `storedExtrasOf`, the source's request;
+   * OBE-130), stored as a child of the base as
    * checkout.setAncillaries stores one (PricedOffersService.storeServicesPricing). Each extra gets its new net
    * (`extraNets`) and `ancillary_service` fee lines; one the answer does not carry is not confirmed (`undefined`). When
    * Amadeus refuses an extra (4926, 32171 on it), the flights are priced again alone and no extra is confirmed.
@@ -1613,43 +1626,37 @@ export class BookingOrchestrator {
     if (extras === undefined) {
       throw new Error("the extras of a checkout cannot be read back");
     }
-    let request: ServicesRequest;
+    // The price with the extras through the engine, routed to the base priced offer's source (OBE-130); the call log
+    // row names the booking, as before the engine.
+    let answer: ExtrasPriceAnswer;
     try {
-      request = buildServicesRequest(
-        stored,
-        extras,
-        travelers ?? [],
-        snapshotOf(base.row.response).fareRules,
-      );
-    } catch (error) {
-      if (error instanceof AppError && error.code === "ANCILLARY_NOT_AVAILABLE") {
-        // The stored offers lack an extra's traveller or segment: it cannot be booked as chosen.
-        return await this.repriceFlights(tenant, ctx, prepared, claim, input, travelers);
-      }
-      throw error;
-    }
-    let reply: AmadeusResponse<unknown>;
-    try {
-      reply = await this.amadeus.quoteAirOffers(
+      answer = await this.engine.priceWithExtras(
         {
           tenantId: tenant.tenantId,
           environment: tenant.environment,
           operation: "checkout.complete",
           requestId: this.requestId(tenant),
           bookingId: claim.booking.id,
+          // The engine gives the call no deadline of its own: the source's applies.
+          signal: new AbortController().signal,
         },
-        {
-          body: request.request as unknown as Parameters<AmadeusClient["quoteAirOffers"]>[1]["body"],
-          query: pricingQuery(SERVICES_INCLUDE, base.row.forceClass),
-        },
+        { supplier: base.row.supplier },
+        extrasPriceQueryOf(base.row, stored, extras, travelers ?? []),
       );
     } catch (error) {
-      const mapped = servicesErrorOf(error, request.pointers, extras);
-      if (mapped instanceof AppError && mapped.code === "ANCILLARY_NOT_AVAILABLE") {
-        this.logger.warn({ bookingId: claim.booking.id, extras: extras.length }, "bookings.extras_refused");
+      throw await this.repriceFailed(tenant, ctx, prepared, claim, error);
+    }
+    if (answer.outcome !== "priced") {
+      if (answer.error.code === "ANCILLARY_NOT_AVAILABLE") {
+        // The stored offers lack an extra's traveller or segment, or the airline refused an extra: it cannot be
+        // booked as chosen, so the flights are priced again alone.
+        if (answer.error.details?.["reason"] !== "not_bookable_for_segment") {
+          this.logger.warn({ bookingId: claim.booking.id, extras: extras.length }, "bookings.extras_refused");
+        }
         return await this.repriceFlights(tenant, ctx, prepared, claim, input, travelers);
       }
-      throw await this.repriceFailed(tenant, ctx, prepared, claim, error);
+      // The failure as a re-price of the flights answers it, in this operation's codes.
+      throw await this.repriceFailed(tenant, ctx, prepared, claim, answer.pricingError);
     }
     const units = base.minorUnits;
     let child: ServicesPricing;
@@ -1664,7 +1671,7 @@ export class BookingOrchestrator {
           supplierOfferRef: offer.supplierOfferRef,
           currency: base.row.currency,
         })),
-        reader.readPricingReply(reply.body),
+        reader.readPricingReply(answer.response),
       );
       if (confirmed === undefined) {
         throw new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." });
@@ -1679,9 +1686,9 @@ export class BookingOrchestrator {
       child = await this.tx.run((trx) =>
         this.pricedOffers.storeServicesPricing(trx, {
           base: base.row,
-          request: request.request,
+          request: answer.storedRequest,
           include: SERVICES_INCLUDE,
-          reply,
+          reply: { body: answer.response },
           extras: extrasToPrice,
           acceptLanguage: input.acceptLanguage,
         }),
@@ -1714,7 +1721,7 @@ export class BookingOrchestrator {
     );
     return {
       priced: child.priced,
-      warnings: reader.readPricingReply(reply.body).warnings,
+      warnings: reader.readPricingReply(answer.response).warnings,
       extras: extras.map((extra) => prices.get(extra.ref)),
     };
   }

@@ -63,6 +63,23 @@
 // `FindOrderCallResult` with `reason`, `error`, `gap`, `transient`, `candidates`, `read`, `unreadable` and
 // `queueEntries`, and the member `findOrder`, optional.
 //
+// 2026-12-01 (OBE-130; plan §4.1, the row "Price, extras", §4.2, the capability "Extras", and §4.11): the extras join
+// the calls, as an optional member: an adapter whose declaration's `extras` (capabilities.ts) sells bags or seats
+// before booking has it, and only such an adapter's calls are ever made; a source that declares neither gets no extras
+// step (no adapter call, no call log row), and a selection for its offer is `422 ANCILLARY_NOT_AVAILABLE`. Two calls:
+// `catalogue`, the extras catalogue of a priced offer (its offers as Price takes them), which answers as Price answers
+// (`priced` with the answer that holds the catalogue, which the priced-offer reader reads; `sold_out`, `refused` or
+// `unavailable` with the public error); and `price`, the price with selections: the base priced offer's confirmed
+// offers with the selected extras, the travellers entered so far and `fareRules`, which answers `priced` with the
+// answer to store (redacted, read by the base priced offer's reader) and the request as it was sent (redacted), or
+// `sold_out`, `refused` or `unavailable` with the public error of the extras step (a selection the source refused is
+// `422 ANCILLARY_NOT_AVAILABLE`, `refused`) and the error as Price would answer the same failure (`pricingError`), which
+// a re-price answers in its own operation's codes. Proposed (lead), made after the owner's go for wave 78 and named in
+// the wave's report, where the owner may change it: the names `ExtrasCall` and its `catalogue` and `price`,
+// `ExtrasCatalogueQuery`, `ExtrasPriceQuery`, `SelectedExtra` and their members, `ExtrasPriceCallResult` with
+// `response`, `storedRequest` and `pricingError`, the member `extras`, optional, and a source that sells extras as one
+// whose declaration has bags or seats.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -359,6 +376,67 @@ export interface UpsellCall<Prepared> {
   send(context: SupplyCallContext, request: Prepared): Promise<UpsellCallResult>;
 }
 
+/** What the extras catalogue asks (OBE-130): the priced offer's offers, as Price takes them, and its forced class. */
+export interface ExtrasCatalogueQuery {
+  readonly offers: readonly PriceOffer[];
+  readonly forceClass: boolean;
+}
+
+/** One extra selected for the price with selections (OBE-130): a traveller's extra on segments of one offer. */
+export interface SelectedExtra {
+  /** Its position among the selections: a refused selection's error names it (`details.selectionIndex`). */
+  readonly index: number;
+  readonly type: Schemas["AncillaryOption"]["type"];
+  /** The supplier offer reference of the confirmed offer it is bought with. */
+  readonly supplierOfferRef: string;
+  readonly travelerId: string;
+  readonly segmentIds: readonly string[];
+  /** Bags: the pieces; 1 for a service or a seat. */
+  readonly quantity: number;
+  readonly weight: number | null;
+  readonly weightUnit: string | null;
+  /** The service of `OTHER_SERVICES`, as the contract names it. */
+  readonly serviceName: NonNullable<Schemas["AncillaryOption"]["serviceName"]> | null;
+  readonly seatNumber: string | null;
+}
+
+/** What the price with selections asks (OBE-130): the base priced offer's confirmed offers with the selected extras. */
+export interface ExtrasPriceQuery {
+  /** The base priced offer's confirmed offers, as Price takes them: each by its supplier offer reference and payload. */
+  readonly offers: readonly PriceOffer[];
+  readonly extras: readonly SelectedExtra[];
+  /** The travellers entered so far, as the pricing request takes them; none when nobody entered anything. */
+  readonly travelers: NonNullable<Schemas["PricingRequest"]["travelers"]>;
+  readonly fareRules: boolean;
+  readonly forceClass: boolean;
+}
+
+/** The answer of the price with selections (OBE-130): an outcome of the row "Price, extras". */
+export type ExtrasPriceCallResult =
+  | {
+      readonly outcome: Extract<PriceOutcome, "priced">;
+      /** The answer to store (`priced_offers.response`), redacted: the base priced offer's reader reads it. */
+      readonly response: unknown;
+      /** The request as it was sent, redacted, which the priced offer stores. */
+      readonly storedRequest: unknown;
+      readonly call: SupplyCallRecord;
+    }
+  | {
+      readonly outcome: Extract<PriceOutcome, "sold_out" | "refused" | "unavailable">;
+      /** The public error of the extras step: a selection the source refused is `422 ANCILLARY_NOT_AVAILABLE`. */
+      readonly error: AppError;
+      /** The error as Price would answer the same failure, which a re-price answers in its own codes. */
+      readonly pricingError: AppError;
+      /** `null` when no request was sent or no call log row exists for the call. */
+      readonly call: SupplyCallRecord | null;
+    };
+
+/** Extras (OBE-130): the catalogue of a priced offer and the price with selections. */
+export interface ExtrasCall {
+  catalogue(context: SupplyCallContext, query: ExtrasCatalogueQuery): Promise<PriceCallResult>;
+  price(context: SupplyCallContext, query: ExtrasPriceQuery): Promise<ExtrasPriceCallResult>;
+}
+
 /** Who reads an order: the interface's context, the booking it belongs to, and whether a person waits for it. */
 export interface ReadOrderContext extends SupplyCallContext {
   /** `bkg_…`: the booking whose order is read; the call log names it. */
@@ -574,6 +652,8 @@ export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly upsell?: UpsellCall<UpsellPrepared> | undefined;
   /** Find order (OBE-135): present when the declaration's `findOrder` is not `none`, and called only then. */
   readonly findOrder?: FindOrderCall | undefined;
+  /** Extras (OBE-130): present when the declaration's `extras` sells bags or seats, and called only then. */
+  readonly extras?: ExtrasCall | undefined;
 }
 
 /** An adapter: the supplier it serves, its capability declaration, its readers and its calls. */

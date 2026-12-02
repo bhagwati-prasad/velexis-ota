@@ -9,6 +9,9 @@
 // The Cancel or release call that the adapter has since OBE-136 has its own tests (cancel-order-call.test.ts). Ruling
 // T: with it the adapter's members gain `cancelOrRelease` (an expected value that changes by design, an added member);
 // the declaration is unchanged.
+// The extras call that the adapter has since OBE-130 has its own tests (extras-call.test.ts). Ruling T: with it the
+// adapter's members gain `extras` (an expected value that changes by design, an added member); the declaration is
+// unchanged.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
@@ -29,6 +32,7 @@ import {
 import { AMADEUS_CAPABILITIES, AMADEUS_SUPPLIER, AmadeusAdapter } from "./amadeus.adapter";
 import type { AmadeusClient } from "./amadeus.client";
 import { AmadeusCancelOrderCall } from "./cancel-order-call";
+import { AmadeusExtrasCall } from "./extras-call";
 import { AmadeusFindOrderCall } from "./find-order-call";
 import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
@@ -60,10 +64,12 @@ describe("the Amadeus adapter", () => {
     // order call, the upsell call and the Cancel or release call: nothing else yet (since the merge of OBE-115, OBE-120,
     // OBE-134, OBE-121 and OBE-136).
     // Ruling T (OBE-135): the Find order call joins them, so the list gains `findOrder` by design.
+    // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
       "client",
+      "extras",
       "findOrder",
       "price",
       "readOrder",
@@ -85,10 +91,12 @@ describe("the Amadeus adapter", () => {
     // order call, the upsell call and the Cancel or release call: nothing else yet (since the merge of OBE-115, OBE-120,
     // OBE-134, OBE-121 and OBE-136).
     // Ruling T (OBE-135): the Find order call joins them, so the list gains `findOrder` by design.
+    // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
       "client",
+      "extras",
       "findOrder",
       "price",
       "readOrder",
@@ -111,10 +119,12 @@ describe("the Amadeus adapter", () => {
     // order call, the upsell call and the Cancel or release call: nothing else yet (since the merge of OBE-115, OBE-120,
     // OBE-134, OBE-121 and OBE-136).
     // Ruling T (OBE-135): the Find order call joins them, so the list gains `findOrder` by design.
+    // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
       "client",
+      "extras",
       "findOrder",
       "price",
       "readOrder",
@@ -123,6 +133,14 @@ describe("the Amadeus adapter", () => {
       "upsell",
     ]);
     expect(adapter.readOrder).toBeInstanceOf(AmadeusReadOrderCall);
+  });
+
+  it("has, since OBE-130, its extras call on the client, with today's extras declared [OBE-130]", () => {
+    const adapter = new AmadeusAdapter({} as unknown as AmadeusClient);
+
+    expect(adapter.extras).toBeInstanceOf(AmadeusExtrasCall);
+    // checkout.setAncillaries sells checked and cabin bags and seats; nothing after booking.
+    expect(adapter.capabilities.extras).toEqual({ bags: true, seats: true, afterBooking: false });
   });
 
   it("has, since OBE-136, its Cancel or release call on the client, with today's servicing declared", () => {

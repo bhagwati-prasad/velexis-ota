@@ -4,6 +4,8 @@
 // table between them. The fake supplies the step of each booking action, which the adapter interface has no member
 // for yet. The logger is a stub: a failing hook writes one `supply.hook_failed` event to it and nothing else.
 // 2026-11-30 (OBE-121): the upsell runs the hooks of Price and fails closed as Price does ("upsell through the engine").
+// 2026-12-01 (OBE-130): the extras catalogue and the price with selections go to the row's source only, for a source
+// whose declaration sells extras ("extras through the engine").
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -12,6 +14,7 @@ import type { PlatformCache } from "../../tenancy/platform-cache";
 import type { PlatformReadRepository } from "../../tenancy/platform-read.repository";
 import {
   SUPPLY_ACTIONS,
+  type ExtrasPriceQuery,
   type NeutralOffer,
   type PriceQuery,
   type SearchQuery,
@@ -1968,5 +1971,170 @@ describe("Find order through the engine [OBE-135]", () => {
     await h.engine.findOrder(findContext(), { supplier: B }, QUERY_FIND);
     expect(h.logger.error).not.toHaveBeenCalled();
     expect(h.b.callsOf("findOrder.find")).toHaveLength(1);
+  });
+});
+
+describe("extras through the engine [OBE-130]", () => {
+  const extrasContext = () => fakeCallContext({ operation: "checkout.setAncillaries" });
+  const NONE = Object.freeze({ bags: false, seats: false, afterBooking: true });
+
+  /** The price with selections of one offer of `adapter` with one checked bag. */
+  function extrasQuery(adapter: FakeAdapter, offer = fakeOffer()): ExtrasPriceQuery {
+    return {
+      offers: priceQuery(adapter, [offer]).offers,
+      extras: [
+        {
+          index: 0,
+          type: "CHECKED_BAGS",
+          supplierOfferRef: offer.supplierOfferRef,
+          travelerId: "1",
+          segmentIds: ["1"],
+          quantity: 1,
+          weight: 23,
+          weightUnit: "KG",
+          serviceName: null,
+          seatNumber: null,
+        },
+      ],
+      travelers: [],
+      fareRules: false,
+      forceClass: false,
+    };
+  }
+
+  it("routes the catalogue and the price with selections to the row's source only [OBE-130 AC1]", async () => {
+    const h = harness();
+    const offer = fakeOffer();
+    const catalogue = await h.engine.extrasCatalogue(
+      extrasContext(),
+      { supplier: B },
+      { offers: priceQuery(h.b, [offer]).offers, forceClass: false },
+    );
+    expect(catalogue.outcome).toBe("priced");
+    const priced = await h.engine.priceWithExtras(extrasContext(), { supplier: B }, extrasQuery(h.b, offer));
+    expect(priced).toMatchObject({ outcome: "priced", storedRequest: { query: extrasQuery(h.b, offer) } });
+    expect(h.a.calls).toEqual([]);
+    expect(h.b.calls.map(({ action }) => action)).toEqual(["extras.catalogue", "extras.price"]);
+    expect(h.b.callsOf("extras.price")[0]?.context.operation).toBe("checkout.setAncillaries");
+  });
+
+  it("passes each outcome of the price with selections on, with its public error and pricingError [OBE-130]", async () => {
+    const h = harness();
+    const refusal = new AppError("ANCILLARY_NOT_AVAILABLE", { details: { selectionIndex: 0 } });
+    const client = new AppError("SUPPLIER_REJECTED");
+    h.b.scriptExtrasPrice(
+      { outcome: "sold_out" },
+      { outcome: "refused", error: refusal, pricingError: client },
+      { outcome: "unavailable" },
+    );
+    const outcomes = [];
+    for (let i = 0; i < 3; i += 1) {
+      outcomes.push(await h.engine.priceWithExtras(extrasContext(), { supplier: B }, extrasQuery(h.b)));
+    }
+    expect(outcomes.map((answer) => answer.outcome)).toEqual(["sold_out", "refused", "unavailable"]);
+    expect(outcomes[1]).toMatchObject({ error: refusal, pricingError: client });
+    expect(outcomes[0]).toMatchObject({ error: { code: "SOLD_OUT" }, pricingError: { code: "SOLD_OUT" } });
+    h.b.scriptExtrasCatalogue({ outcome: "sold_out" });
+    const catalogue = await h.engine.extrasCatalogue(
+      extrasContext(),
+      { supplier: B },
+      { offers: priceQuery(h.b, [fakeOffer()]).offers, forceClass: false },
+    );
+    expect(catalogue).toMatchObject({ outcome: "sold_out", error: { code: "SOLD_OUT" } });
+  });
+
+  it("refuses a source whose declaration sells no extras, or one without the call, before any hook or call [OBE-130 AC1]", async () => {
+    const seen = vi.fn();
+    const h = harness([pricePre(seen)]);
+    h.b.scriptCapabilities({ extras: NONE });
+    await expect(
+      h.engine.priceWithExtras(extrasContext(), { supplier: B }, extrasQuery(h.b)),
+    ).rejects.toThrow("declares no extras");
+    await expect(
+      h.engine.extrasCatalogue(extrasContext(), { supplier: B }, { offers: [], forceClass: false }),
+    ).rejects.toThrow("declares no extras");
+    expect(seen).not.toHaveBeenCalled();
+    expect(h.b.calls).toEqual([]);
+    // Seats alone are extras too.
+    h.b.scriptCapabilities({ extras: { ...NONE, seats: true } });
+    expect((await h.engine.priceWithExtras(extrasContext(), { supplier: B }, extrasQuery(h.b))).outcome).toBe(
+      "priced",
+    );
+    expect(h.b.calls.map(({ action }) => action)).toEqual(["extras.price"]);
+    const bare = { supplier: A, capabilities: h.a.capabilities };
+    const engine = new SupplyEngine(
+      { sources: () => Promise.reject(new Error("no search")), adapter: () => bare as never },
+      [],
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    await expect(engine.priceWithExtras(extrasContext(), { supplier: A }, extrasQuery(h.a))).rejects.toThrow(
+      "has no extras call",
+    );
+    for (const supplier of [null, "", "amadeus"]) {
+      await expect(engine.priceWithExtras(extrasContext(), { supplier }, extrasQuery(h.a))).rejects.toThrow();
+    }
+    await expect(
+      h.engine.priceWithExtras(extrasContext(), { supplier: null }, extrasQuery(h.a)),
+    ).rejects.toThrow(UnknownSourceError);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(h.a.calls).toEqual([]);
+  });
+
+  it("lets a pre-action handler of Price refuse the price with selections before any call [OBE-130]", async () => {
+    const refusal = new AppError("FEATURE_DISABLED", { message: "No extras on this route." });
+    const views: PricePreActionInput[] = [];
+    const h = harness([
+      pricePre((input) => {
+        views.push(input);
+        return { refuse: refusal };
+      }),
+    ]);
+    const answer = await h.engine.priceWithExtras(extrasContext(), { supplier: B }, extrasQuery(h.b));
+    expect(answer).toEqual({ outcome: "refused", error: refusal, pricingError: refusal, call: null });
+    expect(h.b.calls).toEqual([]);
+    // The handler saw the offers without their payloads, the travellers and fareRules.
+    expect(views[0]?.query.offers[0]).not.toHaveProperty("payload");
+    expect(views[0]?.query.body).toEqual({ travelers: [], fareRules: false });
+  });
+
+  it("runs the catalogue behind the hook points of Price: a pre-action refusal before any call, a post-action handler on its offers [OBE-130]", async () => {
+    const refusal = new AppError("FEATURE_DISABLED", { message: "No extras on this route." });
+    const views: PricePreActionInput[] = [];
+    const refused = harness([
+      pricePre((input) => {
+        views.push(input);
+        return { refuse: refusal };
+      }),
+    ]);
+    const offer = fakeOffer();
+    const answer = await refused.engine.extrasCatalogue(
+      extrasContext(),
+      { supplier: B },
+      { offers: priceQuery(refused.b, [offer]).offers, forceClass: true },
+    );
+    expect(answer).toEqual({ outcome: "refused", error: refusal, call: null });
+    expect(refused.b.calls).toEqual([]);
+    // The handler saw the priced offer's offers without their payloads, as a pricing request with nothing included.
+    expect(views[0]?.query.offers[0]).not.toHaveProperty("payload");
+    expect(views[0]?.query).toMatchObject({ include: [], body: {}, forceClass: true });
+
+    const seen = vi.fn();
+    const adjusted = harness([
+      pricePost(({ offers }) => {
+        seen(offers.length);
+        return { offers: offers.map((entry) => repriced(entry as NeutralOffer, "425.50")) };
+      }),
+    ]);
+    const priced = await adjusted.engine.extrasCatalogue(
+      extrasContext(),
+      { supplier: B },
+      { offers: priceQuery(adjusted.b, [offer]).offers, forceClass: false },
+    );
+    if (priced.outcome !== "priced") {
+      throw new Error("expected priced");
+    }
+    expect(seen).toHaveBeenCalledWith(1);
+    expect(priced.pricedOffer.offers.map(({ parsed }) => parsed.price.total)).toEqual(["425.50"]);
+    expect(adjusted.b.callsOf("extras.catalogue")).toHaveLength(1);
   });
 });

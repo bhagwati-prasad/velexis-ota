@@ -153,6 +153,28 @@
 // read) applies. Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the
 // owner may change it: the method `findOrder`, the plain `Error` for a source declared `none`, and no deadline of the
 // engine's own.
+//
+// Extras through the engine (OBE-130; plan §4.1, the row "Price, extras", §4.2, the capability "Extras", and §4.11, plan
+// key E3-07): the extras joined the adapter interface (`extras`), and two methods here run them with the source their
+// caller read from the priced offer's row, so a row without a known source is refused before any hook or call
+// (`unknown-source-refused`). Their callers ask the capability first (`capabilitiesOf`, `sellsExtras`: bags or seats
+// before booking): for a source that sells none the step is skipped, with no adapter call, and the engine refuses such
+// a source with a plain `Error`, as it refuses an adapter without the call or an answer outside Price's outcomes.
+//   - `extrasCatalogue` (flights.getAncillaries, checkout.setAncillaries) runs the adapter's catalogue call with the hook
+//     points of Price, as `price` runs them (`pricePoints`): the pre-action point, which may refuse it, with the priced
+//     offer's offers as a pricing request (`include` empty, the body empty), and the post-action point on a `priced`
+//     answer's confirmed offers.
+//   - `priceWithExtras` (checkout.setAncillaries, checkout.complete) runs the pre-action point of Price, which may refuse
+//     it, with the confirmed offers, the travellers and `fareRules` as a pricing request (`include` empty), then the
+//     adapter's price with selections. Its answer holds no offer the engine reads (the confirmed offers are inside the
+//     stored answer, which the base priced offer's reader opens), so no post-action point runs. A refusal or a failing
+//     hook closes it as it closes Price (`refused`, or `unavailable` with `503 SERVICE_UNAVAILABLE`), the error being
+//     both the public error and `pricingError`.
+//   - The engine gives the extras no deadline of their own: the adapter's (for Amadeus the client's timeout) applies.
+// Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
+// the methods `extrasCatalogue` and `priceWithExtras`, `ExtrasPriceAnswer`, `sellsExtras` (bags or seats), the private
+// `pricePoints` shared with `price`, the pricing requests the hooks see, no post-action point for the price with
+// selections, the plain `Error` for a source that sells no extras, and no deadline of the engine's own.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -161,6 +183,10 @@ import type {
   CancelOrReleaseCallResult,
   CancelOrReleaseContext,
   CancelOrReleaseQuery,
+  ExtrasCall,
+  ExtrasCatalogueQuery,
+  ExtrasPriceCallResult,
+  ExtrasPriceQuery,
   FindOrderCall,
   FindOrderCallResult,
   FindOrderContext,
@@ -391,7 +417,20 @@ export interface EngineCalls {
   readonly upsell?: UpsellCall<unknown>;
   /** Find order (OBE-135), for an adapter whose declaration's `findOrder` is not `none`. */
   readonly findOrder?: FindOrderCall;
+  /** Extras (OBE-130), for an adapter whose declaration sells extras (`sellsExtras`). */
+  readonly extras?: ExtrasCall;
   readonly steps?: BookingSteps;
+}
+
+/** The answer of the price with selections (OBE-130): an outcome of the row "Price, extras". */
+export type ExtrasPriceAnswer = ExtrasPriceCallResult;
+
+/**
+ * True when a declaration sells extras before booking (OBE-130): bags or seats. The extras step runs only for such a
+ * source; `afterBooking` is the after-booking extras' (bookings.getAncillaries), which stay deferred.
+ */
+export function sellsExtras(capabilities: Pick<SupplierCapabilities, "extras">): boolean {
+  return capabilities.extras.bags || capabilities.extras.seats;
 }
 
 // ---- The engine ----------------------------------------------------------------------------------------------------
@@ -802,9 +841,27 @@ export class SupplyEngine {
     if (typeof price?.send !== "function") {
       throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no price call`);
     }
-    const call = hookCall(context);
-    const queryView = once(() => priceView(query));
+    return await this.pricePoints(
+      context,
+      source,
+      once(() => priceView(query)),
+      "price",
+      () => price.send(context, query),
+    );
+  }
 
+  /**
+   * The hook points of Price around one call that answers as Price answers: the pre-action point, which may refuse it,
+   * then the call, then the post-action point on a `priced` answer's confirmed offers.
+   */
+  private async pricePoints(
+    context: SupplyCallContext,
+    source: HookSource,
+    queryView: () => PriceRequestView,
+    what: string,
+    send: () => Promise<PriceAnswer>,
+  ): Promise<PriceAnswer> {
+    const call = hookCall(context);
     const pre = await this.refusalPoint("price", call, source, () =>
       Object.freeze({ call, source, query: queryView() }),
     );
@@ -812,9 +869,9 @@ export class SupplyEngine {
       return { outcome: closedPrice(pre.kind), error: pre.error, call: null };
     }
 
-    const result: PriceAnswer = await price.send(context, query);
-    if (!isOutcomeOf("price", result.outcome)) {
-      throw new Error(`The price call of ${JSON.stringify(source.supplier)} answered no price outcome`);
+    const result: PriceAnswer = await send();
+    if (!isOutcomeOf("price", result?.outcome)) {
+      throw new Error(`The ${what} call of ${JSON.stringify(source.supplier)} answered no price outcome`);
     }
     const bindings = this.handlersAt("price", "post-action");
     if (result.outcome !== "priced" || bindings.length === 0) {
@@ -846,6 +903,74 @@ export class SupplyEngine {
       ),
     };
     return { ...result, pricedOffer };
+  }
+
+  // ---- Extras ----------------------------------------------------------------------------------------------------
+
+  /**
+   * The extras catalogue of a priced offer (OBE-130): the source of the priced offer's row, the hook points of Price
+   * around the adapter's catalogue call, as Price runs them (see the file header).
+   */
+  async extrasCatalogue(
+    context: PriceCallContext,
+    row: RowSource,
+    query: ExtrasCatalogueQuery,
+  ): Promise<PriceAnswer> {
+    const { source, call: extras } = this.extrasCallOf(row);
+    const view = once(() =>
+      priceView({ offers: query.offers, body: {}, include: [], forceClass: query.forceClass }),
+    );
+    return await this.pricePoints(context, source, view, "extras catalogue", () =>
+      extras.catalogue(context, query),
+    );
+  }
+
+  /**
+   * The price with selections (OBE-130): the source of the base priced offer's row, the pre-action point of Price,
+   * which may refuse it, and the adapter's call (see the file header).
+   */
+  async priceWithExtras(
+    context: PriceCallContext,
+    row: RowSource,
+    query: ExtrasPriceQuery,
+  ): Promise<ExtrasPriceAnswer> {
+    const { source, call: extras } = this.extrasCallOf(row);
+    const call = hookCall(context);
+    const pre = await this.refusalPoint("price", call, source, () =>
+      Object.freeze({
+        call,
+        source,
+        query: priceView({
+          offers: query.offers,
+          body: { travelers: [...query.travelers], fareRules: query.fareRules },
+          include: [],
+          forceClass: query.forceClass,
+        }),
+      }),
+    );
+    if (pre !== undefined) {
+      return { outcome: closedPrice(pre.kind), error: pre.error, pricingError: pre.error, call: null };
+    }
+    const result = await extras.price(context, query);
+    if (!isOutcomeOf("price", result?.outcome)) {
+      throw new Error(
+        `The extras price call of ${JSON.stringify(source.supplier)} answered no price outcome`,
+      );
+    }
+    return result;
+  }
+
+  /** The row's source and its adapter's extras call; a plain `Error` for a source that sells none, or without the call. */
+  private extrasCallOf(row: RowSource): { readonly source: HookSource; readonly call: ExtrasCall } {
+    const { source, adapter } = routeByRow(this.directory, row);
+    if (!sellsExtras(adapter.capabilities)) {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} declares no extras`);
+    }
+    const { extras } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof extras?.catalogue !== "function" || typeof extras.price !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no extras call`);
+    }
+    return { source, call: extras };
   }
 
   // ---- Upsell ----------------------------------------------------------------------------------------------------
