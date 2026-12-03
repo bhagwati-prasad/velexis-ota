@@ -41,6 +41,7 @@ import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { readCreatedOrder } from "../../../src/bookings/order-recorder";
 import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
 import { newId } from "../../../src/common/ids";
+import { redisKeys } from "../../../src/common/redis/redis.keys";
 import { jobTenant } from "../../../src/jobs/fan-out";
 import { seedDefaultMarkupRule } from "../../../src/provisioning/seeds/markup-rules.seed";
 import { seedStorefrontSettings } from "../../../src/provisioning/seeds/storefront-settings.seed";
@@ -528,6 +529,10 @@ describe("the supply id of a source [OBE-146]", () => {
     "[OBE-146] each source carries its current supply id, also after a rotation; the old id still names the source",
     async () => {
       const before = await currentSupplyId(alpha.sourceId);
+      // OBE-150: the earlier tests' customer answers asked OBE-148's helper about this id, which cached it for 60 s
+      // (`supply:id:<supplyId>`) as current; a `supply_source` event does not drop that entry, so the test starts, as it
+      // did before, with none cached (only the set-up changes; ruling T, class 2).
+      await redis.client.del(redisKeys.supplyId(before).key);
       const registry = api.app.get(SupplyRegistry, { strict: false });
       expect((await registry.sources(alpha.id, "test")).sources.map((source) => source.supplyId)).toEqual([
         before,

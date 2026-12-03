@@ -14,7 +14,11 @@
 //     dictionaries only `carriers` and `aircraft` (`dictionariesOf`);
 //   - events show their actor's type, never its id, and their `data` through the shared redactor;
 //   - fare rules show the rules, never the net `refundingPreview` nor an estimate derived from it alone (a fully
-//     refundable fare's preview is the net price): `refundEstimate` is null until the cancellation quote (OBE-049).
+//     refundable fare's preview is the net price): `refundEstimate` is null until the cancellation quote (OBE-049);
+//   - 2026-12-02 (OBE-150): for a booking of a source Velexis supplies (`velexisSource`, told by OBE-148's helper
+//     after the tenant transaction), customer scope answers `amadeus: null` for the booking and no `amadeus` member of
+//     its fare rules; its tickets never carry one (`customerTicketsOf`), and the dictionaries keep no `amadeus` member,
+//     as before. Console scope (`toCustomerBooking` with `scope: "console"`) is OBE-152's and keeps them.
 //
 // Lists use keyset cursors (`encodeListCursor`): the sort key of the last row in UTC with microseconds, its id, and a
 // fingerprint of the filters and sort, so a cursor of other filters is refused (`400 VALIDATION_FAILED`).
@@ -550,6 +554,11 @@ export interface FareRulesInput {
   /** The order's offers (the snapshot's), for the summary's amenities fallback. */
   readonly offers: readonly ParsedOffer[];
   readonly minorUnits: number;
+  /**
+   * The booking's source is one Velexis supplies (OBE-150): the answer has no `amadeus` member. Absent for the answers
+   * that keep it (console scope, OBE-152's) or read only the rules.
+   */
+  readonly velexisSource?: boolean | undefined;
 }
 
 /** The fare rules of a booking in customer scope (BookingFareRules; see the file header). */
@@ -606,14 +615,18 @@ export function toBookingFareRules(input: FareRulesInput): BookingFareRules {
     types: [...stored.types],
     summary: fareConditionsOf(stored.offers, input.offers, booking.currency),
     rules,
-    amadeus: stored.offers
-      .filter((offer) => isRecord(offer.fareRules))
-      .map((offer) => ({
-        flightOfferId: offer.flightOfferId,
-        fareRules: withoutRefundingPreview(offer.fareRules) as NonNullable<
-          BookingFareRules["amadeus"]
-        >[number]["fareRules"],
-      })),
+    ...(input.velexisSource === true
+      ? {}
+      : {
+          amadeus: stored.offers
+            .filter((offer) => isRecord(offer.fareRules))
+            .map((offer) => ({
+              flightOfferId: offer.flightOfferId,
+              fareRules: withoutRefundingPreview(offer.fareRules) as NonNullable<
+                BookingFareRules["amadeus"]
+              >[number]["fareRules"],
+            })),
+        }),
     loadedAt: stored.loadedAt,
   };
 }
@@ -1082,6 +1095,8 @@ export interface CustomerBookingInput extends BookingViewInput {
   /** Customer scope by default; console.bookings.get shows a staff member's cancellation reason too. */
   readonly scope?: "customer" | "console";
   readonly amadeus: BookingAmadeus | null;
+  /** The booking's source is one Velexis supplies (OBE-150): customer scope answers `amadeus: null`. */
+  readonly velexisSource?: boolean | undefined;
   readonly fareConditions: FareRuleSummary | null;
   readonly fareRules: BookingFareRules | null;
   readonly syncStatus: SyncStatus;
@@ -1112,7 +1127,8 @@ export function toCustomerBooking(input: CustomerBookingInput): Booking {
       scope: input.scope ?? "customer",
     }),
     syncStatus: input.syncStatus,
-    amadeus: input.amadeus,
+    amadeus:
+      input.velexisSource === true && (input.scope ?? "customer") === "customer" ? null : input.amadeus,
     ...(input.warnings.length > 0 ? { warnings: [...input.warnings] } : {}),
     // OBE-148: the row's supply id (every scope); console scope's label is added after the transaction.
     ...supplyMembersOf(booking.supplyId),

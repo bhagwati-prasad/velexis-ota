@@ -348,11 +348,21 @@ async function shop(tenant: Tenant, mode: Mode): Promise<Flow> {
     "get",
     `/v1/flight-searches/${searchId}/offers?view=full&limit=50`,
   );
-  const listed = (results.body as { data?: Array<{ id: string; amadeus?: { id: string } }> }).data ?? [];
+  // The stub's offer "2", found by its stored Amadeus offer id: a customer answer of a source Velexis supplies carries
+  // no `amadeus` member (OBE-150; ruling T, class 2: only how the test finds the offer changes).
+  const stored = await tenantTx(tenantDb, tenant.schema, (trx) =>
+    trx
+      .selectFrom("flight_offers")
+      .select("id")
+      .where("search_id", "=", searchId)
+      .where("amadeus_offer_id", "=", "2")
+      .executeTakeFirst(),
+  );
+  const listed = (results.body as { data?: Array<{ id: string }> }).data ?? [];
   const offerId = required(
     results,
     "listFlightSearchResults",
-    listed.find((offer) => offer.amadeus?.id === "2")?.id,
+    listed.find((offer) => offer.id === stored?.id)?.id,
   );
   await call("getFlightOffer", "get", `/v1/flight-offers/${offerId}`);
   const upsell = await call("upsellFlightOffer", "post", `/v1/flight-offers/${offerId}/upsells`, {});

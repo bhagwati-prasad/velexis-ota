@@ -47,6 +47,9 @@
 // base offer's supplier. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 // 2026-12-01 (OBE-147; the lead's note of 2026-11-30 after OBE-121): the upsold offers also take the base offer's supply
 // id (`sourceOfRows`), none for a base offer stored without one, which the batched job of supply/backfill/ fills.
+// 2026-12-02 (OBE-150): the answer is built after the transaction (a `SupplyDraft`, velexis-supply.ts), once OBE-148's
+// helper has told whether the rows' sources are Velexis's: in customer scope the upsell of a base offer of a source
+// Velexis supplies answers none of the supplier's `warnings` (its listed offers carried no `amadeus` member before).
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -81,6 +84,7 @@ import {
   type UpsellRow,
 } from "./offers.repository";
 import { OffersService, offerDictionaries, parsedOfferOf, toOfferResponse } from "./offers.service";
+import type { SupplyDraft } from "./velexis-supply";
 import {
   addOfferCodes,
   amadeusDictionaries,
@@ -473,18 +477,14 @@ export class UpsellService {
     const language = new ReferenceNames(displayLanguage(input.acceptLanguage));
     const prepared = await this.tx.run((trx) => this.prepare(trx, input, scope, language));
     if (prepared.kind === "cached") {
-      this.logger.info(
-        { upsellId: prepared.result.id, baseOfferId: prepared.result.baseOfferId },
-        "upsell.reused",
-      );
-      return prepared.result;
+      const result = await this.searches.finish(prepared.result);
+      this.logger.info({ upsellId: result.id, baseOfferId: result.baseOfferId }, "upsell.reused");
+      return result;
     }
     if (prepared.kind === "skipped") {
-      this.logger.info(
-        { upsellId: prepared.result.id, baseOfferId: prepared.result.baseOfferId },
-        "upsell.skipped",
-      );
-      return prepared.result;
+      const result = await this.searches.finish(prepared.result);
+      this.logger.info({ upsellId: result.id, baseOfferId: result.baseOfferId }, "upsell.skipped");
+      return result;
     }
     const base = prepared.inputs[0] as OfferRow;
     const context: SupplyCallContext = {
@@ -505,7 +505,9 @@ export class UpsellService {
     if (answer.outcome !== "priced") {
       throw answer.error;
     }
-    const result = await this.tx.run((trx) => this.store(trx, tenant, prepared, answer, scope, language));
+    const result = await this.searches.finish(
+      await this.tx.run((trx) => this.store(trx, tenant, prepared, answer, scope, language)),
+    );
     this.logger.info(
       {
         upsellId: result.id,
@@ -529,8 +531,8 @@ export class UpsellService {
     language: ReferenceNames,
   ): Promise<
     | PreparedUpsell
-    | { readonly kind: "cached"; readonly result: UpsellResult }
-    | { readonly kind: "skipped"; readonly result: UpsellResult }
+    | { readonly kind: "cached"; readonly result: SupplyDraft<UpsellResult> }
+    | { readonly kind: "skipped"; readonly result: SupplyDraft<UpsellResult> }
   > {
     if (scope === "customer" && !upsellEnabled(await this.repository.features(trx))) {
       throw new AppError("FEATURE_DISABLED", {
@@ -618,7 +620,7 @@ export class UpsellService {
       readonly minorUnits: number;
       readonly now: Date;
     },
-  ): Promise<UpsellResult> {
+  ): Promise<SupplyDraft<UpsellResult>> {
     const base = inputs[0] as OfferRow;
     const upsell: UpsellRow = {
       id: this.ids.newId("ups"),
@@ -660,7 +662,7 @@ export class UpsellService {
     answer: UpsoldAnswer,
     scope: OfferScope,
     language: ReferenceNames,
-  ): Promise<UpsellResult> {
+  ): Promise<SupplyDraft<UpsellResult>> {
     const base = prepared.inputs[0] as OfferRow;
     const answerDictionaries = isRecord(answer.dictionaries) ? answer.dictionaries : {};
     const dictionaries = mergeDictionaries(
@@ -828,7 +830,7 @@ export class UpsellService {
       readonly cached: boolean;
       readonly now: Date;
     },
-  ): Promise<UpsellResult> {
+  ): Promise<SupplyDraft<UpsellResult>> {
     const base = inputs[0] as OfferRow;
     const parsedInputs = inputs.map((row) => ({ id: row.id, row, offer: parsedOfferOf(row) }));
     const parsedOffers = offers.map((row) => ({ id: row.id, row, offer: parsedOfferOf(row) }));
@@ -840,46 +842,54 @@ export class UpsellService {
       amadeusDictionaries(upsell.dictionaries),
     );
     const nameSet = await this.searches.names(trx, codes, dictionaries, options.language);
-    const context = {
-      scope: options.scope,
-      view: "full" as const,
-      now: options.now,
-      minorUnits: options.minorUnits,
-      names: nameSet.names,
-      dictionaries,
-      offerIds: new Map<string, string>(),
+    return {
+      rows: [...inputs, ...offers],
+      finish: (supply) => {
+        const context = {
+          scope: options.scope,
+          view: "full" as const,
+          now: options.now,
+          minorUnits: options.minorUnits,
+          names: nameSet.names,
+          dictionaries,
+          offerIds: new Map<string, string>(),
+          supply,
+        };
+        const cityOf = (code: string): string | null => dictionaries.locations[code]?.cityCode ?? null;
+        const comparisonOf = (entry: {
+          readonly row: OfferRow;
+          readonly offer: ParsedOffer;
+        }): ComparisonOffer => {
+          const cabin = offerColumns(entry.offer, cityOf).mainCabin;
+          return {
+            offer: toOfferResponse(entry.row, context),
+            mainCabin: TRAVEL_CLASSES.find((travelClass) => travelClass === cabin) ?? null,
+          };
+        };
+        const upsellOffers = parsedOffers.map(comparisonOf);
+        const result: UpsellResult = {
+          id: upsell.id,
+          baseOfferId: base.id,
+          offerIds: inputs.map((row) => row.id),
+          offers: upsellOffers.map((entry) => listedOffer(entry.offer)),
+          comparison: upsellComparison(
+            comparisonOf({ row: base, offer: parsedOfferOf(base) }),
+            upsellOffers,
+            options.minorUnits,
+          ),
+          cached: options.cached,
+          dictionaries: nameSet.dictionaries,
+          // OBE-150: the supplier's warnings are not passed on in customer scope for a base offer of a source Velexis
+          // supplies (the upsell goes to the base offer's source, OBE-121).
+          warnings: options.scope === "customer" && supply.isVelexis(base) ? [] : warningsOf(upsell.warnings),
+          createdAt: upsell.createdAt.toISOString(),
+          expiresAt: upsell.expiresAt.toISOString(),
+        };
+        if (inputs.length > 1) {
+          result.oneWayUpselledCombinations = oneWayUpselledCombinations(parsedInputs, parsedOffers);
+        }
+        return result;
+      },
     };
-    const cityOf = (code: string): string | null => dictionaries.locations[code]?.cityCode ?? null;
-    const comparisonOf = (entry: {
-      readonly row: OfferRow;
-      readonly offer: ParsedOffer;
-    }): ComparisonOffer => {
-      const cabin = offerColumns(entry.offer, cityOf).mainCabin;
-      return {
-        offer: toOfferResponse(entry.row, context),
-        mainCabin: TRAVEL_CLASSES.find((travelClass) => travelClass === cabin) ?? null,
-      };
-    };
-    const upsellOffers = parsedOffers.map(comparisonOf);
-    const result: UpsellResult = {
-      id: upsell.id,
-      baseOfferId: base.id,
-      offerIds: inputs.map((row) => row.id),
-      offers: upsellOffers.map((entry) => listedOffer(entry.offer)),
-      comparison: upsellComparison(
-        comparisonOf({ row: base, offer: parsedOfferOf(base) }),
-        upsellOffers,
-        options.minorUnits,
-      ),
-      cached: options.cached,
-      dictionaries: nameSet.dictionaries,
-      warnings: warningsOf(upsell.warnings),
-      createdAt: upsell.createdAt.toISOString(),
-      expiresAt: upsell.expiresAt.toISOString(),
-    };
-    if (inputs.length > 1) {
-      result.oneWayUpselledCombinations = oneWayUpselledCombinations(parsedInputs, parsedOffers);
-    }
-    return result;
   }
 }

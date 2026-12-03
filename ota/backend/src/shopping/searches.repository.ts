@@ -112,6 +112,15 @@ export interface SearchSourceRecord {
   readonly durationMs: number | null;
 }
 
+/**
+ * A source that took part in a search: a `flight_search_sources` row whose outcome is not `skipped` (the source was
+ * called). OBE-150: the criteria echo of a search a source Velexis supplies took part in names no supplier request.
+ */
+export interface SearchSourceTaken {
+  readonly supplier: string;
+  readonly supplyId: string | null;
+}
+
 export interface AirportRow {
   readonly iataCode: string;
   readonly name: string;
@@ -444,6 +453,20 @@ export class SearchesRepository {
           created_at: at,
         })),
       )
+      .execute();
+  }
+
+  /**
+   * The sources that took part in the search `searchId`: its `flight_search_sources` rows that were called (any outcome
+   * but `skipped`). A search written before OBE-113, or still pending, has none.
+   */
+  async sourcesTaken(trx: TenantTransaction, searchId: string): Promise<SearchSourceTaken[]> {
+    return await trx
+      .selectFrom("flight_search_sources")
+      .select(["supplier", "supply_id as supplyId"])
+      .where("search_id", "=", searchId)
+      .where("outcome", "<>", "skipped")
+      .orderBy("id")
       .execute();
   }
 

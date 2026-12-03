@@ -8,6 +8,11 @@
 // five-offer Madrid–Paris fixture (net 92.15, 98.47, 109.32, 131.86 and 558.94 EUR) for every search, and none for
 // `ZZZ`.
 //
+// 2026-12-02 (OBE-150): the tests whose subject is the criteria echo or the embedded Amadeus offer (the SIMPLE and
+// ADVANCED searches, the storefront limit, console scope's bound and the listed selling prices) run on the tenant's own
+// connection (`onOwnConnection`, X-055) with every assertion: a search a source Velexis supplies took part in echoes no
+// supplier request, and its customer answers carry no `amadeus` member (ruling T, class 1).
+//
 // Every answer is checked against the OTA document (`expectResponseToMatch`).
 import { randomBytes } from "node:crypto";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
@@ -30,8 +35,10 @@ import {
 } from "@velexis/testing";
 import { startAmadeusStub, stubScenario, type AmadeusStub } from "@velexis/testing/amadeus";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
+import { setAmadeusConnection, type AmadeusConnectionWriter } from "../../helpers/amadeus-connection";
+import { ConnectionResolver } from "../../../src/supply/adapters/amadeus/connection-resolver";
 import { newId } from "../../../src/common/ids";
 import { Money } from "../../../src/pricing/pricing.types";
 import { DEFAULT_OFFERS_PER_SEARCH } from "../../../src/shopping/offers.mapper";
@@ -73,6 +80,55 @@ let alphaConsole: string;
 let betaSk: string;
 /** Beta's console:automation key that may read and write the storefront settings (OBE-098). */
 let betaSettings: string;
+let alphaId: string;
+let betaId: string;
+/** The stub's credentials, which a tenant's own connection uses too (X-055). */
+let ownCredentials: { readonly clientId: string; readonly clientSecret: string };
+
+/**
+ * Runs `run` with the tenant on its own Amadeus credentials (X-055), then puts the Velexis connection back, each switch
+ * waited for until the API serves it: the criteria echo and the embedded Amadeus offers are answered for an own source
+ * only (OBE-150; ruling T, class 1, every assertion kept).
+ */
+async function onOwnConnection<T>(tenantId: string, run: () => Promise<T>): Promise<T> {
+  const row = await migrator
+    .selectFrom("platform.supplier_connections")
+    .select("office_ids")
+    .where("tenant_id", "=", tenantId)
+    .where("environment", "=", "test")
+    .executeTakeFirstOrThrow();
+  const office = row.office_ids[0];
+  if (office === undefined) {
+    throw new Error("the tenant's connection has no office");
+  }
+  const writer: AmadeusConnectionWriter = { migrator, publisher: redis.client, keys };
+  const resolver = api.app.get(ConnectionResolver, { strict: false });
+  const serves = (source: "velexis" | "tenant") =>
+    vi.waitFor(
+      async () => {
+        expect((await resolver.resolve(tenantId, "test")).credentialSource).toBe(source);
+      },
+      { timeout: 5000, interval: 20 },
+    );
+  await setAmadeusConnection(writer, {
+    tenantId,
+    source: "tenant",
+    officeIds: [office],
+    own: { baseUrl: stub.url, ...ownCredentials },
+  });
+  await serves("tenant");
+  try {
+    return await run();
+  } finally {
+    await setAmadeusConnection(writer, {
+      tenantId,
+      source: "velexis",
+      amadeusAccountId: accountId,
+      officeIds: [office],
+    });
+    await serves("velexis");
+  }
+}
 
 /** Inserts the Velexis test Amadeus account with `secret` encrypted as the platform encrypts it. */
 async function insertAccount(clientId: string, secret: string): Promise<string> {
@@ -251,8 +307,8 @@ beforeAll(async () => {
   const clientId = `velexis-test-${randomBytes(4).toString("hex")}`;
   const secret = randomBytes(24).toString("base64url");
   accountId = await insertAccount(clientId, secret);
-  const alphaId = await insertTenant("alpha");
-  const betaId = await insertTenant("beta");
+  alphaId = await insertTenant("alpha");
+  betaId = await insertTenant("beta");
   alphaSk = await issueKey(alphaId);
   alphaConsole = await issueKey(alphaId, ["console:automation", "queues:read"]);
   betaSk = await issueKey(betaId);
@@ -276,6 +332,7 @@ beforeAll(async () => {
       .execute();
   });
   stub = await startAmadeusStub({ credentials: { clientId, clientSecret: secret } });
+  ownCredentials = { clientId, clientSecret: secret };
   api = await createTestApp({ database: db, redis, env: { AMADEUS_BASE_URL_TEST: stub.url } });
 }, OPENAPI_SETUP_TIMEOUT_MS);
 
@@ -295,57 +352,58 @@ beforeEach(async () => {
 });
 
 describe("flights.search", () => {
-  it("searches in SIMPLE mode and answers selling prices only in customer scope [OBE-021 AC1] [OF-02 AC1]", async () => {
-    const res = await search(alphaSk, {
-      ...SIMPLE,
-      resultOptions: { limit: 5, sort: "price", view: "full" },
-    });
+  it("searches in SIMPLE mode and answers selling prices only in customer scope [OBE-021 AC1] [OF-02 AC1]", () =>
+    onOwnConnection(alphaId, async () => {
+      const res = await search(alphaSk, {
+        ...SIMPLE,
+        resultOptions: { limit: 5, sort: "price", view: "full" },
+      });
 
-    expect(res.status).toBe(201);
-    expectResponseToMatch("createFlightSearch", res);
-    expect(res.headers["cache-control"]).toBe("no-store");
-    const body = res.body as {
-      id: string;
-      status: string;
-      resultCount: number;
-      currency: string;
-      location: unknown;
-      criteria: { amadeusQuery: Record<string, string> };
-    };
-    expect(res.headers["location"]).toBe(`/v1/flight-searches/${body.id}`);
-    expect(body).toMatchObject({ status: "completed", resultCount: 5, currency: "EUR" });
-    expect(body.criteria.amadeusQuery).toEqual({
-      originLocationCode: "MAD",
-      destinationLocationCode: "ORY",
-      departureDate: "2027-01-15",
-      adults: "1",
-      currencyCode: "EUR",
-      max: "150",
-    });
-    // One Amadeus call, the GET of SIMPLE mode, with the default currency and the storefront's limit: 150 offers for a
-    // storefront that sets no maxResults of its own (DEFAULT_OFFERS_PER_SEARCH, OBE-096; 150 since FIX-W48-OTA).
-    const calls = getFlightOffersCalls();
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.query).toMatchObject({ currencyCode: "EUR", max: "150", originLocationCode: "MAD" });
+      expect(res.status).toBe(201);
+      expectResponseToMatch("createFlightSearch", res);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      const body = res.body as {
+        id: string;
+        status: string;
+        resultCount: number;
+        currency: string;
+        location: unknown;
+        criteria: { amadeusQuery: Record<string, string> };
+      };
+      expect(res.headers["location"]).toBe(`/v1/flight-searches/${body.id}`);
+      expect(body).toMatchObject({ status: "completed", resultCount: 5, currency: "EUR" });
+      expect(body.criteria.amadeusQuery).toEqual({
+        originLocationCode: "MAD",
+        destinationLocationCode: "ORY",
+        departureDate: "2027-01-15",
+        adults: "1",
+        currencyCode: "EUR",
+        max: "150",
+      });
+      // One Amadeus call, the GET of SIMPLE mode, with the default currency and the storefront's limit: 150 offers for a
+      // storefront that sets no maxResults of its own (DEFAULT_OFFERS_PER_SEARCH, OBE-096; 150 since FIX-W48-OTA).
+      const calls = getFlightOffersCalls();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.query).toMatchObject({ currencyCode: "EUR", max: "150", originLocationCode: "MAD" });
 
-    // Sorted by price, every total is net + 10 %, inside `amadeus` too.
-    const offers = offersOf(res.body);
-    const expected = Object.entries(NET)
-      .map(([id, net]) => ({ id, selling: sellingOf(net) }))
-      .sort((a, b) => new Money(a.selling).comparedTo(b.selling));
-    expect(offers.map((offer) => offer.price.total.amount)).toEqual(expected.map((entry) => entry.selling));
-    for (const offer of offers) {
-      expect(offer.amadeus?.price.grandTotal).toBe(offer.price.total.amount);
-      expect(offer.amadeus?.price.total).toBe(offer.price.total.amount);
-      expect(offer).not.toHaveProperty("markup");
-    }
-    // A JSON walk finds no net field, and no net total appears anywhere in the answer.
-    expect(netKeys(res.body)).toEqual([]);
-    const values = strings(res.body);
-    for (const net of Object.values(NET)) {
-      expect(values).not.toContain(net);
-    }
-  });
+      // Sorted by price, every total is net + 10 %, inside `amadeus` too.
+      const offers = offersOf(res.body);
+      const expected = Object.entries(NET)
+        .map(([id, net]) => ({ id, selling: sellingOf(net) }))
+        .sort((a, b) => new Money(a.selling).comparedTo(b.selling));
+      expect(offers.map((offer) => offer.price.total.amount)).toEqual(expected.map((entry) => entry.selling));
+      for (const offer of offers) {
+        expect(offer.amadeus?.price.grandTotal).toBe(offer.price.total.amount);
+        expect(offer.amadeus?.price.total).toBe(offer.price.total.amount);
+        expect(offer).not.toHaveProperty("markup");
+      }
+      // A JSON walk finds no net field, and no net total appears anywhere in the answer.
+      expect(netKeys(res.body)).toEqual([]);
+      const values = strings(res.body);
+      for (const net of Object.values(NET)) {
+        expect(values).not.toContain(net);
+      }
+    }));
 
   it("stores the search, its offers with net, markup and selling totals, and links the supplier call", async () => {
     const id = await alphaSearch();
@@ -403,111 +461,113 @@ describe("flights.search", () => {
     expect(beta).toEqual([]);
   });
 
-  it("searches in ADVANCED mode with the POST body and the defaults filled in", async () => {
-    const res = await search(alphaSk, {
-      mode: "advanced",
-      query: {
-        originDestinations: [
-          {
-            id: "1",
-            originLocationCode: "MAD",
-            destinationLocationCode: "PAR",
-            departureDateTimeRange: { date: "2027-01-15" },
-          },
-        ],
-        travelers: [{ id: "1", travelerType: "ADULT" }],
-        sources: ["GDS"],
-      },
-      resultOptions: { limit: 2 },
-    });
+  it("searches in ADVANCED mode with the POST body and the defaults filled in", () =>
+    onOwnConnection(alphaId, async () => {
+      const res = await search(alphaSk, {
+        mode: "advanced",
+        query: {
+          originDestinations: [
+            {
+              id: "1",
+              originLocationCode: "MAD",
+              destinationLocationCode: "PAR",
+              departureDateTimeRange: { date: "2027-01-15" },
+            },
+          ],
+          travelers: [{ id: "1", travelerType: "ADULT" }],
+          sources: ["GDS"],
+        },
+        resultOptions: { limit: 2 },
+      });
 
-    expect(res.status).toBe(201);
-    expectResponseToMatch("createFlightSearch", res);
-    const body = res.body as {
-      criteria: { amadeusOperationId: string; amadeusBody: Record<string, unknown> };
-      page: { nextCursor: string | null; limit: number };
-    };
-    expect(body.criteria.amadeusOperationId).toBe("searchFlightOffers");
-    expect(body.criteria.amadeusBody).toMatchObject({
-      currencyCode: "EUR",
-      searchCriteria: {
-        maxFlightOffers: 150,
-        additionalInformation: { brandedFares: true, chargeableCheckedBags: true, fareRules: true },
-      },
-    });
-    expect(offersOf(res.body)).toHaveLength(2);
-    expect(body.page).toMatchObject({ limit: 2, nextCursor: expect.any(String) });
-    expect(stub.requests().filter((entry) => entry.operation === "searchFlightOffers")).toHaveLength(1);
-  });
-
-  it("keeps a storefront's own maxResults of search_defaults, up to 250, and bounds max and maxFlightOffers by it [OBE-096 AC2]", async () => {
-    // Beta's settings row with a limit of its own, read from the jsonb column as a search reads it. Afterwards `{}`
-    // again, the provisioned value (the default of 150 offers), and none of these searches: the other tests expect
-    // beta's seeded settings and no searches of beta.
-    const setSearchDefaults = (value: Readonly<Record<string, unknown>>) =>
-      tenantTx(tenantDb, "tenant_beta", (trx) =>
-        trx
-          .updateTable("storefront_settings")
-          .set({ search_defaults: JSON.stringify(value) })
-          .execute(),
-      );
-    const advanced = (maxFlightOffers?: number) => ({
-      mode: "advanced",
-      query: {
-        originDestinations: [
-          {
-            id: "1",
-            originLocationCode: "MAD",
-            destinationLocationCode: "PAR",
-            departureDateTimeRange: { date: "2027-01-15" },
-          },
-        ],
-        travelers: [{ id: "1", travelerType: "ADULT" }],
-        sources: ["GDS"],
-        ...(maxFlightOffers === undefined ? {} : { searchCriteria: { maxFlightOffers } }),
-      },
-      resultOptions: { limit: 1 },
-    });
-    const criteriaOf = (res: request.Response) => {
       expect(res.status).toBe(201);
       expectResponseToMatch("createFlightSearch", res);
-      return (
-        res.body as {
-          criteria: {
-            amadeusQuery: Record<string, string> | null;
-            amadeusBody: { searchCriteria?: { maxFlightOffers?: number } } | null;
-          };
-        }
-      ).criteria;
-    };
+      const body = res.body as {
+        criteria: { amadeusOperationId: string; amadeusBody: Record<string, unknown> };
+        page: { nextCursor: string | null; limit: number };
+      };
+      expect(body.criteria.amadeusOperationId).toBe("searchFlightOffers");
+      expect(body.criteria.amadeusBody).toMatchObject({
+        currencyCode: "EUR",
+        searchCriteria: {
+          maxFlightOffers: 150,
+          additionalInformation: { brandedFares: true, chargeableCheckedBags: true, fareRules: true },
+        },
+      });
+      expect(offersOf(res.body)).toHaveLength(2);
+      expect(body.page).toMatchObject({ limit: 2, nextCursor: expect.any(String) });
+      expect(stub.requests().filter((entry) => entry.operation === "searchFlightOffers")).toHaveLength(1);
+    }));
 
-    try {
-      // A storefront that sets 250 still asks Amadeus for 250, the most a search stores.
-      await setSearchDefaults({ maxResults: 250 });
-      expect(criteriaOf(await search(betaSk, SIMPLE)).amadeusQuery).toMatchObject({ max: "250" });
-      expect(criteriaOf(await search(betaSk, advanced())).amadeusBody?.searchCriteria?.maxFlightOffers).toBe(
-        250,
-      );
-      expect(criteriaOf(await search(betaSk, { ...SIMPLE, max: 120 })).amadeusQuery).toMatchObject({
-        max: "120",
+  it("keeps a storefront's own maxResults of search_defaults, up to 250, and bounds max and maxFlightOffers by it [OBE-096 AC2]", () =>
+    onOwnConnection(betaId, async () => {
+      // Beta's settings row with a limit of its own, read from the jsonb column as a search reads it. Afterwards `{}`
+      // again, the provisioned value (the default of 150 offers), and none of these searches: the other tests expect
+      // beta's seeded settings and no searches of beta.
+      const setSearchDefaults = (value: Readonly<Record<string, unknown>>) =>
+        tenantTx(tenantDb, "tenant_beta", (trx) =>
+          trx
+            .updateTable("storefront_settings")
+            .set({ search_defaults: JSON.stringify(value) })
+            .execute(),
+        );
+      const advanced = (maxFlightOffers?: number) => ({
+        mode: "advanced",
+        query: {
+          originDestinations: [
+            {
+              id: "1",
+              originLocationCode: "MAD",
+              destinationLocationCode: "PAR",
+              departureDateTimeRange: { date: "2027-01-15" },
+            },
+          ],
+          travelers: [{ id: "1", travelerType: "ADULT" }],
+          sources: ["GDS"],
+          ...(maxFlightOffers === undefined ? {} : { searchCriteria: { maxFlightOffers } }),
+        },
+        resultOptions: { limit: 1 },
       });
-      // A lower limit of its own bounds what a search asks for in both modes.
-      await setSearchDefaults({ maxResults: 40 });
-      expect(criteriaOf(await search(betaSk, { ...SIMPLE, max: 250 })).amadeusQuery).toMatchObject({
-        max: "40",
-      });
-      expect(
-        criteriaOf(await search(betaSk, advanced(100))).amadeusBody?.searchCriteria?.maxFlightOffers,
-      ).toBe(40);
-    } finally {
-      await setSearchDefaults({});
-      await tenantTx(tenantDb, "tenant_beta", (trx) => trx.deleteFrom("flight_searches").execute());
-    }
-    // What reached Amadeus: the GET queries of SIMPLE mode (the stub records no bodies; `amadeusBody` above is the
-    // POST body the API sent).
-    expect(getFlightOffersCalls().map((entry) => entry.query["max"])).toEqual(["250", "120", "40"]);
-    expect(stub.requests().filter((entry) => entry.operation === "searchFlightOffers")).toHaveLength(2);
-  });
+      const criteriaOf = (res: request.Response) => {
+        expect(res.status).toBe(201);
+        expectResponseToMatch("createFlightSearch", res);
+        return (
+          res.body as {
+            criteria: {
+              amadeusQuery: Record<string, string> | null;
+              amadeusBody: { searchCriteria?: { maxFlightOffers?: number } } | null;
+            };
+          }
+        ).criteria;
+      };
+
+      try {
+        // A storefront that sets 250 still asks Amadeus for 250, the most a search stores.
+        await setSearchDefaults({ maxResults: 250 });
+        expect(criteriaOf(await search(betaSk, SIMPLE)).amadeusQuery).toMatchObject({ max: "250" });
+        expect(
+          criteriaOf(await search(betaSk, advanced())).amadeusBody?.searchCriteria?.maxFlightOffers,
+        ).toBe(250);
+        expect(criteriaOf(await search(betaSk, { ...SIMPLE, max: 120 })).amadeusQuery).toMatchObject({
+          max: "120",
+        });
+        // A lower limit of its own bounds what a search asks for in both modes.
+        await setSearchDefaults({ maxResults: 40 });
+        expect(criteriaOf(await search(betaSk, { ...SIMPLE, max: 250 })).amadeusQuery).toMatchObject({
+          max: "40",
+        });
+        expect(
+          criteriaOf(await search(betaSk, advanced(100))).amadeusBody?.searchCriteria?.maxFlightOffers,
+        ).toBe(40);
+      } finally {
+        await setSearchDefaults({});
+        await tenantTx(tenantDb, "tenant_beta", (trx) => trx.deleteFrom("flight_searches").execute());
+      }
+      // What reached Amadeus: the GET queries of SIMPLE mode (the stub records no bodies; `amadeusBody` above is the
+      // POST body the API sent).
+      expect(getFlightOffersCalls().map((entry) => entry.query["max"])).toEqual(["250", "120", "40"]);
+      expect(stub.requests().filter((entry) => entry.operation === "searchFlightOffers")).toHaveLength(2);
+    }));
 
   it("[OBE-098 AC2] asks Amadeus for the offers per search the console sets, 250 and then 40, and for the default after the clear", async () => {
     // Beta's offers per search through console.settings.storefront.update, by beta's console:automation key; beta's
@@ -767,27 +827,28 @@ describe("flights.search", () => {
     expect(netKeys(res.body)).toEqual([]);
   });
 
-  it("gives console scope the verbatim Amadeus offer, the net price and the markup, bounded by 250 offers [FIX-W48-OTA AC2]", async () => {
-    const res = await search(
-      alphaConsole,
-      { ...SIMPLE, resultOptions: { limit: 5, sort: "price", view: "full" } },
-      {
-        "X-Velexis-Scope": "console",
-      },
-    );
+  it("gives console scope the verbatim Amadeus offer, the net price and the markup, bounded by 250 offers [FIX-W48-OTA AC2]", () =>
+    onOwnConnection(alphaId, async () => {
+      const res = await search(
+        alphaConsole,
+        { ...SIMPLE, resultOptions: { limit: 5, sort: "price", view: "full" } },
+        {
+          "X-Velexis-Scope": "console",
+        },
+      );
 
-    expect(res.status).toBe(201);
-    expectResponseToMatch("createFlightSearch", res);
-    // Lead decision (15i) of 2026-11-11: a console-scope search keeps 250 as its bound, and asks for it when it names
-    // none, while alpha's storefront searches ask for its storefront limit, the default of 150.
-    expect(res.body).toHaveProperty("criteria.amadeusQuery.max", "250");
-    const [cheapest] = offersOf(res.body);
-    expect(cheapest?.netPrice).toEqual({ amount: "92.15", currency: "EUR" });
-    expect(cheapest?.markup?.amount).toEqual({ amount: "9.22", currency: "EUR" });
-    expect(cheapest?.amadeus?.price.grandTotal).toBe("92.15");
-    expect(cheapest?.price.total.amount).toBe(sellingOf("92.15"));
-    expect(res.body).toHaveProperty("diagnostics.amadeusOperationId", "getFlightOffers");
-  });
+      expect(res.status).toBe(201);
+      expectResponseToMatch("createFlightSearch", res);
+      // Lead decision (15i) of 2026-11-11: a console-scope search keeps 250 as its bound, and asks for it when it names
+      // none, while alpha's storefront searches ask for its storefront limit, the default of 150.
+      expect(res.body).toHaveProperty("criteria.amadeusQuery.max", "250");
+      const [cheapest] = offersOf(res.body);
+      expect(cheapest?.netPrice).toEqual({ amount: "92.15", currency: "EUR" });
+      expect(cheapest?.markup?.amount).toEqual({ amount: "9.22", currency: "EUR" });
+      expect(cheapest?.amadeus?.price.grandTotal).toBe("92.15");
+      expect(cheapest?.price.total.amount).toBe(sellingOf("92.15"));
+      expect(res.body).toHaveProperty("diagnostics.amadeusOperationId", "getFlightOffers");
+    }));
 });
 
 describe("flights.getSearch", () => {
@@ -823,61 +884,62 @@ describe("flights.getSearch", () => {
 });
 
 describe("flights.listResults", () => {
-  it("filters, sorts and pages in SQL with selling prices only [OBE-021 AC1] [OF-02 AC1]", async () => {
-    const id = await alphaSearch();
-    const totals = (body: unknown) => dataOf(body).map((offer) => offer.price.total.amount);
+  it("filters, sorts and pages in SQL with selling prices only [OBE-021 AC1] [OF-02 AC1]", () =>
+    onOwnConnection(alphaId, async () => {
+      const id = await alphaSearch();
+      const totals = (body: unknown) => dataOf(body).map((offer) => offer.price.total.amount);
 
-    const byPrice = await listResults(alphaSk, id, "?sort=-price&view=full");
-    expect(byPrice.status).toBe(200);
-    expectResponseToMatch("listFlightSearchResults", byPrice);
-    expect(totals(byPrice.body)).toEqual(
-      Object.values(NET)
-        .map(sellingOf)
-        .sort((a, b) => new Money(b).comparedTo(a)),
-    );
-    // The full view carries `amadeus`, rewritten to selling amounts: no net field and no net total anywhere.
-    for (const offer of dataOf(byPrice.body)) {
-      expect(offer.amadeus?.price.grandTotal).toBe(offer.price.total.amount);
-    }
-    expect(netKeys(byPrice.body)).toEqual([]);
-    const values = strings(byPrice.body);
-    for (const net of Object.values(NET)) {
-      expect(values).not.toContain(net);
-    }
+      const byPrice = await listResults(alphaSk, id, "?sort=-price&view=full");
+      expect(byPrice.status).toBe(200);
+      expectResponseToMatch("listFlightSearchResults", byPrice);
+      expect(totals(byPrice.body)).toEqual(
+        Object.values(NET)
+          .map(sellingOf)
+          .sort((a, b) => new Money(b).comparedTo(a)),
+      );
+      // The full view carries `amadeus`, rewritten to selling amounts: no net field and no net total anywhere.
+      for (const offer of dataOf(byPrice.body)) {
+        expect(offer.amadeus?.price.grandTotal).toBe(offer.price.total.amount);
+      }
+      expect(netKeys(byPrice.body)).toEqual([]);
+      const values = strings(byPrice.body);
+      for (const net of Object.values(NET)) {
+        expect(values).not.toContain(net);
+      }
 
-    const nonStop = await listResults(alphaSk, id, "?stops=0&sort=price");
-    expectResponseToMatch("listFlightSearchResults", nonStop);
-    expect(dataOf(nonStop.body).every((offer) => offer.summary.maxStops === 0)).toBe(true);
-    expect(nonStop.body).toMatchObject({ total: 4 });
+      const nonStop = await listResults(alphaSk, id, "?stops=0&sort=price");
+      expectResponseToMatch("listFlightSearchResults", nonStop);
+      expect(dataOf(nonStop.body).every((offer) => offer.summary.maxStops === 0)).toBe(true);
+      expect(nonStop.body).toMatchObject({ total: 4 });
 
-    const airFrance = await listResults(alphaSk, id, "?carriers=AF&sort=price");
-    expectResponseToMatch("listFlightSearchResults", airFrance);
-    expect(totals(airFrance.body)).toEqual([sellingOf(NET["4"]), sellingOf(NET["5"])]);
-    // Disjunctive facets: the carriers group ignores the carriers filter, the others apply it.
-    const facets = (airFrance.body as { facets: { carriers: Array<{ value: string; count: number }> } })
-      .facets;
-    expect(facets.carriers.map((bucket) => [bucket.value, bucket.count])).toEqual([
-      ["AF", 2],
-      ["IB", 1],
-      ["TP", 1],
-      ["UX", 1],
-    ]);
+      const airFrance = await listResults(alphaSk, id, "?carriers=AF&sort=price");
+      expectResponseToMatch("listFlightSearchResults", airFrance);
+      expect(totals(airFrance.body)).toEqual([sellingOf(NET["4"]), sellingOf(NET["5"])]);
+      // Disjunctive facets: the carriers group ignores the carriers filter, the others apply it.
+      const facets = (airFrance.body as { facets: { carriers: Array<{ value: string; count: number }> } })
+        .facets;
+      expect(facets.carriers.map((bucket) => [bucket.value, bucket.count])).toEqual([
+        ["AF", 2],
+        ["IB", 1],
+        ["TP", 1],
+        ["UX", 1],
+      ]);
 
-    const morning = await listResults(
-      alphaSk,
-      id,
-      "?departureWindow=0:06:00-11:59&cabins=ECONOMY&sort=departure",
-    );
-    expectResponseToMatch("listFlightSearchResults", morning);
-    expect(dataOf(morning.body).map((offer) => offer.summary.departureAt)).toEqual([
-      "2027-01-15T06:00:00",
-      "2027-01-15T07:15:00",
-      "2027-01-15T08:45:00",
-    ]);
+      const morning = await listResults(
+        alphaSk,
+        id,
+        "?departureWindow=0:06:00-11:59&cabins=ECONOMY&sort=departure",
+      );
+      expectResponseToMatch("listFlightSearchResults", morning);
+      expect(dataOf(morning.body).map((offer) => offer.summary.departureAt)).toEqual([
+        "2027-01-15T06:00:00",
+        "2027-01-15T07:15:00",
+        "2027-01-15T08:45:00",
+      ]);
 
-    const capped = await listResults(alphaSk, id, `?maxPrice=${sellingOf(NET["3"])}&sort=price`);
-    expect(totals(capped.body)).toEqual([NET["1"], NET["2"], NET["3"]].map(sellingOf));
-  });
+      const capped = await listResults(alphaSk, id, `?maxPrice=${sellingOf(NET["3"])}&sort=price`);
+      expect(totals(capped.body)).toEqual([NET["1"], NET["2"], NET["3"]].map(sellingOf));
+    }));
 
   it("pages with a cursor that belongs to its filters and sort", async () => {
     const id = await alphaSearch();

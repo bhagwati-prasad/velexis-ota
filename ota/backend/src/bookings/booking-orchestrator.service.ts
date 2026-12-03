@@ -140,6 +140,10 @@
 // made after the owner's go for wave 78 and named in the wave's report, where the owner may change it: the refusal
 // read by its `reason` (`not_bookable_for_segment` logs no `bookings.extras_refused`), and an error the engine throws
 // answered as a failed re-price. 2026-12-02: accepted with the owner's go for wave 79.
+// 2026-12-02 (OBE-150): the supplier's warnings of a completion (the re-price, the created order and its issuance) are
+// marked (`supplierWarnings`) and left out of the answer when OBE-148's helper, asked outside any transaction, says the
+// booking's source is Velexis's (`answeredWarnings`); Velexis's own warnings stay. Proposed (lead), made after the
+// owner's go for wave 80 and named in the wave's report, where the owner may change it: the marking and its names.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -209,6 +213,7 @@ import { Money, type FeeLine } from "../pricing/pricing.types";
 import type { ParsedOffer } from "../shopping/offers.mapper";
 import { AMADEUS_SUPPLIER, offerReaderOf, pricedOfferReaderOf } from "../supply/readers";
 import { snapshotOf, warningsOf } from "../shopping/priced-offers.mapper";
+import { velexisSupplyOf } from "../shopping/velexis-supply";
 import {
   PricedOffersService,
   type CheckoutPricedOffer,
@@ -217,6 +222,7 @@ import {
 import { SupplyEngine, type ExtrasPriceAnswer } from "../supply/engine";
 import type { ExtrasPriceQuery } from "../supply/interface";
 import { CallerContext } from "../tenancy/caller-resolver";
+import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { afterCommit, TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { newBookingReference } from "./booking-reference";
@@ -446,6 +452,18 @@ function isUniqueViolation(error: unknown, constraint: string): boolean {
 /** A Warning of our own (Warning.code is Amadeus's integer: ours name themselves in `title`). */
 function ownWarning(title: string, detail: string): Warning {
   return { title, detail };
+}
+
+/**
+ * The warnings of a completion that the supplier gave (the re-price, the created order and its issuance), as opposed to
+ * Velexis's own (`ownWarning`). OBE-150: a checkout of a source Velexis supplies answers only its own.
+ */
+const SUPPLIER_WARNINGS = new WeakSet<Warning>();
+
+/** `warnings`, each marked as the supplier's (`SUPPLIER_WARNINGS`). */
+export function supplierWarnings(warnings: readonly Warning[]): Warning[] {
+  warnings.forEach((warning) => SUPPLIER_WARNINGS.add(warning));
+  return [...warnings];
 }
 
 /**
@@ -711,6 +729,12 @@ export class BookingOrchestrator {
     logger.setContext(BookingOrchestrator.name);
     this.baseDomain = config.get("STOREFRONT_BASE_DOMAIN", { infer: true });
   }
+
+  /**
+   * The registry reads of OBE-148's helper (OBE-150). A property, not a constructor parameter, so the constructor and
+   * the tests that build the orchestrator argument by argument stay as they are.
+   */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
 
   // ---- checkout.complete -------------------------------------------------------------------------------------------
 
@@ -1295,7 +1319,7 @@ export class BookingOrchestrator {
         issue,
       });
     }
-    warnings.push(...order.warnings);
+    warnings.push(...supplierWarnings(order.warnings));
 
     let recorded: { readonly result: RecordedOrder; readonly airlineCaptured: boolean | undefined };
     try {
@@ -1414,7 +1438,12 @@ export class BookingOrchestrator {
       }
     }
 
-    const completion = await this.answer(tenant, prepared, booking.id, warnings);
+    const completion = await this.answer(
+      tenant,
+      prepared,
+      booking.id,
+      await this.answeredWarnings(booking, warnings),
+    );
     this.logger.info(
       {
         bookingId: booking.id,
@@ -1557,7 +1586,7 @@ export class BookingOrchestrator {
         },
       });
     }
-    const warnings = warningsOf(quote.warnings);
+    const warnings = supplierWarnings(warningsOf(quote.warnings));
     if (new Money(newTotal).lessThan(checkout.totalAmount)) {
       warnings.push(
         ownWarning(
@@ -2396,7 +2425,9 @@ export class BookingOrchestrator {
       );
       supplierRequestId = reply.call.supplierRequestId;
       issued = readCreatedOrder(reply.body, AMADEUS_SUPPLIER);
-      warnings.push(...warningsOf(isRecord(reply.body) ? reply.body["warnings"] : undefined));
+      warnings.push(
+        ...supplierWarnings(warningsOf(isRecord(reply.body) ? reply.body["warnings"] : undefined)),
+      );
     } catch (error) {
       failureCode = error instanceof AppError ? error.code : "INTERNAL_ERROR";
       this.logger.warn({ bookingId: started.id, code: failureCode }, "bookings.issue_failed");
@@ -2557,6 +2588,21 @@ export class BookingOrchestrator {
       ...NO_BOOKING_TOKEN,
       warnings: [...answer.warnings],
     };
+  }
+
+  /**
+   * The warnings a completion answers (OBE-150): without the supplier's (`SUPPLIER_WARNINGS`) when the booking's source
+   * is one Velexis supplies, as OBE-148's helper tells it, outside any transaction; no look-up when the supplier gave
+   * none.
+   */
+  private async answeredWarnings(booking: BookingRow, warnings: readonly Warning[]): Promise<Warning[]> {
+    if (!warnings.some((warning) => SUPPLIER_WARNINGS.has(warning))) {
+      return [...warnings];
+    }
+    const supply = await velexisSupplyOf(this.platform, this.tenants.require(), [booking]);
+    return supply.isVelexis(booking)
+      ? warnings.filter((warning) => !SUPPLIER_WARNINGS.has(warning))
+      : [...warnings];
   }
 
   // ---- Same-key retries (OBE-043) ----------------------------------------------------------------------------------

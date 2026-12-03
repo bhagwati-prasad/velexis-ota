@@ -9,7 +9,9 @@
 //
 // Search offers and upsell offers (`origin = 'upsell'`, with `baseOfferId` and `upsellId`) are answered alike by
 // `toOfferResponse`, which the upsell answers use too: customer scope gets selling amounts only, console scope the
-// verbatim Amadeus offer with `netPrice` and `markup` (offers.mapper.ts `toFlightOffer`).
+// verbatim Amadeus offer with `netPrice` and `markup` (offers.mapper.ts `toFlightOffer`). 2026-12-02 (OBE-150): the
+// answer is built after the tenant transaction, once OBE-148's helper has told whether the offer's source is one
+// Velexis supplies (velexis-supply.ts); customer scope then answers it without `amadeus`.
 import { Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { Clock } from "../common/clock";
@@ -35,6 +37,7 @@ import {
   SearchesService,
   type AmadeusDictionaries,
 } from "./searches.service";
+import type { SupplyDraft, VelexisSupply } from "./velexis-supply";
 
 /** The minor units the money columns (`numeric(12,2)`) hold: the fallback for a currency missing from reference. */
 const MAX_MINOR_UNITS = 2;
@@ -73,6 +76,8 @@ export interface OfferResponseContext {
   readonly dictionaries: AmadeusDictionaries;
   /** Amadeus offer id → `off_…` of the offer's search (`upsellOfferIds`). */
   readonly offerIds: ReadonlyMap<string, string>;
+  /** Whether a row's source is one Velexis supplies (OBE-150), told after the tenant transaction. */
+  readonly supply: VelexisSupply;
 }
 
 /**
@@ -93,6 +98,7 @@ export function toOfferResponse(row: OfferRow, context: OfferResponseContext): F
     offerIds: context.offerIds,
     names: context.names,
     cityOf: (code) => context.dictionaries.locations[code]?.cityCode ?? null,
+    supply: context.supply,
   });
   if (offer === undefined) {
     throw new Error("a stored offer cannot be read");
@@ -131,7 +137,7 @@ export class OffersService {
   async get(offerId: string, acceptLanguage?: string): Promise<FlightOffer> {
     const scope = this.scope();
     const language = new ReferenceNames(displayLanguage(acceptLanguage));
-    return await this.tx.run(async (trx) => {
+    const draft = await this.tx.run(async (trx): Promise<SupplyDraft<FlightOffer>> => {
       const [row] = await this.readable(trx, [offerId], scope);
       if (row === undefined) {
         throw new AppError("NOT_FOUND", { message: "No flight offer with this id." });
@@ -150,17 +156,25 @@ export class OffersService {
         row.origin === "search" && parsed.upsellFlightOfferIds.length > 0
           ? await this.repository.searchOfferIds(trx, row.searchId)
           : new Map<string, string>();
-      const offer = toOfferResponse(row, {
-        scope,
-        view: "full",
-        now,
-        minorUnits: await this.minorUnits(trx, row.currency),
-        names: nameSet.names,
-        dictionaries,
-        offerIds,
-      });
-      return { ...offer, dictionaries: nameSet.dictionaries };
+      const minorUnits = await this.minorUnits(trx, row.currency);
+      return {
+        rows: [row],
+        finish: (supply) => ({
+          ...toOfferResponse(row, {
+            scope,
+            view: "full",
+            now,
+            minorUnits,
+            names: nameSet.names,
+            dictionaries,
+            offerIds,
+            supply,
+          }),
+          dictionaries: nameSet.dictionaries,
+        }),
+      };
     });
+    return await this.searches.finish(draft);
   }
 
   // ---- Shared with flights.upsell ----------------------------------------------------------------------------------

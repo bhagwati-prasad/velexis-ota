@@ -37,7 +37,11 @@
 // console.bookings.get with `refresh=true` (OBE-061, console/console-bookings.service.ts) runs the same refresh
 // (`refresh`) with the console's throttle of 10 s (`throttleMs`); a staff member's call names them in its
 // `supplier_requests` row (`staff_id`).
-import { Injectable } from "@nestjs/common";
+// 2026-12-02 (OBE-150): bookings.get and bookings.getFareRules build their answer after the transaction (a
+// `SupplyDraft`, shopping/velexis-supply.ts), once OBE-148's helper has told whether the booking's source is Velexis's:
+// then `amadeus` is null, the fare rules have no `amadeus` member and the refresh's supplier warnings are left out
+// (ours, the order not found, stay).
+import { Inject, Injectable } from "@nestjs/common";
 import type { operations } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -46,6 +50,7 @@ import { CustomerContext } from "../common/auth/customer.guard";
 import { Clock } from "../common/clock";
 import { PaymentsRepository } from "../payments/payments.repository";
 import { toPayment } from "../payments/payments.service";
+import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { allowedActionsOf, REFRESH_THROTTLE_MS } from "./allowed-actions";
@@ -86,6 +91,7 @@ import { cancellationFactsOf, cancellationPendingOf } from "./cancellation-state
 import { BookingTravelerDocuments, type Booking, type Warning } from "./order-recorder";
 import type { TicketingPolicy } from "./order-request.builder";
 import { supplierOrderColumnsOf } from "./supplier-order";
+import { finishDraft, type SupplyDraft } from "../shopping/velexis-supply";
 
 // The refresh's outcomes, its query and the `ORDER_NOT_FOUND` code moved to booking-sync.service.ts with the refresh
 // (FIX-W27-SYNC); they are still read from here.
@@ -147,6 +153,17 @@ export class CustomerBookingsService {
     private readonly logger: PinoLogger,
   ) {
     logger.setContext(CustomerBookingsService.name);
+  }
+
+  /**
+   * The registry reads of OBE-148's helper (OBE-150). A property, not a constructor parameter, so the constructor and
+   * the tests that build the service argument by argument stay as they are.
+   */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
+  /** The answer of a draft, the booking's source told by OBE-148's helper after the transaction (OBE-150). */
+  private async finish<T>(draft: SupplyDraft<T>): Promise<T> {
+    return await finishDraft(this.platform, this.tenants.require(), draft);
   }
 
   // ---- bookings.list -----------------------------------------------------------------------------------------------
@@ -227,7 +244,9 @@ export class CustomerBookingsService {
     this.access.require(bookingId);
     const tenant = this.tenants.require();
     let syncStatus: SyncStatus | undefined;
-    let warnings: readonly Warning[] = [];
+    // OBE-150: the refresh's warnings are the supplier's; ours (the order not found) stay for every source.
+    let supplierWarnings: readonly Warning[] = [];
+    let ownWarnings: readonly Warning[] = [];
     if (options.refresh) {
       const outcome = await this.refresh(tenant, bookingId, "bookings.get", {
         include: options.include,
@@ -235,15 +254,15 @@ export class CustomerBookingsService {
       });
       if (outcome.kind === "refreshed") {
         syncStatus = "refreshed";
-        warnings = outcome.warnings;
+        supplierWarnings = outcome.warnings;
       } else if (outcome.kind === "throttled") {
         syncStatus = "throttled";
       } else if (outcome.kind === "not_found") {
         syncStatus = "failed";
-        warnings = [ORDER_NOT_FOUND_WARNING];
+        ownWarnings = [ORDER_NOT_FOUND_WARNING];
       }
     }
-    return await this.tx.run(async (trx) => {
+    const draft = await this.tx.run(async (trx): Promise<SupplyDraft<Booking>> => {
       const now = this.clock.now();
       const { booking, details, children, settings, minorUnits } = await this.readBooking(trx, bookingId);
       const travelers = [];
@@ -264,7 +283,7 @@ export class CustomerBookingsService {
       const wantsFareRules = options.fareRules !== undefined && options.fareRules.length > 0;
       // The cancellation block and canCancel follow the cancellation's state (FIX-W28-CANCEL).
       const cancellationFacts = await cancellationFactsOf(trx, bookingId, now);
-      return toCustomerBooking({
+      const input = {
         booking,
         children,
         travelers,
@@ -303,14 +322,27 @@ export class CustomerBookingsService {
         ),
         fareConditions:
           offers.length === 0 ? null : fareConditionsOf(storedRules?.offers ?? [], offers, booking.currency),
-        fareRules:
-          wantsFareRules && storedRules !== undefined
-            ? toBookingFareRules({ booking, stored: storedRules, offers, minorUnits })
-            : null,
         syncStatus: syncStatus ?? storedSyncStatusOf(booking.lastSyncedAt, details.syncError, now),
-        warnings,
-      });
+      };
+      return {
+        rows: [booking],
+        finish: (supply) => {
+          // OBE-150: for a source Velexis supplies, `amadeus: null`, fare rules without `amadeus` and none of the
+          // supplier's warnings.
+          const velexisSource = supply.isVelexis(booking);
+          return toCustomerBooking({
+            ...input,
+            velexisSource,
+            fareRules:
+              wantsFareRules && storedRules !== undefined
+                ? toBookingFareRules({ booking, stored: storedRules, offers, minorUnits, velexisSource })
+                : null,
+            warnings: velexisSource ? ownWarnings : [...supplierWarnings, ...ownWarnings],
+          });
+        },
+      };
     });
+    return await this.finish(draft);
   }
 
   // ---- bookings.getTicketingStatus ---------------------------------------------------------------------------------
@@ -393,42 +425,52 @@ export class CustomerBookingsService {
       }
       if ((outcome.kind === "skipped" || outcome.kind === "not_found") && cached === undefined) {
         // No order to read (pending, failed, cancelled, purged): the rules are unavailable.
-        return await this.unavailableFareRules(bookingId, types, now);
+        return await this.finish(
+          await this.tx.run((trx) => this.unavailableFareRules(trx, bookingId, types, now)),
+        );
       }
     }
-    return await this.tx.run(async (trx) => {
+    const draft = await this.tx.run(async (trx): Promise<SupplyDraft<BookingFareRules>> => {
       const { booking, details, minorUnits } = await this.readBooking(trx, bookingId);
-      const stored = storedFareRulesOf(details.orderIncluded);
-      if (stored === undefined) {
-        return await this.unavailableFareRules(bookingId, types, now, trx);
-      }
-      return toBookingFareRules({
-        booking,
-        stored,
-        offers: snapshotOffersOf(details.orderSnapshot, booking.supplier),
-        minorUnits,
-      });
+      const stored = storedFareRulesOf(details.orderIncluded) ?? {
+        loadedAt: now.toISOString(),
+        types: [...types],
+        offers: [],
+      };
+      const offers = snapshotOffersOf(details.orderSnapshot, booking.supplier);
+      return {
+        rows: [booking],
+        finish: (supply) =>
+          toBookingFareRules({
+            booking,
+            stored,
+            offers,
+            minorUnits,
+            velexisSource: supply.isVelexis(booking),
+          }),
+      };
     });
+    return await this.finish(draft);
   }
 
-  /** Fare rules that cannot be loaded: no rule, the summary from the booked offers' amenities. */
+  /**
+   * Fare rules that cannot be loaded, as a draft: no rule, the summary from the booked offers' amenities (and no
+   * `amadeus` member to leave out: no offer has stored rules).
+   */
   private async unavailableFareRules(
+    trx: TenantTransaction,
     bookingId: string,
     types: readonly FareRuleType[],
     now: Date,
-    trx?: TenantTransaction,
-  ): Promise<BookingFareRules> {
-    const build = async (transaction: TenantTransaction): Promise<BookingFareRules> => {
-      const { booking, details, minorUnits } = await this.readBooking(transaction, bookingId);
-      const stored: StoredFareRules = { loadedAt: now.toISOString(), types: [...types], offers: [] };
-      return toBookingFareRules({
-        booking,
-        stored,
-        offers: snapshotOffersOf(details.orderSnapshot, booking.supplier),
-        minorUnits,
-      });
+  ): Promise<SupplyDraft<BookingFareRules>> {
+    const { booking, details, minorUnits } = await this.readBooking(trx, bookingId);
+    const stored: StoredFareRules = { loadedAt: now.toISOString(), types: [...types], offers: [] };
+    const offers = snapshotOffersOf(details.orderSnapshot, booking.supplier);
+    return {
+      rows: [booking],
+      finish: (supply) =>
+        toBookingFareRules({ booking, stored, offers, minorUnits, velexisSource: supply.isVelexis(booking) }),
     };
-    return trx === undefined ? await this.tx.run(build) : await build(trx);
   }
 
   // ---- Shared ------------------------------------------------------------------------------------------------------

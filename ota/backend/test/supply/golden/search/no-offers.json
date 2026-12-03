@@ -38,14 +38,7 @@
           "destinationLocationCode": "ZZZ"
         },
         "amadeusOperationId": "getFlightOffers",
-        "amadeusQuery": {
-          "max": "150",
-          "adults": "1",
-          "currencyCode": "EUR",
-          "departureDate": "2027-01-15",
-          "originLocationCode": "MAD",
-          "destinationLocationCode": "ZZZ"
-        },
+        "amadeusQuery": null,
         "amadeusBody": null
       },
       "summary": {

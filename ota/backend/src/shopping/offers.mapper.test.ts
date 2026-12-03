@@ -5,7 +5,7 @@
 // the mapper no longer exports `parseOffer`, so the test offers are read with the adapter's own reader. 2026-11-29
 // (OBE-115): `buildAmadeusSearch` became the Amadeus adapter's `prepare` step, and its tests moved unchanged to the
 // adapter's search-request.test.ts; the search defaults, the trip summary and the criteria echo stay here.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
@@ -31,6 +31,7 @@ import {
   type ParsedOffer,
   type StoredOffer,
 } from "./offers.mapper";
+import type { SupplyRow, VelexisSupply } from "./velexis-supply";
 
 /** A synthetic round trip Paris CDG → New York (via Amsterdam) → Paris Orly, one adult and one child. */
 const ROUND_TRIP = Object.freeze({
@@ -197,6 +198,9 @@ function parsed(payload: unknown = ROUND_TRIP): ParsedOffer {
   return offer;
 }
 
+/** Every row's source is the OTA's own (OBE-150): the answers of OBE-021 and OBE-148 as before. */
+const OWN_SUPPLY: VelexisSupply = Object.freeze({ isVelexis: () => false });
+
 /** The stored row of the round trip with a 10 % markup. */
 const STORED: StoredOffer = Object.freeze({
   id: "off_01JA4C8Q2H6K9M3P5S8U1W4Y7A",
@@ -228,6 +232,7 @@ function context(overrides: Partial<OfferMappingContext> = {}): OfferMappingCont
     offerIds: new Map(),
     names: NAMES,
     cityOf,
+    supply: OWN_SUPPLY,
     ...overrides,
   };
 }
@@ -687,6 +692,32 @@ describe("search requests", () => {
       amadeusBody: null,
     });
   });
+
+  it("echoes no supplier request when a source Velexis supplies took part: the operation mirrors the mode [OBE-150 AC2]", () => {
+    expect(searchCriteriaOf(SIMPLE, undefined)).toEqual({
+      mode: "simple",
+      request: criteriaRequestOf(SIMPLE),
+      amadeusOperationId: "getFlightOffers",
+      amadeusQuery: null,
+      amadeusBody: null,
+    });
+    expect(searchCriteriaOf(ADVANCED, undefined)).toEqual({
+      mode: "advanced",
+      request: criteriaRequestOf(ADVANCED),
+      amadeusOperationId: "searchFlightOffers",
+      amadeusQuery: null,
+      amadeusBody: null,
+    });
+    const advanced = buildAmadeusSearch(ADVANCED, "EUR", DEFAULTS, "customer");
+    if ("kind" in advanced) {
+      throw new Error("the ADVANCED search was refused");
+    }
+    expect(searchCriteriaOf(ADVANCED, advanced)).toMatchObject({
+      amadeusOperationId: "searchFlightOffers",
+      amadeusQuery: null,
+      amadeusBody: expect.objectContaining({ originDestinations: expect.any(Array) }),
+    });
+  });
 });
 
 describe("toFlightOffer supply members [OBE-148 AC1, AC2]", () => {
@@ -705,5 +736,42 @@ describe("toFlightOffer supply members [OBE-148 AC1, AC2]", () => {
     const offer = toFlightOffer({ ...STORED, supplyId }, context({ scope: "console" }));
     expect(offer).toBeDefined();
     expect(offer).not.toHaveProperty("supplyId");
+  });
+});
+
+describe("toFlightOffer for a source Velexis supplies [OBE-150]", () => {
+  const SUPPLY_ID = "sup_0123456789ABCDEF";
+  const VELEXIS: VelexisSupply = Object.freeze({ isVelexis: (row: SupplyRow) => row.supplyId === SUPPLY_ID });
+  const row: StoredOffer = { ...STORED, supplyId: SUPPLY_ID };
+
+  it("leaves the amadeus member out in customer scope, and keeps the rest of the offer [OBE-150 AC1]", () => {
+    const offer = toFlightOffer(row, context({ supply: VELEXIS }));
+    const own = toFlightOffer(row, context());
+
+    expect(offer).toBeDefined();
+    expect(offer).not.toHaveProperty("amadeus");
+    const { amadeus: _amadeus, ...rest } = own ?? {};
+    expect(offer).toEqual(rest);
+  });
+
+  it("answers an own source's offer with the amadeus member, as before [OBE-150 AC3]", () => {
+    const offer = toFlightOffer(
+      { ...STORED, supplyId: "sup_FEDCBA9876543210" },
+      context({ supply: VELEXIS }),
+    );
+    expect(offer?.amadeus).toBeDefined();
+    expect(offer?.amadeus?.price).toBeDefined();
+  });
+
+  it("keeps the verbatim offer in console scope, which is OBE-152's", () => {
+    const offer = toFlightOffer(row, context({ scope: "console", supply: VELEXIS }));
+    expect(offer?.amadeus).toEqual(ROUND_TRIP);
+  });
+
+  it("asks nothing in the summary view, which has no amadeus member", () => {
+    const isVelexis = vi.fn(() => true);
+    const offer = toFlightOffer(row, context({ view: "summary", supply: { isVelexis } }));
+    expect(offer).not.toHaveProperty("amadeus");
+    expect(isVelexis).not.toHaveBeenCalled();
   });
 });

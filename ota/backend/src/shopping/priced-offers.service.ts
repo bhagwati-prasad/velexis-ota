@@ -93,6 +93,11 @@
 // (console/console.module.ts). Proposed (lead), made after the owner's go for wave 78 and named in the wave's report,
 // where the owner may change it: the new constructor parameter `tools` and the refusal before the body's other checks
 // (also before the `400` for both members). 2026-12-02: accepted with the owner's go for wave 79.
+// 2026-12-02 (OBE-150): flights.price and flights.getPricedOffer build their answer after the transaction (a
+// `SupplyDraft`, velexis-supply.ts), once OBE-148's helper has told whether the priced offer's and its offers' sources
+// are Velexis's (priced-offers.mapper.ts leaves the members and warnings out in customer scope); flights.getAncillaries
+// and flights.getFareRules drop the supplier's warnings in customer scope for such a source. The checkout's own read
+// (`forCheckout`) answers none of them, so it asks nothing.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -128,6 +133,7 @@ import {
 } from "./offers.mapper";
 import { OffersRepository, sourceOfRows, type OfferRow } from "./offers.repository";
 import { OffersService, offerDictionaries, parsedOfferOf, toOfferResponse } from "./offers.service";
+import type { SupplyDraft, VelexisSupply } from "./velexis-supply";
 import {
   ancillaryCatalogueOf,
   ancillaryOptionKeys,
@@ -363,8 +369,8 @@ export class PricedOffersService {
         prepared.query,
       ),
     );
-    const pricedOffer = await this.tx.run((trx) =>
-      this.store(trx, tenant, prepared, priced, scope, language),
+    const pricedOffer = await this.searches.finish(
+      await this.tx.run((trx) => this.store(trx, tenant, prepared, priced, scope, language)),
     );
     this.logger.info(
       {
@@ -509,7 +515,7 @@ export class PricedOffersService {
     scope: OfferScope,
     language: ReferenceNames,
     parentPricedOfferId: string | null = null,
-  ): Promise<PricedOffer> {
+  ): Promise<SupplyDraft<PricedOffer>> {
     const answer = priced.pricedOffer.reply;
     const confirmed = priced.pricedOffer.offers;
     const now = this.clock.now();
@@ -699,11 +705,12 @@ export class PricedOffersService {
   async get(pricedOfferId: string, acceptLanguage?: string): Promise<PricedOffer> {
     const scope = this.offers.scope();
     const language = new ReferenceNames(displayLanguage(acceptLanguage));
-    return await this.tx.run(async (trx) => {
+    const draft = await this.tx.run(async (trx) => {
       const now = this.clock.now();
       const row = await this.readable(trx, pricedOfferId, scope, now);
       return await this.answer(trx, row, scope, language, now);
     });
+    return await this.searches.finish(draft);
   }
 
   // ---- flights.getAncillaries ----------------------------------------------------------------------------------------
@@ -711,9 +718,27 @@ export class PricedOffersService {
   /** The ancillary catalogue: from the pricing answer, an earlier load, or one more Flight Offers Price call. */
   async ancillaries(pricedOfferId: string): Promise<AncillaryCatalogue> {
     const scope = this.offers.scope();
-    return await this.catalogue({ scope, view: scope, operation: "flights.getAncillaries" }, (trx) =>
-      this.readable(trx, pricedOfferId, scope, this.clock.now()),
+    const { row, catalogue } = await this.catalogue(
+      { scope, view: scope, operation: "flights.getAncillaries" },
+      (trx) => this.readable(trx, pricedOfferId, scope, this.clock.now()),
     );
+    return await this.withoutSupplierWarnings(scope, row, catalogue);
+  }
+
+  /**
+   * OBE-150: the answer without the supplier's warnings in customer scope when the priced offer's source is one Velexis
+   * supplies, as OBE-148's helper tells it after the tenant transaction (no look-up when there is no warning).
+   */
+  private async withoutSupplierWarnings<T extends { readonly warnings?: readonly unknown[] | undefined }>(
+    scope: OfferScope,
+    row: PricedOfferRow,
+    answer: T,
+  ): Promise<T> {
+    if (scope !== "customer" || (answer.warnings ?? []).length === 0) {
+      return answer;
+    }
+    const supply = await this.searches.supplyOf([row]);
+    return supply.isVelexis(row) ? { ...answer, warnings: [] } : answer;
   }
 
   /**
@@ -723,7 +748,7 @@ export class PricedOffersService {
   private async catalogue(
     options: { readonly scope: OfferScope; readonly view: OfferScope; readonly operation: string },
     read: (trx: TenantTransaction) => Promise<PricedOfferRow>,
-  ): Promise<AncillaryCatalogue> {
+  ): Promise<{ readonly row: PricedOfferRow; readonly catalogue: AncillaryCatalogue }> {
     const first = await this.tx.run(async (trx) => {
       if (options.scope === "customer") {
         await this.checkAncillariesFeature(trx);
@@ -734,16 +759,17 @@ export class PricedOffersService {
       if (!sellsExtras(this.engine.capabilitiesOf({ supplier: row.supplier }))) {
         return {
           kind: "ready" as const,
+          row,
           catalogue: catalogueOf(row, priced, noCatalogue(row), options.view),
         };
       }
       const source = catalogueSourceOf(row, priced.snapshot, priced.reply.included);
       return source === undefined
         ? { kind: "load" as const, row, priced }
-        : { kind: "ready" as const, catalogue: catalogueOf(row, priced, source, options.view) };
+        : { kind: "ready" as const, row, catalogue: catalogueOf(row, priced, source, options.view) };
     });
     if (first.kind === "ready") {
-      return first.catalogue;
+      return { row: first.row, catalogue: first.catalogue };
     }
     // The answer as the priced offer's source read it (OBE-130: the engine's extras catalogue).
     const answer = await this.loadCatalogue(first.row, first.priced.offerRows, options.operation);
@@ -773,7 +799,7 @@ export class PricedOffersService {
         loadedAt: new Date(stored.loadedAt),
         warnings: stored.warnings,
       };
-      return catalogueOf(first.row, first.priced, source, options.view);
+      return { row: first.row, catalogue: catalogueOf(first.row, first.priced, source, options.view) };
     });
   }
 
@@ -799,17 +825,17 @@ export class PricedOffersService {
       const source = fareRulesSourceOf(row, priced);
       return source === undefined
         ? { kind: "load" as const, row, priced }
-        : { kind: "ready" as const, rules: fareRuleSetOf(row.id, row.currency, source) };
+        : { kind: "ready" as const, row, rules: fareRuleSetOf(row.id, row.currency, source) };
     });
     if (first.kind === "ready") {
-      return first.rules;
+      return await this.withoutSupplierWarnings(scope, first.row, first.rules);
     }
     // The answer as the priced offer's source read it (OBE-120: through the engine).
     const answer = await this.reload(first.row, first.priced.offerRows, "flights.getFareRules", {
       include: FARE_RULES_INCLUDE,
       fareRules: true,
     });
-    return await this.tx.run(async (trx) => {
+    const rules = await this.tx.run(async (trx) => {
       const now = this.clock.now();
       // Keyed by the offer's id in the answer: an Amadeus offer's supplier offer reference.
       const fareRules: Record<string, unknown> = {};
@@ -827,6 +853,7 @@ export class PricedOffersService {
       const stored = await this.storedLoad(trx, first.row, "fareRules", load, now);
       return fareRuleSetOf(first.row.id, first.row.currency, fareRulesFromLoad(first.priced.parts, stored));
     });
+    return await this.withoutSupplierWarnings(scope, first.row, rules);
   }
 
   // ---- For checkout.setAncillaries (OBE-037) -------------------------------------------------------------------------
@@ -838,7 +865,7 @@ export class PricedOffersService {
    * console view (`netPrice` included): the checkout never answers it as it is.
    */
   async ancillariesForCheckout(pricedOfferId: string): Promise<AncillaryCatalogue> {
-    return await this.catalogue(
+    const { catalogue } = await this.catalogue(
       { scope: this.offers.scope(), view: "console", operation: "checkout.setAncillaries" },
       async (trx) => {
         const row = await this.repository.byId(trx, pricedOfferId);
@@ -848,6 +875,7 @@ export class PricedOffersService {
         return row;
       },
     );
+    return catalogue;
   }
 
   /**
@@ -1034,7 +1062,11 @@ export class PricedOffersService {
     }
     const snapshot = snapshotOf(row.response);
     const language = new ReferenceNames(displayLanguage(acceptLanguage));
-    const pricedOffer = await this.answer(trx, row, "customer", language, this.clock.now());
+    // The checkout reads the priced offer in its own transaction for its own use and never answers its `amadeus`
+    // members or warnings (checkout.mapper.ts), so no source is looked up here (OBE-150).
+    const pricedOffer = (await this.answer(trx, row, "customer", language, this.clock.now())).finish(
+      CHECKOUT_READ,
+    );
     return { row, owner: snapshot.customerId, minorUnits: snapshot.minorUnits, pricedOffer };
   }
 
@@ -1098,15 +1130,10 @@ export class PricedOffersService {
     // The answer re-prices this priced offer's offers: its source's adapter read it, warnings included.
     const warnings = repriced.pricedOffer.reply.warnings;
     return await this.tx.run(async (trx) => {
-      const stored = await this.store(
-        trx,
-        tenant,
-        first.prepared,
-        repriced,
-        "customer",
-        language,
-        first.row.id,
-      );
+      // Only its id is read here: the checkout answers neither its `amadeus` members nor its warnings (OBE-150).
+      const stored = (
+        await this.store(trx, tenant, first.prepared, repriced, "customer", language, first.row.id)
+      ).finish(CHECKOUT_READ);
       const previous = await this.forCheckout(trx, first.row.id, input.acceptLanguage);
       const current = await this.forCheckout(trx, stored.id, input.acceptLanguage);
       if (previous === undefined || current === undefined) {
@@ -1187,14 +1214,17 @@ export class PricedOffersService {
     return { snapshot, reply, offerRows, confirmed, parts };
   }
 
-  /** The PricedOffer of a stored row. */
+  /**
+   * The PricedOffer of a stored row, as a draft: the priced offer's row and its offers' rows, whose sources the answer
+   * is built from after the transaction (OBE-150).
+   */
   private async answer(
     trx: TenantTransaction,
     row: PricedOfferRow,
     scope: OfferScope,
     language: ReferenceNames,
     now: Date,
-  ): Promise<PricedOffer> {
+  ): Promise<SupplyDraft<PricedOffer>> {
     const priced = await this.pricedParts(trx, row);
     const { snapshot, reply, offerRows, confirmed } = priced;
     const dictionaries = mergeDictionaries(
@@ -1208,29 +1238,33 @@ export class PricedOffersService {
     const upsellIds = confirmed.some((offer) => offer.parsed.upsellFlightOfferIds.length > 0)
       ? await this.offerRows.searchOfferIds(trx, row.searchId)
       : new Map<string, string>();
-    const offers: FlightOffer[] = offerRows.map((offerRow, index) => {
-      const pricing = snapshot.offers.find((entry) => entry.offerId === offerRow.id) as OfferPricingSnapshot;
-      return toOfferResponse(
-        {
-          ...offerRow,
-          payload: (confirmed[index] as ConfirmedOffer).payload,
-          netTotal: pricing.net,
-          markupAmount: pricing.markup,
-          sellingTotal: pricing.selling,
-          markupRuleId: pricing.markupRuleId,
-          markupRuleName: pricing.markupRuleName,
-        },
-        {
-          scope,
-          view: "full",
-          now,
-          minorUnits: snapshot.minorUnits,
-          names: nameSet.names,
-          dictionaries,
-          offerIds: upsellIds,
-        },
-      );
-    });
+    const offersOf = (supply: VelexisSupply): FlightOffer[] =>
+      offerRows.map((offerRow, index) => {
+        const pricing = snapshot.offers.find(
+          (entry) => entry.offerId === offerRow.id,
+        ) as OfferPricingSnapshot;
+        return toOfferResponse(
+          {
+            ...offerRow,
+            payload: (confirmed[index] as ConfirmedOffer).payload,
+            netTotal: pricing.net,
+            markupAmount: pricing.markup,
+            sellingTotal: pricing.selling,
+            markupRuleId: pricing.markupRuleId,
+            markupRuleName: pricing.markupRuleName,
+          },
+          {
+            scope,
+            view: "full",
+            now,
+            minorUnits: snapshot.minorUnits,
+            names: nameSet.names,
+            dictionaries,
+            offerIds: upsellIds,
+            supply,
+          },
+        );
+      });
     const stored: StoredPricedOffer = {
       id: row.id,
       searchId: row.searchId,
@@ -1248,13 +1282,18 @@ export class PricedOffersService {
       reply,
       supplyId: row.supplyId,
     };
-    return toPricedOffer(stored, {
-      scope,
-      now,
-      parts: priced.parts,
-      offers,
-      dictionaries: nameSet.dictionaries,
-    });
+    return {
+      rows: [row, ...offerRows],
+      finish: (supply) =>
+        toPricedOffer(stored, {
+          scope,
+          velexisSource: supply.isVelexis(row),
+          now,
+          parts: priced.parts,
+          offers: offersOf(supply),
+          dictionaries: nameSet.dictionaries,
+        }),
+    };
   }
 
   /**
@@ -1425,6 +1464,12 @@ function catalogueSourceOf(
         warnings: load.warnings,
       };
 }
+
+/**
+ * The sources of the priced offer the checkout reads for its own use (`forCheckout`): it never answers the `amadeus`
+ * members or the warnings, so every row is built as before (OBE-150).
+ */
+const CHECKOUT_READ: VelexisSupply = Object.freeze({ isVelexis: () => false });
 
 /**
  * The catalogue source of a priced offer whose source sells no extras (OBE-130): no option, as of the priced offer's

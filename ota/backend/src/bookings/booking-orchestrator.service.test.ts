@@ -43,6 +43,7 @@ import {
   REPRICE_AFTER_MS,
   rejectionAnswer,
   sellingPartsOf,
+  supplierWarnings,
 } from "./booking-orchestrator.service";
 import type { RequestTenant } from "../tenancy/tenant-context";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
@@ -59,6 +60,7 @@ import {
   ticketingMessageOf,
   ticketingStateOf,
   ticketsOf,
+  type Warning,
 } from "./order-recorder";
 
 /** The look-up's record: the supplier of every priced-offer reader asked for, in order (OBE-119). */
@@ -1004,5 +1006,97 @@ describe("the claim's booking (OBE-125)", () => {
       // The source's columns are the insert's own (BookingsRepository.insertBooking), never the row's.
       expect(row).not.toHaveProperty("supply_id");
     }
+  });
+});
+
+describe("the warnings a completion answers (OBE-150)", () => {
+  const VELEXIS_ID = "sup_0123456789ABCDEF";
+  const OWN_ID = "sup_FEDCBA9876543210";
+  const TENANT = {
+    tenantId: "ten_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    environment: "test",
+  } as unknown as RequestTenant;
+  const reads = {
+    supplySourceOfId: vi.fn((supplyId: string) =>
+      Promise.resolve({ supplyId, supplySourceId: supplyId === VELEXIS_ID ? "src_velexis" : "src_own" }),
+    ),
+    supplySource: vi.fn((sourceId: string) =>
+      Promise.resolve(
+        sourceId === "src_velexis"
+          ? {
+              id: sourceId,
+              supplier: "amadeus",
+              environment: "test",
+              credentialSource: "velexis",
+              tenantId: null,
+            }
+          : {
+              id: sourceId,
+              supplier: "amadeus",
+              environment: "test",
+              credentialSource: "tenant",
+              tenantId: TENANT.tenantId,
+            },
+      ),
+    ),
+  };
+  const unreached = new Proxy(
+    {},
+    {
+      get: (_target, name) => {
+        throw new Error(`not reached in this case: ${String(name)}`);
+      },
+    },
+  ) as never;
+  const orchestrator = new BookingOrchestrator(
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    unreached,
+    { now: () => new Date("2027-01-01T10:00:00Z") } as never,
+    { newId: (prefix: string) => `${prefix}_1` } as never,
+    { setContext: vi.fn() } as never,
+    { get: () => "example.test" } as never,
+  );
+  Object.assign(orchestrator, { tenants: { require: () => TENANT }, platform: reads });
+  const answered = (supplyId: string, warnings: readonly Warning[]) =>
+    (
+      orchestrator as unknown as {
+        answeredWarnings(booking: unknown, warnings: readonly Warning[]): Promise<Warning[]>;
+      }
+    ).answeredWarnings({ supplier: "amadeus", supplyId }, warnings);
+  const own: Warning = { title: "PRICE_DECREASED", detail: "The airline lowered the price." };
+
+  it("answers only Velexis's own warnings for a source Velexis supplies [OBE-150 AC1]", async () => {
+    const supplier = supplierWarnings([{ code: 37200, title: "PRICE DISCREPANCY" }]);
+    expect(await answered(VELEXIS_ID, [...supplier, own])).toEqual([own]);
+  });
+
+  it("answers the supplier's warnings as before for an own source [OBE-150 AC3]", async () => {
+    const supplier = supplierWarnings([{ code: 37200, title: "PRICE DISCREPANCY" }]);
+    expect(await answered(OWN_ID, [...supplier, own])).toEqual([...supplier, own]);
+  });
+
+  it("asks nothing when the supplier gave no warning", async () => {
+    reads.supplySourceOfId.mockClear();
+    expect(await answered(VELEXIS_ID, [own])).toEqual([own]);
+    expect(reads.supplySourceOfId).not.toHaveBeenCalled();
   });
 });

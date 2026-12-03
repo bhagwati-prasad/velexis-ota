@@ -21,6 +21,10 @@
 //     the markup exactly); Amadeus `margins` are removed; `netPrice` and `markup` are absent;
 //   - console scope gets the verbatim Amadeus offer plus `netPrice` and `markup`.
 //   `view=summary` leaves out `amadeus`, `travelerPricings` and `price.breakdown`.
+//   2026-12-02 (OBE-150): customer scope leaves `amadeus` out for an offer of a source Velexis supplies, as OBE-148's
+//   helper tells it through the context's `supply` (velexis-supply.ts, asked after the tenant transaction); console
+//   scope keeps it (OBE-152's). A search's criteria echo names no supplier request when such a source took part
+//   (`searchCriteriaOf` without the request), in both scopes.
 import type { components } from "@velexis/api-types";
 import {
   Money,
@@ -44,6 +48,7 @@ import type {
 import { readStoredOffer } from "../supply/readers";
 import { supplyMembersOf } from "../supply/registry/supply-label";
 import { tagsOf, type FacetRow, type FlightSearchHighlights } from "./facets";
+import type { VelexisSupply } from "./velexis-supply";
 
 type Schemas = components["schemas"];
 export type FlightOffer = Schemas["FlightOffer"];
@@ -883,6 +888,8 @@ export interface OfferMappingContext {
   readonly names: DisplayNames;
   /** Airport → city (Amadeus dictionaries), for the trip type. */
   readonly cityOf: (code: string) => string | null;
+  /** Whether a row's source is one Velexis supplies (OBE-150): its customer answer has no `amadeus` member. */
+  readonly supply: VelexisSupply;
 }
 
 /**
@@ -924,10 +931,12 @@ export function toFlightOffer(row: StoredOffer, context: OfferMappingContext): F
   };
   if (full) {
     result.travelerPricings = offer.travelerPricings.flatMap(travelerPricingOf);
-    result.amadeus =
-      context.scope === "console"
-        ? (row.payload as AmadeusFlightOffer)
-        : sellingAmadeusOffer(row.payload, offer, row.markupAmount, context.minorUnits);
+    // OBE-150: customer scope leaves the member out for a source Velexis supplies; console scope keeps it (OBE-152).
+    if (context.scope === "console") {
+      result.amadeus = row.payload as AmadeusFlightOffer;
+    } else if (!context.supply.isVelexis(row)) {
+      result.amadeus = sellingAmadeusOffer(row.payload, offer, row.markupAmount, context.minorUnits);
+    }
   }
   if (context.scope === "console") {
     result.netPrice = money(row.netTotal, row.currency, context.minorUnits);
@@ -1034,11 +1043,25 @@ export function requestedCurrencyOf(request: FlightSearchCreateRequest): string 
   return request.mode === "simple" ? request.currencyCode : request.query.currencyCode;
 }
 
-/** FlightSearchCriteria of a stored search: the request as received and what was sent to Amadeus. */
+/**
+ * FlightSearchCriteria of a stored search: the request as received and what was sent to Amadeus. Without the request
+ * (`undefined`: a source Velexis supplies took part in the search, OBE-150) the echo names no supplier request, in both
+ * scopes: `amadeusQuery` and `amadeusBody` are `null`, and the required `amadeusOperationId` mirrors `mode`. OBE-160's
+ * search that sent no Amadeus request takes this branch too.
+ */
 export function searchCriteriaOf(
   request: FlightSearchCreateRequest,
-  amadeus: AmadeusSearchRequest,
+  amadeus: AmadeusSearchRequest | undefined,
 ): FlightSearchCriteria {
+  if (amadeus === undefined) {
+    return {
+      mode: request.mode,
+      request: criteriaRequestOf(request),
+      amadeusOperationId: request.mode === "simple" ? "getFlightOffers" : "searchFlightOffers",
+      amadeusQuery: null,
+      amadeusBody: null,
+    };
+  }
   return {
     mode: request.mode,
     request: criteriaRequestOf(request),

@@ -572,7 +572,9 @@ describe("flights.price", () => {
     expect(body).toMatchObject({ status: "active", searchId, offerIds: [offerId], customerId: null });
     // The defaults: ancillaries (the storefront sells them) and the detailed fare rules.
     expect(body.include).toEqual(["bags", "other-services", "detailed-fare-rules"]);
-    expect(body.amadeus.query.include).toBe("bags,other-services,detailed-fare-rules");
+    // OBE-150 (ruling T, class 2): the tenant's source is Velexis's, so the customer answer has no `amadeus` member
+    // (PricedOffer.amadeus); the query it held is the `include` above.
+    expect(body).not.toHaveProperty("amadeus");
     // 98.47 net + 9.85 markup + 10.00 booking service + 1.08 ticketing (1 % of 108.32).
     expect(body.price.total).toEqual({ amount: totalOf(NET), currency: "EUR" });
     expect(body.price.fees).toEqual({ amount: feesOf(sellingOf(NET)), currency: "EUR" });
@@ -629,7 +631,8 @@ describe("flights.price", () => {
     expect(netKeys(res.body)).toEqual([]);
     expect(strings(res.body)).not.toContain(NET);
     expect(body).not.toHaveProperty("markup");
-    expect(body.amadeus.data.flightOffers[0]?.price.grandTotal).toBe(sellingOf(NET));
+    // OBE-150 (ruling T, class 2): no embedded Amadeus offer for a source Velexis supplies (PricedOffer.amadeus,
+    // asserted above); m2/no-net-amounts.int.test.ts checks its selling amounts on the tenant's own connection.
 
     // One Amadeus call, linked to the search; the row satisfies selling = net + markup + fees.
     expect(pricingCalls()).toHaveLength(1);
@@ -705,7 +708,9 @@ describe("flights.price", () => {
       direction: "up",
     });
     expect(body.price.total.amount).toBe(totalOf(NET_CHANGED));
-    expect(body.warnings).toEqual([expect.objectContaining({ code: 37200, title: "PRICE DISCREPANCY" })]);
+    // OBE-150 (ruling T, class 2): the supplier's warning is not passed on for a source Velexis supplies
+    // (PricedOffer.warnings); priceChange above tells the customer of the change.
+    expect(body.warnings).toEqual([]);
     expect(netKeys(res.body)).toEqual([]);
     expect(strings(res.body)).not.toContain(NET_CHANGED);
 

@@ -29,7 +29,11 @@
 // scope gets selling amounts only: the Amadeus offers inside `amadeus.data` carry the markup as the search results do
 // (offers.mapper.ts `sellingAmadeusOffer`), and `netPrice`, `markup` and the options' `netPrice` are console scope only.
 // Ancillaries have no markup in the MVP (markup rules have no ancillary scope; their fees are `ancillary_service` fees
-// at checkout.setAncillaries, OADR-0005 point 7), so an option's selling price is the Amadeus price.
+// at checkout.setAncillaries, OADR-0005 point 7), so an option's selling price is the Amadeus price. 2026-12-02
+// (OBE-150): for a priced offer of a source Velexis supplies (`velexisSource`, told by OBE-148's helper after the
+// tenant transaction) customer scope answers no `amadeus` member and none of the supplier's warnings, in the priced
+// offer, its catalogue and its fare rules; the options keep their required `amadeus` mapping until OBE-185 (the lead's
+// ruling S16; accepted with the owner's go for wave 80 on 2026-12-02 (ADR-0030 item 26)).
 //
 // 2026-11-29 (OBE-119; multi-supplier plan §4.1 and §4.2, plan key E2-12): the answer is read by the priced-offer
 // reader of the priced offer's supplier (src/supply/readers/), and the offers of a priced offer are matched by their
@@ -1458,6 +1462,11 @@ export interface StoredPricedOffer {
 /** What the answer needs besides the stored row. */
 export interface PricedOfferContext {
   readonly scope: OfferScope;
+  /**
+   * Whether the priced offer's source is one Velexis supplies (OBE-150), as OBE-148's helper told it after the tenant
+   * transaction: customer scope then answers no `amadeus` member and none of the supplier's warnings.
+   */
+  readonly velexisSource: boolean;
   readonly now: Date;
   /** The priced offers in the order of `offerIds`, with their confirmed readings and markups. */
   readonly parts: readonly PricedOfferPart[];
@@ -1474,6 +1483,10 @@ export interface PricedOfferContext {
 export function toPricedOffer(stored: StoredPricedOffer, context: PricedOfferContext): PricedOffer {
   const { snapshot, reply, currency } = stored;
   const minorUnits = snapshot.minorUnits;
+  // OBE-150: for a source Velexis supplies, customer scope gets no `amadeus` member and none of the supplier's warnings,
+  // in the priced offer, its catalogue or its fare rules; the extras options keep their `amadeus` mapping until OBE-185.
+  const hidden = context.scope === "customer" && context.velexisSource;
+  const supplierWarnings = hidden ? [] : reply.warnings;
   const offerIdOf = (supplierOfferRef: string): string | undefined =>
     context.parts.find((part) => part.supplierOfferRef === supplierOfferRef)?.offerId;
   const confirmed: ConfirmedOffer[] = context.parts.map((part) => ({
@@ -1490,7 +1503,7 @@ export function toPricedOffer(stored: StoredPricedOffer, context: PricedOfferCon
           included: reply.included,
           optionIds: snapshot.optionIds,
           loadedAt: stored.createdAt,
-          warnings: reply.warnings,
+          warnings: supplierWarnings,
         },
         {
           pricedOfferId: stored.id,
@@ -1510,7 +1523,7 @@ export function toPricedOffer(stored: StoredPricedOffer, context: PricedOfferCon
     })),
     detailedFareRules: reply.included["detailed-fare-rules"],
     loadedAt: stored.createdAt,
-    warnings: reply.warnings,
+    warnings: supplierWarnings,
   };
   const fareRulesAsked = include.includes("detailed-fare-rules") || snapshot.fareRules;
   const seats = seatDrafts(confirmed).length > 0;
@@ -1547,14 +1560,18 @@ export function toPricedOffer(stored: StoredPricedOffer, context: PricedOfferCon
     instantTicketingRequired: context.parts.some((part) => part.parsed.instantTicketingRequired),
     paymentCardRequired: context.parts.some((part) => part.parsed.paymentCardRequired === true),
     dictionaries: context.dictionaries,
-    warnings: warningsOf(reply.warnings),
-    amadeus: pricedOfferAmadeusOf(
-      reply,
-      context.parts,
-      { include, forceClass: snapshot.forceClass },
-      context.scope,
-      minorUnits,
-    ),
+    warnings: warningsOf(supplierWarnings),
+    ...(hidden
+      ? {}
+      : {
+          amadeus: pricedOfferAmadeusOf(
+            reply,
+            context.parts,
+            { include, forceClass: snapshot.forceClass },
+            context.scope,
+            minorUnits,
+          ),
+        }),
     createdAt: stored.createdAt.toISOString(),
     expiresAt: stored.expiresAt.toISOString(),
   };

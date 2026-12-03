@@ -105,34 +105,7 @@
         },
         "amadeusOperationId": "searchFlightOffers",
         "amadeusQuery": null,
-        "amadeusBody": {
-          "sources": ["GDS"],
-          "travelers": [
-            {
-              "id": "1",
-              "travelerType": "ADULT"
-            }
-          ],
-          "currencyCode": "EUR",
-          "searchCriteria": {
-            "maxFlightOffers": 40,
-            "additionalInformation": {
-              "fareRules": true,
-              "brandedFares": true,
-              "chargeableCheckedBags": true
-            }
-          },
-          "originDestinations": [
-            {
-              "id": "1",
-              "originLocationCode": "MAD",
-              "departureDateTimeRange": {
-                "date": "2027-01-15"
-              },
-              "destinationLocationCode": "PAR"
-            }
-          ]
-        }
+        "amadeusBody": null
       },
       "summary": {
         "tripType": "one_way",

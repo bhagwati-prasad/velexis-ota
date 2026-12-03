@@ -229,6 +229,13 @@
 // supplier without an adapter, the names `cancelOrRelease`, `servicingOf`, `unreadable` and NO_DEADLINE, and
 // `orderCancelled` kept with its test though no longer called. 2026-12-01: accepted with the owner's go for wave 78.
 //
+// 2026-12-03 (OBE-150; ADR-0030 item 18): the refresh's warnings in the quote are the supplier's. For a booking of a
+// source Velexis supplies, as OBE-148's helper tells it after the quote's transaction (`finishDraft`,
+// shopping/velexis-supply.ts), the quote and its cache leave them out; ours (the order not found, the request only)
+// stay for every source, and nothing is looked up when the supplier gave no warning. Proposed (lead), made after the
+// owner's go for wave 80 and named in the wave's report, where the owner may change it: bookings.quoteCancellation
+// leaves out the same refresh's warnings that bookings.get leaves out.
+//
 // Log lines carry ids, modes and codes, never an amount with a person's data, an address or an Amadeus body.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
@@ -295,6 +302,7 @@ import {
   type TripType,
 } from "../pricing/pricing.types";
 import { RulesRepository } from "../pricing/rules.repository";
+import { finishDraft, type SupplyDraft } from "../shopping/velexis-supply";
 import { PlatformCache } from "../tenancy/platform-cache";
 import type { PlatformTenant, TenantStatus } from "../tenancy/platform-read.types";
 import { SupplyEngine, UnknownSourceError } from "../supply/engine";
@@ -2209,6 +2217,12 @@ export class CancellationService {
     @InjectPinoLogger(CancellationService.name) private readonly logger: PinoLogger,
   ) {}
 
+  /**
+   * The registry reads of OBE-148's helper (OBE-150). A property, not a constructor parameter, so the constructor and
+   * the tests that build the service argument by argument stay as they are.
+   */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
   // ---- bookings.quoteCancellation ----------------------------------------------------------------------------------
 
   /** The cancellation quote of a booking (see the file header). */
@@ -2224,27 +2238,37 @@ export class CancellationService {
     bookingId: string,
     operation: string,
   ): Promise<CachedQuote> {
-    let warnings: Warning[] = [];
+    // OBE-150: the refresh's warnings are the supplier's; ours (the order not found) stay for every source.
+    let supplierWarnings: readonly Warning[] = [];
+    let ownWarnings: readonly Warning[] = [];
     const outcome = await this.customerBookings.refresh(tenant, bookingId, operation, {
       fareRules: ["refunds"],
     });
     if (outcome.kind === "refreshed") {
-      warnings = [...outcome.warnings];
+      supplierWarnings = outcome.warnings;
     } else if (outcome.kind === "not_found") {
-      warnings = [ORDER_NOT_FOUND_WARNING];
+      ownWarnings = [ORDER_NOT_FOUND_WARNING];
     }
-    const cached = await this.tx.run((trx) => this.computeQuote(trx, tenant, bookingId, warnings));
+    const draft = await this.tx.run((trx) =>
+      this.computeQuote(trx, tenant, bookingId, supplierWarnings, ownWarnings),
+    );
+    // The booking's source, told by OBE-148's helper after the transaction (OBE-150).
+    const cached = await finishDraft(this.platform, tenant, draft);
     await this.writeCache(tenant, bookingId, cached);
     return cached;
   }
 
-  /** The quote of the booking as it is stored now (see the file header). */
+  /**
+   * The quote of the booking as it is stored now (see the file header), as a draft: the supplier's warnings are left
+   * out for a source Velexis supplies (OBE-150); the booking's source is asked only when the supplier gave some.
+   */
   private async computeQuote(
     trx: TenantTransaction,
     tenant: RequestTenant,
     bookingId: string,
-    warnings: readonly Warning[],
-  ): Promise<CachedQuote> {
+    supplierWarnings: readonly Warning[],
+    ownWarnings: readonly Warning[],
+  ): Promise<SupplyDraft<CachedQuote>> {
     const now = this.clock.now();
     const booking = await this.bookings.booking(trx, bookingId);
     const details = await this.bookings.bookingDetails(trx, bookingId);
@@ -2341,9 +2365,19 @@ export class CancellationService {
       conditions,
       expiresAt: new Date(now.getTime() + CANCELLATION_QUOTE_TTL_SECONDS * 1000).toISOString(),
       source: "policy",
-      warnings: [...warnings, ...(mode.mode === "request_only" ? [REQUEST_ONLY_WARNING] : [])],
+      warnings: [...ownWarnings, ...(mode.mode === "request_only" ? [REQUEST_ONLY_WARNING] : [])],
     };
-    return { v: 1, version: booking.version, quote };
+    return {
+      rows: supplierWarnings.length === 0 ? [] : [booking],
+      finish: (supply) => ({
+        v: 1,
+        version: booking.version,
+        quote:
+          supplierWarnings.length === 0 || supply.isVelexis(booking)
+            ? quote
+            : { ...quote, warnings: [...supplierWarnings, ...(quote.warnings ?? [])] },
+      }),
+    };
   }
 
   /** The amounts of the `cancellation` fee lines of the engine on the booking total (OADR-0005 point 7). */

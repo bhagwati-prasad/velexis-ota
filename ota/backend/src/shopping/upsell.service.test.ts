@@ -337,12 +337,15 @@ function fakeBase(
 /**
  * UpsellService with doubles of its collaborators, upselling `base`, and a real engine over the registered `adapters`
  * (`UnknownSupplierError` for any other supplier) with the `bindings` given. The inserts are recorded; the stored
- * upsell offers are read back from them.
+ * upsell offers are read back from them. The request is in `supply.scope` (customer by default), and OBE-148's helper
+ * answers a row Velexis's when its supply id is `supply.velexisSupplyId` (none by default); the rows it was asked
+ * about are recorded.
  */
 function upsellHarness(
   base: OfferRow,
   adapters: readonly RegisteredAdapter[],
   bindings: readonly HookBinding[] = [],
+  supply: { readonly scope?: "customer" | "console"; readonly velexisSupplyId?: string } = {},
 ) {
   const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const insertUpsell = vi.fn((_trx: unknown, _row: Record<string, unknown>) => Promise.resolve());
@@ -369,6 +372,7 @@ function upsellHarness(
     },
   );
   const reusableUpsell = vi.fn(() => Promise.resolve(undefined));
+  const asked: OfferRow[] = [];
   const engine = new SupplyEngine(
     {
       sources: () => Promise.reject(new Error("an upsell reads no sources")),
@@ -395,7 +399,7 @@ function upsellHarness(
       requestId: () => "req-1",
     } as never,
     {
-      scope: () => "customer",
+      scope: () => supply.scope ?? "customer",
       readable: () => Promise.resolve([base]),
       minorUnits: () => Promise.resolve(2),
     } as never,
@@ -412,6 +416,16 @@ function upsellHarness(
           names: { location: () => undefined, carrierName: () => null, aircraftName: () => null },
           dictionaries: { locations: {}, carriers: {}, aircraft: {}, currencies: {} },
         }),
+      // OBE-150: a row's source is the OTA's own unless its supply id is `supply.velexisSupplyId`.
+      finish: (draft: { finish: (supply: unknown) => unknown }) =>
+        Promise.resolve(
+          draft.finish({
+            isVelexis: (row: OfferRow) => {
+              asked.push(row);
+              return supply.velexisSupplyId !== undefined && row.supplyId === supply.velexisSupplyId;
+            },
+          }),
+        ),
     } as never,
     { loadActiveRules: () => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] }) } as never,
     engine,
@@ -420,7 +434,7 @@ function upsellHarness(
     logger as never,
   );
   const upsell = () => service.upsell({ offerId: base.id });
-  return { service, upsell, insertUpsell, insertOffers, reusableUpsell, logger };
+  return { service, upsell, insertUpsell, insertOffers, reusableUpsell, logger, asked };
 }
 
 /** A failing handler at `hook` of Price, which an upsell runs. */
@@ -586,6 +600,44 @@ describe("the upsell capability (OBE-121)", () => {
     });
     expect(fake.callsOf("upsell.send")).toEqual([]);
     expect(h.insertUpsell).not.toHaveBeenCalled();
+  });
+});
+
+describe("the warnings of an upsell answer (OBE-150)", () => {
+  const SUPPLY_ID = "sup_01JA4CG3S8W1Z4C7F0H3M6P9T2";
+  const warning = { title: "FARES UPDATED", code: 4926, detail: "The fares were read again." };
+
+  /** Upsells a base offer stored with SUPPLY_ID, the source answering `warning`, in `scope`. */
+  async function upsellWithWarning(supply: {
+    readonly scope?: "customer" | "console";
+    readonly velexis: boolean;
+  }) {
+    const fake = fakeSource("fake-upsell-warnings");
+    fake.scriptUpsell({ outcome: "priced", offers: [fakeOffer(), fakeOffer()], warnings: [warning] });
+    const h = upsellHarness(fakeBase(fake, fakeOffer(), SUPPLY_ID), [fake], [], {
+      ...(supply.scope === undefined ? {} : { scope: supply.scope }),
+      ...(supply.velexis ? { velexisSupplyId: SUPPLY_ID } : {}),
+    });
+    const result = await h.upsell();
+    // The upsell still stores the supplier's warnings as they came: only the answer leaves them out.
+    expect(h.insertUpsell).toHaveBeenCalledExactlyOnceWith(
+      {},
+      expect.objectContaining({ warnings: JSON.stringify([warning]) }),
+    );
+    return { result, asked: h.asked };
+  }
+
+  it("answers none of the supplier's warnings in customer scope when the base offer's source is one Velexis supplies [OBE-150 AC1]", async () => {
+    const { result, asked } = await upsellWithWarning({ velexis: true });
+
+    expect(result.warnings).toEqual([]);
+    // Decided by the base offer's source, the source the upsell went to (OBE-121).
+    expect(asked).toContainEqual(expect.objectContaining({ id: BASE_ID, supplyId: SUPPLY_ID }));
+  });
+
+  it("answers the supplier's warnings as before for an own source, and in console scope (OBE-152's) [OBE-150 AC3]", async () => {
+    expect((await upsellWithWarning({ velexis: false })).result.warnings).toEqual([warning]);
+    expect((await upsellWithWarning({ scope: "console", velexis: true })).result.warnings).toEqual([warning]);
   });
 });
 

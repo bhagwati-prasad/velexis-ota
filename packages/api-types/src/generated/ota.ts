@@ -7853,7 +7853,7 @@ export interface components {
             facets: components["schemas"]["Facets"];
             /** @description Display data for the codes used by the embedded offers and facets. */
             dictionaries?: components["schemas"]["Dictionaries"];
-            /** @description Amadeus warnings of the search call. */
+            /** @description Amadeus warnings of the search call. Customer scope gets none when a source Velexis supplies took part in the search. */
             warnings?: components["schemas"]["Warning"][];
             /** @description Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): supplier call details. Never returned to publishable or plain secret-key calls. */
             diagnostics?: components["schemas"]["FlightSearchDiagnostics"];
@@ -7877,7 +7877,7 @@ export interface components {
              */
             expiresAt: string;
         };
-        /** @description Search criteria as received from the client and as sent to Amadeus. */
+        /** @description Search criteria as received from the client and as sent to Amadeus. When a source Velexis supplies took part in the search, the echo names no supplier request, in both scopes: `amadeusQuery` and `amadeusBody` are null and `amadeusOperationId` only mirrors `mode`. */
         FlightSearchCriteria: {
             /**
              * @description Search mode.
@@ -7887,15 +7887,15 @@ export interface components {
             /** @description The flights.search body as received (without resultOptions). Re-submit it to search again. */
             request: components["schemas"]["FlightSearchCreateRequest"];
             /**
-             * @description Amadeus operation used: getFlightOffers (GET, simple mode) or searchFlightOffers (POST, advanced mode).
+             * @description Amadeus operation used: getFlightOffers (GET, simple mode) or searchFlightOffers (POST, advanced mode). When a source Velexis supplies took part in the search, it only mirrors `mode` (getFlightOffers for simple, searchFlightOffers for advanced).
              * @enum {string}
              */
             amadeusOperationId: "getFlightOffers" | "searchFlightOffers";
-            /** @description Query parameters sent to Amadeus GET /v2/shopping/flight-offers (simple mode), null otherwise. */
+            /** @description Query parameters sent to Amadeus GET /v2/shopping/flight-offers (simple mode), null otherwise. Null too when a source Velexis supplies took part in the search. */
             amadeusQuery?: {
                 [key: string]: string;
             } | null;
-            /** @description Body sent to Amadeus POST /v2/shopping/flight-offers after defaults (advanced mode), null otherwise. */
+            /** @description Body sent to Amadeus POST /v2/shopping/flight-offers after defaults (advanced mode), null otherwise. Null too when a source Velexis supplies took part in the search. */
             amadeusBody?: components["schemas"]["FlightSearchAdvancedQuery"] | null;
         };
         /** @description Normalised trip description for headings and "modify search" forms. */
@@ -8185,7 +8185,7 @@ export interface components {
             markup?: components["schemas"]["OfferMarkup"];
             /** @description flights.getOffer only; lists carry dictionaries once per page. */
             dictionaries?: components["schemas"]["Dictionaries"];
-            /** @description The Amadeus flight offer (full view). Selling amounts in customer scope (publishable and plain secret-key calls), verbatim in console scope (staff token, or secret key with `X-Velexis-Scope: console`). Optional: an offer can come without it, so do not rely on it. */
+            /** @description The Amadeus flight offer (full view). Selling amounts in customer scope (publishable and plain secret-key calls), verbatim in console scope (staff token, or secret key with `X-Velexis-Scope: console`). Optional: an offer can come without it, so do not rely on it. In customer scope an offer of a source Velexis supplies has none; an offer of the OTA's own supplier account has it as before. */
             amadeus?: components["schemas"]["AmadeusFlightOffer"];
             /**
              * Format: date-time
@@ -8561,7 +8561,7 @@ export interface components {
             cached: boolean;
             /** @description Display data for the codes used. */
             dictionaries?: components["schemas"]["Dictionaries"];
-            /** @description Amadeus warnings. */
+            /** @description Amadeus warnings. Customer scope gets none when the base offer is of a source Velexis supplies. */
             warnings?: components["schemas"]["Warning"][];
             /**
              * Format: date-time
@@ -8931,9 +8931,9 @@ export interface components {
             markup?: components["schemas"]["OfferMarkup"];
             /** @description Display data for the codes used. */
             dictionaries?: components["schemas"]["Dictionaries"];
-            /** @description Amadeus warnings (e.g. price changed, fare rules unavailable). */
+            /** @description Amadeus warnings (e.g. price changed, fare rules unavailable). Customer scope gets none for a priced offer of a source Velexis supplies, here and in its `fareRules` and `ancillaryCatalogue`. */
             warnings?: components["schemas"]["Warning"][];
-            /** @description Amadeus pricing request query, response data and included maps (selling amounts in customer scope, verbatim in console scope: staff token, or secret key with `X-Velexis-Scope: console`). Optional: a priced offer can come without it, so do not rely on it. */
+            /** @description Amadeus pricing request query, response data and included maps (selling amounts in customer scope, verbatim in console scope: staff token, or secret key with `X-Velexis-Scope: console`). Optional: a priced offer can come without it, so do not rely on it. In customer scope a priced offer of a source Velexis supplies has none; one of the OTA's own supplier account has it as before. */
             amadeus?: components["schemas"]["PricedOfferAmadeus"];
             /**
              * Format: date-time
@@ -9128,7 +9128,7 @@ export interface components {
              * @description Expiry of the priced offer.
              */
             expiresAt: string;
-            /** @description Amadeus warnings. */
+            /** @description Amadeus warnings. Customer scope gets none for a priced offer of a source Velexis supplies. */
             warnings?: components["schemas"]["Warning"][];
         };
         /** @description Traveller of the priced offer. */
@@ -9242,7 +9242,7 @@ export interface components {
              * @description When obtained from Amadeus.
              */
             loadedAt?: string;
-            /** @description Amadeus warnings. */
+            /** @description Amadeus warnings. Customer scope gets none for a priced offer of a source Velexis supplies. */
             warnings?: components["schemas"]["Warning"][];
         };
         /** @description Refund/change conditions at a glance (most restrictive over all offers and travellers). */
@@ -10022,7 +10022,7 @@ export interface components {
              * @description Token expiry (30 days, or 7 days after the last flight if later); a new token can be obtained with bookings.lookup.
              */
             bookingTokenExpiresAt: string | null;
-            /** @description Amadeus warnings of pricing, create-order and issuance. */
+            /** @description Amadeus warnings of pricing, create-order and issuance. For a booking of a source Velexis supplies the supplier's warnings are left out; Velexis's own stay. */
             warnings?: components["schemas"]["Warning"][];
         };
         /**
@@ -10096,13 +10096,13 @@ export interface components {
              * @enum {string}
              */
             syncStatus: "refreshed" | "fresh" | "stale" | "throttled" | "failed";
-            /** @description Wrapped Amadeus flight order (customer scope: selling amounts; `travelers[].documents[].number` and `travelers[].discountEligibility[].cardNumber` / `certificateNumber` masked to the last 4 characters; redacted form of payment; office/queue/commission data and staff remarks removed). Null while the booking is pending without an Amadeus order. It can also be missing, or stay null after pending, so do not rely on it. */
+            /** @description Wrapped Amadeus flight order (customer scope: selling amounts; `travelers[].documents[].number` and `travelers[].discountEligibility[].cardNumber` / `certificateNumber` masked to the last 4 characters; redacted form of payment; office/queue/commission data and staff remarks removed). Null while the booking is pending without an Amadeus order. It can also be missing, or stay null after pending, so do not rely on it. In customer scope it is null for a booking of a source Velexis supplies; a booking of the OTA's own supplier account has it as before. */
             amadeus?: components["schemas"]["BookingAmadeus"] | null;
             /** @description OTA-defined key/values from the checkout. */
             metadata?: {
                 [key: string]: string;
             };
-            /** @description Amadeus warnings of the last call. */
+            /** @description Amadeus warnings of the last call. In customer scope a booking of a source Velexis supplies has none of the supplier's warnings; Velexis's own (such as an order the airline no longer returns) stay. */
             warnings?: components["schemas"]["Warning"][];
             /** @description Optimistic-locking version; ETag = `"<version>"` — send it as If-Match to bookings.update and bookings.cancel. */
             version: number;
@@ -10425,7 +10425,7 @@ export interface components {
             issuedAt: string | null;
             /** @description Selling amount allocated to this document. */
             total?: components["schemas"]["Money"] | null;
-            /** @description Amadeus AirTravelDocument. */
+            /** @description Amadeus AirTravelDocument. Customer scope does not answer it: a ticket's own members say what a customer needs, and a ticket of a booking of a source Velexis supplies has none. */
             amadeus?: components["schemas"]["AmadeusAirTravelDocument"];
         };
         /** @description A generated booking document (booking_documents) stored in object storage. */
@@ -10619,7 +10619,7 @@ export interface components {
              * @enum {string}
              */
             source: "refunding_preview" | "fare_rules" | "policy";
-            /** @description Amadeus warnings. */
+            /** @description Amadeus warnings. For a booking of a source Velexis supplies the quote has none of the supplier's warnings; Velexis's own (the order not found, a cancellation by the travel agency) stay. */
             warnings?: components["schemas"]["Warning"][];
         };
         /** @description Cancellation of a booking. */
@@ -10762,7 +10762,7 @@ export interface components {
             summary: components["schemas"]["FareRuleSummary"];
             /** @description Rules per flight offer and category. */
             rules: components["schemas"]["BookingFareRule"][];
-            /** @description Amadeus fareRules per flight offer (customer scope: refundingPreview removed). */
+            /** @description Amadeus fareRules per flight offer (customer scope: refundingPreview removed). Left out for a booking of a source Velexis supplies; a booking of the OTA's own supplier account has it as before. */
             amadeus?: {
                 /** @description Flight offer id. */
                 flightOfferId: string;

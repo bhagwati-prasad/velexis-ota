@@ -29,6 +29,12 @@
 // getFlightSearch has no 410); listResults answers `410 SEARCH_EXPIRED`, `409 SEARCH_NOT_COMPLETED` for a pending or
 // failed search, and pages in SQL (searches.repository.ts) with facets over the summary columns (facets.ts).
 //
+// 2026-12-02 (OBE-150): the answers are built after the tenant transaction from what it read (`SupplyDraft`), once
+// OBE-148's helper has told, outside the transaction, which of the search's sources and offers' rows are of a source
+// Velexis supplies (velexis-supply.ts). When such a source took part in the search (`flight_search_sources`, any outcome
+// but `skipped`) the criteria echo names no supplier request, in both scopes, and customer scope gets none of the
+// suppliers' `warnings`; an offer of such a source has no `amadeus` member in customer scope (offers.mapper.ts).
+//
 // Dictionaries come from the reference schema, completed by the Amadeus dictionaries of the search. The verbatim
 // Amadeus dictionaries (`dictionaries.amadeus`, console scope) are left out: the document's AmadeusDictionaries
 // requires a property literally named `key` in `locations` and `currencies` (a defect of the merged Amadeus
@@ -47,6 +53,7 @@ import { REDIS_CLIENT } from "../common/redis/redis.module";
 import { priceOffer } from "../pricing/pricing-engine";
 import { Money, PricingInputError, type PricingResult } from "../pricing/pricing.types";
 import { RulesRepository } from "../pricing/rules.repository";
+import { PlatformCache } from "../tenancy/platform-cache";
 import { displayLanguage, ReferenceNames } from "../reference/reference.mapper";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
@@ -102,6 +109,13 @@ import type { SearchQuery, SearchRequestProblem, SupplyCallContext } from "../su
 import { readStoredOffer } from "../supply/readers";
 import type { SupplySource } from "../supply/registry/supply-registry";
 import type { SupplySourceRef } from "./offers.repository";
+import {
+  finishDraft,
+  velexisSupplyOf,
+  type SupplyDraft,
+  type SupplyRow,
+  type VelexisSupply,
+} from "./velexis-supply";
 import {
   SearchesRepository,
   sortKeysOf,
@@ -281,6 +295,22 @@ export class SearchesService {
     logger.setContext(SearchesService.name);
   }
 
+  /**
+   * The registry reads of OBE-148's helper (OBE-150). A property, not a constructor parameter, so the services'
+   * constructors and the tests that build them argument by argument (merge.test.ts of OBE-116) stay as they are.
+   */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
+  /** The answer of a draft, its rows' sources told by OBE-148's helper after the transaction (velexis-supply.ts). */
+  async finish<T>(draft: SupplyDraft<T>): Promise<T> {
+    return await finishDraft(this.platform, this.tenants.require(), draft);
+  }
+
+  /** OBE-148's helper's answers for `rows`, in the request's tenant and environment; never inside a transaction. */
+  async supplyOf(rows: Iterable<SupplyRow>): Promise<VelexisSupply> {
+    return await velexisSupplyOf(this.platform, this.tenants.require(), rows);
+  }
+
   // ---- flights.search ----------------------------------------------------------------------------------------------
 
   /** Runs (or joins) a synchronous search and answers it with its first page. */
@@ -298,7 +328,7 @@ export class SearchesService {
     const key = redisKeys.search(tenant.tenantId, tenant.environment, prepared.criteriaHash);
     const searchId = await this.singleFlight(key, () => this.run(tenant, prepared));
     const options = body.resultOptions ?? {};
-    const search = await this.tx.run(async (trx) => {
+    const draft = await this.tx.run(async (trx) => {
       const row = await this.repository.searchById(trx, searchId);
       if (row === undefined) {
         throw new Error("a completed search is not readable in its own tenant");
@@ -315,7 +345,7 @@ export class SearchesService {
         new ReferenceNames(displayLanguage(input.acceptLanguage)),
       );
     });
-    return { search, location: `/v1/flight-searches/${searchId}` };
+    return { search: await this.finish(draft), location: `/v1/flight-searches/${searchId}` };
   }
 
   /**
@@ -790,10 +820,11 @@ export class SearchesService {
   async get(searchId: string, acceptLanguage?: string): Promise<FlightSearch> {
     const scope = this.scope();
     const language = new ReferenceNames(displayLanguage(acceptLanguage));
-    return await this.tx.run(async (trx) => {
+    const draft = await this.tx.run(async (trx) => {
       const row = await this.readable(trx, searchId, scope);
       return await this.searchResponse(trx, row, scope, undefined, language);
     });
+    return await this.finish(draft);
   }
 
   // ---- flights.listResults -----------------------------------------------------------------------------------------
@@ -822,7 +853,7 @@ export class SearchesService {
         details: { reason: "cursor_mismatch" },
       });
     }
-    return await this.tx.run(async (trx) => {
+    const draft = await this.tx.run(async (trx): Promise<SupplyDraft<FlightSearchResultsPage>> => {
       const row = await this.readable(trx, searchId, scope);
       const now = this.clock.now();
       if (row.status === "pending") {
@@ -863,17 +894,21 @@ export class SearchesService {
       codes.currencies.add(currency);
       const nameSet = await this.names(trx, codes, amadeusDictionaries(row.dictionaries), language);
       return {
-        data: page.map(nameSet.names),
-        page: { nextCursor: page.nextCursor, limit },
-        searchId,
-        currency,
-        total: facets.total,
-        sort,
-        facets,
-        dictionaries: nameSet.dictionaries,
-        expiresAt: row.expiresAt.toISOString(),
+        rows: page.rows,
+        finish: (supply) => ({
+          data: page.map(nameSet.names, supply),
+          page: { nextCursor: page.nextCursor, limit },
+          searchId,
+          currency,
+          total: facets.total,
+          sort,
+          facets,
+          dictionaries: nameSet.dictionaries,
+          expiresAt: row.expiresAt.toISOString(),
+        }),
       };
     });
+    return await this.finish(draft);
   }
 
   // ---- Shared reads ------------------------------------------------------------------------------------------------
@@ -908,7 +943,8 @@ export class SearchesService {
 
   /**
    * A page of offers: `limit` rows after `after`, read with one more to know whether a next page exists. Returns the
-   * codes the page needs names for and a function that maps the rows once the names are loaded.
+   * codes the page needs names for, the page's rows, and a function that maps the rows once the names are loaded and
+   * the rows' sources are told (after the transaction, OBE-150).
    */
   private async page(
     trx: TenantTransaction,
@@ -923,10 +959,15 @@ export class SearchesService {
       readonly fingerprint: string;
       readonly minorUnits: number;
     },
-  ): Promise<{ codes: CodeSet; nextCursor: string | null; map: (names: DisplayNames) => FlightOffer[] }> {
+  ): Promise<{
+    codes: CodeSet;
+    nextCursor: string | null;
+    rows: readonly SupplyRow[];
+    map: (names: DisplayNames, supply: VelexisSupply) => FlightOffer[];
+  }> {
     const codes = emptyCodes();
     if (options.limit === 0) {
-      return { codes, nextCursor: null, map: () => [] };
+      return { codes, nextCursor: null, rows: [], map: () => [] };
     }
     const listed = await this.repository.listOffers(
       trx,
@@ -963,7 +1004,8 @@ export class SearchesService {
     return {
       codes,
       nextCursor,
-      map: (names) =>
+      rows,
+      map: (names, supply) =>
         rows.flatMap(
           (row: ListedOffer) =>
             toFlightOffer(row, {
@@ -975,6 +1017,7 @@ export class SearchesService {
               offerIds,
               names,
               cityOf: (code) => amadeusDictionary.locations[code]?.cityCode ?? null,
+              supply,
             }) ?? [],
         ),
     };
@@ -986,17 +1029,20 @@ export class SearchesService {
     return new Map(summaries.map((summary) => [summary.amadeusOfferId, summary.id]));
   }
 
-  /** FlightSearch of a row: with the first page when `firstPage` is given (the create response). */
+  /**
+   * FlightSearch of a row, with the first page when `firstPage` is given (the create response), as a draft: the search's
+   * sources and the page's rows, whose sources the answer is built from after the transaction (OBE-150).
+   */
   private async searchResponse(
     trx: TenantTransaction,
     row: SearchRow,
     scope: OfferScope,
     firstPage: { readonly limit: number; readonly sort: ResultSort; readonly view: OfferView } | undefined,
     language: ReferenceNames,
-  ): Promise<FlightSearch> {
+  ): Promise<SupplyDraft<FlightSearch>> {
     const now = this.clock.now();
     const request = row.criteria as FlightSearchCreateRequest;
-    const amadeus = amadeusRequestOf(row);
+    const sources = await this.repository.sourcesTaken(trx, row.id);
     const summary = searchSummaryOf(request);
     const currency = row.currency ?? "";
     const minorUnits = await this.minorUnits(trx, currency);
@@ -1035,34 +1081,42 @@ export class SearchesService {
     }
     const nameSet = await this.names(trx, codes, amadeusDictionaries(row.dictionaries), language);
     const diagnostics = scope === "console" ? await this.diagnosticsOf(trx, row) : undefined;
-    const search: FlightSearch = {
-      id: row.id,
-      status,
-      mode: request.mode,
-      customerId: row.customerId,
-      criteria: searchCriteriaOf(request, amadeus),
-      summary,
-      currency,
-      resultCount: completed ? row.resultCount : 0,
-      highlights,
-      oneWayCombinations: Array.isArray(row.oneWayCombinations)
-        ? (row.oneWayCombinations as OneWayCombination[])
-        : [],
-      facets,
-      dictionaries: nameSet.dictionaries,
-      warnings: warningsOf(row.warnings),
-      retryAfterSeconds: row.status === "pending" ? PENDING_RETRY_SECONDS : null,
-      error: row.status === "failed" ? this.publicError(row.errorCode) : null,
-      createdAt: row.createdAt.toISOString(),
-      completedAt: completed ? row.updatedAt.toISOString() : null,
-      expiresAt: row.expiresAt.toISOString(),
-      ...(diagnostics === undefined ? {} : { diagnostics }),
+    return {
+      rows: [...sources, ...(page?.rows ?? [])],
+      finish: (supply) => {
+        // OBE-150: a source Velexis supplies took part, so the echo names no supplier request (both scopes) and customer
+        // scope gets none of the suppliers' warnings, which the search stored mixed.
+        const velexis = sources.some((source) => supply.isVelexis(source));
+        const search: FlightSearch = {
+          id: row.id,
+          status,
+          mode: request.mode,
+          customerId: row.customerId,
+          criteria: searchCriteriaOf(request, velexis ? undefined : amadeusRequestOf(row)),
+          summary,
+          currency,
+          resultCount: completed ? row.resultCount : 0,
+          highlights,
+          oneWayCombinations: Array.isArray(row.oneWayCombinations)
+            ? (row.oneWayCombinations as OneWayCombination[])
+            : [],
+          facets,
+          dictionaries: nameSet.dictionaries,
+          warnings: scope === "customer" && velexis ? [] : warningsOf(row.warnings),
+          retryAfterSeconds: row.status === "pending" ? PENDING_RETRY_SECONDS : null,
+          error: row.status === "failed" ? this.publicError(row.errorCode) : null,
+          createdAt: row.createdAt.toISOString(),
+          completedAt: completed ? row.updatedAt.toISOString() : null,
+          expiresAt: row.expiresAt.toISOString(),
+          ...(diagnostics === undefined ? {} : { diagnostics }),
+        };
+        if (firstPage !== undefined) {
+          search.offers = page?.map(nameSet.names, supply) ?? [];
+          search.page = { nextCursor: page?.nextCursor ?? null, limit: firstPage.limit };
+        }
+        return search;
+      },
     };
-    if (firstPage !== undefined) {
-      search.offers = page?.map(nameSet.names) ?? [];
-      search.page = { nextCursor: page?.nextCursor ?? null, limit: firstPage.limit };
-    }
-    return search;
   }
 
   /** The console diagnostics of a search: its latest Flight Offers Search call. */

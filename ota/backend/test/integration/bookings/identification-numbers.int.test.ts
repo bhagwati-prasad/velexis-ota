@@ -491,9 +491,14 @@ describe("the numbers of an order's forms of identification", () => {
 
     expect(refreshed.status).toBe(200);
     expectResponseToMatch("getBooking", refreshed);
-    const body = refreshed.body as { syncStatus: string; amadeus?: { order: unknown } };
+    const body = refreshed.body as { syncStatus: string; amadeus?: { order: unknown } | null };
     expect(body.syncStatus).toBe("refreshed");
-    expect(identificationNumbersOf(body.amadeus?.order)).toEqual(masked);
+    // OBE-150 (ruling T, class 2): the tenant's source is Velexis's, so the customer answer shows no order
+    // (Booking.amadeus is null) and no number in full; customerOrderOf's masking is unit-tested (bookings.mapper.test.ts).
+    expect(body.amadeus).toBeNull();
+    for (const number of all) {
+      expect(JSON.stringify(refreshed.body)).not.toContain(number);
+    }
     const copies = await storedCopies(booking.id);
     expect(copies.supplierRequests.map((row) => row.amadeus_api)).toEqual([
       "FlightCreateOrders",

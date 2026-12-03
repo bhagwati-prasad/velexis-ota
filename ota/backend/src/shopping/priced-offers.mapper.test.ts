@@ -820,11 +820,82 @@ describe("the priced offer answer", () => {
   };
   const context = {
     scope: "customer" as const,
+    velexisSource: false,
     now: new Date("2027-01-09T10:05:00Z"),
     parts,
     offers: [],
     dictionaries: { locations: {}, carriers: {}, aircraft: {}, currencies: {} },
   };
+
+  describe("for a source Velexis supplies [OBE-150]", () => {
+    // The supplier's warning, and one checked bag for the offer's segment and both travellers, so the catalogue has an
+    // option (its required `amadeus` mapping stays until OBE-185).
+    const withBags = {
+      ...response,
+      included: {
+        ...response.included,
+        bags: {
+          "1": {
+            quantity: 1,
+            weight: 23,
+            weightUnit: "KG",
+            name: "CHECKED_BAG",
+            price: { amount: "30.00", currencyCode: "EUR" },
+            bookableByItinerary: true,
+            segmentIds: ["3"],
+            travelerIds: ["1", "2"],
+          },
+        },
+      },
+      warnings: [{ code: 2, title: "PRICING CONFIRMED", detail: "Supplier detail." }],
+    };
+    const optionIds = Object.fromEntries(
+      ancillaryOptionKeys(withBags.included, [confirmed(payload)], "EUR", 2).map((key, index) => [
+        key,
+        `anc_${String(index).padStart(16, "0")}`,
+      ]),
+    );
+    const warned = {
+      ...withBags,
+      [SNAPSHOT_KEY]: { ...snapshot, include: ["bags", "detailed-fare-rules"], optionIds },
+    };
+    const priced: StoredPricedOffer = {
+      ...stored,
+      snapshot: snapshotOf(warned),
+      reply: readPricingReply(warned),
+    };
+
+    it("answers no amadeus member and no supplier warning in customer scope, the options keeping their mapping [OBE-150 AC1]", () => {
+      const answer = toPricedOffer(priced, { ...context, velexisSource: true });
+
+      expect(answer).not.toHaveProperty("amadeus");
+      expect(answer.warnings).toEqual([]);
+      expect(answer.fareRules?.warnings).toEqual([]);
+      expect(answer.ancillaryCatalogue?.warnings).toEqual([]);
+      expect(answer.ancillaryCatalogue?.checkedBags.length).toBeGreaterThan(0);
+      for (const option of answer.ancillaryCatalogue?.checkedBags ?? []) {
+        expect(option.amadeus).toBeDefined();
+      }
+    });
+
+    it("answers an own source as before: the amadeus member and the supplier's warnings [OBE-150 AC3]", () => {
+      const answer = toPricedOffer(priced, { ...context, velexisSource: false });
+      const warning = { code: 2, title: "PRICING CONFIRMED", detail: "Supplier detail." };
+
+      expect(answer.amadeus?.data.flightOffers).toHaveLength(1);
+      expect(answer.warnings).toEqual([warning]);
+      expect(answer.fareRules?.warnings).toEqual([warning]);
+      expect(answer.ancillaryCatalogue?.warnings).toEqual([warning]);
+    });
+
+    it("keeps the member and the warnings in console scope, which is OBE-152's [OBE-150]", () => {
+      const answer = toPricedOffer(priced, { ...context, scope: "console", velexisSource: true });
+
+      expect(answer.amadeus?.data.flightOffers).toEqual([payload]);
+      expect(answer.warnings).toHaveLength(1);
+      expect(answer.ancillaryCatalogue?.warnings).toHaveLength(1);
+    });
+  });
 
   it("answers the row's supply id in both scopes, and none for a row without one [OBE-148 AC1]", () => {
     const supplyId = "sup_0123456789ABCDEF";

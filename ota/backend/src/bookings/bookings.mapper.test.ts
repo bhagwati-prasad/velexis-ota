@@ -19,6 +19,7 @@ import {
   cancellationOf,
   cancelReasonParts,
   customerOrderOf,
+  customerTicketsOf,
   decodeListCursor,
   encodeListCursor,
   listFingerprint,
@@ -256,6 +257,30 @@ describe("the fare rules of a booking", () => {
     });
 
     expect(rules).toMatchObject({ available: false, rules: [], amadeus: [], summary: { source: "unknown" } });
+  });
+
+  it("leaves the amadeus member out for a source Velexis supplies, and keeps it for an own source [OBE-150 AC1, AC3]", () => {
+    const snapshot = snapshotWith(newDocumentNumber(), "4111111111111111");
+    const offer = (snapshot["flightOffers"] as JsonObject[])[0] as JsonObject;
+    const fareRules = (velexisSource: boolean | undefined) =>
+      toBookingFareRules({
+        booking: { id: "bkg_01JA4CG3S8W1Z4C7F0H3L6P9T2", currency: "EUR" },
+        stored: {
+          loadedAt: now.toISOString(),
+          types: ["refunds"],
+          offers: [{ flightOfferId: "2", fareRules: offer["fareRules"] }],
+        },
+        offers: snapshotOffersOf(snapshot, AMADEUS_SUPPLIER),
+        minorUnits: 2,
+        velexisSource,
+      });
+
+    const velexis = fareRules(true);
+    expect(velexis).not.toHaveProperty("amadeus");
+    const { amadeus, ...rest } = fareRules(false);
+    expect(amadeus).toHaveLength(1);
+    expect(velexis).toEqual(rest);
+    expect(fareRules(undefined).amadeus).toEqual(amadeus);
   });
 });
 
@@ -517,6 +542,113 @@ describe("toCustomerBooking supply members [OBE-148 AC1, AC2]", () => {
     const answer = toCustomerBooking(input({ ...booking, supplyId }, "console"));
     expect(answer.id).toBe(booking.id);
     expect(answer).not.toHaveProperty("supplyId");
+  });
+});
+
+describe("toCustomerBooking for a source Velexis supplies [OBE-150]", () => {
+  const order = {
+    order: { type: "flight-order", id: "eJzTd9cPNg" },
+  } as unknown as CustomerBookingInput["amadeus"];
+  const booking = {
+    id: "bkg_01JA4CG3S8W1Z4C7F0H3L6P9T4",
+    environment: "test",
+    reference: "VX7K2Q9P",
+    channel: "storefront",
+    customerId: null,
+    status: "confirmed",
+    supplier: AMADEUS_SUPPLIER,
+    supplyId: "sup_0123456789ABCDEF",
+    recordLocator: "QX8P4N",
+    lastTicketingDate: null,
+    ticketingDeadlineAt: null,
+    issuedAt: null,
+    tripType: "one_way",
+    ticketingStatus: "issued",
+    currency: "EUR",
+    netBaseAmount: "180.00",
+    netFeesAmount: "20.00",
+    markupAmount: "20.90",
+    feesAmount: "0.00",
+    cardFeeAmount: "0.00",
+    ancillariesAmount: "0.00",
+    taxesAmount: "20.00",
+    totalAmount: "220.90",
+    amountPaid: "220.90",
+    amountRefunded: "0.00",
+    metadata: {},
+    lastSyncedAt: null,
+    cancelledAt: null,
+    version: 1,
+    createdAt: at(-DAY),
+    updatedAt: at(-DAY),
+    confirmationHeld: false,
+  } as unknown as BookingRow;
+  const ticket = {
+    id: "tkt_01JA4CG3S8W1Z4C7F0H3L6P9T5",
+    documentType: "ETICKET",
+    documentNumber: "0571234567890",
+    status: "ISSUED",
+    amadeusTravelerId: "1",
+    segmentIds: ["1"],
+    issuedAt: at(-HOUR),
+  } as unknown as CustomerBookingInput["children"]["tickets"][number];
+  const input = (
+    scope: "customer" | "console",
+    velexisSource: boolean | undefined,
+  ): CustomerBookingInput => ({
+    booking,
+    children: {
+      travelers: [],
+      contacts: [],
+      segments: [],
+      tickets: [ticket],
+      remarks: [],
+      associatedRecords: [],
+    },
+    travelers: [],
+    payments: [],
+    policy: "issue_after_payment",
+    minorUnits: 2,
+    now,
+    allowedActions: {} as CustomerBookingInput["allowedActions"],
+    ancillaries: [],
+    refunds: [],
+    documents: [],
+    cancelledBy: null,
+    cancelReason: null,
+    cancellationFacts: {
+      cancelled: undefined,
+      state: { kind: "none" },
+      claimPending: false,
+      payments: new Map(),
+    },
+    scope,
+    amadeus: order,
+    fareConditions: null,
+    fareRules: null,
+    syncStatus: "fresh",
+    warnings: [],
+    velexisSource,
+  });
+
+  it("answers amadeus null in customer scope, and the order for an own source [OBE-150 AC1, AC3]", () => {
+    expect(toCustomerBooking(input("customer", true)).amadeus).toBeNull();
+    expect(toCustomerBooking(input("customer", false)).amadeus).toEqual(order);
+    expect(toCustomerBooking(input("customer", undefined)).amadeus).toEqual(order);
+  });
+
+  it("keeps the order in console scope, which is OBE-152's", () => {
+    expect(toCustomerBooking(input("console", true)).amadeus).toEqual(order);
+  });
+
+  it("answers tickets without an amadeus member for either kind of source [OBE-150 AC1]", () => {
+    for (const velexisSource of [true, false]) {
+      const answer = toCustomerBooking(input("customer", velexisSource));
+      expect(answer.tickets).toHaveLength(1);
+      expect(answer.tickets[0]).not.toHaveProperty("amadeus");
+    }
+    const tickets = customerTicketsOf([ticket], []);
+    expect(tickets[0]).not.toHaveProperty("amadeus");
   });
 });
 

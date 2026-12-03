@@ -7,6 +7,9 @@
 //
 // The stub answers its five-offer Madrid–Paris fixture for every search, and for every Branded Fares Upsell the three
 // fare families of its offer 2 (Iberia IB3436, net 98.47 EUR): BASIC 98.47, CLASSIC 126.47 and FLEXIBLE 189.47 EUR.
+// 2026-12-02 (OBE-150): flights.getOffer's full view, whose subject is the embedded Amadeus offer at selling amounts,
+// runs on the tenant's own connection (`onOwnConnection`, X-055) with every assertion: a customer answer of a source
+// Velexis supplies carries no `amadeus` member (ruling T, class 1).
 // Every answer is checked against the OTA document (`expectResponseToMatch`).
 import { randomBytes } from "node:crypto";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
@@ -29,8 +32,10 @@ import {
 } from "@velexis/testing";
 import { startAmadeusStub, stubScenario, type AmadeusStub } from "@velexis/testing/amadeus";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
+import { setAmadeusConnection, type AmadeusConnectionWriter } from "../../helpers/amadeus-connection";
+import { ConnectionResolver } from "../../../src/supply/adapters/amadeus/connection-resolver";
 import { newId } from "../../../src/common/ids";
 import { Money } from "../../../src/pricing/pricing.types";
 import { seedDefaultMarkupRule } from "../../../src/provisioning/seeds/markup-rules.seed";
@@ -71,6 +76,54 @@ let accountId: string;
 let alphaSk: string;
 let alphaConsole: string;
 let betaSk: string;
+let alphaId: string;
+/** The stub's credentials, which a tenant's own connection uses too (X-055). */
+let ownCredentials: { readonly clientId: string; readonly clientSecret: string };
+
+/**
+ * Runs `run` with the tenant on its own Amadeus credentials (X-055), then puts the Velexis connection back, each switch
+ * waited for until the API serves it: the embedded Amadeus offer is answered in customer scope for an own source only
+ * (OBE-150; ruling T, class 1, every assertion kept).
+ */
+async function onOwnConnection<T>(tenantId: string, run: () => Promise<T>): Promise<T> {
+  const row = await migrator
+    .selectFrom("platform.supplier_connections")
+    .select("office_ids")
+    .where("tenant_id", "=", tenantId)
+    .where("environment", "=", "test")
+    .executeTakeFirstOrThrow();
+  const office = row.office_ids[0];
+  if (office === undefined) {
+    throw new Error("the tenant's connection has no office");
+  }
+  const writer: AmadeusConnectionWriter = { migrator, publisher: redis.client, keys };
+  const resolver = api.app.get(ConnectionResolver, { strict: false });
+  const serves = (source: "velexis" | "tenant") =>
+    vi.waitFor(
+      async () => {
+        expect((await resolver.resolve(tenantId, "test")).credentialSource).toBe(source);
+      },
+      { timeout: 5000, interval: 20 },
+    );
+  await setAmadeusConnection(writer, {
+    tenantId,
+    source: "tenant",
+    officeIds: [office],
+    own: { baseUrl: stub.url, ...ownCredentials },
+  });
+  await serves("tenant");
+  try {
+    return await run();
+  } finally {
+    await setAmadeusConnection(writer, {
+      tenantId,
+      source: "velexis",
+      amadeusAccountId: accountId,
+      officeIds: [office],
+    });
+    await serves("velexis");
+  }
+}
 
 /** Inserts the Velexis test Amadeus account with `secret` encrypted as the platform encrypts it. */
 async function insertAccount(clientId: string, secret: string): Promise<string> {
@@ -294,7 +347,7 @@ beforeAll(async () => {
   const clientId = `velexis-test-${randomBytes(4).toString("hex")}`;
   const secret = randomBytes(24).toString("base64url");
   accountId = await insertAccount(clientId, secret);
-  const alphaId = await insertTenant("alpha");
+  alphaId = await insertTenant("alpha");
   const betaId = await insertTenant("beta");
   alphaSk = await issueKey(alphaId);
   alphaConsole = await issueKey(alphaId, ["console:automation", "queues:read"]);
@@ -318,6 +371,7 @@ beforeAll(async () => {
       .execute();
   });
   stub = await startAmadeusStub({ credentials: { clientId, clientSecret: secret } });
+  ownCredentials = { clientId, clientSecret: secret };
   api = await createTestApp({ database: db, redis, env: { AMADEUS_BASE_URL_TEST: stub.url } });
 }, OPENAPI_SETUP_TIMEOUT_MS);
 
@@ -337,39 +391,40 @@ beforeEach(async () => {
 });
 
 describe("flights.getOffer", () => {
-  it("answers the stored offer in the full view with selling prices only in customer scope", async () => {
-    const { searchId, offerId } = await baseOffer();
-    stub.clearRequests();
+  it("answers the stored offer in the full view with selling prices only in customer scope", () =>
+    onOwnConnection(alphaId, async () => {
+      const { searchId, offerId } = await baseOffer();
+      stub.clearRequests();
 
-    const res = await getOffer(alphaSk, offerId);
+      const res = await getOffer(alphaSk, offerId);
 
-    expect(res.status).toBe(200);
-    expectResponseToMatch("getFlightOffer", res);
-    expect(res.headers["cache-control"]).toBe("no-store");
-    const offer = res.body as OfferBody;
-    expect(offer).toMatchObject({
-      id: offerId,
-      searchId,
-      origin: "search",
-      baseOfferId: null,
-      upsellId: null,
-    });
-    expect(offer.price.total.amount).toBe(sellingOf(BASE_NET));
-    // The full view: the Amadeus offer rewritten to selling amounts, the traveller pricings and the dictionaries.
-    expect(offer.amadeus?.price.grandTotal).toBe(sellingOf(BASE_NET));
-    expect(offer.travelerPricings).toHaveLength(1);
-    expect(res.body).toHaveProperty("dictionaries.locations.ORY.countryName", "France");
-    expect(res.body).toHaveProperty("dictionaries.carriers.IB.name");
-    expect(netKeys(res.body)).toEqual([]);
-    expect(strings(res.body)).not.toContain(BASE_NET);
-    expect(res.body).not.toHaveProperty("markup");
-    // Read from PostgreSQL only: no Amadeus call.
-    expect(stub.requests()).toEqual([]);
+      expect(res.status).toBe(200);
+      expectResponseToMatch("getFlightOffer", res);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      const offer = res.body as OfferBody;
+      expect(offer).toMatchObject({
+        id: offerId,
+        searchId,
+        origin: "search",
+        baseOfferId: null,
+        upsellId: null,
+      });
+      expect(offer.price.total.amount).toBe(sellingOf(BASE_NET));
+      // The full view: the Amadeus offer rewritten to selling amounts, the traveller pricings and the dictionaries.
+      expect(offer.amadeus?.price.grandTotal).toBe(sellingOf(BASE_NET));
+      expect(offer.travelerPricings).toHaveLength(1);
+      expect(res.body).toHaveProperty("dictionaries.locations.ORY.countryName", "France");
+      expect(res.body).toHaveProperty("dictionaries.carriers.IB.name");
+      expect(netKeys(res.body)).toEqual([]);
+      expect(strings(res.body)).not.toContain(BASE_NET);
+      expect(res.body).not.toHaveProperty("markup");
+      // Read from PostgreSQL only: no Amadeus call.
+      expect(stub.requests()).toEqual([]);
 
-    const german = await getOffer(alphaSk, offerId, { "Accept-Language": "de" });
-    expectResponseToMatch("getFlightOffer", german);
-    expect(german.body).toHaveProperty("dictionaries.locations.ORY.countryName", "Frankreich");
-  });
+      const german = await getOffer(alphaSk, offerId, { "Accept-Language": "de" });
+      expectResponseToMatch("getFlightOffer", german);
+      expect(german.body).toHaveProperty("dictionaries.locations.ORY.countryName", "Frankreich");
+    }));
 
   it("gives console scope the verbatim Amadeus offer, the net price and the markup", async () => {
     const { offerId } = await baseOffer();

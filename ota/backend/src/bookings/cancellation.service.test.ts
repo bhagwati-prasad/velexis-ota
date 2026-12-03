@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { FakeAdapter } from "../../test/supply/fake-adapter";
 import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import type { PaymentRow } from "../payments/payments.repository";
+import { ORDER_NOT_FOUND_WARNING, type RefreshOutcome } from "./booking-sync.service";
 import type { BookingChildren, BookingRow } from "./bookings.repository";
 import { localDayOf } from "./cancellation-mode";
 import { SupplyEngine } from "../supply/engine";
@@ -35,6 +36,7 @@ import {
   quoteValid,
   REFUND_NOT_AVAILABLE_MESSAGE,
   refundReasonOf,
+  REQUEST_ONLY_WARNING,
   requestAlertsStaff,
   retryAfterOf,
   selfServiceCancellationOf,
@@ -634,7 +636,13 @@ describe("a cancellation through the engine [OBE-136]", () => {
 
   type Ticketing = "unticketed" | "ticketed today" | "ticketed yesterday";
 
-  function staffHarness(servicing: ServicingCapability, ticketing: Ticketing, supplier?: string) {
+  function staffHarness(
+    servicing: ServicingCapability,
+    ticketing: Ticketing,
+    supplier?: string,
+    // OBE-150: the booking's supply id and the refresh's outcome (by default refreshed, without warnings).
+    extra: { readonly supplyId?: string; readonly outcome?: RefreshOutcome } = {},
+  ) {
     const fake = new FakeAdapter({ capabilities: { servicing } });
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), setContext: vi.fn() };
     const engine = new SupplyEngine(
@@ -658,6 +666,7 @@ describe("a cancellation through the engine [OBE-136]", () => {
       ticketingStatus: ticketed ? "issued" : "pending",
       version: 3,
       supplier: supplier ?? fake.supplier,
+      ...(extra.supplyId === undefined ? {} : { supplyId: extra.supplyId }),
       supplierOrderRef: "fake-order-1",
       amadeusOrderId: null,
       ownerOfficeId: null,
@@ -715,7 +724,9 @@ describe("a cancellation through the engine [OBE-136]", () => {
       {} as never,
       {} as never,
       recorder as never,
-      { refresh: vi.fn(() => Promise.resolve({ kind: "refreshed", warnings: [] })) } as never,
+      {
+        refresh: vi.fn(() => Promise.resolve(extra.outcome ?? { kind: "refreshed", warnings: [] })),
+      } as never,
       engine,
       { require: () => TENANT, requestId: () => "req_1" } as never,
       { require: vi.fn() } as never,
@@ -871,6 +882,59 @@ describe("a cancellation through the engine [OBE-136]", () => {
     }
     // A supplier without an adapter has no declaration: a request.
     expect((await staffHarness(BY_API, "unticketed", "fake-gone").quote()).mode).toBe("request_only");
+  });
+
+  it("[OBE-150] leaves the supplier's warnings out of the quote of a booking of a source Velexis supplies, nothing else", async () => {
+    // The registry reads of OBE-148's helper: the booking's supply id names a source of the fake's supplier in the
+    // request's environment, Velexis's (no tenant) or the OTA's own.
+    const SUPPLY_ID = "sup_01JA4CG3S8W1Z4C7F0H3M6P9T2";
+    const readsOf = (supplier: string, credentialSource: "velexis" | "tenant") => ({
+      supplySourceOfId: vi.fn((supplyId: string) =>
+        Promise.resolve({ supplyId, supplySourceId: "ssr_1", current: true }),
+      ),
+      supplySource: vi.fn(() =>
+        Promise.resolve({
+          id: "ssr_1",
+          supplier,
+          environment: "test",
+          credentialSource,
+          tenantId: credentialSource === "velexis" ? null : TENANT_ID,
+          salesStop: null,
+          supplyId: SUPPLY_ID,
+          supplierAccountId: null,
+        }),
+      ),
+    });
+    const supplierWarning = { title: "FARE RULES UPDATED", detail: "The refund conditions were read again." };
+    const refreshed: RefreshOutcome = { kind: "refreshed", warnings: [supplierWarning] };
+    const quoteOf = async (
+      credentialSource: "velexis" | "tenant",
+      extra: { readonly supplyId?: string; readonly outcome?: RefreshOutcome },
+    ) => {
+      // A ticket of an earlier day: a request, so our own warning is in every quote.
+      const h = staffHarness(BY_API, "ticketed yesterday", undefined, extra);
+      const reads = readsOf(h.fake.supplier, credentialSource);
+      Object.assign(h.service, { platform: reads });
+      return { quote: await h.quote(), reads };
+    };
+
+    // Velexis's source: the supplier's warning is left out, ours stays.
+    const velexis = await quoteOf("velexis", { supplyId: SUPPLY_ID, outcome: refreshed });
+    expect(velexis.quote.warnings).toEqual([REQUEST_ONLY_WARNING]);
+    expect(velexis.reads.supplySourceOfId).toHaveBeenCalledWith(SUPPLY_ID);
+    // The OTA's own source, and a booking without a supply id: answered as before, the supplier's warning first.
+    const own = await quoteOf("tenant", { supplyId: SUPPLY_ID, outcome: refreshed });
+    expect(own.quote.warnings).toEqual([supplierWarning, REQUEST_ONLY_WARNING]);
+    const unknown = await quoteOf("velexis", { outcome: refreshed });
+    expect(unknown.quote.warnings).toEqual([supplierWarning, REQUEST_ONLY_WARNING]);
+    expect(unknown.reads.supplySourceOfId).not.toHaveBeenCalled();
+    // No warning of the supplier: nothing is looked up; the order not found is ours and stays for Velexis's source.
+    const quiet = await quoteOf("velexis", { supplyId: SUPPLY_ID });
+    expect(quiet.quote.warnings).toEqual([REQUEST_ONLY_WARNING]);
+    expect(quiet.reads.supplySourceOfId).not.toHaveBeenCalled();
+    const gone = await quoteOf("velexis", { supplyId: SUPPLY_ID, outcome: { kind: "not_found" } });
+    expect(gone.quote.warnings).toEqual([ORDER_NOT_FOUND_WARNING, REQUEST_ONLY_WARNING]);
+    expect(gone.reads.supplySourceOfId).not.toHaveBeenCalled();
   });
 
   it("releases the claim and lets the error go on when the engine throws (a defect of the adapter)", async () => {

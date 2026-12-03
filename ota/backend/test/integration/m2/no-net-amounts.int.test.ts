@@ -15,6 +15,10 @@
 // offer at its selling price. The console answers are the walk's positive control: they hold all of it. The API runs on
 // a pool of ONE connection (the pool-of-one run of db README §5).
 //
+// 2026-12-02 (OBE-150): the five flows run on each tenant's own credentials (X-055), since a customer answer of a source
+// Velexis supplies carries no embedded Amadeus offer; the pool of one also shows that the answers ask OBE-148's helper
+// after their tenant transaction (velexis-supply.ts), as an own source's rows are looked up too.
+//
 // Every answer is checked against the OTA document (`expectResponseToMatch`).
 import { randomBytes } from "node:crypto";
 import { otaOperations, type OtaOperationId } from "@velexis/api-types/operations";
@@ -541,7 +545,10 @@ beforeAll(async () => {
 beforeAll(async () => {
   for (const tenant of TENANTS) {
     for (const mode of tenant.modes) {
-      flows.push(await shop(tenant, mode));
+      // On the tenant's own credentials (X-055): the walk's subject includes the embedded Amadeus offers, which a
+      // customer answer of a source Velexis supplies no longer carries (OBE-150; ruling T, class 1, every assertion
+      // kept). customer-scope-velexis.int.test.ts walks the Velexis source's customer answers.
+      flows.push(await onOwnConnection(tenant.id, tenant.office, () => shop(tenant, mode)));
     }
     const stored = await storedOf(tenant);
     netAmounts.set(tenant, stored.nets);

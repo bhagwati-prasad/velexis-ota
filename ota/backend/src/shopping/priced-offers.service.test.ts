@@ -270,6 +270,9 @@ function harness(
           names: { location: () => undefined, carrierName: () => null, aircraftName: () => null },
           dictionaries: { locations: {}, carriers: {}, aircraft: {}, currencies: {} },
         }),
+      // OBE-150: every row's source is the OTA's own here, so the answers are built as before.
+      finish: (draft: { finish: (supply: unknown) => unknown }) =>
+        Promise.resolve(draft.finish({ isVelexis: () => false })),
     } as never,
     { loadActiveRules: () => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] }) } as never,
     engine,
