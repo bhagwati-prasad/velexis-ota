@@ -1,5 +1,5 @@
 {
-  "description": "The PKFare fixture set of X-057 (plan G1-03): one entry per recorded file under fixtures/, and one entry per item of the set that the sandbox run could not produce, with its reason. The facts are rows of ota/docs/suppliers/pkfare-facts.md; each row a fixture entry names cites that file. Read fixtures/README.md. Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the field names of this file and the names of the entries.",
+  "description": "The PKFare fixture set of X-057 (plan G1-03): one entry per recorded file under fixtures/, and one entry per item of the set that the sandbox run could not produce, with its reason. The facts are rows of ota/docs/suppliers/pkfare-facts.md; each row a fixture entry names cites that file. Read fixtures/README.md. Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the field names of this file and the names of the entries. 2026-12-02: accepted with the owner's go for wave 80.",
   "versionSet": "The recorder's default, the newest published set (PKF-123; tools/pkfare-stub/src/record.ts). Which set Velexis certifies on is ADR-0030 question 21 (46a), open (PKF-124, assumed); another answer means recording again.",
   "fixtures": [
     {

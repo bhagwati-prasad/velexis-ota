@@ -559,7 +559,7 @@ const GENERATED_ID = /\b([a-z]{2,4})_[0-9A-HJKMNP-TV-Z]{26}\b/g;
 /**
  * A supply id: `sup_` and 16 base32 characters, new at each set-up (X-075's `newSupplyId`), numbered as the ULIDs are
  * (OBE-148). Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may
- * change it: the placeholder `<sup-n>`.
+ * change it: the placeholder `<sup-n>`. 2026-12-02: accepted with the owner's go for wave 80.
  */
 const SUPPLY_ID = /\bsup_[0-9A-HJKMNP-TV-Z]{16}\b/g;
 /** An ISO 8601 date-time with a time zone: created, updated and expiry times, never a fixture's local times. */

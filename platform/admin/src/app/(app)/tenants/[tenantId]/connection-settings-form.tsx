@@ -31,7 +31,7 @@ import { CONNECTION_SETTINGS_STRINGS as S, TENANT_ACTION_STRINGS as A } from "@/
  * are the values the page computed on the server from the connection, the offices and the version: nothing else of the
  * answer reaches the browser. The read-only state, the focus rules, the reset to the page's values on a new version and
  * the names of this form are Proposed (lead), made after the owner's go for wave 79 and named in the wave's report,
- * where the owner may change it.
+ * where the owner may change it. 2026-12-02: accepted with the owner's go for wave 80.
  */
 
 type TenantStatus = components["schemas"]["TenantStatus"];

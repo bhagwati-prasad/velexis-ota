@@ -7,6 +7,8 @@
 // PBE-088 the folder also holds the reader of Velexis's supply rules (velexis-rules.reader.ts), its one part that reads.
 // 2026-12-02 (wave-79 records): since OBE-190 the supplier selection (supplier-selection.ts) is the first handler that
 // applies them: the API's engine binds it at the pre-action point of Search; the handlers of OBE-191 to OBE-193 follow.
+// 2026-12-03 (wave-80 records): since OBE-191 the carrier rules (carrier-rules.ts) apply `block_carrier` at the
+// post-action points of Search and of Price, after the selection; OBE-192 and OBE-193 follow.
 //
 //   Effect           Fits the hook  Its values
 //   exclude_source   pre-action     none: it removes the source the conditions match (OBE-190)

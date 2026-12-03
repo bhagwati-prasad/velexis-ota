@@ -1856,7 +1856,7 @@ export const SUPPLY_ID_STRINGS = Object.freeze({
 // are those of the portal's settings form (`AMADEUS_SETTINGS_STRINGS` of platform/frontend, PFE-018), without the office
 // defaults. The panel's title and intro, the notes without an office and while the OTA is not active, the outcome and
 // the refusals are Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the
-// owner may change it.
+// owner may change it. 2026-12-02: accepted with the owner's go for wave 80.
 
 /** The settings form of one Velexis Amadeus connection on `/tenants/[tenantId]` (README §2; PAD-025). */
 export const CONNECTION_SETTINGS_STRINGS = Object.freeze({

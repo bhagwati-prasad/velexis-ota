@@ -85,7 +85,7 @@ The version set is the recorder's default, the newest published set (PKF-123). W
 | `fixtures[]` | One entry per file: `file` (below this folder), `operation`, `case` (the state or case), `date` (the fixture's own `fixture.date`), `entry` (the entry of the set it records, or `null` for a case outside the set, such as a refusal) and `facts` (the ids of the rows of the facts file that cite the file) |
 | `missing[]` | One entry per entry of the set that has no fixture: `entry`, `operation` (`null` when there is no API operation), `case`, `reason` and `facts` (the rows the reason rests on) |
 
-The entries of the set are those of X-057's step 3, as its note of 2026-12-02 amends it, with one entry per OrderDetail state of PKF-065, and the cases the lead planned for the run of 2026-12-02 (three more Shopping requests, Ticketing of the unpaid order and the refusal B041 of CancelOrder). Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the manifest's fields, the names of its entries, and the scan's rules below.
+The entries of the set are those of X-057's step 3, as its note of 2026-12-02 amends it, with one entry per OrderDetail state of PKF-065, and the cases the lead planned for the run of 2026-12-02 (three more Shopping requests, Ticketing of the unpaid order and the refusal B041 of CancelOrder). Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the manifest's fields, the names of its entries, and the scan's rules below. 2026-12-02: accepted with the owner's go for wave 80.
 
 ## The tests
 

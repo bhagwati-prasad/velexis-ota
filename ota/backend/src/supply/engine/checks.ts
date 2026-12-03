@@ -112,7 +112,7 @@ function copy(value: unknown, seen: Map<object, unknown>): unknown {
  * What the engine keeps of a pre-action result of Search: the sources kept, and the reasons of removed ones (OBE-190).
  * Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it:
  * the name `KeptSources`, and a `reasons` member that names a source twice, a kept one or one not given as outside the
- * row.
+ * row. 2026-12-02: accepted with the owner's go for wave 80.
  */
 export interface KeptSources {
   readonly sources: readonly HookSource[];

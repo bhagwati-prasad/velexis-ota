@@ -8,7 +8,8 @@
 // keep the id they were written with, and its label still resolves. The booking row is written inline into the
 // tenant's schema with the priced offer's source, as the orchestrator's claim writes it (OBE-147); a full checkout is
 // the subject of the checkout files. Proposed (lead), made after the owner's go for wave 79 and named in the wave's
-// report, where the owner may change it: this file's scenarios and its inline booking row.
+// report, where the owner may change it: this file's scenarios and its inline booking row. 2026-12-02: accepted with
+// the owner's go for wave 80.
 import { randomBytes, randomUUID } from "node:crypto";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
 import {

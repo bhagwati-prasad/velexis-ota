@@ -42,7 +42,8 @@
 // `flight_search_sources` row keeps as its skip reason in place of the engine's `pre_action`. A reason is checked
 // against its pattern (checks.ts), so no other text, and never a rule's content, reaches the row. Proposed (lead), made
 // after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the member `reasons`,
-// `HookSkip`, `PreActionSkipReason` and `PRE_ACTION_SKIP_REASON`, and the text `rule:<id>@<version>`.
+// `HookSkip`, `PreActionSkipReason` and `PRE_ACTION_SKIP_REASON`, and the text `rule:<id>@<version>`. 2026-12-02:
+// accepted with the owner's go for wave 80.
 //
 // 2026-12-02 (OBE-191): the second handler is bound. `SupplyEngineModule` binds the carrier rules of
 // src/supply/rules/carrier-rules.ts after the supplier selection, at the post-action points of Search (it drops the

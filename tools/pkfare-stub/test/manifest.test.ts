@@ -6,6 +6,7 @@
 //
 // Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change
 // it: the manifest's fields (MANIFEST_FIELDS and the two entry types below) and the names of the entries (SET).
+// 2026-12-02: accepted with the owner's go for wave 80.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";

@@ -45,8 +45,10 @@ ota/backend/
 │       │                                        the table booking_supplier_orders (OBE-168)
 │       ├── 0012_add_supplier_request_supply_id.sql
 │       │                                        supplier_requests.supply_id, the source of each supplier call (OBE-149)
-│       └── 0013_allow_pkfare_supplier_requests.sql
-│                                                PKFare rows in supplier_requests, supplier_operation (OBE-159)
+│       ├── 0013_allow_pkfare_supplier_requests.sql
+│       │                                        PKFare rows in supplier_requests, supplier_operation (OBE-159)
+│       └── 0014_allow_offer_content_types.sql
+│                                                flight_offers.source as a content type, with LCC and OTHER (OBE-153)
 ├── scripts/
 │   └── amadeus-types.mjs                        `amadeus:types`: src/supply/adapters/amadeus/generated/ from
 │                                                docs/amadeus-api/ (OBE-017)
@@ -135,8 +137,22 @@ ota/backend/
 │   │                               supply-label.ts (plain functions: the console's supply label, "Velexis" or the own
 │   │                               source's supplier) and supply-label.interceptor.ts (SupplyLabelInterceptor, which
 │   │                               adds supplyLabel to console answers after the tenant transaction), OBE-148.
+│   │                               2026-12-03 (wave-80 records): adapters/ gains pkfare/ (pkfare.client.ts, PkfareClient,
+│   │                               every PKFare call signed, guarded, timed out and logged redacted; signature.ts and
+│   │                               limits.ts; OBE-159), and registry/supply-host-guard.ts gains SupplierHostResolver (the
+│   │                               guarded host of a target, OBE-159); no module provides SupplierHostResolver or binds
+│   │                               PkfareClient yet (OBE-160); registry/ gains content-type.ts (the content type a
+│   │                               Velexis source stores: velexisContentTypeOf, contentTypeOf, withContentType,
+│   │                               sourceOwnersOf, OBE-153); rules/ gains shared-facts.ts (velexisSupplyIdOf, moved
+│   │                               from supplier-selection.ts, calendarDate and SourceOwnerReads) and carrier-rules.ts
+│   │                               (CarrierRules: Velexis's rules with the effect block_carrier at the post-action point
+│   │                               of Search and of Price, which SupplyEngineModule binds after the supplier selection),
+│   │                               OBE-191.
 │   ├── pricing/                    markup and fee engine (pure), card fees
 │   ├── shopping/                   search, results, offers, upsell, pricing, ancillaries, fare rules, offers-purge.processor.ts
+│   │                               2026-12-03 (wave-80 records): velexis-supply.ts (velexisSupplyOf, whether the source
+│   │                               of each row is Velexis's, read once after the tenant transaction, and finishDraft,
+│   │                               the answer of the draft a transaction returns, OBE-150)
 │   ├── checkout/                   checkout aggregate, travellers (encryption), contacts, ancillaries, remarks,
 │   │                               checkout-expiry.processor.ts (checkouts.expire)
 │   ├── payments/                   payment-gateway.ts, payments controller/service/repository, card-fees.ts,
@@ -149,12 +165,18 @@ ota/backend/
 │   │                               sync-schedule.ts, staff-alerts.ts, identifications.ts; supplier-orders.repository.ts
 │   │                               (booking_supplier_orders, OBE-168, 2026-11-30); paid-unticketed-watch.processor.ts
 │   │                               (supply.paid_unticketed_watch, the watch of open cases, OBE-175, 2026-12-01)
+│   │                               2026-12-03 (wave-80 records): record-locators.ts (the record locators a booking's
+│   │                               source shows, each of the kind airline or supplier, and the source read before the
+│   │                               tenant transaction, OBE-154) and supply-events.producer.ts (supply.case_opened to
+│   │                               the platform after the commit that opens a case, OBE-176)
 │   ├── documents/                  renderers/ (pdfmake: itinerary, e-ticket receipt), fonts/ (Roboto, OFL), documents.processor.ts
 │   │                               (requests, rendering, ota-documents), documents.repository.ts; documents.controller.ts,
 │   │                               files.controller.ts, document-downloads.service.ts, signed-url.ts (the downloads)
 │   ├── notifications/              outbox service, notifications.processor.ts, mailer.gateway.ts, templates/<key>.{subject,html,txt}.hbs
 │   ├── console/                    staff-actions.writer.ts (the staff_actions audit), bookings, imports, queues
 │   │                               (queue-poller.processor.ts), customers, supplier log, raw Amadeus (read), payments
+│   │                               2026-12-03 (wave-80 records): open-cases.controller.ts and open-cases.service.ts
+│   │                               (consoleListOpenCases, the console's list of open cases, OBE-176)
 │   ├── settings/                   markup rules, fee rules, storefront settings, pages, assets upload, notification templates;
 │   │                               depends on storefront/ (its repository and mapper), never the reverse
 │   ├── support/                    the support interface (OBE-196): redeemSupportHandoff (support.controller.ts,
@@ -681,8 +703,8 @@ Any difference fails the test, and the test never writes a golden file by itself
 **The golden baseline of the booking calls** (OBE-124; [multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) §4.2 "Proof" and the exit of P3). `test/integration/supply/golden-booking.int.test.ts` records what the seven booking calls send to Amadeus today: Flight Create Orders, Flight Order Issue, Flight Order Management GET, DELETE and PATCH, Queue List and the read by reference. It runs the scenarios of the nine files of `test/integration/bookings/` that reach one of them, in-process with their set-up: the API and the worker on the template clone, the stub (also the account's base URL, for the worker), the fake Stripe API, and the worker's jobs added or promoted as those files do. Every booking is made as `complete-stripe.int.test.ts` makes it (search, price, guest checkout with its traveller, contact and special request, a card payment confirmed on the fake, `checkout.complete`); the states the other files seed are then set on it. The traveller, the contact and the flight are fixed values (the flight on a fixed day far ahead). Each scenario has one file under `test/supply/golden/booking/<group>/<scenario>.json` (40 files in seven groups: `complete`, `reconcile`, `ticketing`, `sync`, `refresh`, `update`, `cancel`), with:
 
 - the API requests the scenario sends (caller, never a key or a token, method, path, stub scenario and body) and the worker jobs it runs, never an answer (the lead's ruling S17);
-- every Amadeus request the API and the worker send: method, path, query and body, read by the same kind of spy on `globalThis.fetch` as the shopping baseline, without the token request or any header. A document number keeps its last 4 characters and the forms of payment are written as the call log's redactor leaves them, so an order paid by airline card is recorded as the call log stores it, never as sent. A document number keeps its last 4 characters only when it is one of the test's synthetic numbers, sent unchanged, so the whole number is still compared; any other number is written as a marker with its last 4 characters (Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it);
-- the `supplier_requests` rows the scenario wrote, on the columns of the shopping baseline and `supply_id` (Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it).
+- every Amadeus request the API and the worker send: method, path, query and body, read by the same kind of spy on `globalThis.fetch` as the shopping baseline, without the token request or any header. A document number keeps its last 4 characters and the forms of payment are written as the call log's redactor leaves them, so an order paid by airline card is recorded as the call log stores it, never as sent. A document number keeps its last 4 characters only when it is one of the test's synthetic numbers, sent unchanged, so the whole number is still compared; any other number is written as a marker with its last 4 characters (Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it; 2026-12-02: accepted with the owner's go for wave 80);
+- the `supplier_requests` rows the scenario wrote, on the columns of the shopping baseline and `supply_id` (Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it; 2026-12-02: accepted with the owner's go for wave 80).
 
 Placeholders replace what differs from run to run, and only that: generated ids, supply ids, the stub's order ids, record locators and ticket numbers, the booking reference (also inside the remark `VELEXIS <reference>`), times of the run (a date of the run's days, or a time with a time zone), durations and request ids; the placeholders and the printing are the test's own copy. Before it compares, the test fails when a golden text would hold a card number, a security code, a token (the token request, a bearer token, a booking token of the run), a credential of the set-up or an unmasked document number. The reconcile scenarios run first and a scenario's leftover delayed jobs are removed after it, so a reconciliation scan sees only its own booking. The header of the test file lists which golden file or files hold the requests of each scenario of the nine files that reaches one of the seven calls; scenarios that send the same requests share a file, and a scenario whose calls are those of two files names both. Record it again with `pnpm --filter @velexis/ota-backend test:int golden-booking -u`, which CI never does; a golden file changes only in a task whose block names the difference.
 

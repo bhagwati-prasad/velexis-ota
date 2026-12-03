@@ -1326,6 +1326,7 @@ const CONNECTION_SETTINGS_FAILURES: FailureMessages = {
  * A success revalidates the tenant's page, which then shows the stored values, and answers the new version; the state
  * holds nothing else of the answer. The state's shape, the types' names and the wording of the refusals are Proposed
  * (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it.
+ * 2026-12-02: accepted with the owner's go for wave 80.
  */
 export async function saveConnectionSettings(
   previous: ConnectionSettingsState,

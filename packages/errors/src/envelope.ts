@@ -27,6 +27,8 @@ export interface ErrorEnvelopeOptions {
   /**
    * True only for a request in console scope (OTA staff and secret keys): then `supplier`, the raw Amadeus
    * error, is part of the body. Customer scope never sees it (conventions §6).
+   * 2026-12-03 (wave-80 records, OBE-151): the OTA backend attaches the issue to an error only for an OTA's own
+   * source, so console scope sees it for an OTA's own source only.
    */
   readonly exposeSupplier: boolean;
 }

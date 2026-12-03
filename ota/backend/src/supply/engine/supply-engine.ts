@@ -235,7 +235,7 @@
 // search whose every source is removed calls none and answers `424 SUPPLIER_NOT_CONFIGURED` (`searchFailureOf`, as
 // OBE-115 has it). Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the
 // owner may change it: the reasons of the pre-action point carried in `searchPreAction`'s answer, and the reason in
-// place of `pre_action` only for a source the handler names.
+// place of `pre_action` only for a source the handler names. 2026-12-02: accepted with the owner's go for wave 80.
 //
 // The carrier rules at the post-action points of Search and Price (OBE-191; plan §4.3, plan key E8-05): the API's
 // engine binds a second handler, the carrier rules of Velexis's rules (src/supply/rules/carrier-rules.ts), after the

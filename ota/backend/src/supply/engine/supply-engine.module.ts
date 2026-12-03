@@ -33,7 +33,7 @@
 // each its own bindings. The supply module's providers and exports stay as they were. Proposed (lead), made after the
 // owner's go for wave 79 and named in the wave's report, where the owner may change it: the bindings as a factory of
 // the handler's `binding` (`apiHookBindings`), the reader and the handler provided here (unexported), and the import of
-// `TenancyModule.forApi()` here rather than in the supply module.
+// `TenancyModule.forApi()` here rather than in the supply module. 2026-12-02: accepted with the owner's go for wave 80.
 //
 // 2026-12-02 (OBE-191): the API's module binds the carrier rules (src/supply/rules/carrier-rules.ts) after the
 // supplier selection, at the post-action points of Search and of Price, in plan §4.3's fixed order, and provides the

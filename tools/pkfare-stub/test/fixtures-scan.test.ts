@@ -15,7 +15,8 @@
 // - `email`: an e-mail address outside example.com (a traveller's contact).
 //
 // Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change
-// it: the rule names, the e-mail rule, and the ids exempt from `key-or-signature` (OPAQUE_ID_KEYS below).
+// it: the rule names, the e-mail rule, and the ids exempt from `key-or-signature` (OPAQUE_ID_KEYS below). 2026-12-02:
+// accepted with the owner's go for wave 80.
 import { createHash, createHmac } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

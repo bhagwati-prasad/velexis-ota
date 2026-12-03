@@ -26,7 +26,10 @@
 // does. Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change
 // it: the file and function names, `VELEXIS_SUPPLY_LABEL`, the label added after the transaction by an interceptor on
 // the shopping and console controllers, the answer-time lookup without the row's supplier, and the own source's label
-// as the source row's `supplier`.
+// as the source row's `supplier`. 2026-12-02: accepted with the owner's go for wave 80.
+// 2026-12-03 (wave-80 records): since the merges of wave 80 `supplySourceLabelOf` is called with a row's supplier:
+// shopping/velexis-supply.ts (OBE-150; OBE-154's bookings/record-locators.ts uses it), content-type.ts and
+// shopping/upsell.service.ts (OBE-153) and bookings/supply-events.producer.ts (OBE-176).
 
 import type { PlatformSupplyIdSource, PlatformSupplySource } from "../../tenancy/platform-read.types";
 

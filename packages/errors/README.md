@@ -48,7 +48,7 @@ response.status(status).json(body);  // { error: { code, message, status, reques
 - **An `AppError`** gives its catalogue status and `{ code, message, status, requestId }`, plus:
   - `details`, when it has them (copied);
   - `fieldErrors`, only for a code of `FIELD_ERROR_CODES`, and with only `path`, `code` and `message`;
-  - `supplier`, only when `exposeSupplier` is true (console scope), and with only the fields of the `SupplierIssue` schema that have its types (a `status` or `code` that is not an integer is left out).
+  - `supplier`, only when `exposeSupplier` is true (console scope), and with only the fields of the `SupplierIssue` schema that have its types (a `status` or `code` that is not an integer is left out). 2026-12-03 (wave-80 records; OBE-151): the OTA backend sets the issue on an error only for an OTA's own source, so console scope gets `supplier` for an OTA's own source only; the envelope itself is unchanged.
 - **Anything else** gives `500 INTERNAL_ERROR` with the catalogue's generic message ("Unexpected error; quote the requestId to support.") and the `requestId`. This covers a `TypeError`, a string, an object that only looks like an error, or an `AppError` lookalike with an unknown code. Nothing of the thrown value is used.
 - **The body never holds a stack trace or a `cause`.** The exception filter logs unknown errors with their stack ([ADR-0016](../../docs/mvp/adr/0016-observability.md)); the client only gets the `requestId`.
 - Messages are safe to show and never echo a rejected value, which may be a card number or a password. This holds for the `message` of an `AppError` and for every `fieldErrors[].message`. The copies drop any extra field, such as a careless `value`.

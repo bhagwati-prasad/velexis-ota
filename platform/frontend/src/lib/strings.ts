@@ -1557,6 +1557,7 @@ export const CONNECTION_STRINGS = Object.freeze({
  * `OWN_CREDENTIALS_STRINGS` (PFE-023). Until PFE-032 these were the words of the page `/otas/[tenantId]/amadeus`. The
  * section's title is the supplier's name of `getSuppliersPage`'s descriptor, not `title`. The words of `intro` are
  * Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it.
+ * 2026-12-02: accepted with the owner's go for wave 80.
  */
 export const AMADEUS_STRINGS = Object.freeze({
   title: "Amadeus",

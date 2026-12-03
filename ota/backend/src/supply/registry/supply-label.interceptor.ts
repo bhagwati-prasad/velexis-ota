@@ -8,7 +8,8 @@
 // connection is held. A platform that cannot be read answers `503 SERVICE_UNAVAILABLE`, as every other platform read
 // of a console call does. It is created by the controller's own module from its decorator, so no module lists it and
 // supply.module.ts does not change. Proposed (lead), made after the owner's go for wave 79 and named in the wave's
-// report, where the owner may change it: the interceptor, its name and the controllers that use it.
+// report, where the owner may change it: the interceptor, its name and the controllers that use it. 2026-12-02:
+// accepted with the owner's go for wave 80.
 import { Injectable, type CallHandler, type ExecutionContext, type NestInterceptor } from "@nestjs/common";
 import { mergeMap, type Observable } from "rxjs";
 import { RequestContext } from "../../common/http/request-context";

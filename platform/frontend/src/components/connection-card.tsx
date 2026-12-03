@@ -405,7 +405,8 @@ export type ConnectionCardProps =
  * level-2 one, so they take `headingLevel` 3 (one `h2` per section of the page); the payments page keeps level 2. Since
  * PFE-032 `listAmadeusConnections` answers the OTA's own connections only, so the portal shows no Velexis connection's
  * card; the card still words one, as the API's schema allows it. `headingLevel` and its values are Proposed (lead),
- * made after the owner's go for wave 79 and named in the wave's report, where the owner may change it.
+ * made after the owner's go for wave 79 and named in the wave's report, where the owner may change it. 2026-12-02:
+ * accepted with the owner's go for wave 80.
  */
 export function ConnectionCard(props: ConnectionCardProps) {
   const timeZone = props.timeZone ?? "UTC";

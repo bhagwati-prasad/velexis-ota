@@ -896,7 +896,8 @@ function ConnectionSettingsPanel({
  * that has one; none for a connection with the OTA's own credentials, whose settings are the OTA's): each panel follows
  * the card of the source that connection is on (by its `connectionId`), and a connection on no source shown here (an
  * answer without sources, for one) gets its panel after the sources. This place is Proposed (lead), made after the
- * owner's go for wave 79 and named in the wave's report, where the owner may change it.
+ * owner's go for wave 79 and named in the wave's report, where the owner may change it. 2026-12-02: accepted with the
+ * owner's go for wave 80.
  */
 function SupplyPanel({
   tenant,

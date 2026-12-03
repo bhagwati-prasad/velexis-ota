@@ -432,6 +432,7 @@ interface OwnAccountSectionProps {
  * PKFare form (milestone M8: PBE-103, PBE-104, PFE-034). Its heading is the section's one level-2 heading; the cards,
  * forms and settings below it have level-3 headings. The intro's words, `data-own-account` and the heading levels are
  * Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it.
+ * 2026-12-02: accepted with the owner's go for wave 80.
  */
 function AmadeusSection({ account, tenant, features, connections }: OwnAccountSectionProps) {
   const titleId = `own-account-${account.supplierId}-title`;
@@ -504,7 +505,8 @@ interface OwnAccountSection {
  * supplier without an entry here (a newer API's) renders nothing, so no PKFare text or form appears before PFE-034
  * (milestone M8). Both the descriptor and the switch must say so: a failed `getMe` (every switch off) or a failed
  * `getSuppliersPage` (no descriptor) shows no own-account part. The lookup is Proposed (lead), made after the owner's
- * go for wave 79 and named in the wave's report, where the owner may change it.
+ * go for wave 79 and named in the wave's report, where the owner may change it. 2026-12-02: accepted with the owner's
+ * go for wave 80.
  */
 const OWN_ACCOUNT_SECTIONS: ReadonlyMap<string, OwnAccountSection> = new Map<string, OwnAccountSection>([
   ["amadeus", { feature: "ownAmadeus", Section: AmadeusSection }],

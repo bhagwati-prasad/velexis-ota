@@ -34,7 +34,7 @@
 // the file, the class `SupplierSelection` with its `binding` and `select`, the handler's name `supplier selection`,
 // `searchRuleCodes` and the facts it reads (the first journey, the named airlines, no other list), `ruleSkipReason`
 // and its text `rule:<id>@<version>`, the rules read before the owners (no owner is read without a rule to apply),
-// and a departure date that is no calendar date read as none.
+// and a departure date that is no calendar date read as none. 2026-12-02: accepted with the owner's go for wave 80.
 //
 // 2026-12-02 (OBE-191): the owner's read (`velexisSupplyIdOf`) and `calendarDate` moved unchanged into
 // shared-facts.ts, which the carrier rules (carrier-rules.ts) call too, so both handlers answer the same for the same

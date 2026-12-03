@@ -4,6 +4,15 @@ Every change that a consumer of the SDK can notice is recorded here by hand, new
 
 A method that will be removed is marked `@deprecated` in its JSDoc for at least one minor release first, and the deprecation is listed here.
 
+## 1.1.0 (unreleased)
+
+The changes that ship in the minor version 1.1.0 ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) Annex A part 4), recorded in the wave-80 records on 2026-12-03; SDK-021 adds the rest of this section. `VERSION` stays `1.0.0` until this version is released.
+
+### Changed
+
+- `FlightOffer.source` and the items of `PricingRuleScope.sources` and `FeeRuleScope.sources` (the new schema `FlightOfferSource`) gain the values `LCC` and `OTHER`, and `source` is the offer's content type, whatever the supplier (OBE-153, [`docs/extensions.md`](docs/extensions.md) §4). New values of a response enumeration and a changed meaning: code that switches over `source` keeps a default branch. The SDK's types follow the generated ones and its methods do not change.
+- `BookingRecordLocator` gains the optional member `kind` (`airline` or `supplier`), and which records `Booking.recordLocators` lists and which one is the main locator follow the rule of [`docs/extensions.md`](docs/extensions.md) §4 (OBE-154). Readers written before stay valid; the SDK's types and methods do not change, and the member passes through as the API answers it.
+
 ## 1.0.0 (unreleased)
 
 The first npm release (SDK-015, [OADR-0016](../docs/adr/0016-sdk-packaging-and-type-contract.md) point 8), prepared on 2026-11-18. It is published with provenance from the tag `sdk-v1.0.0` once the owner has chosen the licence and approved the publish workflow's lines ([README §9](README.md#9-versioning-publishing-and-what-is-deferred)); this heading then gets the date of the release. 1.0.0 contains every change listed under 0.1.0 below, which never left the workspace:

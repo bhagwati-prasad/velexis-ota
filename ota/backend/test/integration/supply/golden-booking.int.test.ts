@@ -29,7 +29,8 @@
 //     when it is one of the test's synthetic numbers, sent unchanged, so the whole number is still compared;
 //   - the `supplier_requests` rows the scenario wrote, on the columns of COLUMNS: those of OBE-109 and `supply_id`,
 //     which the common call log writes on every call since OBE-149 (Proposed (lead), made after the owner's go for wave
-//     79 and named in the wave's report, where the owner may change it).
+//     79 and named in the wave's report, where the owner may change it; 2026-12-02: accepted with the owner's go for
+//     wave 80).
 // `GoldenPlaceholders` (this file's own copy: OBE-109's is not exported) replaces what differs from run to run, and only
 // that: generated ids (`bkg_…`, numbered by first appearance), supply ids (`sup_…`), the stub's order ids, record
 // locators and ticket numbers, the booking reference (also inside the remark `VELEXIS <reference>`), times of the run,
@@ -142,7 +143,8 @@
 //     Amadeus answers 2552 ............................................................... cancel/version-conflict.json
 //     an order Amadeus no longer has when the DELETE arrives .............................. cancel/order-not-found.json
 // The scenario and file names, the folder `booking/` and the steps' form are Proposed (lead), made after the owner's
-// go for wave 79 and named in the wave's report, where the owner may change them.
+// go for wave 79 and named in the wave's report, where the owner may change them. 2026-12-02: accepted with the owner's
+// go for wave 80.
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -821,7 +823,7 @@ const SYNTHETIC_DOCUMENT_NUMBERS: ReadonlySet<string> = new Set([
  * keeps its last 4 characters, so the whole number sent is still compared although the file never holds it. Any other
  * value is marked with its last 4 characters only, so it differs from the golden file without being written in full.
  * (Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change
- * it.)
+ * it. 2026-12-02: accepted with the owner's go for wave 80.)
  */
 function maskedDocumentNumber(number: string | number): string {
   const text = String(number);
