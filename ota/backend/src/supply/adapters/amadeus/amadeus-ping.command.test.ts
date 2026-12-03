@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { CLI_COMMANDS, runCli } from "../../../cli";
 import { AMADEUS_PING_USAGE, describeFailure, pingArgumentsOf } from "./amadeus-ping.command";
 import { AmadeusConnectionUnusableError } from "./connection-resolver";
+import { mapAmadeusError } from "./error-mapper";
 import { AmadeusRateLimitedError } from "./rate-limiter";
 import { AmadeusCredentialsRefusedError, AmadeusTokenRequestError } from "./token-provider";
 
@@ -138,6 +139,27 @@ describe("describeFailure", () => {
       ),
     ).toBe("SUPPLIER_ERROR (Amadeus HTTP 400, code 4926)");
     expect(describeFailure(new AppError("SERVICE_UNAVAILABLE"))).toBe("SERVICE_UNAVAILABLE");
+  });
+
+  it("[OBE-151] names the supplier's status and code on Velexis's account too, from the error's cause", () => {
+    const refused = {
+      kind: "http",
+      status: 400,
+      issues: [{ status: 400, code: 4926, detail: "quoted" }],
+    } as const;
+    const down = { kind: "http", status: 503, issues: [] } as const;
+    // Velexis's account: the error carries no issue (OBE-151), the cause keeps it.
+    const shared = [refused, down].map((failure) =>
+      mapAmadeusError("searchFlightOffers", failure, "velexis"),
+    );
+    const own = [refused, down].map((failure) => mapAmadeusError("searchFlightOffers", failure, "tenant"));
+
+    expect(shared.map((error) => error.supplier)).toEqual([undefined, undefined]);
+    expect(shared.map(describeFailure)).toEqual([
+      "SUPPLIER_REJECTED (Amadeus HTTP 400, code 4926)",
+      "SUPPLIER_UNAVAILABLE (Amadeus HTTP 503, code undefined)",
+    ]);
+    expect(own.map(describeFailure)).toEqual(shared.map(describeFailure));
   });
 
   it("gives the class and code of any other error, never its message", () => {

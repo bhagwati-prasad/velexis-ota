@@ -813,7 +813,7 @@ describe("a connection that cannot serve calls", () => {
 
     expect(error).toMatchObject({
       code: "SUPPLIER_NOT_CONFIGURED",
-      message: "The OTA has no active Amadeus connection for this environment.",
+      message: "The OTA has no active supply source for this environment.",
     });
     expect((error as AppError).details).toBeUndefined();
     expect((error as AppError).cause).toMatchObject({

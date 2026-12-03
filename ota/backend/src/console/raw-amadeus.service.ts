@@ -212,11 +212,11 @@ export const RAW_READS = Object.freeze({
   upsellAirOffers: rawRead("consoleAmadeusUpsellAirOffers", "upsellAirOffers"),
   quoteAirOffers: rawRead("consoleAmadeusQuoteAirOffers", "quoteAirOffers"),
   getFlightOrder: rawRead("consoleAmadeusGetFlightOrder", "getFlightOrder", {
-    notFound: "Amadeus has no order with this id.",
+    notFound: "The supplier has no order with this id.",
     officeRefusal: true,
   }),
   getFlightOrderByReference: rawRead("consoleAmadeusGetFlightOrderByReference", "getFlightOrderByReference", {
-    notFound: "Amadeus has no order with this record locator.",
+    notFound: "The supplier has no order with this record locator.",
     officeRefusal: true,
   }),
   getQueue: rawRead("consoleAmadeusGetQueue", "listQueue", { officeRefusal: true }),
@@ -627,7 +627,7 @@ export class RawAmadeusService {
     );
     const [order] = ordersOf(reply.body);
     if (order === undefined || !isRecord(reply.body["data"])) {
-      throw new AppError("SUPPLIER_ERROR", { message: "Amadeus answered without the order." });
+      throw new AppError("SUPPLIER_ERROR", { message: "The supplier answered without the order." });
     }
     if (partitionOrders([order], orderOfficeIds).withheld.length > 0) {
       await this.denyOffice(read, FLIGHT_ORDER_TARGET, flightOrderId, reply, 1);
@@ -855,7 +855,7 @@ export class RawAmadeusService {
     }
     if (!isRecord(reply.body)) {
       throw new AppError("SUPPLIER_ERROR", {
-        message: "Amadeus answered with something that is not an object.",
+        message: "The supplier answered with something that is not an object.",
       });
     }
     return { body: reply.body, call: reply.call, supplierRequestId };

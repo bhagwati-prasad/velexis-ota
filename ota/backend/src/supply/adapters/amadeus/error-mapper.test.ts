@@ -11,6 +11,7 @@ import {
   errorCodesOf,
   mapAmadeusError,
   outcomeOf,
+  ownSupplierIssue,
   travelerPath,
   type AmadeusFailure,
   type AmadeusIssue,
@@ -114,7 +115,10 @@ describe("the error table of flow §5 [OBE-018]", () => {
     const serverWithCode = http(500, 34651);
 
     expect(mapAmadeusError("createFlightOrders", soldOutSecond).code).toBe("SOLD_OUT");
-    expect(mapAmadeusError("createFlightOrders", soldOutSecond).supplier).toMatchObject({ code: 34651 });
+    // The OTA's own source (OBE-151: the issue comes only with the OTA's own credentials).
+    expect(mapAmadeusError("createFlightOrders", soldOutSecond, "tenant").supplier).toMatchObject({
+      code: 34651,
+    });
     expect(mapAmadeusError("createFlightOrders", serverWithCode).code).toBe("SUPPLIER_ERROR");
   });
 });
@@ -179,7 +183,8 @@ describe("the raw issue", () => {
   };
 
   it("is kept in error.supplier and shown in console scope only [OBE-018]", () => {
-    const error = mapAmadeusError("getFlightOffers", failure);
+    // A call on the OTA's own credentials (OBE-151: only those carry the issue).
+    const error = mapAmadeusError("getFlightOffers", failure, "tenant");
     const supplier = {
       provider: "amadeus",
       status: 400,
@@ -198,6 +203,53 @@ describe("the raw issue", () => {
     expect(toErrorEnvelope(error, "req-1", { exposeSupplier: false }).body.error).not.toHaveProperty(
       "details",
     );
+  });
+
+  it("[OBE-151] is attached only when the call's source is the OTA's own, never on Velexis's account", () => {
+    const failures: AmadeusFailure[] = [
+      failure,
+      { kind: "http", status: 400, issues: [{ status: 400, code: 34651, title: "SEGMENT SELL FAILURE" }] },
+      {
+        kind: "http",
+        status: 400,
+        issues: [
+          {
+            status: 400,
+            code: 4926,
+            title: "INVALID DATA RECEIVED",
+            source: { pointer: "/data/travelers/0/name/lastName" },
+          },
+        ],
+      },
+      { kind: "http", status: 503, issues: [] },
+      { kind: "http", status: 404, issues: [] },
+    ];
+    for (const each of failures) {
+      const own = mapAmadeusError("getFlightOffers", each, "tenant");
+      const shared = mapAmadeusError("getFlightOffers", each, "velexis");
+      const unknown = mapAmadeusError("getFlightOffers", each);
+      expect(own.supplier).toMatchObject({
+        provider: "amadeus",
+        status: each.kind === "http" ? each.status : 0,
+      });
+      expect([shared.supplier, unknown.supplier]).toEqual([undefined, undefined]);
+      expect(toErrorEnvelope(shared, "req-1", { exposeSupplier: true }).body.error).not.toHaveProperty(
+        "supplier",
+      );
+      // Nothing else depends on the source: the code, the status, the message, the field errors and the cause's issues.
+      for (const other of [shared, unknown]) {
+        expect([other.code, other.status, other.message, other.fieldErrors]).toEqual([
+          own.code,
+          own.status,
+          own.message,
+          own.fieldErrors,
+        ]);
+        expect((other.cause as AmadeusCallError).issues).toEqual((own.cause as AmadeusCallError).issues);
+      }
+    }
+    const mark = { provider: "amadeus" as const, status: 200 };
+    expect(ownSupplierIssue("tenant", mark)).toEqual({ supplier: mark });
+    expect([ownSupplierIssue("velexis", mark), ownSupplierIssue(undefined, mark)]).toEqual([{}, {}]);
   });
 
   it("keeps every issue on the cause, and a cause the logger serialises without bodies", () => {

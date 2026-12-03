@@ -181,6 +181,24 @@ describe("error messages", () => {
   });
 });
 
+describe("[OBE-151] a record locator without an order, for both kinds of source", () => {
+  it("reads the neutral reason order_not_found as the supplier's 'no order', with or without error.supplier", async () => {
+    const neutral = await sdkError(404, { code: "NOT_FOUND", details: { reason: "order_not_found" } });
+    const own = await sdkError(404, {
+      code: "NOT_FOUND",
+      details: { reason: "order_not_found" },
+      supplier: { provider: "amadeus", status: 404, code: 1797, title: "NOT FOUND" },
+    });
+    // Another reason, a 404 with neither, and the reason on another code stay something else (an unknown booking: class 3).
+    const otherReason = await sdkError(404, { code: "NOT_FOUND", details: { reason: "not_in_review" } });
+    const unknown = await sdkError(404, { code: "NOT_FOUND" });
+    const otherCode = await sdkError(409, { code: "CONFLICT", details: { reason: "order_not_found" } });
+
+    expect([neutral, own].map(isSupplierNotFound)).toEqual([true, true]);
+    expect([otherReason, unknown, otherCode].map(isSupplierNotFound)).toEqual([false, false, false]);
+  });
+});
+
 describe("field errors to form state", () => {
   it("derives form field names from the API's JSON pointers", () => {
     expect(fieldNameOfPointer("/reason")).toBe("reason");

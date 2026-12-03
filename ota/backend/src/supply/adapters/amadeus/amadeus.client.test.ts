@@ -284,6 +284,8 @@ describe("the operations", () => {
       durationMs: expect.any(Number),
       correlationId: "0001ABCD",
       attempts: 1,
+      // Whose credentials served the call (OBE-151): the harness's connection is Velexis's account.
+      credentialSource: "velexis",
     });
     expect(rows).toEqual([
       expect.objectContaining({
@@ -518,6 +520,20 @@ describe("retries", () => {
       1,
       [34651],
       "client_error",
+    ]);
+  });
+
+  it("[OBE-151] maps a refusal with the connection's owner: the supplier's issue only on the OTA's own credentials", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(amadeusError(400, 4926, "INVALID DATA RECEIVED")));
+
+    const shared = await rejection(CALLS.quoteAirOffers(client()));
+    connection = Object.freeze({ ...connection, credentialSource: "tenant", credId: newId("sc") });
+    const own = await rejection(CALLS.quoteAirOffers(client()));
+
+    expect([shared.code, shared.supplier]).toEqual(["SUPPLIER_REJECTED", undefined]);
+    expect([own.code, own.supplier]).toEqual([
+      "SUPPLIER_REJECTED",
+      { provider: "amadeus", status: 400, code: 4926, title: "INVALID DATA RECEIVED" },
     ]);
   });
 

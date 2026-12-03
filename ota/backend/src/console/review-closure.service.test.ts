@@ -12,13 +12,13 @@
 // client, so the same Amadeus answers are given as before) mapped to the closure's errors (`closureRefusalOf`), and the
 // held check of the order found asks for the neutral order's records and id, as it asked for the Amadeus order's
 // (`heldQueryOf`).
-import { AppError, isAppError } from "@velexis/errors";
+import { AppError, isAppError, toErrorEnvelope } from "@velexis/errors";
 import { holdsCardNumber } from "@velexis/logger";
 import { describe, expect, it, vi } from "vitest";
 import { buildCreatedOrderBody } from "../../test/builders/bookings";
 import { readCreatedOrder } from "../bookings/order-recorder";
 import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
-import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
+import { AmadeusCallError, mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
 import { AmadeusFindOrderCall } from "../supply/adapters/amadeus/find-order-call";
 import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
 import type { FindOrderCallResult } from "../supply/interface";
@@ -202,13 +202,20 @@ describe("the staff event booking.reconcile_closed", () => {
 /**
  * The closure's answer when the Amadeus adapter's Find order with record locator `ABC123` gets `read` (an answer body,
  * or an error the client throws): what `closureRefusalOf` makes of a Find order answer that is not the order. The
- * tenant's offices are `NCE1A0955`.
+ * tenant's offices are `NCE1A0955`. An answer body comes from a call on the OTA's own credentials unless
+ * `credentialSource` says otherwise (OBE-151: only those carry the supplier's issue).
  */
-async function closureAnswerOf(read: unknown): Promise<unknown> {
+async function closureAnswerOf(
+  read: unknown,
+  credentialSource: "tenant" | "velexis" = "tenant",
+): Promise<unknown> {
   const getFlightOrderByReference = vi.fn(() =>
     read instanceof Error
       ? Promise.reject(read)
-      : Promise.resolve({ body: read, call: { supplierRequestId: null, status: 200, durationMs: 1 } }),
+      : Promise.resolve({
+          body: read,
+          call: { supplierRequestId: null, status: 200, durationMs: 1, credentialSource },
+        }),
   );
   const tenantOffices = vi.fn(() => Promise.resolve({ orderOfficeIds: ["NCE1A0955"] }));
   const client = { getFlightOrderByReference, tenantOffices } as unknown as AmadeusClient;
@@ -231,6 +238,51 @@ async function closureAnswerOf(read: unknown): Promise<unknown> {
   return closureRefusalOf(answer as Exclude<FindOrderCallResult, { outcome: "found" }>, "VXK7M2Q9");
 }
 
+describe("[OBE-151] a record locator without an order, for both kinds of source", () => {
+  it("answers 404 NOT_FOUND with details.reason order_not_found for both, and error.supplier for the OTA's own only", async () => {
+    const notFound = {
+      kind: "http",
+      status: 404,
+      issues: [{ status: 404, code: 1797, title: "NOT FOUND" }],
+    } as const;
+    const own404 = mapAmadeusError("getFlightOrderByReference", notFound, "tenant");
+    const shared404 = mapAmadeusError("getFlightOrderByReference", notFound, "velexis");
+    const answers = [
+      [
+        "own 404",
+        (await closureAnswerOf(own404)) as AppError,
+        { provider: "amadeus", status: 404, code: 1797, title: "NOT FOUND" },
+      ],
+      [
+        "own empty",
+        (await closureAnswerOf({ data: [] }, "tenant")) as AppError,
+        { provider: "amadeus", status: 200 },
+      ],
+      ["Velexis 404", (await closureAnswerOf(shared404)) as AppError, undefined],
+      ["Velexis empty", (await closureAnswerOf({ data: [] }, "velexis")) as AppError, undefined],
+    ] as const;
+    for (const [what, answer, supplier] of answers) {
+      expect([what, answer.code, answer.status, answer.details, answer.supplier, answer.message]).toEqual([
+        what,
+        "NOT_FOUND",
+        404,
+        { reason: "order_not_found" },
+        supplier,
+        "The supplier has no order with this record locator.",
+      ]);
+      // Console scope shows the issue for the own source only; customer scope never.
+      const consoleBody = toErrorEnvelope(answer, "req-1", { exposeSupplier: true }).body.error;
+      expect([what, consoleBody.supplier, consoleBody.details]).toEqual([
+        what,
+        supplier,
+        { reason: "order_not_found" },
+      ]);
+      const customerBody = toErrorEnvelope(answer, "req-1", { exposeSupplier: false }).body.error;
+      expect([what, customerBody.supplier]).toEqual([what, undefined]);
+    }
+  });
+});
+
 describe("a failed read of the order by record locator", () => {
   it("[OBE-099] answers Amadeus's 404 as 404 NOT_FOUND with the supplier error, and passes the supplier codes", async () => {
     const supplier = { provider: "amadeus" as const, status: 404, code: 1797, title: "NOT FOUND" };
@@ -240,7 +292,8 @@ describe("a failed read of the order by record locator", () => {
     });
     const answer = (await closureAnswerOf(amadeus404)) as AppError;
     expect([answer.code, answer.status, answer.supplier]).toEqual(["NOT_FOUND", 404, supplier]);
-    expect(answer.message).toBe("Amadeus has no order with this record locator.");
+    expect(answer.message).toBe("The supplier has no order with this record locator.");
+    expect(answer.details).toEqual({ reason: "order_not_found" });
     for (const code of [
       "OFFICE_NOT_ALLOWED",
       "SUPPLIER_REJECTED",
@@ -301,7 +354,7 @@ describe("an answer of the read by record locator", () => {
         "NOT_FOUND",
         404,
         { provider: "amadeus", status: 200 },
-        "Amadeus has no order with this record locator.",
+        "The supplier has no order with this record locator.",
       ]);
     }
   });

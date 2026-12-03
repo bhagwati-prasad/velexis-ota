@@ -37,6 +37,8 @@ import type { Queue } from "bullmq";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
+import { setAmadeusConnection } from "../../helpers/amadeus-connection";
+import { ConnectionResolver } from "../../../src/supply/adapters/amadeus/connection-resolver";
 import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { orderSegmentsOf } from "../../../src/bookings/order-diff";
@@ -125,6 +127,44 @@ async function insertTenant(): Promise<string> {
     status: "active",
   });
   return id;
+}
+
+/**
+ * Runs `run` on alpha's own credentials (the stub, X-055), then puts the Velexis connection back, each switch waited for
+ * until the API's resolver serves it: the supplier's issue comes only with the OTA's own credentials (OBE-151).
+ */
+async function onOwnConnection<T>(run: () => Promise<T>): Promise<T> {
+  const writer = { migrator, publisher: redis.client, keys };
+  const resolver = api.app.get(ConnectionResolver, { strict: false });
+  const serves = async (source: "velexis" | "tenant") =>
+    vi.waitFor(
+      async () => {
+        expect((await resolver.resolve(alphaId, "test")).credentialSource).toBe(source);
+      },
+      { timeout: 5000, interval: 20 },
+    );
+  await setAmadeusConnection(writer, {
+    tenantId: alphaId,
+    source: "tenant",
+    officeIds: [office],
+    own: {
+      baseUrl: stub.url,
+      clientId: stubCredentials.clientId,
+      clientSecret: stubCredentials.clientSecret,
+    },
+  });
+  await serves("tenant");
+  try {
+    return await run();
+  } finally {
+    await setAmadeusConnection(writer, {
+      tenantId: alphaId,
+      source: "velexis",
+      amadeusAccountId,
+      officeIds: [office],
+    });
+    await serves("velexis");
+  }
 }
 
 /** A secret test key of alpha (a storefront server key), as the platform issues it. */
@@ -846,7 +886,12 @@ describe("console.bookings.retrieve", () => {
 
     const kept = await agent.get(`/v1/console/bookings/${bookingId}/amadeus-order?updateSnapshot=false`);
     const withoutOrder = await agent.get(`/v1/console/bookings/${pending}/amadeus-order`);
-    const notFound = await agent.get(`/v1/console/bookings/${goneBooking}/amadeus-order`);
+    // OBE-151: on the Velexis account the 404 carries no supplier issue; on alpha's own connection (X-055; ruling T,
+    // class 1) it carries Amadeus's.
+    const sharedNotFound = await agent.get(`/v1/console/bookings/${goneBooking}/amadeus-order`);
+    const notFound = await onOwnConnection(() =>
+      agent.get(`/v1/console/bookings/${goneBooking}/amadeus-order`),
+    );
     const unknown = await agent.get(`/v1/console/bookings/${newId("bkg")}/amadeus-order`);
 
     expect(answer(kept)).toEqual([200, undefined]);
@@ -857,8 +902,11 @@ describe("console.bookings.retrieve", () => {
     expect(answer(notFound)).toEqual([404, "NOT_FOUND"]);
     expectResponseToMatch("consoleRetrieveFlightOrder", notFound);
     expect(notFound.body.error.supplier).toMatchObject({ provider: "amadeus", status: 404 });
+    expect(answer(sharedNotFound)).toEqual([404, "NOT_FOUND"]);
+    expect(sharedNotFound.body.error).not.toHaveProperty("supplier");
     expect(answer(unknown)).toEqual([404, "NOT_FOUND"]);
-    expect(amadeusCalls("getFlightOrder")).toHaveLength(2);
+    // The kept read, and the gone order's read on each connection (OBE-151).
+    expect(amadeusCalls("getFlightOrder")).toHaveLength(3);
   });
 });
 

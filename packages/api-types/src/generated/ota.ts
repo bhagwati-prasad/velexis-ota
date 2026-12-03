@@ -2069,7 +2069,7 @@ export interface paths {
          * Close a booking in Reconciliation review
          * @description Settles a booking that the reconciliation of a lost Flight Create Orders answer handed to the staff (OADR-0003 point 5: `pending`, `reconcile_outcome = manual_review`, its checkout locked and its Stripe authorisation or airline-card payment held), with what the staff found in the queuing office: the order (`order_found`) or no order (`not_booked`). `consoleActions.canCloseReview` says when the action is offered (2026-11-11, lead decision (15l), OBE-099).
          *
-         *     **`order_found`** (`recordLocator` required). Before Amadeus is called, a booking of the environment that holds this record locator answers `409 ORDER_ALREADY_IMPORTED` (as console.bookings.import answers it). Then **Get Flight Order By Record Locator** (getFlightOrder by reference, `originSystemCode` `GDS`) for the booking's queuing office, with no transaction open during the call; orders of offices other than the OTA's own are left out as console.bookings.findByRecordLocator leaves them out (none left: `403 OFFICE_NOT_ALLOWED`), and the order is accepted only when it carries the general remark `VELEXIS {reference}` of sub-type `BACKOFFICE` of this booking, the proof the reconciliation itself asks for (`409 CONFLICT` with `details.reason = remark_mismatch` otherwise; Amadeus without an order for the record locator answers `404 NOT_FOUND` with `error.supplier`, both for Amadeus's own `404` and for a `200` whose `data` holds no order (`error.supplier` then has `provider` `amadeus` and `status` `200`), so a `404` with `error.supplier` means that Amadeus has no order for the record locator and one without it an unknown booking; an order with the remark that cannot be recorded `422 UNPROCESSABLE` with `details.reason = order_not_recordable`). The order is then recorded through the reconciliation's found path: the order, its travellers, segments, remarks and tickets, the booking `confirmed` (or `ticketed`, `partially_ticketed` when the order came back issued), `reconcile_outcome = found`, the checkout `completed` (its lock released), the traveller's `booking.confirmed` e-mail; another booking that holds the order by then answers `409 ORDER_ALREADY_IMPORTED`. The money follows as after an automatic find: a Stripe authorisation is captured by the payments job (`payment.capture_retry`, queued for now, the booking's total within the authorisation; nothing for the `manual_review` ticketing policy without tickets), which then makes the issuance due for the `issue_after_payment` policy, so the ticketing job issues the tickets; an airline-card order is settled as checkout.completeWithAirlineCard settles it (every ticket back: the payment `captured`, the airline charged the card; otherwise the booking's ticketing goes to `manual_review`). Flight Create Orders is never sent.
+         *     **`order_found`** (`recordLocator` required). Before Amadeus is called, a booking of the environment that holds this record locator answers `409 ORDER_ALREADY_IMPORTED` (as console.bookings.import answers it). Then **Get Flight Order By Record Locator** (getFlightOrder by reference, `originSystemCode` `GDS`) for the booking's queuing office, with no transaction open during the call; orders of offices other than the OTA's own are left out as console.bookings.findByRecordLocator leaves them out (none left: `403 OFFICE_NOT_ALLOWED`), and the order is accepted only when it carries the general remark `VELEXIS {reference}` of sub-type `BACKOFFICE` of this booking, the proof the reconciliation itself asks for (`409 CONFLICT` with `details.reason = remark_mismatch` otherwise; the supplier without an order for the record locator answers `404 NOT_FOUND` with `details.reason = order_not_found` for every supply source, and with `error.supplier` only for an OTA's own source (for Amadeus, both for its own `404` and for a `200` whose `data` holds no order, `error.supplier` then having `provider` `amadeus` and `status` `200`), so a `404` with that reason means that the supplier has no order for the record locator and one without it an unknown booking; an order with the remark that cannot be recorded `422 UNPROCESSABLE` with `details.reason = order_not_recordable`). The order is then recorded through the reconciliation's found path: the order, its travellers, segments, remarks and tickets, the booking `confirmed` (or `ticketed`, `partially_ticketed` when the order came back issued), `reconcile_outcome = found`, the checkout `completed` (its lock released), the traveller's `booking.confirmed` e-mail; another booking that holds the order by then answers `409 ORDER_ALREADY_IMPORTED`. The money follows as after an automatic find: a Stripe authorisation is captured by the payments job (`payment.capture_retry`, queued for now, the booking's total within the authorisation; nothing for the `manual_review` ticketing policy without tickets), which then makes the issuance due for the `issue_after_payment` policy, so the ticketing job issues the tickets; an airline-card order is settled as checkout.completeWithAirlineCard settles it (every ticket back: the payment `captured`, the airline charged the card; otherwise the booking's ticketing goes to `manual_review`). Flight Create Orders is never sent.
          *
          *     **`not_booked`** (`note` required). The booking becomes `failed` (`failure_code = SUPPLIER_TIMEOUT`, `reconcile_outcome = not_found`, `checkout_id` cleared) as in the reconciliation's not-found decision, and the checkout is reopened (`open`, or `expired` past its expiry). A Stripe authorisation is voided by the payments job (`payment.void`, on the account that created it) and the traveller gets the `booking.not_confirmed` e-mail. An airline-card booking has nothing to void: Velexis never charged the card, so its payment becomes `failed` and the traveller gets no e-mail that would say nothing was charged; the booking's `booking.reconcile_closed` event records that the agent asks the airline whether it charged the card and has any charge refunded (never a card value). A Stripe payment already captured is not refunded here: refund it from the payment (console.payments.refund). Flight Create Orders is never sent and nothing is asked of Amadeus.
          *
@@ -3438,7 +3438,7 @@ export interface components {
             code: string;
             message?: string;
         };
-        /** @description The underlying Amadeus error (console scope, or when safe to expose). */
+        /** @description The underlying Amadeus error (console scope, or when safe to expose), for an OTA's own supply source only: an answer for a source Velexis supplies never carries it (OBE-151, ADR-0030 item 18). */
         SupplierIssue: {
             /** @enum {string} */
             provider: "amadeus";
@@ -14118,7 +14118,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description The OTA has no active Amadeus connection for this environment. Possible codes: SUPPLIER_NOT_CONFIGURED. */
+        /** @description The OTA has no active supply source for this environment. Possible codes: SUPPLIER_NOT_CONFIGURED. */
         FailedDependency: {
             headers: {
                 "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -14149,7 +14149,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description Amadeus returned an error that could not be mapped to a more specific code. Possible codes: SUPPLIER_ERROR, TICKETING_FAILED. */
+        /** @description The supplier returned an error that could not be mapped to a more specific code. Possible codes: SUPPLIER_ERROR, TICKETING_FAILED. */
         SupplierError: {
             headers: {
                 "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -14170,7 +14170,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description Amadeus did not answer in time; the operation may or may not have happened (for bookings, check the booking status). Possible codes: SUPPLIER_TIMEOUT. */
+        /** @description The supplier did not answer in time; the operation may or may not have happened (for bookings, check the booking status). Possible codes: SUPPLIER_TIMEOUT. */
         SupplierTimeout: {
             headers: {
                 "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -16060,7 +16060,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description An upstream system failed. Possible codes (see the operation's `x-error-codes`): PAYMENT_PROVIDER_ERROR (the payment provider returned an error or could not be reached; nothing was charged — retry with the same Idempotency-Key), SUPPLIER_ERROR (Amadeus returned an error that could not be mapped to a more specific code; any authorisation was voided), TICKETING_FAILED (checkout.complete with issue=true: Amadeus refused the whole order; nothing booked, payment voided). */
+        /** @description An upstream system failed. Possible codes (see the operation's `x-error-codes`): PAYMENT_PROVIDER_ERROR (the payment provider returned an error or could not be reached; nothing was charged — retry with the same Idempotency-Key), SUPPLIER_ERROR (the supplier returned an error that could not be mapped to a more specific code; any authorisation was voided), TICKETING_FAILED (checkout.complete with issue=true: the supplier refused the whole order; nothing booked, payment voided). */
         PaymentProviderError: {
             headers: {
                 "X-Request-Id": components["headers"]["X-Request-Id"];

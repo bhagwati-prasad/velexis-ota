@@ -1463,6 +1463,16 @@ describe("closeBookingReview", () => {
         recordLocator: "Amadeus has no order with this record locator. Check it in the queuing office.",
       },
     });
+    // OBE-151: a source Velexis supplies answers the same 404 with the neutral reason and without error.supplier, and
+    // the dialog says the same at the record locator.
+    const neutral = await at(() => apiError("NOT_FOUND", 404, { details: { reason: "order_not_found" } }));
+    expect(neutral).toMatchObject({
+      code: "NOT_FOUND",
+      message: "Amadeus has no order with this record locator. Check it in the queuing office.",
+      fieldErrors: {
+        recordLocator: "Amadeus has no order with this record locator. Check it in the queuing office.",
+      },
+    });
     // A booking the environment does not have is no record locator's fault.
     const gone = await at(() => apiError("NOT_FOUND", 404));
     expect(gone.fieldErrors).toBeUndefined();

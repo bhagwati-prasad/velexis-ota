@@ -28,7 +28,7 @@ import type { Redis } from "ioredis";
 import { ClsService } from "nestjs-cls";
 import { PinoLogger } from "nestjs-pino";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   AmadeusClient,
   type QuoteAirOffersReply,
@@ -53,6 +53,7 @@ import { REDIS_CLIENT } from "../../../src/common/redis/redis.module";
 import { TenantContext, type RequestTenant } from "../../../src/tenancy/tenant-context";
 import { TenantTx } from "../../../src/tenancy/tenant-tx";
 import { TenancyModule, type OtaPool } from "../../../src/tenancy/tenancy.module";
+import { setAmadeusConnection } from "../../helpers/amadeus-connection";
 import { testKeyProvider } from "../../helpers/api-env";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
@@ -61,6 +62,41 @@ type SupplierRequestRow = Selectable<TenantDatabase["supplier_requests"]>;
 /** A passport number of the synthetic traveller: it must never be stored or logged in clear. */
 const PASSPORT = "X93051746";
 const EMAIL = "alex.tester@example.com";
+
+/**
+ * Runs `run` on the tenant's own credentials (the stub, X-055), then puts the Velexis connection back, each switch
+ * waited for until the API's resolver serves it: the supplier's issue comes only with the OTA's own credentials
+ * (OBE-151; ruling T, class 1).
+ */
+async function onOwnConnection<T>(tenantId: string, office: string, run: () => Promise<T>): Promise<T> {
+  const writer = { migrator, publisher: redis.client, keys };
+  const resolver = api.app.get(ConnectionResolver, { strict: false });
+  const serves = (source: "velexis" | "tenant") =>
+    vi.waitFor(
+      async () => {
+        expect((await resolver.resolve(tenantId, "test")).credentialSource).toBe(source);
+      },
+      { timeout: 5000, interval: 20 },
+    );
+  await setAmadeusConnection(writer, {
+    tenantId,
+    source: "tenant",
+    officeIds: [office],
+    own: { baseUrl: stub.url, ...ownCredentials },
+  });
+  await serves("tenant");
+  try {
+    return await run();
+  } finally {
+    await setAmadeusConnection(writer, {
+      tenantId,
+      source: "velexis",
+      amadeusAccountId: accountId,
+      officeIds: [office],
+    });
+    await serves("velexis");
+  }
+}
 
 /** One tenant of the file: its platform id, its office and its request context (tenant_alpha or tenant_beta). */
 interface FileTenant {
@@ -77,6 +113,7 @@ let keys: KeyProvider;
 let migratorPool: OtaPool;
 let migrator: Kysely<PlatformDatabase>;
 let accountId: string;
+let ownCredentials: { readonly clientId: string; readonly clientSecret: string };
 let alpha: FileTenant;
 let beta: FileTenant;
 let tenants: TenantContext;
@@ -280,6 +317,7 @@ beforeAll(async () => {
   alpha = await insertTenant("alpha");
   beta = await insertTenant("beta");
   stub = await startAmadeusStub({ credentials: { clientId, clientSecret: secret } });
+  ownCredentials = { clientId, clientSecret: secret };
   api = await createTestApp({
     database: db,
     redis,
@@ -615,8 +653,9 @@ describe("timeouts and retries", () => {
     const context = callContext(beta, { stubScenario: "server-error" });
     stub.clearRequests();
 
-    const error = await rejection(
-      as(beta, () => client.getFlightOrder(context, { flightOrderId: "eJzTd9f3NjIJdgMADeQCtg" })),
+    // On beta's own connection (OBE-151: only the OTA's own credentials carry the supplier's issue).
+    const error = await onOwnConnection(beta.id, beta.office, () =>
+      rejection(as(beta, () => client.getFlightOrder(context, { flightOrderId: "eJzTd9f3NjIJdgMADeQCtg" }))),
     );
 
     expect([error.status, error.code, error.supplier]).toEqual([

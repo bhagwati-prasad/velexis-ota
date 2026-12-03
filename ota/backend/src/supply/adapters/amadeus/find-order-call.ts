@@ -44,6 +44,12 @@
 // and of the office rule, `incomplete` with `500 INTERNAL_ERROR` for a failure of Queue List that is no client error
 // (the search's `INTERNAL_ERROR` code before the move), and the answers of the read by record locator above.
 // 2026-12-01: accepted with the owner's go for wave 78.
+//
+// 2026-12-02 (OBE-151 step 4): the read by record locator marks a `200` without an order with `error.supplier` only
+// when the call was made on the OTA's own credentials (`reply.call.credentialSource` `tenant`, error-mapper.ts
+// `ownSupplierIssue`); Amadeus's own `404` carries its issue by the same rule, in the client. For a source Velexis
+// supplies, `absent` `no_order` carries an error without the issue, and the console's review closure answers it with
+// the neutral reason only.
 import { AppError, isAppError } from "@velexis/errors";
 import type {
   FindOrderCall,
@@ -55,7 +61,7 @@ import type {
 } from "../../interface";
 import type { AmadeusClient } from "./amadeus.client";
 import type { AmadeusCallContext } from "./call-context";
-import { AmadeusCallError } from "./error-mapper";
+import { AmadeusCallError, ownSupplierIssue } from "./error-mapper";
 import { neutralOrderOf, readCreatedOrder, type CreatedOrder } from "./order-reader";
 import { AMADEUS_SUPPLIER } from "./supplier";
 
@@ -585,16 +591,23 @@ export class AmadeusFindOrderCall implements FindOrderCall {
     const body: unknown = reply.body;
     if (!isRecord(body)) {
       return failed(
-        new AppError("SUPPLIER_ERROR", { message: "Amadeus answered with something that is not an order." }),
+        new AppError("SUPPLIER_ERROR", {
+          message: "The supplier answered with something that is not an order.",
+        }),
       );
     }
     const data = body["data"];
     const orders = (Array.isArray(data) ? data : isRecord(data) ? [data] : []).filter(isRecord);
     if (orders.length === 0) {
-      // A `200` without an order, marked as the client marks an answer without issues (error-mapper.ts).
-      const error = new AppError("NOT_FOUND", {
-        supplier: { provider: AMADEUS_SUPPLIER, status: reply.call.status },
-      });
+      // A `200` without an order, marked as the client marks an answer without issues (error-mapper.ts), for the OTA's
+      // own source only (`ownSupplierIssue`, OBE-151): for a source Velexis supplies the error carries no issue.
+      const error = new AppError(
+        "NOT_FOUND",
+        ownSupplierIssue(reply.call.credentialSource, {
+          provider: AMADEUS_SUPPLIER,
+          status: reply.call.status,
+        }),
+      );
       return { outcome: "absent", reason: "no_order", error, candidates: 0 };
     }
     const { allowed } = partitionOrders(orders, orderOfficeIds);

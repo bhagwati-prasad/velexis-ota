@@ -19,6 +19,7 @@ import {
   BOOKING_BUSY_RETRY_AFTER_SECONDS,
   BookingBusyError,
   CANCELLATION_EVENTS,
+  CancellationRecorder,
   CancellationService,
   cancellationCheckJob,
   cancellationStateOf,
@@ -27,6 +28,7 @@ import {
   consoleRefundReasonOf,
   flagOf,
   moneyOf,
+  ORDER_GONE_WARNING,
   orderCancelled,
   parseCancellationCheckJobData,
   pricingInputOfBooking,
@@ -40,8 +42,10 @@ import {
   staffRefundOf,
   staffRefusalOf,
   staffRequestRefundRefusalOf,
+  STAFF_REQUEST_ONLY_WARNING,
   staffStepOf,
   unsentAnswer,
+  type CancellationAsk,
   type CancellationEventRow,
   type CancellationQuote,
 } from "./cancellation.service";
@@ -877,5 +881,77 @@ describe("a cancellation through the engine [OBE-136]", () => {
     await expect(h.cancel()).rejects.toBe(bug);
     expect(h.repository.releaseClaim).toHaveBeenCalledOnce();
     expect(h.recorder.recordCancelled).not.toHaveBeenCalled();
+  });
+});
+
+describe("[OBE-151] the texts of a cancellation that console scope shows name no supplier", () => {
+  // The suppliers Velexis connects: no warning of a staff cancellation and no summary of a new cancellation event names
+  // one, for any supply source (multi-supplier plan §4.7, OS-06).
+  const supplierName = /amadeus|pkfare/i;
+  const named = (texts: readonly string[]): string[] => texts.filter((text) => supplierName.test(text));
+
+  it("the two warnings of a staff cancellation", () => {
+    expect(
+      named([
+        ORDER_GONE_WARNING.title,
+        ORDER_GONE_WARNING.detail ?? "",
+        STAFF_REQUEST_ONLY_WARNING.title,
+        STAFF_REQUEST_ONLY_WARNING.detail ?? "",
+      ]),
+    ).toEqual([]);
+  });
+
+  it("the summaries of the time-out and of the staff's review of a cancellation", async () => {
+    const event = vi.fn((..._input: unknown[]) => Promise.resolve());
+    const recorder = new CancellationRecorder(
+      {} as never,
+      {} as never,
+      { settings: () => Promise.resolve({}), releaseClaim: () => Promise.resolve() } as never,
+      {} as never,
+      {} as never,
+      { event } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { send: () => Promise.resolve() } as never,
+      {} as never,
+      { now: () => new Date("2026-12-02T10:00:00Z") } as never,
+      { get: () => "example.test" } as never,
+      { info: vi.fn(), warn: vi.fn() } as unknown as PinoLogger,
+    );
+    const booking = { id: BOOKING_ID, reference: "VXK7M2Q9", status: "confirmed" } as BookingRow;
+    const ask = {
+      mode: "release",
+      reasonCode: "change_of_plans",
+      comment: null,
+      estimate: {},
+      currency: "EUR",
+      actor: { type: "customer", id: "cus_1" },
+      requestedAt: new Date("2026-12-02T09:59:00Z"),
+    } as unknown as CancellationAsk;
+
+    await recorder.recordUnknownOutcome(
+      {} as never,
+      { requestId: "req-1" } as never,
+      booking,
+      ask,
+      "timeout",
+      new Date(),
+    );
+    await recorder.recordManualReview(
+      {} as never,
+      { requestId: "req-1" } as never,
+      booking,
+      "SUPPLIER_TIMEOUT",
+    );
+
+    const written = event.mock.calls.map(
+      (call) => call[2] as { readonly type: string; readonly summary: string },
+    );
+    expect(written.map((input) => input.type)).toEqual([
+      CANCELLATION_EVENTS.timeout,
+      CANCELLATION_EVENTS.manualReview,
+    ]);
+    expect(named(written.map((input) => input.summary))).toEqual([]);
   });
 });

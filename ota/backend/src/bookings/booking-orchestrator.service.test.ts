@@ -78,13 +78,18 @@ vi.mock("../supply/readers", async (importOriginal) => {
   };
 });
 
-/** The client's error for an Amadeus 4xx with these issue codes (Flight Create Orders). */
+/** The client's error for an Amadeus 4xx with these issue codes (Flight Create Orders), on the OTA's own credentials. */
 const httpError = (status: number, ...codes: number[]): AppError =>
-  mapAmadeusError("createFlightOrders", {
-    kind: "http",
-    status,
-    issues: codes.map((code) => ({ status, code, title: `CODE ${code}` })),
-  });
+  mapAmadeusError(
+    "createFlightOrders",
+    {
+      kind: "http",
+      status,
+      issues: codes.map((code) => ({ status, code, title: `CODE ${code}` })),
+    },
+    // OBE-151: the issue comes with the OTA's own credentials only, so these tests of it are of an own source.
+    "tenant",
+  );
 
 const offerOf = (body: Record<string, unknown>): ParsedOffer => {
   const data = body["data"] as { flightOffers: unknown[] };

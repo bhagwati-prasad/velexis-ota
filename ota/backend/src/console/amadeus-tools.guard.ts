@@ -112,7 +112,7 @@ export interface ToolsTarget {
 /** The refusal of the gate. */
 export function amadeusToolsRefusal(): AppError {
   return new AppError("FEATURE_DISABLED", {
-    message: "The Amadeus tools need an active Amadeus connection of the OTA's own.",
+    message: "These tools need an active supplier connection of the OTA's own.",
     details: { feature: AMADEUS_TOOLS_FEATURE },
   });
 }

@@ -2017,7 +2017,7 @@ export class BookingOrchestrator {
           actor: eventActorOf(tenant.actor),
           statusFrom: "pending",
           statusTo: "pending",
-          summary: `Amadeus did not confirm booking ${booking.reference}; the order is looked for until ${until.toISOString()}.`,
+          summary: `The supplier did not confirm booking ${booking.reference}; the order is looked for until ${until.toISOString()}.`,
           data: { checkoutId: prepared.checkout.id, reason, reconcileUntil: until.toISOString() },
           visibleToCustomer: false,
           requestId: this.requestId(tenant),

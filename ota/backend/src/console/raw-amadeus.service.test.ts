@@ -289,12 +289,18 @@ describe("the answers of the raw reads", () => {
 });
 
 describe("the error answers of the raw reads", () => {
+  // The raw reads run on the OTA's own Amadeus connection only (AmadeusToolsGuard): the client's error carries the
+  // issue (OBE-151).
   const http = (status: number, code?: number) =>
-    mapAmadeusError("quoteAirOffers", {
-      kind: "http",
-      status,
-      issues: [{ status, ...(code === undefined ? {} : { code }), title: "AMADEUS SAYS NO" }],
-    });
+    mapAmadeusError(
+      "quoteAirOffers",
+      {
+        kind: "http",
+        status,
+        issues: [{ status, ...(code === undefined ? {} : { code }), title: "AMADEUS SAYS NO" }],
+      },
+      "tenant",
+    );
   const outcome = (error: unknown): unknown =>
     isAppError(error) ? [error.status, error.code, error.details, error.supplier?.code] : error;
   const issues = (status: number, code?: number) => [
@@ -318,6 +324,14 @@ describe("the error answers of the raw reads", () => {
         code,
       ]);
     }
+  });
+
+  it("[OBE-151] answers an order read's 404 with a message that names no supplier", () => {
+    const messages = [RAW_READS.getFlightOrder, RAW_READS.getFlightOrderByReference].map(
+      (read) => (rawErrorOf(read, http(404, 1797), null) as AppError).message,
+    );
+    expect(messages).toHaveLength(2);
+    expect(messages.filter((message) => /amadeus|pkfare/i.test(message))).toEqual([]);
   });
 
   it("answers an order read's Amadeus 404 as 404 NOT_FOUND and its 403 as 403 OFFICE_NOT_ALLOWED", () => {
@@ -551,7 +565,7 @@ describe("the raw read use cases", () => {
       ).toEqual([
         404,
         "NOT_FOUND",
-        "Amadeus has no order with this record locator.",
+        "The supplier has no order with this record locator.",
         { provider: "amadeus", status: 200 },
         { supplierRequestId: "sreq_01JA4H1A3C5E7G9J1L3N5Q7S9U", errors: [] },
       ]);

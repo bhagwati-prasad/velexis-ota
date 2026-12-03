@@ -1634,7 +1634,7 @@ export class CancellationRecorder {
       actor: eventActorOf(ask.actor),
       statusFrom: booking.status,
       statusTo: booking.status,
-      summary: `Amadeus did not confirm the cancellation of ${booking.reference}; the order is checked until ${until.toISOString()}.`,
+      summary: `The supplier did not confirm the cancellation of ${booking.reference}; the order is checked until ${until.toISOString()}.`,
       data: {
         mode: ask.mode,
         reasonCode: ask.reasonCode,
@@ -1695,7 +1695,7 @@ export class CancellationRecorder {
       statusFrom: booking.status,
       statusTo: booking.status,
       summary:
-        "The outcome of the cancellation could not be read from Amadeus in time: staff check the order.",
+        "The outcome of the cancellation could not be read from the supplier in time: staff check the order.",
       data: { code },
       visibleToCustomer: false,
       requestId: tenant.requestId,
@@ -2155,22 +2155,28 @@ export interface StaffCancelOutcome {
   readonly requested: boolean;
 }
 
-/** The warning of a staff cancellation whose order Amadeus no longer had (the booking was cancelled locally). */
+/**
+ * The warning of a staff cancellation whose order the supplier no longer had (the booking was cancelled locally). Its
+ * words name no supplier, for every supply source (OBE-151 step 3; multi-supplier plan §4.7). Proposed (lead), made
+ * after the owner's go for wave 80 and named in the wave's report, where the owner may change it: these words.
+ */
 export const ORDER_GONE_WARNING: Warning = Object.freeze({
-  title: "ORDER NOT FOUND AT AMADEUS",
+  title: "ORDER NOT FOUND AT THE SUPPLIER",
   detail:
-    "Amadeus no longer has this order (cancelled at the airline or purged): the booking was cancelled in Velexis " +
-    "and its money settled as asked. Check the office if the order should still exist.",
+    "The supplier no longer has this order (cancelled at the airline or purged): the booking was cancelled in " +
+    "Velexis and its money settled as asked. Check with the supplier if the order should still exist.",
 });
 
 /**
  * The warning of a staff cancellation in `request_only` mode (lead decision (2c) of 2026-10-30, third batch): no DELETE
- * was sent, the booking records a request to the airline and stays as it is.
+ * was sent, the booking records a request to the airline and stays as it is. Its words name no supplier (OBE-151 step
+ * 3; Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change
+ * it).
  */
 export const STAFF_REQUEST_ONLY_WARNING: Warning = Object.freeze({
   title: "CANCELLATION REQUESTED FROM THE AIRLINE",
   detail:
-    "A ticket was issued before today (or at an unknown time): Amadeus was not asked to void the tickets and the " +
+    "A ticket was issued before today (or at an unknown time): the supplier was not asked to void the tickets and the " +
     "booking was not cancelled. Cancel it with the airline, resync the booking, then refund from the payment; no " +
     "money moved.",
 });
@@ -2847,7 +2853,7 @@ export class CancellationService {
     const orderId = supplierOrderRefOf(booking);
     if (orderId === null || !LIVE_STATUSES.has(booking.status)) {
       throw new AppError("BOOKING_NOT_MODIFIABLE", {
-        message: "The booking has no Amadeus order to cancel.",
+        message: "The booking has no supplier order to cancel.",
         details: { status: booking.status },
       });
     }

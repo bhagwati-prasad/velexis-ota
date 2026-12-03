@@ -69,6 +69,14 @@
 // change it: `closureRefusalOf` and the closure's errors read from Find order's `absent` and `incomplete`, these two
 // log lines, and `heldQueryOf`. 2026-12-01: accepted with the owner's go for wave 78.
 //
+// 2026-12-02 (OBE-151 step 4; multi-supplier plan §4.7): every `404 NOT_FOUND` of step 3 for a record locator without
+// an order (Find order's `absent` with `no_order`: the supplier's own `404`, or an answer without an order) carries the
+// neutral `details.reason = order_not_found`, for every supply source, so staff still tell a missing order from an
+// unknown booking (whose `404` has no reason). `error.supplier` comes only with the issue Find order hands over, which
+// the adapter attaches for the OTA's own source only: console scope shows it for an own source and never for a source
+// Velexis supplies. Proposed (lead); accepted with the owner's go for wave 80 on 2026-12-02 (ADR-0030 item 26): the
+// reason. The texts of this file name no supplier (OBE-151 step 2).
+//
 // Log lines carry ids, codes and outcomes, never a name, a note or a body.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Injectable } from "@nestjs/common";
@@ -307,12 +315,13 @@ export function closureSupplierAnswerOf(error: unknown): unknown {
 
 /**
  * What the closure answers for a Find order answer that is not the booking's order (step 3, OBE-135): `absent` as
- * `404 NOT_FOUND` with `error.supplier` when the supplier has no order of the record locator (pnr-import.service.ts
- * `noOrderFor`, the helper of every read by record locator: Amadeus's own `404`, or a `200` without an order, which
- * the adapter marks `{ provider: "amadeus", status }`; lead decisions (20l) of 2026-11-13 and (21f)), `403
- * OFFICE_NOT_ALLOWED` when every order is another office's, `409 CONFLICT` `remark_mismatch` when none carries the
- * booking's remark; `incomplete` as `422 UNPROCESSABLE` `order_not_recordable` for an order with the remark that cannot
- * be recorded, and otherwise as the failed read's error (`closureSupplierAnswerOf`).
+ * `404 NOT_FOUND` with `details.reason = order_not_found` (OBE-151, every source) and the issue Find order hands over as
+ * `error.supplier` (the OTA's own source only) when the supplier has no order of the record locator
+ * (pnr-import.service.ts `noOrderFor`, the helper of every read by record locator: Amadeus's own `404`, or a `200`
+ * without an order, which the adapter marks `{ provider: "amadeus", status }`; lead decisions (20l) of 2026-11-13 and
+ * (21f)), `403 OFFICE_NOT_ALLOWED` when every order is another office's, `409 CONFLICT` `remark_mismatch` when none
+ * carries the booking's remark; `incomplete` as `422 UNPROCESSABLE` `order_not_recordable` for an order with the remark
+ * that cannot be recorded, and otherwise as the failed read's error (`closureSupplierAnswerOf`).
  */
 export function closureRefusalOf(
   answer: Exclude<FindOrderCallResult, { outcome: "found" }>,
@@ -321,7 +330,10 @@ export function closureRefusalOf(
   if (answer.outcome === "absent") {
     switch (answer.reason) {
       case "no_order":
-        return noOrderFor(answer.error?.supplier, answer.error === undefined ? {} : { cause: answer.error });
+        return noOrderFor(answer.error?.supplier, {
+          details: { reason: "order_not_found" },
+          ...(answer.error === undefined ? {} : { cause: answer.error }),
+        });
       case "other_office":
         return new AppError("OFFICE_NOT_ALLOWED", {
           message: "This record locator belongs to an office outside this OTA.",
@@ -332,7 +344,7 @@ export function closureRefusalOf(
   }
   if (answer.gap === "order_unreadable") {
     return new AppError("UNPROCESSABLE", {
-      message: "The order with this booking's remark cannot be recorded: check it in Amadeus.",
+      message: "The order with this booking's remark cannot be recorded: check it at the supplier.",
       details: { reason: "order_not_recordable" },
     });
   }

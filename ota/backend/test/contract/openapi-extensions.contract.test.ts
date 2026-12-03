@@ -618,6 +618,46 @@ describe("error catalogue (api-changes §6)", () => {
     // The generated catalogue is the document's (CI also regenerates and diffs it).
     expect([...OTA_ERROR_CODES]).toEqual(Object.keys(catalogue));
   });
+
+  it("[OBE-151] names no supplier in the description of an OTA code, and closeReview's 404 carries order_not_found", () => {
+    // The suppliers Velexis connects (Amadeus, PKFare): no default text of a code may name one (plan §4.7, OS-06).
+    const supplierName = /amadeus|pkfare/i;
+    const catalogue = objectAt(working, "x-error-catalogue");
+    const named = Object.entries(catalogue).filter(([, entry]) =>
+      supplierName.test(String((entry as { readonly description?: unknown }).description)),
+    );
+    expect(named.map(([code]) => code)).toEqual([]);
+    expect(OTA_ERROR_CODES.filter((code) => supplierName.test(ERROR_CATALOGUE[code].description))).toEqual(
+      [],
+    );
+    // Every code keeps its status: only the words changed.
+    expect(
+      [
+        "SUPPLIER_NOT_CONFIGURED",
+        "SUPPLIER_ERROR",
+        "SUPPLIER_REJECTED",
+        "SUPPLIER_UNAVAILABLE",
+        "SUPPLIER_TIMEOUT",
+      ].map((code) => [code, (catalogue[code] as { readonly status?: unknown }).status]),
+    ).toEqual([
+      ["SUPPLIER_NOT_CONFIGURED", 424],
+      ["SUPPLIER_ERROR", 502],
+      ["SUPPLIER_REJECTED", 422],
+      ["SUPPLIER_UNAVAILABLE", 503],
+      ["SUPPLIER_TIMEOUT", 504],
+    ]);
+    const closeReview = Object.values(objectAt(working, "paths"))
+      .flatMap((item) => Object.values(item as Record<string, unknown>))
+      .find(
+        (operation): operation is { readonly description: string } =>
+          typeof operation === "object" &&
+          operation !== null &&
+          (operation as { readonly operationId?: unknown }).operationId === "consoleCloseBookingReview",
+      );
+    const words = (closeReview?.description ?? "").replace(/\s+/g, " ");
+    expect(words).toContain("`details.reason = order_not_found` for every supply source");
+    expect(words).toContain("`error.supplier` only for an OTA's own source");
+  });
 });
 
 describe("vendor extensions (api-changes §1)", () => {

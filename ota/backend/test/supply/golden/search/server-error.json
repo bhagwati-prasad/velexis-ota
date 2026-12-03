@@ -32,7 +32,7 @@
     "body": {
       "error": {
         "code": "SUPPLIER_ERROR",
-        "message": "Amadeus returned an error that could not be mapped to a more specific code.",
+        "message": "The supplier returned an error that could not be mapped to a more specific code.",
         "status": 502,
         "requestId": "<request-1>"
       }

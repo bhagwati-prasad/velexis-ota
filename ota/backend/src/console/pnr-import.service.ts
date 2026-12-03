@@ -886,8 +886,8 @@ const countryOrNull = (value: string | undefined): string | null =>
 const isNotFound = (error: unknown): error is AppError =>
   isAppError(error) && error.cause instanceof AmadeusCallError && error.cause.httpStatus === 404;
 
-/** The message of a record locator Amadeus has no order for. */
-export const NO_ORDER_MESSAGE = "Amadeus has no order with this record locator.";
+/** The message of a record locator the supplier has no order for (neutral words since OBE-151). */
+export const NO_ORDER_MESSAGE = "The supplier has no order with this record locator.";
 
 /** What `noOrderFor` puts besides its supplier issue. */
 export interface NoOrderOptions {
@@ -903,7 +903,9 @@ export interface NoOrderOptions {
  * (`noOrderInAnswer`). A `404` without it is something else, an unknown booking or customer, so the OTA admin tells the
  * two apart by it. The one helper of the reads by record locator: this file's lookup and import, the raw by-reference
  * read (raw-amadeus.service.ts) and the review closure (review-closure.service.ts; lead decisions (20l) and (21f) of
- * 2026-11-13).
+ * 2026-11-13). It passes on only the issue it is given (OBE-151): the review closure hands it Find order's issue, which
+ * the adapter leaves out for a source Velexis supplies, and adds `details.reason = order_not_found`; the lookup, the
+ * import and the raw reads run only behind AmadeusToolsGuard, on the OTA's own Amadeus connection (OBE-149).
  */
 export function noOrderFor(supplier: SupplierIssue | undefined, options: NoOrderOptions = {}): AppError {
   return new AppError("NOT_FOUND", {
@@ -1279,7 +1281,7 @@ export class PnrImportService {
     const orderId = text(chosen["id"]);
     const office = orderOfficeOf(chosen);
     if (orderId === undefined || office === null || !AMADEUS_OFFICE_ID.test(office)) {
-      throw unprocessable("order_not_importable", "Amadeus gave this order without an id or an office.");
+      throw unprocessable("order_not_importable", "The supplier gave this order without an id or an office.");
     }
     let full: Reply;
     try {
@@ -1292,11 +1294,11 @@ export class PnrImportService {
         ),
       );
     } catch (error) {
-      throw supplierAnswerOf(error, "Amadeus no longer has this order.");
+      throw supplierAnswerOf(error, "The supplier no longer has this order.");
     }
     const data = isRecord(full.body["data"]) ? full.body["data"] : undefined;
     if (data === undefined) {
-      throw new AppError("SUPPLIER_ERROR", { message: "Amadeus answered without the order." });
+      throw new AppError("SUPPLIER_ERROR", { message: "The supplier answered without the order." });
     }
     if (!isTenantOrder(data, orders.orderOfficeIds)) {
       // The complete order names another office than its by-reference answer did: never recorded, nor kept (its row
@@ -1592,7 +1594,7 @@ export class PnrImportService {
       type: BOOKING_IMPORTED_EVENT,
       actor,
       statusTo: state.status,
-      summary: `Amadeus order ${recordLocator} imported.`,
+      summary: `Supplier order ${recordLocator} imported.`,
       data: {
         recordLocator,
         flightOrderId: order.id,
@@ -1902,7 +1904,7 @@ export class PnrImportService {
     const reply = await send();
     if (!isRecord(reply.body)) {
       throw new AppError("SUPPLIER_ERROR", {
-        message: "Amadeus answered with something that is not an order.",
+        message: "The supplier answered with something that is not an order.",
       });
     }
     return { body: reply.body, call: reply.call };

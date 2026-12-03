@@ -104,7 +104,7 @@
     "body": {
       "error": {
         "code": "UNPROCESSABLE",
-        "message": "Raw Amadeus offers cannot be priced yet: search and price their off_ ids.",
+        "message": "Raw supplier offers cannot be priced yet: search and price their off_ ids.",
         "status": 422,
         "requestId": "<request-1>",
         "details": {

@@ -461,7 +461,7 @@ export function refusePatchRequest(body: ConsolePatchRequest): void {
     .map((field) => ({
       path: `/ticketingAgreement/${field}`,
       code: "read_only",
-      message: "Amadeus sets this field; send option and delay only.",
+      message: "The supplier sets this field; send option and delay only.",
     }));
   if (readOnly.length > 0) {
     throw new AppError("VALIDATION_FAILED", { fieldErrors: readOnly });
@@ -605,7 +605,7 @@ export function issueAnswerOf(error: unknown): unknown {
 export function issueResyncAnswerOf(error: unknown): unknown {
   if (isOrderNotFound(error)) {
     return new AppError("SUPPLIER_REJECTED", {
-      message: "Amadeus no longer has this order: resync the booking.",
+      message: "The supplier no longer has this order: resync the booking.",
       ...(error.supplier === undefined ? {} : { supplier: error.supplier }),
       cause: error,
     });
@@ -1188,7 +1188,7 @@ export class ConsoleBookingActionsService {
     } catch (error) {
       if (isOrderNotFound(error)) {
         throw new AppError("NOT_FOUND", {
-          message: "Amadeus no longer has this order.",
+          message: "The supplier no longer has this order.",
           ...(error.supplier === undefined ? {} : { supplier: error.supplier }),
           cause: error,
         });
@@ -1830,7 +1830,7 @@ export class ConsoleBookingActionsService {
           details: { retryAfterSeconds: outcome.retryAfterSeconds },
         });
       case "not_found":
-        throw new AppError("SUPPLIER_REJECTED", { message: "Amadeus no longer has this order." });
+        throw new AppError("SUPPLIER_REJECTED", { message: "The supplier no longer has this order." });
       case "refreshed":
       case "superseded":
         break;
@@ -2199,7 +2199,7 @@ export class ConsoleBookingActionsService {
     const orderId = supplierOrderRefOf(row);
     if (orderId === null || !ISSUABLE_STATUSES.has(row.status)) {
       throw new AppError("BOOKING_NOT_MODIFIABLE", {
-        message: "The booking has no Amadeus order to issue.",
+        message: "The booking has no supplier order to issue.",
         details: { status: row.status },
       });
     }
@@ -2610,7 +2610,7 @@ export class ConsoleBookingActionsService {
     const orderId = supplierOrderRefOf(booking);
     if (orderId === null || booking.status === "pending" || booking.status === "failed") {
       throw new AppError("BOOKING_NOT_MODIFIABLE", {
-        message: "The booking has no Amadeus order.",
+        message: "The booking has no supplier order.",
         details: { status: booking.status },
       });
     }

@@ -251,8 +251,9 @@ describe("servicesErrorOf and selectionOfPointer", () => {
     { optionId: SEAT.id, travelerId: "1", seatNumber: "12C" },
   ]);
   const { pointers } = buildServicesRequest([storedOffer()], extras, [], true);
+  // The OTA's own source (OBE-151: the client's error carries the issue only with the OTA's own credentials).
   const amadeus400 = (issues: AmadeusIssue[]) =>
-    mapAmadeusError("quoteAirOffers", { kind: "http", status: 400, issues });
+    mapAmadeusError("quoteAirOffers", { kind: "http", status: 400, issues }, "tenant");
   const detail = "/data/flightOffers/0/travelerPricings/0/fareDetailsBySegment";
 
   it("finds the selection of an Amadeus pointer, in either notation", () => {
@@ -291,6 +292,21 @@ describe("servicesErrorOf and selectionOfPointer", () => {
       { selectionIndex: 0, reason: "rejected_by_airline" },
     ]);
     expect(bag.supplier).toMatchObject({ provider: "amadeus", code: 4926 });
+    // A call on Velexis's account carries no issue, and the extras' error adds none (OBE-151).
+    const shared = servicesErrorOf(
+      mapAmadeusError(
+        "quoteAirOffers",
+        {
+          kind: "http",
+          status: 400,
+          issues: [{ status: 400, code: 4926, source: { pointer: `${detail}/0` } }],
+        },
+        "velexis",
+      ),
+      pointers,
+      extras,
+    ) as AppError;
+    expect([shared.code, shared.supplier]).toEqual(["ANCILLARY_NOT_AVAILABLE", undefined]);
 
     const seat = servicesErrorOf(
       amadeus400([
@@ -337,6 +353,23 @@ describe("servicesErrorOf and selectionOfPointer", () => {
       const mapped = servicesErrorOf(failure, pointers, extras) as AppError;
       expect([mapped.code, mapped.status]).toEqual(["SUPPLIER_ERROR", 502]);
     }
+    // OBE-151: the extras' SUPPLIER_ERROR passes on only the issue the client attached, the OTA's own source's.
+    const ownFailure = servicesErrorOf(
+      amadeus400([{ code: 477, title: "INVALID FORMAT" }]),
+      pointers,
+      extras,
+    ) as AppError;
+    const sharedFailure = servicesErrorOf(
+      mapAmadeusError(
+        "quoteAirOffers",
+        { kind: "http", status: 400, issues: [{ status: 400, code: 477, title: "INVALID FORMAT" }] },
+        "velexis",
+      ),
+      pointers,
+      extras,
+    ) as AppError;
+    expect([ownFailure.code, ownFailure.supplier?.code]).toEqual(["SUPPLIER_ERROR", 477]);
+    expect([sharedFailure.code, sharedFailure.supplier]).toEqual(["SUPPLIER_ERROR", undefined]);
     // Without extras a rejection is the supplier's; errors that are no AppError pass as they are.
     expect((servicesErrorOf(amadeus400([{ code: 4926 }]), new Map(), []) as AppError).code).toBe(
       "SUPPLIER_ERROR",

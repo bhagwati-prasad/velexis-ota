@@ -44,6 +44,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
 import { newId } from "../../../src/common/ids";
+import { ConnectionResolver } from "../../../src/supply/adapters/amadeus/connection-resolver";
 import { Money } from "../../../src/pricing/pricing.types";
 import { seedDefaultMarkupRule } from "../../../src/provisioning/seeds/markup-rules.seed";
 import { seedStorefrontSettings } from "../../../src/provisioning/seeds/storefront-settings.seed";
@@ -56,6 +57,7 @@ import {
   testApiCredentials,
   testKeyProvider,
 } from "../../helpers/api-env";
+import { setAmadeusConnection, type AmadeusConnectionWriter } from "../../helpers/amadeus-connection";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 import { customerScopeLeaks, findInJson, walkJson, type JsonLeak } from "../../support/json-walk";
@@ -80,6 +82,45 @@ const NET_2 = "98.47";
 
 /** Customer-scope callers: the edge, a publishable key from its storefront origin, a secret key. */
 type Mode = "edge" | "publishable" | "secret";
+
+/**
+ * Runs `run` on the tenant's own credentials (the stub, X-055), then puts the Velexis connection back, each switch
+ * waited for until the API's resolver serves it: the supplier's issue comes only with the OTA's own credentials
+ * (OBE-151; ruling T, class 1).
+ */
+async function onOwnConnection<T>(tenantId: string, office: string, run: () => Promise<T>): Promise<T> {
+  const writer: AmadeusConnectionWriter = {
+    migrator: migrator as unknown as AmadeusConnectionWriter["migrator"],
+    publisher: redis.client,
+    keys,
+  };
+  const resolver = api.app.get(ConnectionResolver, { strict: false });
+  const serves = (source: "velexis" | "tenant") =>
+    vi.waitFor(
+      async () => {
+        expect((await resolver.resolve(tenantId, "test")).credentialSource).toBe(source);
+      },
+      { timeout: 5000, interval: 20 },
+    );
+  await setAmadeusConnection(writer, {
+    tenantId,
+    source: "tenant",
+    officeIds: [office],
+    own: { baseUrl: stub.url, ...ownCredentials },
+  });
+  await serves("tenant");
+  try {
+    return await run();
+  } finally {
+    await setAmadeusConnection(writer, {
+      tenantId,
+      source: "velexis",
+      amadeusAccountId: accountId,
+      officeIds: [office],
+    });
+    await serves("velexis");
+  }
+}
 
 interface Tenant {
   readonly name: "alpha" | "beta";
@@ -150,6 +191,7 @@ let migrator: Kysely<PlatformDatabase & ReferenceDatabase>;
 let otaPool: OtaPool;
 let tenantDb: TenantDb;
 let accountId: string;
+let ownCredentials: { readonly clientId: string; readonly clientSecret: string };
 
 const idempotencyKey = (): string => randomBytes(16).toString("hex");
 
@@ -489,6 +531,7 @@ beforeAll(async () => {
   await seedMarkups();
   await completeReference();
   stub = await startAmadeusStub({ credentials: { clientId, clientSecret: secret } });
+  ownCredentials = { clientId, clientSecret: secret };
   api = await createTestApp({ database: db, redis, env: { AMADEUS_BASE_URL_TEST: stub.url } });
 }, OPENAPI_SETUP_TIMEOUT_MS);
 
@@ -532,9 +575,10 @@ beforeAll(async () => {
     ["customer", alpha.sk, {}],
     ["console", alpha.console, CONSOLE],
   ] as const) {
-    supplierErrors.set(
-      scope,
-      await request(api.server)
+    // The console's search runs on alpha's own connection (OBE-151; ruling T, class 1): only the OTA's own credentials
+    // carry the supplier's issue that this walk's positive control looks for.
+    const send = () =>
+      request(api.server)
         .post("/v1/flight-searches")
         .set({
           "X-Api-Key": key,
@@ -542,7 +586,10 @@ beforeAll(async () => {
           ...headers,
           ...stubScenario("server-error"),
         })
-        .send(simpleSearch()),
+        .send(simpleSearch());
+    supplierErrors.set(
+      scope,
+      scope === "console" ? await onOwnConnection(alpha.id, alpha.office, send) : await send(),
     );
   }
 }, 60_000);

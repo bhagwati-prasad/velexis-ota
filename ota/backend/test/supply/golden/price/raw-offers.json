@@ -104,7 +104,7 @@
     "body": {
       "error": {
         "code": "SCOPE_NOT_ALLOWED",
-        "message": "Raw Amadeus offers can only be priced in console scope.",
+        "message": "Raw supplier offers can only be priced in console scope.",
         "status": 403,
         "requestId": "<request-1>",
         "details": {

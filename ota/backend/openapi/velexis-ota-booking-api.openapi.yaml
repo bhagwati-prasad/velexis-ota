@@ -13526,9 +13526,10 @@ paths:
         out as console.bookings.findByRecordLocator leaves them out (none left: `403 OFFICE_NOT_ALLOWED`), and the
         order is accepted only when it carries the general remark `VELEXIS {reference}` of sub-type `BACKOFFICE` of
         this booking, the proof the reconciliation itself asks for (`409 CONFLICT` with `details.reason =
-        remark_mismatch` otherwise; Amadeus without an order for the record locator answers `404 NOT_FOUND` with
-        `error.supplier`, both for Amadeus's own `404` and for a `200` whose `data` holds no order (`error.supplier`
-        then has `provider` `amadeus` and `status` `200`), so a `404` with `error.supplier` means that Amadeus has no
+        remark_mismatch` otherwise; the supplier without an order for the record locator answers `404 NOT_FOUND` with
+        `details.reason = order_not_found` for every supply source, and with `error.supplier` only for an OTA's own
+        source (for Amadeus, both for its own `404` and for a `200` whose `data` holds no order, `error.supplier` then
+        having `provider` `amadeus` and `status` `200`), so a `404` with that reason means that the supplier has no
         order for the record locator and one without it an unknown booking; an order with the remark that cannot be
         recorded `422 UNPROCESSABLE` with `details.reason = order_not_recordable`). The order is then recorded through
         the reconciliation's found path: the order, its travellers, segments, remarks and tickets, the booking `confirmed` (or `ticketed`, `partially_ticketed` when
@@ -23205,7 +23206,7 @@ components:
               value:
                 error:
                   code: VERSION_CONFLICT
-                  message: Optimistic concurrency conflict (stale If-Match or Amadeus SIMULTANEOUS UPDATE 2552).
+                  message: Optimistic concurrency conflict (a stale If-Match, or the supplier's order was updated at the same time).
                   status: 409
                   requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
     Gone:
@@ -23291,7 +23292,7 @@ components:
                   status: 422
                   requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
     FailedDependency:
-      description: 'The OTA has no active Amadeus connection for this environment. Possible codes: SUPPLIER_NOT_CONFIGURED.'
+      description: 'The OTA has no active supply source for this environment. Possible codes: SUPPLIER_NOT_CONFIGURED.'
       headers:
         X-Request-Id:
           $ref: '#/components/headers/X-Request-Id'
@@ -23305,7 +23306,7 @@ components:
               value:
                 error:
                   code: SUPPLIER_NOT_CONFIGURED
-                  message: The OTA has no active Amadeus connection for this environment.
+                  message: The OTA has no active supply source for this environment.
                   status: 424
                   requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
     RateLimited:
@@ -23348,8 +23349,8 @@ components:
                   requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
     SupplierError:
       description: >-
-        Amadeus returned an error that could not be mapped to a more specific code. Possible codes: SUPPLIER_ERROR,
-        TICKETING_FAILED.
+        The supplier returned an error that could not be mapped to a more specific code. Possible codes:
+        SUPPLIER_ERROR, TICKETING_FAILED.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/X-Request-Id'
@@ -23363,7 +23364,7 @@ components:
               value:
                 error:
                   code: SUPPLIER_ERROR
-                  message: Amadeus returned an error that could not be mapped to a more specific code.
+                  message: The supplier returned an error that could not be mapped to a more specific code.
                   status: 502
                   requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
             TICKETING_FAILED:
@@ -23371,7 +23372,7 @@ components:
               value:
                 error:
                   code: TICKETING_FAILED
-                  message: Amadeus could not issue the tickets.
+                  message: The supplier could not issue the tickets.
                   status: 502
                   requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
     ServiceUnavailable:
@@ -23399,13 +23400,13 @@ components:
               value:
                 error:
                   code: SUPPLIER_UNAVAILABLE
-                  message: Amadeus is unavailable.
+                  message: The supplier is unavailable.
                   status: 503
                   requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
     SupplierTimeout:
       description: >-
-        Amadeus did not answer in time; the operation may or may not have happened (for bookings, check the booking
-        status). Possible codes: SUPPLIER_TIMEOUT.
+        The supplier did not answer in time; the operation may or may not have happened (for bookings, check the
+        booking status). Possible codes: SUPPLIER_TIMEOUT.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/X-Request-Id'
@@ -23420,8 +23421,8 @@ components:
                 error:
                   code: SUPPLIER_TIMEOUT
                   message: >-
-                    Amadeus did not answer in time; the operation may or may not have happened (for bookings, check the
-                    booking status).
+                    The supplier did not answer in time; the operation may or may not have happened (for bookings, check
+                    the booking status).
                   status: 504
                   requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
     AuthTokenRejected:
@@ -25343,16 +25344,16 @@ components:
               value:
                 error:
                   code: SUPPLIER_NOT_CONFIGURED
-                  message: The OTA has no active Amadeus connection for this environment.
+                  message: The OTA has no active supply source for this environment.
                   status: 424
                   requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
     PaymentProviderError:
       description: >-
         An upstream system failed. Possible codes (see the operation's `x-error-codes`): PAYMENT_PROVIDER_ERROR (the
         payment provider returned an error or could not be reached; nothing was charged — retry with the same
-        Idempotency-Key), SUPPLIER_ERROR (Amadeus returned an error that could not be mapped to a more specific code;
-        any authorisation was voided), TICKETING_FAILED (checkout.complete with issue=true: Amadeus refused the whole
-        order; nothing booked, payment voided).
+        Idempotency-Key), SUPPLIER_ERROR (the supplier returned an error that could not be mapped to a more specific
+        code; any authorisation was voided), TICKETING_FAILED (checkout.complete with issue=true: the supplier refused
+        the whole order; nothing booked, payment voided).
       headers:
         X-Request-Id:
           $ref: '#/components/headers/X-Request-Id'
@@ -26867,7 +26868,9 @@ components:
           type: string
     SupplierIssue:
       type: object
-      description: The underlying Amadeus error (console scope, or when safe to expose).
+      description: >-
+        The underlying Amadeus error (console scope, or when safe to expose), for an OTA's own supply source only: an
+        answer for a source Velexis supplies never carries it (OBE-151, ADR-0030 item 18).
       required:
         - provider
       properties:
@@ -53251,7 +53254,7 @@ x-error-catalogue:
     description: The Idempotency-Key was already used with a different request body.
   VERSION_CONFLICT:
     status: 409
-    description: Optimistic concurrency conflict (stale If-Match or Amadeus SIMULTANEOUS UPDATE 2552).
+    description: Optimistic concurrency conflict (a stale If-Match, or the supplier's order was updated at the same time).
   EMAIL_ALREADY_REGISTERED:
     status: 409
     description: An account with this email already exists in this OTA.
@@ -53299,7 +53302,7 @@ x-error-catalogue:
     description: Too many failed sign-in attempts; try later.
   SUPPLIER_NOT_CONFIGURED:
     status: 424
-    description: The OTA has no active Amadeus connection for this environment.
+    description: The OTA has no active supply source for this environment.
   RATE_LIMITED:
     status: 429
     description: Too many requests; retry after Retry-After seconds.
@@ -53308,21 +53311,21 @@ x-error-catalogue:
     description: Unexpected error; quote the requestId to support.
   SUPPLIER_ERROR:
     status: 502
-    description: Amadeus returned an error that could not be mapped to a more specific code.
+    description: The supplier returned an error that could not be mapped to a more specific code.
   TICKETING_FAILED:
     status: 502
-    description: Amadeus could not issue the tickets.
+    description: The supplier could not issue the tickets.
   SERVICE_UNAVAILABLE:
     status: 503
     description: Velexis is temporarily unavailable.
   SUPPLIER_UNAVAILABLE:
     status: 503
-    description: Amadeus is unavailable.
+    description: The supplier is unavailable.
   SUPPLIER_TIMEOUT:
     status: 504
     description: >-
-      Amadeus did not answer in time; the operation may or may not have happened (for bookings, check the booking
-      status).
+      The supplier did not answer in time; the operation may or may not have happened (for bookings, check the
+      booking status).
   PASSWORD_TOO_WEAK:
     status: 422
     description: >-
@@ -53397,7 +53400,7 @@ x-error-catalogue:
     status: 422
     description: >-
       Booking contacts do not satisfy the booking requirements (email, mobile phone, country calling code, invoice or
-      postal address) or Amadeus rejected them; see fieldErrors.
+      postal address) or the supplier rejected them; see fieldErrors.
   PAYMENT_AMOUNT_MISMATCH:
     status: 409
     description: >-
@@ -53448,17 +53451,17 @@ x-error-catalogue:
   OFFICE_NOT_ALLOWED:
     status: 403
     description: >-
-      The Amadeus officeId is not one of the offices configured on the OTA's supplier connection, or Amadeus refused
-      access to it (e.g. Queue List 403).
+      The office is not one of the offices configured on the OTA's supplier connection, or the supplier refused access
+      to it.
   ORDER_ALREADY_IMPORTED:
     status: 409
-    description: The Amadeus flight order is already attached to a booking of this OTA (details.bookingId, details.reference).
+    description: The supplier's order is already attached to a booking of this OTA (details.bookingId, details.reference).
   SUPPLIER_REJECTED:
     status: 422
     description: >-
-      Amadeus rejected the request with a 4xx canned message (e.g. 477 INVALID FORMAT, 4926 INVALID DATA RECEIVED, 32171
-      MANDATORY DATA MISSING); error.supplier holds the first Amadeus error and details.errors the complete verbatim
-      Amadeus errors[]. Nothing was changed at Amadeus.
+      The supplier rejected the request with a canned message of a 4xx answer; nothing was changed at the supplier. For
+      an OTA's own source, error.supplier (console scope) holds the supplier's first error, and details.errors (the raw
+      console calls) all of its errors.
   CSRF_TOKEN_INVALID:
     status: 403
     description: The CSRF header is missing or does not match the cookie, or the Origin is not the storefront host.

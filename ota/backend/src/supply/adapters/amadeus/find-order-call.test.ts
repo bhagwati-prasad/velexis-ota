@@ -370,8 +370,8 @@ describe("a failed call of the search", () => {
 const OFFICE = "NCE1A0955";
 const OTHER_OFFICE = "PAR1A0001";
 
-/** A client answer of `body` with its call record. */
-function reply(body: unknown, status = 200) {
+/** A client answer of `body` with its call record (and whose credentials served it, OBE-151, when given). */
+function reply(body: unknown, status = 200, credentialSource?: "tenant" | "velexis") {
   return {
     body,
     call: {
@@ -381,6 +381,7 @@ function reply(body: unknown, status = 200) {
       durationMs: 7,
       correlationId: null,
       attempts: 1,
+      ...(credentialSource === undefined ? {} : { credentialSource }),
     },
   };
 }
@@ -687,12 +688,22 @@ describe("the read of the record locator staff give [OBE-135]", () => {
       { data: ["not an order"] },
       { meta: { count: 0 } },
     ]) {
-      const answer = await read({ reads: { ABC123: reply(body) } });
+      // The OTA's own source: the mark (OBE-151).
+      const answer = await read({ reads: { ABC123: reply(body, 200, "tenant") } });
       expect(answer).toMatchObject({ outcome: "absent", reason: "no_order", candidates: 0 });
       expect(answer.outcome === "absent" && answer.error?.supplier).toEqual({
         provider: "amadeus",
         status: 200,
       });
+    }
+    // OBE-151: a read on Velexis's account (or one whose owner is not known) carries no issue.
+    for (const credentialSource of ["velexis", undefined] as const) {
+      const answer = await read({ reads: { ABC123: reply({ data: [] }, 200, credentialSource) } });
+      expect(answer).toMatchObject({ outcome: "absent", reason: "no_order", candidates: 0 });
+      expect(answer.outcome === "absent" && [answer.error?.code, answer.error?.supplier]).toEqual([
+        "NOT_FOUND",
+        undefined,
+      ]);
     }
   });
 

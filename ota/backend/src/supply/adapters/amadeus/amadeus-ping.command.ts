@@ -51,6 +51,7 @@ import { AmadeusClient, type GetFlightOffersRequest } from "./amadeus.client";
 import { AmadeusWorkerModule } from "./amadeus.module";
 import type { AmadeusCallContext } from "./call-context";
 import { AmadeusConnectionUnusableError, ConnectionResolver } from "./connection-resolver";
+import { AmadeusCallError } from "./error-mapper";
 import { AmadeusRateLimitedError } from "./rate-limiter";
 import { AmadeusCredentialsRefusedError, AmadeusTokenRequestError, TokenProvider } from "./token-provider";
 
@@ -195,8 +196,17 @@ export function describeFailure(error: unknown): string {
     reason = cause.status === null ? "token request without an answer" : `token request HTTP ${cause.status}`;
   } else if (cause instanceof AmadeusRateLimitedError) {
     reason = "Velexis rate limit";
-  } else if (error.supplier !== undefined) {
-    reason = `Amadeus HTTP ${error.supplier.status}, code ${error.supplier.code}`;
+  } else {
+    // The answer's first issue: `error.supplier`, which the error mapper attaches for the OTA's own credentials only
+    // (OBE-151), or else the cause's, which keeps the issues on Velexis's account too.
+    const issue =
+      error.supplier ??
+      (cause instanceof AmadeusCallError && cause.httpStatus !== undefined
+        ? (cause.issues[0] ?? { status: cause.httpStatus, code: undefined })
+        : undefined);
+    if (issue !== undefined) {
+      reason = `Amadeus HTTP ${issue.status}, code ${issue.code}`;
+    }
   }
   return reason === undefined ? error.code : `${error.code} (${reason})`;
 }

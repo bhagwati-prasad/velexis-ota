@@ -697,7 +697,7 @@ const notFoundOf = (error: unknown): unknown =>
 const MARKED_EMPTY = [
   404,
   "NOT_FOUND",
-  "Amadeus has no order with this record locator.",
+  "The supplier has no order with this record locator.",
   { provider: "amadeus", status: 200 },
   undefined,
 ];
@@ -710,10 +710,10 @@ describe("Amadeus without an order for the record locator (lead decision (21f) o
       { supplierRequestId: SUPPLIER_REQUEST_ID, errors: [] },
     ]);
     // Without an issue (an unknown booking or customer would never use it) there is no marker.
-    expect(notFoundOf(noOrderFor(undefined, { message: "Amadeus no longer has this order." }))).toEqual([
+    expect(notFoundOf(noOrderFor(undefined, { message: "The supplier no longer has this order." }))).toEqual([
       404,
       "NOT_FOUND",
-      "Amadeus no longer has this order.",
+      "The supplier no longer has this order.",
       undefined,
       undefined,
     ]);
@@ -730,12 +730,17 @@ describe("Amadeus without an order for the record locator (lead decision (21f) o
       expect(notFoundOf(error)).toEqual(MARKED_EMPTY);
       expect(h.getFlightOrderByReference).toHaveBeenCalledOnce();
     }
-    // Amadeus's own 404 keeps its issue (1797), as before.
-    const own404 = mapAmadeusError("getFlightOrderByReference", {
-      kind: "http",
-      status: 404,
-      issues: [{ status: 404, code: 1797, title: "NOT FOUND" }],
-    });
+    // Amadeus's own 404 keeps its issue (1797), as before: the lookup runs on the OTA's own connection only (OBE-149),
+    // whose calls carry the issue (OBE-151).
+    const own404 = mapAmadeusError(
+      "getFlightOrderByReference",
+      {
+        kind: "http",
+        status: 404,
+        issues: [{ status: 404, code: 1797, title: "NOT FOUND" }],
+      },
+      "tenant",
+    );
     const h = lookupHarness({ error: own404 });
     const error = await h.service
       .findByRecordLocator({ reference: "ZZZZ99", originSystemCode: "GDS" })
@@ -743,7 +748,7 @@ describe("Amadeus without an order for the record locator (lead decision (21f) o
     expect(notFoundOf(error)).toEqual([
       404,
       "NOT_FOUND",
-      "Amadeus has no order with this record locator.",
+      "The supplier has no order with this record locator.",
       { provider: "amadeus", status: 404, code: 1797, title: "NOT FOUND" },
       undefined,
     ]);
@@ -819,6 +824,8 @@ function importHarness(
     readonly credentialSource?: "velexis" | "tenant";
     readonly office?: string;
     readonly orderOfficeIds?: readonly string[];
+    /** What the read of the complete order throws instead of answering (OBE-151). */
+    readonly fullOrderError?: unknown;
   } = {},
 ) {
   const office = options.office ?? OWN;
@@ -842,7 +849,11 @@ function importHarness(
   };
   const amadeus = {
     getFlightOrderByReference: vi.fn(() => Promise.resolve({ body: { data: [data] }, call })),
-    getFlightOrder: vi.fn(() => Promise.resolve({ body: { ...body, data }, call })),
+    getFlightOrder: vi.fn(() =>
+      options.fullOrderError === undefined
+        ? Promise.resolve({ body: { ...body, data }, call })
+        : Promise.reject(options.fullOrderError),
+    ),
   };
   const repository = {
     attachedBookings: vi.fn(() => Promise.resolve([])),
@@ -940,6 +951,41 @@ describe("the import's booking (OBE-125)", () => {
         amadeusOrderId: null,
       }),
     ).toBe(true);
+  });
+});
+
+describe("[OBE-151] the import's own answers name no supplier", () => {
+  it("answers an order without an id or an office, and an order the supplier no longer has, in neutral words", async () => {
+    const request = {
+      reference: "ZZZZ99",
+      pricing: { mode: "net" },
+      contactEmail: "traveller@example.com",
+    } as const;
+    const unimportable: unknown = await importHarness({
+      office: "NOT-AN-OFFICE",
+      orderOfficeIds: ["NOT-AN-OFFICE"],
+    })
+      .service.import(request)
+      .catch((caught: unknown) => caught);
+    const notFound = mapAmadeusError(
+      "getFlightOrder",
+      { kind: "http", status: 404, issues: [{ status: 404, code: 1797, title: "NOT FOUND" }] },
+      "tenant",
+    );
+    const gone: unknown = await importHarness({ fullOrderError: notFound })
+      .service.import(request)
+      .catch((caught: unknown) => caught);
+
+    const answers = [unimportable, gone].map((error) =>
+      isAppError(error) ? [error.status, error.code, error.message] : error,
+    );
+    expect(answers.map((answer) => (Array.isArray(answer) ? answer.slice(0, 2) : answer))).toEqual([
+      [422, "UNPROCESSABLE"],
+      [404, "NOT_FOUND"],
+    ]);
+    expect(
+      answers.filter((answer) => Array.isArray(answer) && /amadeus|pkfare/i.test(String(answer[2]))),
+    ).toEqual([]);
   });
 });
 

@@ -675,7 +675,7 @@ describe("console.bookings.findByRecordLocator", () => {
     // Lead decision (21f) of 2026-11-13: as console.bookings.closeReview answers it (FIX-W51-OTA).
     const marked = {
       code: "NOT_FOUND",
-      message: "Amadeus has no order with this record locator.",
+      message: "The supplier has no order with this record locator.",
       supplier: { provider: "amadeus", status: 200 },
     };
     expect(answer(lookup)).toEqual([404, "NOT_FOUND"]);

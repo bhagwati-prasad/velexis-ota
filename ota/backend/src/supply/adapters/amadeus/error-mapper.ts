@@ -28,7 +28,18 @@
 // issues stay on the error's cause (`AmadeusCallError.issues`) for the console's raw calls, which return them in
 // `details.errors`. Neither the message nor the cause quotes a request or response body: the logs keep the cause's
 // name, message and code only (@velexis/logger's `err` serializer).
+//
+// 2026-12-02 (OBE-151 step 4; multi-supplier plan §4.7, ADR-0030 items 3, 6 and 18): `error.supplier` is attached only
+// when the call's source is the OTA's own. The client passes the resolved connection's `credentialSource`
+// (connection-resolver.ts: `tenant` for the OTA's own credentials, `velexis` for Velexis's account) to
+// `mapAmadeusError`, which attaches the issue for `tenant` only (`ownSupplierIssue`); without one, as for `velexis`, the
+// error carries none. The folder learns the owner from the connection, never from the supply registry, which imports
+// this folder (X-060's rule 2). The cause keeps every issue as before: only the OTA's own Amadeus tools return them.
+// Console scope then shows the issue for an own source and never for a Velexis source; customer scope never shows it.
+// Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change
+// it: the parameter, its default (no issue) and the name `ownSupplierIssue`.
 import { AppError, type FieldError, type OtaErrorCode, type SupplierIssue } from "@velexis/errors";
+import type { CredentialSource } from "../../../tenancy/platform-read.repository";
 
 /** `supplier_requests.outcome`. */
 export type AmadeusOutcome = "success" | "client_error" | "server_error" | "timeout" | "network_error";
@@ -189,11 +200,23 @@ export class AmadeusCallError extends Error {
   }
 }
 
+/**
+ * `{ supplier }` when the call was made on the OTA's own credentials (`credentialSource` `tenant`), else `{}`: the
+ * supplier's issue is never part of an error of a source Velexis supplies (see the file header, OBE-151).
+ */
+export function ownSupplierIssue(
+  credentialSource: CredentialSource | undefined,
+  supplier: SupplierIssue,
+): { readonly supplier?: SupplierIssue } {
+  return credentialSource === "tenant" ? { supplier } : {};
+}
+
 /** The API error of a 4xx answer whose issues carry a code of the table, or `undefined`. */
 function byIssueCode(
   issues: readonly AmadeusIssue[],
   status: number,
   cause: AmadeusCallError,
+  credentialSource: CredentialSource | undefined,
 ): AppError | undefined {
   for (const issue of issues) {
     const code = issue.code;
@@ -202,17 +225,23 @@ function byIssueCode(
     }
     const mapped = AMADEUS_CODE_TABLE[code];
     if (mapped !== undefined) {
-      return new AppError(mapped, { supplier: supplierIssueOf(issue, status), cause });
+      return new AppError(mapped, {
+        ...ownSupplierIssue(credentialSource, supplierIssueOf(issue, status)),
+        cause,
+      });
     }
     if (AMADEUS_DATA_CODES[code] !== undefined) {
       const fieldErrors = travelerFieldErrors(issues);
       return fieldErrors.length > 0
         ? new AppError("TRAVELER_DATA_INVALID", {
             fieldErrors,
-            supplier: supplierIssueOf(issue, status),
+            ...ownSupplierIssue(credentialSource, supplierIssueOf(issue, status)),
             cause,
           })
-        : new AppError("SUPPLIER_REJECTED", { supplier: supplierIssueOf(issue, status), cause });
+        : new AppError("SUPPLIER_REJECTED", {
+            ...ownSupplierIssue(credentialSource, supplierIssueOf(issue, status)),
+            cause,
+          });
     }
   }
   return undefined;
@@ -236,9 +265,14 @@ function travelerFieldErrors(issues: readonly AmadeusIssue[]): FieldError[] {
 
 /**
  * The `AppError` of a failed Amadeus call (see the table in the file header). `operation` is the client method
- * (`quoteAirOffers`), used in the cause's message.
+ * (`quoteAirOffers`), used in the cause's message. `credentialSource` is whose credentials served the call (the resolved
+ * connection's): `error.supplier` only for `tenant`, the OTA's own (OBE-151); without it, none.
  */
-export function mapAmadeusError(operation: string, failure: AmadeusFailure): AppError {
+export function mapAmadeusError(
+  operation: string,
+  failure: AmadeusFailure,
+  credentialSource?: CredentialSource,
+): AppError {
   const cause = new AmadeusCallError(operation, failure);
   switch (failure.kind) {
     case "timeout":
@@ -256,12 +290,12 @@ export function mapAmadeusError(operation: string, failure: AmadeusFailure): App
       const supplier =
         first === undefined ? { provider: "amadeus" as const, status } : supplierIssueOf(first, status);
       if (status >= 400 && status < 500) {
-        const specific = byIssueCode(issues, status, cause);
+        const specific = byIssueCode(issues, status, cause, credentialSource);
         if (specific !== undefined) {
           return specific;
         }
       }
-      return new AppError(codeForStatus(status), { supplier, cause });
+      return new AppError(codeForStatus(status), { ...ownSupplierIssue(credentialSource, supplier), cause });
     }
   }
 }

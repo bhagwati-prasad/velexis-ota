@@ -210,6 +210,14 @@ export interface AmadeusCallInfo {
   readonly correlationId: string | null;
   /** Requests sent for this call: 1, or more after a `401` or a retried read. */
   readonly attempts: number;
+  /**
+   * Whose credentials served the call: the resolved connection's `credentialSource` (`tenant` for the OTA's own,
+   * `velexis` for Velexis's account), so this folder's writers of a supplier issue attach one only for the OTA's own
+   * (error-mapper.ts `ownSupplierIssue`, OBE-151). Not part of what the console's raw calls return. Absent (a call info
+   * built elsewhere) reads as not the OTA's own. Proposed (lead), made after the owner's go for wave 80 and named in the
+   * wave's report, where the owner may change it: this member.
+   */
+  readonly credentialSource?: ResolvedAmadeusConnection["credentialSource"];
 }
 
 export interface AmadeusResponse<T> {
@@ -358,9 +366,13 @@ function isRetryableTokenFailure(error: unknown): boolean {
 const sleep = (ms: number): Promise<void> => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 
 /** A call whose caller's deadline has passed (AmadeusCallOptions `signal`) sends nothing more: 504 SUPPLIER_TIMEOUT. */
-function abortedCall(name: AmadeusOperationName, signal: AbortSignal | undefined): void {
+function abortedCall(
+  name: AmadeusOperationName,
+  signal: AbortSignal | undefined,
+  credentialSource: ResolvedAmadeusConnection["credentialSource"],
+): void {
   if (signal?.aborted === true) {
-    throw mapAmadeusError(name, { kind: "timeout" });
+    throw mapAmadeusError(name, { kind: "timeout" }, credentialSource);
   }
 }
 
@@ -573,13 +585,13 @@ export class AmadeusClient {
     let retried = false;
     for (;;) {
       attempts += 1;
-      abortedCall(name, options.signal);
+      abortedCall(name, options.signal, connection.credentialSource);
       await this.rateLimiter.take(
         { credId: connection.credId, tenantId: context.tenantId, environment: context.environment },
         priority,
       );
       const token = await this.token(connection);
-      abortedCall(name, options.signal);
+      abortedCall(name, options.signal, connection.credentialSource);
       const result = parse(
         await this.send(spec, connection, path, token, prepared.body, scenario, options.signal),
       );
@@ -604,6 +616,7 @@ export class AmadeusClient {
             durationMs: result.durationMs,
             correlationId: result.correlationId,
             attempts,
+            credentialSource: connection.credentialSource,
           }),
         };
       }
@@ -626,7 +639,7 @@ export class AmadeusClient {
           "amadeus.quota_exceeded",
         );
       }
-      throw mapAmadeusError(name, failure);
+      throw mapAmadeusError(name, failure, connection.credentialSource);
     }
   }
 

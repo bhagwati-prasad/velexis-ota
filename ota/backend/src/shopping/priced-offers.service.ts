@@ -398,7 +398,7 @@ export class PricedOffersService {
     if (body.amadeusFlightOffers !== undefined) {
       if (scope !== "console") {
         throw new AppError("SCOPE_NOT_ALLOWED", {
-          message: "Raw Amadeus offers can only be priced in console scope.",
+          message: "Raw supplier offers can only be priced in console scope.",
           details: { reason: "console_only" },
         });
       }
@@ -414,7 +414,7 @@ export class PricedOffersService {
         });
       }
       throw new AppError("UNPROCESSABLE", {
-        message: "Raw Amadeus offers cannot be priced yet: search and price their off_ ids.",
+        message: "Raw supplier offers cannot be priced yet: search and price their off_ ids.",
         details: { reason: "raw_offers_not_supported" },
       });
     }

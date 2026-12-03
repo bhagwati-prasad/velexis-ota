@@ -6,7 +6,7 @@
 // `publicError`, `neutralError`, `fullErrorText`, `textOf`, `Place`, `Hidden`, `expectNoneFound`, `expectNoCardNumber`,
 // `expectNoErrorCode`, `storedCopy`, `frozenCopy`). 2026-11-30: accepted with the owner's go for wave 77 ("and then
 // start wave 77").
-import { AppError, ERROR_CATALOGUE, toErrorEnvelope } from "@velexis/errors";
+import { AppError, toErrorEnvelope } from "@velexis/errors";
 import { holdsCardNumber } from "@velexis/logger";
 import { expect } from "vitest";
 import type {
@@ -197,19 +197,13 @@ export function publicError(error: AppError): unknown {
 }
 
 /**
- * What the adapter put in the public error: the envelope of `publicError`, with the message left out when it is the
- * catalogue's own text of the code. Until OBE-151 the catalogue's texts of five supplier codes name Amadeus
- * (`SUPPLIER_ERROR`, `SUPPLIER_UNAVAILABLE`, `SUPPLIER_TIMEOUT`, `SUPPLIER_REJECTED`, `SUPPLIER_NOT_CONFIGURED`): they
- * are the contract's, the same for every adapter, and OBE-151 makes them neutral. Proposed (lead), made after the
- * owner's go for wave 76 and named in the wave's report, where the owner may change it: this exception, which
- * OBE-151's merge removes. 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
+ * What the adapter put in the public error: the envelope of `publicError`. Until OBE-151 the message was left out when
+ * it was the catalogue's own text of the code, because the catalogue's texts of five supplier codes named Amadeus;
+ * OBE-151 made them neutral and removed that exception (its note of 2026-11-30), so the check of supplier names covers
+ * every public error's message. The function keeps its name for the cases that call it.
  */
 export function neutralError(error: AppError): unknown {
-  const body = publicError(error) as { error: JsonObject };
-  const entry = (ERROR_CATALOGUE as Readonly<Record<string, { readonly description: string }>>)[error.code];
-  return entry !== undefined && body.error["message"] === entry.description
-    ? { error: { ...body.error, message: `(the catalogue's text of ${error.code})` } }
-    : body;
+  return publicError(error);
 }
 
 /** Everything an error carries: its message, its envelope with the supplier's issue, and the messages of its causes. */

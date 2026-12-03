@@ -1368,6 +1368,11 @@ describe("a Stripe booking in review whose order was never created: the refusals
     refused["remarkMismatch"] = await agent.closeReview(review.bookingId, etag, found(decoy));
     refused["alreadyImported"] = await agent.closeReview(review.bookingId, etag, found(held));
     refused["unknownLocator"] = await agent.closeReview(review.bookingId, etag, found("ZZZZZZ"));
+    // OBE-151: the supplier's issue comes only with the OTA's own credentials, so the closures that show it are made on
+    // alpha's own connection (X-055; ruling T, class 1), and those above and below on the Velexis account carry none.
+    refused["unknownLocatorOwn"] = await onOwnConnection(() =>
+      agent.closeReview(review.bookingId, etag, found("ZZZZZZ")),
+    );
     // Amadeus answers 200 without an order (the decoy's real read, its `data` emptied): the API's client, once.
     const apiAmadeus = api.app.get(AmadeusClient, { strict: false });
     const readByReference = apiAmadeus.getFlightOrderByReference.bind(apiAmadeus);
@@ -1381,6 +1386,19 @@ describe("a Stripe booking in review whose order was never created: the refusals
       refused["emptyAnswer"] = await agent.closeReview(review.bookingId, etag, found(decoy));
     } finally {
       emptyRead.mockRestore();
+    }
+    const ownEmptyRead = vi
+      .spyOn(apiAmadeus, "getFlightOrderByReference")
+      .mockImplementationOnce(async (context, input, options) => {
+        const reply = await readByReference(context, input, options);
+        return { ...reply, body: { data: [] } as unknown as typeof reply.body };
+      });
+    try {
+      refused["emptyAnswerOwn"] = await onOwnConnection(() =>
+        agent.closeReview(review.bookingId, etag, found(decoy)),
+      );
+    } finally {
+      ownEmptyRead.mockRestore();
     }
     refused["otherTenant"] = await agent.closeReview(betaId, etag, {
       outcome: "not_booked",
@@ -1435,28 +1453,41 @@ describe("a Stripe booking in review whose order was never created: the refusals
       bookingId: expect.stringMatching(/^bkg_/),
     });
     expect(answer(refused["unknownLocator"] as Response)).toEqual([404, "NOT_FOUND"]);
-    // Amadeus's own 404 (the stub's 1797) as `error.supplier`, which tells it from an unknown booking's 404.
-    expect(errorOf(refused["unknownLocator"] as Response).supplier).toMatchObject({
+    // OBE-151: on the Velexis account no `error.supplier`; the neutral reason tells it from an unknown booking's 404.
+    expect(errorOf(refused["unknownLocator"] as Response)).not.toHaveProperty("supplier");
+    expect(errorOf(refused["unknownLocator"] as Response).details).toEqual({ reason: "order_not_found" });
+    // On alpha's own connection: Amadeus's own 404 (the stub's 1797) as `error.supplier`, with the same reason.
+    expect(answer(refused["unknownLocatorOwn"] as Response)).toEqual([404, "NOT_FOUND"]);
+    expect(errorOf(refused["unknownLocatorOwn"] as Response).supplier).toMatchObject({
       provider: "amadeus",
       status: 404,
     });
+    expect(errorOf(refused["unknownLocatorOwn"] as Response).details).toEqual({ reason: "order_not_found" });
     expect(errorOf(refused["otherTenant"] as Response)).not.toHaveProperty("supplier");
-    // Three reads by record locator: the decoy's, the unknown one and the emptied one; the held one was refused from
-    // the database.
+    // Five reads by record locator: the decoy's, the unknown one and the emptied one, the last two once more on alpha's
+    // own connection (OBE-151); the held one was refused from the database.
     expect(stub.requests().filter((entry) => entry.operation === "getFlightOrderByReference")).toHaveLength(
-      3,
+      5,
     );
   });
 
   it("[OBE-099 AC2] answers Amadeus's 200 without an order as its own 404: 404 NOT_FOUND with the supplier marker", () => {
     // Lead decision (20l) of 2026-11-13: the OTA admin shows "Amadeus has no order" at the record locator for both.
     expect(answer(refused["emptyAnswer"] as Response)).toEqual([404, "NOT_FOUND"]);
+    // OBE-151: on the Velexis account the neutral reason and no supplier issue; on alpha's own connection the mark too.
     expect(errorOf(refused["emptyAnswer"] as Response)).toMatchObject({
-      message: "Amadeus has no order with this record locator.",
+      message: "The supplier has no order with this record locator.",
+      details: { reason: "order_not_found" },
+    });
+    expect(errorOf(refused["emptyAnswer"] as Response)).not.toHaveProperty("supplier");
+    expect(answer(refused["emptyAnswerOwn"] as Response)).toEqual([404, "NOT_FOUND"]);
+    expect(errorOf(refused["emptyAnswerOwn"] as Response)).toMatchObject({
+      message: "The supplier has no order with this record locator.",
       supplier: { provider: "amadeus", status: 200 },
+      details: { reason: "order_not_found" },
     });
     expect(errorOf(refused["unknownLocator"] as Response)).toMatchObject({
-      message: "Amadeus has no order with this record locator.",
+      message: "The supplier has no order with this record locator.",
     });
   });
 

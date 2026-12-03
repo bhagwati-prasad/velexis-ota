@@ -167,18 +167,22 @@ export function isVelexisErrorLike(value: unknown): value is VelexisErrorLike {
 }
 
 /**
- * `error` is a `404 NOT_FOUND` with the supplier's error (`error.supplier`): Amadeus has no order for the record
- * locator, by its own `404` or by a `200` without an order (marked `{ provider: "amadeus", status: 200 }`), as
+ * `error` is a `404 NOT_FOUND` of a record locator the supplier has no order for: with the supplier's error
+ * (`error.supplier`: Amadeus's own `404`, or a `200` without an order marked `{ provider: "amadeus", status: 200 }`), as
  * console.bookings.closeReview, findByRecordLocator and import and console.amadeus.getFlightOrderByReference answer it
- * (lead decisions (20l) and (21f) of 2026-11-13). A `404` without it (an unknown booking or customer) is something
- * else. Only the presence of `error.supplier` is read; it is never shown.
+ * for an OTA's own source (lead decisions (20l) and (21f) of 2026-11-13), or with the neutral `details.reason`
+ * `order_not_found`, which console.bookings.closeReview gives for every supply source, a source Velexis supplies
+ * included, where `error.supplier` never comes (OBE-151). A `404` with neither (an unknown booking or customer) is
+ * something else. Only the presence of `error.supplier` and the reason are read; neither is shown.
  */
 export function isSupplierNotFound(error: unknown): boolean {
   if (!isVelexisErrorLike(error) || error.code !== "NOT_FOUND") {
     return false;
   }
   const { supplier } = error as { readonly supplier?: unknown };
-  return typeof supplier === "object" && supplier !== null;
+  return (
+    (typeof supplier === "object" && supplier !== null) || error.details?.["reason"] === "order_not_found"
+  );
 }
 
 /** The message of a status without a code of its own here. */

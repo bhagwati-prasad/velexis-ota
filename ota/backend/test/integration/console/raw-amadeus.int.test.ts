@@ -1112,7 +1112,7 @@ describe("console.amadeus order reads", () => {
     expect(answer(res)).toEqual([404, "NOT_FOUND"]);
     expectResponseToMatch("consoleAmadeusGetFlightOrderByReference", res);
     expect(res.body.error).toMatchObject({
-      message: "Amadeus has no order with this record locator.",
+      message: "The supplier has no order with this record locator.",
       supplier: { provider: "amadeus", status: 200 },
       details: { supplierRequestId: expect.stringMatching(/^sreq_/), errors: [] },
     });
