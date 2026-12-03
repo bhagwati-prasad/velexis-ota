@@ -32,7 +32,7 @@
     {
       "from": "ama",
       "to": "api",
-      "label": "offers + dictionaries; since OBE-116 the engine merges the sources' answers: one currency (an offer in another currency is dropped), the limit shared equally among the sources that answered; since OBE-117 like-for-like duplicates across sources removed before the shares",
+      "label": "offers + dictionaries; since OBE-191 the carrier rules first drop, from each Velexis source's answer, the offers that a Velexis rule with the effect \"block a carrier\" matches (counted in offers_dropped); since OBE-116 the engine merges the sources' answers: one currency (an offer in another currency is dropped), the limit shared equally among the sources that answered; since OBE-117 like-for-like duplicates across sources removed before the shares",
       "kind": "return"
     },
     {
@@ -69,7 +69,7 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "Branded Fares Upsell through the engine, with the hooks of Price (identical request reuses the stored upsell: cached: true)",
+      "label": "Branded Fares Upsell through the engine, with the hooks of Price (identical request reuses the stored upsell: cached: true; since OBE-191 a carrier that a Velexis rule blocks: 409 SOLD_OUT)",
       "kind": "call"
     },
     { "from": "api", "to": "pg", "label": "offer_upsells + flight_offers (origin = upsell)", "kind": "call" },
@@ -82,7 +82,7 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "Flight Offers Price through the engine's Price action, to the source the offers' rows name (offers of two sources: 422 OFFER_COMBINATION_INVALID, different_source, before any call)",
+      "label": "Flight Offers Price through the engine's Price action, to the source the offers' rows name (offers of two sources: 422 OFFER_COMBINATION_INVALID, different_source, before any call); since OBE-191 a carrier that a Velexis rule blocks: 409 SOLD_OUT, nothing stored",
       "kind": "call"
     },
     {

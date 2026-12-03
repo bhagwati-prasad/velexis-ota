@@ -94,7 +94,7 @@
       "group": "internal",
       "kind": "lib",
       "term": "route-table",
-      "detail": "129 frozen entries keyed `namespace_method`: method, path, path/query/header params, idempotency, retry class, timeout, environment flag, body kind. Never edited by hand."
+      "detail": "130 frozen entries keyed `namespace_method`: method, path, path/query/header params, idempotency, retry class, timeout, environment flag, body kind. Never edited by hand."
     },
     {
       "id": "ifmatch",

@@ -59,7 +59,7 @@
       "group": "sdk",
       "kind": "lib",
       "term": "velexis-sdk",
-      "detail": "`src/index.js`: `storefront`, `reference`, `flights`, `checkout`, `bookings`, `auth`, `account`, `console`, plus `withOptions` and `request`. 129 methods."
+      "detail": "`src/index.js`: `storefront`, `reference`, `flights`, `checkout`, `bookings`, `auth`, `account`, `console`, plus `withOptions` and `request`. 130 methods."
     },
     {
       "id": "session",

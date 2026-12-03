@@ -42,7 +42,7 @@
       "to": "pg",
       "label": "staff_actions pnr.lookup (denied when no order is in the OTA's offices); supplier_requests",
       "kind": "call",
-      "note": "403 OFFICE_NOT_ALLOWED; 404 with error.supplier = Amadeus has no order"
+      "note": "403 OFFICE_NOT_ALLOWED; 404 with error.supplier = Amadeus has no order (the page's own text; since OBE-151 the API's message names no supplier)"
     },
     { "from": "api", "to": "page", "label": "matches (+ existing booking link)", "kind": "return" },
     {

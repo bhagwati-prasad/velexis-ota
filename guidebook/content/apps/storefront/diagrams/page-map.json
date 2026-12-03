@@ -54,7 +54,7 @@
           },
           {
             "name": "/confirmation.html Confirmation",
-            "detail": "`src/pages/confirmation.js`: booking reference, tickets, polling of the ticketing status.",
+            "detail": "`src/pages/confirmation.js`: booking reference, the airline's references (since OBE-154 chosen by `kind`, else every record but `1A`), tickets, polling of the ticketing status.",
             "term": "pending-confirmation"
           }
         ]
@@ -68,7 +68,7 @@
           },
           {
             "name": "/booking.html Booking detail",
-            "detail": "`src/pages/booking.js`: trip, tickets, documents, contact change, cancellation, history, fare rules.",
+            "detail": "`src/pages/booking.js`: the airline's references (as the confirmation's, OBE-154), trip, tickets, documents, contact change, cancellation, history, fare rules.",
             "term": "allowed-actions"
           },
           {

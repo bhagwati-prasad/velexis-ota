@@ -148,7 +148,7 @@ The catalogue is generated: 74 OTA codes plus 29 platform-only codes (52 in the 
 | Lint the documents | `pnpm contracts:lint` | No errors; no network calls (telemetry off) |
 | Regenerate | `pnpm contracts:generate` | `unchanged` for every generated file on a clean tree |
 | Tests | `pnpm --filter @velexis/api-types test` | Generator determinism, 96 frozen SDK operations present, job fixtures valid |
-| Counts | `grep -c '^  { operationId' packages/api-types/src/generated/operations.ts` | 300 (141 OTA + 159 platform) since OBE-197 added 4 OTA operations (296 after PBE-089 added 4 platform operations; 292 since PBE-085; 291 after wave 74: PBE-080, PBE-082, PBE-081 and PBE-091 added 9 platform operations; 282 after OBE-196 and PBE-105, 280 at HEAD a68a8cd8); the file's header comment names both counts |
+| Counts | `grep -c '^  { operationId' packages/api-types/src/generated/operations.ts` | 301 (142 OTA + 159 platform) since OBE-176 added 1 OTA operation (300 after OBE-197 added 4 OTA operations; 296 after PBE-089 added 4 platform operations; 292 since PBE-085; 291 after wave 74: PBE-080, PBE-082, PBE-081 and PBE-091 added 9 platform operations; 282 after OBE-196 and PBE-105, 280 at HEAD a68a8cd8); the file's header comment names both counts |
 
 #### `@velexis/testing` — test support (dev only)
 
@@ -207,7 +207,7 @@ PKF-059), and its section 14 records the sandbox measurements: none, since no ca
 B207) and, still open, the two numbers it derives from the times (the PKFare search deadline and the server budget of
 `checkout.complete`). The manifest's fields and entry names, the scan's rules, row PKF-125 and section 14's layout and
 formulas are Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may
-change it. No fake server exists yet (X-058); the tests need no credentials and no network beyond the
+change it. 2026-12-02: accepted with the owner's go for wave 80. No fake server exists yet (X-058); the tests need no credentials and no network beyond the
 loopback.
 
 | What to try | Command | What should happen |

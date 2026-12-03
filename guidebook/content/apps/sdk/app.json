@@ -3,7 +3,7 @@
   "name": "JS SDK (@velexis/ota-sdk)",
   "kind": "library",
   "product": "ota",
-  "summary": "The OTA booking API's JavaScript client: vanilla ES2022 modules with JSDoc types and no runtime dependencies, one method per x-sdk-method (129 in 8 namespaces), three session modes (cookie, token, server), retries, idempotency keys, typed errors and pagination; used by the hosted storefront, the OTA admin and third-party frontends.",
+  "summary": "The OTA booking API's JavaScript client: vanilla ES2022 modules with JSDoc types and no runtime dependencies, one method per x-sdk-method (130 in 8 namespaces), three session modes (cookie, token, server), retries, idempotency keys, typed errors and pagination; used by the hosted storefront, the OTA admin and third-party frontends.",
   "audience": [
     "Third-party developers (custom storefronts and servers with pk_/sk_ keys)",
     "Hosted storefront code (cookie mode, ota/frontend)",
@@ -620,6 +620,12 @@
       "path": "/v1/console/bookings/{bookingId}/review-closure",
       "operationId": "consoleCloseBookingReview",
       "purpose": "console.bookings.closeReview: Close a booking in Reconciliation review"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/console/open-cases",
+      "operationId": "consoleListOpenCases",
+      "purpose": "console.bookings.listOpenCases: List the open cases of the environment (OBE-176)"
     },
     {
       "method": "POST",

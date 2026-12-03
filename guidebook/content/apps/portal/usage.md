@@ -231,7 +231,7 @@ automated processes, monitored queues). **Request live access** stays in the sec
 its cards and forms `h3`. The forms and actions moved from `amadeus/` to `suppliers/`; `amadeus/page.tsx` is only the
 redirect. The section's lookup per supplier with both the descriptor and the switch required, its attribute
 `data-own-account`, its intro text, the heading levels and the moved paths are Proposed (lead), made after the owner's
-go for wave 79 and named in the wave's report, where the owner may change it. The page's words and state labels are Proposed (lead), made after the owner's go for wave 76 and
+go for wave 79 and named in the wave's report, where the owner may change it. 2026-12-02: accepted with the owner's go for wave 80. The page's words and state labels are Proposed (lead), made after the owner's go for wave 76 and
 named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's go for wave 77 ("and
 then start wave 77"). Since PFE-032 the texts elsewhere in the portal are neutral too: the test-mode banner, the set-up
 step, the public pages and the key scope labels, while the scope names `amadeus:read` and `amadeus:write` stay. That the

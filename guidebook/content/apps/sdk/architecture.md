@@ -35,7 +35,7 @@ components
 | `repo:ota/sdk/src/internal/http.js` | Transport: headers, timeout per attempt, [[retry-policy]] and [[retry-after]], `onResponse`, response parsing |
 | `repo:ota/sdk/src/internal/errors.js` | [[error-envelope]] → class (`errorClassFor`), fallback codes, `parseRetryAfter`, `connectionError` |
 | `repo:ota/sdk/src/internal/pagination.js` | `Page<T>` ([[cursor-pagination]]) and `isPageBody` |
-| `repo:ota/sdk/src/internal/operations.js` | GENERATED [[route-table]]: 129 frozen entries keyed by the [[x-sdk-method]] with dots replaced by `_` |
+| `repo:ota/sdk/src/internal/operations.js` | GENERATED [[route-table]]: 130 frozen entries keyed by the [[x-sdk-method]] with dots replaced by `_` |
 | `repo:ota/sdk/src/internal/if-match.js`, `ids.js` | `requireIfMatch` / `optionalIfMatch` ([[if-match]]); `uuidV4` for [[idempotency-key|idempotency keys]] |
 | `repo:ota/sdk/scripts/` | `generate-operations.mjs` + `operation-overrides.json` ([[operation-overrides]]), `build.mjs`, `check-size.mjs` |
 | `repo:ota/sdk/test/` | `unit/` (fake fetch, fake timers, happy-dom), `contract/` (tsc project, parity, `@throws`), `smoke/`, `fixtures/`, `helpers/fake-fetch.js` |

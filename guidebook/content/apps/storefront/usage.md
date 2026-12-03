@@ -149,6 +149,7 @@ One [[flight-offer]] in full: bounds and flights, baggage per traveller type, th
 | Upsell fails or is off | Only the original fare, no error banner |
 | `offer=off_doesnotexist0000000` or an expired offer | "This fare is no longer available" (or "We could not find this flight" for an invalid id, without a call) |
 | Stub `sold-out` on pricing | "This flight just sold out", back to results |
+| A Velexis rule blocks the offer's carrier (OBE-191) | The same "This flight just sold out" (the API answers `409 SOLD_OUT`); a new search no longer lists that carrier's offers of a Velexis source |
 
 Code: `repo:ota/frontend/src/pages/offer.js`, `repo:ota/frontend/src/components/fare-families.js`. Tables:
 `flight_offers`, `offer_upsells`, `priced_offers`.
@@ -261,6 +262,11 @@ Code: `repo:ota/frontend/src/pages/checkout-complete.js`.
 Reads the booking (customer session or guest cookie) and polls the [[ticketing-status]] after each
 `pollAfterSeconds`. Guests get "Save your reference" with the lookup link and "Create an account".
 
+2026-12-03 (OBE-154): the line "Airline reference for online check-in: …" lists the booking's airline records, chosen
+by `kind` (`airline`) or, for an answer without `kind`, every record but the Amadeus booking system's (`1A`); it is
+hidden when there is none. A booking that Velexis supplies has none until the airline gives its reference, and never
+shows the supplier's own.
+
 ```diagram
 confirmation-states
 ```
@@ -294,7 +300,8 @@ Code: `repo:ota/frontend/src/pages/bookings.js`, `repo:ota/frontend/partials/tem
 Trip with each flight's status, travellers and tickets, contact, payment, the cancellation block, documents, history
 and fare rules. Buttons follow [[allowed-actions]] exactly: **Change contact details** (`canModifyContacts`),
 **Cancel booking** (`canCancel`), **Refresh from airline** (`canRefresh`), **Download** per ready document
-(`canDownloadDocuments`).
+(`canDownloadDocuments`). 2026-12-03 (OBE-154): the "Airline reference for online check-in" line under the reference
+follows the confirmation's rule.
 
 ```diagram
 cancel-dialog-states
@@ -475,7 +482,9 @@ Attempts: `redis-cli -a dev_redis --scan --pattern 't:*:test:ac:*'`. The page mu
 **Bookings, tickets and e-mails (Mailpit `http://localhost:8025`).** One booking should produce "Your booking <ref>
 with <OTA> is confirmed" (with the itinerary PDF) and, once issued, the ticketed e-mail. A contact change sends
 "… has been updated" to the new address and "The contact details of booking <ref> … were changed" to the old one; a
-cancellation sends "Your booking <ref> is cancelled". Check the outbox:
+cancellation sends "Your booking <ref> is cancelled". 2026-12-03 (OBE-154): for a booking that Velexis supplies, the
+e-mails' "Airline reference" line and the PDFs name only the airline's reference: with none the line is left out and
+the PDFs print a dash. Check the outbox:
 `SELECT template_key, recipient, status, attempts, last_error FROM tenant_demo.notifications ORDER BY created_at DESC LIMIT 10;`
 Stuck `pending` rows point at the `ota-notifications` queue or SMTP; check `redis-cli -a dev_redis keys 'vx:ota-notifications:*'`.
 ```
@@ -543,4 +552,6 @@ or the test banner; error summaries receive focus; dialogs trap focus and return
 | "Card payment is unavailable" | No Stripe test keys, or Stripe.js blocked | Keys in `ota/backend/.env.local`, `tools/dev/stripe-listen.sh` |
 | Settings change not visible | 5-minute caches (Redis and sessionStorage) | Drop `t:<tenantId>:<env>:sf:*`; clear the tab's sessionStorage |
 | No e-mails | Mailpit or the OTA worker not running | `mailpit …`; the worker starts with `pnpm --filter @velexis/ota-backend dev` |
+| A booking that Velexis supplies shows no airline reference | 2026-12-03 (OBE-154): its `recordLocators` hold the airline's records only, none until the airline gives its reference; the supplier's own reference is never shown | Nothing to fix: the booking sync (or **Refresh from airline**) adds the airline's record once the order holds one |
+| A flight listed by the search answers "This flight just sold out" at once | Stub `sold-out`, or 2026-12-03 (OBE-191): a Velexis rule with the effect "block a carrier" that started after the search (the stored results still list the offer, pricing refuses it with `409 SOLD_OUT`) | Search again: the new results drop that carrier's offers of a Velexis source; read the rule with `GET /v1/admin/supply-rules` of the platform API |
 | Preview answers `403 Blocked request` | Host is neither loopback, `localhost` nor `<key>.ota.example.com` | Use `http://localhost:4173` |

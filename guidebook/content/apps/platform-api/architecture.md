@@ -92,7 +92,7 @@ platform-er
   `0010` stay private). Since OBE-146 the OTA backend reads them through its platform caches, for the selling and
   servicing rules of a source. Since PBE-088 it may also `SELECT` three of Velexis's supply rule tables of `0010`
   (`supply_rules`, `supply_rule_sources`, `supply_rule_tenants`), from which its one reader takes the rules that are on
-  for a tenant, with the sources and OTAs of each rule's current version, and, since OBE-190, applies those with the effect "exclude a source" at Search's pre-action; never
+  for a tenant, with the sources and OTAs of each rule's current version, and, since OBE-190, applies those with the effect "exclude a source" at Search's pre-action and, since OBE-191, those with the effect "block a carrier" at the post-action points of Search and Price; never
   `supply_rule_versions` (who wrote each version, when and why) and no write. The grant with its one reader (the lead's ruling S16, its
   PBE-088 sentence) is accepted with the owner's go for wave 78 on 2026-12-01; a grant on whole tables rather than
   columns is Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may
@@ -119,7 +119,7 @@ Queues ([[bullmq]] prefix `vx`, defaults 5 attempts, exponential backoff from 30
 | Queue | Producer → consumer | Jobs | Concurrency |
 |---|---|---|---|
 | [[ota-tenant-ops]] | API, worker → OTA worker | `tenant.provision`, `tenant.migrate`, `tenant.suspend`, `tenant.resume` | OTA side |
-| [[platform-tenant-events]] | OTA worker → worker | `tenant.provisioned`, `tenant.provision_failed`, `tenant.migrated`, `tenant.migration_failed`, `tenant.suspended`, `tenant.resumed` | 4 |
+| [[platform-tenant-events]] | OTA worker → worker | `tenant.provisioned`, `tenant.provision_failed`, `tenant.migrated`, `tenant.migration_failed`, `tenant.suspended`, `tenant.resumed`; 2026-12-03 (OBE-176): `supply.case_opened` (a case opened on a booking of a Velexis source), validated and completed without an effect until PBE-092 | 4 |
 | `platform-emails` | API, worker → worker | `email.send {emailId}`, `email.sweep` (every minute: `pending` rows older than 2 min and `sending` rows unchanged for 10 min whose job is missing or finished) | 4 |
 | `platform-stripe-events` | Webhook receivers → worker | `stripe.event` (job id = Stripe event id) | 2 |
 | `platform-domains` | API, schedules → worker | `domain.verify`, `domain.recheck`, `domain.tls_probe` | 4 |
@@ -302,7 +302,7 @@ settlement-states
 | With | How | Contract / code |
 |---|---|---|
 | Portal, platform admin | REST on loopback, Bearer JWT, PADR-0019 headers | `repo:platform/backend/openapi/velexis-platform-api.openapi.yaml`; generated `repo:packages/api-types/src/generated/platform.ts` |
-| OTA worker | BullMQ `ota-tenant-ops` / `platform-tenant-events`; messages carry ids only (`v`, `jobId`, `tenantId`, `requestedAt`, `requestId`), BullMQ id `<jobId>-<attempt>` | `repo:packages/api-types/src/jobs/tenant-ops.ts`, `repo:packages/api-types/src/jobs/tenant-events.ts` |
+| OTA worker | BullMQ `ota-tenant-ops` / `platform-tenant-events`; messages carry ids only (`v`, `jobId`, `tenantId`, `requestedAt`, `requestId`), BullMQ id `<jobId>-<attempt>`; 2026-12-03 (OBE-176): the supply report `supply.case_opened` has `jobId: null` and one fixed BullMQ id per case (`supply.case_opened-<tenant>-<booking>-<kind>`) | `repo:packages/api-types/src/jobs/tenant-ops.ts`, `repo:packages/api-types/src/jobs/tenant-events.ts`, `repo:packages/api-types/src/jobs/supply-events.ts` |
 | OTA API | Read-only platform tables (cached 60 s), `vx:invalidate`, `ptk:`, `staffdeny:`, `apikey:used:` | `repo:packages/api-types/src/jobs/invalidation.ts` |
 | Stripe (Velexis account) | Billing (customers, Checkout, Customer Portal, subscriptions, invoices), Connect OAuth and account retrieval, balance transactions, key checks; pinned `apiVersion`, idempotency key `<purpose>:<row id>` on every POST, 10 s timeout; webhooks verified on the raw body, stored before processing | `repo:platform/backend/src/common/stripe/stripe.client.ts`, `repo:platform/backend/src/billing/stripe-billing.gateway.ts` |
 | Amadeus | `POST {baseUrl}/v1/security/oauth2/token` only, to verify credentials; token discarded | `repo:platform/backend/src/supplier-connections/amadeus-oauth.gateway.ts` |
@@ -422,7 +422,7 @@ and a cached-row mutation needs a row in the invalidation coverage test.
 | The global switch of a supplier, the stop of a Velexis source | `repo:platform/backend/src/supplier-connections/supplier-switches.service.ts`, `repo:platform/backend/src/supplier-connections/supply-source-stops.ts`, `repo:platform/backend/src/admin/admin-suppliers.controller.ts` |
 | The per-tenant switch of a source, the daily limit | `repo:platform/backend/src/supplier-connections/tenant-supply.service.ts`, `repo:platform/backend/src/supplier-connections/tenant-supply.repository.ts`, `repo:platform/backend/src/admin/admin-tenants.controller.ts` |
 | The portal's Suppliers page (`getSuppliersPage`: the Velexis section's state per environment, the supply ids, the live access, the own accounts) | `repo:platform/backend/src/supplier-connections/suppliers-page.service.ts`, `repo:platform/backend/src/supplier-connections/connections.controller.ts`, `repo:platform/backend/src/memberships/tenant-roles.ts` |
-| Velexis's supply rules: the checks of a rule, its versions, the four admin operations, the `supply_rule` event (PBE-089; since OBE-190 the OTA API applies those that exclude a source) | `repo:platform/backend/src/supply-rules/supply-rule-checks.ts`, `repo:platform/backend/src/supply-rules/supply-rules.service.ts`, `repo:platform/backend/src/supply-rules/supply-rules.repository.ts`, `repo:platform/backend/src/admin/admin-supply-rules.controller.ts`, `repo:platform/backend/migrations/platform/0010_add_supply_rules.sql` |
+| Velexis's supply rules: the checks of a rule, its versions, the four admin operations, the `supply_rule` event (PBE-089; since OBE-190 the OTA API applies those that exclude a source, since OBE-191 those that block a carrier) | `repo:platform/backend/src/supply-rules/supply-rule-checks.ts`, `repo:platform/backend/src/supply-rules/supply-rules.service.ts`, `repo:platform/backend/src/supply-rules/supply-rules.repository.ts`, `repo:platform/backend/src/admin/admin-supply-rules.controller.ts`, `repo:platform/backend/migrations/platform/0010_add_supply_rules.sql` |
 | The reconciliation role: grant, revoke, who may call what | `repo:platform/backend/src/admin/admin-accounts.service.ts`, `repo:platform/backend/src/common/auth/admin-auth.guard.ts`, `repo:platform/backend/src/admin/admin-auth.service.ts` |
 | Admin dashboard, queue views | `repo:platform/backend/src/admin/admin-dashboard.service.ts`, `repo:platform/backend/src/admin/queue-inspector.ts`, `repo:platform/backend/src/admin/admin-jobs.service.ts` |
 | Schedules and queues | `repo:platform/backend/src/common/queues/scheduler.registry.ts`, `repo:platform/backend/src/common/queues/queue-names.ts`, `repo:platform/backend/src/common/queues/maintenance.processor.ts` |

@@ -26,7 +26,7 @@
       "title": "Unit and contract tests",
       "actor": "Maintainer",
       "body": "`pnpm --filter @velexis/ota-sdk test` (Vitest: `test/unit/**` and `test/contract/**`). One file: `pnpm --filter @velexis/ota-sdk exec vitest run test/unit/session-cookie.test.js`.",
-      "expect": "All green. The contract tests also prove: 129 methods equal the document's `x-sdk-method` set (parity), every `@throws` matches the operation's `x-error-codes`, `VERSION` equals `package.json`."
+      "expect": "All green. The contract tests also prove: 130 methods equal the document's `x-sdk-method` set (parity), every `@throws` matches the operation's `x-error-codes`, `VERSION` equals `package.json`."
     },
     {
       "title": "Build the bundles and check the size",
