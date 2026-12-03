@@ -139,7 +139,11 @@ er-customers-settings-ops
   `CHECK` that keeps them on Amadeus rows, and the nullable `supplier_operation` names a PKFare call's operation; the
   console's supplier log and a booking's recent calls list Amadeus rows only; the file's, column's and constraints'
   names are Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may
-  change it). The next free tenant number is `0014`. Each schema keeps its own
+  change it), and `0014` lets `flight_offers.source` hold the offer's content type with `LCC` and `OTHER` (OBE-153: the
+  `CHECK` of the seven values of `FlightOfferSource` replaces the baseline's, added `NOT VALID` and validated, no row
+  rewritten; a Velexis source's offer is stored as `GDS`, `NDC`, `LCC` or `OTHER`, an own source's as its supplier's
+  value; the file's and the constraint's names are Proposed (lead), made after the owner's go for wave 80 and named in
+  the wave's report, where the owner may change it). The next free tenant number is `0015`. Each schema keeps its own
   `schema_migrations`; the platform mirrors it from `tenant.provisioned` / `tenant.migrated`.
 - **Ids** are [[prefixed-id]]s with a CSPRNG ULID (`bkg_`, `chk_`, `pay_`, …); `srch_`, `off_`, `prc_`, `chk_`, `pay_`
   are capability ids for guests. **Money** is `numeric(12,2)` + `char(3)`, computed with decimal.js

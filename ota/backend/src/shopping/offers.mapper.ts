@@ -60,7 +60,10 @@ export type FlightSearchSummary = Schemas["FlightSearchSummary"];
 export type FlightSearchCriteria = Schemas["FlightSearchCriteria"];
 export type TravelClass = Schemas["AmadeusTravelClass"];
 export type TravelerType = Schemas["AmadeusTravelerType"];
-export type OfferSource = Schemas["AmadeusFlightOfferSource"];
+/** The offer's content type, whatever the supplier (`FlightOfferSource`, OBE-153): the stored row's `source`. */
+export type OfferSource = Schemas["FlightOfferSource"];
+/** Amadeus's own values of `source` (`AmadeusFlightOfferSource`): the ADVANCED request's and the search defaults'. */
+export type AmadeusOfferSource = Schemas["AmadeusFlightOfferSource"];
 type FareOption = Schemas["AmadeusTravelerPricingFareOption"];
 type AmenityType = Schemas["AmadeusAmenityType"];
 type MoneyAmount = Schemas["Money"];
@@ -89,7 +92,39 @@ export const TRAVEL_CLASSES: readonly TravelClass[] = Object.freeze([
   "BUSINESS",
   "FIRST",
 ]);
-export const OFFER_SOURCES: readonly OfferSource[] = Object.freeze(["GDS", "LTC", "PYTON", "EAC", "NDC"]);
+/**
+ * OBE-153 step 3 splits the list of the offer's sources: the stored row and `FlightOffer.source` take the seven content
+ * types of `FlightOfferSource` (`OFFER_SOURCES`); the Amadeus request side, an ADVANCED search's `sources` and the
+ * storefront's search defaults (`parseSearchDefaults`), keeps Amadeus's five (`AMADEUS_OFFER_SOURCES`), and so does the
+ * Amadeus offer reader (supply/adapters/amadeus/offer-reader.ts). Proposed (lead), made after the owner's go for wave
+ * 80 and named in the wave's report, where the owner may change it: the names `AMADEUS_OFFER_SOURCES` and
+ * `AmadeusOfferSource`, and `OfferSource` and `OFFER_SOURCES` naming the seven.
+ */
+export const OFFER_SOURCES: readonly OfferSource[] = Object.freeze([
+  "GDS",
+  "LTC",
+  "PYTON",
+  "EAC",
+  "NDC",
+  "LCC",
+  "OTHER",
+]);
+export const AMADEUS_OFFER_SOURCES: readonly AmadeusOfferSource[] = Object.freeze([
+  "GDS",
+  "LTC",
+  "PYTON",
+  "EAC",
+  "NDC",
+]);
+
+/**
+ * A stored row's `source` as the content type it holds (OBE-153), or `undefined` for a value of none of the seven,
+ * which the column's CHECK never stores. Proposed (lead), made after the owner's go for wave 80 and named in the
+ * wave's report, where the owner may change it: the name.
+ */
+export function offerSourceOf(source: string): OfferSource | undefined {
+  return oneOf(source, OFFER_SOURCES) ? source : undefined;
+}
 /** Traveller types that count as adults (FlightSearchSummary.travelers, the "per adult" price). */
 const ADULT_TYPES: ReadonlySet<string> = new Set(["ADULT", "SENIOR", "YOUNG", "STUDENT"]);
 const INFANT_TYPES: ReadonlySet<string> = new Set(["HELD_INFANT", "SEATED_INFANT"]);
@@ -865,6 +900,7 @@ export interface StoredOffer {
   readonly supplier: string;
   /** The row's supply id (OBE-147), answered as `supplyId` (OBE-148); `null` or absent for a row without one. */
   readonly supplyId?: string | null | undefined;
+  /** The stored content type (`flight_offers.source`, OBE-153), answered as `FlightOffer.source`. */
   readonly source: string;
   readonly payload: unknown;
   readonly currency: string;
@@ -911,7 +947,9 @@ export function toFlightOffer(row: StoredOffer, context: OfferMappingContext): F
     baseOfferId: null,
     upsellId: null,
     status: row.expiresAt.getTime() <= context.now.getTime() ? "expired" : "active",
-    source: offer.source,
+    // OBE-153: the stored content type, which the search gave the offer before storing it (a Velexis source's offer
+    // never answers Amadeus's own `EAC`, `LTC` or `PYTON`); the column's CHECK holds the seven values.
+    source: offerSourceOf(row.source) ?? offer.source,
     expiresAt: row.expiresAt.toISOString(),
     price: sellingPriceOf(offer, row, context.minorUnits, full),
     summary: offerSummaryOf(offer, columns, tagsOf(row.id, context.highlights)),
@@ -967,8 +1005,8 @@ export interface SearchDefaults {
   readonly nonStop?: boolean | undefined;
   /** `travelClass` of a SIMPLE search that does not send it. */
   readonly cabin?: TravelClass | undefined;
-  /** The sources an ADVANCED search may use; any when not set. */
-  readonly sources?: readonly OfferSource[] | undefined;
+  /** The sources an ADVANCED search may use, Amadeus's values of its body; any when not set. */
+  readonly sources?: readonly AmadeusOfferSource[] | undefined;
 }
 
 /**
@@ -997,8 +1035,8 @@ export function parseSearchDefaults(value: unknown): SearchDefaults {
   const raw = isRecord(value) ? value : {};
   const max = integer(raw["maxResults"]);
   const cabin = raw["cabin"];
-  const sources = strings(raw["sources"]).filter((source): source is OfferSource =>
-    oneOf(source, OFFER_SOURCES),
+  const sources = strings(raw["sources"]).filter((source): source is AmadeusOfferSource =>
+    oneOf(source, AMADEUS_OFFER_SOURCES),
   );
   return {
     maxResults:

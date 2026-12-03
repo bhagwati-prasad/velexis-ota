@@ -256,7 +256,20 @@ const TRIP_TYPES = choicesOf<TripType>({
   round_trip: "Round trip",
   multi_city: "Multi-city",
 });
-const SOURCES = choicesOf<Source>({ GDS: "GDS", LTC: "LTC", PYTON: "PYTON", EAC: "EAC", NDC: "NDC" });
+/**
+ * The content types of `FlightOffer.source` (OBE-153): Amadeus's five values by their codes, and the two new ones,
+ * `LCC` and `OTHER`, by name, for both rule forms. Proposed (lead), made after the owner's go for wave 80 and named in
+ * the wave's report, where the owner may change it: the field's hint below.
+ */
+const SOURCES = choicesOf<Source>({
+  GDS: "GDS",
+  LTC: "LTC",
+  PYTON: "PYTON",
+  EAC: "EAC",
+  NDC: "NDC",
+  LCC: "Low-cost",
+  OTHER: "Other",
+});
 const CHANNELS = choicesOf<Channel>({
   storefront: "Storefront and API keys",
   console: "Console (staff)",
@@ -390,7 +403,7 @@ const SCOPE_FIELDS: readonly ScopeField[] = [
     key: "sources",
     name: "scope.sources",
     label: "Sources",
-    hint: "Amadeus content sources of the offer.",
+    hint: "The offer's content type, whatever the supplier.",
     choices: SOURCES,
   },
   {

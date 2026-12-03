@@ -130,13 +130,18 @@ const TRAVELLER_TYPE_CODES = codesOf<TravellerType>({
   SEATED_INFANT: true,
   STUDENT: true,
 });
-/** The content types of `FlightOffer.source` (ADR-0030 item 17). */
+/**
+ * The content types of `FlightOffer.source` (ADR-0030 item 17): since OBE-153 the seven of `FlightOfferSource`, with
+ * `LCC` and `OTHER`, which a Velexis source's offers carry instead of Amadeus's `EAC`, `LTC` and `PYTON`.
+ */
 const CONTENT_TYPE_CODES = codesOf<OfferContentType>({
   GDS: true,
   LTC: true,
   PYTON: true,
   EAC: true,
   NDC: true,
+  LCC: true,
+  OTHER: true,
 });
 const upper = (codes: readonly string[]): readonly string[] =>
   Object.freeze(codes.map((code) => code.toUpperCase()));

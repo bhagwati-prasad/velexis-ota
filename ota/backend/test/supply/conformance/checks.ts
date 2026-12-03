@@ -108,6 +108,8 @@ const CONTENT_TYPES: readonly string[] = Object.keys({
   PYTON: true,
   EAC: true,
   NDC: true,
+  LCC: true,
+  OTHER: true,
 } satisfies { readonly [T in OfferContentType]: true });
 const DECIMAL = /^-?\d+(?:\.\d+)?$/;
 const CURRENCY = /^[A-Z]{3}$/;

@@ -65,7 +65,7 @@ These would rest on a proposal or an open question. Nobody writes them before th
 
 - [ADR-0025](0025-roadmap-scheduling-and-tracking.md) item 5: whether PKFare's certification and the live co-test are outside steps that do not gate the launch, so that X-073 is a named exception (question 11, (44b)). 2026-11-26: answered by item 28 for the certification; as the lead reads item 28, the live co-test does not gate the launch either, and X-073 is a named exception (question 11); the notes are written under ADR-0025 items 4 and 5.
 - [ADR-0003](0003-six-components-two-nestjs-backends.md) and [ADR-0009](0009-background-jobs-bullmq.md) item 3: the reconciliation role's interface and its facts on the queue (A7, A36). 2026-11-28: PADR-0021 items 4 and 5 are accepted (their dated notes); PAD-022 writes the ADR-0003 note (its step 7) and X-067 the ADR-0009 note (its step 7).
-- [ADR-0006](0006-contract-first-openapi.md): the new meanings of item 17. 2026-11-27: item 17 is accepted (its dated note); OBE-153 writes this note (its step 8).
+- [ADR-0006](0006-contract-first-openapi.md): the new meanings of item 17. 2026-11-27: item 17 is accepted (its dated note); OBE-153 writes this note (its step 8). 2026-12-02: written by OBE-153, as ADR-0006's dated note of 2026-12-02 under its Follow-ups, with a clause in its Revisions.
 - [ADR-0011](0011-payments-stripe-and-airline-card.md): capture before the ticketing request; Stripe only for other suppliers (A6).
 - [ADR-0015](0015-testing-strategy.md): a PKFare fake (plan 4.15).
 - OADR-0016: the SDK notes. 2026-11-25: decided by item 24; the task SDK-020 writes the note.

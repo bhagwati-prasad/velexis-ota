@@ -900,9 +900,37 @@ describe("markup and fee rules (api-changes part 2 §2.1, §2.2; OADR-0005)", ()
     expect(objectAt(scope, "properties", "travelerTypes", "items")).toEqual({
       $ref: "#/components/schemas/AmadeusTravelerType",
     });
+    // OBE-153 (ADR-0030 item 17, Annex A part 2): the scopes take the content types of FlightOffer.source, the seven
+    // values of FlightOfferSource, and FlightOffer.source references the same schema.
     expect(objectAt(scope, "properties", "sources", "items")).toEqual({
+      $ref: "#/components/schemas/FlightOfferSource",
+    });
+    expect(schemaOf("FlightOfferSource")["enum"]).toEqual([
+      "GDS",
+      "LTC",
+      "PYTON",
+      "EAC",
+      "NDC",
+      "LCC",
+      "OTHER",
+    ]);
+    expect(objectAt(schemaOf("FlightOffer"), "properties", "source")["$ref"]).toBe(
+      "#/components/schemas/FlightOfferSource",
+    );
+    // The Amadeus-named schemas keep Amadeus's own five values (rule 2.2), and so does the ADVANCED search's body
+    // (rule 2.3): a request enumeration stays closed.
+    expect(schemaOf("AmadeusFlightOfferSource")["enum"]).toEqual(["GDS", "LTC", "PYTON", "EAC", "NDC"]);
+    expect(objectAt(schemaOf("FlightSearchAdvancedQuery"), "properties", "sources", "items")).toEqual({
       $ref: "#/components/schemas/AmadeusFlightOfferSource",
     });
+    // The SDK records the new values with the contract change (G4): a row of ota/sdk/docs/extensions.md §4 names the
+    // three members, both values, and the minor SDK version they ship in (ADR-0030 Annex A part 4).
+    const extensions = readFileSync(join(REPO_ROOT, "ota", "sdk", "docs", "extensions.md"), "utf8");
+    const row = extensions.split("\n").find((line) => line.startsWith("| `FlightOffer.source`"));
+    expect(row, "the SDK's extensions.md §4 records FlightOfferSource").toBeDefined();
+    for (const named of ["`FlightOfferSource`", "`LCC`", "`OTHER`", "`PricingRuleScope.sources`", "1.1.0"]) {
+      expect(row).toContain(named);
+    }
 
     const feeScope = schemaOf("FeeRuleScope");
     expect(feeScope["additionalProperties"]).toBe(false);

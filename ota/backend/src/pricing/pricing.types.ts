@@ -176,7 +176,10 @@ export interface PricingInput {
   /** Number of segments of every itinerary, at least 1. */
   readonly segmentCount: number;
   readonly tripType: TripType;
-  /** `source` of the Amadeus offer (`GDS`, or an NDC source). */
+  /**
+   * The offer's content type (`FlightOffer.source`, OBE-153): `GDS`, `NDC`, `LCC`, `OTHER`, or from an Amadeus source
+   * of the OTA's own also `EAC`, `LTC` or `PYTON`; the value the offer's row stores, which a scope's `sources` matches.
+   */
   readonly source: string;
   readonly channel: PricingChannel;
 }

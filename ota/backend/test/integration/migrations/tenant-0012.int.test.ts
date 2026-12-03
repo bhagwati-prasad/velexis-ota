@@ -4,7 +4,8 @@
 //     default, with the `sup_` prefix CHECK validated and its comment; the common call log (SupplierRequestsRepository,
 //     as velexis_ota_app through tenantTx) writes a call's supply id, and the CHECK refuses a value of another form;
 //   - upgrade: a schema at the previous version (0001 to 0005 and 0007 to 0011) with a call row written by the previous
-//     release's writer (no supply id); the deploy fan-out (`migrateTenants` as velexis_migrator) applies 0012 (and, since OBE-159, 0013),
+//     release's writer (no supply id); the deploy fan-out (`migrateTenants` as velexis_migrator) applies 0012 (and, since OBE-159, 0013,
+//     and since OBE-153, 0014),
 //     rewrites no row (the table keeps its file node and every row its xmin), the old row has no supply id (it is
 //     listed as before), the previous release's writer still inserts during the fan-out (schema versions N-1 and N),
 //     and the table ends with the catalogue of a fresh schema.
@@ -43,6 +44,8 @@ const MIGRATION_FILE = `${MIGRATION_ID}.sql`;
 const PREVIOUS_VERSION = "0011_add_booking_supplier_orders";
 /** The release's file after 0012: OBE-159's PKFare calls of the call log, which provisioning and the fan-out apply too. */
 const NEXT_ID = "0013_allow_pkfare_supplier_requests";
+/** The release's file after 0013: OBE-153's content types of the offers, which provisioning and the fan-out apply too. */
+const OFFER_CONTENT_TYPES_ID = "0014_allow_offer_content_types";
 const TABLE = "supplier_requests";
 /** A supply id of the `sup_` form (PBE-078's pattern), made up for the test. */
 const SUPPLY_ID = "sup_0123456789ABCDEF";
@@ -254,15 +257,25 @@ describe("tenant migration 0012 on PostgreSQL (OBE-149)", () => {
     const result = await provision(schema);
 
     expect(result.created).toBe(true);
-    // The release's folder also holds 0013 (OBE-159), which follows 0012.
-    expect(result.applied.at(-2)).toMatchObject({ id: MIGRATION_ID, phase: "expand", status: "applied" });
-    expect(result.applied.at(-1)).toMatchObject({ id: NEXT_ID, phase: "expand", status: "applied" });
-    expect(result.applied.at(-2)?.checksum).toBe(
+    // The release's folder also holds 0013 (OBE-159) and 0014 (OBE-153), which follow 0012.
+    expect(result.applied.at(-3)).toMatchObject({ id: MIGRATION_ID, phase: "expand", status: "applied" });
+    expect(result.applied.at(-2)).toMatchObject({ id: NEXT_ID, phase: "expand", status: "applied" });
+    expect(result.applied.at(-1)).toMatchObject({
+      id: OFFER_CONTENT_TYPES_ID,
+      phase: "expand",
+      status: "applied",
+    });
+    expect(result.applied.at(-3)?.checksum).toBe(
       createHash("sha256")
         .update(await readFile(join(TENANT_MIGRATIONS_DIR, MIGRATION_FILE)))
         .digest("hex"),
     );
-    expect((await ledgerIds(schema)).slice(-3)).toEqual([PREVIOUS_VERSION, MIGRATION_ID, NEXT_ID]);
+    expect((await ledgerIds(schema)).slice(-4)).toEqual([
+      PREVIOUS_VERSION,
+      MIGRATION_ID,
+      NEXT_ID,
+      OFFER_CONTENT_TYPES_ID,
+    ]);
 
     expect(await supplyIdColumn(schema)).toEqual(["supply_id text YES -"]);
     expect(await supplyIdConstraints(schema)).toEqual([
@@ -313,7 +326,7 @@ describe("tenant migration 0012 on PostgreSQL (OBE-149)", () => {
       await provision(referenceSchema);
     });
 
-    it("[OBE-149 AC4] upgrades it with the deploy fan-out: 0012 (then 0013 of OBE-159), no row rewritten, the old row without a supply id, the catalogue of a fresh schema", async () => {
+    it("[OBE-149 AC4] upgrades it with the deploy fan-out: 0012 (then 0013 of OBE-159 and 0014 of OBE-153), no row rewritten, the old row without a supply id, the catalogue of a fresh schema", async () => {
       expect((await ledgerIds(schema)).at(-1)).toBe(PREVIOUS_VERSION);
       const before = await xmins(schema);
       const nodeBefore = await fileNode(schema);
@@ -324,7 +337,7 @@ describe("tenant migration 0012 on PostgreSQL (OBE-149)", () => {
       expect(fanOut.report?.failed).toEqual([]);
       expect(
         fanOut.report?.applied.find((entry) => entry.schema === schema)?.files.map((file) => file.id),
-      ).toEqual([MIGRATION_ID, NEXT_ID]);
+      ).toEqual([MIGRATION_ID, NEXT_ID, OFFER_CONTENT_TYPES_ID]);
       // A nullable column without a default: no row was rewritten, the table keeps its file node and every row its
       // xmin, and the old row has no supply id (the console's supplier log lists it as before).
       expect(await fileNode(schema)).toBe(nodeBefore);

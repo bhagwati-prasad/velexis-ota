@@ -76,6 +76,9 @@ import {
 } from "./offers.mapper";
 import { SupplyEngine, type UpsellAnswer } from "../supply/engine";
 import type { PriceOffer, SupplyCallContext, UpsellQuery } from "../supply/interface";
+import { withContentType } from "../supply/registry/content-type";
+import { supplySourceLabelOf, type SupplySourceLabel } from "../supply/registry/supply-label";
+import { PlatformCache } from "../tenancy/platform-cache";
 import {
   OffersRepository,
   sourceOfRows,
@@ -466,6 +469,8 @@ export class UpsellService {
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly logger: PinoLogger,
+    /** The owner of the base offer's source (OBE-148's helper), for the upsold offers' content type (OBE-153). */
+    private readonly platform: PlatformCache,
   ) {
     logger.setContext(UpsellService.name);
   }
@@ -505,8 +510,15 @@ export class UpsellService {
     if (answer.outcome !== "priced") {
       throw answer.error;
     }
+    // The owner of the base offer's source, read outside the tenant transaction (OBE-153): the upsold offers are stored
+    // under that source, each with its content type (supply/registry/content-type.ts).
+    const owner = await supplySourceLabelOf(this.platform, tenant.tenantId, {
+      supplyId: base.supplyId,
+      supplier: base.supplier,
+      environment: tenant.environment,
+    });
     const result = await this.searches.finish(
-      await this.tx.run((trx) => this.store(trx, tenant, prepared, answer, scope, language)),
+      await this.tx.run((trx) => this.store(trx, tenant, prepared, answer, owner, scope, language)),
     );
     this.logger.info(
       {
@@ -660,6 +672,7 @@ export class UpsellService {
     tenant: RequestTenant,
     prepared: PreparedUpsell,
     answer: UpsoldAnswer,
+    owner: SupplySourceLabel | null,
     scope: OfferScope,
     language: ReferenceNames,
   ): Promise<SupplyDraft<UpsellResult>> {
@@ -684,7 +697,7 @@ export class UpsellService {
         continue;
       }
       seen.add(parsed.supplierOfferRef);
-      readable.push({ payload, parsed, position });
+      readable.push({ payload, parsed: withContentType(parsed, owner), position });
     }
     const now = this.clock.now();
     const rules = await this.rules.loadActiveRules(trx);

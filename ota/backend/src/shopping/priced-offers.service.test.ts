@@ -202,6 +202,8 @@ function harness(
     readonly scope?: "console" | "customer";
     /** Whether the Amadeus tools are open for the tenant (OBE-149; open by default). */
     readonly toolsOpen?: boolean;
+    /** The tenant's markup rules (none by default). */
+    readonly markupRules?: readonly unknown[];
   } = {},
 ) {
   lookUp.asked.length = 0;
@@ -274,7 +276,10 @@ function harness(
       finish: (draft: { finish: (supply: unknown) => unknown }) =>
         Promise.resolve(draft.finish({ isVelexis: () => false })),
     } as never,
-    { loadActiveRules: () => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] }) } as never,
+    {
+      loadActiveRules: () =>
+        Promise.resolve({ markupRules: world.markupRules ?? [], feeRules: [], invalidRules: [] }),
+    } as never,
     engine,
     { now: () => NOW } as never,
     { newId: (prefix: string) => `${prefix}_${String((sequence += 1)).padStart(26, "0")}` } as never,
@@ -442,6 +447,49 @@ describe("the writes of a new priced offer", () => {
       offers: [{ offerId: OFFER_ID, amadeusOfferId: String(PAYLOAD["id"]) }],
       extras: { extras: [], feeLines: [] },
     });
+  });
+});
+
+describe("the content type a pricing matches (OBE-153)", () => {
+  /** A markup rule as the rules repository loads it. */
+  const rule = (id: string, scope: object, priority: number) => ({
+    id,
+    name: id,
+    scope,
+    calculation: "percentage",
+    percentage: "1",
+    fixedAmount: null,
+    fixedCurrency: null,
+    appliesPer: "booking",
+    minAmount: null,
+    maxAmount: null,
+    priority,
+    stackable: false,
+    isDefault: false,
+    isActive: true,
+    activeFrom: null,
+    activeUntil: null,
+  });
+  const markupRules = [
+    rule("mkp_other", { sources: ["OTHER"] }, 10),
+    rule("mkp_gds", { sources: ["GDS"] }, 20),
+  ];
+  const pricedWith = async (stored: string): Promise<unknown> => {
+    const { service, insert } = harness(pricedRow(OTHER, snapshotV1([])), ANSWER, {
+      offers: [{ ...offerRow(OTHER), source: stored }],
+      markupRules,
+    });
+    await expect(service.price({ body: { offerIds: [OFFER_ID] } })).rejects.toBeInstanceOf(StopAtInsert);
+    return (writtenSnapshot(insert) as { offers: Array<{ markupRuleId: string | null }> }).offers[0]
+      ?.markupRuleId;
+  };
+
+  it("[OBE-153 AC2] matches the rules with the content type the offer's row stores, not the supplier's value of the pricing answer", async () => {
+    // The supplier's answer holds Amadeus's own value (the recorded offer is GDS); the row of a Velexis source's offer
+    // stores the mapped value, which the rules see.
+    expect(PAYLOAD["source"]).toBe("GDS");
+    expect(await pricedWith("OTHER")).toBe("mkp_other");
+    expect(await pricedWith("GDS")).toBe("mkp_gds");
   });
 });
 

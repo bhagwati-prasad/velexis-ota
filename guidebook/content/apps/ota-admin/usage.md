@@ -221,7 +221,10 @@ permission settings:write.", the New button disabled). **How rules apply** expla
 stacking and [[fee-rule]] per-type. The [[default-markup-rule]] (named "Default", priority 1000, seeded at 0 %) has no
 scope, priority, active or window inputs and no **Delete rule**. A markup percentage is -100 to 999.9999, a fee
 percentage 0 to 100; fixed amounts at most two decimals. Deletes ask no reason (the contract takes none). Rules are
-shared by TEST and LIVE and apply from the next search (no cache to clear).
+shared by TEST and LIVE and apply from the next search (no cache to clear). The scope's **Sources** are the offer's
+content types, whatever the supplier ("The offer's content type, whatever the supplier."): GDS, LTC, PYTON, EAC, NDC,
+**Low-cost** (`LCC`) and **Other** (`OTHER`), on both forms (OBE-153). An offer of a Velexis source is GDS, NDC,
+Low-cost or Other, so a rule scoped to LTC, PYTON or EAC matches only the offers of an OTA's own Amadeus account.
 
 ### Settings: storefront and images
 

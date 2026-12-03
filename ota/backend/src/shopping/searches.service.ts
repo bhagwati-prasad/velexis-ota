@@ -107,6 +107,7 @@ import {
 } from "../supply/engine";
 import type { SearchQuery, SearchRequestProblem, SupplyCallContext } from "../supply/interface";
 import { readStoredOffer } from "../supply/readers";
+import { sourceOwnersOf, withContentType } from "../supply/registry/content-type";
 import type { SupplySource } from "../supply/registry/supply-registry";
 import type { SupplySourceRef } from "./offers.repository";
 import {
@@ -291,15 +292,14 @@ export class SearchesService {
     private readonly ids: IdGenerator,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly logger: PinoLogger,
+    /**
+     * The owners of the sources (OBE-148's helper), for the offers' content type (OBE-153), and the registry reads
+     * that `finish` and `supplyOf` tell the rows' sources with (OBE-150).
+     */
+    private readonly platform: PlatformCache,
   ) {
     logger.setContext(SearchesService.name);
   }
-
-  /**
-   * The registry reads of OBE-148's helper (OBE-150). A property, not a constructor parameter, so the services'
-   * constructors and the tests that build them argument by argument (merge.test.ts of OBE-116) stay as they are.
-   */
-  @Inject(PlatformCache) private readonly platform!: PlatformCache;
 
   /** The answer of a draft, its rows' sources told by OBE-148's helper after the transaction (velexis-supply.ts). */
   async finish<T>(draft: SupplyDraft<T>): Promise<T> {
@@ -609,7 +609,10 @@ export class SearchesService {
   /**
    * Prices and stores the merged offers of the engine's answer, each under the source that answered it (OBE-113's
    * insert helper), writes one `flight_search_sources` row per source and completes the search, in one transaction.
-   * The offers are read: the adapter of each source read its answer into neutral offers.
+   * The offers are read: the adapter of each source read its answer into neutral offers. Before that transaction each
+   * offer gets its content type by the owner of its source (OBE-153, supply/registry/content-type.ts): a Velexis
+   * source's offer `GDS`, `NDC`, `LCC` or `OTHER`, an own source's offer its supplier's value, so the stored `source`,
+   * `toFlightOffer` and the rule matcher see one value. A read of an owner that fails fails the search (`run`).
    */
   private async complete(
     tenant: RequestTenant,
@@ -624,6 +627,11 @@ export class SearchesService {
       answering.flatMap((entry) =>
         entry.outcome === "ok" ? [[entry.source, entry.cityOfAirport] as const] : [],
       ),
+    );
+    const owners = await sourceOwnersOf(
+      this.platform,
+      tenant,
+      answer.offers.map((offer) => offer.source),
     );
     const seen = new Map<SupplySource, Set<string>>();
     const offers: Array<{
@@ -648,7 +656,7 @@ export class SearchesService {
       refs.add(offer.offer.supplierOfferRef);
       offers.push({
         payload: offer.payload,
-        parsed: offer.offer,
+        parsed: withContentType(offer.offer, owners.get(offer.source) ?? null),
         position: offer.position ?? null,
         source: offer.source,
       });

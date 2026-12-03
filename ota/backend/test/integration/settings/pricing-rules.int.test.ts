@@ -1142,6 +1142,42 @@ describe("console.settings.feeRules", () => {
     expect((await admin.get(`${FEES}/${id}`)).status).toBe(404);
   });
 
+  it("[OBE-153 AC1] takes and answers the content types LCC and OTHER in both rule scopes, and refuses a value of none", async () => {
+    const owner = await signIn(alphaId, "owner");
+    const scope = { sources: ["LCC", "OTHER", "GDS"] };
+
+    const markup = await owner.post(MARKUP, markupBody({ scope }));
+    const fee = await owner.post(FEES, feeBody({ scope }));
+    const unknown = await owner.post(MARKUP, markupBody({ scope: { sources: ["LOW_COST"] } }));
+    const unknownFee = await owner.post(FEES, feeBody({ scope: { sources: ["lcc"] } }));
+
+    expect(answer(markup)).toEqual([201, undefined]);
+    expectResponseToMatch("consoleCreateMarkupRule", markup);
+    expect(markup.body.scope).toEqual(scope);
+    expect(answer(fee)).toEqual([201, undefined]);
+    expectResponseToMatch("consoleCreateFeeRule", fee);
+    expect(fee.body.scope).toEqual(scope);
+    // Stored as sent, and read back the same.
+    const read = await owner.get(`${MARKUP}/${String(markup.body.id)}`);
+    expectResponseToMatch("consoleGetMarkupRule", read);
+    expect(read.body.scope).toEqual(scope);
+    const stored = await tenantTx(tenantDb, "tenant_alpha", (trx) =>
+      trx
+        .selectFrom("fee_rules")
+        .select("scope")
+        .where("id", "=", String(fee.body.id))
+        .executeTakeFirstOrThrow(),
+    );
+    expect(stored.scope).toEqual(scope);
+    // A request enumeration stays closed: a value of no content type is refused at its item.
+    for (const res of [unknown, unknownFee]) {
+      expect(answer(res)).toEqual([400, "VALIDATION_FAILED"]);
+      expect(res.body.error.fieldErrors).toEqual([
+        expect.objectContaining({ path: "/scope/sources/0", code: "enum" }),
+      ]);
+    }
+  });
+
   it("refuses negative fees and percentages above 100, and lets only owners and admins write", async () => {
     const owner = await signIn(alphaId, "owner");
     const agent = await signIn(alphaId, "agent");

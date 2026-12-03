@@ -28,6 +28,11 @@ const SEARCH_ANSWER = (
   }
 ).body;
 const NOW = new Date("2027-01-01T10:00:00.000Z");
+/** The platform's reads of a source's owner when no source is known: every owner is `null` (OBE-153). */
+const NO_OWNERS = {
+  supplySourceOfId: () => Promise.resolve(null),
+  supplySource: () => Promise.resolve(null),
+};
 
 /** The private steps under test, as the service holds them. */
 interface Steps {
@@ -40,7 +45,9 @@ interface Steps {
   page(trx: unknown, search: SearchRow, scope: OfferScope, options: unknown): Promise<unknown>;
 }
 
-function searches(fakes: { repository?: object; tx?: object; rules?: object } = {}): Steps {
+function searches(
+  fakes: { repository?: object; tx?: object; rules?: object; platform?: object } = {},
+): Steps {
   const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   let next = 0;
   const service = new SearchesService(
@@ -54,6 +61,8 @@ function searches(fakes: { repository?: object; tx?: object; rules?: object } = 
     { newId: (prefix: string) => `${prefix}_${String((next += 1)).padStart(26, "0")}` } as never,
     {} as never,
     logger as never,
+    // The owners of the sources (OBE-153): none known unless a test gives the platform's reads.
+    (fakes.platform ?? NO_OWNERS) as never,
   );
   return service as unknown as Steps;
 }
@@ -317,6 +326,181 @@ describe("the supply ids of a search answer (OBE-147)", () => {
     expect(records.map(({ source: ref, outcome }) => ({ ref, outcome }))).toEqual([
       { ref: { supplier: FAKE_SUPPLIER, supplyId: "sup_7K2M4P6R8T0V2X4Z" }, outcome: "ok" },
       { ref: { supplier: "fake-b", supplyId: "sup_8M3N5Q7S9U1W3Y5A" }, outcome: "skipped" },
+    ]);
+  });
+});
+
+describe("the content type of a search's offers (OBE-153)", () => {
+  const VELEXIS_ID = "sup_7K2M4P6R8T0V2X4Z";
+  const OWN_ID = "sup_8M3N5Q7S9U1W3Y5A";
+  /** The platform's reads: one Velexis source and one source of the OTA's own, both of the fake supplier. */
+  const platform = (calls: string[] = []) => ({
+    supplySourceOfId: (supplyId: string) => {
+      calls.push(supplyId);
+      const sourceId = { [VELEXIS_ID]: "src_velexis", [OWN_ID]: "src_own" }[supplyId];
+      return Promise.resolve(
+        sourceId === undefined ? null : { supplyId, supplySourceId: sourceId, current: true },
+      );
+    },
+    supplySource: (sourceId: string) =>
+      Promise.resolve({
+        id: sourceId,
+        supplier: FAKE_SUPPLIER,
+        environment: "test",
+        credentialSource: sourceId === "src_velexis" ? "velexis" : "tenant",
+        tenantId: sourceId === "src_velexis" ? null : TENANT.tenantId,
+        salesStop: null,
+        supplyId: null,
+        supplierAccountId: null,
+      }),
+  });
+  /** A markup rule as the rules repository loads it. */
+  const rule = (id: string, scope: object, priority: number, isDefault = false) => ({
+    id,
+    name: id,
+    scope,
+    calculation: "percentage",
+    percentage: "1",
+    fixedAmount: null,
+    fixedCurrency: null,
+    appliesPer: "booking",
+    minAmount: null,
+    maxAmount: null,
+    priority,
+    stackable: false,
+    isDefault,
+    isActive: true,
+    activeFrom: null,
+    activeUntil: null,
+  });
+  const VALUES = ["GDS", "NDC", "LTC", "PYTON", "EAC"] as const;
+
+  /** Completes a search whose two sources answer one offer of each of Amadeus's five values; answers the inserts. */
+  function complete(reads: object) {
+    const velexis = source(FAKE_SUPPLIER, VELEXIS_ID);
+    const own = source(FAKE_SUPPLIER, OWN_ID);
+    const answered = (from: SupplySource) =>
+      VALUES.map((value) => ({ payload: { value }, offer: fakeOffer({ source: value }), source: from }));
+    const offers = [...answered(velexis), ...answered(own)];
+    const answer: Extract<SearchAnswer, { kind: "searched" }> = {
+      kind: "searched",
+      sources: [velexis, own].map((from) => ({
+        source: from,
+        outcome: "ok" as const,
+        offers: offers.filter((offer) => offer.source === from),
+        unreadable: 0,
+        cityOfAirport: {},
+        call: { supplierRequestId: null, durationMs: 5 },
+        dropped: 0,
+        elapsedMs: 6,
+      })),
+      offers,
+    };
+    const insertOffers = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const run = vi.fn((work: (trx: unknown) => Promise<unknown>) => work({}));
+    const none = () => Promise.resolve([]);
+    const completed = searches({
+      tx: { run },
+      rules: {
+        loadActiveRules: () =>
+          Promise.resolve({
+            markupRules: [
+              rule("mkp_other", { sources: ["OTHER"] }, 10),
+              rule("mkp_ltc", { sources: ["LTC"] }, 20),
+              rule("mkp_default", {}, 1000, true),
+            ],
+            feeRules: [],
+            invalidRules: [],
+          }),
+      },
+      repository: {
+        airports: none,
+        cities: none,
+        airlines: none,
+        aircraft: none,
+        currencies: none,
+        insertOffers,
+        insertSearchSources: vi.fn(() => Promise.resolve()),
+        completeSearch: vi.fn(() => Promise.resolve()),
+      },
+      platform: reads,
+    }).complete(
+      TENANT,
+      SEARCH.id,
+      { currency: "EUR", offerTtlMinutes: 20, minorUnits: 2, channel: "storefront" },
+      answer,
+    );
+    return { completed, insertOffers, run };
+  }
+
+  it("[OBE-153 AC2] stores and prices a Velexis source's offers as GDS, NDC or OTHER, and an own source's as its supplier's value", async () => {
+    const calls: string[] = [];
+    const { completed, insertOffers } = complete(platform(calls));
+    await completed;
+
+    const stored = insertOffers.mock.calls.map(([, ref, rows]) => [
+      (ref as { supplyId: string }).supplyId,
+      (rows as Array<{ payload: string; source: string; markup_rule_id: string | null }>).map((row) => [
+        (JSON.parse(row.payload) as { value: string }).value,
+        row.source,
+        row.markup_rule_id,
+      ]),
+    ]);
+    expect(stored).toEqual([
+      [
+        VELEXIS_ID,
+        [
+          ["GDS", "GDS", "mkp_default"],
+          ["NDC", "NDC", "mkp_default"],
+          // Amadeus's own names are never stored for a Velexis source, and the matcher sees the stored value.
+          ["LTC", "OTHER", "mkp_other"],
+          ["PYTON", "OTHER", "mkp_other"],
+          ["EAC", "OTHER", "mkp_other"],
+        ],
+      ],
+      [
+        OWN_ID,
+        [
+          ["GDS", "GDS", "mkp_default"],
+          ["NDC", "NDC", "mkp_default"],
+          ["LTC", "LTC", "mkp_ltc"],
+          ["PYTON", "PYTON", "mkp_default"],
+          ["EAC", "EAC", "mkp_default"],
+        ],
+      ],
+    ]);
+    // Each source's owner is read once, through its supply id (OBE-148's helper).
+    expect(calls).toEqual([VELEXIS_ID, OWN_ID]);
+  });
+
+  it("[OBE-153] reads the owners before the offers' transaction, and stores nothing when a read fails", async () => {
+    const failing = {
+      supplySourceOfId: () => Promise.reject(new AppError("SERVICE_UNAVAILABLE")),
+      supplySource: () => Promise.resolve(null),
+    };
+    const { completed, insertOffers, run } = complete(failing);
+    await expect(completed).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(run).not.toHaveBeenCalled();
+    expect(insertOffers).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-153] gives the offers of a source whose owner cannot be told the Velexis mapping", async () => {
+    const { completed, insertOffers } = complete(NO_OWNERS);
+    await completed;
+    const sources = insertOffers.mock.calls.flatMap(([, , rows]) =>
+      (rows as Array<{ source: string }>).map((row) => row.source),
+    );
+    expect(sources).toEqual([
+      "GDS",
+      "NDC",
+      "OTHER",
+      "OTHER",
+      "OTHER",
+      "GDS",
+      "NDC",
+      "OTHER",
+      "OTHER",
+      "OTHER",
     ]);
   });
 });

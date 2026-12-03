@@ -35,7 +35,14 @@ const TRAVEL_CLASSES: readonly CabinClass[] = Object.freeze([
   "BUSINESS",
   "FIRST",
 ]);
-const OFFER_SOURCES: readonly OfferContentType[] = Object.freeze(["GDS", "LTC", "PYTON", "EAC", "NDC"]);
+/**
+ * Amadeus's own values of an offer's `source` (`AmadeusFlightOfferSource`): the reader keeps these five, and an offer
+ * with any other value is unreadable. The neutral offer's `source` takes the seven content types of
+ * `FlightOfferSource`, of which these are five; a Velexis source's offer gets its content type when the search stores
+ * it (src/supply/registry/content-type.ts, OBE-153 steps 3 and 4).
+ */
+const OFFER_SOURCES: readonly Extract<OfferContentType, "GDS" | "LTC" | "PYTON" | "EAC" | "NDC">[] =
+  Object.freeze(["GDS", "LTC", "PYTON", "EAC", "NDC"]);
 const TRAVELER_TYPES: readonly TravellerType[] = Object.freeze([
   "ADULT",
   "CHILD",

@@ -159,6 +159,9 @@ describe("the baseline migrations", () => {
               // supplier_requests opened to PKFare (OBE-159): the provider CHECK gains pkfare, the Amadeus columns become
               // nullable behind a CHECK for Amadeus rows, and supplier_operation names the supplier's own operation.
               ["0013_allow_pkfare_supplier_requests", "numbered", "expand", false],
+              // flight_offers.source takes the content types LCC and OTHER (OBE-153): its CHECK replaced, added NOT VALID
+              // and then validated.
+              ["0014_allow_offer_content_types", "numbered", "expand", false],
             ]
           : []),
       ]);

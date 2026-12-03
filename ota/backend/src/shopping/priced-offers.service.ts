@@ -125,6 +125,7 @@ import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import {
   netTotalOf,
   offerColumns,
+  offerSourceOf,
   pricingInputOf,
   tripTypeOf,
   type FlightOffer,
@@ -595,7 +596,9 @@ export class PricedOffersService {
    * was computed; the fees at step `pricing` once, for the offers together (net totals summed, the carriers, cabins and
    * segments of all of them), so per-booking fees count once. One offer gives exactly the engine's `pricing` step.
    * With `extras` (checkout.setAncillaries) the fees also hold one `ancillary_service` line per extra, and `selling`
-   * counts them.
+   * counts them. Each offer's rules are matched with the content type its row stores (OBE-153), which the search gave
+   * it, not the supplier's value of the pricing answer, so a Velexis source's offer is matched as `GDS`, `NDC`, `LCC`
+   * or `OTHER` here too.
    */
   private async priceConfirmed(
     trx: TenantTransaction,
@@ -622,13 +625,15 @@ export class PricedOffersService {
         message: "The supplier's pricing answer could not be priced.",
         cause,
       });
+    const stored = new Map(prepared.offers.map((row) => [row.id, offerSourceOf(row.source)]));
     try {
       const inputs: PricingInput[] = confirmed.map((offer) => {
         const netTotal = netTotalOf(offer.parsed, prepared.minorUnits);
         if (netTotal === undefined) {
           throw unreadable();
         }
-        return pricingInputOf(offer.parsed, offerColumns(offer.parsed, cityOf), {
+        const parsed = { ...offer.parsed, source: stored.get(offer.offerId) ?? offer.parsed.source };
+        return pricingInputOf(parsed, offerColumns(parsed, cityOf), {
           at: now,
           minorUnits: prepared.minorUnits,
           netTotal,

@@ -318,6 +318,31 @@ function storedOffer(
   };
 }
 
+/** The platform's reads of a source's owner when no source is known: the owner is `null` (OBE-153). */
+const NO_OWNERS = {
+  supplySourceOfId: () => Promise.resolve(null),
+  supplySource: () => Promise.resolve(null),
+};
+
+/** The platform's reads that know one source, `supplyId` of `supplier`, as Velexis's or as the OTA's own (OBE-153). */
+function ownerReads(supplyId: string, supplier: string, velexis: boolean) {
+  return {
+    supplySourceOfId: (id: string) =>
+      Promise.resolve(id === supplyId ? { supplyId, supplySourceId: "src_1", current: true } : null),
+    supplySource: () =>
+      Promise.resolve({
+        id: "src_1",
+        supplier,
+        environment: "test",
+        credentialSource: velexis ? "velexis" : "tenant",
+        tenantId: velexis ? null : "ten_01JA4C8Q2H6K9M3P5S8U1W4Y7A",
+        salesStop: null,
+        supplyId,
+        supplierAccountId: null,
+      }),
+  };
+}
+
 /** A fake source of the supplier `supplier`, whose stored offers the look-up reads with its own reader. */
 function fakeSource(supplier: string): FakeAdapter {
   const fake = new FakeAdapter({ supplier });
@@ -339,13 +364,15 @@ function fakeBase(
  * (`UnknownSupplierError` for any other supplier) with the `bindings` given. The inserts are recorded; the stored
  * upsell offers are read back from them. The request is in `supply.scope` (customer by default), and OBE-148's helper
  * answers a row Velexis's when its supply id is `supply.velexisSupplyId` (none by default); the rows it was asked
- * about are recorded.
+ * about are recorded. The owner of the base offer's source is read through `platform`, the platform's reads (OBE-153):
+ * no source is known by default (`NO_OWNERS`).
  */
 function upsellHarness(
   base: OfferRow,
   adapters: readonly RegisteredAdapter[],
   bindings: readonly HookBinding[] = [],
   supply: { readonly scope?: "customer" | "console"; readonly velexisSupplyId?: string } = {},
+  platform: object = NO_OWNERS,
 ) {
   const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const insertUpsell = vi.fn((_trx: unknown, _row: Record<string, unknown>) => Promise.resolve());
@@ -432,6 +459,8 @@ function upsellHarness(
     { now: () => NOW } as never,
     { newId: (prefix: string) => `${prefix}_${String((sequence += 1)).padStart(26, "0")}` } as never,
     logger as never,
+    // The owner of the base offer's source (OBE-153): none known unless a test gives the platform's reads.
+    platform as never,
   );
   const upsell = () => service.upsell({ offerId: base.id });
   return { service, upsell, insertUpsell, insertOffers, reusableUpsell, logger, asked };
@@ -530,6 +559,28 @@ describe("the upsell capability (OBE-121)", () => {
     // The base offer's source, its supply id included: the id the search stored with it.
     expect(h.insertOffers).toHaveBeenCalledOnce();
     expect(h.insertOffers.mock.calls[0]?.[1]).toEqual({ supplier: fake.supplier, supplyId });
+  });
+
+  it("[OBE-153 AC2] stores the upsold offers of a Velexis source with their content type, an own source's as given", async () => {
+    const supplyId = "sup_7K2M4P6R8T0V2X4Z";
+    const sources = async (velexis: boolean) => {
+      const fake = fakeSource(velexis ? "fake-upsell-velexis" : "fake-upsell-own");
+      fake.scriptUpsell({
+        outcome: "priced",
+        offers: [fakeOffer({ source: "LTC" }), fakeOffer({ source: "NDC" }), fakeOffer({ source: "EAC" })],
+      });
+      const h = upsellHarness(
+        fakeBase(fake, fakeOffer(), supplyId),
+        [fake],
+        [],
+        {},
+        ownerReads(supplyId, fake.supplier, velexis),
+      );
+      await h.upsell();
+      return (h.insertOffers.mock.calls[0]?.[2] ?? []).map((row) => row["source"]);
+    };
+    expect(await sources(true)).toEqual(["OTHER", "NDC", "OTHER"]);
+    expect(await sources(false)).toEqual(["LTC", "NDC", "EAC"]);
   });
 
   it("stores the price a post-action hook of Price left, with the source's payload [OBE-121 AC2]", async () => {

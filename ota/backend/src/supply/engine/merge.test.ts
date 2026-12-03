@@ -539,6 +539,8 @@ describe("SearchesService and the merge [OBE-116]", () => {
       // A Redis that cannot answer: no single flight, the search runs at once.
       { status: "end" } as never,
       logger as never,
+      // The owners of the sources (OBE-153): the fake sources have no supply id, so none is known.
+      { supplySourceOfId: () => Promise.resolve(null), supplySource: () => Promise.resolve(null) } as never,
     );
     return { searches, logger };
   }
@@ -1029,6 +1031,7 @@ describe("SearchesService stores no losing duplicate [OBE-117 AC2]", () => {
       { newId: (prefix: string) => `${prefix}_${String((next += 1)).padStart(26, "0")}` } as never,
       { status: "end" } as never,
       { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      { supplySourceOfId: () => Promise.resolve(null), supplySource: () => Promise.resolve(null) } as never,
     );
     await (
       searches as unknown as {

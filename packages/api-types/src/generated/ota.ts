@@ -8143,8 +8143,8 @@ export interface components {
              * @enum {string}
              */
             status: "active" | "expired";
-            /** @description Amadeus content source (GDS, NDC, EAC, LTC, PYTON). */
-            source: components["schemas"]["AmadeusFlightOfferSource"];
+            /** @description The offer's content type, whatever the supplier: `GDS`, `NDC`, `LCC` for low-cost content or `OTHER` for any other content; `EAC`, `LTC` and `PYTON` come only from an Amadeus connection of the OTA's own. */
+            source: components["schemas"]["FlightOfferSource"];
             /**
              * Format: date-time
              * @description Until when the offer can be upsold or priced (UTC).
@@ -8197,6 +8197,12 @@ export interface components {
             /** @description Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): who supplies the source of `supplyId`, `Velexis` for a Velexis source and the supplier's name for the OTA's own source. Absent in customer scope, and when the source of the id cannot be told. */
             supplyLabel?: string;
         };
+        /**
+         * @description The content type of an offer, whatever the supplier (ADR-0030 item 17): `GDS`, `NDC`, `LCC` for low-cost content or `OTHER` for any other content; `EAC`, `LTC` and `PYTON` come only from an Amadeus connection of the OTA's own. It holds the five values of `AmadeusFlightOfferSource` and the two new ones. `FlightOffer.source`, `PricingRuleScope.sources` and `FeeRuleScope.sources` take it; the Amadeus-named schemas, the console's Amadeus requests and `FlightSearchAdvancedQuery.sources` keep `AmadeusFlightOfferSource`. No value is ever removed.
+         * @example GDS
+         * @enum {string}
+         */
+        FlightOfferSource: "GDS" | "LTC" | "PYTON" | "EAC" | "NDC" | "LCC" | "OTHER";
         /** @description Normalised fields for result cards, filtering and sorting. */
         OfferSummary: {
             /**
@@ -12837,8 +12843,8 @@ export interface components {
             travelerTypes?: components["schemas"]["AmadeusTravelerType"][];
             /** @description Shape of the itinerary. */
             tripTypes?: ("one_way" | "round_trip" | "multi_city")[];
-            /** @description Amadeus content sources of the offer (GDS, NDC, …). */
-            sources?: components["schemas"]["AmadeusFlightOfferSource"][];
+            /** @description The content types of the offer that the rule matches, the values of `FlightOffer.source`. The offer's content type, whatever the supplier: `GDS`, `NDC`, `LCC` for low-cost content or `OTHER` for any other content; `EAC`, `LTC` and `PYTON` come only from an Amadeus connection of the OTA's own. */
+            sources?: components["schemas"]["FlightOfferSource"][];
             /** @description Who prices the offer: the storefront and API keys, or staff in the console. */
             channels?: ("storefront" | "console")[];
             /** @description Lowest net total the rule applies to (inclusive), as a decimal string in the offer currency. */
@@ -12864,8 +12870,8 @@ export interface components {
             travelerTypes?: components["schemas"]["AmadeusTravelerType"][];
             /** @description Shape of the itinerary. */
             tripTypes?: ("one_way" | "round_trip" | "multi_city")[];
-            /** @description Amadeus content sources of the offer (GDS, NDC, …). */
-            sources?: components["schemas"]["AmadeusFlightOfferSource"][];
+            /** @description The content types of the offer that the rule matches, the values of `FlightOffer.source`. The offer's content type, whatever the supplier: `GDS`, `NDC`, `LCC` for low-cost content or `OTHER` for any other content; `EAC`, `LTC` and `PYTON` come only from an Amadeus connection of the OTA's own. */
+            sources?: components["schemas"]["FlightOfferSource"][];
             /** @description Who prices the offer: the storefront and API keys, or staff in the console. */
             channels?: ("storefront" | "console")[];
             /** @description Lowest net total the rule applies to (inclusive), as a decimal string in the offer currency. */

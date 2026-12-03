@@ -383,3 +383,46 @@ describe("the shared parts of the scope parser and matcher", () => {
     expect(isInsideWindow({ activeFrom: before, activeUntil: after }, AT)).toBe(true);
   });
 });
+
+describe("scopes on the content type of FlightOffer.source (OBE-153)", () => {
+  /** The seven values of `FlightOfferSource`. */
+  const CONTENT_TYPES = ["GDS", "LTC", "PYTON", "EAC", "NDC", "LCC", "OTHER"] as const;
+
+  it.each(["LCC", "OTHER"] as const)(
+    "[OBE-153 AC3] a rule scoped to %s matches only offers of that content type",
+    (type) => {
+      const parsed = parseRuleScope({ sources: [type.toLowerCase()] }, "markup");
+      expect(parsed).toEqual({ ok: true, scope: { sources: [type] } });
+      const scope = (parsed as { ok: true; scope: FeeScope }).scope;
+      expect(CONTENT_TYPES.filter((source) => scopeMatches(scope, facts({ source })))).toEqual([type]);
+    },
+  );
+
+  it("[OBE-153 AC3] gives an offer the markup and the fee of its content type's rules", () => {
+    const rules = [
+      markupRule("mkp_lcc", { scope: { sources: ["LCC"] }, priority: 10 }),
+      markupRule("mkp_other", { scope: { sources: ["OTHER"] }, priority: 20 }),
+      markupRule("mkp_default", { priority: 1000, isDefault: true }),
+    ];
+    const fees = [
+      feeRule("fee_lcc", { scope: { sources: ["LCC"] }, priority: 10 }),
+      feeRule("fee_other", { scope: { sources: ["OTHER"] }, priority: 20 }),
+    ];
+    const chosen = (source: string) => ({
+      markup: selectMarkupRules(rules, facts({ source })).base?.id,
+      fee: selectFeeRule(fees, facts({ source }), "booking_service")?.id ?? null,
+    });
+    expect(chosen("LCC")).toEqual({ markup: "mkp_lcc", fee: "fee_lcc" });
+    expect(chosen("OTHER")).toEqual({ markup: "mkp_other", fee: "fee_other" });
+    // Amadeus's own values match neither: a rule stored with LCC or OTHER is not one of theirs.
+    for (const source of ["GDS", "NDC", "LTC", "PYTON", "EAC"]) {
+      expect(chosen(source)).toEqual({ markup: "mkp_default", fee: null });
+    }
+  });
+
+  it("[OBE-153] keeps a rule stored with Amadeus's own LTC to offers that the row stores as LTC, never OTHER", () => {
+    const scope = { sources: ["LTC"] };
+    expect(scopeMatches(scope, facts({ source: "LTC" }))).toBe(true);
+    expect(scopeMatches(scope, facts({ source: "OTHER" }))).toBe(false);
+  });
+});

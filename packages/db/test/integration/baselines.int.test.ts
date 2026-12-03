@@ -333,6 +333,11 @@ const TENANT_MIGRATION_0013 = {
   id: "0013_allow_pkfare_supplier_requests",
   file: "0013_allow_pkfare_supplier_requests.sql",
 };
+/** Tenant migration 0014 (OBE-153): the CHECK of `flight_offers.source` takes `LCC` and `OTHER`, no table. */
+const TENANT_MIGRATION_0014 = {
+  id: "0014_allow_offer_content_types",
+  file: "0014_allow_offer_content_types.sql",
+};
 /** ADR-0004: the only platform.accounts columns velexis_ota_app may read, in table order. */
 const OTA_READABLE_ACCOUNT_COLUMNS = [
   "id",
@@ -911,6 +916,12 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       {
         id: TENANT_MIGRATION_0013.id,
         checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0013.file)),
+        phase: "expand",
+        status: "applied",
+      },
+      {
+        id: TENANT_MIGRATION_0014.id,
+        checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0014.file)),
         phase: "expand",
         status: "applied",
       },

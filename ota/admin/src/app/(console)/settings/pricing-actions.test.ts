@@ -46,7 +46,7 @@ import {
   updateFeeRule,
   updateMarkupRule,
 } from "./pricing-actions";
-import { ruleBodyOfRule, type RuleActionState } from "./pricing-rules";
+import { labelOf, ruleBodyOfRule, scopeFieldsOf, type RuleActionState } from "./pricing-rules";
 
 const ME = "GET /v1/console/auth/me";
 const MARKUPS = "/v1/console/settings/markup-rules";
@@ -1019,4 +1019,26 @@ describe("fee rules", () => {
     }
     expect(actionRequests()).toEqual([]);
   });
+});
+
+describe("the content types of a rule's scope (OBE-153)", () => {
+  it.each(["markup", "fee"] as const)(
+    "[OBE-153 AC1] offers the seven values of FlightOfferSource on a %s rule's form, LCC as Low-cost and OTHER as Other",
+    (kind) => {
+      const field = scopeFieldsOf(kind).find((scopeField) => scopeField.key === "sources");
+      expect(field?.type).toBe("choices");
+      const choices = field?.type === "choices" ? field.choices : [];
+      expect(choices).toEqual([
+        { value: "GDS", label: "GDS" },
+        { value: "LTC", label: "LTC" },
+        { value: "PYTON", label: "PYTON" },
+        { value: "EAC", label: "EAC" },
+        { value: "NDC", label: "NDC" },
+        { value: "LCC", label: "Low-cost" },
+        { value: "OTHER", label: "Other" },
+      ]);
+      expect(labelOf(choices, "LCC")).toBe("Low-cost");
+      expect(labelOf(choices, "OTHER")).toBe("Other");
+    },
+  );
 });

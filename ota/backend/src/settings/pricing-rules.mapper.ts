@@ -153,7 +153,19 @@ const TRAVELER_TYPES: readonly Schemas["AmadeusTravelerType"][] = [
   "SEATED_INFANT",
   "STUDENT",
 ];
-const SOURCES: readonly Schemas["AmadeusFlightOfferSource"][] = ["GDS", "LTC", "PYTON", "EAC", "NDC"];
+/**
+ * The content types of `FlightOffer.source` that a scope's `sources` takes (`FlightOfferSource`, OBE-153): Amadeus's
+ * five and `LCC` and `OTHER`. A rule matches the content type that the offer's row stores (pricing/rule-matcher.ts).
+ */
+const SOURCES: readonly Schemas["FlightOfferSource"][] = [
+  "GDS",
+  "LTC",
+  "PYTON",
+  "EAC",
+  "NDC",
+  "LCC",
+  "OTHER",
+];
 const TRIP_TYPES = ["one_way", "round_trip", "multi_city"] as const;
 const CHANNELS = ["storefront", "console"] as const;
 

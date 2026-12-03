@@ -128,7 +128,6 @@ import type {
   NeutralOffer,
   NeutralPricedOffer,
   NeutralPricingReply,
-  OfferContentType,
 } from "./offers";
 import type { NeutralOrder } from "./orders";
 import type {
@@ -240,8 +239,13 @@ export interface SearchDefaults {
   readonly nonStop?: boolean | undefined;
   /** `travelClass` of a SIMPLE search that does not send it. */
   readonly cabin?: CabinClass | undefined;
-  /** The content types an ADVANCED search may use; any when not set. */
-  readonly sources?: readonly OfferContentType[] | undefined;
+  /**
+   * The values of an ADVANCED body's `sources` that an ADVANCED search may use; any when not set. They are the
+   * request's values (`FlightSearchAdvancedQuery.sources`, ADR-0030 Annex A rule 2.3), not the content types of the
+   * answer's offers, which hold two more (`OfferContentType`, OBE-153).
+   */
+  readonly sources?:
+    readonly NonNullable<Schemas["FlightSearchAdvancedQuery"]["sources"]>[number][] | undefined;
 }
 
 /** What `prepare` reads: the search request as the API received it, its currency, the defaults and the scope. */

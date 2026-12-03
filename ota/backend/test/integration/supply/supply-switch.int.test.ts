@@ -562,6 +562,10 @@ describe("the supply id of a source [OBE-146]", () => {
         ]);
       });
       const cache = api.app.get(PlatformCache, { strict: false });
+      // Since OBE-153 a search reads the source of each answering source's supply id (the offers' content type), so the
+      // searches of the tests above cached `before` as current; `supply:id:` is never invalidated and lives 60 s (the
+      // cache's design), and ending its lifetime here stands for that minute, as for `conn:supply:` above.
+      await redis.client.del(`supply:id:${before}`);
       expect(await cache.supplySourceOfId(before)).toEqual({
         supplyId: before,
         supplySourceId: alpha.sourceId,

@@ -10,14 +10,18 @@ import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
 import { buildAmadeusSearch } from "../supply/adapters/amadeus/search-request";
+import type { components } from "@velexis/api-types";
 import {
+  AMADEUS_OFFER_SOURCES,
   codesOf,
   criteriaRequestOf,
   DEFAULT_OFFERS_PER_SEARCH,
   distribute,
   MAX_OFFERS_PER_SEARCH,
   netTotalOf,
+  OFFER_SOURCES,
   offerColumns,
+  offerSourceOf,
   parseSearchDefaults,
   pricingInputOf,
   searchCriteriaOf,
@@ -773,5 +777,79 @@ describe("toFlightOffer for a source Velexis supplies [OBE-150]", () => {
     const offer = toFlightOffer(row, context({ view: "summary", supply: { isVelexis } }));
     expect(offer).not.toHaveProperty("amadeus");
     expect(isVelexis).not.toHaveBeenCalled();
+  });
+});
+
+describe("the offer's content type (OBE-153)", () => {
+  /** The contract's `FlightOfferSource` and `AmadeusFlightOfferSource`, every value named once. */
+  const FLIGHT_OFFER_SOURCE = {
+    GDS: true,
+    LTC: true,
+    PYTON: true,
+    EAC: true,
+    NDC: true,
+    LCC: true,
+    OTHER: true,
+  } satisfies { readonly [T in components["schemas"]["FlightOfferSource"]]: true };
+  const AMADEUS_FLIGHT_OFFER_SOURCE = {
+    GDS: true,
+    LTC: true,
+    PYTON: true,
+    EAC: true,
+    NDC: true,
+  } satisfies { readonly [T in components["schemas"]["AmadeusFlightOfferSource"]]: true };
+
+  it("[OBE-153] splits the sources: the stored row takes the seven content types, the Amadeus request side Amadeus's five", () => {
+    expect([...OFFER_SOURCES].sort()).toEqual(Object.keys(FLIGHT_OFFER_SOURCE).sort());
+    expect([...AMADEUS_OFFER_SOURCES].sort()).toEqual(Object.keys(AMADEUS_FLIGHT_OFFER_SOURCE).sort());
+    for (const source of OFFER_SOURCES) {
+      expect(offerSourceOf(source)).toBe(source);
+    }
+    for (const value of ["", "gds", "LOWCOST", "PKFARE"]) {
+      expect(offerSourceOf(value)).toBeUndefined();
+    }
+  });
+
+  it("[OBE-153 AC2] answers FlightOffer.source as the row stores it, whatever the supplier's payload says", () => {
+    // The payload is an Amadeus offer of `GDS`; the row stores the content type that the search gave the offer.
+    for (const source of OFFER_SOURCES) {
+      for (const scope of ["customer", "console"] as const) {
+        expect(toFlightOffer({ ...STORED, source }, context({ scope }))?.source).toBe(source);
+      }
+    }
+    const ltc = { ...STORED, payload: { ...ROUND_TRIP, source: "LTC" } };
+    expect(toFlightOffer({ ...ltc, source: "OTHER" }, context())?.source).toBe("OTHER");
+    expect(toFlightOffer({ ...ltc, source: "LTC" }, context())?.source).toBe("LTC");
+  });
+
+  it("[OBE-153 AC2] keeps the search defaults' sources to Amadeus's five values, so the Amadeus request sends no other", () => {
+    expect(parseSearchDefaults({ sources: ["GDS", "LCC", "NDC", "OTHER", "PYTON"] }).sources).toEqual([
+      "GDS",
+      "NDC",
+      "PYTON",
+    ]);
+    expect(parseSearchDefaults({ sources: ["LCC", "OTHER"] }).sources).toBeUndefined();
+    const request = buildAmadeusSearch(
+      {
+        mode: "advanced",
+        query: {
+          currencyCode: "EUR",
+          originDestinations: [
+            {
+              id: "1",
+              originLocationCode: "CDG",
+              destinationLocationCode: "JFK",
+              departureDateTimeRange: { date: "2027-01-15" },
+            },
+          ],
+          travelers: [{ id: "1", travelerType: "ADULT" }],
+          sources: ["GDS", "NDC"],
+        },
+      } as FlightSearchAdvancedRequest,
+      "EUR",
+      parseSearchDefaults({ sources: ["NDC", "LCC", "OTHER"] }),
+      "customer",
+    );
+    expect(request).toMatchObject({ body: { sources: ["NDC"] } });
   });
 });

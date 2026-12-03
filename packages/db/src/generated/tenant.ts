@@ -737,6 +737,9 @@ export interface FlightOffers {
   refundable: boolean | null;
   search_id: string | null;
   selling_total: Numeric;
+  /**
+   * Content type of the offer, whatever the supplier (FlightOfferSource): GDS, NDC, LCC (low-cost), OTHER, and EAC, LTC or PYTON from an own Amadeus source only (flight_offers_source_ck).
+   */
   source: Generated<string>;
   /**
    * Supplier of the supply source the offer came from (the adapter's name); no CHECK lists the suppliers. The default amadeus serves the inserts of the release before the column; every writer since names it.

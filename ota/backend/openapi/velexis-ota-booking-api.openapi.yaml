@@ -34966,8 +34966,10 @@ components:
             - expired
           description: '`expired` after expiresAt (price again is impossible; search again).'
         source:
-          $ref: '#/components/schemas/AmadeusFlightOfferSource'
-          description: Amadeus content source (GDS, NDC, EAC, LTC, PYTON).
+          $ref: '#/components/schemas/FlightOfferSource'
+          description: >-
+            The offer's content type, whatever the supplier: `GDS`, `NDC`, `LCC` for low-cost content or `OTHER` for any
+            other content; `EAC`, `LTC` and `PYTON` come only from an Amadeus connection of the OTA's own.
         expiresAt:
           type: string
           format: date-time
@@ -35071,6 +35073,24 @@ components:
             Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): who supplies the source of
             `supplyId`, `Velexis` for a Velexis source and the supplier's name for the OTA's own source. Absent in
             customer scope, and when the source of the id cannot be told.
+    FlightOfferSource:
+      description: >-
+        The content type of an offer, whatever the supplier (ADR-0030 item 17): `GDS`, `NDC`, `LCC` for low-cost content
+        or `OTHER` for any other content; `EAC`, `LTC` and `PYTON` come only from an Amadeus connection of the OTA's own.
+        It holds the five values of `AmadeusFlightOfferSource` and the two new ones. `FlightOffer.source`,
+        `PricingRuleScope.sources` and `FeeRuleScope.sources` take it; the Amadeus-named schemas, the console's Amadeus
+        requests and `FlightSearchAdvancedQuery.sources` keep `AmadeusFlightOfferSource`. No value is ever removed.
+      type: string
+      enum:
+        - GDS
+        - LTC
+        - PYTON
+        - EAC
+        - NDC
+        - LCC
+        - OTHER
+      examples:
+        - GDS
     OfferSummary:
       type: object
       description: Normalised fields for result cards, filtering and sorting.
@@ -45469,8 +45489,11 @@ components:
           type: array
           uniqueItems: true
           items:
-            $ref: '#/components/schemas/AmadeusFlightOfferSource'
-          description: Amadeus content sources of the offer (GDS, NDC, …).
+            $ref: '#/components/schemas/FlightOfferSource'
+          description: >-
+            The content types of the offer that the rule matches, the values of `FlightOffer.source`. The offer's
+            content type, whatever the supplier: `GDS`, `NDC`, `LCC` for low-cost content or `OTHER` for any other
+            content; `EAC`, `LTC` and `PYTON` come only from an Amadeus connection of the OTA's own.
         channels:
           type: array
           uniqueItems: true
@@ -45566,8 +45589,11 @@ components:
           type: array
           uniqueItems: true
           items:
-            $ref: '#/components/schemas/AmadeusFlightOfferSource'
-          description: Amadeus content sources of the offer (GDS, NDC, …).
+            $ref: '#/components/schemas/FlightOfferSource'
+          description: >-
+            The content types of the offer that the rule matches, the values of `FlightOffer.source`. The offer's
+            content type, whatever the supplier: `GDS`, `NDC`, `LCC` for low-cost content or `OTHER` for any other
+            content; `EAC`, `LTC` and `PYTON` come only from an Amadeus connection of the OTA's own.
         channels:
           type: array
           uniqueItems: true

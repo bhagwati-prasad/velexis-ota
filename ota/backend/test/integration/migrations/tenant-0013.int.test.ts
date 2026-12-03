@@ -6,7 +6,8 @@
 //     (SupplierRequestsRepository, as velexis_ota_app through tenantTx) stores a PKFare row without the Amadeus columns,
 //     and an Amadeus row without them, or a row of another supplier, is refused;
 //   - upgrade: a schema at the previous version (0001 to 0005 and 0007 to 0012) with an Amadeus call row written by the
-//     previous release's writer; the deploy fan-out (`migrateTenants` as velexis_migrator) applies 0013 alone, rewrites
+//     previous release's writer; the deploy fan-out (`migrateTenants` as velexis_migrator) applies 0013 (and, since
+//     OBE-153, 0014, which does not touch the table), rewrites
 //     no row (the table keeps its file node and every row its xmin), the old row is unchanged, the previous release's
 //     writer still inserts during the fan-out (schema versions N-1 and N), and the table ends with the catalogue of a
 //     fresh schema.
@@ -43,6 +44,8 @@ import {
 const MIGRATION_ID = "0013_allow_pkfare_supplier_requests";
 const MIGRATION_FILE = `${MIGRATION_ID}.sql`;
 const PREVIOUS_VERSION = "0012_add_supplier_request_supply_id";
+/** The release's file after 0013: OBE-153's content types of the offers, which provisioning and the fan-out apply too. */
+const NEXT_ID = "0014_allow_offer_content_types";
 const TABLE = "supplier_requests";
 /** SQLSTATE check_violation. */
 const CHECK_VIOLATION = "23514";
@@ -260,13 +263,15 @@ describe("tenant migration 0013 on PostgreSQL (OBE-159)", () => {
     const result = await provision(schema);
 
     expect(result.created).toBe(true);
-    expect(result.applied.at(-1)).toMatchObject({ id: MIGRATION_ID, phase: "expand", status: "applied" });
-    expect(result.applied.at(-1)?.checksum).toBe(
+    // The release's folder also holds 0014 (OBE-153), which follows 0013.
+    expect(result.applied.at(-2)).toMatchObject({ id: MIGRATION_ID, phase: "expand", status: "applied" });
+    expect(result.applied.at(-1)).toMatchObject({ id: NEXT_ID, phase: "expand", status: "applied" });
+    expect(result.applied.at(-2)?.checksum).toBe(
       createHash("sha256")
         .update(await readFile(join(TENANT_MIGRATIONS_DIR, MIGRATION_FILE)))
         .digest("hex"),
     );
-    expect((await ledgerIds(schema)).slice(-2)).toEqual([PREVIOUS_VERSION, MIGRATION_ID]);
+    expect((await ledgerIds(schema)).slice(-3)).toEqual([PREVIOUS_VERSION, MIGRATION_ID, NEXT_ID]);
     expect(await changedColumns(schema)).toEqual([
       "amadeus_api text true none true",
       "amadeus_operation_id text true none true",
@@ -347,7 +352,7 @@ describe("tenant migration 0013 on PostgreSQL (OBE-159)", () => {
       await tenantTx(app, schema, (trx) => trx.insertInto(TABLE).values(row).execute());
     });
 
-    it("[OBE-159 AC3] upgrades it with the deploy fan-out: 0013 alone, no row rewritten, the old row kept, the previous writer still inserting, the catalogue of a fresh schema", async () => {
+    it("[OBE-159 AC3] upgrades it with the deploy fan-out: 0013 (then 0014 of OBE-153), no row rewritten, the old row kept, the previous writer still inserting, the catalogue of a fresh schema", async () => {
       expect((await ledgerIds(schema)).at(-1)).toBe(PREVIOUS_VERSION);
       const before = await xmins(schema);
       const nodeBefore = await fileNode(schema);
@@ -358,7 +363,7 @@ describe("tenant migration 0013 on PostgreSQL (OBE-159)", () => {
       expect(fanOut.report?.failed).toEqual([]);
       expect(
         fanOut.report?.applied.find((entry) => entry.schema === schema)?.files.map((file) => file.id),
-      ).toEqual([MIGRATION_ID]);
+      ).toEqual([MIGRATION_ID, NEXT_ID]);
       // A NOT NULL dropped, a column without a default and two CHECKs validated: nothing was rewritten.
       expect(await fileNode(schema)).toBe(nodeBefore);
       expect(await xmins(schema)).toEqual(before);
