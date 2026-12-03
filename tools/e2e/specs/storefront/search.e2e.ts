@@ -168,9 +168,9 @@ test.describe("the M2 search journey", () => {
     await guards.checkA11y(page);
 
     // OF-02 AC1: the storefront received selling prices only: no net amount, markup, margin, diagnostics, supplier
-    // detail or verbatim Amadeus dictionary, and every embedded Amadeus offer rewritten to the selling total (the OTA
-    // backend's own walk, OBE-026). The search, the offer and the priced offer must be among the answers read, so the
-    // check never passes on bodies it could not see.
+    // detail or verbatim Amadeus dictionary, and any embedded Amadeus offer rewritten to the selling total (the OTA
+    // backend's own walk, OBE-026; this OTA embeds none, OBE-150, below). The search, the offer and the priced offer
+    // must be among the answers read, so the check never passes on bodies it could not see.
     const bodies = (await Promise.all(answers)).filter((answer) => answer.readable);
     expect(bodies.map((answer) => answer.path)).toEqual(
       expect.arrayContaining([
@@ -184,12 +184,16 @@ test.describe("the M2 search journey", () => {
         customerScopeLeaks(answer.body).map((leak) => `${answer.path}${leak.pointer} (${leak.reason})`),
       ),
     ).toEqual([]);
-    // The walk compared an embedded Amadeus offer: the opened offer (full view) carries one, at its selling total.
+    // OBE-150: this OTA searches through a source Velexis supplies, so the opened offer (full view) and the priced offer
+    // carry their selling total and no embedded Amadeus offer at all. The rewrite of an embedded offer to the selling
+    // total, for an OTA's own source, is pinned by offers.mapper.test.ts and priced-offers.mapper.test.ts.
     const offer = bodies.find((answer) => /^\/api\/v1\/flight-offers\/off_[^/]+$/.test(answer.path))?.body as
-      | { price?: { total?: { amount?: unknown } }; amadeus?: { price?: { grandTotal?: unknown } } }
-      | undefined;
+      { price?: { total?: { amount?: unknown } } } | undefined;
     expect(offer?.price?.total?.amount).toEqual(expect.stringMatching(/^\d+\.\d{2}$/));
-    expect(offer?.amadeus?.price?.grandTotal).toBe(offer?.price?.total?.amount);
+    expect(offer).not.toHaveProperty("amadeus");
+    const priced = bodies.find((answer) => /^\/api\/v1\/priced-offers\/prc_[^/]+$/.test(answer.path))?.body;
+    expect(priced).toBeDefined();
+    expect(priced).not.toHaveProperty("amadeus");
   });
 
   test("destination ZZZ shows No flights found [OFE-008 AC1]", async ({ page, guards }) => {

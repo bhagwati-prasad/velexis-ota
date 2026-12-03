@@ -250,8 +250,11 @@ export const SERVICE_KEY_PATTERN = /^sk_[A-Za-z0-9_]{16,}$/;
  */
 export const JWT_PRIVATE_KEY_MIN_BYTES = 48;
 
-/** The loopback hosts on which an `http:` supplier base URL is accepted: the stub or the fake in development and CI. */
-const LOOPBACK_HOSTS: readonly string[] = ["127.0.0.1", "localhost", "[::1]"];
+/**
+ * The loopback hosts on which an `http:` supplier base URL is accepted: the stub or the fake in development and CI. The
+ * PKFare client checks its target's host against this same list (`pkfare.client.ts`), so the list is written once.
+ */
+export const LOOPBACK_HOSTS: readonly string[] = ["127.0.0.1", "localhost", "[::1]"];
 
 /**
  * An optional Amadeus base URL (`AMADEUS_BASE_URL_TEST`, `_LIVE`): the origin that every Amadeus request of that

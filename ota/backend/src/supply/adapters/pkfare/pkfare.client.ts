@@ -36,6 +36,7 @@ import { Inject, Injectable, Optional } from "@nestjs/common";
 import { aadFor, decryptValue, type KeyProvider } from "@velexis/crypto";
 import { PinoLogger } from "nestjs-pino";
 import { IdGenerator } from "../../../common/ids";
+import { LOOPBACK_HOSTS } from "../../../config";
 import { TenantTx } from "../../../tenancy/tenant-tx";
 import {
   isForeignKeyViolation,
@@ -64,9 +65,6 @@ export const PKFARE_KEYS = "PKFARE_KEYS";
 
 /** A path under `/json/` of plain segments (`/json/shoppingV10`, `/json/orderDetail/v14`): no host, dot, query or `%`. */
 const PATH_PATTERN = /^\/json(\/[A-Za-z0-9_]+)+$/;
-
-/** The loopback hosts on which an `http:` host is accepted: the fake in development and CI. */
-const LOOPBACK_HOSTS: readonly string[] = ["127.0.0.1", "localhost", "[::1]"];
 
 /** What the client calls with: the target the registry's resolver answered (`SupplierCallTarget` fits it). */
 export interface PkfareTarget {
