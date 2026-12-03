@@ -123,7 +123,7 @@
       "label": "tenant-events processor",
       "group": "worker",
       "kind": "worker",
-      "detail": "`provisioning/tenant-events.processor.ts`: post-steps, failure handler, migrate/suspend/resume answers."
+      "detail": "`provisioning/tenant-events.processor.ts`: post-steps, failure handler, migrate/suspend/resume answers; since OBE-176 the OTA's supply reports (`supply.case_opened`), validated and completed without an effect until PBE-092."
     },
     {
       "id": "wmail",

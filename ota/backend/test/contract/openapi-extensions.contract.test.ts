@@ -1666,7 +1666,8 @@ type AddedGroup =
   | "public asset, file download"
   | "health, webhooks"
   | "console booking review closure"
-  | "support interface";
+  | "support interface"
+  | "console open cases";
 
 /** The group of §6's table an added operation belongs to, by its `x-sdk-method` (or the extension that replaces it). */
 function addedGroup(spec: Json): AddedGroup | "unknown" {
@@ -1690,6 +1691,7 @@ function addedGroup(spec: Json): AddedGroup | "unknown" {
     [/^console\.payments\./, "console payments"],
     [/^storefront\.(listPages|getPage)$/, "public pages"],
     [/^console\.bookings\.closeReview$/, "console booking review closure"],
+    [/^console\.bookings\.listOpenCases$/, "console open cases"],
   ];
   return groups.find(([pattern]) => pattern.test(method))?.[1] ?? "unknown";
 }
@@ -1698,15 +1700,17 @@ describe("the M4 totals (api-changes-console-and-internal §6)", () => {
   // OBE-196 (ruling T: the expected totals change by design): redeemSupportHandoff, the first operation of the tag
   // Support (§9), is the 137th, served with its handler and without an SDK method. OBE-197 (ruling T, the block's note
   // of 2026-12-01): the four support reads of the tag Support are the 138th to 141st, served, without an SDK method.
-  it("[OBE-075 AC2] [OBE-099] [OBE-196] [OBE-197] counts 141 operations, 129 of them with an x-sdk-method: the 96 of the design and the 45 the MVP and M7 add", () => {
+  // OBE-176 (ruling T: the totals change by design): consoleListOpenCases is the 142nd, served, with the SDK method
+  // console.bookings.listOpenCases (the 130th).
+  it("[OBE-075 AC2] [OBE-099] [OBE-196] [OBE-197] [OBE-176] counts 142 operations, 130 of them with an x-sdk-method: the 96 of the design and the 46 the MVP and M7 add", () => {
     const hasSdkMethod = ({ spec }: Operation): boolean => typeof spec["x-sdk-method"] === "string";
     const original = new Set(frozenOperations.map(({ operationId }) => operationId));
     const added = workingOperations.filter(({ operationId }) => !original.has(operationId));
 
     // 135 at the M4 exit; OBE-099 (M6) adds console.bookings.closeReview, OBE-196 (M7) redeemSupportHandoff, OBE-197
     // (M7) the four support reads.
-    expect(workingOperations).toHaveLength(141);
-    expect(workingOperations.filter(hasSdkMethod)).toHaveLength(129);
+    expect(workingOperations).toHaveLength(142);
+    expect(workingOperations.filter(hasSdkMethod)).toHaveLength(130);
     // 96 + 45 operations, 96 + 33 SDK methods: every original operation is still there with its SDK method.
     expect(frozenOperations.filter(hasSdkMethod)).toHaveLength(96);
     for (const { operationId, spec } of frozenOperations) {
@@ -1715,11 +1719,11 @@ describe("the M4 totals (api-changes-console-and-internal §6)", () => {
         spec["x-sdk-method"],
       ]);
     }
-    expect(added).toHaveLength(45);
-    expect(added.filter(hasSdkMethod)).toHaveLength(33);
+    expect(added).toHaveLength(46);
+    expect(added.filter(hasSdkMethod)).toHaveLength(34);
     // Each SDK method names one operation (the SDK's parity check maps one method to one operation).
     const methods = workingOperations.filter(hasSdkMethod).map(({ spec }) => String(spec["x-sdk-method"]));
-    expect(new Set(methods).size).toBe(129);
+    expect(new Set(methods).size).toBe(130);
     // The twelve without one: the two public plain URLs (x-sdk-exclude), the five internal endpoints and the support
     // interface's redeem and four reads (x-internal).
     const withoutMethod = workingOperations.filter((op) => !hasSdkMethod(op));
@@ -1747,11 +1751,11 @@ describe("the M4 totals (api-changes-console-and-internal §6)", () => {
       ].sort(),
     );
     // The operations index that route parity and the SDK's checks read has the same totals.
-    expect(otaOperations).toHaveLength(141);
-    expect(otaOperations.filter(({ sdkMethod }) => sdkMethod !== null)).toHaveLength(129);
+    expect(otaOperations).toHaveLength(142);
+    expect(otaOperations.filter(({ sdkMethod }) => sdkMethod !== null)).toHaveLength(130);
   });
 
-  it("[OBE-075 AC2] [OBE-099] [OBE-196] [OBE-197] groups the 45 added operations as §6's table does, by milestone, and keeps 19 operations deferred", () => {
+  it("[OBE-075 AC2] [OBE-099] [OBE-196] [OBE-197] [OBE-176] groups the 46 added operations as §6's table does, by milestone, and keeps 19 operations deferred", () => {
     const original = new Set(frozenOperations.map(({ operationId }) => operationId));
     const added = workingOperations.filter(({ operationId }) => !original.has(operationId));
     const groups: Record<string, number> = {};
@@ -1774,11 +1778,12 @@ describe("the M4 totals (api-changes-console-and-internal §6)", () => {
       "health, webhooks": 5,
       "console booking review closure": 1,
       "support interface": 5,
+      "console open cases": 1,
     });
     // M3: the airline card, the Velexis webhook and the file download; M4: the 25 settings operations, the 4 console
     // payments and the 3 public ones; M0: health; M5: the two webhooks OBE-090 documented ahead of their handler; M6:
-    // OBE-099's review closure; M7: OBE-196's support redeem and OBE-197's four support reads.
-    expect(milestones).toEqual({ M0: 2, M3: 3, M4: 32, M5: 2, M6: 1, M7: 5 });
+    // OBE-099's review closure; M7: OBE-196's support redeem, OBE-197's four support reads and OBE-176's open cases.
+    expect(milestones).toEqual({ M0: 2, M3: 3, M4: 32, M5: 2, M6: 1, M7: 6 });
     const deferred = workingOperations.filter(({ spec }) => spec["x-milestone"] === "deferred");
     expect(deferred).toHaveLength(19);
     // Every deferred operation is one of the design's: the MVP adds none.

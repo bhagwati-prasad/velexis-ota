@@ -77,6 +77,13 @@
 // its exports because it is global, as StaffAuthService has reached AmadeusTools since OBE-106, and no module file
 // changes. Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may
 // change it: the two injections through this global module. 2026-12-02: accepted with the owner's go for wave 79.
+//
+// 2026-12-02 (OBE-176): console.bookings.listOpenCases (open-cases.controller.ts, open-cases.service.ts) lists the open
+// cases of the request's environment from the open-case marks of `booking_supplier_orders`. It reads them with
+// SupplierOrdersRepository (bookings/supplier-orders.repository.ts), a plain provider without state that BookingsModule
+// provides and does not export, so this module provides it again, as it does TicketingRepository. Proposed (lead), made
+// after the owner's go for wave 80 and named in the wave's report, where the owner may change it: the second provision
+// of the repository here.
 import { Global, Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";
@@ -90,6 +97,7 @@ import { RefundsRepository } from "../payments/refunds.repository";
 import { SupplyEngineModule } from "../supply/engine/supply-engine.module";
 import { SupplyModule } from "../supply/supply.module";
 import { TenancyModule } from "../tenancy/tenancy.module";
+import { SupplierOrdersRepository } from "../bookings/supplier-orders.repository";
 import { TicketingRepository } from "../bookings/ticketing.service";
 import { ReconcileRepository } from "../bookings/reconcile.service";
 import { CheckoutRepository } from "../checkout/checkout.repository";
@@ -108,6 +116,8 @@ import { ConsolePaymentsService } from "./console-payments.service";
 import { ConsoleCustomersController } from "./customers.controller";
 import { ConsoleCustomersRepository } from "./customers.repository";
 import { ConsoleCustomersService } from "./customers.service";
+import { OpenCasesController } from "./open-cases.controller";
+import { OpenCasesService } from "./open-cases.service";
 import { PnrImportRepository, PnrImportService } from "./pnr-import.service";
 import { QueueSnapshotsRepository } from "./queue-snapshots.repository";
 import { QueuesController } from "./queues.controller";
@@ -142,6 +152,8 @@ import { SupplierLogRepository } from "./supplier-log.repository";
     ConsoleCustomersController,
     ConsoleSupplierLogController,
     RawAmadeusController,
+    // console.bookings.listOpenCases (OBE-176).
+    OpenCasesController,
   ],
   providers: [
     StaffActionsWriter,
@@ -177,6 +189,9 @@ import { SupplierLogRepository } from "./supplier-log.repository";
     TravelerDocuments,
     // The Amadeus tools' gate and `ConsoleTenant.supplierTools` (OBE-106).
     AmadeusTools,
+    // console.bookings.listOpenCases (OBE-176): the open-case marks of the supplier orders.
+    OpenCasesService,
+    SupplierOrdersRepository,
   ],
   // The Amadeus tools class beside AmadeusTools (OBE-138): Nest re-exports an imported module, not one of its
   // providers, so this module re-exports SupplyModule, whose exports are the registry and the class.

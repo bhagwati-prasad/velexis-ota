@@ -358,7 +358,7 @@ ADR-0015's levels: unit (`*.test.ts`), integration (`test/integration/**/*.int.t
 | Which codes carry `fieldErrors`; envelope shape | `repo:packages/errors/src/app-error.ts`, `repo:packages/errors/src/envelope.ts`; filters `repo:ota/backend/src/common/http/error.filter.ts`, `repo:platform/backend/src/common/http/error.filter.ts` |
 | Generated API types / operations index fields | `repo:packages/api-types/scripts/generate.mjs` (`INDEX_FIELDS`) |
 | Lint rules of the documents | `repo:packages/api-types/redocly.yaml`, `repo:packages/api-types/scripts/contracts-lint.mjs` |
-| Queue names, job messages, invalidation events | `repo:packages/api-types/src/jobs/queues.ts`, `repo:packages/api-types/src/jobs/tenant-ops.ts`, `repo:packages/api-types/src/jobs/tenant-events.ts`, `repo:packages/api-types/src/jobs/invalidation.ts`, `repo:packages/api-types/src/jobs/validate.ts` |
+| Queue names, job messages, invalidation events | `repo:packages/api-types/src/jobs/queues.ts`, `repo:packages/api-types/src/jobs/tenant-ops.ts`, `repo:packages/api-types/src/jobs/tenant-events.ts`, `repo:packages/api-types/src/jobs/supply-events.ts` (the supply reports, OBE-176), `repo:packages/api-types/src/jobs/invalidation.ts`, `repo:packages/api-types/src/jobs/validate.ts` |
 | Job fixtures shared by both backends | `repo:packages/api-types/fixtures/jobs` |
 | Test database template, clone, drop | `repo:packages/testing/src/vitest-global-setup.ts`, `repo:packages/testing/src/test-database.ts` |
 | Test role logins (must equal `.env.example`) | `repo:packages/testing/src/roles.ts` |

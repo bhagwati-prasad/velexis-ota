@@ -14392,6 +14392,107 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
         '504':
           $ref: '#/components/responses/SupplierTimeout'
+  /v1/console/open-cases:
+    get:
+      operationId: consoleListOpenCases
+      summary: List the open cases of the environment
+      description: >-
+        Lists the open cases of the request's environment (OADR-0020 item 9; multi-supplier plan §4.10 and §4.12). A
+        case is one supplier-side question on one booking: money captured without a ticket (`paid_unticketed`, which
+        the watchdog `supply.paid_unticketed_watch` opens N minutes after the capture), or an order whose supplier
+        answer was lost (`order_unknown`). Today only a booking whose source is paid from a supplier balance has one.
+        Read from the tenant tables only, with no supplier call.
+
+
+        **What a case is.** Each item holds the booking's id and reference, the case's `kind`, its `state` (`open`),
+        when it opened (`openedAt`) and its deadline (`deadlineAt`): the traveller gets the tickets or a full refund by
+        then. The deadline is H hours after the capture for `paid_unticketed`, and H hours after the opening for
+        `order_unknown`; H is 24 hours, a named constant until the owner sets it (plan row A32, OADR-0020 item 7). A
+        `paid_unticketed` case is listed while its booking still holds captured money without a ticket: a ticket or a
+        full refund ends it. An item names no supplier, supply source, supplier order or code, and carries no
+        `supplyId`.
+
+
+        **Order.** The nearest deadline first, then the booking's id. The list is not paginated: every open case of the
+        environment is in one answer. The environment is the key's, or `X-Velexis-Environment` for the OTA admin.
+
+
+        Permission `bookings:read` (every role). Read-only; not audited per call. No platform read: the answer has no
+        `supplyLabel`.
+
+
+        **Key-only calls.** Without a staff token the secret key must carry the `console:automation` scope and this
+        operation's permission in `platform.api_keys.scopes` — otherwise `403 SCOPE_NOT_ALLOWED`
+        (`details.requiredScope`) or `403 FORBIDDEN` (`details.requiredPermission`); such calls are audited as the API
+        key (see ConsoleApiKeyScope). A key scoped `storefront` is refused even with a staff token.
+      tags:
+        - Console bookings
+      security:
+        - apiKey: []
+          staffAuth: []
+        - apiKey: []
+      x-sdk-method: console.bookings.listOpenCases
+      x-amadeus: []
+      x-tenant-tables:
+        - booking_supplier_orders
+        - bookings
+        - payments
+      x-error-codes:
+        - VALIDATION_FAILED
+        - INVALID_REQUEST
+        - UNAUTHENTICATED
+        - INVALID_API_KEY
+        - TOKEN_EXPIRED
+        - FORBIDDEN
+        - SCOPE_NOT_ALLOWED
+        - ORIGIN_NOT_ALLOWED
+        - TENANT_SUSPENDED
+        - HOST_NOT_ALLOWED
+        - STAFF_MEMBERSHIP_INACTIVE
+        - ENVIRONMENT_NOT_ALLOWED
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+      x-scope: console
+      x-permission: bookings:read
+      x-milestone: M7
+      parameters:
+        - $ref: '#/components/parameters/VelexisEnvironment'
+        - $ref: '#/components/parameters/CustomerEndUserIp'
+        - $ref: '#/components/parameters/CustomerEndUserAgent'
+      responses:
+        '200':
+          description: The open cases of the environment, the nearest deadline first.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsoleOpenCaseList'
+              example:
+                data:
+                  - bookingId: bkg_01JA4G2M5P8S1V4Y7B0E3H6K9N
+                    reference: VX7K2Q9M
+                    kind: paid_unticketed
+                    state: open
+                    openedAt: '2026-10-10T10:35:00Z'
+                    deadlineAt: '2026-10-11T10:02:41Z'
+                  - bookingId: bkg_01JA4E9X2A5D8G1J4M7P0S3V6Y
+                    reference: VX3N8T4P
+                    kind: order_unknown
+                    state: open
+                    openedAt: '2026-10-10T12:20:00Z'
+                    deadlineAt: '2026-10-11T12:20:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ConsoleForbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/console/queues/{queueId}:
     get:
       operationId: consoleListQueue
@@ -41659,6 +41760,65 @@ components:
             - string
             - 'null'
           description: Family name (null for deleted accounts).
+    ConsoleOpenCaseList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      description: >-
+        The open cases of the request's environment (consoleListOpenCases), the nearest deadline first, then the
+        booking's id; not paginated.
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsoleOpenCase'
+          description: Open cases.
+    ConsoleOpenCase:
+      type: object
+      additionalProperties: false
+      required:
+        - bookingId
+        - reference
+        - kind
+        - state
+        - openedAt
+        - deadlineAt
+      description: >-
+        One open case: one supplier-side question on one booking, with its deadline (OADR-0020 item 9). It names no
+        supplier, supply source, supplier order or code.
+      properties:
+        bookingId:
+          type: string
+          pattern: ^bkg_[0-9A-Za-z]{16,40}$
+          description: Booking id.
+        reference:
+          type: string
+          pattern: ^[A-Z0-9]{6,10}$
+          description: Velexis booking reference.
+        kind:
+          type: string
+          enum:
+            - paid_unticketed
+            - order_unknown
+          description: >-
+            `paid_unticketed`: money was captured and the booking still has no ticket. `order_unknown`: the answer to
+            the order request was lost, so whether the order exists is not known yet.
+        state:
+          type: string
+          enum:
+            - open
+          description: '`open`: the case waits for its outcome.'
+        openedAt:
+          type: string
+          format: date-time
+          description: When the case opened.
+        deadlineAt:
+          type: string
+          format: date-time
+          description: >-
+            By when the traveller gets the tickets or a full refund: H hours (24, a named constant until the owner sets
+            it) after the capture for `paid_unticketed`, after the opening for `order_unknown`.
     ConsoleBookingSummary:
       type: object
       required:

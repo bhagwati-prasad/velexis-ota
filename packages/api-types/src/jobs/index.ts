@@ -1,7 +1,8 @@
 // @velexis/api-types/jobs: the contracts of the cross-backend queue messages and cache invalidation events
 // (ADR-0009 item 3, PADR-0001 item 9, PADR-0016 item 3, platform/docs/architecture.md §5 and §6).
 // X-008 provides the envelope and its JSON Schema; PBE-004 adds the queue names, the `tenant.*` messages of both
-// queues, the `vx:invalidate` events and their Ajv validators. The shared fixtures are published as
+// queues, the `vx:invalidate` events and their Ajv validators; OBE-176 the supply report `supply.case_opened`
+// (supply-events.ts). The shared fixtures are published as
 // `@velexis/api-types/fixtures/jobs/*.json`. See packages/api-types/README.md.
 export {
   JOB_CONTRACT_VERSION,
@@ -84,6 +85,22 @@ export {
   type TenantEvent,
   type TenantEventName,
 } from "./tenant-events.js";
+
+export {
+  SUPPLY_EVENT_ENVIRONMENTS,
+  SUPPLY_CASE_KINDS,
+  SUPPLY_ID_PATTERN,
+  SUPPLY_BOOKING_ID_PATTERN,
+  SUPPLY_EVENT_NAMES,
+  SUPPLY_EVENT_SCHEMAS,
+  supplyCaseOpenedEventSchema,
+  type SupplyEventEnvironment,
+  type SupplyCaseKind,
+  type SupplyCaseOpenedPayload,
+  type SupplyCaseOpenedEvent,
+  type SupplyEvent,
+  type SupplyEventName,
+} from "./supply-events.js";
 
 export {
   INVALIDATION_CHANNEL,

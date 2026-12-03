@@ -40,6 +40,7 @@ function order(id: string, overrides: Partial<PaidUnticketedOrder> = {}): PaidUn
     reference: `VX${id}`,
     supplier: "watched",
     supplyId: null,
+    environment: "test",
     capturedAt: new Date(NOW.getTime() - 45 * 60_000),
     openCaseOpenedAt: null,
     openCaseLastAlertAt: null,
@@ -55,6 +56,10 @@ interface Setup {
   readonly oldest?: Date | null;
   readonly members?: string[];
   readonly tenants?: Record<string, { status: string } | null>;
+  /** What the report of an opened case does (OBE-176): publishes by default. */
+  readonly report?: () => Promise<unknown>;
+  /** markOpenCase opens the case (the default) or finds it open. */
+  readonly opens?: boolean;
 }
 
 /** The processor over fakes: the watched source `watched` tickets later from a supplier balance. */
@@ -81,7 +86,15 @@ function processorWith(setup: Setup = {}) {
     executeTakeFirst: vi.fn(() => Promise.resolve(undefined)),
   };
   const trx = { selectFrom: vi.fn(() => lockQuery) };
-  const tx = { run: vi.fn(<T>(work: (t: unknown) => Promise<T>) => work(trx)) };
+  /** The order of the marks, the commits and the reports (OBE-176: a report follows its case's commit). */
+  const calls: string[] = [];
+  const tx = {
+    run: vi.fn(async <T>(work: (t: unknown) => Promise<T>) => {
+      const result = await work(trx);
+      calls.push("commit");
+      return result;
+    }),
+  };
   const orders = {
     paidUnticketedSuppliers: vi.fn(() => Promise.resolve(setup.suppliers ?? ["watched"])),
     paidUnticketedOrders: vi.fn((_trx: unknown, query: PaidUnticketedQuery) => {
@@ -93,9 +106,15 @@ function processorWith(setup: Setup = {}) {
       }
       return Promise.resolve(due.slice(0, query.limit));
     }),
-    markOpenCase: vi.fn((_trx: unknown, _orderId: string, mark: { kind: string; at: Date }) =>
-      Promise.resolve({ opened: true, kind: mark.kind, openedAt: mark.at, lastAlertAt: mark.at }),
-    ),
+    markOpenCase: vi.fn((_trx: unknown, _orderId: string, mark: { kind: string; at: Date }) => {
+      calls.push(`mark ${_orderId}`);
+      return Promise.resolve({
+        opened: setup.opens ?? true,
+        kind: mark.kind,
+        openedAt: mark.at,
+        lastAlertAt: mark.at,
+      });
+    }),
     oldestOpenCase: vi.fn(() => Promise.resolve(setup.oldest ?? null)),
   };
   const bookings = { settings: vi.fn(() => Promise.resolve({ defaultLocale: "fr-FR" })) };
@@ -114,8 +133,14 @@ function processorWith(setup: Setup = {}) {
   const cache = {
     tenantById: vi.fn((id: string) => Promise.resolve(setup.tenants?.[id] ?? null)),
   };
+  const events = {
+    caseOpened: vi.fn((opened: { booking: { id: string } }) => {
+      calls.push(`report ${opened.booking.id}`);
+      return setup.report === undefined ? Promise.resolve({ name: "supply.case_opened" }) : setup.report();
+    }),
+  };
   const clock = new FakeClock(NOW);
-  const logger = { warn: vi.fn() } as unknown as PinoLogger;
+  const logger = { warn: vi.fn(), error: vi.fn() } as unknown as PinoLogger;
   const processor = new PaidUnticketedWatchProcessor(
     tx as never,
     orders as never,
@@ -123,11 +148,12 @@ function processorWith(setup: Setup = {}) {
     alerts as never,
     engine as never,
     cache as never,
+    events as never,
     redis as never,
     clock,
     logger,
   );
-  return { processor, orders, alerts, engine, redis, batch, cache, tx, logger };
+  return { processor, orders, alerts, engine, redis, batch, cache, tx, logger, events, calls };
 }
 
 describe("the watch's rules", () => {
@@ -229,6 +255,78 @@ describe("PaidUnticketedWatchProcessor.run", () => {
 
     expect(orders.markOpenCase.mock.calls.map(([, id]) => id)).toEqual(["bso_2"]);
     expect(alerts.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("[OBE-176] reports each case it opens after that case's commit, with the booking's source, environment and capture", async () => {
+    const first = order("01", { supplyId: "sup_7K3QX9M2V8TB4N6H", environment: "live" });
+    const second = order("02", { capturedAt: new Date(NOW.getTime() - 90 * 60_000) });
+    const { processor, events, calls } = processorWith({ due: [first, second] });
+
+    await processor.run(tenant, { id: "watch-run-1", name: "supply.paid_unticketed_watch" } as Job);
+
+    expect(events.caseOpened.mock.calls.map(([opened]) => opened)).toEqual([
+      {
+        tenantId: TENANT_ID,
+        requestId: "watch-run-1",
+        booking: { id: "bkg_01", supplier: "watched", supplyId: "sup_7K3QX9M2V8TB4N6H", environment: "live" },
+        kind: "paid_unticketed",
+        openedAt: NOW,
+        capturedAt: first.capturedAt,
+      },
+      {
+        tenantId: TENANT_ID,
+        requestId: "watch-run-1",
+        booking: { id: "bkg_02", supplier: "watched", supplyId: null, environment: "test" },
+        kind: "paid_unticketed",
+        openedAt: NOW,
+        capturedAt: second.capturedAt,
+      },
+    ]);
+    // The first read's commit, then for each case: its mark, its commit, and only then its report.
+    expect(calls).toEqual([
+      "commit",
+      "mark bso_01",
+      "commit",
+      "report bkg_01",
+      "mark bso_02",
+      "commit",
+      "report bkg_02",
+      "commit",
+    ]);
+  });
+
+  it("[OBE-176] reports no case that was open already, and keeps the run's counts", async () => {
+    const opened = processorWith({ due: [order("01")], opens: false });
+    expect(await opened.processor.run(tenant, job)).toMatchObject({
+      counts: { cases: 1, opened: 0, alerts: 1 },
+    });
+    expect(opened.events.caseOpened).not.toHaveBeenCalled();
+
+    // An OTA's own source: the producer publishes nothing (null), so nothing is reported.
+    const own = processorWith({ due: [order("01")], report: () => Promise.resolve(null) });
+    expect(await own.processor.run(tenant, job)).toMatchObject({
+      counts: { cases: 1, opened: 1, alerts: 1 },
+    });
+    expect(own.events.caseOpened).toHaveBeenCalledTimes(1);
+  });
+
+  it("[OBE-176] logs a report that fails with ids only and goes on with the other cases", async () => {
+    let failures = 1;
+    const { processor, events, logger } = processorWith({
+      due: [order("01"), order("02")],
+      report: () => (failures-- > 0 ? Promise.reject(new Error("redis down")) : Promise.resolve({})),
+    });
+
+    expect(await processor.run(tenant, job)).toMatchObject({
+      counts: { cases: 2, opened: 2, alerts: 2 },
+    });
+    expect(events.caseOpened).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(logger.error).mock.calls).toEqual([
+      [
+        { bookingId: "bkg_01", orderId: "bso_01", err: expect.any(Error) },
+        "bookings.case_opened_not_reported",
+      ],
+    ]);
   });
 
   it("asks for more after a full batch", async () => {

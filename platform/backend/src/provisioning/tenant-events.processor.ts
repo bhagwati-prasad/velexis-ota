@@ -45,13 +45,25 @@
 //    attempt's schema exists, and a retry by an owner or an admin runs the post-steps again).
 //
 // The result BullMQ keeps is what happened (`{outcome, reason?, steps?}`): ids, step names and statuses, never a key.
+//
+// 2026-12-02 (OBE-176): the queue also carries the OTA's supply reports (packages/api-types/src/jobs/supply-events.ts;
+// multi-supplier plan §4.13, PADR-0021 item 5). An unknown name still fails at once, as an invalid message. The first
+// report, `supply.case_opened` (a case opened on a booking of a Velexis source), is validated like every message and
+// then completed without an effect (`{outcome: "acknowledged"}`), logged as `supply.report_acknowledged` with ids only
+// (the tenant, the booking and the supply id) and the case's kind, until PBE-092 opens the platform's case from it. It
+// answers no provisioning job (`jobId: null`), so none of the job checks above applies. The platform step was accepted
+// with the owner's go for wave 80 on 2026-12-02 (ADR-0030 item 26). Proposed (lead), made after the owner's go for wave
+// 80 and named in the wave's report, where the owner may change it: the outcome's value and the log line's name.
 import { OnWorkerEvent, Processor, WorkerHost } from "@nestjs/bullmq";
 import {
   MessageValidationError,
   parseBullmqJobId,
+  SUPPLY_EVENT_NAMES,
   TENANT_EVENT_NAMES,
   validateJob,
   type ProvisioningStepRecord,
+  type SupplyCaseOpenedEvent,
+  type SupplyEvent,
   type TenantEvent,
   type TenantMigratedEvent,
   type TenantMigrationFailedEvent,
@@ -113,7 +125,12 @@ export type TenantEventOutcome =
   /** `tenant.migration_failed` of the deploy fan-out: ops were alerted (`queued: false` for a second delivery). */
   | { readonly outcome: "alerted"; readonly queued: boolean }
   /** `tenant.suspended`, `tenant.resumed`: the job succeeded. */
-  | { readonly outcome: "succeeded" };
+  | { readonly outcome: "succeeded" }
+  /** A supply report (OBE-176): validated and completed without an effect until PBE-092 consumes it. */
+  | { readonly outcome: "acknowledged" };
+
+/** The names of every message the queue carries: the `tenant.*` answers and the supply reports (OBE-176). */
+const QUEUE_MESSAGE_NAMES: readonly string[] = [...TENANT_EVENT_NAMES, ...SUPPLY_EVENT_NAMES];
 
 /** The job kind of each answer that is not about provisioning. */
 export const ANSWER_JOB_KIND = Object.freeze({
@@ -240,7 +257,28 @@ export class TenantEventsProcessor extends WorkerHost {
       case "tenant.suspended":
       case "tenant.resumed":
         return this.housekeepingDone(event, eventAttempt(job.id, event.jobId));
+      case "supply.case_opened":
+        return this.caseOpened(event);
     }
+  }
+
+  /**
+   * `supply.case_opened` (OBE-176; see the file header): completed without an effect, logged with ids only, until
+   * PBE-092 opens the platform's case from it.
+   */
+  caseOpened(event: SupplyCaseOpenedEvent): TenantEventOutcome {
+    this.logger.info(
+      {
+        event: event.name,
+        tenantId: event.tenantId,
+        requestId: event.requestId,
+        bookingId: event.payload.bookingId,
+        supplyId: event.payload.supplyId,
+        kind: event.payload.kind,
+      },
+      "supply.report_acknowledged",
+    );
+    return { outcome: "acknowledged" };
   }
 
   /** Errors of the worker itself (its Redis connections); job failures are logged by the job. */
@@ -521,14 +559,15 @@ export class TenantEventsProcessor extends WorkerHost {
   }
 
   /** The job's message, checked against its JSON Schema; an invalid one fails at once (step 1 of the file header). */
-  private validEvent(job: Job): TenantEvent {
+  private validEvent(job: Job): TenantEvent | SupplyEvent {
     try {
-      if (!(TENANT_EVENT_NAMES as readonly string[]).includes(job.name)) {
+      if (!QUEUE_MESSAGE_NAMES.includes(job.name)) {
         throw new MessageValidationError(JSON.stringify(job.name.slice(0, 64)), [
           { path: "/name", keyword: "name", message: "is not a message of platform-tenant-events" },
         ]);
       }
-      return validateJob(job.name as TenantEvent["name"], job.data) as TenantEvent;
+      return validateJob(job.name as (TenantEvent | SupplyEvent)["name"], job.data) as
+        TenantEvent | SupplyEvent;
     } catch (error) {
       if (error instanceof MessageValidationError) {
         this.logger.error(

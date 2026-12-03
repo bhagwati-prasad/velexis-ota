@@ -34,7 +34,7 @@ Who calls it:
 
 The contract is `repo:ota/backend/openapi/velexis-ota-booking-api.openapi.yaml`; every operation names its SDK method
 (`x-sdk-method`), the tenant tables it touches (`x-tenant-tables`), the Amadeus calls (`x-amadeus`) and its error codes.
-`app.json` of this app lists all 141 operations.
+`app.json` of this app lists all 142 operations.
 
 ## Before you start
 
@@ -287,6 +287,16 @@ and H = 24 hours stay the owner's to set, and which ticketing answers open a cas
 schedule's pattern, the processor's name, the key `opencases:oldest`, the member `oldestOpenCaseSeconds` and the
 check `open-case-age-<unit>` are Proposed (lead), made after the owner's go for wave 77 and named in the wave's
 report, where the owner may change it. 2026-12-01: accepted with the owner's go for wave 78.
+
+Since OBE-176 the console lists the open cases of the request's environment (`consoleListOpenCases`,
+`console.bookings.listOpenCases`, `repo:ota/backend/src/console/open-cases.service.ts`): each item holds the booking's
+id and reference, the case's kind, state, opening time and deadline (H after the capture, or after the opening for
+`order_unknown`), and nothing of the supplier. A case the watchdog opens on a booking of a Velexis source is reported
+to the platform once, after its commit, with `supply.case_opened` on [[platform-tenant-events]]
+(`repo:ota/backend/src/bookings/supply-events.producer.ts`); a case on the OTA's own source is not reported. The
+operation's and the method's names and the platform's step are accepted with the owner's go for wave 80 on
+2026-12-02; the other choices (the path, the names, the order and the message's members among them) are Proposed
+(lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change it.
 
 ### CLI — `repo:ota/backend/src/cli.ts`
 

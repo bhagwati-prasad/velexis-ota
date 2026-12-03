@@ -262,6 +262,73 @@ describe("TenantEventsProcessor", () => {
     expect(JSON.stringify(logger.error.mock.calls)).not.toContain("not-a-real-secret");
   });
 
+  describe("supply.case_opened (OBE-176)", () => {
+    const caseOpened = {
+      v: 1,
+      name: "supply.case_opened",
+      jobId: null,
+      tenantId: "ten_01M4T9E68084G7ZWYRD6Z1RV0W",
+      requestedAt: AT,
+      requestId: "supply-paid_unticketed_watch-run-1",
+      payload: {
+        environment: "live",
+        bookingId: "bkg_01M4T9JQ8V2R6K0X3B5N7P9S1D",
+        supplyId: "sup_7K3QX9M2V8TB4N6H",
+        kind: "paid_unticketed",
+        openedAt: "2026-01-15T09:30:00.000Z",
+        deadlineAt: "2026-01-16T09:00:00.000Z",
+      },
+    };
+
+    it("validates the message and completes it without an effect, logged with ids only", async () => {
+      const { instance, runner, failures, migrations, suspensions, logger } = processor(job());
+
+      await expect(
+        instance.process(
+          bullmqJob("supply.case_opened", caseOpened, "supply.case_opened-ten_x-bkg_y-paid_unticketed"),
+        ),
+      ).resolves.toEqual({ outcome: "acknowledged" });
+
+      // No effect: no job is read, no step runs, no failure, mirror or answer is recorded.
+      expect(runner.run).not.toHaveBeenCalled();
+      expect(failures.handle).not.toHaveBeenCalled();
+      expect(migrations.recordMigrated).not.toHaveBeenCalled();
+      expect(migrations.recordFanOutFailure).not.toHaveBeenCalled();
+      expect(suspensions.markAnswered).not.toHaveBeenCalled();
+      expect(logger.info.mock.calls).toEqual([
+        [
+          {
+            event: "supply.case_opened",
+            tenantId: caseOpened.tenantId,
+            requestId: caseOpened.requestId,
+            bookingId: caseOpened.payload.bookingId,
+            supplyId: caseOpened.payload.supplyId,
+            kind: "paid_unticketed",
+          },
+          "supply.report_acknowledged",
+        ],
+      ]);
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it("fails a case_opened that breaks its contract at once, without logging its values", async () => {
+      const { instance, logger } = processor(job());
+      const broken = {
+        ...caseOpened,
+        payload: { ...caseOpened.payload, supplierOrderRef: "ORDER-SECRET-1" },
+      };
+
+      await expect(instance.process(bullmqJob("supply.case_opened", broken))).rejects.toMatchObject({
+        name: "UnrecoverableError",
+      });
+      await expect(instance.process(bullmqJob("supply.balance_exploded", caseOpened))).rejects.toMatchObject({
+        name: "UnrecoverableError",
+      });
+      expect(logger.info).not.toHaveBeenCalled();
+      expect(JSON.stringify(logger.error.mock.calls)).not.toContain("ORDER-SECRET-1");
+    });
+  });
+
   it("[PBE-022 AC2] ignores an event of an older attempt without running a step", async () => {
     const { instance, runner } = processor(job({ attempt: 2 }));
 

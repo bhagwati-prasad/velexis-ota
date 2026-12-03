@@ -653,6 +653,12 @@
       "purpose": "Console bookings: Close a booking in Reconciliation review"
     },
     {
+      "method": "GET",
+      "path": "/v1/console/open-cases",
+      "operationId": "consoleListOpenCases",
+      "purpose": "Console bookings: List the open cases of the environment"
+    },
+    {
       "method": "POST",
       "path": "/v1/console/bookings/{bookingId}/resync",
       "operationId": "consoleResyncBooking",

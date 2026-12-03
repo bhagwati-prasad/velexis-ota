@@ -103,10 +103,10 @@ const ADDED_METHODS = [
 ];
 
 /**
- * The addition to the contract's bookings sub-namespace (OBE-099, ota/sdk/docs/extensions.md §3.4), after its eleven
- * methods.
+ * The additions to the contract's bookings sub-namespace, after its eleven methods: OBE-099's `closeReview`
+ * (ota/sdk/docs/extensions.md §3.4) and OBE-176's `listOpenCases` (§3.5).
  */
-const BOOKINGS_ADDITIONS = ["closeReview"];
+const BOOKINGS_ADDITIONS = ["closeReview", "listOpenCases"];
 
 /** The methods that are deferred until after the MVP (scope.md §3.4, pending-operations.ts of the OTA backend). */
 const DEFERRED = [
@@ -1739,6 +1739,9 @@ describe("the console types", () => {
       expect.arrayContaining(["id", "version", "status", "consoleActions"]),
     );
     expect(byName["bookings.closeReview"]?.types[0]).toBe("ConsoleCloseBookingReviewParams");
+    // OBE-176: the open cases are one list in one answer, not a Page.
+    expect(byName["bookings.listOpenCases"]?.resultMembers).toEqual(["data"]);
+    expect(byName["bookings.listOpenCases"]?.types[0]).toBe("ConsoleListOpenCasesParams | undefined");
   });
 
   it("declare no any and suppress no check in namespaces/console.js [SDK-011]", () => {
@@ -1759,5 +1762,85 @@ describe("the console types", () => {
       [],
     );
     expect(rootExports).toEqual(expect.arrayContaining([...mirror.contract, "createConsoleApi"]));
+  });
+});
+
+describe("bookings.listOpenCases (OBE-176, an addition: extensions.md §3.5)", () => {
+  /** A documented 200 of consoleListOpenCases: two open cases, the nearest deadline first. */
+  const OPEN_CASES = {
+    data: [
+      {
+        bookingId: "bkg_01JA4G2M5P8S1V4Y7B0E3H6K9N",
+        reference: "VX7K2Q9M",
+        kind: "paid_unticketed",
+        state: "open",
+        openedAt: "2026-10-10T10:35:00Z",
+        deadlineAt: "2026-10-11T10:02:41Z",
+      },
+      {
+        bookingId: "bkg_01JA4E9X2A5D8G1J4M7P0S3V6Y",
+        reference: "VX3N8T4P",
+        kind: "order_unknown",
+        state: "open",
+        openedAt: "2026-10-10T12:20:00Z",
+        deadlineAt: "2026-10-11T12:20:00Z",
+      },
+    ],
+  };
+  const LIST_PROBLEMS = /** @type {unknown[][]} */ ([]);
+
+  // The response validator of the operation compiles on its first check: here, once, with the setup hook's budget.
+  beforeAll(() => {
+    const checker = responseChecker("ota");
+    LIST_PROBLEMS.push(checker.check("consoleListOpenCases", { status: 200, body: OPEN_CASES }));
+    LIST_PROBLEMS.push(
+      checker.check("consoleListOpenCases", {
+        status: 200,
+        body: { data: [{ ...OPEN_CASES.data[0], supplyId: "sup_7K3QX9M2V8TB4N6H" }] },
+      }),
+    );
+  }, SETUP_TIMEOUT_MS);
+
+  it("sends GET /v1/console/open-cases with the environment and no body, and answers the documented list [OBE-176]", async () => {
+    const fake = createFakeFetch([{ status: 200, body: structuredClone(OPEN_CASES) }]);
+    const client = staffClient(fake.fetch);
+
+    const cases = await client.console.bookings.listOpenCases();
+
+    // The list validates against the operation's schema, and an item with a supply id does not (no supplyId).
+    expect(LIST_PROBLEMS[0]).toEqual([]);
+    expect(LIST_PROBLEMS[1]).not.toEqual([]);
+    expect(cases).toEqual(OPEN_CASES);
+    const entry = entryOf("bookings.listOpenCases");
+    expect([entry.method, entry.path, entry.idempotency, entry.environment, entry.timeoutMs]).toEqual([
+      "GET",
+      "/v1/console/open-cases",
+      "none",
+      true,
+      null,
+    ]);
+    expect(fake.requests.map((request) => [request.method, request.url, request.body])).toEqual([
+      ["GET", `${BASE_URL}/v1/console/open-cases`, null],
+    ]);
+    const [request] = fake.requests;
+    expect(request?.headers).toMatchObject({
+      "x-api-key": SK,
+      authorization: `Bearer ${STAFF_AT}`,
+      "x-velexis-environment": "live",
+    });
+    expect(request?.headers["idempotency-key"]).toBeUndefined();
+    expect(request?.headers["if-match"]).toBeUndefined();
+  });
+
+  it("surfaces a refusal as the contract's error class [OBE-176]", async () => {
+    const fake = createFakeFetch([errorResponse(403, "FORBIDDEN", { requiredPermission: "bookings:read" })]);
+    const client = staffClient(fake.fetch);
+
+    await expect(client.console.bookings.listOpenCases()).rejects.toMatchObject({
+      name: "PermissionError",
+      code: "FORBIDDEN",
+      status: 403,
+    });
+    expect(fake.requests).toHaveLength(1);
   });
 });

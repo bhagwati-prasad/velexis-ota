@@ -19,6 +19,9 @@ import {
   OTA_TENANT_OPS,
   PLATFORM_QUEUES,
   PLATFORM_TENANT_EVENTS,
+  SUPPLY_CASE_KINDS,
+  SUPPLY_EVENT_NAMES,
+  SUPPLY_EVENT_SCHEMAS,
   TENANT_EVENT_NAMES,
   TENANT_EVENT_SCHEMAS,
   TENANT_JOB_SCHEMAS,
@@ -190,7 +193,27 @@ const VALID_MESSAGES: ReadonlyArray<Json & { name: string }> = [
   },
   { ...envelope, name: "tenant.suspended", payload: {} },
   { ...envelope, name: "tenant.resumed", payload: {} },
+  // OBE-176: the supply report of a case on a booking of a Velexis source, a report (`jobId: null`).
+  { ...envelope, jobId: null, name: "supply.case_opened", payload: caseOpenedPayload() },
+  {
+    ...envelope,
+    jobId: null,
+    name: "supply.case_opened",
+    payload: { ...caseOpenedPayload(), environment: "live", kind: "order_unknown" },
+  },
 ];
+
+/** A valid payload of `supply.case_opened` (OBE-176). */
+function caseOpenedPayload(): Json {
+  return {
+    environment: "test",
+    bookingId: "bkg_01M4T9JQ8V2R6K0X3B5N7P9S1D",
+    supplyId: SUPPLY_ID,
+    kind: "paid_unticketed",
+    openedAt: "2026-10-13T10:05:00.000Z",
+    deadlineAt: "2026-10-14T09:30:00.000Z",
+  };
+}
 
 // ---- Queues -------------------------------------------------------------------------------------------------
 
@@ -345,7 +368,15 @@ describe("@velexis/api-types/jobs tenant.* messages", () => {
     ]);
     expect(Object.keys(TENANT_OPS_JOB_SCHEMAS)).toEqual([...TENANT_OPS_JOB_NAMES]);
     expect(Object.keys(TENANT_EVENT_SCHEMAS)).toEqual([...TENANT_EVENT_NAMES]);
-    expect(Object.keys(TENANT_JOB_SCHEMAS)).toEqual([...TENANT_OPS_JOB_NAMES, ...TENANT_EVENT_NAMES]);
+    // OBE-176 (the pinned list grows by design): the supply report `supply.case_opened` joins the messages of
+    // `platform-tenant-events` after the `tenant.*` ones.
+    expect([...SUPPLY_EVENT_NAMES]).toEqual(["supply.case_opened"]);
+    expect(Object.keys(SUPPLY_EVENT_SCHEMAS)).toEqual([...SUPPLY_EVENT_NAMES]);
+    expect(Object.keys(TENANT_JOB_SCHEMAS)).toEqual([
+      ...TENANT_OPS_JOB_NAMES,
+      ...TENANT_EVENT_NAMES,
+      ...SUPPLY_EVENT_NAMES,
+    ]);
     expect(TENANT_JOB_SCHEMAS["tenant.provision"]).toBe(tenantProvisionJobSchema);
     for (const name of Object.keys(TENANT_JOB_SCHEMAS)) {
       expect(isTenantJobName(name)).toBe(true);
@@ -668,6 +699,74 @@ describe("@velexis/api-types/jobs tenant.* messages", () => {
     } finally {
       compile.mockRestore();
     }
+  });
+});
+
+// ---- supply reports (OBE-176) -------------------------------------------------------------------------------
+
+describe("@velexis/api-types/jobs supply.case_opened (OBE-176)", () => {
+  const caseOpened = (changes: Json = {}, payload: Json = {}): Json => ({
+    ...envelope,
+    jobId: null,
+    name: "supply.case_opened",
+    payload: { ...caseOpenedPayload(), ...payload },
+    ...changes,
+  });
+
+  it("carries the tenant, environment, booking, supply id, kind, opening time and deadline, and nothing else", () => {
+    const payload = (supplyCaseOpenedSchema()["properties"] as Json)["payload"] as Json;
+    expect(payload["required"]).toEqual([
+      "environment",
+      "bookingId",
+      "supplyId",
+      "kind",
+      "openedAt",
+      "deadlineAt",
+    ]);
+    expect(Object.keys(payload["properties"] as Json).sort()).toEqual(
+      ["environment", "bookingId", "supplyId", "kind", "openedAt", "deadlineAt"].sort(),
+    );
+    expect(payload["additionalProperties"]).toBe(false);
+    expect([...SUPPLY_CASE_KINDS]).toEqual(["paid_unticketed", "order_unknown"]);
+    const message = caseOpened();
+    expect(validateJob("supply.case_opened", message)).toBe(message);
+    expect(isTenantJobName("supply.case_opened")).toBe(true);
+  });
+
+  it("refuses an extra field, a supplier's order number or name, at the message and in the payload", () => {
+    expect(
+      pathsOf(issuesOf(() => validateJob("supply.case_opened", caseOpened({}, { supplierOrderRef: "X1" })))),
+    ).toEqual(["/payload/supplierOrderRef additionalProperties"]);
+    expect(
+      pathsOf(issuesOf(() => validateJob("supply.case_opened", caseOpened({}, { supplier: "pkfare" })))),
+    ).toEqual(["/payload/supplier additionalProperties"]);
+    expect(
+      pathsOf(issuesOf(() => validateJob("supply.case_opened", caseOpened({ reference: "VX7K2Q9M" })))),
+    ).toEqual(["/reference additionalProperties"]);
+  });
+
+  it("refuses a missing member, an unknown kind, an environment, a supply id or a date of the wrong shape", () => {
+    const cases: Array<[string, Json, string[]]> = [
+      ["no supply id", { supplyId: undefined }, ["/payload/supplyId required"]],
+      ["no deadline", { deadlineAt: undefined }, ["/payload/deadlineAt required"]],
+      ["another kind", { kind: "schedule_change" }, ["/payload/kind enum"]],
+      ["another environment", { environment: "prod" }, ["/payload/environment enum"]],
+      ["the source's own id", { supplyId: "ssr_01M4DDM7J2XPA9F4QW6E3K8NBV" }, ["/payload/supplyId pattern"]],
+      ["a booking reference", { bookingId: "VX7K2Q9M" }, ["/payload/bookingId pattern"]],
+      ["an offset date", { openedAt: "2026-10-13T12:05:00+02:00" }, ["/payload/openedAt pattern"]],
+    ];
+    for (const [problem, payload, expected] of cases) {
+      const data = JSON.parse(JSON.stringify(caseOpened({}, payload))) as Json;
+      expect(pathsOf(issuesOf(() => validateJob("supply.case_opened", data))), problem).toEqual(expected);
+    }
+    // The envelope: a message without a jobId breaks it; the report carries null.
+    const { jobId: _jobId, ...withoutJobId } = caseOpened();
+    expect(pathsOf(issuesOf(() => validateJob("supply.case_opened", withoutJobId)))).toEqual([
+      "/jobId required",
+    ]);
+    expect(
+      pathsOf(issuesOf(() => validateJob("supply.case_opened", caseOpened({ name: "tenant.migrated" })))),
+    ).toEqual(["/name const"]);
   });
 });
 
@@ -1189,3 +1288,8 @@ describe("@velexis/api-types/jobs types", () => {
     expect((schema["properties"] as Json)["jobId"]).toMatchObject({ type: ["string", "null"] });
   });
 });
+
+/** The JSON Schema of `supply.case_opened` (OBE-176). */
+function supplyCaseOpenedSchema(): Json {
+  return SUPPLY_EVENT_SCHEMAS["supply.case_opened"] as Json;
+}

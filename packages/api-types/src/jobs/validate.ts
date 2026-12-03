@@ -1,6 +1,9 @@
 // Validation of the cross-backend messages with Ajv (ADR-0009 item 3, ADR-0006: Ajv 2020 and ajv-formats):
 // `validateJob` for the `tenant.*` messages of both queues and `validateInvalidation` for the `vx:invalidate`
 // events. The schemas are compiled once, on the first call, by one Ajv instance in strict mode. Task PBE-004.
+// Since OBE-176 `validateJob` also checks the supply reports of `platform-tenant-events` (supply-events.ts,
+// `supply.case_opened`): they join the map of the queue messages, so the names `TenantJobName`, `TenantJobMessage`
+// and `TENANT_JOB_SCHEMAS` cover every message of the two queues, not only the `tenant.*` ones.
 //
 // Producers validate before `queue.add` or `publish`, consumers on receipt; an invalid message is a bug of the
 // other side and is not retried (the OTA worker turns it into BullMQ's `UnrecoverableError`, OBE-002). The errors
@@ -28,6 +31,12 @@ import {
   type TenantSuspendedEvent,
 } from "./tenant-events.js";
 import {
+  SUPPLY_EVENT_SCHEMAS,
+  type SupplyCaseOpenedEvent,
+  type SupplyEvent,
+  type SupplyEventName,
+} from "./supply-events.js";
+import {
   TENANT_OPS_JOB_SCHEMAS,
   type TenantMigrateJob,
   type TenantOpsJob,
@@ -37,10 +46,10 @@ import {
   type TenantSuspendJob,
 } from "./tenant-ops.js";
 
-/** The name of any `tenant.*` message of the two queues. */
-export type TenantJobName = TenantOpsJobName | TenantEventName;
-/** Any `tenant.*` message of the two queues; it narrows on `name`. */
-export type TenantJobMessage = TenantOpsJob | TenantEvent;
+/** The name of any message of the two queues: the `tenant.*` messages and, since OBE-176, the supply reports. */
+export type TenantJobName = TenantOpsJobName | TenantEventName | SupplyEventName;
+/** Any message of the two queues; it narrows on `name`. */
+export type TenantJobMessage = TenantOpsJob | TenantEvent | SupplyEvent;
 
 /** The message type of each name, for `validateJob(name, data)`. */
 export interface TenantJobMessageMap {
@@ -54,15 +63,17 @@ export interface TenantJobMessageMap {
   "tenant.migration_failed": TenantMigrationFailedEvent;
   "tenant.suspended": TenantSuspendedEvent;
   "tenant.resumed": TenantResumedEvent;
+  "supply.case_opened": SupplyCaseOpenedEvent;
 }
 
-/** The JSON Schema of every `tenant.*` message of the two queues, by name. */
+/** The JSON Schema of every message of the two queues, by name: the `tenant.*` messages, then the supply reports. */
 export const TENANT_JOB_SCHEMAS: Readonly<Record<TenantJobName, JsonSchema>> = Object.freeze({
   ...TENANT_OPS_JOB_SCHEMAS,
   ...TENANT_EVENT_SCHEMAS,
+  ...SUPPLY_EVENT_SCHEMAS,
 });
 
-/** True when `name` is the name of a `tenant.*` message of the two queues. */
+/** True when `name` is the name of a message of the two queues (a `tenant.*` message or a supply report). */
 export function isTenantJobName(name: unknown): name is TenantJobName {
   return typeof name === "string" && Object.hasOwn(TENANT_JOB_SCHEMAS, name);
 }

@@ -2222,6 +2222,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/console/open-cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the open cases of the environment
+         * @description Lists the open cases of the request's environment (OADR-0020 item 9; multi-supplier plan §4.10 and §4.12). A case is one supplier-side question on one booking: money captured without a ticket (`paid_unticketed`, which the watchdog `supply.paid_unticketed_watch` opens N minutes after the capture), or an order whose supplier answer was lost (`order_unknown`). Today only a booking whose source is paid from a supplier balance has one. Read from the tenant tables only, with no supplier call.
+         *
+         *     **What a case is.** Each item holds the booking's id and reference, the case's `kind`, its `state` (`open`), when it opened (`openedAt`) and its deadline (`deadlineAt`): the traveller gets the tickets or a full refund by then. The deadline is H hours after the capture for `paid_unticketed`, and H hours after the opening for `order_unknown`; H is 24 hours, a named constant until the owner sets it (plan row A32, OADR-0020 item 7). A `paid_unticketed` case is listed while its booking still holds captured money without a ticket: a ticket or a full refund ends it. An item names no supplier, supply source, supplier order or code, and carries no `supplyId`.
+         *
+         *     **Order.** The nearest deadline first, then the booking's id. The list is not paginated: every open case of the environment is in one answer. The environment is the key's, or `X-Velexis-Environment` for the OTA admin.
+         *
+         *     Permission `bookings:read` (every role). Read-only; not audited per call. No platform read: the answer has no `supplyLabel`.
+         *
+         *     **Key-only calls.** Without a staff token the secret key must carry the `console:automation` scope and this operation's permission in `platform.api_keys.scopes` — otherwise `403 SCOPE_NOT_ALLOWED` (`details.requiredScope`) or `403 FORBIDDEN` (`details.requiredPermission`); such calls are audited as the API key (see ConsoleApiKeyScope). A key scoped `storefront` is refused even with a staff token.
+         */
+        get: operations["consoleListOpenCases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/console/queues/{queueId}": {
         parameters: {
             query?: never;
@@ -11161,6 +11189,38 @@ export interface components {
             firstName: string | null;
             /** @description Family name (null for deleted accounts). */
             lastName: string | null;
+        };
+        /** @description The open cases of the request's environment (consoleListOpenCases), the nearest deadline first, then the booking's id; not paginated. */
+        ConsoleOpenCaseList: {
+            /** @description Open cases. */
+            data: components["schemas"]["ConsoleOpenCase"][];
+        };
+        /** @description One open case: one supplier-side question on one booking, with its deadline (OADR-0020 item 9). It names no supplier, supply source, supplier order or code. */
+        ConsoleOpenCase: {
+            /** @description Booking id. */
+            bookingId: string;
+            /** @description Velexis booking reference. */
+            reference: string;
+            /**
+             * @description `paid_unticketed`: money was captured and the booking still has no ticket. `order_unknown`: the answer to the order request was lost, so whether the order exists is not known yet.
+             * @enum {string}
+             */
+            kind: "paid_unticketed" | "order_unknown";
+            /**
+             * @description `open`: the case waits for its outcome.
+             * @enum {string}
+             */
+            state: "open";
+            /**
+             * Format: date-time
+             * @description When the case opened.
+             */
+            openedAt: string;
+            /**
+             * Format: date-time
+             * @description By when the traveller gets the tickets or a full refund: H hours (24, a named constant until the owner sets it) after the capture for `paid_unticketed`, after the opening for `order_unknown`.
+             */
+            deadlineAt: string;
         };
         /** @description A row of the console booking list (bookings + derived payment state). */
         ConsoleBookingSummary: {
@@ -23525,6 +23585,69 @@ export interface operations {
             502: components["responses"]["SupplierError"];
             503: components["responses"]["ServiceUnavailable"];
             504: components["responses"]["SupplierTimeout"];
+        };
+    };
+    consoleListOpenCases: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Environment of a console call made with the OTA admin's first-party service key, `test` or `live`. Required with the service key (missing: `400 VALIDATION_FAILED`) and refused with any other credential, whose environment is the key's. `live` needs an OTA that is live and a role other than `viewer`, otherwise `403 ENVIRONMENT_NOT_ALLOWED`; ConsoleStaffSession.environments lists the environments the staff member may open. */
+                "X-Velexis-Environment"?: components["parameters"]["VelexisEnvironment"];
+                /**
+                 * @description IP address (IPv4 or IPv6) of the visitor on whose behalf your **server** makes this call: Next.js server components, server actions, route handlers and middleware calling with a secret key (`sk_…`) or hosting key (`hk_…`). Honoured **only** for secret and hosting keys (the key holder is the trusted server), and for the OTA admin's service key on console operations (below); ignored for publishable keys, whose calls come from the visitor's browser and are attributed to the connection IP. The API uses it instead of the connection IP for per-IP rate limits (sign-up, sign-in, verification and password-reset emails, reference autocomplete, guest booking lookup), sign-in failure counters and lockouts, the IP country of new sessions (`AuthSessionDetails.ipCountry`) and the hashed IP stored in `customer_consents`. Without it every secret-key call counts against your server's own IP, so one abusive visitor could lock out all visitors. An invalid value is ignored (the connection IP is used). SDK: `options.endUser.ip` or the client option `endUser`.
+                 *
+                 *     **Console operations.** Honoured for secret keys as above and for the OTA admin's first-party service key, which must send it: the staff member's address (the right-most `X-Forwarded-For` entry Caddy gave the admin). With the service key a missing or malformed value answers `400 VALIDATION_FAILED`; the value drives the console sign-in throttle (10 per minute per end-user IP), the lockout and the staff audit log (`staff_actions`). Other callers' values are ignored.
+                 */
+                "X-Velexis-End-User-IP"?: components["parameters"]["CustomerEndUserIp"];
+                /**
+                 * @description User-Agent of the visitor's browser for calls your server makes on their behalf with a secret or hosting key (longer values are truncated to 512 characters). Honoured only for secret and hosting keys, and for the OTA admin's service key on console operations; publishable-key calls use the request's own `User-Agent`. Recorded as session metadata (`AuthSessionDetails.userAgent`, new-sign-in security emails) and used by abuse heuristics. SDK: `options.endUser.userAgent` or the client option `endUser`.
+                 *
+                 *     **Console operations.** The OTA admin's first-party service key must send the staff member's user agent (missing: `400 VALIDATION_FAILED`); it is recorded in the staff audit log (`staff_actions`).
+                 */
+                "X-Velexis-End-User-Agent"?: components["parameters"]["CustomerEndUserAgent"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open cases of the environment, the nearest deadline first. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "data": [
+                     *         {
+                     *           "bookingId": "bkg_01JA4G2M5P8S1V4Y7B0E3H6K9N",
+                     *           "reference": "VX7K2Q9M",
+                     *           "kind": "paid_unticketed",
+                     *           "state": "open",
+                     *           "openedAt": "2026-10-10T10:35:00Z",
+                     *           "deadlineAt": "2026-10-11T10:02:41Z"
+                     *         },
+                     *         {
+                     *           "bookingId": "bkg_01JA4E9X2A5D8G1J4M7P0S3V6Y",
+                     *           "reference": "VX3N8T4P",
+                     *           "kind": "order_unknown",
+                     *           "state": "open",
+                     *           "openedAt": "2026-10-10T12:20:00Z",
+                     *           "deadlineAt": "2026-10-11T12:20:00Z"
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ConsoleOpenCaseList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ConsoleForbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
         };
     };
     consoleListQueue: {

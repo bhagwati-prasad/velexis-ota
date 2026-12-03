@@ -28,6 +28,15 @@
 //      removed too, so a deleted tenant leaves no stale age. The worker's readiness reads the oldest member with one
 //      command, within the bounds of its queue report (health/queue-age.ts), and healthcheck.sh alerts above H.
 //
+// 2026-12-02 (OBE-176): a case this watch opens on a booking of a Velexis source is reported to the platform: after the
+// transaction that opened it has committed, the run publishes `supply.case_opened` through SupplyEventsProducer
+// (supply-events.producer.ts), which reads the owner of the booking's supply id outside the tenant transaction and
+// publishes nothing for an OTA's own source. A case that could not be reported (a platform read or Redis error) stays
+// open and alerted; the run logs `bookings.case_opened_not_reported` with ids only and goes on with its other cases,
+// since a later run does not open the case again; the run's counts stay as they were. Proposed (lead), made after the
+// owner's go for wave 80 and named in the wave's report, where the owner may change it: the log line's name, and that a
+// failed report neither fails the run nor is tried again.
+//
 // N and H (A32) are named constants that wait for the owner (plan §8; OADR-0020 item 7, proposed): N =
 // PAID_UNTICKETED_AFTER_MS here, 30 minutes; H, 24 hours, is OPEN_CASE_AGE_MAX of deploy/scripts/healthcheck.sh. The
 // owner sets neither with the go for wave 77. Which ticketing answers open a case at once (OBE-171 to OBE-173) and the
@@ -57,6 +66,7 @@ import type { PlatformTenant } from "../tenancy/platform-read.types";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { BookingsRepository } from "./bookings.repository";
 import { StaffAlerts } from "./staff-alerts";
+import { SupplyEventsProducer } from "./supply-events.producer";
 import { SupplierOrdersRepository, type PaidUnticketedOrder } from "./supplier-orders.repository";
 
 /** The schedule and job name (jobs/schedulers.ts). */
@@ -72,7 +82,7 @@ export const PAID_UNTICKETED_AFTER_MS = 30 * 60_000;
 export const PAID_UNTICKETED_WATCH_BATCH = 100;
 
 /** The kind of the open-case mark this watch sets, and of its staff alert (the dedupe key's third part). */
-export const PAID_UNTICKETED_CASE = "paid_unticketed";
+export const PAID_UNTICKETED_CASE = "paid_unticketed" as const;
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -124,13 +134,14 @@ export class PaidUnticketedWatchProcessor implements TenantJobHandler {
     private readonly alerts: StaffAlerts,
     private readonly engine: SupplyEngine,
     private readonly cache: PlatformCache,
+    private readonly events: SupplyEventsProducer,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly clock: Clock,
     @InjectPinoLogger(PaidUnticketedWatchProcessor.name) private readonly logger: PinoLogger,
   ) {}
 
   /** One run for the job's tenant (the runner opened its context): see the file header. */
-  async run(tenant: PlatformTenant, _job: Job): Promise<TenantJobOutcome> {
+  async run(tenant: PlatformTenant, job: Job): Promise<TenantJobOutcome> {
     const now = this.clock.now();
     const capturedBy = new Date(now.getTime() - PAID_UNTICKETED_AFTER_MS);
     const notAlertedSince = utcDayStart(now);
@@ -154,6 +165,10 @@ export class PaidUnticketedWatchProcessor implements TenantJobHandler {
       );
       opened += outcome.opened ? 1 : 0;
       alerts += outcome.alerted ? 1 : 0;
+      if (outcome.opening !== undefined) {
+        // After the commit (OBE-176): report the case to the platform, for a Velexis source only.
+        await this.reportOpened(tenant, job, outcome.opening);
+      }
     }
 
     const oldest = await this.tx.run((trx) => this.orders.oldestOpenCase(trx, watched));
@@ -184,7 +199,12 @@ export class PaidUnticketedWatchProcessor implements TenantJobHandler {
     tenant: PlatformTenant,
     candidate: PaidUnticketedOrder,
     run: { readonly now: Date; readonly capturedBy: Date; readonly notAlertedSince: Date },
-  ): Promise<{ readonly opened: boolean; readonly alerted: boolean }> {
+  ): Promise<{
+    readonly opened: boolean;
+    readonly alerted: boolean;
+    /** The case this call opened, with its order as read under the lock (OBE-176: reported after the commit). */
+    readonly opening?: { readonly order: PaidUnticketedOrder; readonly openedAt: Date };
+  }> {
     await trx
       .selectFrom("bookings")
       .select("id")
@@ -219,7 +239,43 @@ export class PaidUnticketedWatchProcessor implements TenantJobHandler {
       dedupeKey: paidUnticketedAlertKey(order.bookingId, run.now),
       reason: paidUnticketedAlertReason(order.reference, mark.openedAt),
     });
-    return { opened: mark.opened, alerted };
+    return mark.opened
+      ? { opened: true, alerted, opening: { order, openedAt: mark.openedAt } }
+      : { opened: false, alerted };
+  }
+
+  /**
+   * Reports a case this run opened with `supply.case_opened` (OBE-176), outside the tenant transaction; true when a
+   * message was published. A failure is logged with ids only and does not fail the run (see the file header).
+   */
+  private async reportOpened(
+    tenant: PlatformTenant,
+    job: Pick<Job, "id" | "name">,
+    opening: { readonly order: PaidUnticketedOrder; readonly openedAt: Date },
+  ): Promise<boolean> {
+    const { order, openedAt } = opening;
+    try {
+      const event = await this.events.caseOpened({
+        tenantId: tenant.id,
+        requestId: job.id ?? job.name,
+        booking: {
+          id: order.bookingId,
+          supplier: order.supplier,
+          supplyId: order.supplyId,
+          environment: order.environment,
+        },
+        kind: PAID_UNTICKETED_CASE,
+        openedAt,
+        capturedAt: order.capturedAt,
+      });
+      return event !== null;
+    } catch (error) {
+      this.logger.error(
+        { bookingId: order.bookingId, orderId: order.orderId, err: error },
+        "bookings.case_opened_not_reported",
+      );
+      return false;
+    }
   }
 
   /**

@@ -33,6 +33,18 @@
 // named in the wave's report, where the owner may change it: the three methods, their names, and this reading of
 // "captured money without a ticket" (a partly ticketed or cancelled booking with captured money counts). 2026-12-01:
 // accepted with the owner's go for wave 78.
+//
+// 2026-12-02 (OBE-176): the read of the console's list of open cases (`openCases`, console.bookings.listOpenCases,
+// console/open-cases.service.ts) and the deadline of a case (`openCaseDeadlineOf`). A case is open while its order has
+// the open-case mark and, for `paid_unticketed`, while its booking still holds captured money without a ticket (the
+// reading of `oldestOpenCase` above: a ticket or a full refund ends it, though the mark stays); an `order_unknown` mark
+// is open while it is set, as nothing closes it yet (OBE-173 sets it, OBE-198 adds its case states). The deadline is
+// H hours (A32; OPEN_CASE_DEADLINE_MS, 24 hours until the owner sets H, OADR-0020 item 7) after the capture for
+// `paid_unticketed`, and after the opening for `order_unknown`. The watchdog's read of the orders to alert now also
+// answers the booking's environment, which its `supply.case_opened` message carries (supply-events.producer.ts).
+// Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change
+// it: the constant's and the methods' names, the reading of "open" for both kinds, and the order of the list (the
+// nearest deadline first, then the booking's id).
 import { Injectable } from "@nestjs/common";
 import { sql } from "@velexis/db";
 import { newId } from "../common/ids";
@@ -45,6 +57,20 @@ export type SupplierOrderKind = (typeof SUPPLIER_ORDER_KINDS)[number];
 /** The kinds of the open-case mark (`booking_supplier_orders.open_case_kind`). */
 export const OPEN_CASE_KINDS = ["paid_unticketed", "order_unknown"] as const;
 export type OpenCaseKind = (typeof OPEN_CASE_KINDS)[number];
+
+/**
+ * H (A32): an open case's deadline, the time by which the traveller gets the tickets or a full refund, is this long
+ * after the capture (`paid_unticketed`) or the opening (`order_unknown`). A named constant of 24 hours until the owner
+ * sets H (plan §8; OADR-0020 item 7, proposed); `OPEN_CASE_AGE_MAX` of deploy/scripts/healthcheck.sh is the same H for
+ * the on-VM check and stays as it is.
+ */
+export const OPEN_CASE_DEADLINE_MS = 24 * 60 * 60_000;
+
+/** The deadline of an open case of `kind`: H after the capture for `paid_unticketed`, after the opening otherwise. */
+export function openCaseDeadlineOf(kind: OpenCaseKind, openedAt: Date, capturedAt: Date | null): Date {
+  const from = kind === "paid_unticketed" && capturedAt !== null ? capturedAt : openedAt;
+  return new Date(from.getTime() + OPEN_CASE_DEADLINE_MS);
+}
 
 /** The supplier's order status as a neutral state (`booking_supplier_orders.supplier_status`). */
 export const SUPPLIER_ORDER_STATES = ["in_progress", "issued", "rejected", "cancelled"] as const;
@@ -110,10 +136,21 @@ export interface PaidUnticketedOrder {
   /** The booking's source (`bookings.supplier`, `bookings.supply_id`). */
   readonly supplier: string;
   readonly supplyId: string | null;
+  /** The booking's environment (`bookings.environment`, OBE-176: the `supply.case_opened` message carries it). */
+  readonly environment: string;
   /** The earliest capture of the booking's payments that are captured and not refunded in full. */
   readonly capturedAt: Date;
   readonly openCaseOpenedAt: Date | null;
   readonly openCaseLastAlertAt: Date | null;
+}
+
+/** An open case of the console's list (OBE-176): the booking and the case's mark, with its deadline. */
+export interface OpenCaseRow {
+  readonly bookingId: string;
+  readonly reference: string;
+  readonly kind: OpenCaseKind;
+  readonly openedAt: Date;
+  readonly deadlineAt: Date;
 }
 
 /** Which of the orders `paidUnticketedOrders` answers. */
@@ -310,6 +347,7 @@ export class SupplierOrdersRepository {
         "b.reference as reference",
         "b.supplier as supplier",
         "b.supply_id as supplyId",
+        "b.environment as environment",
         capturedAtOf.as("capturedAt"),
         "o.open_case_opened_at as openCaseOpenedAt",
         "o.open_case_last_alert_at as openCaseLastAlertAt",
@@ -341,6 +379,46 @@ export class SupplierOrdersRepository {
       .select(sql<Date | null>`min(o.open_case_opened_at)`.as("oldest"))
       .executeTakeFirst();
     return row?.oldest ?? null;
+  }
+
+  /**
+   * The open cases of the bookings of `environment` (OBE-176; see the file header): the orders with an open-case mark
+   * of a known kind, a `paid_unticketed` one only while its booking holds captured money without a ticket, each with
+   * its booking's id and reference, the mark's kind and opening time and its deadline; the nearest deadline first, then
+   * the booking's id. The deadline is computed here, so the order is the deadline's.
+   */
+  async openCases(trx: TenantTransaction, environment: string): Promise<OpenCaseRow[]> {
+    const deadline = sql<Date>`(CASE WHEN o.open_case_kind = 'paid_unticketed' THEN ${capturedAtOf}
+      ELSE o.open_case_opened_at END) + ${OPEN_CASE_DEADLINE_MS}::bigint * interval '1 millisecond'`;
+    const rows = await trx
+      .selectFrom("booking_supplier_orders as o")
+      .innerJoin("bookings as b", "b.id", "o.booking_id")
+      .where("b.environment", "=", environment)
+      .where("o.open_case_kind", "in", [...OPEN_CASE_KINDS])
+      .where("o.open_case_opened_at", "is not", null)
+      .where((eb) =>
+        eb.or([
+          eb("o.open_case_kind", "=", "order_unknown"),
+          eb.and([eb("b.status", "<>", "ticketed"), sql<boolean>`${capturedAtOf} IS NOT NULL`]),
+        ]),
+      )
+      .select([
+        "b.id as bookingId",
+        "b.reference as reference",
+        "o.open_case_kind as kind",
+        "o.open_case_opened_at as openedAt",
+        deadline.as("deadlineAt"),
+      ])
+      .orderBy(deadline)
+      .orderBy("b.id")
+      .execute();
+    return rows.map((row) => ({
+      bookingId: row.bookingId,
+      reference: row.reference,
+      kind: row.kind as OpenCaseKind,
+      openedAt: row.openedAt as Date,
+      deadlineAt: row.deadlineAt,
+    }));
   }
 
   /** The flight orders whose booking holds captured money without a ticket, captured at `capturedBy` or before. */

@@ -2348,6 +2348,8 @@ beforeAll(async () => {
     ["consoleListQueueSnapshots", "get", "/v1/console/queue-snapshots"],
     ["consoleListCustomers", "get", "/v1/console/customers"],
     ["consoleListSupplierRequests", "get", "/v1/console/supplier-requests"],
+    // OBE-176: the open cases, a plain read without a row.
+    ["consoleListOpenCases", "get", "/v1/console/open-cases"],
     ["consoleListMarkupRules", "get", `${SETTINGS}/markup-rules`],
     ["consoleGetMarkupRule", "get", `${SETTINGS}/markup-rules/${markupRuleId}`],
     ["consoleListFeeRules", "get", `${SETTINGS}/fee-rules`],

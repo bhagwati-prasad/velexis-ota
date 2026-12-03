@@ -67,6 +67,12 @@
 // (paid-unticketed-watch.processor.ts, `@TenantJob`, found by the jobs module's runner): it reads the source's
 // capability through the worker's engine, marks cases through SupplierOrdersRepository.markOpenCase, alerts through
 // StaffAlerts and keeps the oldest open case in Redis (the global RedisModule's client).
+//
+// Since OBE-176 `BookingsWorkerModule` also provides SupplyEventsProducer (supply-events.producer.ts): the watch reports
+// a case it opens on a booking of a Velexis source with `supply.case_opened` on `platform-tenant-events`, which this
+// module's QueuesModule registers; the producer reads the owner of the supply id through TenancyModule's PlatformCache.
+// Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change it:
+// the producer in the worker's module only (OBE-173 and OBE-178 add it where they open cases).
 import { Module } from "@nestjs/common";
 import { AmadeusModule, AmadeusWorkerModule } from "../supply/adapters/amadeus/amadeus.module";
 import { SupplyEngineModule, SupplyEngineWorkerModule } from "../supply/engine/supply-engine.module";
@@ -111,6 +117,7 @@ import { ReconcileRepository, ReconcileService } from "./reconcile.service";
 import { TicketingProcessor, TicketingScan } from "./ticketing.processor";
 import { apiStaffAlertOptions, StaffAlerts, workerStaffAlertOptions } from "./staff-alerts";
 import { SupplierOrdersRepository } from "./supplier-orders.repository";
+import { SupplyEventsProducer } from "./supply-events.producer";
 import { TicketingRepository, TicketingService } from "./ticketing.service";
 
 @Module({
@@ -206,8 +213,9 @@ export class BookingsModule {}
     // The staff alerts of the reconciliation and the sync (FIX-W27-SYNC).
     StaffAlerts,
     workerStaffAlertOptions,
-    // The watchdog of captured money without a ticket (OBE-175).
+    // The watchdog of captured money without a ticket (OBE-175), and its report of an opened case (OBE-176).
     PaidUnticketedWatchProcessor,
+    SupplyEventsProducer,
     // The check of a cancellation whose DELETE got no answer (OBE-049).
     CancellationRepository,
     CancellationRecorder,

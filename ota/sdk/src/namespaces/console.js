@@ -8,7 +8,8 @@
 // `X-Velexis-Environment` flag; `ConsoleApi` in console.js is inferred from this factory. SDK-012 adds the MVP additions
 // (ota/sdk/docs/extensions.md §3.2 and §3.3): `settings` (25: `markupRules`, `feeRules`, `storefront`, `pages`,
 // `assets`, `templates`) and `payments` (4); OBE-099 adds `bookings.closeReview` after the contract's eleven
-// (extensions.md §3.4), which closes a booking in Reconciliation review and requires `ifMatch`.
+// (extensions.md §3.4), which closes a booking in Reconciliation review and requires `ifMatch`; OBE-176 adds
+// `bookings.listOpenCases` after it (extensions.md §3.5), the environment's open cases in one answer.
 // The lists (`bookings.list`, `queues.list`, `queues.listSnapshots`, `customers.list`, `supplierRequests.list` and the
 // settings and payments lists) resolve with a `Page` (`next()`, `for await` across pages) that keeps the response's
 // extra fields (`totalCount`, `snapshot`, `warnings`). Deferred methods surface the API's `501 NOT_IMPLEMENTED` as a
@@ -63,6 +64,8 @@ import { op } from "../internal/operations.js";
 /** @typedef {import("../console.js").ConsoleFlightOrderRetrieval} ConsoleFlightOrderRetrieval */
 /** @typedef {import("../console.js").PnrLookupResult} PnrLookupResult */
 /** @typedef {import("../console.js").ConsoleListBookingsParams} ConsoleListBookingsParams */
+/** Params of `console.bookings.listOpenCases` (none). @typedef {Record<string, never>} ConsoleListOpenCasesParams */
+/** Result of `console.bookings.listOpenCases`: the open cases of the environment. @typedef {import("../types.js").Schemas["ConsoleOpenCaseList"]} ConsoleOpenCaseList */
 /** @typedef {import("../console.js").ConsoleGetBookingParams} ConsoleGetBookingParams */
 /** @typedef {import("../console.js").ConsoleFindByRecordLocatorParams} ConsoleFindByRecordLocatorParams */
 /** @typedef {import("../console.js").ConsoleImportBookingParams} ConsoleImportBookingParams */
@@ -614,6 +617,23 @@ function createConsoleBookingsApi(core) {
      */
     closeReview: (params, options) =>
       withIfMatch(core, op.console_bookings_closeReview, "booking", params, options),
+
+    /**
+     * Lists the open cases of the environment: bookings whose source is paid from a supplier balance and that hold
+     * captured money without a ticket (`paid_unticketed`) or a lost order answer (`order_unknown`), each with the
+     * booking's id and reference, the case's `kind`, `state`, `openedAt` and `deadlineAt` (by when the traveller gets
+     * the tickets or a full refund), the nearest deadline first. Not paginated; no supplier is named. An addition to
+     * the contract (OBE-176, ota/sdk/docs/extensions.md §3.5). `GET /v1/console/open-cases`; `bookings:read`.
+     * @param {ConsoleListOpenCasesParams} [params]
+     * @param {RequestOptions} [options]
+     * @returns {Promise<ConsoleOpenCaseList>}
+     * @throws {ValidationError} `VALIDATION_FAILED`, `INVALID_REQUEST` (400)
+     * @throws {AuthenticationError} `UNAUTHENTICATED`, `INVALID_API_KEY`, `TOKEN_EXPIRED` (401)
+     * @throws {PermissionError} `FORBIDDEN`, `SCOPE_NOT_ALLOWED`, `TENANT_SUSPENDED`, `STAFF_MEMBERSHIP_INACTIVE`, `ORIGIN_NOT_ALLOWED`, `HOST_NOT_ALLOWED`, `ENVIRONMENT_NOT_ALLOWED` (403)
+     * @throws {RateLimitError} `RATE_LIMITED` (429)
+     * @throws {ServerError} `INTERNAL_ERROR` (500)
+     */
+    listOpenCases: (params, options) => core.call(op.console_bookings_listOpenCases, params, live(options)),
   };
 }
 

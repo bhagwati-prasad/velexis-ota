@@ -13,7 +13,7 @@ summary: How ota/sdk is built - public modules that mirror the contract, one-lin
 | Entry | `repo:ota/sdk/src/index.js` (`createVelexisClient`, `VERSION`, error classes, `isVelexisError`, `Page`, factories) |
 | Exports | `"."` → `types` `dist/types/index.d.ts`, `development` `src/index.js` (Vite, Vitest), `import`/`default` `dist/velexis-sdk.mjs`; `"./iife"` → `dist/velexis-sdk.iife.js` (`window.Velexis`); `"sideEffects": false` |
 | Runs in | Evergreen browsers, Node.js ≥ 22.12 and 24 (`engines`), edge runtimes |
-| Surface | 129 methods in 8 namespaces (96 contract + 33 [[mvp-addition|MVP additions]]), 19 of them [[deferred-operation|deferred]] (`501`) |
+| Surface | 130 methods in 8 namespaces (96 contract + 34 [[mvp-addition|MVP additions]]), 19 of them [[deferred-operation|deferred]] (`501`) |
 | Size | ESM 15.8 KB min+gzip (CHANGELOG 1.0.0) of the 25 KB [[size-budget]] |
 | Commands | `pnpm --filter @velexis/ota-sdk generate \| typecheck \| test \| test:contract \| test:smoke \| build \| lint \| clean` |
 | Port | none (a library); smoke tests call `OTA_API_URL`, default `http://127.0.0.1:4000` |

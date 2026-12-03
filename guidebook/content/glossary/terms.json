@@ -2522,7 +2522,7 @@
     "term": "MVP addition",
     "aliases": ["SDK extension method", "extensions.md"],
     "category": "api",
-    "definition": "One of the 33 SDK methods beyond the frozen TypeScript contract in `docs/velexis-sdk/sdk/src/` (`storefront.listPages`/`getPage`, `checkout.completeWithAirlineCard`, `console.settings.*`, `console.payments.*`, `console.bookings.closeReview`), for 96 + 33 = 129 methods. Each must exist in the working OpenAPI document and is listed in `ota/sdk/docs/extensions.md` (ADR-0019).",
+    "definition": "One of the 34 SDK methods beyond the frozen TypeScript contract in `docs/velexis-sdk/sdk/src/` (`storefront.listPages`/`getPage`, `checkout.completeWithAirlineCard`, `console.settings.*`, `console.payments.*`, `console.bookings.closeReview`, `console.bookings.listOpenCases`), for 96 + 34 = 130 methods. Each must exist in the working OpenAPI document and is listed in `ota/sdk/docs/extensions.md` (ADR-0019).",
     "apps": ["sdk", "ota-api"],
     "related": ["contract-declarations", "x-sdk-method", "parity-test", "jsdoc-types", "velexis-sdk"],
     "see": ["ota/sdk/docs/extensions.md"],
@@ -3272,7 +3272,7 @@
     "term": "platform-tenant-events",
     "aliases": ["PLATFORM_TENANT_EVENTS"],
     "category": "operations",
-    "definition": "The BullMQ queue on which the OTA worker answers the platform: `tenant.provisioned`, `tenant.provision_failed`, `tenant.migrated`, `tenant.migration_failed`, `tenant.suspended` and `tenant.resumed`. The platform worker consumes it with concurrency 4, settles the [[provisioning-job]] and runs the [[post-step]]s; a deploy's [[migration-report]] is published onto it with `jobId: null`.",
+    "definition": "The BullMQ queue on which the OTA worker answers the platform: `tenant.provisioned`, `tenant.provision_failed`, `tenant.migrated`, `tenant.migration_failed`, `tenant.suspended` and `tenant.resumed`. The platform worker consumes it with concurrency 4, settles the [[provisioning-job]] and runs the [[post-step]]s; a deploy's [[migration-report]] is published onto it with `jobId: null`. Since OBE-176 it also carries the OTA worker's supply reports (`supply.case_opened`: a case opened on a booking of a Velexis source, with `jobId: null`), which the platform validates and completes without an effect until PBE-092.",
     "apps": ["platform-api", "ota-api", "packages", "platform-admin", "deploy"],
     "related": [
       "ota-tenant-ops",
