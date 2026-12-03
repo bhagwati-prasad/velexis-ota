@@ -32,6 +32,7 @@ import type { CancellationFacts } from "./cancellation-state";
 import { distribute, sellingAmadeusOffer, type ParsedOffer } from "../shopping/offers.mapper";
 import { fareRuleSummaryOf } from "../shopping/priced-offers.mapper";
 import { orderSnapshotReaderOf } from "../supply/readers";
+import { summaryLocatorOf, type StoredLocators } from "./record-locators";
 import type {
   BookingAncillaryRow,
   BookingDocumentRow,
@@ -234,6 +235,13 @@ export interface SummaryInput {
   readonly cityName: string | undefined;
   readonly minorUnits: number;
   readonly now: Date;
+  /**
+   * The booking's source is one Velexis supplies, as OBE-148's helper told it after the tenant transaction (OBE-154):
+   * `recordLocator` is then the first airline record of `locators`, or `null` (record-locators.ts `summaryLocatorOf`).
+   */
+  readonly velexisSource?: boolean | undefined;
+  /** The booking's main record and stored records, read in the list's transaction (`storedLocatorsOf`). */
+  readonly locators?: StoredLocators | undefined;
 }
 
 /** A booking of bookings.list (BookingSummary). */
@@ -249,7 +257,8 @@ export function toBookingSummary(input: SummaryInput): BookingSummary {
     reference: row.reference,
     status: row.status as BookingSummary["status"],
     timeframe: timeframeOf(row.status, row.lastArrivalAt, input.now),
-    recordLocator: row.recordLocator,
+    // OBE-154: for a Velexis source the airline's reference, or `null` (record-locators.ts).
+    recordLocator: summaryLocatorOf(row, input.velexisSource === true, input.locators),
     tripType: (row.tripType ?? "one_way") as BookingSummary["tripType"],
     originCode: origin,
     destinationCode: destination,
@@ -1094,9 +1103,11 @@ export interface CustomerBookingInput extends BookingViewInput {
   readonly cancellationFacts: CancellationFacts;
   /** Customer scope by default; console.bookings.get shows a staff member's cancellation reason too. */
   readonly scope?: "customer" | "console";
+  /**
+   * `velexisSource` (BookingViewInput): the booking's source is one Velexis supplies (OBE-150): customer scope answers
+   * `amadeus: null`, and every scope the airline's record locators only (OBE-154).
+   */
   readonly amadeus: BookingAmadeus | null;
-  /** The booking's source is one Velexis supplies (OBE-150): customer scope answers `amadeus: null`. */
-  readonly velexisSource?: boolean | undefined;
   readonly fareConditions: FareRuleSummary | null;
   readonly fareRules: BookingFareRules | null;
   readonly syncStatus: SyncStatus;

@@ -168,6 +168,8 @@ import type { FindOrderCallResult, FindOrderContext, FindOrderGap, NeutralOrder 
 import { AMADEUS_SUPPLIER, amadeusOfferReader, pricedOfferReaderOf } from "../supply/readers";
 import { REGISTERED_SUPPLIERS } from "../supply/registry/supply-registry";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
+import { PlatformCache } from "../tenancy/platform-cache";
+import { velexisSourceById } from "./record-locators";
 import type { ContextActor } from "../tenancy/tenant-context";
 import { afterCommit, TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import {
@@ -908,7 +910,11 @@ export async function readFoundOrderInput(
 export interface DecisionEvent {
   readonly type: string;
   readonly summary: string;
-  readonly data: Record<string, unknown>;
+  /**
+   * The event's data, or the data built from what the record step recorded: its main locator is the helper's (OBE-154;
+   * record-locators.ts), which only the record step knows.
+   */
+  readonly data: Record<string, unknown> | ((recorded: RecordedOrder) => Record<string, unknown>);
 }
 
 /** What the found decision recorded. */
@@ -948,6 +954,11 @@ export async function recordFoundOrder(
     readonly requestId: string;
     readonly supplierRequestId: string | null;
     readonly now: Date;
+    /**
+     * The booking's source is one Velexis supplies, told before the caller's transaction (OBE-154; RecordOrderInput).
+     * Left out: the OTA's own source.
+     */
+    readonly velexisSource?: boolean | undefined;
   },
 ): Promise<FoundOrderRecord> {
   const { booking, found, now, requestId, supplierRequestId } = input;
@@ -968,6 +979,7 @@ export async function recordFoundOrder(
     requestId,
     supplierRequestId,
     now,
+    velexisSource: input.velexisSource,
   });
   await deps.bookings.updateBooking(trx, booking.id, { reconcile_outcome: "found", updated_at: now });
   await deps.bookings.updateCheckout(trx, found.checkout.id, {
@@ -982,7 +994,7 @@ export async function recordFoundOrder(
     statusFrom: "pending",
     statusTo: result.status,
     summary: input.event.summary,
-    data: input.event.data,
+    data: typeof input.event.data === "function" ? input.event.data(result) : input.event.data,
     visibleToCustomer: false,
     supplierRequestId,
     requestId,
@@ -1479,6 +1491,9 @@ export class ReconcileService {
     this.baseDomain = config.get("STOREFRONT_BASE_DOMAIN", { infer: true });
   }
 
+  /** The platform reads OBE-148's helper looks the booking's source up in (OBE-154), before the decision's transaction. */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
   /**
    * One attempt for the booking `bookingId` of `tenant`, in the tenant's job context; `requestId` names the job in the
    * Amadeus and Stripe calls and the events. Amadeus and Stripe failures are recorded or waited out, never thrown; a
@@ -1646,6 +1661,8 @@ export class ReconcileService {
       checkoutId,
     );
     const { settings, policy } = found;
+    // OBE-154: the booking's source, before the decision's transaction (record-locators.ts).
+    const velexisSource = await velexisSourceById(this.tx, this.platform, tenant.id, id);
     let recorded: (FoundOrderRecord & { readonly issueRequested: boolean }) | undefined;
     try {
       recorded = await this.tx.run(async (trx) => {
@@ -1674,16 +1691,14 @@ export class ReconcileService {
           event: {
             type: "booking.reconciled",
             summary: `The order of booking ${booking.reference} was found at the airline after a timeout and recorded.`,
-            data: {
-              outcome: "found",
-              attempt: claim.attempts,
-              recordLocator: order.recordLocator?.reference ?? null,
-            },
+            // OBE-154: the helper's main locator, as the record step wrote it.
+            data: ({ recordLocator }) => ({ outcome: "found", attempt: claim.attempts, recordLocator }),
           },
           source: "system",
           requestId,
           supplierRequestId,
           now,
+          velexisSource,
         });
         const { airline } = decided;
         if (airline?.captured === false) {

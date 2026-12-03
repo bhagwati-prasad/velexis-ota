@@ -75,7 +75,11 @@ function watch(reads: ReadonlyArray<readonly unknown[]>) {
     }),
     insertEvent: vi.fn(() => Promise.resolve()),
   };
-  const alerts = { send: vi.fn(() => Promise.resolve(true)) };
+  // The OTA's own source for every booking (OBE-154): the alerts are as before.
+  const alerts = {
+    send: vi.fn(() => Promise.resolve(true)),
+    sourcesOf: vi.fn(() => Promise.resolve({ isVelexis: () => false })),
+  };
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const instance = new AuthorisationWatchProcessor(
     {

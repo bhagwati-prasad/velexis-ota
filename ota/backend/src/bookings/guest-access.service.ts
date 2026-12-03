@@ -40,6 +40,9 @@
 // in clear), always with their TTL. A Redis that cannot answer refuses the lookup with `503 SERVICE_UNAVAILABLE`: a
 // limit that cannot be counted is never skipped.
 //
+// 2026-12-03 (OBE-154): the card is built after the transaction, once OBE-148's helper has told the booking's source:
+// for a Velexis source its `recordLocator` is the airline's reference or `null` (record-locators.ts).
+//
 // Neither tokens nor the name or reference a visitor typed are ever logged.
 import { randomBytes } from "node:crypto";
 import { isIP } from "node:net";
@@ -60,12 +63,15 @@ import { IdGenerator } from "../common/ids";
 import { REDIS_CLIENT } from "../common/redis/redis.module";
 import { redisKeys, type RedisKey } from "../common/redis/redis.keys";
 import { PaymentsRepository } from "../payments/payments.repository";
+import { finishDraft, type SupplyDraft } from "../shopping/velexis-supply";
 import { CallerContext, type Caller } from "../tenancy/caller-resolver";
+import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { toBookingSummary, type BookingSummary } from "./bookings.mapper";
 import { BookingsRepository } from "./bookings.repository";
 import { eventActorOf, OrderRecorder } from "./order-recorder";
+import { storedLocatorsOf } from "./record-locators";
 
 type Schemas = components["schemas"];
 export type BookingLookupRequest = Schemas["BookingLookupRequest"];
@@ -380,7 +386,8 @@ export class LookupAttempts {
 /** A lookup match: the booking, its new token and its card, read in the match's transaction. */
 interface LookupMatch {
   readonly issued: IssuedBookingToken;
-  readonly summary: BookingSummary;
+  /** The card, built once OBE-148's helper has told the booking's source after the transaction (OBE-154). */
+  readonly summary: SupplyDraft<BookingSummary>;
 }
 
 @Injectable()
@@ -403,6 +410,12 @@ export class GuestAccessService {
   ) {
     logger.setContext(GuestAccessService.name);
   }
+
+  /**
+   * The registry reads of OBE-148's helper (OBE-154): the card's main locator follows the booking's source. A property,
+   * not a constructor parameter, so the constructor and the tests that build the service argument by argument stay.
+   */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
 
   // ---- Tokens ------------------------------------------------------------------------------------------------------
 
@@ -483,14 +496,17 @@ export class GuestAccessService {
       });
     }
     let match: LookupMatch | undefined;
+    let summary: BookingSummary | undefined;
     try {
       match = await this.tx.run((trx) => this.match(trx, tenant, reference, body.lastName));
+      // OBE-154: the card's record locator by the booking's source, told after the transaction (record-locators.ts).
+      summary = match === undefined ? undefined : await finishDraft(this.platform, tenant, match.summary);
     } catch (error) {
       // Not a failed match: the attempt is not counted against the visitor or the reference.
       await this.releaseAttempt(counters);
       throw error;
     }
-    if (match === undefined) {
+    if (match === undefined || summary === undefined) {
       this.logger.info({ tenantId: tenant.tenantId }, "bookings.lookup_not_found");
       throw lookupNotFound();
     }
@@ -501,7 +517,7 @@ export class GuestAccessService {
       bookingId: match.issued.bookingId,
       bookingToken: delivered.bookingToken,
       expiresAt: match.issued.expiresAt.toISOString(),
-      booking: match.summary,
+      booking: summary,
     };
   }
 
@@ -543,15 +559,25 @@ export class GuestAccessService {
       row.destinationIata === null
         ? new Map<string, string>()
         : await this.bookings.cityNames(trx, [row.destinationIata]);
-    const summary = toBookingSummary({
-      row,
-      segments,
-      lead,
-      cityName: row.destinationIata === null ? undefined : cities.get(row.destinationIata),
-      minorUnits: (await this.payments.currencyMinorUnits(trx, row.currency)) ?? 2,
-      now,
-    });
-    return { issued, summary };
+    const minorUnits = (await this.payments.currencyMinorUnits(trx, row.currency)) ?? 2;
+    const locators = (await storedLocatorsOf(trx, [found.id])).get(found.id);
+    return {
+      issued,
+      summary: {
+        rows: [row],
+        finish: (supply) =>
+          toBookingSummary({
+            row,
+            segments,
+            lead,
+            cityName: row.destinationIata === null ? undefined : cities.get(row.destinationIata),
+            minorUnits,
+            now,
+            velexisSource: supply.isVelexis(row),
+            locators,
+          }),
+      },
+    };
   }
 
   /**

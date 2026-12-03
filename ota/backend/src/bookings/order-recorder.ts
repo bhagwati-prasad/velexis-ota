@@ -118,6 +118,7 @@ import {
   VELEXIS_REMARK_SUBTYPE,
   type TicketingPolicy,
 } from "./order-request.builder";
+import { mainLocatorIn, visibleRecordsOf } from "./record-locators";
 import { AMADEUS_SUPPLIER, amadeusOrderColumns } from "./supplier-order";
 
 type Schemas = components["schemas"];
@@ -447,6 +448,12 @@ export interface RecordOrderInput {
    * confirmation back until `releaseConfirmation`. Left out, or any other capability: as before (an Amadeus order).
    */
   readonly ticketing?: TicketingCapability;
+  /**
+   * The order's source is one Velexis supplies, as OBE-148's helper told it before the caller's transaction (OBE-154):
+   * the e-mail, the `booking.created` event and the e-ticket e-mail then hold the airline's record locator, or none
+   * (record-locators.ts `mainLocatorIn`). Left out: the OTA's own source.
+   */
+  readonly velexisSource?: boolean | undefined;
 }
 
 /**
@@ -470,6 +477,8 @@ export interface ReleaseConfirmationInput {
   readonly requestId: string;
   readonly supplierRequestId: string | null;
   readonly now: Date;
+  /** As `RecordOrderInput.velexisSource` (OBE-154), told before the caller's transaction. */
+  readonly velexisSource?: boolean | undefined;
 }
 
 /** What the record step decided. */
@@ -479,6 +488,11 @@ export interface RecordedOrder {
   readonly coverage: TicketCoverage;
   /** The order was asked to issue and came back without a ticket. */
   readonly issueFailed: boolean;
+  /**
+   * The booking's main locator as the record step wrote it into its e-mail and `booking.created` event: the helper's
+   * (OBE-154; record-locators.ts), the airline's record or `null` for a Velexis source.
+   */
+  readonly recordLocator: string | null;
 }
 
 /** `booking_events.actor_type` of a request's actor. */
@@ -673,7 +687,16 @@ export class OrderRecorder {
       updated_at: now,
     });
     const actor = eventActorOf(input.actor);
-    const recordLocator = order.recordLocator?.reference ?? null;
+    // OBE-154: the helper's main locator, read back from the records just written (record-locators.ts).
+    const recordLocator = await mainLocatorIn(
+      trx,
+      {
+        id: booking.id,
+        recordLocator: order.recordLocator?.reference ?? null,
+        originSystemCode: order.recordLocator?.originSystemCode ?? null,
+      },
+      input.velexisSource === true,
+    );
     // A source that tickets later and is paid from a supplier balance gets neither until ticketing is accepted
     // (OBE-143, `releaseConfirmation`; see the file header).
     if (!holdsConfirmation(input.ticketing)) {
@@ -723,6 +746,7 @@ export class OrderRecorder {
         supplierRequestId: input.supplierRequestId,
         requestId: input.requestId,
         now,
+        velexisSource: input.velexisSource,
       });
     } else if (state.issueFailed) {
       await this.event(trx, booking.id, {
@@ -743,6 +767,7 @@ export class OrderRecorder {
       ticketingStatus: state.ticketingStatus,
       coverage,
       issueFailed: state.issueFailed,
+      recordLocator,
     };
   }
 
@@ -764,11 +789,13 @@ export class OrderRecorder {
       return false;
     }
     const children = await this.repository.children(trx, booking.id);
+    // OBE-154: the helper's main locator (record-locators.ts).
+    const recordLocator = await mainLocatorIn(trx, booking, input.velexisSource === true);
     await this.confirmationEmail(trx, booking.id, {
       booking,
       tenantKey: input.tenantKey,
       locale: input.locale,
-      recordLocator: booking.recordLocator,
+      recordLocator,
       primary: children.contacts.find((contact) => contact.isPrimary) ?? children.contacts[0],
       travellers: children.travelers.map((traveler) => ({
         firstName: traveler.firstName,
@@ -788,8 +815,8 @@ export class OrderRecorder {
       actor: eventActorOf(input.actor),
       statusFrom: "pending",
       statusTo: booking.status,
-      summary: createdSummaryOf(booking.reference, booking.recordLocator),
-      data: { recordLocator: booking.recordLocator, issueRequested: booking.issueRequested },
+      summary: createdSummaryOf(booking.reference, recordLocator),
+      data: { recordLocator, issueRequested: booking.issueRequested },
       visibleToCustomer: true,
       supplierRequestId: input.supplierRequestId,
       requestId: input.requestId,
@@ -866,6 +893,11 @@ export class OrderRecorder {
        * `notifyCustomer: false`, OBE-063); the documents are asked for all the same.
        */
       readonly notifyCustomer?: boolean;
+      /**
+       * The booking's source is one Velexis supplies, told before the caller's transaction (OBE-154): the e-ticket
+       * e-mail of a `booking.ticketed` event holds the airline's record locator, or none (record-locators.ts).
+       */
+      readonly velexisSource?: boolean | undefined;
     },
   ): Promise<void> {
     await this.repository.insertEvent(trx, {
@@ -886,7 +918,7 @@ export class OrderRecorder {
     });
     await this.documentRequests.afterBookingEvent(trx, bookingId, event.type);
     if (event.type === TICKETED_EVENT && event.notifyCustomer !== false) {
-      await this.ticketedEmail(trx, bookingId);
+      await this.ticketedEmail(trx, bookingId, event.velexisSource === true);
     }
   }
 
@@ -896,7 +928,11 @@ export class OrderRecorder {
    * booking version. A booking without e-tickets queues nothing; a call the outbox refuses (InvalidNotificationError,
    * raised before any SQL) is logged and skipped: the tickets are recorded all the same.
    */
-  private async ticketedEmail(trx: TenantTransaction, bookingId: string): Promise<void> {
+  private async ticketedEmail(
+    trx: TenantTransaction,
+    bookingId: string,
+    velexisSource: boolean,
+  ): Promise<void> {
     const booking = await this.repository.booking(trx, bookingId);
     if (booking === undefined) {
       return;
@@ -926,7 +962,8 @@ export class OrderRecorder {
         data: {
           booking: {
             reference: booking.reference,
-            recordLocator: booking.recordLocator ?? "",
+            // OBE-154: the helper's main locator, "" without one (record-locators.ts).
+            recordLocator: (await mainLocatorIn(trx, booking, velexisSource)) ?? "",
             url: `${storefrontUrl(this.tenants.require().key, this.baseDomain)}/booking.html?id=${booking.id}`,
             total: { amount: booking.totalAmount, currency: booking.currency },
             contact: { firstName: primary?.firstName ?? "", lastName: primary?.lastName ?? "" },
@@ -1157,6 +1194,11 @@ export interface BookingViewInput {
   readonly policy: TicketingPolicy;
   readonly minorUnits: number;
   readonly now: Date;
+  /**
+   * The booking's source is one Velexis supplies, as OBE-148's helper told it after the tenant transaction (OBE-150).
+   * Since OBE-154 its record locators are the airline's only, in every scope (record-locators.ts `visibleRecordsOf`).
+   */
+  readonly velexisSource?: boolean | undefined;
 }
 
 const money = (amount: string, currency: string, minorUnits: number): MoneyAmount => ({
@@ -1414,14 +1456,9 @@ export function toBooking(input: BookingViewInput): Booking {
     channel: booking.channel as Booking["channel"],
     customerId: booking.customerId,
     isGuest: booking.customerId === null,
-    recordLocator: booking.recordLocator,
-    recordLocators: children.associatedRecords.map((record) => ({
-      reference: record.reference,
-      originSystemCode: record.originSystemCode,
-      flightOfferId: record.flightOfferId,
-      creationDate: record.creationDate,
-      primary: record.isPrimary,
-    })),
+    // OBE-154: each record with its kind; for a Velexis source the airline's only, and the first of them as the main
+    // locator (record-locators.ts).
+    ...visibleRecordsOf(booking, children.associatedRecords, input.velexisSource === true),
     tripType: (booking.tripType ?? "one_way") as Booking["tripType"],
     itineraries: itinerariesOf(children),
     travelers,

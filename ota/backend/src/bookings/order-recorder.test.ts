@@ -621,6 +621,82 @@ describe("the second entry: ticketing accepted (OBE-143 step 3)", () => {
   });
 });
 
+/** A transaction whose one read, the booking's stored records (`storedRecordsOf`), answers the rows given. */
+function recordsTrx(rows: readonly Record<string, unknown>[]) {
+  const tables: string[] = [];
+  const query = {
+    select: () => query,
+    where: () => query,
+    orderBy: () => query,
+    execute: () => Promise.resolve(rows.map((row) => ({ bookingId: HELD.id, ...row }))),
+  };
+  const trx = {
+    selectFrom: (table: string) => {
+      tables.push(table);
+      return query;
+    },
+  } as unknown as TenantTransaction;
+  return { trx, tables };
+}
+
+describe("the second entry for a Velexis source (OBE-154 step 4)", () => {
+  // The supplier's record copied into the booking row, and the airline's record of the same order.
+  const ticketed = {
+    ...HELD,
+    status: "ticketed",
+    recordLocator: "ABC123",
+    originSystemCode: "1A",
+  } as BookingRow;
+  const SUPPLIER_RECORD = {
+    reference: "ABC123",
+    originSystemCode: "1A",
+    flightOfferId: "1",
+    isPrimary: true,
+    creationDate: null,
+  };
+  const AIRLINE_RECORD = {
+    reference: "AFX7Y2",
+    originSystemCode: "AF",
+    flightOfferId: "1",
+    isPrimary: false,
+    creationDate: null,
+  };
+
+  it("[OBE-154] releases the held booking.created event and e-mail with the airline's locator, never the supplier's", async () => {
+    const h = releaseHarness(ticketed, ticketed);
+    const { trx, tables } = recordsTrx([SUPPLIER_RECORD, AIRLINE_RECORD]);
+
+    await expect(h.recorder.releaseConfirmation(trx, { ...RELEASE, velexisSource: true })).resolves.toBe(
+      true,
+    );
+
+    expect(tables).toEqual(["booking_associated_records"]);
+    expect(h.insertEvent.mock.calls[0]?.[1]).toMatchObject({
+      type: "booking.created",
+      status_to: "ticketed",
+      summary: `Booking ${HELD.reference} confirmed by the airline (record locator AFX7Y2).`,
+      data: JSON.stringify({ recordLocator: "AFX7Y2", issueRequested: false }),
+    });
+    expect(h.enqueue.mock.calls[0]?.[1]).toMatchObject({ data: { booking: { recordLocator: "AFX7Y2" } } });
+  });
+
+  it("[OBE-154] names no locator in the released event and e-mail when only the supplier's record is stored", async () => {
+    const h = releaseHarness(ticketed, ticketed);
+    const { trx } = recordsTrx([SUPPLIER_RECORD]);
+
+    await expect(h.recorder.releaseConfirmation(trx, { ...RELEASE, velexisSource: true })).resolves.toBe(
+      true,
+    );
+
+    expect(h.insertEvent.mock.calls[0]?.[1]).toMatchObject({
+      summary: `Booking ${HELD.reference} confirmed.`,
+      data: JSON.stringify({ recordLocator: null, issueRequested: false }),
+    });
+    expect(h.enqueue.mock.calls[0]?.[1]).toMatchObject({ data: { booking: { recordLocator: "" } } });
+    expect(JSON.stringify([h.insertEvent.mock.calls, h.enqueue.mock.calls])).not.toContain("ABC123");
+  });
+});
+
 describe("ticketingMessageOf with the held-back confirmation (OBE-143 step 5)", () => {
   it("[OBE-143] answers the finalising sentence while the confirmation is held back", () => {
     for (const status of ["pending", "in_progress", "issued", "failed", "manual_review"]) {

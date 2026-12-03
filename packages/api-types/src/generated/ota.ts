@@ -10047,9 +10047,9 @@ export interface components {
             customerId: string | null;
             /** @description Guest booking (accessed with X-Booking-Token). */
             isGuest: boolean;
-            /** @description Main Amadeus record locator (PNR), null while pending. It can stay null after pending too, so do not rely on a value. */
+            /** @description The main record locator; for a Velexis source it is the airline's own reference, or `null` while the airline has given none. Null while pending. It can stay null after pending too, so do not rely on a value. The supplier's order number is never the main locator. */
             recordLocator: string | null;
-            /** @description All associated records (Amadeus and airline locators — the airline one is used for online check-in). */
+            /** @description The booking's associated records, each with its `kind`: the booking system's record (`supplier`) and the airlines' own references (`airline`, the one online check-in uses). For a Velexis source only the airlines' references are listed, in customer and console scope. */
             recordLocators: components["schemas"]["BookingRecordLocator"][];
             /**
              * @description Itinerary shape.
@@ -10124,7 +10124,7 @@ export interface components {
             /** @description The supply id of the source the booking was ordered from: `sup_` and 16 characters (ADR-0030 items 14 and 15), in every scope. It is the id the row was written with: after a rotation an older row keeps its old id, which still names its source. Absent for a row stored without one; nothing is guessed. */
             supplyId?: string;
         };
-        /** @description An Amadeus associatedRecords entry (booking_associated_records). */
+        /** @description An associated record of the booking (booking_associated_records): the booking system's record or an airline's own reference, which `kind` tells apart. */
         BookingRecordLocator: {
             /** @description Record locator. */
             reference: string;
@@ -10136,6 +10136,11 @@ export interface components {
             creationDate?: string | null;
             /** @description The main record locator. */
             primary: boolean;
+            /**
+             * @description `airline` for an airline's own reference (the one online check-in uses), `supplier` for the booking system's record. For a Velexis source only `airline` records are listed. An answer without the member (from a server before it) is read by `originSystemCode` as before.
+             * @enum {string}
+             */
+            kind?: "airline" | "supplier";
         };
         /** @description One bound of a booking. */
         BookingItinerary: {
@@ -10354,7 +10359,7 @@ export interface components {
              * @enum {string}
              */
             timeframe: "upcoming" | "past" | "cancelled";
-            /** @description Main record locator. */
+            /** @description The main record locator; for a Velexis source it is the airline's own reference, or `null` while the airline has given none. */
             recordLocator: string | null;
             /**
              * @description Shape.
@@ -11169,7 +11174,7 @@ export interface components {
              * @enum {string}
              */
             environment: "test" | "live";
-            /** @description Main record locator (null while pending / failed). */
+            /** @description The main record locator; for a Velexis source it is the airline's own reference, or `null` while the airline has given none. Null while pending or failed. */
             recordLocator: string | null;
             /** @description Amadeus flight-order id. */
             amadeusOrderId: string | null;

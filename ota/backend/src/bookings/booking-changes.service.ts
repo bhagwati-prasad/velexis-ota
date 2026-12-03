@@ -48,7 +48,7 @@
 // The answer is the booking in customer scope (CustomerBookingsService.get) with its new `ETag`. Only the booking row
 // is locked (the lock order of OADR-0003 point 11 starts with the checkout, which this does not touch); the event and
 // outbox rows' foreign-key locks come after it.
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import type { Insertable, TenantDatabase } from "@velexis/db";
 import { AppError, isAppError, type FieldError, type OtaErrorCode } from "@velexis/errors";
@@ -69,6 +69,7 @@ import { BookingAccessContext } from "../common/auth/booking-access.guard";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
+import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { allowedActionsOf, type ActionReason, type BookingAction } from "./allowed-actions";
 import { createFailureKind } from "./booking-orchestrator.service";
@@ -83,6 +84,7 @@ import {
 import { CustomerBookingsService } from "./customer-bookings.service";
 import { eventActorOf, OrderRecorder, type Booking } from "./order-recorder";
 import { SPECIAL_REQUEST_SUBTYPE, VELEXIS_REMARK_SUBTYPE } from "./order-request.builder";
+import { velexisSourceOf, type SourcedBooking } from "./record-locators";
 import { supplierOrderColumnsOf, supplierOrderRefOf } from "./supplier-order";
 
 type Schemas = components["schemas"];
@@ -596,6 +598,13 @@ interface PreparedUpdate {
   readonly primaryEmail: string | null;
   /** The special requests sent that the order did not have; empty without remarks. */
   readonly remarks: readonly NewRemark[];
+  /** The booking's supplier, supply id and environment at T1: what OBE-148's helper reads after T1 (OBE-154). */
+  readonly source: SourcedBooking;
+  /**
+   * The booking's source is one Velexis supplies (OBE-154, record-locators.ts `velexisSourceOf`, asked between T1 and
+   * the PATCH): the `booking.updated` e-mail's record locator is then the airline's or none.
+   */
+  readonly velexisSource: boolean;
 }
 
 /** Why the order was read back after a failed PATCH (the events' `data.cause`). */
@@ -649,16 +658,24 @@ export class BookingChangesService {
     @InjectPinoLogger(BookingChangesService.name) private readonly logger: PinoLogger,
   ) {}
 
+  /** OBE-148's supply-id reads (OBE-154: the source of the `booking.updated` e-mail's record locator). */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
   /** bookings.update (see the file header); answers the booking in customer scope. */
   async update(bookingId: string, ifMatch: string, body: BookingUpdateRequest): Promise<Booking> {
     this.access.require(bookingId);
     refuseTravelerChanges(body);
     const tenant = this.tenants.require();
-    const prepared = await this.tx.run((trx) => this.prepare(trx, tenant, bookingId, ifMatch, body));
-    if (prepared === undefined) {
+    const found = await this.tx.run((trx) => this.prepare(trx, tenant, bookingId, ifMatch, body));
+    if (found === undefined) {
       // Nothing to change: every special request is in the order already.
       return await this.customerBookings.get(bookingId, { refresh: false });
     }
+    // OBE-154: OBE-148's helper with the row's supplier, after T1 and outside any tenant transaction.
+    const prepared: PreparedUpdate = {
+      ...found,
+      velexisSource: await velexisSourceOf(this.platform, tenant.tenantId, found.source),
+    };
     let reply;
     try {
       reply = await this.amadeus.patchFlightOrder(this.callContext(tenant, bookingId, prepared.office), {
@@ -706,7 +723,7 @@ export class BookingChangesService {
     bookingId: string,
     ifMatch: string,
     body: BookingUpdateRequest,
-  ): Promise<PreparedUpdate | undefined> {
+  ): Promise<Omit<PreparedUpdate, "velexisSource"> | undefined> {
     const booking = await this.bookings.booking(trx, bookingId, true);
     const details = await this.bookings.bookingDetails(trx, bookingId);
     if (booking === undefined || details === undefined || booking.environment !== tenant.environment) {
@@ -796,6 +813,11 @@ export class BookingChangesService {
       contacts,
       primaryEmail,
       remarks,
+      source: {
+        supplier: booking.supplier,
+        supplyId: booking.supplyId ?? null,
+        environment: booking.environment,
+      },
     };
   }
 
@@ -979,6 +1001,7 @@ export class BookingChangesService {
         contactsChanged: true,
         dedupePrefix: CONTACTS_UPDATED_DEDUPE,
         version,
+        velexisSource: prepared.velexisSource,
       });
     }
     return true;

@@ -22,6 +22,10 @@
 // any SQL) is logged and skipped: the change happened at Amadeus and is recorded all the same. `send` says which e-mails
 // were refused (`refused`), so console.bookings.patch can warn the staff member that nobody was told (lead decision (6)
 // of 2026-10-24, FIX-W29-OTA). Log lines carry ids only, never an address.
+//
+// The full e-mail's record locator is the booking's main locator (OBE-154, record-locators.ts `mainLocatorIn`): for a
+// Velexis source the airline's own reference, or none (the variable empty, the template prints no line), never the
+// supplier's record or order number. The caller tells the source (`velexisSource`), asked before its transaction.
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
@@ -30,6 +34,7 @@ import { InvalidNotificationError, OutboxService } from "../notifications/outbox
 import { storefrontUrl } from "../notifications/renderer";
 import type { TemplateKey } from "../notifications/templates/registry";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
+import { mainLocatorIn } from "./record-locators";
 import {
   BookingsRepository,
   type BookingRow,
@@ -80,6 +85,13 @@ export interface BookingUpdatedInput extends UpdatedBooking {
   readonly dedupePrefix: string;
   /** The booking's `version` after the change. */
   readonly version: number;
+  /**
+   * The booking's source is one Velexis supplies (OBE-148's helper, asked before the caller's transaction;
+   * bookings/record-locators.ts `velexisSourceById`): the e-mail's record locator is then the airline's or none.
+   * Left out: the OTA's own source (console.bookings.patch with `notifyCustomer`, whose service is outside OBE-154's
+   * files, leaves it out; the wave's report names that follow-up).
+   */
+  readonly velexisSource?: boolean | undefined;
 }
 
 /** Which e-mail of a change: the full one to the contact e-mail, or the notice to the previous address. */
@@ -180,6 +192,11 @@ export class BookingUpdatedEmails {
       dedupeKey: `${key}:new`,
       data: bookingUpdatedData({
         ...input,
+        // OBE-154: the helper's main locator (record-locators.ts); "" without one.
+        booking: {
+          ...input.booking,
+          recordLocator: await mainLocatorIn(trx, input.booking, input.velexisSource === true),
+        },
         bookingUrl: bookingPageUrl(input.tenantKey, this.baseDomain, input.booking.id),
       }),
     });

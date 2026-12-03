@@ -50,7 +50,7 @@
 // too since FIX-W30-OTA; the other way round, since FIX-W31-OTA both ticketing claims leave a booking alone while a
 // cancellation holds it (step 1: the job skips it, console.bookings.issue answers `409 BOOKING_NOT_MODIFIABLE` with
 // `details.reason = cancellation_pending`), so neither calls Flight Order Issue on an order being deleted.
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AppError } from "@velexis/errors";
 import { sql } from "@velexis/db";
@@ -67,6 +67,8 @@ import type { TemplateKey } from "../notifications/templates/registry";
 import { Money } from "../pricing/pricing.types";
 import { AMADEUS_SUPPLIER } from "../supply/readers";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
+import { PlatformCache } from "../tenancy/platform-cache";
+import { mainLocatorIn, velexisSourceOf } from "./record-locators";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { BookingsRepository, type BookingChildren } from "./bookings.repository";
 import { cancellationHoldOf, cancellationUndecidedOf } from "./cancellation-state";
@@ -108,6 +110,8 @@ const LOCALE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$/;
 export interface TicketingBookingRow extends SupplierOrderColumns {
   readonly id: string;
   readonly environment: string;
+  /** `bookings.supply_id` (OBE-147): with `supplier`, the source OBE-148's helper looks up (OBE-154). */
+  readonly supplyId?: string | null | undefined;
   readonly reference: string;
   readonly status: string;
   readonly customerId: string | null;
@@ -241,6 +245,7 @@ export class TicketingRepository {
         "bookings.status",
         "bookings.customer_id as customerId",
         "bookings.supplier as supplier",
+        "bookings.supply_id as supplyId",
         "bookings.supplier_order_ref as supplierOrderRef",
         "bookings.amadeus_order_id as amadeusOrderId",
         "bookings.record_locator as recordLocator",
@@ -336,6 +341,11 @@ interface Claim {
   /** Why this attempt may not issue (it only re-reads the order); `undefined` when it may. */
   readonly refusal: TicketingStop | undefined;
   readonly environment: "test" | "live";
+  /**
+   * The booking's source is one Velexis supplies, told after the claim's transaction (OBE-154): the e-mails and the
+   * staff alert hold the airline's record locator, or none (record-locators.ts).
+   */
+  readonly velexisSource: boolean;
 }
 
 /** A failed attempt, as the result step records it. */
@@ -409,6 +419,11 @@ export interface IssuedTicketsEvent {
   readonly now: Date;
   /** Queue the traveller's `booking.ticketed` e-mail (default); the e-ticket receipts are queued in every case. */
   readonly notifyCustomer?: boolean;
+  /**
+   * The booking's source is one Velexis supplies, told before the caller's transaction (OBE-154; OrderRecorder.event).
+   * Left out: the OTA's own source.
+   */
+  readonly velexisSource?: boolean | undefined;
 }
 
 /**
@@ -457,6 +472,7 @@ export async function recordIssuedTickets(
     requestId: event.requestId,
     now,
     ...(event.notifyCustomer === false ? { notifyCustomer: false } : {}),
+    velexisSource: event.velexisSource,
   });
   return { status: state.status, ticketingStatus: state.ticketingStatus };
 }
@@ -495,17 +511,25 @@ export class TicketingService {
     this.adminUrl = config.get("PUBLIC_OTA_ADMIN_URL", { infer: true });
   }
 
+  /** The platform reads OBE-148's helper looks the booking's source up in (OBE-154), after the claim's transaction. */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
   /**
    * One attempt for the booking `bookingId` of `tenant`, in the tenant's job context; `requestId` names the job in the
    * Amadeus calls and the events. Amadeus failures are recorded, never thrown; a database error is thrown (the job
    * fails and BullMQ retries it; a claim it left behind is abandoned after 5 minutes).
    */
   async attempt(tenant: PlatformTenant, bookingId: string, requestId: string): Promise<TicketingOutcome> {
-    const claim = await this.claim(tenant, bookingId);
-    if (typeof claim === "string") {
-      this.logger.debug({ bookingId, reason: claim }, "bookings.ticketing_skipped");
-      return { outcome: "skipped", reason: claim };
+    const claimed = await this.claim(tenant, bookingId);
+    if (typeof claimed === "string") {
+      this.logger.debug({ bookingId, reason: claimed }, "bookings.ticketing_skipped");
+      return { outcome: "skipped", reason: claimed };
     }
+    // OBE-154: the booking's source, after the claim's transaction and before the calls (record-locators.ts).
+    const claim: Claim = {
+      ...claimed,
+      velexisSource: await velexisSourceOf(this.platform, tenant.id, claimed.booking),
+    };
     const context: AmadeusCallContext = {
       tenantId: tenant.id,
       environment: claim.environment,
@@ -585,7 +609,10 @@ export class TicketingService {
 
   // ---- Step 1: the claim -------------------------------------------------------------------------------------------
 
-  private async claim(tenant: PlatformTenant, bookingId: string): Promise<Claim | TicketingSkip> {
+  private async claim(
+    tenant: PlatformTenant,
+    bookingId: string,
+  ): Promise<Omit<Claim, "velexisSource"> | TicketingSkip> {
     return await this.tx.run(async (trx) => {
       const now = this.clock.now();
       const row = await this.repository.lock(trx, bookingId, { skipLocked: true });
@@ -730,6 +757,7 @@ export class TicketingService {
         supplierRequestId,
         requestId,
         now,
+        velexisSource: claim.velexisSource,
       });
       return true;
     });
@@ -805,7 +833,7 @@ export class TicketingService {
           // One millisecond after the failure it follows: the timeline orders by time, then by the random id.
           now: new Date(now.getTime() + 1),
         });
-        await this.giveUpAlerts(trx, tenant, current, {
+        await this.giveUpAlerts(trx, tenant, current, claim.velexisSource, {
           code: failure.code,
           message: `The automatic issuance stopped: ${STOP_TEXT[next.reason]}. Issue the tickets or cancel the booking from the console.`,
           attempts: claim.attempts,
@@ -854,10 +882,13 @@ export class TicketingService {
     trx: TenantTransaction,
     tenant: PlatformTenant,
     booking: TicketingBookingRow,
+    velexisSource: boolean,
     failure: { readonly code: string; readonly message: string; readonly attempts: number },
   ): Promise<void> {
     const settings = await this.bookings.settings(trx);
     const children = await this.bookings.children(trx, booking.id);
+    // OBE-154: the helper's main locator, "" without one (record-locators.ts).
+    const recordLocator = (await mainLocatorIn(trx, booking, velexisSource)) ?? "";
     const consoleUrl = new URL(
       `bookings/${booking.id}`,
       this.adminUrl.endsWith("/") ? this.adminUrl : `${this.adminUrl}/`,
@@ -868,7 +899,7 @@ export class TicketingService {
       bookingId: booking.id,
       dedupeKey: `staff.ticketing_failed:${booking.id}`,
       data: {
-        booking: { reference: booking.reference, recordLocator: booking.recordLocator ?? "", consoleUrl },
+        booking: { reference: booking.reference, recordLocator, consoleUrl },
         failure: { code: failure.code, message: failure.message, attempts: failure.attempts },
       },
     });
@@ -884,7 +915,7 @@ export class TicketingService {
       customerId: booking.customerId,
       bookingId: booking.id,
       dedupeKey: `booking.ticketing_delayed:${booking.id}`,
-      data: { booking: this.travellerBooking(tenant, booking, children, primary) },
+      data: { booking: this.travellerBooking(tenant, booking, recordLocator, children, primary) },
     });
   }
 
@@ -892,12 +923,13 @@ export class TicketingService {
   private travellerBooking(
     tenant: PlatformTenant,
     booking: TicketingBookingRow,
+    recordLocator: string,
     children: BookingChildren,
     primary: BookingChildren["contacts"][number] | undefined,
   ): Record<string, unknown> {
     return {
       reference: booking.reference,
-      recordLocator: booking.recordLocator ?? "",
+      recordLocator,
       url: `${storefrontUrl(tenant.key, this.baseDomain)}/booking.html?id=${booking.id}`,
       total: { amount: booking.totalAmount, currency: booking.currency },
       contact: { firstName: primary?.firstName ?? "", lastName: primary?.lastName ?? "" },

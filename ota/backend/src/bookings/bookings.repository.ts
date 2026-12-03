@@ -307,6 +307,8 @@ export interface BookingListRow {
   readonly reference: string;
   readonly status: string;
   readonly recordLocator: string | null;
+  /** `bookings.supplier`: with `supplyId`, the row's source for OBE-148's helper (OBE-154, record-locators.ts). */
+  readonly supplier: string;
   readonly tripType: string | null;
   readonly originIata: string | null;
   readonly destinationIata: string | null;
@@ -439,6 +441,8 @@ export interface BookingDocumentRow {
 export interface RefreshClaimRow {
   readonly status: string;
   readonly supplier: string;
+  /** `bookings.supply_id`: with `supplier`, the source OBE-148's helper looks up after the claim (OBE-154). */
+  readonly supplyId: string | null;
   readonly supplierOrderRef: string | null;
   readonly amadeusOrderId: string | null;
   readonly ownerOfficeId: string | null;
@@ -991,6 +995,7 @@ export class BookingsRepository {
       "b.reference as reference",
       "b.status as status",
       "b.record_locator as recordLocator",
+      "b.supplier as supplier",
       "b.trip_type as tripType",
       "b.first_departure_at as firstDepartureAt",
       "b.last_arrival_at as lastArrivalAt",
@@ -1272,6 +1277,7 @@ export class BookingsRepository {
       .select([
         "b.status as status",
         "b.supplier as supplier",
+        "b.supply_id as supplyId",
         "b.supplier_order_ref as supplierOrderRef",
         "b.amadeus_order_id as amadeusOrderId",
         "b.owner_office_id as ownerOfficeId",

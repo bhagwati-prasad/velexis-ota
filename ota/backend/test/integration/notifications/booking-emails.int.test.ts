@@ -54,6 +54,7 @@ import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { BookingUpdatedEmails } from "../../../src/bookings/booking-updated-emails";
 import { BookingsRepository } from "../../../src/bookings/bookings.repository";
 import { OrderRecorder, readCreatedOrder, type CreatedOrder } from "../../../src/bookings/order-recorder";
+import { velexisSourceOf } from "../../../src/bookings/record-locators";
 import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
 import {
   ticketingJob,
@@ -366,7 +367,11 @@ function checkoutRows(traveller: string): {
  * The record step of `order` on the pending booking, in the worker (see the file header): `confirmed`, the issuance
  * asked for and not done (the next attempt is the ticketing job's), the outbox `booking.confirmed`, the itinerary asked.
  */
-async function recordOrder(booking: FlowBooking, order: CreatedOrder): Promise<void> {
+async function recordOrder(
+  booking: FlowBooking,
+  order: CreatedOrder,
+  options: { readonly velexisSource?: boolean } = {},
+): Promise<void> {
   const rows = checkoutRows(booking.traveller);
   await inWorker(booking.key, async (trx) => {
     const repository = app.get(BookingsRepository, { strict: false });
@@ -392,6 +397,8 @@ async function recordOrder(booking: FlowBooking, order: CreatedOrder): Promise<v
       requestId: `obe055-record-${randomBytes(4).toString("hex")}`,
       supplierRequestId: null,
       now: new Date(),
+      // OBE-154: the booking's source as the orchestrator tells it before the record step's transaction.
+      ...(options.velexisSource === undefined ? {} : { velexisSource: options.velexisSource }),
     });
   });
 }
@@ -972,5 +979,152 @@ describe("[OBE-055 AC3] staff alerts", () => {
     for (const address of addresses) {
       expect(text).not.toContain(address);
     }
+  });
+});
+
+describe("[OBE-154] the e-mails of a booking of a Velexis source name the airline's reference or none", () => {
+  /**
+   * A booking of alpha's Velexis source (the Velexis Amadeus account's source, through X-075's builders above): its
+   * order as the stub made it, the supplier's record first, and, for `airline`, the airline's own reference stored as
+   * an airline record of its own (OBE-174, OBE-181). Recorded with the source OBE-148's helper tells after the platform
+   * rows, then ticketed by the ticketing job, which tells the source itself.
+   */
+  interface VelexisFlow {
+    readonly booking: FlowBooking;
+    /** The supplier's record (`bookings.record_locator`) and order number (`supplier_order_ref`). */
+    readonly supplierRecord: string;
+    readonly supplierOrderRef: string;
+    readonly airlineRecord: string | null;
+    readonly confirmation: MailpitMessage;
+    readonly eTickets: MailpitMessage;
+  }
+
+  async function velexisSupplyId(): Promise<string> {
+    const row = await migrator
+      .selectFrom("platform.supplier_connections as c")
+      .innerJoin("platform.supply_sources as s", "s.id", "c.supply_source_id")
+      .innerJoin("platform.supply_source_ids as i", "i.supply_source_id", "s.id")
+      .select("i.supply_id as supplyId")
+      .where("c.tenant_id", "=", tenants.alpha.id)
+      .where("c.environment", "=", "test")
+      .where("s.credential_source", "=", "velexis")
+      .where("i.retired_at", "is", null)
+      .executeTakeFirstOrThrow();
+    return row.supplyId;
+  }
+
+  async function velexisFlow(airline: boolean): Promise<VelexisFlow> {
+    const traveller = uniqueEmail(airline ? "obe154-airline" : "obe154-no-airline");
+    addresses.push(traveller);
+    const created = await createOrder("alpha");
+    const supplierRecord = created.records[0]?.reference ?? "";
+    const airlineRecord = airline ? `AF${randomBytes(2).toString("hex").toUpperCase()}` : null;
+    const order: CreatedOrder =
+      airlineRecord === null
+        ? created
+        : {
+            ...created,
+            records: [
+              ...created.records,
+              { reference: airlineRecord, originSystemCode: "AF", creationDate: null, flightOfferId: null },
+            ],
+          };
+    const booking = await insertPendingBooking("alpha", traveller);
+    const supplyId = await velexisSupplyId();
+    await tx("alpha", (trx) =>
+      trx
+        .updateTable("bookings")
+        .set({ supplier: "amadeus", supply_id: supplyId })
+        .where("id", "=", booking.id)
+        .execute(),
+    );
+    // The source as the orchestrator reads it, after the platform rows and outside any tenant transaction.
+    const velexisSource = await velexisSourceOf(app.get(PlatformCache, { strict: false }), tenants.alpha.id, {
+      supplier: "amadeus",
+      supplyId,
+      environment: "test",
+    });
+    expect(velexisSource).toBe(true);
+    await recordOrder(booking, order, { velexisSource });
+    const confirmation = await waitForMessage({
+      to: traveller,
+      subject: /is confirmed$/,
+      timeoutMs: MAIL_WAIT_MS,
+    });
+    expect(await issueTickets(booking)).toMatchObject({ outcome: "ticketed" });
+    const eTickets = await waitForMessage({
+      to: traveller,
+      subject: /^Your e-tickets for booking /,
+      timeoutMs: MAIL_WAIT_MS,
+    });
+    return { booking, supplierRecord, supplierOrderRef: created.id, airlineRecord, confirmation, eTickets };
+  }
+
+  /** What no e-mail of a Velexis source may hold: the supplier's record or order number, `null` or `undefined`. */
+  function expectNoSupplierLocator(flow: VelexisFlow, message: MailpitMessage): void {
+    expect(flow.supplierRecord).toMatch(/^[A-Z0-9]{5,8}$/);
+    for (const part of [message.Text, message.HTML]) {
+      expect(part).not.toContain(flow.supplierRecord);
+      expect(part).not.toContain(flow.supplierOrderRef);
+      expect(part).not.toMatch(/\bnull\b|\bundefined\b/);
+    }
+  }
+
+  async function createdEventOf(flow: VelexisFlow) {
+    return await tx("alpha", (trx) =>
+      trx
+        .selectFrom("booking_events")
+        .select(["summary", "data"])
+        .where("booking_id", "=", flow.booking.id)
+        .where("type", "=", "booking.created")
+        .executeTakeFirstOrThrow(),
+    );
+  }
+
+  describe("with an airline record", () => {
+    let flow: VelexisFlow;
+
+    beforeAll(async () => {
+      flow = await velexisFlow(true);
+    }, SCENARIO_TIMEOUT_MS);
+
+    it("[OBE-154 AC3] the confirmation and the e-ticket e-mail name the airline's reference, never the supplier's", () => {
+      for (const message of [flow.confirmation, flow.eTickets]) {
+        expect(message.Text).toContain(`Airline reference: ${flow.airlineRecord ?? ""}`);
+        expect(message.HTML).toContain(flow.airlineRecord ?? "");
+        expectNoSupplierLocator(flow, message);
+      }
+    });
+
+    it("[OBE-154 step 4] the booking.created event holds the airline's reference", async () => {
+      const event = await createdEventOf(flow);
+      expect(event.data).toMatchObject({ recordLocator: flow.airlineRecord });
+      expect(event.summary).toContain(flow.airlineRecord ?? "");
+      expect(event.summary).not.toContain(flow.supplierRecord);
+    });
+  });
+
+  describe("without an airline record", () => {
+    let flow: VelexisFlow;
+
+    beforeAll(async () => {
+      flow = await velexisFlow(false);
+    }, SCENARIO_TIMEOUT_MS);
+
+    it("[OBE-154 AC3] the confirmation and the e-ticket e-mail have no airline reference line and no supplier locator", () => {
+      for (const message of [flow.confirmation, flow.eTickets]) {
+        expect(message.Text).toContain(`Booking reference: ${flow.booking.reference}`);
+        expect(message.Text).not.toContain("Airline reference");
+        expect(message.HTML).not.toContain("Airline reference");
+        expectNoSupplierLocator(flow, message);
+      }
+    });
+
+    it("[OBE-154 step 4] the booking.created event holds no record locator", async () => {
+      const event = await createdEventOf(flow);
+      expect(event.data).toMatchObject({ recordLocator: null });
+      expect(event.summary).not.toContain(flow.supplierRecord);
+      expect(event.summary).not.toMatch(/\bnull\b|\bundefined\b/);
+    });
   });
 });

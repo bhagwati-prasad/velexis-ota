@@ -41,6 +41,9 @@
 // `SupplyDraft`, shopping/velexis-supply.ts), once OBE-148's helper has told whether the booking's source is Velexis's:
 // then `amadeus` is null, the fare rules have no `amadeus` member and the refresh's supplier warnings are left out
 // (ours, the order not found, stay).
+// 2026-12-03 (OBE-154): bookings.list builds its page after the transaction too, so each card's `recordLocator`
+// follows its source: for a Velexis source the airline's reference or `null` (record-locators.ts); bookings.get's
+// `recordLocators` list the airline's records only for such a source (order-recorder.ts `toBooking`).
 import { Inject, Injectable } from "@nestjs/common";
 import type { operations } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -92,6 +95,7 @@ import { BookingTravelerDocuments, type Booking, type Warning } from "./order-re
 import type { TicketingPolicy } from "./order-request.builder";
 import { supplierOrderColumnsOf } from "./supplier-order";
 import { finishDraft, type SupplyDraft } from "../shopping/velexis-supply";
+import { storedLocatorsOf } from "./record-locators";
 
 // The refresh's outcomes, its query and the `ORDER_NOT_FOUND` code moved to booking-sync.service.ts with the refresh
 // (FIX-W27-SYNC); they are still read from here.
@@ -186,7 +190,7 @@ export class CustomerBookingsService {
     });
     const after = query.cursor === undefined ? undefined : decodeListCursor(query.cursor, fingerprint);
     const now = this.clock.now();
-    return await this.tx.run(async (trx) => {
+    const draft = await this.tx.run(async (trx): Promise<SupplyDraft<Page<BookingSummary>>> => {
       const rows = await this.repository.customerBookings(trx, {
         environment: tenant.environment,
         customerId: customer.customerId,
@@ -214,20 +218,28 @@ export class CustomerBookingsService {
         trx,
         page.map((row) => row.currency),
       );
+      // OBE-154: each booking's records, so the main locator follows its source once the helper told it.
+      const locators = await storedLocatorsOf(trx, ids);
       return {
-        data: page.map((row) =>
-          toBookingSummary({
-            row,
-            segments: segments.filter((segment) => segment.bookingId === row.id),
-            lead: leads.get(row.id),
-            cityName: row.destinationIata === null ? undefined : cities.get(row.destinationIata),
-            minorUnits: units.get(row.currency) ?? 2,
-            now,
-          }),
-        ),
-        page: info,
+        rows: page,
+        finish: (supply) => ({
+          data: page.map((row) =>
+            toBookingSummary({
+              row,
+              segments: segments.filter((segment) => segment.bookingId === row.id),
+              lead: leads.get(row.id),
+              cityName: row.destinationIata === null ? undefined : cities.get(row.destinationIata),
+              minorUnits: units.get(row.currency) ?? 2,
+              now,
+              velexisSource: supply.isVelexis(row),
+              locators: locators.get(row.id),
+            }),
+          ),
+          page: info,
+        }),
       };
     });
+    return await this.finish(draft);
   }
 
   // ---- bookings.get ------------------------------------------------------------------------------------------------

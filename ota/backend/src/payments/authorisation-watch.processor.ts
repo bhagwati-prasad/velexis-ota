@@ -13,6 +13,9 @@
 // the next run finds it).
 // The alert's outbox row references the payment's booking, so the bookings are locked (`FOR KEY SHARE`) before the
 // payments: the lock order of a transaction that locks a booking and its payment (OADR-0003 point 11).
+// Since OBE-154 the candidates are read in a transaction of their own, then their bookings' sources (OBE-148's helper,
+// never inside a tenant transaction), then the transaction above locks and alerts them: the alert names the booking's
+// main record locator, for a Velexis source the airline's or none (bookings/record-locators.ts).
 // The time comes from `Clock`. The job logs counts only.
 import { Injectable } from "@nestjs/common";
 import { sql } from "@velexis/db";
@@ -23,7 +26,7 @@ import { IdGenerator } from "../common/ids";
 import { TenantJob, type TenantJobHandler, type TenantJobOutcome } from "../jobs/fan-out";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
-import { PaymentAlerts } from "./payments.processor";
+import { PaymentAlerts, sourcedAlert } from "./payments.processor";
 import { PaymentsRepository } from "./payments.repository";
 
 /** The schedule and job name (jobs/schedulers.ts). */
@@ -62,39 +65,65 @@ export interface DueAuthorisations {
   readonly full: boolean;
 }
 
+/** A candidate of the watch, read without a lock (`dueCandidates`): a payment and its booking. */
+export interface DueCandidate {
+  readonly id: string;
+  readonly bookingId: string | null;
+}
+
+/** `coalesce(authorized_at, created_at)` of a payment `p`. */
+const authorizedAtOf = sql<Date>`coalesce(p.authorized_at, p.created_at)`;
+
+/** The authorised, uncaptured Stripe payments authorised at `cutoff` or before and not alerted yet, oldest first. */
+function dueQuery(trx: TenantTransaction, cutoff: Date) {
+  return trx
+    .selectFrom("payments as p")
+    .where("p.provider", "=", "stripe")
+    .where("p.status", "=", "authorized")
+    .where(sql<boolean>`p.amount_captured = 0`)
+    .where(sql<boolean>`${authorizedAtOf} <= ${cutoff}`)
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom("payment_events as e")
+            .select(sql<number>`1`.as("alerted"))
+            .whereRef("e.payment_id", "=", "p.id")
+            .where("e.type", "=", AUTHORISATION_EXPIRING_EVENT),
+        ),
+      ),
+    )
+    .orderBy(authorizedAtOf)
+    .orderBy("p.id");
+}
+
 /**
- * At most `limit` authorised, uncaptured Stripe payments of the transaction's tenant authorised at `cutoff` or before
- * and not alerted yet, oldest first, locked `FOR UPDATE SKIP LOCKED`. Their bookings are locked first (`FOR KEY
- * SHARE`, `lockBookings`; see the file header): the candidates are read without a lock, their bookings locked, then
- * the payments locked and checked again; a payment another job holds is skipped.
+ * At most `limit` candidates of the watch of the transaction's tenant (`dueQuery`), read without a lock. Since OBE-154
+ * in a transaction of their own, before the one that locks and alerts them (`dueAuthorisations`): their bookings'
+ * sources are read between the two, as the platform is never read inside a tenant transaction.
+ */
+export async function dueCandidates(
+  trx: TenantTransaction,
+  cutoff: Date,
+  limit: number,
+): Promise<DueCandidate[]> {
+  return await dueQuery(trx, cutoff)
+    .select(["p.id as id", "p.booking_id as bookingId"])
+    .limit(limit)
+    .execute();
+}
+
+/**
+ * The `candidates` (`dueCandidates`, at most `limit`) still due, locked `FOR UPDATE SKIP LOCKED`. Their bookings are
+ * locked first (`FOR KEY SHARE`, `lockBookings`; see the file header): the payments are then locked and checked again;
+ * a payment another job holds is skipped.
  */
 export async function dueAuthorisations(
   trx: TenantTransaction,
   payments: Pick<PaymentsRepository, "lockBookings">,
   cutoff: Date,
+  candidates: readonly DueCandidate[],
   limit: number,
 ): Promise<DueAuthorisations> {
-  const authorizedAt = sql<Date>`coalesce(p.authorized_at, p.created_at)`;
-  const due = () =>
-    trx
-      .selectFrom("payments as p")
-      .where("p.provider", "=", "stripe")
-      .where("p.status", "=", "authorized")
-      .where(sql<boolean>`p.amount_captured = 0`)
-      .where(sql<boolean>`${authorizedAt} <= ${cutoff}`)
-      .where(({ not, exists, selectFrom }) =>
-        not(
-          exists(
-            selectFrom("payment_events as e")
-              .select(sql<number>`1`.as("alerted"))
-              .whereRef("e.payment_id", "=", "p.id")
-              .where("e.type", "=", AUTHORISATION_EXPIRING_EVENT),
-          ),
-        ),
-      )
-      .orderBy(authorizedAt)
-      .orderBy("p.id");
-  const candidates = await due().select(["p.id as id", "p.booking_id as bookingId"]).limit(limit).execute();
   if (candidates.length === 0) {
     return { payments: [], full: false };
   }
@@ -103,14 +132,14 @@ export async function dueAuthorisations(
     candidates.flatMap((candidate) => (candidate.bookingId === null ? [] : [candidate.bookingId])),
     "key share",
   );
-  const locked = await due()
+  const locked = await dueQuery(trx, cutoff)
     .select([
       "p.id as id",
       "p.environment as environment",
       "p.booking_id as bookingId",
       sql<string>`p.currency::text`.as("currency"),
       sql<string>`p.amount_authorized::text`.as("amountAuthorized"),
-      authorizedAt.as("authorizedAt"),
+      authorizedAtOf.as("authorizedAt"),
     ])
     .where(
       "p.id",
@@ -156,8 +185,14 @@ export class AuthorisationWatchProcessor implements TenantJobHandler {
   async run(tenant: PlatformTenant, job: Job): Promise<TenantJobOutcome> {
     const now = this.clock.now();
     const cutoff = new Date(now.getTime() - AUTHORISATION_WATCH_AGE_MS);
+    const candidates = await this.tx.run((trx) => dueCandidates(trx, cutoff, AUTHORISATION_WATCH_BATCH));
+    if (candidates.length === 0) {
+      return { more: false, counts: { payments: 0, alerts: 0 } };
+    }
+    // The sources of the candidates' bookings (OBE-154): the alerts name each source's main record locator.
+    const sources = await this.alerts.sourcesOf(candidates.map((candidate) => candidate.bookingId));
     const { counts, full } = await this.tx.run(async (trx) => {
-      const due = await dueAuthorisations(trx, this.payments, cutoff, AUTHORISATION_WATCH_BATCH);
+      const due = await dueAuthorisations(trx, this.payments, cutoff, candidates, AUTHORISATION_WATCH_BATCH);
       let alerts = 0;
       for (const payment of due.payments) {
         await this.payments.insertEvent(trx, {
@@ -174,10 +209,17 @@ export class AuthorisationWatchProcessor implements TenantJobHandler {
           created_at: now,
           updated_at: now,
         });
-        const queued = await this.alerts.send(trx, payment, {
-          dedupeKey: `staff.authorisation_watch:${payment.id}`,
-          reason: authorisationAlertReason(payment),
-        });
+        const queued = await this.alerts.send(
+          trx,
+          payment,
+          sourcedAlert(
+            {
+              dedupeKey: `staff.authorisation_watch:${payment.id}`,
+              reason: authorisationAlertReason(payment),
+            },
+            sources.isVelexis(payment.bookingId),
+          ),
+        );
         alerts += queued ? 1 : 0;
       }
       const found: AuthorisationWatchCounts = { payments: due.payments.length, alerts };

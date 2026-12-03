@@ -151,6 +151,17 @@ function report(error) {
 /** @param {unknown} value */
 const list = (value) => (Array.isArray(value) ? value : []);
 
+/**
+ * Whether a record of `booking.recordLocators` is an airline's own reference, the one shown for online check-in
+ * (OBE-154): by its `kind` (`airline`) when the answer tells it, else, for an answer without `kind`, every record but
+ * the Amadeus booking system's (`1A`), as before. A Velexis source lists airline records only.
+ * @param {{ reference?: unknown, originSystemCode?: unknown, kind?: unknown } | null | undefined} locator
+ * @returns {boolean}
+ */
+export const isAirlineRecord = (locator) =>
+  typeof locator?.reference === "string" &&
+  (typeof locator.kind === "string" ? locator.kind === "airline" : locator.originSystemCode !== "1A");
+
 /** @param {unknown} value */
 const text = (value) => (typeof value === "string" ? value.trim() : "");
 
@@ -855,7 +866,7 @@ export function start(context, env = {}) {
     el.status.textContent = hasString(`bookingStatus.${code}`) ? t(`bookingStatus.${code}`) : code;
     el.reference.textContent = booking.reference;
     const references = list(booking.recordLocators)
-      .filter((locator) => typeof locator?.reference === "string" && locator.originSystemCode !== "1A")
+      .filter(isAirlineRecord)
       .map((locator) => t("confirmation.airlineReference", locator));
     el.airlineReferences.textContent =
       references.length > 0 ? t("confirmation.airlineReferences", { references: references.join(", ") }) : "";

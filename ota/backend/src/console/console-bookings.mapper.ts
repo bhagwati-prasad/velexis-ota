@@ -68,6 +68,7 @@ import type {
 } from "./console-bookings.repository";
 import { sortOf } from "./console-bookings.repository";
 import { hasSupplierOrder, type SupplierOrderColumns } from "../bookings/supplier-order";
+import { summaryLocatorOf, type StoredLocators } from "../bookings/record-locators";
 
 type Schemas = components["schemas"];
 export type ConsoleBookingSummary = Schemas["ConsoleBookingSummary"];
@@ -248,11 +249,24 @@ function customerRefOf(row: {
 
 // ---- console.bookings.list -----------------------------------------------------------------------------------------
 
-/** A row of console.bookings.list. */
+/**
+ * What the main locator of a console list row follows (OBE-154): the booking's source as OBE-148's helper told it after
+ * the transaction, and its records read in it (record-locators.ts `storedLocatorsOf`).
+ */
+export interface ConsoleSummarySource {
+  readonly velexisSource: boolean;
+  readonly locators: StoredLocators | undefined;
+}
+
+/**
+ * A row of console.bookings.list. Without `source` the row's own main locator is answered, as before OBE-154; with it,
+ * a Velexis source answers the airline's reference or `null` (record-locators.ts `summaryLocatorOf`).
+ */
 export function toConsoleBookingSummary(
   row: ConsoleBookingListRow,
   minorUnits: number,
   now: Date,
+  source?: ConsoleSummarySource,
 ): ConsoleBookingSummary {
   const customer = customerRefOf(row);
   return {
@@ -261,7 +275,7 @@ export function toConsoleBookingSummary(
     status: row.status as ConsoleBookingSummary["status"],
     channel: row.channel as ConsoleBookingSummary["channel"],
     environment: row.environment as ConsoleBookingSummary["environment"],
-    recordLocator: row.recordLocator,
+    recordLocator: summaryLocatorOf(row, source?.velexisSource === true, source?.locators),
     amadeusOrderId: row.amadeusOrderId,
     customer,
     isGuest: row.customerId === null,

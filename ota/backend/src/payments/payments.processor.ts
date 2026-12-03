@@ -91,6 +91,7 @@ import { AppError } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import { UnrecoverableError, type Job } from "bullmq";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
+import { velexisSourcesOf, type BookingSources } from "../bookings/record-locators";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import { OTA_QUEUE, otaWorkerOptions } from "../common/queues/queue-names";
@@ -99,6 +100,7 @@ import { jobTenant } from "../jobs/fan-out";
 import { InvalidNotificationError } from "../notifications/outbox.service";
 import { StaffRecipients } from "../notifications/staff-recipients";
 import { Money } from "../pricing/pricing.types";
+import type { SupplyIdReads } from "../supply/registry/supply-label";
 import { PlatformCache } from "../tenancy/platform-cache";
 import type { TenantStatus } from "../tenancy/platform-read.types";
 import { TenantContext } from "../tenancy/tenant-context";
@@ -535,6 +537,37 @@ export interface PaymentAlert {
   readonly dedupeKey: string;
   /** What happened and what staff should do: ids, amounts and codes, never card data or a Stripe message. */
   readonly reason: string;
+  /**
+   * The payment's booking has a Velexis source (OBE-154; `PaymentAlerts.sourceOf`, read before the alert's
+   * transaction): the alert names the airline's record locator or none, never the supplier's. Absent: the OTA's own.
+   */
+  readonly velexisSource?: boolean | undefined;
+}
+
+/** `alert`, with `velexisSource` only for a Velexis source (an alert about the OTA's own source is as before). */
+export const sourcedAlert = (alert: PaymentAlert, velexisSource: boolean): PaymentAlert =>
+  velexisSource ? { ...alert, velexisSource } : alert;
+
+/**
+ * The sources of the bookings of payment alerts (OBE-154, `velexisSourcesOf` of record-locators.ts), read before the
+ * transaction that sends them, never inside it. Proposed (lead), made after the owner's go for wave 80 and named in the
+ * wave's report, where the owner may change it: a platform or tenant database that cannot be read now answers every
+ * booking as a Velexis source (logged `payments.alert_source_unread`), so the alert is still sent, without a supplier's
+ * record locator, and no money job waits for the platform.
+ */
+export async function alertSourcesOf(
+  tx: Pick<TenantTx, "run">,
+  reads: SupplyIdReads,
+  tenantId: string,
+  bookingIds: readonly (string | null)[],
+  logger: Pick<PinoLogger, "warn">,
+): Promise<BookingSources> {
+  try {
+    return await velexisSourcesOf(tx, reads, tenantId, bookingIds);
+  } catch {
+    logger.warn({ bookings: bookingIds.length }, "payments.alert_source_unread");
+    return { isVelexis: (bookingId) => bookingId !== null };
+  }
 }
 
 /**
@@ -544,6 +577,11 @@ export interface PaymentAlert {
  */
 @Injectable()
 export class PaymentAlerts {
+  /** The transaction, platform reads and job tenant the alerts' sources are read with (OBE-154), before `send`. */
+  @Inject(TenantTx) private readonly tx!: TenantTx;
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+  @Inject(TenantContext) private readonly tenants!: TenantContext;
+
   constructor(
     private readonly payments: PaymentsRepository,
     private readonly staffRecipients: StaffRecipients,
@@ -551,13 +589,43 @@ export class PaymentAlerts {
     @InjectPinoLogger(PaymentAlerts.name) private readonly logger: PinoLogger,
   ) {}
 
+  /** The sources of the bookings of alerts to send (`alertSourcesOf`), before the transaction that sends them. */
+  async sourcesOf(bookingIds: readonly (string | null)[]): Promise<BookingSources> {
+    return await alertSourcesOf(
+      this.tx,
+      this.platform,
+      this.tenants.require().tenantId,
+      bookingIds,
+      this.logger,
+    );
+  }
+
+  /** Whether the booking of an alert to send has a Velexis source (`sourcesOf`), before the alert's transaction. */
+  async sourceOf(bookingId: string | null): Promise<boolean> {
+    return bookingId === null ? false : (await this.sourcesOf([bookingId])).isVelexis(bookingId);
+  }
+
+  /** `sourceOf` the booking of the refund `refundId`'s payment, read in a short transaction of its own. */
+  async sourceOfRefund(refundId: string): Promise<boolean> {
+    const row = await this.tx.run(
+      async (trx) =>
+        await trx
+          .selectFrom("refunds as r")
+          .innerJoin("payments as p", "p.id", "r.payment_id")
+          .select("p.booking_id as bookingId")
+          .where("r.id", "=", refundId)
+          .executeTakeFirst(),
+    );
+    return await this.sourceOf(row?.bookingId ?? null);
+  }
+
   /** Queues the alert in `trx`; answers whether a new e-mail was queued (`false` for a repeated dedupe key). */
   async send(
     trx: TenantTransaction,
     payment: Pick<PaymentRow, "id" | "bookingId">,
     alert: PaymentAlert,
   ): Promise<boolean> {
-    const facts = await this.payments.alertFacts(trx, payment.bookingId);
+    const facts = await this.payments.alertFacts(trx, payment.bookingId, alert.velexisSource ?? false);
     const adminUrl = this.config.get("PUBLIC_OTA_ADMIN_URL");
     const consolePath =
       payment.bookingId === null ? `payments/${payment.id}` : `bookings/${payment.bookingId}`;
@@ -746,18 +814,27 @@ export class PaymentJobsHandler {
     }
     if (payment.status !== "authorized") {
       // The authorisation is gone (cancelled, expired): nothing can be captured any more.
+      const velexisSource = await this.alerts.sourceOf(payment.bookingId);
       await this.tx.run((trx) =>
-        this.alerts.send(trx, payment, {
-          dedupeKey: `staff.payment:${payment.id}:capture_retry_failed`,
-          reason:
-            cancellation === undefined
-              ? `The card payment ${payment.id} (${payment.amount} ${payment.currency}) could not be captured: its ` +
-                `authorisation is ${payment.status} at Stripe, so the booking is not paid. Contact the customer or ` +
-                "cancel the booking."
-              : `The amount the cancellation of this booking keeps (${cancellation.amount} ${payment.currency}) ` +
-                `could not be captured from the card payment ${payment.id}: its authorisation is ${payment.status} at ` +
-                "Stripe, so nothing was charged. Ask the customer for the cancellation fee, or waive it.",
-        }),
+        this.alerts.send(
+          trx,
+          payment,
+          sourcedAlert(
+            {
+              dedupeKey: `staff.payment:${payment.id}:capture_retry_failed`,
+              reason:
+                cancellation === undefined
+                  ? `The card payment ${payment.id} (${payment.amount} ${payment.currency}) could not be captured: ` +
+                    `its authorisation is ${payment.status} at Stripe, so the booking is not paid. Contact the ` +
+                    "customer or cancel the booking."
+                  : `The amount the cancellation of this booking keeps (${cancellation.amount} ${payment.currency}) ` +
+                    `could not be captured from the card payment ${payment.id}: its authorisation is ` +
+                    `${payment.status} at Stripe, so nothing was charged. Ask the customer for the cancellation ` +
+                    "fee, or waive it.",
+            },
+            velexisSource,
+          ),
+        ),
       );
       this.logger.warn({ paymentId, status: payment.status }, "payments.capture_retry_impossible");
       return "failed";
@@ -865,6 +942,7 @@ export class PaymentJobsHandler {
       }
     }
     const status = state?.status ?? payment.status;
+    const velexisSource = await this.alerts.sourceOf(payment.bookingId);
     await this.tx.run(async (trx) => {
       if (cancellation !== undefined) {
         // The staff decide now (`refundStatus: manual_review`, bookings.mapper.ts): the payment's booking before the
@@ -881,15 +959,22 @@ export class PaymentJobsHandler {
           },
         });
       }
-      await this.alerts.send(trx, payment, {
-        dedupeKey: `staff.payment:${payment.id}:${call === "void" ? "void_failed" : "capture_retry_failed"}`,
-        reason:
-          call === "void"
-            ? voidFailedReason(payment, status, code)
-            : cancellation === undefined
-              ? captureFailedReason(payment, amount, code)
-              : keptCaptureFailedReason(payment, amount ?? cancellation.amount, code),
-      });
+      await this.alerts.send(
+        trx,
+        payment,
+        sourcedAlert(
+          {
+            dedupeKey: `staff.payment:${payment.id}:${call === "void" ? "void_failed" : "capture_retry_failed"}`,
+            reason:
+              call === "void"
+                ? voidFailedReason(payment, status, code)
+                : cancellation === undefined
+                  ? captureFailedReason(payment, amount, code)
+                  : keptCaptureFailedReason(payment, amount ?? cancellation.amount, code),
+          },
+          velexisSource,
+        ),
+      );
     });
     return "failed";
   }
@@ -1067,7 +1152,10 @@ export class PaymentJobsHandler {
   // ---- refund.submit -------------------------------------------------------------------------------------------------
 
   private async submitRefund(refundId: string, attempt: PaymentJobAttempt): Promise<PaymentJobOutcome> {
-    const claim = await this.tx.run((trx) => this.claimRefund(trx, refundId, attempt));
+    // The source of the refund's booking for its alerts (OBE-154), before the claim's transaction: the platform is
+    // never read inside one.
+    const velexisSource = await this.alerts.sourceOfRefund(refundId);
+    const claim = await this.tx.run((trx) => this.claimRefund(trx, refundId, attempt, velexisSource));
     switch (claim.kind) {
       case "missing":
         return this.missing(PAYMENT_JOB.refundSubmit, refundId);
@@ -1078,7 +1166,7 @@ export class PaymentJobsHandler {
         return "failed";
       case "in_flight":
         if (attempt.last) {
-          await this.alertRefund(refundId, "not_submitted", "provider_unconfirmed");
+          await this.alertRefund(refundId, "not_submitted", "provider_unconfirmed", velexisSource);
         }
         throw new RefundSubmissionInFlightError(`the refund ${refundId} is being submitted by another job`);
       case "claimed":
@@ -1100,7 +1188,7 @@ export class PaymentJobsHandler {
         connectionId: payment.providerConnectionId,
       });
     } catch (error) {
-      return await this.afterRefundFailure(claim, attempt, error);
+      return await this.afterRefundFailure(claim, attempt, error, velexisSource);
     }
     return await this.tx.run(async (trx) => {
       const now = this.clock.now();
@@ -1130,6 +1218,7 @@ export class PaymentJobsHandler {
     trx: TenantTransaction,
     refundId: string,
     attempt: PaymentJobAttempt,
+    velexisSource: boolean,
   ): Promise<RefundClaim> {
     const now = this.clock.now();
     // The payment's booking and the payment before the refund: a refused row's event and alert reference them.
@@ -1146,7 +1235,7 @@ export class PaymentJobsHandler {
     if (payment === undefined || payment.provider !== "stripe" || payment.providerPaymentId === null) {
       // A row create() would have refused: never sent, failed for staff.
       if (await this.refunds.markFailed(trx, row.id, row.version, "payment_not_refundable", now)) {
-        await this.refundFailed(trx, row, payment, attempt, now, {
+        await this.refundFailed(trx, row, payment, attempt, now, velexisSource, {
           code: "payment_not_refundable",
           from: row.status,
         });
@@ -1182,6 +1271,7 @@ export class PaymentJobsHandler {
     claim: Extract<RefundClaim, { kind: "claimed" }>,
     attempt: PaymentJobAttempt,
     error: unknown,
+    velexisSource: boolean,
   ): Promise<PaymentJobOutcome> {
     const { row, payment, version } = claim;
     const failure = providerFailureOf(error);
@@ -1197,7 +1287,10 @@ export class PaymentJobsHandler {
         // reference them. Before FIX-W25-BOOKINGS the refund was locked first, the reverse of the webhook's order.
         await this.refunds.lockParents(trx, row.id);
         if (await this.refunds.markFailed(trx, row.id, version, code, now)) {
-          await this.refundFailed(trx, row, payment, attempt, now, { code, from: "processing" });
+          await this.refundFailed(trx, row, payment, attempt, now, velexisSource, {
+            code,
+            from: "processing",
+          });
         }
       });
       return "failed";
@@ -1223,7 +1316,7 @@ export class PaymentJobsHandler {
     // An answer Stripe keeps for the key, or the last attempt whatever its error (since FIX-W28-FOLLOWUPS, lead decision
     // (7) of 2026-10-23, second batch, also an error that is not a provider failure, and a release that failed): the
     // refunds sweep never sends a claimed row again, so the staff check the payment before refunding again.
-    await this.alertRefund(row.id, "not_submitted", code);
+    await this.alertRefund(row.id, "not_submitted", code, velexisSource);
     if (releaseFailure !== undefined) {
       throw releaseFailure.error;
     }
@@ -1243,6 +1336,7 @@ export class PaymentJobsHandler {
     payment: PaymentRow | undefined,
     attempt: PaymentJobAttempt,
     now: Date,
+    velexisSource: boolean,
     failure: { readonly code: string; readonly from: string },
   ): Promise<void> {
     if (payment === undefined) {
@@ -1260,28 +1354,50 @@ export class PaymentJobsHandler {
       currency: row.currency,
       payload: { refundId: row.id, failureReason: code },
     });
-    await this.alerts.send(trx, payment, {
-      dedupeKey: `staff.refund:${row.id}:failed`,
-      reason:
-        `The refund ${row.id} of ${row.amount} ${row.currency} for the card payment ${payment.id} failed at Stripe ` +
-        `(${code}). The cancellation stands: refund the customer another way or from the console.`,
-    });
+    await this.alerts.send(
+      trx,
+      payment,
+      sourcedAlert(
+        {
+          dedupeKey: `staff.refund:${row.id}:failed`,
+          reason:
+            `The refund ${row.id} of ${row.amount} ${row.currency} for the card payment ${payment.id} failed at ` +
+            `Stripe (${code}). The cancellation stands: refund the customer another way or from the console.`,
+        },
+        velexisSource,
+      ),
+    );
   }
 
-  /** The staff alert of a refund whose submission could not be confirmed. */
-  private async alertRefund(refundId: string, kind: "not_submitted", code: string): Promise<void> {
+  /**
+   * The staff alert of a refund whose submission could not be confirmed; `velexisSource` is its booking's source, read
+   * before (`PaymentAlerts.sourceOfRefund`).
+   */
+  private async alertRefund(
+    refundId: string,
+    kind: "not_submitted",
+    code: string,
+    velexisSource: boolean,
+  ): Promise<void> {
     await this.tx.run(async (trx) => {
       const row = await this.refunds.refund(trx, refundId);
       const payment = row === undefined ? undefined : await this.payments.payment(trx, row.paymentId);
       if (row === undefined || payment === undefined) {
         return;
       }
-      await this.alerts.send(trx, payment, {
-        dedupeKey: `staff.refund:${row.id}:${kind}`,
-        reason:
-          `The refund ${row.id} of ${row.amount} ${row.currency} for the card payment ${payment.id} could not be ` +
-          `confirmed at Stripe (${code}). Check the payment in the console before refunding again.`,
-      });
+      await this.alerts.send(
+        trx,
+        payment,
+        sourcedAlert(
+          {
+            dedupeKey: `staff.refund:${row.id}:${kind}`,
+            reason:
+              `The refund ${row.id} of ${row.amount} ${row.currency} for the card payment ${payment.id} could not ` +
+              `be confirmed at Stripe (${code}). Check the payment in the console before refunding again.`,
+          },
+          velexisSource,
+        ),
+      );
     });
   }
 

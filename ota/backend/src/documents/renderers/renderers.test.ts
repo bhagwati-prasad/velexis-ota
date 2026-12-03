@@ -323,6 +323,27 @@ describe("the e-ticket receipt", () => {
   });
 });
 
+describe("the airline reference [OBE-154]", () => {
+  // documents.repository.ts gives the renderers the main locator of the booking's source: for a Velexis source the
+  // airline's own reference, or none (null) when the airline gave none. The templates did not change: a dash.
+  it("is printed in both documents when there is one, and a dash in both when there is none, never null or undefined", async () => {
+    const base = bookingData();
+    const without = bookingData({ booking: { ...base.booking, recordLocator: null } });
+    const texts = {
+      itinerary: pdfText(await renderItinerary(without)),
+      receipt: pdfText(await renderETicketReceipt(without, TICKET.id)),
+    };
+
+    expect(itineraryText).toMatch(/Airline reference \(PNR\)\s*QW3RTY/);
+    expect(receiptText).toMatch(/Airline reference \(PNR\)\s*QW3RTY/);
+    for (const [kind, text] of Object.entries(texts)) {
+      expect(text, kind).toMatch(/Airline reference \(PNR\)\s*—/);
+      expect(text, kind).not.toContain("QW3RTY");
+      expect(text, kind).not.toMatch(/\bnull\b|\bundefined\b/);
+    }
+  });
+});
+
 describe("the logo", () => {
   it("is embedded as an image when the OTA has a square PNG or JPEG logo, and the document renders without one", async () => {
     const withLogo = await renderItinerary(

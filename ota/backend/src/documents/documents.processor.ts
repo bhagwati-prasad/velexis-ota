@@ -18,6 +18,9 @@
 // gives up after ENQUEUE_TIMEOUT_MS (Redis down), logged, and the booking keeps its earlier documents.
 //
 // Rendering (worker, `DocumentRenderService`), outside any transaction except the short ones named:
+//   0. read the booking's source (OBE-154: its supplier and supply id in a short transaction, then OBE-148's helper,
+//      bookings/record-locators.ts): the documents print the main record locator of its source, for a Velexis source
+//      the airline's or a dash, never the supplier's;
 //   1. read (T1) the booking, its travellers (type and last 4 of the document only), segments and tickets, the brand
 //      and the square logo's asset row (documents.repository.ts); skip a booking that is gone or has no flights yet,
 //      and a receipt of a ticket that is not one of its e-tickets;
@@ -50,6 +53,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { StorageAdapter } from "@velexis/db/storage";
 import { UnrecoverableError, type Job, type JobsOptions, type Queue } from "bullmq";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
+import { velexisSourceById } from "../bookings/record-locators";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
 import { OTA_QUEUE, otaWorkerOptions } from "../common/queues/queue-names";
@@ -333,6 +337,9 @@ export class DocumentRenderService {
     @InjectPinoLogger(DocumentRenderService.name) private readonly logger: PinoLogger,
   ) {}
 
+  /** The platform reads OBE-148's helper looks the booking's source up in (OBE-154), before the render's reads. */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
   /** Renders the document a job asks for, for `tenant` (the tenant of the current context). */
   async render(
     tenant: Pick<PlatformTenant, "name">,
@@ -344,8 +351,16 @@ export class DocumentRenderService {
       ticketId: job.ticketId ?? null,
     };
     try {
+      // The booking's source (OBE-154), in a short transaction of its own and the platform after it, never inside the
+      // render's: the documents print its main record locator (bookings/record-locators.ts).
+      const velexisSource = await velexisSourceById(
+        this.tx,
+        this.platform,
+        this.tenants.require().tenantId,
+        slot.bookingId,
+      );
       for (let round = 1; round <= RENDER_ROUNDS; round += 1) {
-        const outcome = await this.round(tenant, slot);
+        const outcome = await this.round(tenant, slot, velexisSource);
         if (outcome !== "changed") {
           return outcome;
         }
@@ -368,8 +383,11 @@ export class DocumentRenderService {
   private async round(
     tenant: Pick<PlatformTenant, "name">,
     slot: DocumentSlot,
+    velexisSource: boolean,
   ): Promise<DocumentRenderOutcome | "changed"> {
-    const source = await this.tx.run((trx) => this.repository.renderSource(trx, slot.bookingId));
+    const source = await this.tx.run((trx) =>
+      this.repository.renderSource(trx, slot.bookingId, velexisSource),
+    );
     if (source === undefined) {
       return { outcome: "skipped", reason: "booking_not_found" };
     }

@@ -24,6 +24,7 @@
 // to lock before the payment).
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase, type Updateable } from "@velexis/db";
+import { mainLocatorIn } from "../bookings/record-locators";
 import { AMADEUS_SUPPLIER, hasSupplierOrderSql } from "../bookings/supplier-order";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 
@@ -159,7 +160,10 @@ export interface RefundRow {
 export interface PaymentAlertFacts {
   /** `storefront_settings.default_locale`, or `null` without a settings row. */
   readonly defaultLocale: string | null;
-  /** The booking's reference and record locator, when the payment has a booking. */
+  /**
+   * The booking's reference and its main record locator (for a Velexis source the airline's or `null`, OBE-154), when
+   * the payment has a booking.
+   */
   readonly bookingReference: string | null;
   readonly recordLocator: string | null;
 }
@@ -819,8 +823,15 @@ export class PaymentsRepository {
     return result.numUpdatedRows > 0n;
   }
 
-  /** The facts of a staff alert about a payment: the locale and the booking `bookingId`. */
-  async alertFacts(trx: TenantTransaction, bookingId: string | null): Promise<PaymentAlertFacts> {
+  /**
+   * The facts of a staff alert about a payment: the locale and the booking `bookingId`, whose record locator is the main
+   * locator of its source (OBE-154, `mainLocatorIn` of record-locators.ts; the source read before this transaction).
+   */
+  async alertFacts(
+    trx: TenantTransaction,
+    bookingId: string | null,
+    velexisSource: boolean,
+  ): Promise<PaymentAlertFacts> {
     const settings = await trx
       .selectFrom("storefront_settings")
       .select("default_locale as defaultLocale")
@@ -830,13 +841,18 @@ export class PaymentsRepository {
         ? undefined
         : await trx
             .selectFrom("bookings")
-            .select(["reference", "record_locator as recordLocator"])
+            .select([
+              "id",
+              "reference",
+              "record_locator as recordLocator",
+              "origin_system_code as originSystemCode",
+            ])
             .where("id", "=", bookingId)
             .executeTakeFirst();
     return {
       defaultLocale: settings?.defaultLocale ?? null,
       bookingReference: booking?.reference ?? null,
-      recordLocator: booking?.recordLocator ?? null,
+      recordLocator: booking === undefined ? null : await mainLocatorIn(trx, booking, velexisSource),
     };
   }
 

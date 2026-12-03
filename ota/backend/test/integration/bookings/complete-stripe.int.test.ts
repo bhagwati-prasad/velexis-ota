@@ -58,6 +58,7 @@ import { newId } from "../../../src/common/ids";
 import { OTA_QUEUE } from "../../../src/common/queues/queue-names";
 import { seedDefaultMarkupRule } from "../../../src/provisioning/seeds/markup-rules.seed";
 import { seedStorefrontSettings } from "../../../src/provisioning/seeds/storefront-settings.seed";
+import { PlatformCache } from "../../../src/tenancy/platform-cache";
 import { OTA_POOL, type OtaPool } from "../../../src/tenancy/tenancy.module";
 import type { TenantTransaction } from "../../../src/tenancy/tenant-tx";
 import { buildStripeConfirmation } from "../../builders/bookings";
@@ -658,7 +659,10 @@ describe("checkout.complete with a Stripe payment, for each ticketing policy", (
     expect(completion.checkoutId).toBe(checkout.id);
     expect(booking.reference).toMatch(BOOKING_REFERENCE_PATTERN);
     expect(booking).toMatchObject({ status: "ticketed", ticketing: { status: "issued" }, isGuest: true });
-    expect(booking.recordLocator).toMatch(/^[A-Z0-9]{6}$/);
+    // OBE-154 (ruling T, class 2: the expectation only): alpha books through the Velexis test account, so the answer
+    // names the airline's own reference or none, never the supplier's; the stub's order holds no airline record. The
+    // supplier's record locator is still stored on the row (checked below).
+    expect(booking.recordLocator).toBeNull();
     expect(booking.tickets).toHaveLength(1);
     expect(booking.totals.total).toEqual(checkout.totals.total);
     // A guest booking: the key caller gets its guest token (OBE-047; test/integration/bookings/guest-access.int.test.ts).
@@ -690,6 +694,7 @@ describe("checkout.complete with a Stripe payment, for each ticketing policy", (
       total: checkout.totals.total.amount,
       paid: checkout.totals.total.amount,
     });
+    expect(row.record_locator).toMatch(/^[A-Z0-9]{6}$/);
     expect(row.create_order_started_at).not.toBeNull();
     // OADR-0008 point 3: the start (00:00) of the order's lastTicketingDate in the OTA's time zone (Europe/Madrid).
     const snapshotOffers = (row.order_snapshot as { flightOffers: Array<{ lastTicketingDate: string }> })
@@ -713,6 +718,37 @@ describe("checkout.complete with a Stripe payment, for each ticketing policy", (
         "payment.captured",
       ]),
     );
+  });
+
+  it("[OBE-154 step 4] issue_at_booking for a Velexis source: the events and the e-mails of the record step hold no supplier locator", async () => {
+    // Alpha books through the Velexis test account and the stub's order holds no airline record, so the record step's
+    // booking.created event, its summary and the confirmation and e-ticket e-mails name no record locator at all, while
+    // the supplier's locator is still stored on the row.
+    await setPolicy("issue_at_booking");
+    const { checkout } = await paidCheckout();
+
+    const res = await complete(checkout.id);
+
+    expect(res.status).toBe(201);
+    const { booking } = res.body as CompletionBody;
+    const supplierLocator = (await bookingRow(booking.id)).record_locator ?? "";
+    expect(supplierLocator).toMatch(/^[A-Z0-9]{6}$/);
+    const events = await alphaTx((trx) =>
+      trx
+        .selectFrom("booking_events")
+        .select(["type", "summary", "data"])
+        .where("booking_id", "=", booking.id)
+        .execute(),
+    );
+    const created = events.filter((entry) => entry.type === "booking.created");
+    expect(created).toHaveLength(1);
+    expect(created[0]?.data).toMatchObject({ recordLocator: null, issueRequested: true });
+    expect(created[0]?.summary).toBe(`Booking ${booking.reference} confirmed.`);
+    expect(events.map((entry) => entry.type)).toContain("booking.ticketed");
+    for (const entry of events) expect(entry.summary).not.toContain(supplierLocator);
+    const queued = await notifications(booking.id);
+    expect(queued.map((entry) => entry.template_key)).toEqual(["booking.confirmed", "booking.ticketed"]);
+    for (const entry of queued) expect(JSON.stringify(entry.payload)).not.toContain(supplierLocator);
   });
 
   it("[OBE-042 AC1] issue_after_payment: creates the order, captures, then issues the tickets", async () => {
@@ -1651,6 +1687,45 @@ describe("checkout.complete after the order exists", () => {
     expect(again.status).toBe(504);
     expect((again.body as ErrorBody).error.details).toMatchObject({ bookingId });
     expect(amadeusCalls("createFlightOrders")).toHaveLength(1);
+  });
+
+  it("[OBE-154] answers 504 SUPPLIER_TIMEOUT and keeps the booking pending when its source cannot be read after the order exists", async () => {
+    const { checkout, payment } = await paidCheckout();
+    // The platform answers until the order exists, then cannot be read: the record step's source (OBE-148's helper,
+    // record-locators.ts) fails after Flight Create Orders, like a record step that rolled back.
+    const platform = api.app.get(PlatformCache, { strict: false });
+    const read = platform.supplySourceOfId.bind(platform);
+    const ordersBefore = amadeusCalls("createFlightOrders").length;
+    const unreadable = vi.spyOn(platform, "supplySourceOfId").mockImplementation(async (supplyId) => {
+      if (amadeusCalls("createFlightOrders").length > ordersBefore) {
+        throw new Error("the platform cannot be read in the test");
+      }
+      return await read(supplyId);
+    });
+
+    let res;
+    try {
+      res = await complete(checkout.id);
+    } finally {
+      unreadable.mockRestore();
+    }
+
+    expect(amadeusCalls("createFlightOrders")).toHaveLength(ordersBefore + 1);
+    expect(res.status).toBe(504);
+    expectResponseToMatch("completeCheckout", res);
+    const error = (res.body as ErrorBody).error;
+    expect(error.code).toBe("SUPPLIER_TIMEOUT");
+    const bookingId = String(error.details?.["bookingId"]);
+    const booking = await bookingRow(bookingId);
+    expect(booking).toMatchObject({ status: "pending", checkout_id: checkout.id, record_locator: null });
+    // Found again like a lost answer (OBE-043): never stranded with its claim, never booked twice.
+    expect(booking.reconcile_until?.getTime()).toBe(
+      (booking.create_order_started_at?.getTime() ?? 0) + 15 * 60_000,
+    );
+    expect(await supplierTimeoutReason(bookingId)).toBe("record_failed");
+    expect(stripePosts("/cancel")).toHaveLength(0);
+    expect(stripePosts("/capture")).toHaveLength(0);
+    expect(await paymentRow(payment.id)).toMatchObject({ status: "authorized", booking_id: bookingId });
   });
 
   it("answers 201 with CAPTURE_FAILED when the capture fails: manual review, a capture retry queued and staff alerted", async () => {

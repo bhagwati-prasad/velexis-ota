@@ -39190,13 +39190,17 @@ components:
             - 'null'
           pattern: ^[A-Z0-9]{5,8}$
           description: >-
-            Main Amadeus record locator (PNR), null while pending. It can stay null after pending too, so do not rely
-            on a value.
+            The main record locator; for a Velexis source it is the airline's own reference, or `null` while the
+            airline has given none. Null while pending. It can stay null after pending too, so do not rely on a value.
+            The supplier's order number is never the main locator.
         recordLocators:
           type: array
           items:
             $ref: '#/components/schemas/BookingRecordLocator'
-          description: All associated records (Amadeus and airline locators — the airline one is used for online check-in).
+          description: >-
+            The booking's associated records, each with its `kind`: the booking system's record (`supplier`) and the
+            airlines' own references (`airline`, the one online check-in uses). For a Velexis source only the
+            airlines' references are listed, in customer and console scope.
         tripType:
           type: string
           enum:
@@ -39342,7 +39346,9 @@ components:
             source. Absent for a row stored without one; nothing is guessed.
     BookingRecordLocator:
       type: object
-      description: An Amadeus associatedRecords entry (booking_associated_records).
+      description: >-
+        An associated record of the booking (booking_associated_records): the booking system's record or an
+        airline's own reference, which `kind` tells apart.
       required:
         - reference
         - originSystemCode
@@ -39369,6 +39375,15 @@ components:
         primary:
           type: boolean
           description: The main record locator.
+        kind:
+          type: string
+          enum:
+            - airline
+            - supplier
+          description: >-
+            `airline` for an airline's own reference (the one online check-in uses), `supplier` for the booking
+            system's record. For a Velexis source only `airline` records are listed. An answer without the member
+            (from a server before it) is read by `originSystemCode` as before.
     BookingItinerary:
       type: object
       description: One bound of a booking.
@@ -39872,7 +39887,9 @@ components:
           type:
             - string
             - 'null'
-          description: Main record locator.
+          description: >-
+            The main record locator; for a Velexis source it is the airline's own reference, or `null` while the
+            airline has given none.
         tripType:
           type: string
           enum:
@@ -41685,7 +41702,9 @@ components:
           type:
             - string
             - 'null'
-          description: Main record locator (null while pending / failed).
+          description: >-
+            The main record locator; for a Velexis source it is the airline's own reference, or `null` while the
+            airline has given none. Null while pending or failed.
         amadeusOrderId:
           type:
             - string

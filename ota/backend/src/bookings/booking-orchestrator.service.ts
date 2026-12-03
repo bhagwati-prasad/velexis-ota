@@ -213,7 +213,7 @@ import { Money, type FeeLine } from "../pricing/pricing.types";
 import type { ParsedOffer } from "../shopping/offers.mapper";
 import { AMADEUS_SUPPLIER, offerReaderOf, pricedOfferReaderOf } from "../supply/readers";
 import { snapshotOf, warningsOf } from "../shopping/priced-offers.mapper";
-import { velexisSupplyOf } from "../shopping/velexis-supply";
+import { finishDraft, velexisSupplyOf, type SupplyDraft } from "../shopping/velexis-supply";
 import {
   PricedOffersService,
   type CheckoutPricedOffer,
@@ -228,6 +228,7 @@ import { afterCommit, TenantTx, type TenantTransaction } from "../tenancy/tenant
 import { newBookingReference } from "./booking-reference";
 import { BookingsRepository, type BookingRow, type BookingSettingsRow } from "./bookings.repository";
 import { cancellationHoldFactsOf, cancellationHoldOf } from "./cancellation-state";
+import { mainLocatorIn, velexisSourceOf } from "./record-locators";
 import {
   completionTokenExpiry,
   GuestAccessService,
@@ -244,6 +245,7 @@ import {
   ticketCoverage,
   ticketingStateOf,
   toBooking,
+  type BookingViewInput,
   type CheckoutCompletion,
   type CheckoutTravelerView,
   type CreatedOrder,
@@ -1321,8 +1323,13 @@ export class BookingOrchestrator {
     }
     warnings.push(...supplierWarnings(order.warnings));
 
+    let velexisSource: boolean;
     let recorded: { readonly result: RecordedOrder; readonly airlineCaptured: boolean | undefined };
     try {
+      // OBE-154: the booking's source, told by OBE-148's helper before the record step's transaction: the main locator
+      // of its e-mail, event and staff alerts (record-locators.ts). Inside this `try`: the order exists, so a platform
+      // that cannot be read leaves the booking to be found again like a lost answer, as a failed record step does.
+      velexisSource = await this.velexisSource(booking);
       recorded = await this.tx.run(async (trx) => {
         const now = this.clock.now();
         // The lock order: the checkout, then the booking (OADR-0003 point 11), as the claim takes them.
@@ -1355,6 +1362,7 @@ export class BookingOrchestrator {
           requestId: this.requestId(tenant),
           supplierRequestId: reply.call.supplierRequestId,
           now,
+          velexisSource,
         });
         await this.repository.updateCheckout(trx, prepared.checkout.id, {
           status: "completed",
@@ -1383,7 +1391,7 @@ export class BookingOrchestrator {
           now: new Date(now.getTime() + 1),
         });
         if (settled?.captured !== true) {
-          await this.staffAlert(trx, current, AIRLINE_CARD_NOT_TICKETED, {
+          await this.staffAlert(trx, current, velexisSource, AIRLINE_CARD_NOT_TICKETED, {
             reason:
               `The airline created the order of booking ${current.reference} paid by airline card, but did not ` +
               "issue every ticket. The card cannot be used again: check the order in the office, then issue the " +
@@ -1394,8 +1402,9 @@ export class BookingOrchestrator {
         return { result, airlineCaptured: settled?.captured ?? false };
       });
     } catch (error) {
-      // The order exists at Amadeus, but T2 rolled back: the booking is still `pending` with its claim, and the
-      // authorisation is untouched. It is answered and found again like a lost answer (OBE-043), never booked twice.
+      // The order exists at Amadeus, but T2 rolled back (or never ran: the booking's source could not be read): the
+      // booking is still `pending` with its claim, and the authorisation is untouched. It is answered and found again
+      // like a lost answer (OBE-043), never booked twice.
       this.logger.error({ bookingId: booking.id, err: error }, "bookings.record_failed");
       throw await this.unknownOutcome(tenant, prepared, claim, "record_failed", { repriced, issue });
     }
@@ -1416,10 +1425,19 @@ export class BookingOrchestrator {
       let captured = state.status === "captured";
       const mustCapture = mustCaptureOrder(prepared.policy, recorded.result);
       if (!captured && mustCapture) {
-        captured = await this.capture(tenant, ctx, prepared, claim, total, recorded.result.status, warnings);
+        captured = await this.capture(
+          tenant,
+          ctx,
+          prepared,
+          claim,
+          total,
+          recorded.result.status,
+          warnings,
+          velexisSource,
+        );
       } else if (!captured) {
         await this.tx.run(async (trx) => {
-          await this.staffAlert(trx, booking, "manual_review_policy", {
+          await this.staffAlert(trx, booking, velexisSource, "manual_review_policy", {
             reason:
               "The ticketing policy of the OTA is manual review: issue the tickets from the console, which captures the payment first.",
             locale: prepared.settings.defaultLocale,
@@ -1434,7 +1452,7 @@ export class BookingOrchestrator {
         recorded.result.coverage === "none" &&
         !issue
       ) {
-        await this.issue(tenant, booking, order, warnings);
+        await this.issue(tenant, booking, order, warnings, velexisSource);
       }
     }
 
@@ -2262,6 +2280,7 @@ export class BookingOrchestrator {
     amount: string,
     bookingStatus: string,
     warnings: Warning[],
+    velexisSource: boolean,
   ): Promise<boolean> {
     const { minorUnits } = prepared;
     const captureAmount = new Money(amount).toFixed(minorUnits);
@@ -2313,7 +2332,7 @@ export class BookingOrchestrator {
           requestId: this.requestId(tenant),
           now,
         });
-        await this.staffAlert(trx, booking, "capture_failed", {
+        await this.staffAlert(trx, booking, velexisSource, "capture_failed", {
           reason:
             "The payment could not be captured after the order was created. The capture is retried once in 10 minutes; check the payment before issuing.",
           locale: prepared.settings.defaultLocale,
@@ -2378,6 +2397,7 @@ export class BookingOrchestrator {
     claimed: BookingRow,
     order: CreatedOrder,
     warnings: Warning[],
+    velexisSource: boolean,
   ): Promise<void> {
     const started = await this.tx.run(async (trx) => {
       const now = this.clock.now();
@@ -2486,6 +2506,7 @@ export class BookingOrchestrator {
         supplierRequestId,
         requestId: this.requestId(tenant),
         now,
+        velexisSource,
       });
     });
   }
@@ -2499,13 +2520,13 @@ export class BookingOrchestrator {
     bookingId: string,
     warnings: readonly Warning[],
   ): Promise<CheckoutCompletion> {
-    const { completion, booking } = await this.tx.run(async (trx) => {
+    const { draft, booking } = await this.tx.run(async (trx) => {
       const row = await this.repository.booking(trx, bookingId);
       if (row === undefined) {
         throw new Error("a recorded booking is not readable");
       }
       return {
-        completion: await this.completionIn(trx, tenant, row, {
+        draft: await this.completionIn(trx, tenant, row, {
           checkoutId: prepared.checkout.id,
           policy: prepared.policy,
           minorUnits: prepared.minorUnits,
@@ -2514,6 +2535,8 @@ export class BookingOrchestrator {
         booking: row,
       };
     });
+    // OBE-154: the booking's record locators by its source, told after the transaction (record-locators.ts).
+    const completion = await finishDraft(this.platform, tenant, draft);
     return { ...completion, ...(await this.guestTokenOf(booking)) };
   }
 
@@ -2545,7 +2568,8 @@ export class BookingOrchestrator {
 
   /**
    * The CheckoutCompletion of a booking, read in `trx` (step 5's answer, and the replay of a decided booking), without
-   * a guest token (the callers add theirs).
+   * a guest token (the callers add theirs). A draft (OBE-154): its record locators follow the booking's source, which
+   * OBE-148's helper tells after the transaction (`finishDraft`; record-locators.ts).
    */
   private async completionIn(
     trx: TenantTransaction,
@@ -2557,15 +2581,15 @@ export class BookingOrchestrator {
       readonly minorUnits: number;
       readonly warnings: readonly Warning[];
     },
-  ): Promise<CheckoutCompletion> {
+  ): Promise<SupplyDraft<CheckoutCompletion>> {
     const now = this.clock.now();
     const children = await this.repository.children(trx, booking.id);
-    const travelers = [];
+    const travelers: BookingViewInput["travelers"][number][] = [];
     for (const row of children.travelers) {
       const opened = await this.bookingDocuments.open(tenant.schemaName, row);
       travelers.push({ row, documents: opened.documents, discounts: opened.discounts });
     }
-    const payments = [];
+    const payments: BookingViewInput["payments"][number][] = [];
     for (const id of await this.repository.paymentIdsOf(trx, booking.id)) {
       const row = await this.payments.payment(trx, id);
       if (row !== undefined) {
@@ -2575,19 +2599,28 @@ export class BookingOrchestrator {
       }
     }
     return {
-      checkoutId: answer.checkoutId,
-      booking: toBooking({
-        booking,
-        children,
-        travelers,
-        payments,
-        policy: answer.policy,
-        minorUnits: answer.minorUnits,
-        now,
+      rows: [booking],
+      finish: (supply) => ({
+        checkoutId: answer.checkoutId,
+        booking: toBooking({
+          booking,
+          children,
+          travelers,
+          payments,
+          policy: answer.policy,
+          minorUnits: answer.minorUnits,
+          now,
+          velexisSource: supply.isVelexis(booking),
+        }),
+        ...NO_BOOKING_TOKEN,
+        warnings: [...answer.warnings],
       }),
-      ...NO_BOOKING_TOKEN,
-      warnings: [...answer.warnings],
     };
+  }
+
+  /** Whether the booking's source is one Velexis supplies (OBE-148's helper), asked outside any transaction. */
+  private async velexisSource(booking: BookingRow): Promise<boolean> {
+    return await velexisSourceOf(this.platform, this.tenants.require().tenantId, booking);
   }
 
   /**
@@ -2620,44 +2653,53 @@ export class BookingOrchestrator {
     }
     const bookingId = record.resource.id;
     const tenant = this.tenants.require();
-    return await this.tx.run(async (trx): Promise<IdempotencyResponse | undefined> => {
-      const booking = await this.repository.booking(trx, bookingId);
-      if (booking === undefined || booking.environment !== tenant.environment) {
-        return undefined;
-      }
-      if (booking.status === "pending") {
-        return replayedTimeout(record.response);
-      }
-      if (booking.status === "failed") {
-        const airline = record.operationId === "completeCheckoutWithAirlineCard";
-        const { status, body } = toErrorEnvelope(
-          reconciledFailure(booking.id, airline),
-          this.requestId(tenant),
-          {
-            exposeSupplier: this.requestContext.isConsoleScope(),
-          },
-        );
-        return { status, headers: { "cache-control": "no-store" }, setCookie: [], body };
-      }
-      if (booking.checkoutId === null) {
-        return undefined;
-      }
-      const settings = await this.repository.settings(trx);
-      const completion = await this.completionIn(trx, tenant, booking, {
-        checkoutId: booking.checkoutId,
-        policy: POLICIES.find((entry) => entry === settings?.ticketingPolicy) ?? "issue_after_payment",
-        minorUnits: (await this.payments.currencyMinorUnits(trx, booking.currency)) ?? 2,
-        warnings: [],
-      });
-      this.logger.info({ bookingId, status: booking.status }, "bookings.completion_replayed");
-      // The guest token of the first answer, as it gave it: in its details (a key caller) or its cookie (the edge).
-      return {
-        status: 201,
-        headers: { location: `/v1/bookings/${booking.id}`, "cache-control": "no-store" },
-        setCookie: [...record.response.setCookie],
-        body: { ...completion, ...storedBookingTokenOf(record.response) },
-      };
-    });
+    const outcome = await this.tx.run(
+      async (trx): Promise<IdempotencyResponse | SupplyDraft<IdempotencyResponse> | undefined> => {
+        const booking = await this.repository.booking(trx, bookingId);
+        if (booking === undefined || booking.environment !== tenant.environment) {
+          return undefined;
+        }
+        if (booking.status === "pending") {
+          return replayedTimeout(record.response);
+        }
+        if (booking.status === "failed") {
+          const airline = record.operationId === "completeCheckoutWithAirlineCard";
+          const { status, body } = toErrorEnvelope(
+            reconciledFailure(booking.id, airline),
+            this.requestId(tenant),
+            {
+              exposeSupplier: this.requestContext.isConsoleScope(),
+            },
+          );
+          return { status, headers: { "cache-control": "no-store" }, setCookie: [], body };
+        }
+        if (booking.checkoutId === null) {
+          return undefined;
+        }
+        const settings = await this.repository.settings(trx);
+        const draft = await this.completionIn(trx, tenant, booking, {
+          checkoutId: booking.checkoutId,
+          policy: POLICIES.find((entry) => entry === settings?.ticketingPolicy) ?? "issue_after_payment",
+          minorUnits: (await this.payments.currencyMinorUnits(trx, booking.currency)) ?? 2,
+          warnings: [],
+        });
+        this.logger.info({ bookingId, status: booking.status }, "bookings.completion_replayed");
+        // The guest token of the first answer, as it gave it: in its details (a key caller) or its cookie (the edge).
+        return {
+          rows: draft.rows,
+          finish: (supply) => ({
+            status: 201,
+            headers: { location: `/v1/bookings/${booking.id}`, "cache-control": "no-store" },
+            setCookie: [...record.response.setCookie],
+            body: { ...draft.finish(supply), ...storedBookingTokenOf(record.response) },
+          }),
+        };
+      },
+    );
+    // OBE-154: a built answer's record locators follow the booking's source, told after the transaction.
+    return outcome !== undefined && "finish" in outcome
+      ? await finishDraft(this.platform, tenant, outcome)
+      : outcome;
   }
 
   // ---- Shared ------------------------------------------------------------------------------------------------------
@@ -2686,9 +2728,12 @@ export class BookingOrchestrator {
   private async staffAlert(
     trx: TenantTransaction,
     booking: BookingRow,
+    velexisSource: boolean,
     kind: string,
     alert: { readonly reason: string; readonly locale: string },
   ): Promise<void> {
+    // OBE-154: the helper's main locator (record-locators.ts), "" without one.
+    const recordLocator = await mainLocatorIn(trx, booking, velexisSource);
     try {
       await this.staffRecipients.enqueue(trx, {
         templateKey: "staff.manual_review",
@@ -2698,7 +2743,7 @@ export class BookingOrchestrator {
         data: {
           booking: {
             reference: booking.reference,
-            recordLocator: booking.recordLocator ?? "",
+            recordLocator: recordLocator ?? "",
             consoleUrl: `https://admin.${this.baseDomain}/bookings/${booking.id}`,
           },
           review: { reason: alert.reason },

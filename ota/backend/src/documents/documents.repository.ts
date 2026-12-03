@@ -27,6 +27,7 @@
 import { createHash } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase } from "@velexis/db";
+import { mainLocatorIn } from "../bookings/record-locators";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import type {
   DocumentBooking,
@@ -171,8 +172,16 @@ export class DocumentsRepository {
     return { version: booking.version, eTicketIds: tickets.map((ticket) => ticket.id) };
   }
 
-  /** Everything a document of the booking shows (see the file header); `undefined` for an unknown id. */
-  async renderSource(trx: TenantTransaction, bookingId: string): Promise<RenderSource | undefined> {
+  /**
+   * Everything a document of the booking shows (see the file header); `undefined` for an unknown id. Its record locator
+   * is the main locator of the booking's source (OBE-154, `mainLocatorIn` of bookings/record-locators.ts): for a
+   * Velexis source (`velexisSource`, read before this transaction) the airline's or none, never the supplier's.
+   */
+  async renderSource(
+    trx: TenantTransaction,
+    bookingId: string,
+    velexisSource: boolean,
+  ): Promise<RenderSource | undefined> {
     const settings = await trx
       .selectFrom("storefront_settings")
       .select([
@@ -195,6 +204,7 @@ export class DocumentsRepository {
         "reference",
         "status",
         "record_locator as recordLocator",
+        "origin_system_code as originSystemCode",
         "created_at as createdAt",
         "version",
         sql<string>`to_char(created_at AT TIME ZONE ${zone}, ${LOCAL_FORMAT})`.as("bookedLocal"),
@@ -304,7 +314,7 @@ export class DocumentsRepository {
         id: booking.id,
         reference: booking.reference,
         status: booking.status,
-        recordLocator: booking.recordLocator,
+        recordLocator: await mainLocatorIn(trx, booking, velexisSource),
         createdAt: booking.createdAt,
         bookedLocal: booking.bookedLocal,
         cancelledLocal: booking.cancelledLocal,

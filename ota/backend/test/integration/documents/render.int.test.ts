@@ -8,7 +8,8 @@
 // `tenantTx` as velexis_ota_app: a confirmed round trip CDG–LHR for two adults whose passports are sealed in
 // `documents_ciphertext` as the record step seals them (BookingTravelerDocuments), with `document_last4` readable.
 // Alpha has a square PNG logo in `storefront_assets`, stored under its storage prefix; beta has none (the logo tests at
-// the end give beta asset rows that must not be embedded, and remove them from its settings again).
+// the end give beta asset rows that must not be embedded, and remove them from its settings again). The OBE-154 tests
+// at the end write a Velexis source (X-075's `insertSupplySource`, as velexis_migrator) and put two bookings on it.
 //
 // The booking events are written with the worker's OrderRecorder.event in a TenantTx transaction, as checkout.complete,
 // the ticketing job and the reconciliation write them, so the documents are asked for exactly as in production; the
@@ -32,7 +33,13 @@ import {
   type TenantSchema,
 } from "@velexis/db";
 import { LocalDiskStorage } from "@velexis/db/storage";
-import { createTestDatabase, useRedis, type TestDatabase, type TestRedis } from "@velexis/testing";
+import {
+  createTestDatabase,
+  insertSupplySource,
+  useRedis,
+  type TestDatabase,
+  type TestRedis,
+} from "@velexis/testing";
 import { Job, type Queue } from "bullmq";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
@@ -782,8 +789,8 @@ describe("a booking that changes while its document is rendered", () => {
     // Another writer cancels the booking right after the first read, before the document's write (T2).
     const renderSource = vi
       .spyOn(repository, "renderSource")
-      .mockImplementationOnce(async (trx, bookingId) => {
-        const source = await read(trx, bookingId);
+      .mockImplementationOnce(async (trx, bookingId, velexisSource) => {
+        const source = await read(trx, bookingId, velexisSource);
         await tx("beta", (other) =>
           other
             .updateTable("bookings")
@@ -1041,5 +1048,97 @@ describe("the square logo", () => {
     expect((await fileOf(rows[0] ?? { storageKey: "missing" })).toString("latin1")).not.toMatch(
       /\/Subtype \/Image/,
     );
+  });
+});
+
+describe("[OBE-154] the documents of a booking of a Velexis source", () => {
+  // A booking of a Velexis source of alpha's (a `velexis` source of `amadeus`, written with X-075's builder: the lead's
+  // ruling S18). Its main record (`bookings.record_locator`, system 1A) is the supplier's, also stored as the primary
+  // associated record; with an airline reference, the airline's own reference is stored as a record of its own
+  // (OBE-174, OBE-181). The render reads the source itself (documents.processor.ts step 0), and the documents print the
+  // airline's reference, or a dash without one: never the supplier's record or order number, `null` or `undefined`.
+  let supplyId: string;
+
+  beforeAll(async () => {
+    ({ supplyId } = await insertSupplySource(migratorPool, {
+      supplierId: "amadeus",
+      environment: "test",
+      credentialSource: "velexis",
+    }));
+  });
+
+  interface VelexisDocuments {
+    readonly supplierRecord: string;
+    readonly supplierOrder: string;
+    readonly texts: ReadonlyArray<{ readonly kind: string; readonly text: string }>;
+  }
+
+  /** The current itinerary and the e-ticket receipts of a Velexis booking, `airline` its airline reference or none. */
+  async function velexisDocuments(airline: string | null): Promise<VelexisDocuments> {
+    const booking = await insertBooking("alpha");
+    const { supplierRecord, supplierOrder } = await tx("alpha", async (trx) => {
+      const row = await trx
+        .updateTable("bookings")
+        .set({ supplier: "amadeus", supply_id: supplyId })
+        .where("id", "=", booking.id)
+        .returning(["record_locator as recordLocator", "amadeus_order_id as orderId"])
+        .executeTakeFirstOrThrow();
+      const records = [
+        { reference: row.recordLocator ?? "", origin_system_code: "1A", is_primary: true },
+        ...(airline === null ? [] : [{ reference: airline, origin_system_code: "AF", is_primary: false }]),
+      ];
+      for (const record of records) {
+        await trx
+          .insertInto("booking_associated_records")
+          .values({ id: newId("bar"), booking_id: booking.id, flight_offer_id: "1", ...record })
+          .execute();
+      }
+      return { supplierRecord: row.recordLocator ?? "", supplierOrder: row.orderId ?? "" };
+    });
+    const created = await keyOf(booking, "itinerary");
+    await bookingEvent(booking, "booking.created");
+    expect(await finished(created)).toMatchObject({ outcome: "rendered" });
+    const tickets = await ticketsStored(booking);
+    await finished(await keyOf(booking, "itinerary"));
+    for (const ticket of tickets) {
+      await finished(await keyOf(booking, "e_ticket_receipt", ticket.id));
+    }
+    const rows = (await documentsOf(booking)).filter((row) => row.status === "ready");
+    expect(rows.map((row) => row.kind).sort()).toEqual(["e_ticket_receipt", "e_ticket_receipt", "itinerary"]);
+    const texts = [];
+    for (const row of rows) {
+      texts.push({ kind: row.kind, text: pdfText(await fileOf(row)) });
+    }
+    return { supplierRecord, supplierOrder, texts };
+  }
+
+  /** What no document of a Velexis source may hold: the supplier's record or order number, `null` or `undefined`. */
+  function expectNoSupplierLocator(documents: VelexisDocuments): void {
+    expect(documents.supplierRecord).toMatch(/^[0-9A-F]{6}$/);
+    for (const { kind, text } of documents.texts) {
+      expect(text, kind).toContain("Airline reference (PNR)");
+      expect(text, kind).not.toContain(documents.supplierRecord);
+      expect(text, kind).not.toContain(documents.supplierOrder);
+      expect(text, kind).not.toMatch(/\bnull\b|\bundefined\b/);
+    }
+  }
+
+  it("[OBE-154 AC3] print the airline's reference as the airline reference, never the supplier's", async () => {
+    const airline = `AF${randomBytes(2).toString("hex").toUpperCase()}`;
+    const documents = await velexisDocuments(airline);
+
+    for (const { kind, text } of documents.texts) {
+      expect(text, kind).toMatch(new RegExp(`Airline reference \\(PNR\\)\\s*${airline}`));
+    }
+    expectNoSupplierLocator(documents);
+  });
+
+  it("[OBE-154 AC3] print a dash without an airline record, and no supplier locator", async () => {
+    const documents = await velexisDocuments(null);
+
+    for (const { kind, text } of documents.texts) {
+      expect(text, kind).toMatch(/Airline reference \(PNR\)\s*—/);
+    }
+    expectNoSupplierLocator(documents);
   });
 });

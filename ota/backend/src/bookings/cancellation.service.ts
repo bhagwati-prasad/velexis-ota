@@ -362,6 +362,7 @@ import { StaffAlerts } from "./staff-alerts";
 import { jobRequestId } from "./ticketing.processor";
 import { ticketingClaimFresh } from "./ticketing.service";
 import { supplierOrderColumnsOf, supplierOrderRefOf } from "./supplier-order";
+import { mainLocatorIn, velexisSourceById, velexisSourceOf } from "./record-locators";
 
 // The cancellation's events and state moved to cancellation-state.ts (FIX-W28-CANCEL: bookings.get reads them too); they
 // are still read from here.
@@ -1260,6 +1261,12 @@ export interface CancellationTenant {
   readonly key: string;
   readonly environment: "test" | "live";
   readonly requestId: string;
+  /**
+   * The source of the one booking this call handles is one Velexis supplies (OBE-154): OBE-148's helper, asked before
+   * the call's transactions (record-locators.ts `velexisSourceOf`). The e-mails and staff alerts then hold the airline's
+   * reference or none (`mainLocatorIn`). Left out: the OTA's own source.
+   */
+  readonly velexisSource?: boolean | undefined;
 }
 
 /**
@@ -1538,7 +1545,7 @@ export class CancellationRecorder {
     });
     if (!created.ok) {
       this.logger.warn({ bookingId: booking.id, reason: created.reason }, "bookings.cancel_refund_refused");
-      await this.staffAlert(trx, booking, "cancellation_refund", {
+      await this.staffAlert(trx, tenant, booking, "cancellation_refund", {
         reason:
           `${ask.staff === undefined ? "The customer" : "The staff"} cancelled this booking, but its refund could ` +
           `not be asked for (${created.reason}): refund the customer from the console.`,
@@ -1614,7 +1621,7 @@ export class CancellationRecorder {
             ? `the airline refused the cancellation (${supplierCode ?? "SUPPLIER_REJECTED"})`
             : "Amadeus no longer returns its order: check the office";
       const who = ask.staff === undefined ? "The customer" : "A staff member";
-      await this.staffAlert(trx, booking, `cancellation_requested_v${booking.version + 1}`, {
+      await this.staffAlert(trx, tenant, booking, `cancellation_requested_v${booking.version + 1}`, {
         reason:
           `${who} asked to cancel this booking (${ask.reasonCode}) and ${why}. Cancel it at the airline and ` +
           "refund the selling amount less the penalties from the console.",
@@ -1709,7 +1716,7 @@ export class CancellationRecorder {
       requestId: tenant.requestId,
       now: this.clock.now(),
     });
-    await this.staffAlert(trx, booking, "cancellation_unknown", {
+    await this.staffAlert(trx, tenant, booking, "cancellation_unknown", {
       reason:
         "Amadeus did not answer the customer's cancellation and its order could not be read for 15 minutes " +
         `(${code}): check the order in the office, then cancel and refund, or tell the customer it stands.`,
@@ -1974,7 +1981,7 @@ export class CancellationRecorder {
           requestId: tenant.requestId,
           now,
         });
-        await this.staffAlert(trx, booking, "cancellation_capture_failed", {
+        await this.staffAlert(trx, tenant, booking, "cancellation_capture_failed", {
           reason:
             `${capture.requestedBy.type === "staff" ? "The staff" : "The customer"} cancelled this booking, but ` +
             `the amount it keeps (${capture.amount} ${current.currency}: ` +
@@ -2026,7 +2033,8 @@ export class CancellationRecorder {
         data: {
           booking: {
             reference: booking.reference,
-            recordLocator: booking.recordLocator ?? "",
+            // OBE-154: the helper's main locator (record-locators.ts), "" without one.
+            recordLocator: (await mainLocatorIn(trx, booking, tenant.velexisSource === true)) ?? "",
             url: `${storefrontUrl(tenant.key, this.baseDomain)}/booking.html?id=${booking.id}`,
             total: { amount: booking.totalAmount, currency: booking.currency },
             contact: { firstName: primary?.firstName ?? "", lastName: primary?.lastName ?? "" },
@@ -2061,15 +2069,18 @@ export class CancellationRecorder {
    */
   private async staffAlert(
     trx: TenantTransaction,
+    tenant: Pick<CancellationTenant, "velexisSource">,
     booking: BookingRow,
     kind: string,
     alert: { readonly reason: string },
   ): Promise<void> {
     const settings = await this.repository.settings(trx);
+    // OBE-154: the helper's main locator (record-locators.ts).
+    const recordLocator = await mainLocatorIn(trx, booking, tenant.velexisSource === true);
     await this.alerts.send(trx, {
       settings,
       fallbackLocale: "en",
-      booking: { id: booking.id, reference: booking.reference, recordLocator: booking.recordLocator },
+      booking: { id: booking.id, reference: booking.reference, recordLocator },
       dedupeKey: `staff.manual_review:${booking.id}:${kind}`,
       reason: alert.reason,
     });
@@ -2459,7 +2470,7 @@ export class CancellationService {
       actor: tenant.actor,
       requestedAt,
     };
-    const ctenant = this.cancellationTenant(tenant);
+    const ctenant = await this.cancellationTenant(tenant, bookingId);
     // 3. The claim.
     const claim = await this.tx.run(async (trx): Promise<Claim> => {
       const booking = await this.check(trx, tenant, bookingId, ifMatch, cached.version);
@@ -2768,7 +2779,7 @@ export class CancellationService {
     } catch (error) {
       throw unsentAnswer(error);
     }
-    const ctenant = this.cancellationTenant(tenant);
+    const ctenant = await this.cancellationTenant(tenant, bookingId);
     const beforeOf = (checked: StaffClaim): StaffCancelRecord["before"] => ({
       status: checked.booking.status,
       version: checked.booking.version,
@@ -3140,12 +3151,17 @@ export class CancellationService {
 
   // ---- Shared ------------------------------------------------------------------------------------------------------
 
-  private cancellationTenant(tenant: RequestTenant): CancellationTenant {
+  /**
+   * The CancellationTenant of a request about one booking, with its source (OBE-154): OBE-148's helper with the row's
+   * supplier, asked here, before the caller's next transaction and outside any.
+   */
+  private async cancellationTenant(tenant: RequestTenant, bookingId: string): Promise<CancellationTenant> {
     return {
       tenantId: tenant.tenantId,
       key: tenant.key,
       environment: tenant.environment,
       requestId: this.requestId(tenant),
+      velexisSource: await velexisSourceById(this.tx, this.platform, tenant.tenantId, bookingId),
     };
   }
 
@@ -3417,7 +3433,14 @@ export class CancellationChecks {
     }
     const { booking, flag } = claim;
     const environment = booking.environment === "live" ? "live" : "test";
-    const ctenant: CancellationTenant = { tenantId: tenant.id, key: tenant.key, environment, requestId };
+    const ctenant: CancellationTenant = {
+      tenantId: tenant.id,
+      key: tenant.key,
+      environment,
+      requestId,
+      // OBE-154: OBE-148's helper with the row's supplier, after the claim's transaction.
+      velexisSource: await velexisSourceOf(this.cache, tenant.id, booking),
+    };
     const order = await this.readOrder(ctenant, booking, claim.orderId);
     const now = this.clock.now();
     if (order.kind === "unreadable") {

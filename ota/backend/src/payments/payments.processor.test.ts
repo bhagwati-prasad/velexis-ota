@@ -34,6 +34,8 @@ import {
   PaymentsProcessor,
   providerFailureOf,
   RefundSubmissionInFlightError,
+  alertSourcesOf,
+  sourcedAlert,
   type PaymentAlerts,
   type PaymentJobAttempt,
 } from "./payments.processor";
@@ -516,7 +518,12 @@ function handler(
       Promise.resolve(refundRow({ id: release.id, amount: release.amount, status: "succeeded" })),
     ),
   };
-  const alerts = { send: vi.fn(() => Promise.resolve(true)) };
+  // The OTA's own source for every booking (OBE-154): the alerts are as before.
+  const alerts = {
+    send: vi.fn(() => Promise.resolve(true)),
+    sourceOf: vi.fn(() => Promise.resolve(false)),
+    sourceOfRefund: vi.fn(() => Promise.resolve(false)),
+  };
   const instance = new PaymentJobsHandler(
     {
       run: <T>(fn: (transaction: TenantTransaction) => Promise<T>): Promise<T> => fn(trx),
@@ -1130,5 +1137,62 @@ describe("PaymentJobsHandler", () => {
       "re_test_unit",
       expect.any(Date),
     );
+  });
+});
+
+describe("the sources of payment alerts [OBE-154]", () => {
+  const ALERT = { dedupeKey: "staff.payment:pay_unit:void_failed", reason: "The void failed." };
+
+  it("sourcedAlert marks an alert about a Velexis source only; an own source's alert is as before", () => {
+    expect(sourcedAlert(ALERT, false)).toBe(ALERT);
+    expect(sourcedAlert(ALERT, false)).not.toHaveProperty("velexisSource");
+    expect(sourcedAlert(ALERT, true)).toEqual({ ...ALERT, velexisSource: true });
+  });
+
+  it("alertSourcesOf answers the bookings' sources as read before the alert's transaction", async () => {
+    const trx = {
+      selectFrom: () => ({
+        select: () => ({ where: () => ({ execute: () => Promise.resolve([]) }) }),
+      }),
+    };
+    const tx = {
+      run: vi.fn(<T>(work: (t: TenantTransaction) => Promise<T>) =>
+        work(trx as unknown as TenantTransaction),
+      ),
+    };
+    const reads = { supplySourceOfId: vi.fn(), supplySource: vi.fn() };
+    const logger = { warn: vi.fn() };
+    const sources = await alertSourcesOf(
+      tx as unknown as Pick<TenantTx, "run">,
+      reads,
+      "ten_unit",
+      ["bkg_unit"],
+      logger,
+    );
+    // Asked and not found: no Velexis source; nothing logged.
+    expect(sources.isVelexis("bkg_unit")).toBe(false);
+    expect(tx.run).toHaveBeenCalledTimes(1);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("alertSourcesOf fails closed: a source that cannot be read counts as Velexis's, and the alert is still sent", async () => {
+    const tx = {
+      run: vi.fn(<T>(_work: (t: TenantTransaction) => Promise<T>): Promise<T> =>
+        Promise.reject(new Error("the platform cannot be read")),
+      ),
+    };
+    const reads = { supplySourceOfId: vi.fn(), supplySource: vi.fn() };
+    const logger = { warn: vi.fn() };
+    const sources = await alertSourcesOf(
+      tx as unknown as Pick<TenantTx, "run">,
+      reads,
+      "ten_unit",
+      ["bkg_one", null, "bkg_two"],
+      logger,
+    );
+    expect(sources.isVelexis("bkg_one")).toBe(true);
+    expect(sources.isVelexis("bkg_two")).toBe(true);
+    expect(sources.isVelexis(null)).toBe(false);
+    expect(logger.warn).toHaveBeenCalledWith({ bookings: 3 }, "payments.alert_source_unread");
   });
 });

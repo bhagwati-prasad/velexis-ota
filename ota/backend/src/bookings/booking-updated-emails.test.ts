@@ -184,3 +184,67 @@ describe("BookingUpdatedEmails.send", () => {
     expect(await repeated.emails.send(TRX, INPUT)).toEqual({ updated: false, notice: false, refused: [] });
   });
 });
+
+/**
+ * A transaction that answers what record-locators.ts `storedLocatorsOf` reads of the booking: its main record (the
+ * supplier's) and its stored records, given.
+ */
+function locatorsTrx(records: readonly Record<string, unknown>[]) {
+  const tables: string[] = [];
+  const rows: Readonly<Record<string, readonly Record<string, unknown>[]>> = {
+    bookings: [{ id: BOOKING_ID, recordLocator: "ABC123", originSystemCode: "1A" }],
+    booking_associated_records: records.map((record) => ({ bookingId: BOOKING_ID, ...record })),
+  };
+  const trx = {
+    selectFrom: (table: string) => {
+      tables.push(table);
+      const query = {
+        select: () => query,
+        where: () => query,
+        orderBy: () => query,
+        execute: () => Promise.resolve(rows[table] ?? []),
+      };
+      return query;
+    },
+  } as unknown as TenantTransaction;
+  return { trx, tables };
+}
+
+describe("BookingUpdatedEmails.send for a Velexis source [OBE-154]", () => {
+  const SUPPLIER_RECORD = {
+    reference: "ABC123",
+    originSystemCode: "1A",
+    flightOfferId: "1",
+    isPrimary: true,
+    creationDate: null,
+  };
+  const AIRLINE_RECORD = {
+    reference: "IBX7Y2",
+    originSystemCode: "IB",
+    flightOfferId: "1",
+    isPrimary: false,
+    creationDate: null,
+  };
+
+  it("[OBE-154] names the airline's reference in the full e-mail, never the supplier's", async () => {
+    const { emails, queued } = setup();
+    const { trx, tables } = locatorsTrx([SUPPLIER_RECORD, AIRLINE_RECORD]);
+
+    await emails.send(trx, { ...INPUT, velexisSource: true });
+
+    expect(tables).toEqual(["bookings", "booking_associated_records"]);
+    expect(queued[0]?.data).toMatchObject({ booking: { recordLocator: "IBX7Y2" } });
+    expect(checkTemplateData(BOOKING_UPDATED_TEMPLATE, queued[0]?.data)).toEqual([]);
+    expect(JSON.stringify(queued)).not.toContain("ABC123");
+  });
+
+  it("[OBE-154] leaves the full e-mail's record locator empty without an airline record", async () => {
+    const { emails, queued } = setup();
+    const { trx } = locatorsTrx([SUPPLIER_RECORD]);
+
+    await emails.send(trx, { ...INPUT, velexisSource: true });
+
+    expect(queued[0]?.data).toMatchObject({ booking: { recordLocator: "" } });
+    expect(JSON.stringify(queued)).not.toContain("ABC123");
+  });
+});

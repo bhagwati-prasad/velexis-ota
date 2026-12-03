@@ -508,6 +508,101 @@ describe("toConsoleBookingSummary supply members [OBE-148 AC1, AC2]", () => {
   });
 });
 
+describe("toConsoleBookingSummary record locator by source [OBE-154]", () => {
+  // A list row as its rows hold it: the supplier's record in bookings.record_locator and the supplier's order number in
+  // bookings.supplier_order_ref (OBE-125); the airline's own reference is a stored record of its own.
+  const SUPPLIER_RECORD = "QX8P4R";
+  const AIRLINE_RECORD = "AFX7Y2";
+  const SUPPLIER_ORDER_REF = "SORD7731";
+  const row: ConsoleBookingListRow = {
+    id: "bkg_01JTEST000000000000000003",
+    reference: "VX7K2Q9R",
+    status: "confirmed",
+    channel: "storefront",
+    environment: "test",
+    recordLocator: SUPPLIER_RECORD,
+    supplier: AMADEUS_SUPPLIER,
+    supplierOrderRef: SUPPLIER_ORDER_REF,
+    amadeusOrderId: null,
+    customerId: null,
+    customerEmail: null,
+    customerFirstName: null,
+    customerLastName: null,
+    customerStatus: null,
+    leadTravelerName: "TESTA SAMPLE",
+    leadLastName: "SAMPLE",
+    travelersCount: 1,
+    tripType: "one_way",
+    originIata: "MAD",
+    destinationIata: "ORY",
+    firstDepartureLocal: "2030-01-10T07:15:00",
+    returnLocal: null,
+    validatingCarrier: "IB",
+    ticketingStatus: "pending",
+    ticketingDeadlineAt: null,
+    paymentStatus: "paid",
+    currency: "EUR",
+    totalAmount: "220.90",
+    netAmount: "200.00",
+    markupAmount: "20.90",
+    lastSyncedAt: null,
+    syncError: null,
+    hasScheduleChange: false,
+    tags: [],
+    createdByStaffId: null,
+    createdAt: new Date("2029-12-01T10:00:00Z"),
+    cancelledAt: null,
+    sortKey: null,
+    supplyId: "sup_0123456789ABCDEF",
+  };
+  const records = (...airline: string[]) => ({
+    booking: { recordLocator: SUPPLIER_RECORD, originSystemCode: "1A" },
+    records: [
+      {
+        reference: SUPPLIER_RECORD,
+        originSystemCode: "1A",
+        creationDate: null,
+        flightOfferId: "1",
+        isPrimary: true,
+      },
+      ...airline.map((reference) => ({
+        reference,
+        originSystemCode: "AF",
+        creationDate: null,
+        flightOfferId: "1",
+        isPrimary: false,
+      })),
+    ],
+  });
+
+  it("an own source answers the row's main locator, with or without its records, as before", () => {
+    expect(toConsoleBookingSummary(row, 2, now).recordLocator).toBe(SUPPLIER_RECORD);
+    expect(
+      toConsoleBookingSummary(row, 2, now, { velexisSource: false, locators: records(AIRLINE_RECORD) })
+        .recordLocator,
+    ).toBe(SUPPLIER_RECORD);
+  });
+
+  it("a Velexis source answers the airline's reference, never the supplier's record or order number", () => {
+    const summary = toConsoleBookingSummary(row, 2, now, {
+      velexisSource: true,
+      locators: records(AIRLINE_RECORD),
+    });
+    expect(summary.recordLocator).toBe(AIRLINE_RECORD);
+    expect(JSON.stringify(summary)).not.toContain(SUPPLIER_RECORD);
+    expect(JSON.stringify(summary)).not.toContain(SUPPLIER_ORDER_REF);
+  });
+
+  it("a Velexis source without an airline record, or whose records were not read, answers null", () => {
+    expect(
+      toConsoleBookingSummary(row, 2, now, { velexisSource: true, locators: records() }).recordLocator,
+    ).toBeNull();
+    expect(
+      toConsoleBookingSummary(row, 2, now, { velexisSource: true, locators: undefined }).recordLocator,
+    ).toBeNull();
+  });
+});
+
 describe("toConsoleBooking supply members [OBE-148 AC1, AC2]", () => {
   const SUPPLY_ID = "sup_0123456789ABCDEF";
   const booking = {

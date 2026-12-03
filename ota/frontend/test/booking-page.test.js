@@ -897,6 +897,74 @@ describe("booking page: the booking", () => {
   });
 });
 
+// OBE-154: the records an answer lists carry their `kind`; the page shows the `airline` ones, and keeps its fall-back on
+// the system code for an answer without `kind`. An answer of the OTA's own source reads the same with and without it.
+const OWN_RECORDS = Object.freeze([
+  { reference: "ABC123", originSystemCode: "1A", primary: true, kind: "supplier" },
+  { reference: "XYZ789", originSystemCode: "AF", primary: false, kind: "airline" },
+]);
+const withoutKind = (/** @type {ReadonlyArray<Record<string, unknown>>} */ records) =>
+  records.map((record) => Object.fromEntries(Object.entries(record).filter(([key]) => key !== "kind")));
+
+describe("booking page: airline references by kind (OBE-154)", () => {
+  it.each([
+    {
+      name: "the OTA's own source with kinds: the airline's record, not the booking system's",
+      recordLocator: "ABC123",
+      recordLocators: OWN_RECORDS,
+      shown: "Airline reference for online check-in: AF XYZ789",
+    },
+    {
+      name: "the same records without kind (an API before OBE-154): the same line, by the system code",
+      recordLocator: "ABC123",
+      recordLocators: withoutKind(OWN_RECORDS),
+      shown: "Airline reference for online check-in: AF XYZ789",
+    },
+    {
+      name: "a Velexis source: its airline records only, the first one the main locator",
+      recordLocator: "XYZ789",
+      recordLocators: [{ reference: "XYZ789", originSystemCode: "AF", primary: true, kind: "airline" }],
+      shown: "Airline reference for online check-in: AF XYZ789",
+    },
+    {
+      name: "the kind decides over the system code: a supplier record of another system is left out, an airline one kept",
+      recordLocator: "SUP123",
+      recordLocators: [
+        { reference: "SUP123", originSystemCode: "ZZ", primary: true, kind: "supplier" },
+        { reference: "QRS456", originSystemCode: "1A", primary: false, kind: "airline" },
+      ],
+      shown: "Airline reference for online check-in: 1A QRS456",
+    },
+    {
+      name: "without kind every record but the booking system's (1A) is shown, as before",
+      recordLocator: "SUP123",
+      recordLocators: [
+        { reference: "SUP123", originSystemCode: "ZZ", primary: true },
+        { reference: "QRS456", originSystemCode: "1A", primary: false },
+      ],
+      shown: "Airline reference for online check-in: ZZ SUP123",
+    },
+  ])("[OBE-154] $name", async ({ recordLocator, recordLocators, shown }) => {
+    await openBooking({ fake: fakeApi({ get: [booking({ recordLocator, recordLocators })] }) });
+    expect(text($("[data-booking-title]"))).toBe("Booking VX7K2Q");
+    expect(text($("[data-airline-references]"))).toBe(shown);
+    expect($("[data-airline-references]").hidden).toBe(false);
+  });
+
+  it.each([
+    { name: "a Velexis source before the airline gave a reference", recordLocators: [] },
+    {
+      name: "a supplier record only, with its kind",
+      recordLocators: [{ reference: "SUP123", originSystemCode: "ZZ", primary: true, kind: "supplier" }],
+    },
+  ])("[OBE-154] no airline reference line: $name", async ({ recordLocators }) => {
+    await openBooking({ fake: fakeApi({ get: [booking({ recordLocator: null, recordLocators })] }) });
+    expect(text($("[data-booking-title]"))).toBe("Booking VX7K2Q");
+    expect(text($("[data-airline-references]"))).toBe("");
+    expect($("[data-airline-references]").hidden).toBe(true);
+  });
+});
+
 describe("booking page: the fare rules through the storefront's SDK client [FIX-W48-OTA AC3]", () => {
   // Lead decision (15k) of 2026-11-11: the page asks for the fare rules through the storefront's own client (lib/client.js:
   // same-origin `/api`, cookie session, its `fetch`) with `maxRetries: 0`, so decision (13e) holds end to end: what

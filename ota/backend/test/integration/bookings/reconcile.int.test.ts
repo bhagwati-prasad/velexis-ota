@@ -965,10 +965,14 @@ describe("an order whose answer was lost but that exists (stub timeout)", () => 
     expect(finalReplay.headers["cache-control"]).toBe("no-store");
     const completion = finalReplay.body as CompletionBody;
     expect(completion.checkoutId).toBe(timedOut.checkout.id);
+    // OBE-154 (ruling T, class 2: the expectation only): alpha books through the Velexis test account, so the answer
+    // names the airline's own reference or none, never the supplier's `decided.record_locator` (the found order holds
+    // no airline record).
+    expect(decided.record_locator).toMatch(/^[A-Z0-9]{6}$/);
     expect(completion.booking).toMatchObject({
       id: timedOut.bookingId,
       status: "ticketed",
-      recordLocator: decided.record_locator,
+      recordLocator: null,
     });
     expect(completion.booking.tickets).toHaveLength(1);
     expect(completion.booking.payments).toEqual([
@@ -989,6 +993,33 @@ describe("an order whose answer was lost but that exists (stub timeout)", () => 
     });
     // Flight Create Orders was sent once for the checkout, whatever the retries.
     expect(amadeusCalls("createFlightOrders")).toHaveLength(1);
+  });
+
+  it("[OBE-154 step 4] the found decision's events and confirmation e-mail hold no supplier locator for a Velexis source", async () => {
+    // Alpha books through the Velexis test account and the found order holds no airline record: booking.created and
+    // booking.reconciled name no record locator, and neither do their summaries or the confirmation e-mail, while the
+    // supplier's locator is stored on the row.
+    const supplierLocator = decided.record_locator ?? "";
+    expect(supplierLocator).toMatch(/^[A-Z0-9]{6}$/);
+    const events = await alphaTx((trx) =>
+      trx
+        .selectFrom("booking_events")
+        .select(["type", "summary", "data"])
+        .where("booking_id", "=", timedOut.bookingId)
+        .execute(),
+    );
+    const created = events.filter((entry) => entry.type === "booking.created");
+    expect(created).toHaveLength(1);
+    expect(created[0]?.data).toMatchObject({ recordLocator: null });
+    const reconciled = events.filter((entry) => entry.type === "booking.reconciled");
+    expect(reconciled).toHaveLength(1);
+    expect(reconciled[0]?.data).toMatchObject({ outcome: "found", recordLocator: null });
+    for (const entry of events) expect(entry.summary).not.toContain(supplierLocator);
+    const confirmations = (await notificationsOf(timedOut.bookingId)).filter(
+      (row) => row.templateKey === "booking.confirmed",
+    );
+    expect(confirmations).toHaveLength(1);
+    expect(JSON.stringify(confirmations[0]?.payload)).not.toContain(supplierLocator);
   });
 });
 

@@ -351,6 +351,7 @@ describe("the list cards", () => {
     reference: "VX7K2Q9M",
     status: "ticketed",
     recordLocator: "QX8P4L",
+    supplier: "amadeus",
     tripType: "round_trip",
     originIata: "MAD",
     destinationIata: "ORY",
@@ -456,6 +457,42 @@ describe("the list cards", () => {
       leadTravelerName: "SAMPLE",
       destinationCityName: null,
     });
+  });
+
+  it("answers a Velexis source's airline reference as the card's locator, or null, never the supplier's [OBE-154 AC1]", () => {
+    const supplierRecord = {
+      reference: "QX8P4L",
+      originSystemCode: "1A",
+      creationDate: null,
+      flightOfferId: "1",
+      isPrimary: true,
+    };
+    const airlineRecord = {
+      ...supplierRecord,
+      reference: "IBK2M7",
+      originSystemCode: "IB",
+      isPrimary: false,
+    };
+    const booking = { recordLocator: "QX8P4L", originSystemCode: "1A" };
+    const card = (velexisSource: boolean | undefined, records: (typeof supplierRecord)[] | undefined) =>
+      toBookingSummary({
+        row: base,
+        segments,
+        lead: { firstName: "TESTA", lastName: "SAMPLE" },
+        cityName: "Paris",
+        minorUnits: 2,
+        now,
+        velexisSource,
+        locators: records === undefined ? undefined : { booking, records },
+      }).recordLocator;
+
+    expect(card(true, [supplierRecord, airlineRecord])).toBe("IBK2M7");
+    // Without an airline record, or with its records unread: none, never the supplier's.
+    expect(card(true, [supplierRecord])).toBeNull();
+    expect(card(true, undefined)).toBeNull();
+    // The OTA's own source keeps the row's main locator, as before.
+    expect(card(false, [supplierRecord, airlineRecord])).toBe("QX8P4L");
+    expect(card(undefined, undefined)).toBe("QX8P4L");
   });
 
   it("puts a booking on the tab db README §10 gives it", () => {
@@ -649,6 +686,150 @@ describe("toCustomerBooking for a source Velexis supplies [OBE-150]", () => {
     }
     const tickets = customerTicketsOf([ticket], []);
     expect(tickets[0]).not.toHaveProperty("amadeus");
+  });
+});
+
+describe("toCustomerBooking record locators by source [OBE-154]", () => {
+  // A booking as its rows hold it: the supplier's record copied into bookings.record_locator (stored is_primary), the
+  // airline's own reference stored as an airline record of its own, and the supplier's order number in
+  // bookings.supplier_order_ref (OBE-125).
+  const SUPPLIER_RECORD = "QX8P4R";
+  const AIRLINE_RECORD = "AFX7Y2";
+  const SUPPLIER_ORDER_REF = "SORD7731";
+  const booking = {
+    id: "bkg_01JA4CG3S8W1Z4C7F0H3L6P9T6",
+    environment: "test",
+    reference: "VX7K2Q9R",
+    channel: "storefront",
+    customerId: null,
+    status: "confirmed",
+    supplier: AMADEUS_SUPPLIER,
+    supplyId: "sup_0123456789ABCDEF",
+    supplierOrderRef: SUPPLIER_ORDER_REF,
+    recordLocator: SUPPLIER_RECORD,
+    originSystemCode: "1A",
+    lastTicketingDate: null,
+    ticketingDeadlineAt: null,
+    issuedAt: null,
+    tripType: "one_way",
+    ticketingStatus: "pending",
+    currency: "EUR",
+    netBaseAmount: "180.00",
+    netFeesAmount: "20.00",
+    markupAmount: "20.90",
+    feesAmount: "0.00",
+    cardFeeAmount: "0.00",
+    ancillariesAmount: "0.00",
+    taxesAmount: "20.00",
+    totalAmount: "220.90",
+    amountPaid: "220.90",
+    amountRefunded: "0.00",
+    metadata: {},
+    lastSyncedAt: null,
+    cancelledAt: null,
+    version: 1,
+    createdAt: at(-DAY),
+    updatedAt: at(-DAY),
+    confirmationHeld: false,
+  } as unknown as BookingRow;
+  const supplierRecord = {
+    reference: SUPPLIER_RECORD,
+    originSystemCode: "1A",
+    creationDate: "2026-12-01T10:00:00.000",
+    flightOfferId: "1",
+    isPrimary: true,
+  };
+  const airlineRecord = {
+    reference: AIRLINE_RECORD,
+    originSystemCode: "AF",
+    creationDate: "2026-12-01T10:00:05.000",
+    flightOfferId: "1",
+    isPrimary: false,
+  };
+  const input = (
+    scope: "customer" | "console",
+    velexisSource: boolean | undefined,
+    associatedRecords: CustomerBookingInput["children"]["associatedRecords"],
+  ): CustomerBookingInput => ({
+    booking,
+    children: { travelers: [], contacts: [], segments: [], tickets: [], remarks: [], associatedRecords },
+    travelers: [],
+    payments: [],
+    policy: "issue_after_payment",
+    minorUnits: 2,
+    now,
+    allowedActions: {} as CustomerBookingInput["allowedActions"],
+    ancillaries: [],
+    refunds: [],
+    documents: [],
+    cancelledBy: null,
+    cancelReason: null,
+    cancellationFacts: {
+      cancelled: undefined,
+      state: { kind: "none" },
+      claimPending: false,
+      payments: new Map(),
+    },
+    scope,
+    amadeus: null,
+    fareConditions: null,
+    fareRules: null,
+    syncStatus: "fresh",
+    warnings: [],
+    velexisSource,
+  });
+
+  it("an own source lists every record with its kind and keeps its main locator [OBE-154 AC1]", () => {
+    for (const velexisSource of [false, undefined]) {
+      const answer = toCustomerBooking(input("customer", velexisSource, [supplierRecord, airlineRecord]));
+      expect(answer.recordLocator).toBe(SUPPLIER_RECORD);
+      expect(answer.recordLocators).toEqual([
+        {
+          reference: SUPPLIER_RECORD,
+          originSystemCode: "1A",
+          flightOfferId: "1",
+          creationDate: "2026-12-01T10:00:00.000",
+          primary: true,
+          kind: "supplier",
+        },
+        {
+          reference: AIRLINE_RECORD,
+          originSystemCode: "AF",
+          flightOfferId: "1",
+          creationDate: "2026-12-01T10:00:05.000",
+          primary: false,
+          kind: "airline",
+        },
+      ]);
+    }
+  });
+
+  it("a Velexis source lists the airline record only, as its main locator, in both scopes [OBE-154 AC1]", () => {
+    for (const scope of ["customer", "console"] as const) {
+      const answer = toCustomerBooking(input(scope, true, [supplierRecord, airlineRecord]));
+      expect(answer.recordLocator).toBe(AIRLINE_RECORD);
+      expect(answer.recordLocators).toEqual([
+        {
+          reference: AIRLINE_RECORD,
+          originSystemCode: "AF",
+          flightOfferId: "1",
+          creationDate: "2026-12-01T10:00:05.000",
+          primary: true,
+          kind: "airline",
+        },
+      ]);
+      // Neither the supplier's record nor its order number is anywhere in the answer.
+      const text = JSON.stringify(answer);
+      expect(text).not.toContain(SUPPLIER_RECORD);
+      expect(text).not.toContain(SUPPLIER_ORDER_REF);
+    }
+  });
+
+  it("a Velexis source before the airline gave its reference answers no main locator, never the supplier's", () => {
+    const answer = toCustomerBooking(input("customer", true, [supplierRecord]));
+    expect(answer.recordLocator).toBeNull();
+    expect(answer.recordLocators).toEqual([]);
+    expect(JSON.stringify(answer)).not.toContain(SUPPLIER_RECORD);
   });
 });
 

@@ -98,7 +98,7 @@
 // operations; since lead decision (5) of 2026-10-23 the reconciler alerts staff when it nears the 500 one Queue List
 // answer carries, reconcile.service.ts). Log lines carry ids, codes and counts, never an Amadeus body, a ticket number or
 // a person's data.
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AppError, isAppError, type OtaErrorCode } from "@velexis/errors";
 import { sql, type Insertable, type TenantDatabase, type Updateable } from "@velexis/db";
@@ -118,6 +118,8 @@ import type {
   ReadOrderQuery,
 } from "../supply/interface";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
+import { PlatformCache } from "../tenancy/platform-cache";
+import { mainLocatorIn, velexisSourceOf } from "./record-locators";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { orderRecordsOf, ticketingFinal, type FareRuleType, type StoredFareRules } from "./bookings.mapper";
 import {
@@ -235,6 +237,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export interface SyncClaimRow extends SupplierOrderColumns {
   readonly id: string;
   readonly environment: string;
+  /** `bookings.supply_id` (OBE-147): with `supplier`, the source OBE-148's helper looks up (OBE-154). */
+  readonly supplyId?: string | null | undefined;
   readonly status: string;
   readonly ownerOfficeId: string | null;
   readonly queuingOfficeId: string | null;
@@ -455,6 +459,7 @@ export class BookingSyncRepository {
         "b.environment as environment",
         "b.status as status",
         "b.supplier as supplier",
+        "b.supply_id as supplyId",
         "b.supplier_order_ref as supplierOrderRef",
         "b.amadeus_order_id as amadeusOrderId",
         "b.owner_office_id as ownerOfficeId",
@@ -566,6 +571,8 @@ interface SyncClaim {
   readonly orderId: string;
   /** `bookings.supplier`: the source Read order goes to (OBE-134). */
   readonly supplier: string;
+  /** `bookings.supply_id`: with `supplier`, the source OBE-148's helper looks up after the claim (OBE-154). */
+  readonly supplyId: string | null;
   /** The offices of its order, which the adapter reads it for (for Amadeus the owner office, else the queuing one). */
   readonly ownerOfficeId: string | null;
   readonly queuingOfficeId: string | null;
@@ -681,6 +688,9 @@ export class BookingSyncService {
     this.baseDomain = config.get("STOREFRONT_BASE_DOMAIN", { infer: true });
   }
 
+  /** The platform reads OBE-148's helper looks the booking's source up in (OBE-154), after the claim's transaction. */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
   // ---- The background sync -----------------------------------------------------------------------------------------
 
   /**
@@ -694,6 +704,8 @@ export class BookingSyncService {
       this.logger.debug({ bookingId, reason: claim }, "bookings.sync_skipped");
       return { outcome: "skipped", reason: claim };
     }
+    // OBE-154: the booking's source, after the claim's transaction and before the read (record-locators.ts).
+    const velexisSource = await velexisSourceOf(this.platform, tenant.id, claim);
     const context: ReadOrderContext = {
       tenantId: tenant.id,
       environment: claim.environment,
@@ -723,7 +735,9 @@ export class BookingSyncService {
         );
         return { outcome: "failed", rounds: round, code: read.code, ...waited() };
       }
-      const result = await this.tx.run((trx) => this.record(trx, tenant, claim, version, read, request));
+      const result = await this.tx.run((trx) =>
+        this.record(trx, tenant, claim, version, read, request, velexisSource),
+      );
       if (result.kind === "applied") {
         this.logger.info(
           { tenantId: tenant.id, bookingId, round, ...result.changes, ...waited() },
@@ -791,6 +805,7 @@ export class BookingSyncService {
         environment: row.environment,
         orderId,
         supplier: row.supplier,
+        supplyId: row.supplyId ?? null,
         ownerOfficeId: row.ownerOfficeId,
         queuingOfficeId: row.queuingOfficeId,
         version: row.version,
@@ -839,6 +854,7 @@ export class BookingSyncService {
           environment: request.environment,
           orderId,
           supplier: row.supplier,
+          supplyId: row.supplyId,
           ownerOfficeId: row.ownerOfficeId,
           queuingOfficeId: row.queuingOfficeId,
           version: row.version,
@@ -848,6 +864,8 @@ export class BookingSyncService {
     if (claim.kind !== "claimed") {
       return claim;
     }
+    // OBE-154: the booking's source, after the claim's transaction and before the read (record-locators.ts).
+    const velexisSource = await velexisSourceOf(this.platform, tenant.id, claim.claim);
     const context: ReadOrderContext = {
       tenantId: tenant.id,
       environment: request.environment,
@@ -878,7 +896,7 @@ export class BookingSyncService {
       throw error ?? new AppError("SUPPLIER_ERROR");
     }
     const result = await this.tx.run((trx) =>
-      this.record(trx, tenant, claim.claim, claim.claim.version, read, request),
+      this.record(trx, tenant, claim.claim, claim.claim.version, read, request, velexisSource),
     );
     if (result.kind !== "applied") {
       this.logger.info({ bookingId }, "bookings.refresh_superseded");
@@ -955,6 +973,7 @@ export class BookingSyncService {
     claimedVersion: number,
     read: Extract<OrderRead, { ok: true }>,
     request: RecordRequest,
+    velexisSource: boolean,
   ): Promise<RecordResult> {
     const now = this.clock.now();
     const current = await this.repository.lock(trx, claim.id);
@@ -1113,6 +1132,7 @@ export class BookingSyncService {
         data: { tickets: tickets.added.map((ticket) => ticket.documentNumber), via: request.operation },
         visibleToCustomer: true,
         supplierRequestId: read.answer.call.supplierRequestId,
+        velexisSource,
       });
     }
     if (cancelled) {
@@ -1127,8 +1147,8 @@ export class BookingSyncService {
         supplierRequestId: read.answer.call.supplierRequestId,
       });
       const settings = await this.bookings.settings(trx);
-      await this.cancellationEmail(trx, tenant, booking, children, settings);
-      const held = await this.cancellationAlert(trx, tenant, booking, settings);
+      await this.cancellationEmail(trx, tenant, booking, children, settings, velexisSource);
+      const held = await this.cancellationAlert(trx, tenant, booking, settings, velexisSource);
       this.logger.warn(
         {
           tenantId: tenant.id,
@@ -1353,6 +1373,7 @@ export class BookingSyncService {
     booking: BookingRow,
     children: BookingChildren,
     settings: BookingSettingsRow | undefined,
+    velexisSource: boolean,
   ): Promise<void> {
     const primary = children.contacts.find((contact) => contact.isPrimary) ?? children.contacts[0];
     const language = primary?.language ?? null;
@@ -1370,7 +1391,8 @@ export class BookingSyncService {
         data: {
           booking: {
             reference: booking.reference,
-            recordLocator: booking.recordLocator ?? "",
+            // OBE-154: the helper's main locator, "" without one (record-locators.ts).
+            recordLocator: (await mainLocatorIn(trx, booking, velexisSource)) ?? "",
             url: `${storefrontUrl(tenant.key, this.baseDomain)}/booking.html?id=${booking.id}`,
             total: { amount: booking.totalAmount, currency: booking.currency },
             contact: { firstName: primary?.firstName ?? "", lastName: primary?.lastName ?? "" },
@@ -1411,6 +1433,7 @@ export class BookingSyncService {
     tenant: SyncTenant,
     booking: BookingRow,
     settings: BookingSettingsRow | undefined,
+    velexisSource: boolean,
   ): Promise<number> {
     const held = await this.repository.heldPayments(trx, booking.id);
     if (held.length === 0) {
@@ -1419,7 +1442,11 @@ export class BookingSyncService {
     await this.alerts.send(trx, {
       settings,
       fallbackLocale: tenant.defaultLocale ?? "en",
-      booking: { id: booking.id, reference: booking.reference, recordLocator: booking.recordLocator },
+      booking: {
+        id: booking.id,
+        reference: booking.reference,
+        recordLocator: await mainLocatorIn(trx, booking, velexisSource),
+      },
       dedupeKey: `staff.manual_review:${booking.id}:${AIRLINE_CANCELLED_ALERT}`,
       reason: airlineCancellationReason(booking.reference, held),
     });

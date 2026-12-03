@@ -79,6 +79,7 @@ import {
   refundUpdate,
   type ProviderRefund,
 } from "./payment-state";
+import { alertSourcesOf } from "./payments.processor";
 import { PaymentsRepository, type PaymentEventRow, type PaymentRow } from "./payments.repository";
 import {
   StripeAccountUnavailableError,
@@ -609,6 +610,14 @@ export class StripeEventHandler {
     const dueBy = dispute.evidence_details?.due_by ?? null;
     const evidenceDueBy = typeof dueBy === "number" ? new Date(dueBy * 1000).toISOString() : null;
     const reason = /^[a-z_]{1,64}$/.test(dispute.reason) ? dispute.reason : "unknown";
+    // The source of the payment's booking for the alert (OBE-154), before the transaction (payments.processor.ts).
+    const sources = await alertSourcesOf(
+      this.tx,
+      this.cache,
+      this.tenants.require().tenantId,
+      [payment.bookingId],
+      this.logger,
+    );
     const outcome = await this.tx.run(async (trx): Promise<StripeEventOutcome> => {
       const now = this.clock.now();
       // The alert's outbox row references the payment's booking (its foreign key takes FOR KEY SHARE on it): the
@@ -646,6 +655,7 @@ export class StripeEventHandler {
         amount,
         currency,
         evidenceDueBy,
+        velexisSource: sources.isVelexis(payment.bookingId),
       });
       return "alerted";
     });
@@ -668,9 +678,11 @@ export class StripeEventHandler {
       readonly amount: string;
       readonly currency: string;
       readonly evidenceDueBy: string | null;
+      /** The booking's source, read before `trx` (OBE-154): the alert names its main record locator. */
+      readonly velexisSource: boolean;
     },
   ): Promise<void> {
-    const facts = await this.repository.alertFacts(trx, payment.bookingId);
+    const facts = await this.repository.alertFacts(trx, payment.bookingId, dispute.velexisSource);
     const adminUrl = this.config.get("PUBLIC_OTA_ADMIN_URL");
     const consolePath =
       payment.bookingId === null ? `payments/${payment.id}` : `bookings/${payment.bookingId}`;
