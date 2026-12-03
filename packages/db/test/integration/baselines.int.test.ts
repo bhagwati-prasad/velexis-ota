@@ -325,6 +325,14 @@ const TENANT_MIGRATION_0012 = {
   id: "0012_add_supplier_request_supply_id",
   file: "0012_add_supplier_request_supply_id.sql",
 };
+/**
+ * Tenant migration 0013 (OBE-159): `supplier_requests` opened to PKFare (the provider CHECK, the nullable Amadeus
+ * columns behind their CHECK and the column `supplier_operation`), no table.
+ */
+const TENANT_MIGRATION_0013 = {
+  id: "0013_allow_pkfare_supplier_requests",
+  file: "0013_allow_pkfare_supplier_requests.sql",
+};
 /** ADR-0004: the only platform.accounts columns velexis_ota_app may read, in table order. */
 const OTA_READABLE_ACCOUNT_COLUMNS = [
   "id",
@@ -897,6 +905,12 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       {
         id: TENANT_MIGRATION_0012.id,
         checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0012.file)),
+        phase: "expand",
+        status: "applied",
+      },
+      {
+        id: TENANT_MIGRATION_0013.id,
+        checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0013.file)),
         phase: "expand",
         status: "applied",
       },

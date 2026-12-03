@@ -67,6 +67,8 @@ const SUPPLIER_FENCE_ID = "0010_add_booking_supplier_fence";
 const SUPPLIER_ORDERS_ID = "0011_add_booking_supplier_orders";
 /** The release's file after 0011: OBE-149's supply id of the supplier calls, which the deploy fan-out applies after it. */
 const SUPPLY_ID_COLUMN_ID = "0012_add_supplier_request_supply_id";
+/** OBE-159's file after it: the PKFare calls of the call log, which does not touch bookings either. */
+const PKFARE_REQUESTS_ID = "0013_allow_pkfare_supplier_requests";
 /** The files of a schema at 0009, before OBE-145's 0010: the previous release's and 0009. */
 const FILES_UP_TO_0009 = [...PREVIOUS_RELEASE_FILES, MIGRATION_FILE];
 /** SQLSTATE check_violation. */
@@ -364,7 +366,13 @@ describe("tenant migration 0009 on PostgreSQL (OBE-125)", () => {
       expect(fanOut.report?.failed).toEqual([]);
       expect(
         fanOut.report?.applied.find((entry) => entry.schema === schema)?.files.map((file) => file.id),
-      ).toEqual([MIGRATION_ID, SUPPLIER_FENCE_ID, SUPPLIER_ORDERS_ID, SUPPLY_ID_COLUMN_ID]);
+      ).toEqual([
+        MIGRATION_ID,
+        SUPPLIER_FENCE_ID,
+        SUPPLIER_ORDERS_ID,
+        SUPPLY_ID_COLUMN_ID,
+        PKFARE_REQUESTS_ID,
+      ]);
       // No table was rewritten and no row either: the file node and every row's xmin are kept.
       expect(await fileNode(schema)).toBe(nodeBefore);
       expect(await xmins()).toEqual(before);

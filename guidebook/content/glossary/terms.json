@@ -5229,7 +5229,7 @@
     "term": "Supplier request",
     "aliases": ["sreq_", "supplier_requests"],
     "category": "operations",
-    "definition": "One redacted log row per Amadeus call in `tenant_<key>.supplier_requests` (`sreq_…`): operation, API, status, outcome, duration, the request id and the request and response bodies after redaction, linked to its booking or search. Since OBE-149 each row also names the supply id of the source its call was made through (`supply_id`, tenant migration `0012`; a row stored before has none). The retention job deletes rows after 90 days, and the console shows them in the [[supplier-log]].",
+    "definition": "One redacted log row per Amadeus call in `tenant_<key>.supplier_requests` (`sreq_…`): operation, API, status, outcome, duration, the request id and the request and response bodies after redaction, linked to its booking or search. Since OBE-149 each row also names the supply id of the source its call was made through (`supply_id`, tenant migration `0012`; a row stored before has none). Since OBE-159 a PKFare call is a row too (`provider = 'pkfare'`, tenant migration `0013`): PKFare's operation in `supplier_operation`, no Amadeus API or operation id, and the [[supplier-log]] lists Amadeus rows only. The retention job deletes rows after 90 days, and the console shows them in the [[supplier-log]].",
     "apps": ["ota-api", "ota-admin"],
     "related": [
       "supplier-log",

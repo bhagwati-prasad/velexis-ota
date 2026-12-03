@@ -50,9 +50,9 @@ import { unreachableRedisUrl } from "../../helpers/ports";
 
 /**
  * The last file of migrations/tenant: the version tenant_demo reaches (OBE-008, FIX-W27-SYNC, FIX-W28-CANCEL,
- * FIX-W31-OTA, OBE-113, OBE-196, OBE-125, OBE-145, OBE-168, OBE-149; 0006 is reserved for OBE-105).
+ * FIX-W31-OTA, OBE-113, OBE-196, OBE-125, OBE-145, OBE-168, OBE-149, OBE-159; 0006 is reserved for OBE-105).
  */
-const SCHEMA_VERSION = "0012_add_supplier_request_supply_id";
+const SCHEMA_VERSION = "0013_allow_pkfare_supplier_requests";
 /** Every file of migrations/tenant, as a schema's ledger lists them. */
 const LEDGER = [
   "0001_baseline",
@@ -65,6 +65,7 @@ const LEDGER = [
   "0009_add_booking_source_columns",
   "0010_add_booking_supplier_fence",
   "0011_add_booking_supplier_orders",
+  "0012_add_supplier_request_supply_id",
   SCHEMA_VERSION,
 ];
 /** The platform dev:seed's test offices (PBE-034). */

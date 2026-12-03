@@ -577,7 +577,7 @@ describe("SupplierRequestsRepository.insert [OBE-111]", () => {
     const repository = new SupplierRequestsRepository();
 
     await repository.insert(trx, recordOf({ provider: "amadeus" }));
-    // Another value reaches the row as it is (the table's CHECK, not this repository, allows `amadeus` only).
+    // Another value reaches the row as it is (the table's CHECK, not this repository, allows `amadeus` and, since tenant migration 0013, `pkfare`).
     await repository.insert(
       trx,
       recordOf({ id: "sreq_01JD0000000000000000000001", provider: "other-supplier" }),
@@ -632,5 +632,44 @@ describe("SupplierRequestsRepository.insert: the call's supply id [OBE-149 step 
 
     expect(supplyId).toBeNull();
     expect(insertWithout).toBeTypeOf("function");
+  });
+});
+
+describe("SupplierRequestsRepository.insert: a PKFare call [OBE-159 step 5]", () => {
+  it("[OBE-159 AC3] stores PKFare's operation in supplier_operation and no Amadeus columns", async () => {
+    const { trx, inserted } = capturingTransaction();
+
+    await new SupplierRequestsRepository().insert(
+      trx,
+      recordOf({
+        provider: "pkfare",
+        amadeusApi: null,
+        amadeusOperationId: null,
+        supplierOperation: "Shopping",
+        path: "/json/shoppingV10",
+        officeId: null,
+      }),
+    );
+
+    expect(inserted[0]?.row).toMatchObject({
+      provider: "pkfare",
+      amadeus_api: null,
+      amadeus_operation_id: null,
+      supplier_operation: "Shopping",
+      path: "/json/shoppingV10",
+    });
+  });
+
+  it("[OBE-159 AC3] writes an Amadeus row as before: its INSERT names no supplier_operation (schema N-1)", async () => {
+    const { trx, inserted } = capturingTransaction();
+
+    await new SupplierRequestsRepository().insert(trx, recordOf());
+
+    expect(inserted[0]?.row).not.toHaveProperty("supplier_operation");
+    expect(inserted[0]?.row).toMatchObject({
+      provider: "amadeus",
+      amadeus_api: "FlightOffersSearch",
+      amadeus_operation_id: "searchFlightOffers",
+    });
   });
 });

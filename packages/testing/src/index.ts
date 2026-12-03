@@ -28,6 +28,7 @@ export {
   insertConnectionWithSource,
   insertSupplySource,
   insertVelexisAmadeusAccount,
+  insertVelexisSupplierAccount,
   newSupplyId,
   newSupplySourceId,
   SUPPLY_ID_PATTERN,
@@ -38,6 +39,8 @@ export {
   type ConnectionSwitch,
   type ConnectionSwitchColumns,
   type OwnConnectionCredentials,
+  type SupplierAccountInsert,
+  type SupplierAccountRecord,
   type SupplierConnectionInsert,
   type SupplierConnectionRecord,
   type SupplyCredentialSource,
@@ -45,6 +48,7 @@ export {
   type SupplySourceInput,
   type SwitchToTenant,
   type SwitchToVelexis,
+  type WrittenSupplierAccount,
   type WrittenSupplySource,
 } from "./supply-rows.js";
 export {

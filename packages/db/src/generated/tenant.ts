@@ -1406,8 +1406,14 @@ export interface StorefrontSettings {
 }
 
 export interface SupplierRequests {
-  amadeus_api: string;
-  amadeus_operation_id: string;
+  /**
+   * Amadeus specification of the call (file prefix, or Authorization); set on every Amadeus row (supplier_requests_amadeus_columns_ck), NULL on another supplier's row.
+   */
+  amadeus_api: string | null;
+  /**
+   * Amadeus operationId of the call (e.g. createFligtOrders, quoteAirOffers); set on every Amadeus row, NULL on another supplier's row.
+   */
+  amadeus_operation_id: string | null;
   booking_id: string | null;
   correlation_id: string | null;
   created_at: Generated<Timestamp>;
@@ -1421,6 +1427,9 @@ export interface SupplierRequests {
   operation: string;
   outcome: string;
   path: string;
+  /**
+   * Supplier called: amadeus or pkfare (supplier_requests_provider_ck).
+   */
   provider: Generated<string>;
   redacted: Generated<boolean>;
   request_body: Json | null;
@@ -1428,6 +1437,10 @@ export interface SupplierRequests {
   response_body: Json | null;
   search_id: string | null;
   staff_id: string | null;
+  /**
+   * The supplier's own operation, for a supplier without amadeus_api (PKFare: e.g. Shopping, PreciseBooking); NULL on an Amadeus row.
+   */
+  supplier_operation: string | null;
   /**
    * Supply id (sup_) of the source the call was made through, by value; the console's supplier log lists the calls of the OTA's own sources. NULL on a row written before the column (listed as before) and on a call that names no source.
    */

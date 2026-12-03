@@ -260,7 +260,8 @@ iframe), **Save** and **Reset to default** (owner/admin).
 Only with the OTA's own Amadeus account (OAD-024, 2026-11-28): for an OTA on the Velexis account the menu has no
 **Supplier log**, and a direct link shows "Not available for this OTA" before any read of the log. Since OBE-149 the API lists only the calls of the OTA's own supply sources (a row stored before tenant migration `0012`, without a supply id, is listed as before).
 
-The [[supplier-log]] (`supplier_requests:read`; not viewers): every Amadeus call of the environment with API,
+The [[supplier-log]] (`supplier_requests:read`; not viewers): every Amadeus call of the environment (since OBE-159 a
+PKFare call is stored in the same table but never listed here) with API,
 operation, method/path, office, outcome, HTTP status, Amadeus error codes, duration, booking link, Velexis
 [[request-id]] and Amadeus `correlationId`. Filter by `requestId` to go from a failed console action to its Amadeus
 call. **Show the redacted bodies** adds request and response bodies (20 calls a page then).

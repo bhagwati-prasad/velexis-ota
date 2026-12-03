@@ -4,7 +4,15 @@
 // schema (ADR-0004). Since OBE-111 it is the common call log of src/supply/: the record names its supplier in
 // `provider` (the Amadeus client passes `amadeus`, the only value the table's CHECK allows today). Since OBE-149 (tenant
 // migration 0012) it also stores the supply id of the source the call was made through (`supplyId`, `null` when the
-// call names none), which the console's supplier log reads to list the OTA's own sources only.
+// call names none), which the console's supplier log reads to list the OTA's own sources only. Since OBE-159 (tenant
+// migration 0013) it also stores PKFare calls: `provider` is `amadeus` or `pkfare`; a PKFare row has no `amadeusApi`
+// and `amadeusOperationId` (both `null`) and names PKFare's operation in `supplierOperation` (`supplier_operation`).
+// An Amadeus row is written as before: the record leaves `supplierOperation` out, so the INSERT names no new column
+// and also runs on a schema before 0013 while the tenant fan-out runs (conventions §9). The CHECK
+// `supplier_requests_amadeus_columns_ck` of 0013 refuses an Amadeus row without both Amadeus columns. The PKFare
+// client (src/supply/adapters/pkfare/) hands over allow-list copies of its bodies, which then go through the steps
+// below like every body. Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where
+// the owner may change it: the member `supplierOperation`, left out of an Amadeus record.
 //
 // Bodies are stored as `supplierRequestBody` makes them (the column comments of tenant.sql):
 //   1. the shared redactor of @velexis/logger (`redactPayload`): document, discount and card numbers masked to their
@@ -43,13 +51,19 @@ export interface SupplierRequestRecord {
   /** `sreq_…` */
   readonly id: string;
   readonly environment: "test" | "live";
-  /** The supplier the call went to: the row's `provider` (`amadeus`). */
+  /** The supplier the call went to: the row's `provider` (`amadeus` or `pkfare`). */
   readonly provider: string;
   /** The Velexis use case or SDK method (`flights.search`). */
   readonly operation: string;
-  /** `Authorization` or the specification of the operation. */
-  readonly amadeusApi: AmadeusApi | "Authorization";
-  readonly amadeusOperationId: string;
+  /** `Authorization` or the specification of the operation; `null` for another supplier's call (tenant migration 0013). */
+  readonly amadeusApi: AmadeusApi | "Authorization" | null;
+  /** The Amadeus operationId; `null` for another supplier's call. */
+  readonly amadeusOperationId: string | null;
+  /**
+   * The supplier's own operation (PKFare's `Shopping`), for a call without `amadeusApi`. An Amadeus record leaves it out,
+   * so its INSERT names no column of tenant migration 0013 (see the file header).
+   */
+  readonly supplierOperation?: string | undefined;
   readonly httpMethod: "GET" | "POST" | "PATCH" | "DELETE";
   /** The path and query after the base URL; no host, no secret. */
   readonly path: string;
@@ -476,6 +490,8 @@ export class SupplierRequestsRepository {
       search_id: record.searchId,
       staff_id: record.staffId,
       supply_id: record.supplyId,
+      // Only a record that names it (a PKFare call): an Amadeus row's INSERT stays the one of the previous release.
+      ...(record.supplierOperation === undefined ? {} : { supplier_operation: record.supplierOperation }),
     };
     await trx.insertInto("supplier_requests").values(row).execute();
   }

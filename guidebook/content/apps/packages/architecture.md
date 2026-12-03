@@ -65,8 +65,9 @@ components-packages
 - **testing** is dev-only: [[test-template-database]], [[test-roles]], [[use-redis]], [[fake-clock]], builders,
   [[expect-response-to-match]], [[mailpit]], the in-process [[amadeus-stub]] and [[signed-stripe-event]]. Since X-075
   it also holds the supply rows (`repo:packages/testing/src/supply-rows.ts`: `insertVelexisAmadeusAccount`,
-  `insertConnectionWithSource`, `switchConnectionSource`, `insertSupplySource`), which write a Velexis Amadeus account
-  or a supplier connection with its [[supply-source]] and first supply id in one statement, as the platform writes them
+  `insertConnectionWithSource`, `switchConnectionSource`, `insertSupplySource`, and since OBE-159
+  `insertVelexisSupplierAccount` for Velexis's PKFare account), which write a Velexis account or a supplier connection
+  with its [[supply-source]] and first supply id in one statement, as the platform writes them
   and as platform migration `0008`'s triggers allow; both backends' tests, the OTA load test and the e2e harness use
   them (the two dev seeds write the same rows with their own backend's code). The names are Proposed (lead), made after
   the owner's go for wave 75 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with

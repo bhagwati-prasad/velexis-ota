@@ -453,6 +453,11 @@ describe("redaction through createLogger", () => {
       "expiryYear",
       "holder",
       "expiryDate",
+      // OBE-159: PKFare's authentication object, its partner id and sign, and the partner key.
+      "authentication",
+      "partnerId",
+      "partnerKey",
+      "sign",
     ]);
     const { logger, sink } = testLogger();
     for (const key of keys) {
@@ -1045,6 +1050,54 @@ describe("the card holder and the expiry (FIX-W29-SECURITY)", () => {
     expect(line).not.toContain("2030-12");
     const censored = { brand: "VISA", holder: REDACT_CENSOR, expiryDate: REDACT_CENSOR, last4: "1111" };
     expect(sink.records()[0]).toMatchObject({ ...censored, attempt: censored });
+  });
+});
+
+/** PKFare's credential paths (OBE-159): the authentication object of every body, its fields and the partner key. */
+const PKFARE_KEYS = ["authentication", "partnerId", "partnerKey", "sign"] as const;
+const PKFARE_PATHS = [...PKFARE_KEYS, ...PKFARE_KEYS.map((key) => `*.${key}`)];
+
+describe("PKFare's partner id, partner key and sign (OBE-159)", () => {
+  const partnerId = "TESTPARTNER-7f3a";
+  const partnerKey = `key-${TEST_BEARER_TOKEN}`;
+  const sign = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+  it("lists the four keys at the top level and one level down, in order from shallow to deep [OBE-159 AC1]", () => {
+    for (const path of PKFARE_PATHS) {
+      expect(REDACT_PATHS).toContain(path);
+    }
+    const depths = REDACT_PATHS.map((path) => path.split(/\.|\[/).length);
+    expect(depths).toEqual([...depths].sort((a, b) => a - b));
+  });
+
+  it("logs a signed PKFare body, whole or under a key, without the partner id, the key or the sign [OBE-159 AC1]", () => {
+    const { logger, sink } = testLogger();
+    const body = { authentication: { partnerId, sign }, search: { adults: 1, journeys: 1 } };
+    const snapshot = structuredClone(body);
+
+    logger.info(body, "pkfare.request");
+    logger.warn({ request: body, operation: "Shopping" }, "pkfare.request");
+    logger.warn({ partnerId, partnerKey, sign, account: { partnerId, partnerKey, sign } }, "pkfare.account");
+
+    const text = sink.lines.join("\n");
+    for (const secret of [partnerId, partnerKey, sign, TEST_BEARER_TOKEN]) {
+      expect(text).not.toContain(secret);
+    }
+    const [whole, nested, flat] = sink.records();
+    expect(whole?.["authentication"]).toBe(REDACT_CENSOR);
+    expect(whole?.["search"]).toEqual({ adults: 1, journeys: 1 });
+    expect(nested?.["request"]).toEqual({
+      authentication: REDACT_CENSOR,
+      search: { adults: 1, journeys: 1 },
+    });
+    expect(nested?.["operation"]).toBe("Shopping");
+    expect(flat).toMatchObject({
+      partnerId: REDACT_CENSOR,
+      partnerKey: REDACT_CENSOR,
+      sign: REDACT_CENSOR,
+      account: { partnerId: REDACT_CENSOR, partnerKey: REDACT_CENSOR, sign: REDACT_CENSOR },
+    });
+    expect(body).toEqual(snapshot);
   });
 });
 

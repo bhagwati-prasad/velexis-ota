@@ -23,6 +23,13 @@
 // X-075's Verify). Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the
 // owner may change it: the names of this file's functions and types. 2026-11-30: accepted with the owner's go for wave
 // 76 ("start the next development wave").
+//
+// 2026-12-02 (OBE-159 step 8): `insertSupplierAccountRow` writes Velexis's account of another supplier (PKFare's,
+// PBE-079) with its new `velexis` source and first supply id through `insertVelexisSupplierAccount`; the caller passes
+// the partner key's ciphertext, encrypted as the platform encrypts it. An OTA's PKFare connection is
+// `insertSupplierConnectionRow` with `provider: "pkfare"`, `credential_source: "velexis"` and `supply_source_id` set to
+// that source. Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner
+// may change it: the name `insertSupplierAccountRow`.
 import {
   sql,
   type Kysely,
@@ -33,13 +40,16 @@ import {
 import {
   insertConnectionWithSource,
   insertVelexisAmadeusAccount,
+  insertVelexisSupplierAccount,
   switchConnectionSource,
   type AmadeusAccountInsert,
   type AmadeusAccountRecord,
   type ConnectionSwitch,
+  type SupplierAccountInsert,
   type SupplierConnectionInsert,
   type SupplierConnectionRecord,
   type SupplyQueryable,
+  type WrittenSupplierAccount,
 } from "@velexis/testing";
 
 /** What writes the rows as velexis_migrator: its `pg` pool or client, its Kysely, or a transaction of it. */
@@ -94,6 +104,19 @@ export function insertAmadeusAccountRow(
   row: RowOf<AmadeusAccountInsert>,
 ): Promise<AmadeusAccountRecord> {
   return insertVelexisAmadeusAccount(queryableOf(writer), row as AmadeusAccountInsert);
+}
+
+/**
+ * Writes Velexis's account of a supplier other than Amadeus (`row`, as `platform.supplier_accounts` takes it, without
+ * `supply_source_id`; the partner key's ciphertext encrypted as the platform encrypts it) with a new `velexis` source
+ * of its supplier in its environment and the source's first supply id. Returns the stored row, its source and the
+ * supply id.
+ */
+export function insertSupplierAccountRow(
+  writer: PlatformWriter,
+  row: RowOf<SupplierAccountInsert>,
+): Promise<WrittenSupplierAccount> {
+  return insertVelexisSupplierAccount(queryableOf(writer), row as SupplierAccountInsert);
 }
 
 /**

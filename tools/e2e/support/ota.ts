@@ -2625,7 +2625,8 @@ export interface RecordedSearch {
   readonly environment: string;
   readonly supplierRequests: readonly {
     readonly environment: string;
-    readonly amadeusApi: string;
+    /** `null` for a call of another supplier (tenant migration 0013, OBE-159), which names no Amadeus API. */
+    readonly amadeusApi: string | null;
     readonly officeId: string | null;
     readonly outcome: string;
   }[];

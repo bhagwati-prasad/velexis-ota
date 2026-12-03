@@ -194,8 +194,8 @@ describe("tenant migration 0002 and its document", () => {
   it("is read by the runner as the second tenant file: expand, in one transaction, with its SHA-256", async () => {
     const files = await readMigrationFiles(MIGRATIONS_DIR, "tenant");
     // The files after it (0003 of FIX-W27-SYNC, 0004 of FIX-W28-CANCEL, 0005 of FIX-W31-OTA, 0007 of OBE-113, 0008 of
-    // OBE-196, 0009 of OBE-125, 0010 of OBE-145, 0011 of OBE-168 and 0012 of OBE-149; 0006 is reserved for OBE-105)
-    // come later in the set.
+    // OBE-196, 0009 of OBE-125, 0010 of OBE-145, 0011 of OBE-168, 0012 of OBE-149 and 0013 of OBE-159; 0006 is
+    // reserved for OBE-105) come later in the set.
     expect(files.numbered.map((file) => file.file)).toEqual([
       "0001_baseline.sql",
       MIGRATION_FILE,
@@ -208,6 +208,7 @@ describe("tenant migration 0002 and its document", () => {
       "0010_add_booking_supplier_fence.sql",
       "0011_add_booking_supplier_orders.sql",
       "0012_add_supplier_request_supply_id.sql",
+      "0013_allow_pkfare_supplier_requests.sql",
     ]);
     expect(files.repeatable).toEqual([]);
     expect(files.numbered[1]).toMatchObject({

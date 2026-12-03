@@ -37,6 +37,28 @@
 // `production_host_for_test`, `not_official` and `no_host`, the comparison of every supplier's `live` host, and the
 // production rule kept off the Amadeus call path. 2026-11-30: accepted with the owner's go for wave 77 ("and then start
 // wave 77").
+//
+// 2026-12-02 (OBE-159 steps 3 and 4; the lead's ruling S6, the part "OBE-159's variables" accepted with the owner's go
+// for wave 80; the block's note of 2026-11-30): `PKFARE_OFFICIAL_BASE_URLS` gains PKFare's test host, the sandbox host
+// that ota/docs/suppliers/pkfare-facts.md states (PKF-001, stated); its production host stays X-073's (PKF-002, PKF-003).
+// And the guard runs where a source's host is resolved, here, outside src/supply/adapters/pkfare/ (X-060's rule 2
+// keeps an adapter's folder from importing the registry): `SupplierHostResolver` reads the source and its Velexis
+// supplier account through `PlatformCache` (OBE-146), takes the environment's override from the API's configuration
+// (`PKFARE_BASE_URL_TEST`/`_LIVE`, one pair per supplier in `SUPPLIER_HOST_OVERRIDES`), and answers the guarded host with
+// the account the PKFare client signs with (`SupplierCallTarget`), or why there is none. The PKFare client takes its host
+// from this answer only. The source's supplier account is read through `PlatformCache`, whose `supply:src:` entry can
+// keep `supplierAccountId: null` for up to 60 s after the account appears (OBE-177's note): the resolver then answers
+// `no_supplier_account`. The resolver checks no account status: which source sells or serves stays
+// supply-source-resolver.ts's. Nothing provides the class yet (supply.module.ts is not in OBE-159's files): OBE-160
+// registers the PKFare adapter. Proposed (lead), made after the owner's go for wave 80 and named in the wave's report,
+// where the owner may change it: the names `SupplierHostResolver`, `SupplierCallTarget`, `SupplierTargetInput`,
+// `TargetResolution`, `SUPPLIER_HOST_OVERRIDES` and the refusals `no_supply_source`, `no_supplier_account` and
+// `account_mismatch`.
+import { Injectable } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import type { ApiConfig } from "../../config";
+import { PlatformCache } from "../../tenancy/platform-cache";
+import type { PlatformSupplierAccount } from "../../tenancy/platform-read.types";
 import { AMADEUS_OFFICIAL_BASE_URLS } from "../adapters/amadeus/connection-resolver";
 import { AMADEUS_SUPPLIER } from "../adapters/amadeus/supplier";
 
@@ -47,10 +69,10 @@ export type HostEnvironment = "test" | "live";
 export type OfficialHosts = Readonly<Partial<Record<HostEnvironment, string>>>;
 
 /**
- * PKFare's official hosts: none yet (see the file header). OBE-159 adds the test host, X-073 the production host; X-071's
- * list test reads this constant.
+ * PKFare's official hosts (see the file header): the test host is the sandbox host of PKF-001 (OBE-159); X-073 adds the
+ * production host. X-071's list test reads this constant.
  */
-export const PKFARE_OFFICIAL_BASE_URLS: OfficialHosts = Object.freeze({});
+export const PKFARE_OFFICIAL_BASE_URLS: OfficialHosts = Object.freeze({ test: "https://api.pkfare.com" });
 
 /** The official hosts of each supplier: one named constant per supplier, looked up by its id. */
 export const SUPPLIER_OFFICIAL_BASE_URLS: Readonly<Record<string, OfficialHosts>> = Object.freeze({
@@ -124,4 +146,128 @@ export function guardSupplierHost(candidates: SupplierHostCandidates): GuardedHo
     return Object.freeze({ ok: false, reason: "not_official" });
   }
   return Object.freeze({ ok: true, host, from: chosen.from });
+}
+
+// ---- Where a source's host is resolved (OBE-159) -----------------------------------------------------------------
+
+/** The API's override variables of each supplier whose calls take their host from this resolver. */
+export const SUPPLIER_HOST_OVERRIDES: Readonly<
+  Record<string, Readonly<Record<HostEnvironment, "PKFARE_BASE_URL_TEST" | "PKFARE_BASE_URL_LIVE">>>
+> = Object.freeze({
+  pkfare: Object.freeze({ test: "PKFARE_BASE_URL_TEST", live: "PKFARE_BASE_URL_LIVE" }),
+});
+
+/** The source whose calls need a host. */
+export interface SupplierTargetInput {
+  readonly supplier: string;
+  readonly environment: HostEnvironment;
+  /** `ssr_…`: the source of the offer, booking or tenant row. */
+  readonly supplySourceId: string;
+  /** The supply id the call is made through (`sup_…`), stored on the call-log row; `null` when it names none. */
+  readonly supplyId: string | null;
+}
+
+/** What a supplier client calls with: the guarded host and the Velexis account that signs. */
+export interface SupplierCallTarget {
+  readonly supplier: string;
+  readonly environment: HostEnvironment;
+  /** The guarded origin, without a trailing slash. */
+  readonly host: string;
+  readonly from: "override" | "account" | "official";
+  readonly supplyId: string | null;
+  /** Its ciphertexts stay encrypted: only the client decrypts the key, in memory, at send time. */
+  readonly account: PlatformSupplierAccount;
+}
+
+/** Why a source has no target: the guard's refusals, or the source and its account as read. */
+export type TargetRefusal = HostRefusal | "no_supply_source" | "no_supplier_account" | "account_mismatch";
+
+export type TargetResolution =
+  | { readonly ok: true; readonly target: SupplierCallTarget }
+  | { readonly ok: false; readonly reason: TargetRefusal };
+
+/** What the resolver reads of the platform: `PlatformCache`'s two reads. */
+export type SupplierTargetReads = Pick<PlatformCache, "supplySource" | "supplierAccount">;
+
+const refused = (reason: TargetRefusal): TargetResolution => Object.freeze({ ok: false, reason });
+
+/**
+ * The target of a source's calls (see the file header): its source and Velexis supplier account, read through `reads`,
+ * then the guard with the environment's override of `overrides` and `appEnv`.
+ */
+export async function resolveSupplierTarget(
+  reads: SupplierTargetReads,
+  settings: {
+    readonly appEnv: string;
+    readonly override: (input: SupplierTargetInput) => string | undefined;
+  },
+  input: SupplierTargetInput,
+): Promise<TargetResolution> {
+  const source = await reads.supplySource(input.supplySourceId);
+  if (source === null || source.supplier !== input.supplier || source.environment !== input.environment) {
+    return refused("no_supply_source");
+  }
+  if (source.supplierAccountId === null) {
+    return refused("no_supplier_account");
+  }
+  const account = await reads.supplierAccount(source.supplierAccountId);
+  if (account === null) {
+    return refused("no_supplier_account");
+  }
+  if (
+    account.supplier !== input.supplier ||
+    account.environment !== input.environment ||
+    account.supplySourceId !== source.id
+  ) {
+    return refused("account_mismatch");
+  }
+  const guarded = guardSupplierHost({
+    supplier: input.supplier,
+    environment: input.environment,
+    override: settings.override(input),
+    accountHost: account.host,
+    appEnv: settings.appEnv,
+  });
+  if (!guarded.ok) {
+    return refused(guarded.reason);
+  }
+  return Object.freeze({
+    ok: true,
+    target: Object.freeze({
+      supplier: input.supplier,
+      environment: input.environment,
+      host: guarded.host,
+      from: guarded.from,
+      supplyId: input.supplyId,
+      account,
+    }),
+  });
+}
+
+/** `resolveSupplierTarget` on the process's `PlatformCache` and the API's configuration. */
+@Injectable()
+export class SupplierHostResolver {
+  constructor(
+    private readonly cache: PlatformCache,
+    private readonly config: ConfigService<ApiConfig, true>,
+  ) {}
+
+  /** The guarded host and signing account of `input`'s calls, or why there is none. */
+  target(input: SupplierTargetInput): Promise<TargetResolution> {
+    return resolveSupplierTarget(
+      this.cache,
+      {
+        appEnv: this.config.get("APP_ENV", { infer: true }),
+        override: (source) => {
+          const names = Object.hasOwn(SUPPLIER_HOST_OVERRIDES, source.supplier)
+            ? SUPPLIER_HOST_OVERRIDES[source.supplier]
+            : undefined;
+          return names === undefined
+            ? undefined
+            : this.config.get(names[source.environment], { infer: true });
+        },
+      },
+      input,
+    );
+  }
 }

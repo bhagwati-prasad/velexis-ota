@@ -250,7 +250,7 @@ export const SERVICE_KEY_PATTERN = /^sk_[A-Za-z0-9_]{16,}$/;
  */
 export const JWT_PRIVATE_KEY_MIN_BYTES = 48;
 
-/** The loopback hosts on which an `http:` Amadeus base URL is accepted: the stub in development and CI. */
+/** The loopback hosts on which an `http:` supplier base URL is accepted: the stub or the fake in development and CI. */
 const LOOPBACK_HOSTS: readonly string[] = ["127.0.0.1", "localhost", "[::1]"];
 
 /**
@@ -259,6 +259,12 @@ const LOOPBACK_HOSTS: readonly string[] = ["127.0.0.1", "localhost", "[::1]"];
  * secret and the access tokens travel to it, so only `https:` is accepted, or `http:` on the loopback interface (the
  * stub, as the CHECK of `platform.amadeus_accounts.base_url` allows); a path, query, fragment or user info is refused.
  * The value is the URL's origin (`http://127.0.0.1:4900`, no trailing slash).
+ *
+ * The PKFare overrides `PKFARE_BASE_URL_TEST` and `_LIVE` take the same rule (OBE-159 step 4; the lead's ruling S6, the
+ * part "OBE-159's variables" accepted with the owner's go for wave 80 on 2026-12-02): the origin every PKFare request of
+ * that environment goes to instead of the host of Velexis's PKFare account, the partner id and the signature travel to
+ * it. The host guard (src/supply/registry/supply-host-guard.ts) still refuses it with APP_ENV=production unless it is
+ * PKFare's official host of the environment.
  */
 function amadeusBaseUrl(): EnvVar<string | undefined> {
   const url = env.url({ protocols: ["https:", "http:"], optional: true });
@@ -274,7 +280,7 @@ function amadeusBaseUrl(): EnvVar<string | undefined> {
       if (parsed.protocol === "http:" && !LOOPBACK_HOSTS.includes(parsed.hostname)) {
         return {
           ok: false,
-          reason: "must be an https URL, or an http URL on the loopback interface (the stub)",
+          reason: "must be an https URL, or an http URL on the loopback interface (the stub or the fake)",
         };
       }
       if (
@@ -385,6 +391,11 @@ export const apiConfigSchema = {
   // empty on the VM, where the connection's or the shared account's base_url is used (OADR-0001 point 4).
   AMADEUS_BASE_URL_TEST: amadeusBaseUrl(),
   AMADEUS_BASE_URL_LIVE: amadeusBaseUrl(),
+  // Optional overrides of the PKFare host per environment (OBE-159; the fake, http://127.0.0.1:4950, in development and
+  // CI); empty on the VM, where the host of Velexis's PKFare account is used, then PKFare's official host. The rule of
+  // the Amadeus overrides above; the API reads them, the worker does not.
+  PKFARE_BASE_URL_TEST: amadeusBaseUrl(),
+  PKFARE_BASE_URL_LIVE: amadeusBaseUrl(),
   // The signing secrets of the Velexis account's webhook endpoints, `/webhooks/stripe/velexis/{test,live}` (OBE-039,
   // OADR-0010 point 4). Optional: an environment without its secret refuses every delivery with `400` (Stripe keeps
   // sending it, so nothing is lost once the secret is set); the live one stays empty until the M6 launch checklist.

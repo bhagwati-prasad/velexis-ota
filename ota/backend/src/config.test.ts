@@ -158,6 +158,9 @@ describe("the privileged DSNs", () => {
       "MASTER_KEY_DIR",
       "OPS_ALERT_EMAIL",
       "OTA_ADMIN_SERVICE_KEY",
+      // OBE-159: the optional PKFare hosts.
+      "PKFARE_BASE_URL_LIVE",
+      "PKFARE_BASE_URL_TEST",
       // OBE-196: the platform admin's service key of the support caller.
       "PLATFORM_ADMIN_SERVICE_KEY",
       "PORT",
@@ -604,6 +607,7 @@ describe("the envelope keys and the Amadeus base URLs of the API (OBE-017, OBE-0
     expect(worker.MASTER_KEY_DIR).toBe(testApiCredentials().masterKeyDir);
     expect(worker.MASTER_KEY_CURRENT).toBe("local:v1");
     expect(worker).not.toHaveProperty("AMADEUS_BASE_URL_TEST");
+    expect(worker).not.toHaveProperty("PKFARE_BASE_URL_TEST");
   });
 
   it("accept an https origin, or http on the loopback interface, and give the origin without a slash", () => {
@@ -638,6 +642,46 @@ describe("the envelope keys and the Amadeus base URLs of the API (OBE-017, OBE-0
         ["AMADEUS_BASE_URL_LIVE"],
       ]);
       expect(error.message).not.toContain("dummy-password");
+    }
+  });
+});
+
+describe("the PKFare base URLs (OBE-159)", () => {
+  it("are optional, accept an https origin or http on the loopback, and give the origin without a slash", () => {
+    expect(loadApiConfig(API_ENV)).toMatchObject({
+      PKFARE_BASE_URL_TEST: undefined,
+      PKFARE_BASE_URL_LIVE: undefined,
+    });
+    const config = loadApiConfig({
+      ...API_ENV,
+      PKFARE_BASE_URL_TEST: "http://127.0.0.1:4950/",
+      PKFARE_BASE_URL_LIVE: "https://pkfare.example.net",
+    });
+
+    expect(config.PKFARE_BASE_URL_TEST).toBe("http://127.0.0.1:4950");
+    expect(config.PKFARE_BASE_URL_LIVE).toBe("https://pkfare.example.net");
+    expect(loadApiConfig({ ...API_ENV, PKFARE_BASE_URL_LIVE: "" }).PKFARE_BASE_URL_LIVE).toBeUndefined();
+  });
+
+  it("refuse a base URL that would send the partner id and the signature in clear text, or that is not an origin", () => {
+    for (const name of ["PKFARE_BASE_URL_TEST", "PKFARE_BASE_URL_LIVE"] as const) {
+      for (const value of [
+        "http://pkfare.example.net",
+        "http://10.0.0.5:4950",
+        "https://pkfare.example.net/json/shoppingV10",
+        "https://pkfare.example.net/?x=1",
+        "https://user:dummy-password@pkfare.example.net",
+        "not a url",
+      ]) {
+        const error = configErrorOf(() => loadApiConfig({ ...API_ENV, [name]: value }));
+
+        expect([name, value, error.problems.map((problem) => problem.variable)]).toEqual([
+          name,
+          value,
+          [name],
+        ]);
+        expect(error.message).not.toContain("dummy-password");
+      }
     }
   });
 });
@@ -1234,6 +1278,20 @@ describe("example and template files", () => {
       expect(local["MASTER_KEY_DIR"]).toBe(".local/keys");
       expect(api.MASTER_KEY_DIR).toBe(dirname(pepperFile));
       expect(api.AMADEUS_BASE_URL_TEST).toBe("http://127.0.0.1:4900");
+      // OBE-159: the PKFare fake's address in both files, the API's only.
+      expect([api.PKFARE_BASE_URL_TEST, api.PKFARE_BASE_URL_LIVE]).toEqual([
+        "http://127.0.0.1:4950",
+        "http://127.0.0.1:4950",
+      ]);
+      for (const file of [join(REPO_ROOT, ".env.example"), join(APP_DIR, ".env.example")]) {
+        const values = readEnvFile(file);
+        expect([file, values["PKFARE_BASE_URL_TEST"], values["PKFARE_BASE_URL_LIVE"]]).toEqual([
+          file,
+          "http://127.0.0.1:4950",
+          "http://127.0.0.1:4950",
+        ]);
+      }
+      expect(worker).not.toHaveProperty("PKFARE_BASE_URL_TEST");
       expect(api.APP_ENV).toBe("development");
       expect(api.DATABASE_URL).toContain("velexis_ota_app");
       expect(api.PORT).toBe(4000);
@@ -1277,6 +1335,9 @@ describe("example and template files", () => {
     expect(api.APP_ENV).toBe("production");
     // Empty in the template: the connection's or the shared account's base_url is used on the VM.
     expect([api.AMADEUS_BASE_URL_TEST, api.AMADEUS_BASE_URL_LIVE]).toEqual([undefined, undefined]);
+    // OBE-159: the PKFare overrides are named and empty in the template; the account's host is used on the VM.
+    expect([shared["PKFARE_BASE_URL_TEST"], shared["PKFARE_BASE_URL_LIVE"]]).toEqual(["", ""]);
+    expect([api.PKFARE_BASE_URL_TEST, api.PKFARE_BASE_URL_LIVE]).toEqual([undefined, undefined]);
     // Nor does the VM's storage folder (OBE-053): the template names it, the test process's folder stands in for it.
     expect(shared["STORAGE_DIR"]).toBe(DEFAULT_STORAGE_DIR);
     expect(

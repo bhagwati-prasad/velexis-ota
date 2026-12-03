@@ -602,6 +602,8 @@ export class SearchesRepository {
       ])
       .where("search_id", "=", searchId)
       .where("amadeus_api", "=", "FlightOffersSearch")
+      // An Amadeus row (amadeus_api set) names its operationId (tenant migration 0013's CHECK; OBE-159).
+      .$narrowType<{ amadeusOperationId: string }>()
       .orderBy("created_at", "desc")
       .orderBy("id", "desc")
       .executeTakeFirst();

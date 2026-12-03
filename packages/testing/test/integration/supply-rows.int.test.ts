@@ -10,6 +10,7 @@ import {
   insertConnectionWithSource,
   insertSupplySource,
   insertVelexisAmadeusAccount,
+  insertVelexisSupplierAccount,
   SUPPLY_ID_PATTERN,
   SUPPLY_SOURCE_ID_PATTERN,
   switchConnectionSource,
@@ -191,6 +192,76 @@ describe("insertVelexisAmadeusAccount", () => {
       code: "23505",
       constraint: "amadeus_accounts_environment_uq",
     });
+    expect(await counts()).toEqual(before);
+  });
+});
+
+describe("insertVelexisSupplierAccount [OBE-159 step 8]", () => {
+  function pkfareAccountRow(environment: "test" | "live") {
+    return {
+      id: `sac_01JATESTRW${suffix()}`,
+      supplier_id: "pkfare",
+      environment,
+      host: environment === "test" ? "http://127.0.0.1:4950" : "https://pkfare.example.net",
+      partner_id: `partner-made-up-${environment}`,
+      partner_key_ciphertext: PLACEHOLDER,
+      encryption_key_id: "local:v1",
+      status: "active",
+      wallet_currency: "USD",
+    };
+  }
+
+  it("[OBE-159 AC3] writes PKFare's account with a new velexis source of pkfare, its wallet's currency and one current supply id", async () => {
+    const row = pkfareAccountRow("test");
+    const written = await insertVelexisSupplierAccount(poolOf("migrator"), row);
+    expect(written.account).toMatchObject({
+      ...row,
+      credential_source: "velexis",
+      supply_source_id: written.sourceId,
+    });
+    expect(written.sourceId).toMatch(SUPPLY_SOURCE_ID_PATTERN);
+    expect(await sourceOf(written.sourceId)).toEqual({
+      id: written.sourceId,
+      supplier_id: "pkfare",
+      environment: "test",
+      credential_source: "velexis",
+      tenant_id: null,
+      version: 1,
+    });
+    expect(await idsOf(written.sourceId)).toEqual([{ supply_id: written.supplyId, current: true }]);
+    expect(written.supplyId).toMatch(SUPPLY_ID_PATTERN);
+
+    // An OTA's PKFare connection is X-075's connection on that source: a velexis row of pkfare, no Amadeus account.
+    const tenantId = await insertTenant();
+    const connection = await insertConnectionWithSource(poolOf("migrator"), {
+      id: `sc_01JATESTRW${suffix()}`,
+      tenant_id: tenantId,
+      environment: "test",
+      provider: "pkfare",
+      credential_source: "velexis",
+      supply_source_id: written.sourceId,
+      status: "active",
+    });
+    expect(connection).toMatchObject({
+      provider: "pkfare",
+      credential_source: "velexis",
+      amadeus_account_id: null,
+      supply_source_id: written.sourceId,
+    });
+  });
+
+  it("writes nothing when the account is refused: a second account of the supplier and environment, an Amadeus one", async () => {
+    await insertVelexisSupplierAccount(poolOf("platform"), pkfareAccountRow("live"));
+    const before = await counts();
+    await expect(
+      insertVelexisSupplierAccount(poolOf("platform"), pkfareAccountRow("live")),
+    ).rejects.toMatchObject({ code: "23505", constraint: "supplier_accounts_supplier_env_uq" });
+    await expect(
+      insertVelexisSupplierAccount(poolOf("migrator"), {
+        ...pkfareAccountRow("test"),
+        supplier_id: "amadeus",
+      }),
+    ).rejects.toMatchObject({ code: "23514", constraint: "supplier_accounts_not_amadeus_ck" });
     expect(await counts()).toEqual(before);
   });
 });

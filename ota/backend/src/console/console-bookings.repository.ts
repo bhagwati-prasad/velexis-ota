@@ -603,7 +603,13 @@ export class ConsoleBookingsRepository {
     return await select.orderBy("e.created_at", "desc").orderBy("e.id", "desc").limit(page.limit).execute();
   }
 
-  /** The booking's last Amadeus calls, newest first, without their bodies. */
+  /**
+   * The booking's last Amadeus calls, newest first, without their bodies. Amadeus rows only (OBE-159 step 7): a PKFare
+   * row has no `amadeus_api`, which the document's ConsoleSupplierRequest requires, so no PKFare row reaches a console
+   * answer; the CHECK `supplier_requests_amadeus_columns_ck` of tenant migration 0013 keeps both Amadeus columns on every
+   * Amadeus row. The condition filters the call log by its provider column, as the block prescribes; it is no flow
+   * branch of the kind plan §4.2 forbids (the block's note of 2026-12-02).
+   */
   async supplierRequests(
     trx: TenantTransaction,
     bookingId: string,
@@ -634,13 +640,18 @@ export class ConsoleBookingsRepository {
         "created_at as createdAt",
       ])
       .where("booking_id", "=", bookingId)
+      .where("provider", "=", "amadeus")
+      .$narrowType<{ amadeusApi: string; amadeusOperationId: string }>()
       .orderBy("created_at", "desc")
       .orderBy("id", "desc")
       .limit(limit)
       .execute();
   }
 
-  /** The id of the booking's last Flight Order Management GET (a sync attempt), or `null`. */
+  /**
+   * The id of the booking's last Flight Order Management GET (a sync attempt), or `null`. The filter on `amadeus_api`
+   * reads Amadeus rows only (a PKFare row has none; OBE-159 step 7).
+   */
   async lastOrderRead(trx: TenantTransaction, bookingId: string): Promise<string | null> {
     const row = await trx
       .selectFrom("supplier_requests")

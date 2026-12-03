@@ -29,7 +29,8 @@ Related: [db README](../../docs/velexis-sdk/db/README.md) (tenancy design), [ADR
 | `0010_add_booking_supplier_fence.sql` | The supplier fence of the bookings: the CHECK `bookings_supplier_fence_ck`, added `NOT VALID` and then validated (§3.14), phase `expand` | M7 (OBE-145) |
 | `0011_add_booking_supplier_orders.sql` | The table `booking_supplier_orders`: one row per supplier order of a booking whose source is paid from a supplier balance, with its write-aheads, deadlines, debits and open-case mark (§3.15), phase `expand` | M7 (OBE-168) |
 | `0012_add_supplier_request_supply_id.sql` | The supply id of each supplier call: the nullable `supplier_requests.supply_id` with the `sup_` prefix CHECK, which the console's supplier log reads to list the OTA's own sources (§3.17), phase `expand` | M7 (OBE-149) |
-| `0013_…` and later | Later changes | When needed |
+| `0013_allow_pkfare_supplier_requests.sql` | PKFare calls in `supplier_requests`: the provider CHECK gains `pkfare`, `amadeus_api` and `amadeus_operation_id` nullable behind a CHECK for Amadeus rows, the nullable `supplier_operation` (§3.18), phase `expand` | M7 (OBE-159) |
+| `0014_…` and later | Later changes | When needed |
 
 One file for all MVP deltas avoids number clashes between agents working in parallel; the columns used only in M3 or M4 are nullable or have safe defaults, so they cost nothing earlier. The cross-cutting [schema delta table](../../docs/mvp/architecture.md#schema-deltas-named-by-the-cross-cutting-adrs) lists `payments.provider` adding `airline` under M3; shipping it in `0002` during M2 meets that milestone early, as the platform plan does with its own `0002`. Rules for every tenant migration ([`conventions.md` §9](../../docs/mvp/conventions.md#9-database-migrations)): unqualified names, no `search_path`, no other schema except `reference` by value, `text` + `CHECK` statuses, `COMMENT ON` for every new table and column, CHECK lists extended with `NOT VALID` then `VALIDATE`, and the code works with schema versions N-1 and N. New tables need no `GRANT`: provisioning sets default privileges for `velexis_ota_app` in each schema ([OADR-0007](adr/0007-tenant-migration-runner-and-provisioning-worker.md)).
 
@@ -313,6 +314,36 @@ The candidates, the office rule, the order of the passes, the reasons and the co
 
 The file name and the prefix CHECK, the filter on the own sources' current supply ids (an id a platform admin retired from an own source is not among them, so the calls stored under it drop out of the log), and `NULL` for a call served through the Velexis account for an own row are Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it. 2026-12-02: accepted with the owner's go for wave 79. The comment of the applied migration `0012_add_supplier_request_supply_id.sql` words the file name and the prefix CHECK as proposals of wave 78; an applied migration is never edited, so this section records their acceptance. `pnpm db:codegen` adds the column to `packages/db/src/generated/tenant.ts`. Tests: [`../backend/test/integration/migrations/tenant-0012.int.test.ts`](../backend/test/integration/migrations/tenant-0012.int.test.ts) (an empty and a populated schema, the previous release's writer beside the new one), [`../backend/test/integration/console/customers-supplier-log.int.test.ts`](../backend/test/integration/console/customers-supplier-log.int.test.ts) and [`../backend/test/integration/console/amadeus-tools-own-account.int.test.ts`](../backend/test/integration/console/amadeus-tools-own-account.int.test.ts).
 
+### 3.18 The delta of `0013`: PKFare calls in the call log (OBE-159)
+
+`ota/backend/migrations/tenant/0013_allow_pkfare_supplier_requests.sql` (OBE-159 step 5; [multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) §4.6 and §4.15, plan key BM6-01; [ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) items 5 and 10; the block's note of 2026-11-25, the expand migration the lead accepted). The PKFare client writes each call through the common call log (`SupplierRequestsRepository.insert`, OBE-111), whose table allowed Amadeus rows only.
+
+| Change | Why |
+|---|---|
+| The provider CHECK: `supplier_requests_provider_ck`, `CHECK (provider IN ('amadeus','pkfare'))`, added `NOT VALID` and then validated; the baseline's inline `supplier_requests_provider_check` dropped | A PKFare row is stored. The CHECK on the provider stays, as OBE-111 keeps it (the block's note of 2026-11-25; the lead's rule of no CHECK on a supplier list, S1, covers the new `supplier` columns, not this one) |
+| `amadeus_api` and `amadeus_operation_id` nullable; `supplier_requests_amadeus_columns_ck`, `CHECK (provider <> 'amadeus' OR (amadeus_api IS NOT NULL AND amadeus_operation_id IS NOT NULL))`, added `NOT VALID` and then validated | A PKFare call has no Amadeus API or operation id; an Amadeus row keeps both, as before |
+| `supplier_operation` (`text`, nullable, no default) | PKFare's operation of a PKFare call (`Shopping`, `PreciseBooking`, …, the names of PKFare's pages); `NULL` on an Amadeus row, which names its operation in `amadeus_operation_id` |
+
+Each change has its `COMMENT ON` (the three columns, the provider column and both constraints). PKFare's codes are text, so `error_codes` (Amadeus's numbers) stays empty on a PKFare row, and the allow-list copy of the answer keeps PKFare's `errorCode`.
+
+**How it is added.** Dropping `NOT NULL` and adding a nullable column without a default rewrite no row; each new CHECK is added `NOT VALID` and then validated, in the schema's one transaction ([conventions §9](../../docs/mvp/conventions.md#9-database-migrations)): the validation reads the existing rows and rewrites none. Amadeus rows are written as before, with both Amadeus columns and no `supplier_operation`, so the previous release, which serves during the deploy fan-out, keeps writing beside the new one (N-1 and N).
+
+**The readers of the Amadeus columns** (OBE-159 step 7: the four the block names, and the support reads' booking log of OBE-197, which reads the same columns). Each one sees Amadeus rows only, so no PKFare row reaches an answer that the contract describes with an Amadeus API:
+
+| Reader | How it keeps to Amadeus rows |
+|---|---|
+| `SearchesRepository.latestSupplierRequest` (the search diagnostics) | Filters by `amadeus_api = 'FlightOffersSearch'` already; since `0013` its answer is narrowed to a non-null operation id in the types |
+| `ConsoleBookingsRepository.lastOrderRead` (a booking's last order read) | Filters by `amadeus_api = 'FlightOrderManagement'` already |
+| `SupplierLogRepository.page` (`console.supplierRequests.list`) | `provider = 'amadeus'`, beside OBE-149's filter on the OTA's own sources (§3.17); both are kept |
+| `ConsoleBookingsRepository.supplierRequests` (a booking's recent calls on `console.bookings.get`) | `provider = 'amadeus'` |
+| `SupplierLogRepository.bookingPage` (the support reads' log of one booking, `listSupportSupplierRequests`, OBE-197) | Keeps the rows that name both Amadeus columns (`amadeus_api IS NOT NULL AND amadeus_operation_id IS NOT NULL`, which every Amadeus row does under `supplier_requests_amadeus_columns_ck`); it reads no column of `0013` |
+
+A PKFare row reaches the support reads once a later block gives it an answer of its own. These filters and the CHECK for Amadeus rows test the call log's provider column, as the block prescribes; they are not a flow branch on a supplier's name (plan §4.2; the block's note of 2026-12-02).
+
+OBE-149's note of 2026-12-02 asked this task to keep the calls stored under an own source's old supply id (rotated by `adminRotateSupplyId`) in the OTA's log, resolving old ids through `PlatformCache.supplySourceOfId`, or to name the block that does. This task does not: the controller that builds the own sources' ids (`supplier-log.controller.ts`) is outside its files, and `supplier_requests.supply_id` has no index. No block covers it yet; the wave's report names it for the lead.
+
+The file name, the column name `supplier_operation`, the constraint names, the `provider = 'amadeus'` wording of the two console filters and the two Amadeus columns' test that keeps `bookingPage` to Amadeus rows are Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change it. `pnpm db:codegen` makes the two Amadeus columns nullable and adds `supplier_operation` in `packages/db/src/generated/tenant.ts`. Tests: [`../backend/test/integration/migrations/tenant-0013.int.test.ts`](../backend/test/integration/migrations/tenant-0013.int.test.ts) (an empty and a populated schema, the previous release's writer beside the new one), [`../backend/test/integration/supply/pkfare-client.int.test.ts`](../backend/test/integration/supply/pkfare-client.int.test.ts) (the stored rows, none in the console's log) and `src/supply/supplier-requests.repository.test.ts`.
+
 ## 4. Encrypted columns
 
 Envelope encryption of [ADR-0010](../../docs/mvp/adr/0010-secrets-envelope-encryption.md), associated data `"tenant_<key>.<table>.<column>:<row id>"`, so a ciphertext copied to another row or tenant does not decrypt.
@@ -326,7 +357,7 @@ Envelope encryption of [ADR-0010](../../docs/mvp/adr/0010-secrets-envelope-encry
 
 No card data is encrypted anywhere, because none is stored.
 
-The OTA backend also decrypts two platform ciphertexts it reads (never writes), in memory, for one call, and caches them only as ciphertext: the Amadeus client secrets (`platform.amadeus_accounts`, `platform.supplier_connections.client_secret_ciphertext`; `amadeus`, OBE-017) and, since OBE-077, the OTA's own Stripe secret key of an `api_keys` connection (`platform.payment_provider_connections.secret_ciphertext`, associated data `platform.payment_provider_connections.secret_ciphertext:<ppc_id>`; `payments`, `src/payments/stripe/stripe-client.factory.ts`).
+The OTA backend also decrypts the platform ciphertexts it reads (never writes), in memory, for one call, and caches them only as ciphertext: the Amadeus client secrets (`platform.amadeus_accounts`, `platform.supplier_connections.client_secret_ciphertext`; `amadeus`, OBE-017) and, since OBE-077, the OTA's own Stripe secret key of an `api_keys` connection (`platform.payment_provider_connections.secret_ciphertext`, associated data `platform.payment_provider_connections.secret_ciphertext:<ppc_id>`; `payments`, `src/payments/stripe/stripe-client.factory.ts`), and, since OBE-159, Velexis's PKFare partner key (`platform.supplier_accounts.partner_key_ciphertext`, associated data `platform.supplier_accounts.partner_key_ciphertext:<sac_id>`; `src/supply/adapters/pkfare/pkfare.client.ts`), wiped once the call's legacy `sign` is built; neither the key nor the sign is stored or logged.
 
 ## 5. Status values and MVP restrictions
 

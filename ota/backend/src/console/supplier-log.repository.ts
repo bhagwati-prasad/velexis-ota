@@ -35,6 +35,23 @@
 // query (`supply_id IS NULL OR supply_id = ANY(…)`), without an index of its own. 2026-12-02: accepted with the owner's
 // go for wave 79.
 //
+// 2026-12-02 (OBE-159 step 7; tenant migration 0013): `supplier_requests` also holds PKFare calls, whose
+// `amadeus_api` and `amadeus_operation_id` are NULL (PKFare's operation is in `supplier_operation`). The document's
+// ConsoleSupplierRequest requires `amadeusApi`, so `page` lists Amadeus rows only (`provider = 'amadeus'`), beside
+// OBE-149's filter of the own sources: both filters hold, and Amadeus rows are listed as before. The CHECK
+// `supplier_requests_amadeus_columns_ck` of 0013 keeps both columns on every Amadeus row. The provider condition filters
+// the call log by its provider column, as the block prescribes; it is no flow branch of the kind plan §4.2 forbids (the
+// block's note of 2026-12-02). The calls that OBE-149's filter drops after a platform admin rotates an own source's id
+// stay dropped: resolving the old ids needs the controller's read of the own sources (supplier-log.controller.ts, not in
+// this task's files) and no block carries it yet, so the wave's report names it to the lead. `bookingPage`, the support
+// reads' log of one booking on a Velexis source (OBE-197), reads the Amadeus columns too, so it also lists Amadeus rows
+// only, as step 7 asks of every reader of those columns: it keeps the rows that name both (`amadeus_api IS NOT NULL
+// AND amadeus_operation_id IS NOT NULL`, a test of the columns, not of a supplier's name), which every Amadeus row does
+// under the CHECK of 0013, and it reads no column of 0013. A PKFare row reaches the support reads once a later block
+// gives it an answer of its own. Proposed (lead), made after the owner's go for wave 80 and named in the wave's report,
+// where the owner may change it: the support reads' booking log kept to Amadeus rows by its two Amadeus columns, and
+// the old ids of a rotated own source left to a later block.
+//
 // Like every tenant repository it takes the `tenantTx` transaction first, never opens one and never names a tenant
 // schema.
 //
@@ -326,6 +343,8 @@ export class SupplierLogRepository {
   /** One page of the log, newest first (see the file header). */
   async page(trx: TenantTransaction, query: SupplierLogQuery): Promise<SupplierLogRow[]> {
     const conditions = conditionsOf(query);
+    // Amadeus rows only (OBE-159): the document's ConsoleSupplierRequest requires `amadeusApi`.
+    conditions.push(sql<boolean>`r.provider = 'amadeus'`);
     // The OTA's own sources only; a row stored before OBE-149 has no supply id and is listed as before.
     conditions.push(
       sql<boolean>`(r.supply_id IS NULL OR r.supply_id = ANY(${[...query.ownSupplyIds]}::text[]))`,
@@ -365,7 +384,9 @@ export class SupplierLogRepository {
         body("r.response_body").as("responseBody"),
         sql<string>`to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US')`.as("sortKey"),
       ])
-      .where("r.environment", "=", query.environment);
+      .where("r.environment", "=", query.environment)
+      // An Amadeus row names both (`supplier_requests_amadeus_columns_ck` of tenant migration 0013).
+      .$narrowType<{ amadeusApi: string; amadeusOperationId: string }>();
     if (conditions.length > 0) {
       select = select.where(sql<boolean>`${sql.join(conditions, sql` AND `)}`);
     }
@@ -403,7 +424,12 @@ export class SupplierLogRepository {
         sql<string>`to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US')`.as("sortKey"),
       ])
       .where("r.environment", "=", query.environment)
-      .where("r.booking_id", "=", query.bookingId);
+      .where("r.booking_id", "=", query.bookingId)
+      // Amadeus rows only (OBE-159 step 7: the readers of the Amadeus columns see Amadeus rows only): a row of another
+      // supplier names neither column (tenant migration 0013), so it is not listed (see the file header).
+      .where("r.amadeus_api", "is not", null)
+      .where("r.amadeus_operation_id", "is not", null)
+      .$narrowType<{ amadeusApi: string; amadeusOperationId: string }>();
     if (query.after !== undefined) {
       select = select.where(
         sql<boolean>`(r.created_at, r.id) < (${query.after.key}::timestamp AT TIME ZONE 'UTC', ${query.after.id})`,

@@ -48,6 +48,14 @@
  * document numbers. An `expiryDate` or `holder` of the top level or one level down is censored whatever it belongs to
  * (an identity document's expiry too): logs carry ids and outcomes, not these values.
  *
+ * PKFare's credentials (OBE-159 step 2; multi-supplier plan §4.6 and §4.15; ota/docs/suppliers/pkfare-facts.md PKF-004,
+ * PKF-009): every PKFare request carries `authentication: { partnerId, sign }` in its body, `sign` being the MD5 of the
+ * partner id and the partner key, which is worth as much as the key. The whole `authentication` object, `sign`,
+ * `partnerId` and `partnerKey` are censored at the top level and one level down (a body logged as the value of a key).
+ * The PKFare client logs no body; these paths are the safety net. Proposed (lead), made after the owner's go for wave 80
+ * and named in the wave's report, where the owner may change it: the four keys and their two depths, the partner id
+ * among them.
+ *
  * Every path costs time on every line (about 0.1 ms per line for this list): log events, not loops.
  */
 
@@ -99,6 +107,10 @@ export const REDACT_PATHS: readonly string[] = Object.freeze([
   "expiryYear",
   "holder",
   "expiryDate",
+  "authentication",
+  "partnerId",
+  "partnerKey",
+  "sign",
 
   // Depth 2: the same keys one level down, and the code and state of an MFA or OAuth body at the top level.
   "*.password",
@@ -143,6 +155,10 @@ export const REDACT_PATHS: readonly string[] = Object.freeze([
   "*.expiryYear",
   "*.holder",
   "*.expiryDate",
+  "*.authentication",
+  "*.partnerId",
+  "*.partnerKey",
+  "*.sign",
   "mfa.code",
   "mfa.state",
   "oauth.code",

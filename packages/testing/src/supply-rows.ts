@@ -34,10 +34,20 @@
 // millisecond time, 16 of 80 random bits: the contract's `SupplySourceId`, `^ssr_[0-9A-HJKMNP-TV-Z]{26}$`, which is
 // stricter than the CHECK `ssr\_%` of migration 0005), and a supply id is `sup_` and 16 characters of 80 random bits
 // (the CHECK `supply_source_ids_supply_id_ck` of 0005, `^sup_[0-9A-HJKMNP-TV-Z]{16}$`). The random bits come from
-// node:crypto. No supplier_accounts row is written here: Velexis's PKFare account and its source are X-065's.
-// Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner may change
-// it: the names of this module's functions and types. 2026-11-30: accepted with the owner's go for wave 76 ("start the
-// next development wave").
+// node:crypto. Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the owner
+// may change it: the names of this module's functions and types. 2026-11-30: accepted with the owner's go for wave 76
+// ("start the next development wave").
+//
+// 2026-12-02 (OBE-159 step 8): `insertVelexisSupplierAccount` writes Velexis's account of a supplier other than Amadeus
+// (`platform.supplier_accounts`, PBE-079: PKFare's partner id, the partner key's ciphertext that the caller encrypted
+// as the platform does, the host, the wallet's currency) on a new `velexis` source of that supplier in the account's
+// environment with the source's first supply id, in one statement, as `insertVelexisAmadeusAccount` writes an Amadeus
+// account; an OTA's connection to it is `insertConnectionWithSource` with `supply_source_id` set to that source (a
+// `velexis` row of another supplier names its source and no Amadeus account, `supplier_connections_source_ck`).
+// Before OBE-159 no `supplier_accounts` row was written here (X-065 was to write one); X-065's seed and the later
+// PKFare tests use this function. Proposed (lead), made after the owner's go for wave 80 and named in the wave's
+// report, where the owner may change it: the names `insertVelexisSupplierAccount`, `SupplierAccountInsert`,
+// `SupplierAccountRecord` and `WrittenSupplierAccount`, and the answer (the stored row with its source and supply id).
 import { randomBytes } from "node:crypto";
 import type { Insertable, PlatformDatabase, Selectable } from "@velexis/db";
 
@@ -51,6 +61,18 @@ export type AmadeusAccountInsert = Insertable<PlatformDatabase["platform.amadeus
 
 /** A `platform.amadeus_accounts` row as a Velexis pool reads it. */
 export type AmadeusAccountRecord = Selectable<PlatformDatabase["platform.amadeus_accounts"]>;
+
+/**
+ * What an INSERT into `platform.supplier_accounts` takes (Velexis's account of a supplier other than Amadeus), without
+ * `supply_source_id`, which `insertVelexisSupplierAccount` gives it.
+ */
+export type SupplierAccountInsert = Omit<
+  Insertable<PlatformDatabase["platform.supplier_accounts"]>,
+  "supply_source_id"
+>;
+
+/** A `platform.supplier_accounts` row as a Velexis pool reads it. */
+export type SupplierAccountRecord = Selectable<PlatformDatabase["platform.supplier_accounts"]>;
 
 /** What an INSERT into `platform.supplier_connections` takes. */
 export type SupplierConnectionInsert = Insertable<PlatformDatabase["platform.supplier_connections"]>;
@@ -103,11 +125,12 @@ export function newSupplyId(): string {
 
 // ---- Rows as SQL --------------------------------------------------------------------------------------------------
 
-type SupplyTable = "amadeus_accounts" | "supplier_connections";
+type SupplyTable = "amadeus_accounts" | "supplier_accounts" | "supplier_connections";
 
 /** The jsonb columns of the two tables, sent as JSON text (`pg` would send an array as a PostgreSQL array). */
 const JSONB_COLUMNS: { readonly [T in SupplyTable]: readonly string[] } = {
   amadeus_accounts: [],
+  supplier_accounts: [],
   supplier_connections: ["ticketing_defaults", "monitored_queues"],
 };
 
@@ -264,6 +287,46 @@ export async function insertVelexisAmadeusAccount(
   const insert = insertStatement("amadeus_accounts", { ...values, supply_source_id: sourceId }, parameters);
   const { rows } = await db.query(`WITH ${ctes} ${insert}`, parameters.values);
   return onlyRow<AmadeusAccountRecord>(rows, what);
+}
+
+// ---- Velexis accounts of the other suppliers ----------------------------------------------------------------------
+
+/** A Velexis supplier account as written: the stored row, its source and the source's first supply id. */
+export interface WrittenSupplierAccount extends WrittenSupplySource {
+  readonly account: SupplierAccountRecord;
+}
+
+/**
+ * Writes Velexis's account of a supplier other than Amadeus (`row`, as `platform.supplier_accounts` takes it, without
+ * `supply_source_id`: PKFare's partner id, the partner key's ciphertext that the caller encrypted as the platform does,
+ * the host, the wallet's currency) with a new `velexis` source of the row's supplier in its environment and the
+ * source's first supply id, in one statement (OBE-159 step 8). Answers the stored account, its source and the supply
+ * id.
+ * The database answers the rest: no Amadeus account here (`supplier_accounts_not_amadeus_ck`), one account per
+ * supplier and environment, a key or a Signature V2 pair, an `https://` or loopback host.
+ */
+export async function insertVelexisSupplierAccount(
+  db: SupplyQueryable,
+  row: SupplierAccountInsert,
+): Promise<WrittenSupplierAccount> {
+  const what = "insertVelexisSupplierAccount";
+  const values = row as Readonly<Record<string, unknown>>;
+  if (values["supply_source_id"] !== undefined) {
+    throw new TypeError(`${what}: the account gets a source of its own; leave \`supply_source_id\` out`);
+  }
+  const supplierId = requiredText(values, "supplier_id", what);
+  const environment = requiredText(values, "environment", what);
+  const parameters = new Parameters();
+  const sourceId = newSupplySourceId();
+  const supplyId = newSupplyId();
+  const ctes = sourceCtes(
+    { id: sourceId, supplierId, environment, credentialSource: "velexis", tenantId: null },
+    supplyId,
+    parameters,
+  );
+  const insert = insertStatement("supplier_accounts", { ...values, supply_source_id: sourceId }, parameters);
+  const { rows } = await db.query(`WITH ${ctes} ${insert}`, parameters.values);
+  return { account: onlyRow<SupplierAccountRecord>(rows, what), sourceId, supplyId };
 }
 
 /** The SQL of the supply source of the Velexis Amadeus account whose id is `placeholder` (NULL while it has none). */

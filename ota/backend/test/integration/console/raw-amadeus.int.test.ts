@@ -366,7 +366,8 @@ const staffActionsOf = (schema: Schema, staffId: string): Promise<StaffActionRow
 interface SupplierRow {
   readonly id: string;
   readonly operation: string;
-  readonly amadeus_api: string;
+  /** Nullable since tenant migration 0013 (a PKFare row has none); every row here is an Amadeus row. */
+  readonly amadeus_api: string | null;
   readonly office_id: string | null;
   readonly staff_id: string | null;
   readonly booking_id: string | null;

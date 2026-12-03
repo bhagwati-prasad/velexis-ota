@@ -388,15 +388,16 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
     it("[OBE-113 AC1] applies 0007 to an empty schema, phase expand: the new columns, the nullable Amadeus columns and flight_search_sources, each with its comment", async () => {
       const result = await provisioned;
       expect(result.created).toBe(true);
-      // The release's folder also holds 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168) and 0012
-      // (OBE-149), which follow 0007.
-      expect(result.applied.map((file) => [file.id, file.phase, file.status]).slice(-6)).toEqual([
+      // The release's folder also holds 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168), 0012
+      // (OBE-149) and 0013 (OBE-159), which follow 0007.
+      expect(result.applied.map((file) => [file.id, file.phase, file.status]).slice(-7)).toEqual([
         [MIGRATION_ID, "expand", "applied"],
         ["0008_allow_platform_staff_actor", "expand", "applied"],
         ["0009_add_booking_source_columns", "expand", "applied"],
         ["0010_add_booking_supplier_fence", "expand", "applied"],
         ["0011_add_booking_supplier_orders", "expand", "applied"],
         ["0012_add_supplier_request_supply_id", "expand", "applied"],
+        ["0013_allow_pkfare_supplier_requests", "expand", "applied"],
       ]);
       expect(await ledgerIds(schema)).toContain(MIGRATION_ID);
 
@@ -505,7 +506,8 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
 
       expect(fanOut.exitCode).toBe(0);
       expect(fanOut.report?.failed).toEqual([]);
-      // 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168) and 0012 (OBE-149) follow 0007 in the release.
+      // 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168), 0012 (OBE-149) and 0013 (OBE-159) follow 0007 in
+      // the release.
       expect(
         fanOut.report?.applied.find((entry) => entry.schema === schema)?.files.map((file) => file.id),
       ).toEqual([
@@ -515,6 +517,7 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
         "0010_add_booking_supplier_fence",
         "0011_add_booking_supplier_orders",
         "0012_add_supplier_request_supply_id",
+        "0013_allow_pkfare_supplier_requests",
       ]);
       // No table was rewritten, and no row either: each keeps its file node and its xmin, and only gains the new
       // columns, the source of an Amadeus row (DEFAULT 'amadeus') and no supply id or reference.

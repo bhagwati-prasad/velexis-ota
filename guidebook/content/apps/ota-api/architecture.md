@@ -134,7 +134,12 @@ er-customers-settings-ops
   has none, and the console's supplier log lists only the calls of the OTA's own sources; the nullable column is
   OBE-149's note, accepted with the owner's go for wave 78 on 2026-12-01, while the file's name, the `CHECK` and the
   column's comment are Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the
-  owner may change it; 2026-12-02: accepted with the owner's go for wave 79). The next free tenant number is `0013`. Each schema keeps its own
+  owner may change it; 2026-12-02: accepted with the owner's go for wave 79), and `0013` opens `supplier_requests` to
+  PKFare (OBE-159: the provider `CHECK` allows `pkfare`, `amadeus_api` and `amadeus_operation_id` are nullable behind a
+  `CHECK` that keeps them on Amadeus rows, and the nullable `supplier_operation` names a PKFare call's operation; the
+  console's supplier log and a booking's recent calls list Amadeus rows only; the file's, column's and constraints'
+  names are Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may
+  change it). The next free tenant number is `0014`. Each schema keeps its own
   `schema_migrations`; the platform mirrors it from `tenant.provisioned` / `tenant.migrated`.
 - **Ids** are [[prefixed-id]]s with a CSPRNG ULID (`bkg_`, `chk_`, `pay_`, …); `srch_`, `off_`, `prc_`, `chk_`, `pay_`
   are capability ids for guests. **Money** is `numeric(12,2)` + `char(3)`, computed with decimal.js

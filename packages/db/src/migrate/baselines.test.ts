@@ -156,6 +156,9 @@ describe("the baseline migrations", () => {
               // The supply id of each supplier call (OBE-149): supplier_requests.supply_id, the console's supplier log
               // listing the OTA's own sources.
               ["0012_add_supplier_request_supply_id", "numbered", "expand", false],
+              // supplier_requests opened to PKFare (OBE-159): the provider CHECK gains pkfare, the Amadeus columns become
+              // nullable behind a CHECK for Amadeus rows, and supplier_operation names the supplier's own operation.
+              ["0013_allow_pkfare_supplier_requests", "numbered", "expand", false],
             ]
           : []),
       ]);

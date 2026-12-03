@@ -6,12 +6,14 @@ import {
   insertConnectionWithSource,
   insertSupplySource,
   insertVelexisAmadeusAccount,
+  insertVelexisSupplierAccount,
   newSupplyId,
   newSupplySourceId,
   SUPPLY_ID_PATTERN,
   SUPPLY_SOURCE_ID_PATTERN,
   switchConnectionSource,
   type AmadeusAccountInsert,
+  type SupplierAccountInsert,
   type SupplierConnectionInsert,
   type SupplyQueryable,
 } from "./supply-rows.js";
@@ -296,6 +298,78 @@ describe("insertVelexisAmadeusAccount", () => {
     ).rejects.toThrow(TypeError);
     await expect(
       insertVelexisAmadeusAccount(client, { ...account, environment: undefined as unknown as string }),
+    ).rejects.toThrow(TypeError);
+    expect(client.sent).toEqual([]);
+  });
+});
+
+describe("insertVelexisSupplierAccount [OBE-159 step 8]", () => {
+  const account: SupplierAccountInsert = {
+    id: "sac_01JATESTRW0000000000000001",
+    supplier_id: "pkfare",
+    environment: "test",
+    host: "http://127.0.0.1:4950",
+    partner_id: "partner-made-up",
+    partner_key_ciphertext: Buffer.from("placeholder"),
+    encryption_key_id: "local:v1",
+    status: "active",
+    wallet_currency: "USD",
+  };
+
+  it("[OBE-159 AC3] writes the account on a new velexis source of its supplier in its environment, with its first supply id, in one statement", async () => {
+    const stored = { ...account, supply_source_id: "ssr_stored" };
+    const client = recordingClient([[stored]]);
+    const written = await insertVelexisSupplierAccount(client, account);
+    expect(client.sent).toHaveLength(1);
+    const [sent] = client.sent as [Sent];
+    expect(sent.text.startsWith("WITH source AS (INSERT INTO platform.supply_sources")).toBe(true);
+    const source = insertedColumns(sent, "supply_sources");
+    expect(source).toMatchObject({
+      supplier_id: "pkfare",
+      environment: "test",
+      credential_source: "velexis",
+      tenant_id: null,
+    });
+    expect(source["id"]).toMatch(SUPPLY_SOURCE_ID_PATTERN);
+    const supplyId = valueAfter(
+      sent,
+      "INSERT INTO platform.supply_source_ids (supply_id, supply_source_id) SELECT ",
+    );
+    expect(supplyId).toMatch(SUPPLY_ID_PATTERN);
+    expect(insertedColumns(sent, "supplier_accounts")).toEqual({
+      ...account,
+      supply_source_id: source["id"],
+    });
+    expect(sent.text.endsWith("RETURNING *")).toBe(true);
+    expect(written).toEqual({ account: stored, sourceId: source["id"], supplyId });
+  });
+
+  it("follows the supplier and the environment of the row", async () => {
+    const client = recordingClient();
+    await insertVelexisSupplierAccount(client, {
+      ...account,
+      supplier_id: "other-supplier",
+      environment: "live",
+    });
+    expect(insertedColumns(client.sent[0] as Sent, "supply_sources")).toMatchObject({
+      supplier_id: "other-supplier",
+      environment: "live",
+    });
+  });
+
+  it("refuses a row that names a source, and a row without a supplier or an environment, before it writes anything", async () => {
+    const client = recordingClient();
+    await expect(
+      insertVelexisSupplierAccount(client, {
+        ...account,
+        supply_source_id: "ssr_01JATESTRW0000000000000001",
+      } as SupplierAccountInsert),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      insertVelexisSupplierAccount(client, { ...account, supplier_id: undefined as unknown as string }),
+    ).rejects.toThrow(TypeError);
+    await expect(
+      insertVelexisSupplierAccount(client, { ...account, environment: undefined as unknown as string }),
     ).rejects.toThrow(TypeError);
     expect(client.sent).toEqual([]);
   });
