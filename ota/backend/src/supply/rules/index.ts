@@ -4,7 +4,9 @@
 // (velexis-rules.reader.ts), its one part that reads (the platform cache), which hands the parser the stored rules,
 // and the compile-time tie of the model's lists to the platform's contract (platform-contract.ts). 2026-12-02
 // (OBE-190): and the first handler, the supplier selection (supplier-selection.ts), which the API's engine binds at the
-// pre-action point of Search; the handlers of OBE-191 to OBE-193 follow.
+// pre-action point of Search; the handlers of OBE-191 to OBE-193 follow. 2026-12-02 (OBE-191): and the carrier rules
+// (carrier-rules.ts), which the API's engine binds at the post-action points of Search and of Price, with the functions
+// both handlers share (shared-facts.ts: a source's owner and a calendar date).
 export {
   AMOUNT_PATTERN,
   CONDITION_CODES,
@@ -41,3 +43,5 @@ export { conditionsMatch, matchSupplyRules, supplyRuleFacts } from "./supply-rul
 export type { SameValues, SupplyRuleContractTie, Tie } from "./platform-contract";
 export { VelexisSupplyRulesReader } from "./velexis-rules.reader";
 export { ruleSkipReason, searchRuleCodes, SUPPLIER_SELECTION, SupplierSelection } from "./supplier-selection";
+export { CARRIER_RULES, CarrierRules, offerRuleCodes, PRICED_OFFER_LOADS } from "./carrier-rules";
+export { calendarDate, velexisSupplyIdOf, type SourceOwnerReads } from "./shared-facts";

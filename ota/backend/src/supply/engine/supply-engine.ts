@@ -236,6 +236,15 @@
 // OBE-115 has it). Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the
 // owner may change it: the reasons of the pre-action point carried in `searchPreAction`'s answer, and the reason in
 // place of `pre_action` only for a source the handler names.
+//
+// The carrier rules at the post-action points of Search and Price (OBE-191; plan §4.3, plan key E8-05): the API's
+// engine binds a second handler, the carrier rules of Velexis's rules (src/supply/rules/carrier-rules.ts), after the
+// supplier selection. At Search's post-action it drops the offers of a Velexis source that a rule with the effect
+// `block_carrier` blocks, which count in the source's `dropped`; at Price's post-action it refuses with `409 SOLD_OUT`
+// when such a rule blocks a confirmed offer, so the action answers `refused` and nothing is stored as priced. Price's
+// point also runs for the upsell and the extras catalogue (`pricePoints`), so the handler runs there too, and leaves
+// the two loads of a priced offer (flights.getAncillaries, flights.getFareRules) as they are. The engine itself does
+// not change.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";

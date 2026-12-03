@@ -43,6 +43,12 @@
 // against its pattern (checks.ts), so no other text, and never a rule's content, reaches the row. Proposed (lead), made
 // after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the member `reasons`,
 // `HookSkip`, `PreActionSkipReason` and `PRE_ACTION_SKIP_REASON`, and the text `rule:<id>@<version>`.
+//
+// 2026-12-02 (OBE-191): the second handler is bound. `SupplyEngineModule` binds the carrier rules of
+// src/supply/rules/carrier-rules.ts after the supplier selection, at the post-action points of Search (it drops the
+// offers a Velexis rule blocks) and of Price (a refusal, `409 SOLD_OUT`, when a rule blocks a confirmed offer). The
+// inputs and results of both points stay as OBE-114 made them; the handler reads the source of the input (`source`)
+// and its offers.
 import type { AppError } from "@velexis/errors";
 import type { TenantEnvironment } from "../../tenancy/tenant-context";
 import type {
@@ -224,7 +230,8 @@ export const SUPPLY_HOOK_BINDINGS = "SUPPLY_HOOK_BINDINGS";
 
 /**
  * The handlers this task binds: none (step 6), so no request changes. 2026-12-02 (OBE-190): the worker's engine module
- * binds these; the API's binds the supplier selection (supply-engine.module.ts).
+ * binds these; the API's binds the supplier selection (supply-engine.module.ts). 2026-12-02 (OBE-191): and the carrier
+ * rules after it.
  */
 export const NO_HOOK_BINDINGS: readonly HookBinding[] = Object.freeze([]);
 

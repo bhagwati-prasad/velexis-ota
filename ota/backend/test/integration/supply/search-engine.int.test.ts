@@ -8,6 +8,9 @@
 // 2026-12-02 (OBE-190; ruling T): the API's engine binds one handler, the supplier selection at Search's pre-action,
 // which applies Velexis's rules; this file writes none, so the selection changes nothing and every assertion of the
 // file holds as before. Only the first test's expected bindings change by design.
+// 2026-12-02 (OBE-191; ruling T): the API's engine also binds the carrier rules after the selection, at the post-action
+// points of Search and of Price; this file writes no rule, so every carrier is on and every assertion holds as before.
+// Only the first test's expected bindings change by design again.
 //
 // The platform rows (the Velexis test Amadeus account, two tenants, alpha's connection, the API keys) are written in
 // one setup function, `writePlatformRows`: the account with X-075's builder (`insertAmadeusAccountRow` of
@@ -324,10 +327,14 @@ const withoutIdAndDuration = ({
 describe("flights.search through the engine [OBE-115]", () => {
   // Ruling T (OBE-190's note of 2026-12-02): until OBE-190 the API bound no handler; it now binds the supplier
   // selection at Search's pre-action alone, and without a rule it changes no request and no answer (the tests below).
-  it("binds no hook handler but the supplier selection at Search's pre-action: without a rule the engine changes no request and no answer", () => {
+  // Ruling T (OBE-191's note of 2026-12-02): and since OBE-191 the carrier rules after it, at the post-action points of
+  // Search and Price; without a rule they change no answer either.
+  it("binds no hook handler but the supplier selection at Search's pre-action and the carrier rules at the post-action points of Search and Price: without a rule the engine changes no request and no answer", () => {
     const bindings = api.app.get<readonly HookBinding[]>(SUPPLY_HOOK_BINDINGS);
     expect(bindings.map(({ name, hook, action }) => ({ name, hook, action }))).toEqual([
       { name: "supplier selection", hook: "pre-action", action: "search" },
+      { name: "carrier rules", hook: "post-action", action: "search" },
+      { name: "carrier rules", hook: "post-action", action: "price" },
     ]);
     expect(NO_HOOK_BINDINGS).toEqual([]);
   });

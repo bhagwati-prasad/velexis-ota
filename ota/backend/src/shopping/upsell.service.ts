@@ -503,7 +503,8 @@ export class UpsellService {
     // The source of the base offer's row; a failing hook fails the upsell closed, as it fails Price (OBE-121).
     const answer = await this.engine.upsell(
       context,
-      { supplier: base.supplier },
+      // 2026-12-02 (OBE-191): with the row's supply id, so the hooks of Price see the source's (carrier rules).
+      { supplier: base.supplier, supplyId: base.supplyId },
       prepared.query,
       prepared.request,
     );

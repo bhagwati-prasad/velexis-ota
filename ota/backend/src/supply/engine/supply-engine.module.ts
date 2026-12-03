@@ -34,8 +34,16 @@
 // owner's go for wave 79 and named in the wave's report, where the owner may change it: the bindings as a factory of
 // the handler's `binding` (`apiHookBindings`), the reader and the handler provided here (unexported), and the import of
 // `TenancyModule.forApi()` here rather than in the supply module.
+//
+// 2026-12-02 (OBE-191): the API's module binds the carrier rules (src/supply/rules/carrier-rules.ts) after the
+// supplier selection, at the post-action points of Search and of Price, in plan §4.3's fixed order, and provides the
+// handler beside the selection, with what it reads (the same reader, cache and clock). The worker twin still keeps
+// `NO_HOOK_BINDINGS`: Search and Price run in the API only. Proposed (lead), made after the owner's go for wave 80 and
+// named in the wave's report, where the owner may change it: the handler provided here (unexported) and its bindings
+// spread after the selection's in `apiHookBindings`.
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../../tenancy/tenancy.module";
+import { CarrierRules } from "../rules/carrier-rules";
 import { SupplierSelection } from "../rules/supplier-selection";
 import { VelexisSupplyRulesReader } from "../rules/velexis-rules.reader";
 import { SupplyModule, SupplyWorkerModule } from "../supply.module";
@@ -44,17 +52,18 @@ import { SupplyEngine } from "./supply-engine";
 
 /**
  * The API's bound handlers, in the fixed order of plan §4.3: the supplier selection at the pre-action point of Search
- * (OBE-190).
+ * (OBE-190), then the carrier rules at the post-action points of Search and of Price (OBE-191).
  */
 export const apiHookBindings: FactoryProvider<readonly HookBinding[]> = {
   provide: SUPPLY_HOOK_BINDINGS,
-  inject: [SupplierSelection],
-  useFactory: (selection: SupplierSelection): readonly HookBinding[] => Object.freeze([selection.binding]),
+  inject: [SupplierSelection, CarrierRules],
+  useFactory: (selection: SupplierSelection, carriers: CarrierRules): readonly HookBinding[] =>
+    Object.freeze([selection.binding, ...carriers.bindings]),
 };
 
 @Module({
   imports: [SupplyModule, TenancyModule.forApi()],
-  providers: [VelexisSupplyRulesReader, SupplierSelection, apiHookBindings, SupplyEngine],
+  providers: [VelexisSupplyRulesReader, SupplierSelection, CarrierRules, apiHookBindings, SupplyEngine],
   exports: [SupplyEngine],
 })
 export class SupplyEngineModule {}

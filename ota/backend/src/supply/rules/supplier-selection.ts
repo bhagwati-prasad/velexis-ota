@@ -35,41 +35,29 @@
 // `searchRuleCodes` and the facts it reads (the first journey, the named airlines, no other list), `ruleSkipReason`
 // and its text `rule:<id>@<version>`, the rules read before the owners (no owner is read without a rule to apply),
 // and a departure date that is no calendar date read as none.
+//
+// 2026-12-02 (OBE-191): the owner's read (`velexisSupplyIdOf`) and `calendarDate` moved unchanged into
+// shared-facts.ts, which the carrier rules (carrier-rules.ts) call too, so both handlers answer the same for the same
+// supply id and the same date; this handler behaves as before.
 import { Injectable } from "@nestjs/common";
 import { Clock } from "../../common/clock";
-import type { TenantEnvironment } from "../../tenancy/tenant-context";
 import { PlatformCache } from "../../tenancy/platform-cache";
 import type {
   DeepReadonly,
   HookBinding,
   HookSkip,
-  HookSource,
   PreActionSkipReason,
   SearchPreActionInput,
   SearchPreActionResult,
 } from "../engine/hooks";
 import type { SearchQuery } from "../interface";
+import { calendarDate, velexisSupplyIdOf } from "./shared-facts";
 import { matchSupplyRules, supplyRuleFacts } from "./supply-rule-matcher";
-import { SUPPLY_ID_PATTERN, type SupplyRule, type SupplyRuleFactsInput } from "./supply-rules.types";
+import type { SupplyRule, SupplyRuleFactsInput } from "./supply-rules.types";
 import { VelexisSupplyRulesReader } from "./velexis-rules.reader";
 
 /** The handler's name, for the engine's log (`supply.hook_failed`). */
 export const SUPPLIER_SELECTION = "supplier selection";
-
-const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-/** `date` when it is a calendar date (`YYYY-MM-DD`, a day that exists), else `null`. */
-function calendarDate(date: string | undefined): string | null {
-  const match = date === undefined ? null : DATE.exec(date);
-  if (match === null) {
-    return null;
-  }
-  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const check = new Date(Date.UTC(year, month - 1, day));
-  return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day
-    ? (date as string)
-    : null;
-}
 
 /** The skip reason of a source a rule removes: the rule's id and version. */
 export function ruleSkipReason(rule: Pick<SupplyRule, "id" | "version">): PreActionSkipReason {
@@ -140,7 +128,7 @@ export class SupplierSelection {
     const at = this.clock.now();
     const codes = searchRuleCodes(query);
     const owners = await Promise.all(
-      sources.map((source) => this.velexisSupplyIdOf(source, call.environment)),
+      sources.map((source) => velexisSupplyIdOf(this.cache, source, call.environment)),
     );
     const reasons: HookSkip[] = [];
     sources.forEach((source, index) => {
@@ -162,33 +150,5 @@ export class SupplierSelection {
     }
     const removed = new Set(reasons.map(({ source }) => source));
     return { sources: sources.filter((source) => !removed.has(source)), reasons };
-  }
-
-  /**
-   * The current supply id of `source` (`null` while it has none) when it is a Velexis source of `environment` (see the
-   * file header), else `undefined`: a source no Velexis rule may remove.
-   */
-  private async velexisSupplyIdOf(
-    source: HookSource,
-    environment: TenantEnvironment,
-  ): Promise<string | null | undefined> {
-    if (source.supplyId === null || !SUPPLY_ID_PATTERN.test(source.supplyId)) {
-      return undefined;
-    }
-    const named = await this.cache.supplySourceOfId(source.supplyId);
-    if (named === null) {
-      return undefined;
-    }
-    const owner = await this.cache.supplySource(named.supplySourceId);
-    if (
-      owner === null ||
-      owner.credentialSource !== "velexis" ||
-      owner.tenantId !== null ||
-      owner.environment !== environment ||
-      owner.supplier !== source.supplier
-    ) {
-      return undefined;
-    }
-    return owner.supplyId;
   }
 }

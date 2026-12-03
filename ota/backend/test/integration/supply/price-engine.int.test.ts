@@ -21,6 +21,9 @@
 // 2026-12-02 (OBE-190; ruling T): the API's engine binds one handler, the supplier selection at Search's pre-action;
 // no handler is bound to a point of Price, and this file writes no rule, so every assertion holds as before. Only the
 // first test's expected bindings change by design.
+// 2026-12-02 (OBE-191; ruling T): the API's engine also binds the carrier rules at the post-action points of Search and
+// of Price; this file writes no rule, so every carrier is on, the handler changes no answer, and every assertion holds
+// as before. Only the first test's expected bindings change by design again.
 import { randomBytes } from "node:crypto";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
 import {
@@ -297,13 +300,21 @@ beforeEach(async () => {
 });
 
 describe("flights.price through the engine", () => {
-  it("prices through the engine with no hook bound and stores what the source sent and answered, as before [OBE-120 AC1]", async () => {
+  it("prices through the engine with no rule written, so no bound hook changes it, and stores what the source sent and answered, as before [OBE-120 AC1]", async () => {
     // No handler is bound to any hook point of Price: the engine passes the adapter's answer on as it came. Ruling T
     // (OBE-190's note of 2026-12-02): until OBE-190 the API bound no handler at all; it now binds the supplier
-    // selection, at Search's pre-action alone, and this file writes no rule.
+    // selection, at Search's pre-action alone, and this file writes no rule. Ruling T (OBE-191's note of 2026-12-02):
+    // since OBE-191 the carrier rules are bound at Price's post-action too; with no rule they change no answer, so the
+    // adapter's answer is still passed on as it came (the assertions below).
     const bindings = api.app.get<readonly HookBinding[]>(SUPPLY_HOOK_BINDINGS, { strict: false });
-    expect(bindings.filter(({ action }) => action === "price")).toEqual([]);
-    expect(bindings.map(({ hook, action }) => `${action} ${hook}`)).toEqual(["search pre-action"]);
+    expect(
+      bindings.filter(({ action }) => action === "price").map(({ name, hook }) => `${name} ${hook}`),
+    ).toEqual(["carrier rules post-action"]);
+    expect(bindings.map(({ hook, action }) => `${action} ${hook}`)).toEqual([
+      "search pre-action",
+      "search post-action",
+      "price post-action",
+    ]);
     expect(NO_HOOK_BINDINGS).toEqual([]);
     const { searchId, offerId } = await offerToPrice();
     const payload = await storedPayload(offerId);

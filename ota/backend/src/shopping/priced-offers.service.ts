@@ -69,6 +69,13 @@
 // OBE-146) give a priced offer without one, which the batched job of supply/backfill/ fills. The check of
 // `different_source` stays on the rows' supplier alone (OBE-120's choice, accepted with the owner's go for wave 76).
 //
+// 2026-12-02 (OBE-191): the engine's Price calls (flights.price, the re-price, the loads and the extras catalogue) name
+// the supply id of their rows beside the supplier (the offers' shared one, `sourceOfRows`, or the priced offer's), so
+// the hooks of Price see the source's supply id and the carrier rules (src/supply/rules/carrier-rules.ts) can tell a
+// Velexis source; the routing stays by the supplier alone, and no answer changes without a rule. Proposed (lead), made
+// after the owner's go for wave 80 and named in the wave's report, where the owner may change it: the supply id given
+// with the row.
+//
 // 2026-12-01 (OBE-130; multi-supplier plan §4.1, the row "Price, extras", §4.2 and §4.11, plan key E3-07; ADR-0030 items 4
 // and 12, OADR-0019 items 2 and 6): the catalogue (`ancillaries`, `ancillariesForCheckout`) asks the capability of the
 // priced offer's source first (`SupplyEngine.capabilitiesOf`, `sellsExtras`), after the storefront feature and the
@@ -366,7 +373,7 @@ export class PricedOffersService {
     const priced = pricedOf(
       await this.engine.price(
         this.callContext(tenant, "flights.price", { searchId: first.searchId }),
-        { supplier: prepared.supplier },
+        { supplier: prepared.supplier, supplyId: sourceOfRows(prepared.offers).supplyId },
         prepared.query,
       ),
     );
@@ -1128,7 +1135,7 @@ export class PricedOffersService {
     const repriced = pricedOf(
       await this.engine.price(
         this.callContext(tenant, "checkout.complete", { bookingId: input.bookingId }),
-        { supplier: first.prepared.supplier },
+        { supplier: first.prepared.supplier, supplyId: first.row.supplyId ?? null },
         first.prepared.query,
       ),
     );
@@ -1316,7 +1323,7 @@ export class PricedOffersService {
     const tenant = this.tenants.require();
     const result = await this.engine.price(
       this.callContext(tenant, operation, { searchId: row.searchId }),
-      { supplier: row.supplier },
+      { supplier: row.supplier, supplyId: row.supplyId ?? null },
       {
         offers: offerRows.map(priceOfferOf),
         body: { fareRules: options.fareRules },
@@ -1347,7 +1354,7 @@ export class PricedOffersService {
     const tenant = this.tenants.require();
     const result = await this.engine.extrasCatalogue(
       this.callContext(tenant, operation, { searchId: row.searchId }),
-      { supplier: row.supplier },
+      { supplier: row.supplier, supplyId: row.supplyId ?? null },
       { offers: offerRows.map(priceOfferOf), forceClass: row.forceClass },
     );
     if (result.outcome === "sold_out") {
