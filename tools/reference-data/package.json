@@ -39,7 +39,7 @@
     "pg": "8.23.1"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.4",
     "@types/pg": "8.23.1",
     "@velexis/db": "workspace:*",
     "eslint": "9.39.5",
