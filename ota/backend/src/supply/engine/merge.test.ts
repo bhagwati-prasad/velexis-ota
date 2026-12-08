@@ -10,6 +10,11 @@
 // cheaper below and above the minimum saving of a preferred source; no preferred source; a tie; the place of a removed
 // offer passing on; its count as dropped; and, through `SearchesService.complete`, that it is not stored. The last
 // blocks pin `likeForLikeKey` and `removeDuplicates` as pure functions.
+// 2026-12-08 (OBE-193): the shares that rules set (`RuleShares`), as the pure `ruleShares` and through `mergeOffers`:
+// a source's place of its percent, the rest divided equally among the sources without one, the unused part passed on
+// (shares below 100 percent, a short source, the rounding), shares above 100 percent cut in the registry's order, and a
+// share rule the merge does not know refused. The resolver that sets them is tested in
+// src/supply/rules/search-settings.test.ts.
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -37,6 +42,7 @@ import {
   mergeOffers,
   quotesCurrency,
   removeDuplicates,
+  ruleShares,
   type MergeSettings,
 } from "./merge";
 import type { SourceDirectory } from "./routing";
@@ -1170,5 +1176,159 @@ describe("removeDuplicates [OBE-117]", () => {
       ["a-2"],
       ["b-1", "b-2"],
     ]);
+  });
+});
+
+// ---- The shares rules set (OBE-193) ---------------------------------------------------------------------------------
+
+describe("ruleShares [OBE-193]", () => {
+  it.each([
+    // No share: equal shares, as before.
+    { limit: 10, available: [8, 8], percents: [undefined, undefined], kept: [5, 5] },
+    // A share for each source.
+    { limit: 10, available: [10, 10], percents: [70, 30], kept: [7, 3] },
+    // One source with a share, the other dividing the rest.
+    { limit: 10, available: [10, 10], percents: [undefined, 30], kept: [7, 3] },
+    { limit: 10, available: [10, 10, 10], percents: [40, undefined, undefined], kept: [4, 3, 3] },
+    { limit: 11, available: [20, 20, 20], percents: [40, undefined, undefined], kept: [4, 4, 3] },
+    // Shares below 100 percent: the unused part passes on, divided again, the remainder to the first.
+    { limit: 10, available: [10, 10], percents: [50, 20], kept: [7, 3] },
+    { limit: 10, available: [10, 10], percents: [0, 0], kept: [5, 5] },
+    // A short source keeps all it has, and its unused place passes on.
+    { limit: 10, available: [4, 10], percents: [70, 30], kept: [4, 6] },
+    { limit: 10, available: [0, 10], percents: [70, 30], kept: [0, 10] },
+    // A share of 0 percent keeps no place of its own, but takes what the others leave.
+    { limit: 10, available: [10, 10], percents: [0, 100], kept: [0, 10] },
+    { limit: 10, available: [10, 4], percents: [0, 100], kept: [6, 4] },
+    // Shares above 100 percent: cut in the registry's order.
+    { limit: 10, available: [10, 10], percents: [80, 80], kept: [8, 2] },
+    { limit: 10, available: [10, 10, 10], percents: [60, 60, undefined], kept: [6, 4, 0] },
+    // The rounding passes on: 33 % of 10 is 3.
+    { limit: 10, available: [10, 10, 10], percents: [33, 33, 33], kept: [4, 3, 3] },
+    // No limit: every offer.
+    { limit: Number.POSITIVE_INFINITY, available: [3, 4], percents: [10, undefined], kept: [3, 4] },
+    { limit: 0, available: [3, 3], percents: [50, 50], kept: [0, 0] },
+  ])(
+    "shares $limit among $available with the shares $percents as $kept",
+    ({ limit, available, percents, kept }) => {
+      expect(ruleShares(limit, available, percents)).toEqual(kept);
+    },
+  );
+
+  it("never gives more than the limit or a source's offers, and fills the limit while a source has more", () => {
+    const shares = [undefined, 0, 10, 33, 50, 70, 100];
+    for (let limit = 0; limit <= 13; limit += 1) {
+      for (const available of [
+        [0, 0],
+        [1, 7],
+        [5, 5],
+        [3, 0, 9],
+        [13, 13, 13],
+      ]) {
+        for (const first of shares) {
+          for (const second of shares) {
+            const percents = available.map((_, index) =>
+              index === 0 ? first : index === 1 ? second : undefined,
+            );
+            const kept = ruleShares(limit, available, percents);
+            expect(kept.reduce((sum, count) => sum + count, 0)).toBe(
+              Math.min(
+                limit,
+                available.reduce((sum, count) => sum + count, 0),
+              ),
+            );
+            kept.forEach((count, index) => {
+              const has = available[index] ?? 0;
+              expect(count).toBeLessThanOrEqual(has);
+              const percent = percents[index];
+              // A source with a share keeps at least its place, or all it has, when the shares add up to 100 or less.
+              if (percent !== undefined && (first ?? 0) + (second ?? 0) <= 100) {
+                expect(count >= Math.min(has, Math.floor((limit * percent) / 100))).toBe(true);
+              }
+            });
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("mergeOffers with the shares rules set [OBE-193]", () => {
+  const percents = (entries: Record<string, number>): MergeSettings["shares"] => ({
+    percents: new Map(Object.entries(entries)),
+  });
+
+  it("gives each source its share by its supply id, a source without one the rest, and changes no price", () => {
+    const a = offers("a", 10);
+    const b = offers("b", 10);
+    const merged = mergeOffers(
+      [
+        { source: source("a", SUP_A), offers: ranked(...a) },
+        { source: source("b", SUP_B), offers: ranked(...b) },
+      ],
+      { limit: 10, currency: "EUR" },
+      { ...DEFAULT_MERGE_SETTINGS, shares: percents({ [SUP_B]: 30 }) },
+    );
+    expect(
+      merged.offers.map(({ source: { supplier }, offer }) => `${supplier}:${offer.supplierOfferRef}`),
+    ).toEqual([...named("a", ...range(1, 7)), ...named("b", ...range(1, 3))]);
+    expect(merged.counts.map(({ kept, dropped }) => [kept, dropped])).toEqual([
+      [7, 3],
+      [3, 7],
+    ]);
+    // The same offer objects: no price changes at post-merge.
+    expect(merged.offers.map(({ offer }) => offer)).toEqual([...a.slice(0, 7), ...b.slice(0, 3)]);
+    merged.offers.forEach(({ offer }, index) => {
+      expect(offer).toBe([...a.slice(0, 7), ...b.slice(0, 3)][index]);
+    });
+  });
+
+  it("names no source without a supply id: such a source divides the rest with the others without a share", () => {
+    const merged = mergeOffers(
+      [
+        { source: source("a", null), offers: ranked(...offers("a", 10)) },
+        { source: source("b", SUP_B), offers: ranked(...offers("b", 10)) },
+      ],
+      { limit: 10, currency: "EUR" },
+      { ...DEFAULT_MERGE_SETTINGS, shares: percents({ [SUP_A]: 90, [SUP_B]: 20 }) },
+    );
+    expect(merged.counts.map(({ kept }) => kept)).toEqual([8, 2]);
+  });
+
+  it("removes the duplicates before the shares, with the preferred source and the minimum saving a rule sets", () => {
+    // b's offer is cheaper by 5, below the minimum saving of 10: a, the preferred source, keeps its offer, and b's
+    // place passes on to b's other offers.
+    const merged = mergeTwo(
+      [like("a", 1, "400.00"), ...offers("a", 4).slice(1)],
+      [like("b", 1, "395.00"), ...offers("b", 4).slice(1)],
+      { preferredSource: SUP_A, minimumSaving: "10", shares: percents({ [SUP_A]: 25, [SUP_B]: 75 }) },
+      4,
+    );
+    expect(merged.refs).toEqual(["a:a-1", "b:b-2", "b:b-3", "b:b-4"]);
+    expect(merged.counts).toEqual([
+      ["a", 1, 3, 0],
+      ["b", 3, 1, 0],
+    ]);
+  });
+
+  it("refuses a share rule it does not know: another word, no map, or a share outside 0 to 100", () => {
+    const one = [{ source: source("a", SUP_A), offers: [] }];
+    for (const shares of [
+      "weighted",
+      {},
+      { percents: { [SUP_A]: 50 } },
+      { percents: new Map([[SUP_A, 101]]) },
+      { percents: new Map([[SUP_A, -1]]) },
+      { percents: new Map([[SUP_A, 12.5]]) },
+      null,
+    ]) {
+      expect(() =>
+        mergeOffers(
+          one,
+          { limit: 2, currency: "EUR" },
+          { ...DEFAULT_MERGE_SETTINGS, shares: shares as never },
+        ),
+      ).toThrow(/share rule/);
+    }
   });
 });

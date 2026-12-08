@@ -19,6 +19,16 @@
 // nor the booking's guest cookie) links to `/lookup.html`. A failed poll keeps the state on the screen and tries again;
 // polling stops after 30 minutes of a pending booking (the page says so and offers "Check again") and after 10 minutes
 // of ticketing (the page already says the tickets follow by e-mail).
+//
+// OBE-186 (OADR-0020 items 11 and 12 in the parts accepted with the owner's go for wave 81): two more states, read from
+// the API's fields only. `finalising` ("We are finalising your booking"): a recorded booking whose confirmation is held
+// back, which the API tells only by its ticketing line (`ticketing.message` of the booking, `message` of the ticketing
+// status) being OBE-143's sentence `FINALISING_MESSAGE`; the API has no structured member for it. `ticketless` ("Your
+// booking is confirmed", no e-ticket: check in with the airline's reference): a `ticketed` booking whose
+// `ticketing.ticketless` is true; it shows the airline references and the documents link, and no ticket. No supplier is
+// named. Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may
+// change it: the finalising state told by the line's text (the API's English sentence, compared as it is), the states'
+// names and words, and the documents link of a ticketless booking.
 
 import { boot, renderState } from "../boot.js";
 import { airlineLabel, renderItinerary } from "../components/itinerary.js";
@@ -40,7 +50,7 @@ import { replaceQuery, withQuery } from "../lib/url.js";
 /** @typedef {import("../lib/config.js").StorefrontConfig} StorefrontConfig */
 /** @typedef {import("../lib/session.js").SessionInfo} SessionInfo */
 /** @typedef {Pick<VelexisClient, "bookings">} PageClient */
-/** @typedef {"ticketed" | "confirmed" | "pending" | "failed" | "cancelled"} ConfirmationState */
+/** @typedef {"ticketed" | "ticketless" | "confirmed" | "finalising" | "pending" | "failed" | "cancelled"} ConfirmationState */
 
 /** A booking id as the API writes it. */
 export const BOOKING_ID = /^bkg_[0-9A-Za-z]{16,40}$/;
@@ -52,6 +62,11 @@ export const RETRY_POLL_SECONDS = 10;
 export const PENDING_POLL_LIMIT_MS = 30 * 60_000;
 /** How long the issue of tickets is polled; the page already says that the tickets follow by e-mail. */
 export const TICKETING_POLL_LIMIT_MS = 10 * 60_000;
+/**
+ * The API's ticketing line of a recorded booking whose confirmation is held back (OBE-143's sentence of
+ * `ticketingMessageOf`): the one field that tells the `finalising` state (OBE-186).
+ */
+export const FINALISING_MESSAGE = "We are finalising your booking.";
 /** Ticket types of the flights themselves (EMDs are extras). */
 const FLIGHT_TICKETS = new Set(["ETICKET", "PTICKET"]);
 /** Failures of a poll after which polling cannot do better. */
@@ -75,7 +90,9 @@ const FINAL_LOAD_STATES = new Set([
 /** The border of the status panel per state (complete class names, for Tailwind's scanner). */
 const PANEL_BORDER = Object.freeze({
   ticketed: "border-success",
+  ticketless: "border-success",
   confirmed: "border-success",
+  finalising: "border-warning",
   pending: "border-warning",
   failed: "border-error",
   cancelled: "border-muted/30",
@@ -108,14 +125,23 @@ export const isAirlineRecord = (locator) =>
   (typeof locator.kind === "string" ? locator.kind === "airline" : locator.originSystemCode !== "1A");
 
 /**
- * The state the page shows for a booking status and its ticketing status.
+ * The state the page shows for a booking status and its ticketing status, and the API's ticketing facts (OBE-186):
+ * its line (`message`: `finalising` while it is FINALISING_MESSAGE) and whether a ticketed booking is ticketless.
  * @param {string | null | undefined} bookingStatus `BookingTicketingStatus.bookingStatus` / `Booking.status`
  * @param {string | null | undefined} ticketingStatus `BookingTicketingStatus.status` / `Booking.ticketing.status`
+ * @param {{ message?: string | null, ticketless?: boolean }} [facts] `message` of the ticketing status or
+ *   `Booking.ticketing.message`; `Booking.ticketing.ticketless`
  * @returns {ConfirmationState}
  */
-export function confirmationState(bookingStatus, ticketingStatus) {
+export function confirmationState(bookingStatus, ticketingStatus, facts = {}) {
   if (bookingStatus === "pending" || bookingStatus === "failed" || bookingStatus === "cancelled") {
     return bookingStatus;
+  }
+  if (facts.message === FINALISING_MESSAGE) {
+    return "finalising";
+  }
+  if (bookingStatus === "ticketed" && facts.ticketless === true) {
+    return "ticketless";
   }
   return bookingStatus === "ticketed" || ticketingStatus === "issued" ? "ticketed" : "confirmed";
 }
@@ -239,6 +265,11 @@ export function start(context, env = {}) {
   const bookingStatus = () => status?.bookingStatus ?? booking?.status ?? null;
   /** The ticketing status: the latest ticketing answer's, else the booking's own. */
   const ticketingStatus = () => status?.status ?? booking?.ticketing?.status ?? null;
+  /** The ticketing facts of the state (OBE-186): the latest line the API gave, and the booking's `ticketless`. */
+  const ticketingFacts = () => ({
+    message: status ? status.message : (booking?.ticketing?.message ?? null),
+    ticketless: booking?.ticketing?.ticketless === true,
+  });
 
   /** Sets the page's heading and title. */
   const setTitle = (/** @type {string} */ title) => {
@@ -341,6 +372,10 @@ export function start(context, env = {}) {
     switch (state) {
       case "ticketed":
         return email ? t("confirmation.ticketedEmail", { email }) : t("confirmation.ticketedText");
+      case "ticketless":
+        return email ? t("confirmation.ticketlessEmail", { email }) : t("confirmation.ticketlessText");
+      case "finalising":
+        return email ? t("confirmation.finalisingEmail", { email }) : t("confirmation.finalisingText");
       case "confirmed":
         return email ? t("confirmation.confirmedEmail", { email }) : t("confirmation.confirmedText");
       case "pending":
@@ -399,7 +434,7 @@ export function start(context, env = {}) {
     if (!booking || bookingId === null) {
       return;
     }
-    const state = confirmationState(bookingStatus(), ticketingStatus());
+    const state = confirmationState(bookingStatus(), ticketingStatus(), ticketingFacts());
     const title = t(`confirmation.${state}`);
     const text = stateText(state);
     el.state.replaceChildren();
@@ -425,11 +460,12 @@ export function start(context, env = {}) {
     );
     el.ticketsBlock.hidden = tickets.length === 0;
 
-    const linked = state === "ticketed" || state === "confirmed" || state === "cancelled";
+    const linked = state !== "pending" && state !== "failed";
     el.bookingLinks.hidden = !linked;
     el.bookingLink.href = bookingHref(bookingId);
     el.documentsLink.href = bookingHref(bookingId, "#documents");
-    el.documentsLink.hidden = state !== "ticketed";
+    // A ticketless booking has its itinerary (no e-ticket receipt) on the booking page.
+    el.documentsLink.hidden = state !== "ticketed" && state !== "ticketless";
     el.searchLink.hidden = state !== "failed";
 
     const failed = state === "failed";

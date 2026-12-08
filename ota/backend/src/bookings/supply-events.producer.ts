@@ -15,6 +15,7 @@
 // OBE-178 call it for the cases they open. Proposed (lead), made after the owner's go for wave 80 and named in the
 // wave's report, where the owner may change it: the class's and method's names, the BullMQ job id's form, the request
 // id's form, and that a case whose message cannot be published stays open without a message (the caller logs it).
+// 2026-12-03: accepted with the owner's go for wave 81.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Injectable } from "@nestjs/common";
 import {

@@ -245,7 +245,56 @@
 // point also runs for the upsell and the extras catalogue (`pricePoints`), so the handler runs there too, and leaves
 // the two loads of a priced offer (flights.getAncillaries, flights.getFareRules) as they are. The engine itself does
 // not change.
-import { Inject, Injectable } from "@nestjs/common";
+//
+// Create order through the engine (OBE-128; plan §4.1, the row "Create order", plan key E3-05; OADR-0003 point 9,
+// OADR-0004): Create order joined the adapter interface (`createOrder`), and two methods here run it for
+// checkout.complete and checkout.completeWithAirlineCard (bookings/booking-orchestrator.service.ts), routed by the
+// source of a row, so a row without a known source is refused before any hook or call (`unknown-source-refused`).
+//   - `orderPlacement` asks the adapter where it places the tenant's new orders (the connection and offices the claim
+//     stores), with the source of the priced offer's row, before the claim. No hook point runs: nothing is sent.
+//   - `createOrder` sends the order of a claimed booking with the source of the booking's row. Its pre-action point may
+//     refuse it (actions.ts: `refuse`), and a failing hook fails it closed: both close it `not_sent`, with the
+//     closing's error and no call, so nothing is sent and the caller keeps today's `not_sent` path. The hook sees the
+//     offers by their supplier offer reference, the travellers by their ids, the booking reference and the issue flag:
+//     no payload, no personal data, no card. Then the adapter's `send` answers one of the row's outcomes (`created`,
+//     `rejected`, `not_sent`, `unknown`), as the adapter classifies its own failures; an answer outside them is a plain
+//     `Error`. An adapter that classifies nothing answers `unknown`, which keeps the booking pending.
+//   - The airline card stays outside the common interface: `createOrder` takes it, opaque (`OrderAirlineCard`), and
+//     hands it to the adapter's extension `sendWithAirlineCard` (`AirlineCardOrderExtension`), the only code that reads
+//     it; an adapter without the extension is refused with a plain `Error` before any hook or call.
+//   - No post-action point runs (actions.ts: `none`), and the engine gives the call no deadline of its own: the
+//     adapter's (for Amadeus the client's timeout of Flight Create Orders) applies.
+// Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may change it:
+// the methods `orderPlacement` and `createOrder`, `OrderAirlineCard` and `AirlineCardOrderExtension`, the hook's view of
+// the request, no hook point for the placement, the plain `Error` for a card without the extension, and no deadline of
+// the engine's own.
+//
+// Stored rules for the deadlines, the shares, the preferred source and the minimum saving (OBE-193; plan §4.3, plan key
+// E8-07; ADR-0030 items 13 and 20): the engine takes an optional settings resolver (`SearchSettingsResolver`, the
+// token `SEARCH_SETTINGS_RESOLVER`) as its fourth constructor parameter. The API's engine module provides the one of
+// src/supply/rules/search-settings.ts; the worker twin provides none, and an engine built without one keeps today's
+// defaults (each source's declared deadline, `DEFAULT_MERGE_SETTINGS`). It is no hook binding: the bindings and their
+// order stay as they were.
+//   - When: once per search, after the pre-action hooks and the preparations and before the fan-out, with the sources
+//     the search will call (none called, no resolver asked). It answers each source's deadline, if a rule sets one, and
+//     the merge's settings; `undefined` keeps the defaults.
+//   - The deadline: a rule's deadline replaces the one the source's search call declares at `deadlineOf`; the adapters'
+//     calls stay as they are. So a source still held at the rule's deadline answers `timed_out` with `504
+//     SUPPLIER_TIMEOUT` then. An adapter whose own client times out first (the Amadeus client's timeout of Flight Offers
+//     Search, which its call declares as `deadlineMs`) answers at its own time-out as before: a rule's deadline above
+//     the client's time-out shortens nothing and lengthens nothing, the client's answer comes first.
+//   - The merge's settings go to `mergeOffers` at post-merge (merge.ts): the shares over the sources that answered, the
+//     preferred source and the minimum saving in the removal of duplicates, before the shares. No price changes there,
+//     and no source is added: the merge only keeps fewer offers, and the post-merge hooks' check is unchanged.
+//   - A resolver that throws (a rule read that fails) fails the search closed with `503 SERVICE_UNAVAILABLE`, no source
+//     called, and one `supply.hook_failed` event at the pre-action point of Search that names the resolver (`name`),
+//     never a rule; an answer outside its shape (a deadline that is no positive number, a list of another length,
+//     settings the merge refuses) is `outside_row` and closes the search the same way (OADR-0019 item 14).
+// Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may change it:
+// `SearchSettingsResolver`, `SearchSettingsInput`, `SearchSettings` and `SEARCH_SETTINGS_RESOLVER`; one resolver call
+// per search before the fan-out, for the sources it will call; the event of a failing resolver at the pre-action point
+// with the resolver's name; and a rule's deadline in place of the declared one, not the shorter of the two.
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
 import type {
@@ -260,6 +309,10 @@ import type {
   CardFeeQuery,
   CardFeeQuoteCall,
   CardFeeQuoteCallResult,
+  CreateOrderCall,
+  CreateOrderCallResult,
+  CreateOrderContext,
+  CreateOrderQuery,
   FindOrderCall,
   FindOrderCallResult,
   FindOrderContext,
@@ -268,6 +321,7 @@ import type {
   NeutralPricedOffer,
   NotificationCall,
   NotificationTrigger,
+  OrderPlacement,
   OutcomeOf,
   PriceCall,
   PriceCallResult,
@@ -321,7 +375,13 @@ import {
   type PreActionSkipReason,
   type PriceRequestView,
 } from "./hooks";
-import { DEFAULT_MERGE_SETTINGS, mergeOffers, quotesCurrency, type SourceMerge } from "./merge";
+import {
+  DEFAULT_MERGE_SETTINGS,
+  mergeOffers,
+  quotesCurrency,
+  type MergeSettings,
+  type SourceMerge,
+} from "./merge";
 import { routeByRow, type RowSource, type SourceDirectory } from "./routing";
 
 /** The error log event of a failing hook (the lead's ruling S12). */
@@ -354,6 +414,41 @@ export const DEFAULT_SEARCH_DEADLINE_MS = 30_000;
 
 /** A search call as the engine reads it: the interface's, with the deadline it may declare (milliseconds). */
 export type TimedSearchCall = SearchCall<unknown> & { readonly deadlineMs?: number };
+
+/** What the settings resolver gets (OBE-193; see the file header): the call, the search, the sources it will call. */
+export interface SearchSettingsInput {
+  readonly call: HookCall;
+  readonly query: DeepReadonly<SearchQuery>;
+  /** The sources the search will call, in the registry's order. */
+  readonly sources: readonly HookSource[];
+}
+
+/** The settings of one search that stored rules set (OBE-193). */
+export interface SearchSettings {
+  /** Per source of the input, in its order: the deadline a rule sets (milliseconds), or `null` to keep its own. */
+  readonly deadlines: readonly (number | null)[];
+  /** The merge's settings (merge.ts). */
+  readonly merge: MergeSettings;
+}
+
+/**
+ * The engine's optional settings resolver (OBE-193; see the file header): the settings of a search, or `undefined` for
+ * the defaults. It throws when it cannot tell them (a rule read that fails), which fails the search closed.
+ */
+export interface SearchSettingsResolver {
+  /** Its name, for the engine's log (`supply.hook_failed`). */
+  readonly name: string;
+  searchSettings(input: SearchSettingsInput): Promise<SearchSettings | undefined>;
+}
+
+/** The injection token of the engine's settings resolver; a module that provides none keeps the defaults. */
+export const SEARCH_SETTINGS_RESOLVER = "SEARCH_SETTINGS_RESOLVER";
+
+/** The settings of a search without a resolver, or when it answers none. */
+const DEFAULT_SETTINGS = (count: number): SearchSettings => ({
+  deadlines: Array.from({ length: count }, () => null),
+  merge: DEFAULT_MERGE_SETTINGS,
+});
 
 /** A one-way combination of a source's answer, by the supplier offer references of its offers. */
 export interface OneWayCombinationRefs {
@@ -501,10 +596,30 @@ export interface UpsellSupplement {
 /** The answer of Upsell: an outcome of Price's set, with the supplement an answer may carry. */
 export type UpsellAnswer = UpsellCallResult & UpsellSupplement;
 
+/**
+ * The airline card of an order (OBE-128): opaque to the engine, which hands it to the adapter's airline-card extension
+ * (`sendWithAirlineCard`), the only code that reads it (see the file header).
+ */
+export type OrderAirlineCard = object;
+
+/**
+ * The airline card's extension of a Create order call (OBE-128), outside the common interface: the same order paid with
+ * the card. Only an adapter that sells with the airline's card has it.
+ */
+export interface AirlineCardOrderExtension {
+  readonly sendWithAirlineCard?: (
+    context: CreateOrderContext,
+    query: CreateOrderQuery,
+    card: OrderAirlineCard,
+  ) => Promise<CreateOrderCallResult>;
+}
+
 /** What the engine calls on a registered adapter beside its declaration. */
 export interface EngineCalls {
   readonly search?: TimedSearchCall;
   readonly price?: PriceCall;
+  /** Create order (OBE-128), with the airline card's extension of an adapter that has one. */
+  readonly createOrder?: CreateOrderCall & AirlineCardOrderExtension;
   /** Read order (OBE-134). */
   readonly readOrder?: ReadOrderCall;
   /** Cancel or release (OBE-136). */
@@ -631,6 +746,19 @@ function once<T>(make: () => T): () => T {
 }
 
 /**
+ * Create order's request as its pre-action hook sees it (OBE-128): the offers by their supplier offer reference, the
+ * travellers by their ids, the booking reference and the issue flag, read-only; no payload, no personal data, no card.
+ */
+function createOrderView(query: CreateOrderQuery): DeepReadonly<BookingRequest> {
+  return readOnlyCopy({
+    offers: query.offers.map((offer) => ({ supplierOfferRef: offer.supplierOfferRef })),
+    travelerIds: query.travelers.map((traveler) => traveler.travelerId),
+    reference: query.reference,
+    issue: query.issue,
+  }) as DeepReadonly<BookingRequest>;
+}
+
+/**
  * A handler's result checked against its row: `undefined` when the handler threw. A result that throws while the
  * engine reads it (a getter of the handler's, say) is outside its row, so it fails the action as a failing hook does
  * and writes the event, rather than escaping the pipeline as an unlogged error.
@@ -656,6 +784,9 @@ export class SupplyEngine {
     @Inject(SupplyRegistry) private readonly directory: SourceDirectory,
     @Inject(SUPPLY_HOOK_BINDINGS) bindings: readonly HookBinding[],
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(SEARCH_SETTINGS_RESOLVER)
+    private readonly settings?: SearchSettingsResolver,
   ) {
     logger.setContext(SupplyEngine.name);
     checkBindings(bindings);
@@ -747,12 +878,23 @@ export class SupplyEngine {
       toSend.push({ source, search, request: preparation.request });
     }
 
+    // The settings stored rules set for this search (OBE-193): each source's deadline and the merge's settings.
+    const settings = await this.searchSettingsOf(
+      call,
+      queryView,
+      toSend.map(({ source }) => source),
+    );
+    if (settings.kind === "closed") {
+      return closedSearch(sources, settings.closing, new Map());
+    }
+
     // Every source at once, each within its deadline; a source's post-action runs when its answer comes. All settle
     // before the answer.
     const settled = await Promise.allSettled(
-      toSend.map(async ({ source, search, request }) => {
+      toSend.map(async ({ source, search, request }, index) => {
         const started = performance.now();
-        const result = await this.sendWithin(context, search, request);
+        const ruled = settings.value.deadlines[index] ?? null;
+        const result = await this.sendWithin(context, search, request, ruled);
         const elapsedMs = Math.round(performance.now() - started);
         // `skipped` is `prepare`'s answer, never a call's.
         if (!isOutcomeOf("search", result.outcome) || (result.outcome as string) === "skipped") {
@@ -795,7 +937,7 @@ export class SupplyEngine {
         offers: answer.outcome === "ok" ? answer.offers : [],
       })),
       { limit, currency: query.currency },
-      DEFAULT_MERGE_SETTINGS,
+      settings.value.merge,
     );
     const merge = await this.searchPostMerge(call, queryView, merged.offers);
     if (merge.kind === "closed") {
@@ -872,22 +1014,61 @@ export class SupplyEngine {
   }
 
   /**
+   * The settings of a search (OBE-193; see the file header): the resolver's answer for the sources to call, the
+   * defaults without a resolver, a source to call or an answer, or the closing of the search when the resolver fails.
+   */
+  private async searchSettingsOf(
+    call: HookCall,
+    query: () => DeepReadonly<SearchQuery>,
+    sources: readonly SupplySource[],
+  ): Promise<Applied<SearchSettings>> {
+    const resolver = this.settings;
+    if (resolver === undefined || sources.length === 0) {
+      return applied(DEFAULT_SETTINGS(sources.length));
+    }
+    const point = { hook: "pre-action", action: "search", name: resolver.name } as const;
+    let answer: unknown;
+    try {
+      answer = await resolver.searchSettings(
+        Object.freeze({ call, query: query(), sources: Object.freeze(sources.map(sourceView)) }),
+      );
+    } catch {
+      this.hookFailed(point, call, null, "threw");
+      return { kind: "closed", closing: { kind: "failed", error: new AppError("SERVICE_UNAVAILABLE") } };
+    }
+    if (answer === undefined) {
+      return applied(DEFAULT_SETTINGS(sources.length));
+    }
+    const checked = checkSearchSettings(answer, sources.length);
+    if (checked === undefined) {
+      this.hookFailed(point, call, null, "outside_row");
+      return { kind: "closed", closing: { kind: "failed", error: new AppError("SERVICE_UNAVAILABLE") } };
+    }
+    return applied(checked);
+  }
+
+  /**
    * A source's search within its deadline (see the file header): at the deadline the call's signal aborts and the
-   * source answers `timed_out`, whatever the adapter answers after it.
+   * source answers `timed_out`, whatever the adapter answers after it. A rule's deadline (`ruled`, OBE-193) replaces
+   * the one the call declares.
    */
   private async sendWithin(
     context: SupplyCallContext,
     search: TimedSearchCall,
     request: unknown,
+    ruled: number | null = null,
   ): Promise<SearchCallResult> {
     const deadline = new AbortController();
     const signal = AbortSignal.any([context.signal, deadline.signal]);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<SearchCallResult>((resolve) => {
-      timer = setTimeout(() => {
-        deadline.abort();
-        resolve({ outcome: "timed_out", error: new AppError("SUPPLIER_TIMEOUT"), call: null });
-      }, deadlineOf(search));
+      timer = setTimeout(
+        () => {
+          deadline.abort();
+          resolve({ outcome: "timed_out", error: new AppError("SUPPLIER_TIMEOUT"), call: null });
+        },
+        deadlineOf(search, ruled),
+      );
     });
     try {
       return await Promise.race([search.send({ ...context, signal }, request), late]);
@@ -1222,6 +1403,71 @@ export class SupplyEngine {
       throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no upsell call`);
     }
     return { source, call: upsell };
+  }
+
+  // ---- Create order ----------------------------------------------------------------------------------------------
+
+  /**
+   * Where the source of the priced offer's row places the tenant's new orders (OBE-128): the adapter's `placement`,
+   * asked before the claim, with no hook (see the file header). A plain `Error` for an adapter without the call.
+   */
+  async orderPlacement(context: SupplyCallContext, row: RowSource): Promise<OrderPlacement> {
+    const { createOrder } = this.createOrderCallOf(row);
+    return await createOrder.placement(context);
+  }
+
+  /**
+   * Create order (OBE-128): the source of the booking's row, the action's pre-action point, which may refuse it, and
+   * the adapter's `send`, or its airline-card extension with `card` (see the file header). A refusal or a failing hook
+   * closes it `not_sent` with no call. A plain `Error` for an adapter without the call, a card for an adapter without
+   * the extension (both before any hook or call), or an answer outside Create order's outcomes.
+   */
+  async createOrder(
+    context: CreateOrderContext,
+    row: RowSource,
+    query: CreateOrderQuery,
+    card?: OrderAirlineCard,
+  ): Promise<CreateOrderCallResult> {
+    const { source, createOrder } = this.createOrderCallOf(row);
+    const withCard = createOrder.sendWithAirlineCard;
+    if (card !== undefined && typeof withCard !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} takes no airline card`);
+    }
+    const action = "createOrder" as const;
+    const call = hookCall(context);
+    const closing = await this.refusalPoint(action, call, source, () =>
+      Object.freeze({ call, action, source, request: createOrderView(query) }),
+    );
+    if (closing !== undefined) {
+      const outcome = closedOutcome(action, closing.kind);
+      if (outcome !== "not_sent") {
+        throw new Error(`A closed create order answers not_sent, not ${outcome}`);
+      }
+      return { outcome, error: closing.error, call: null };
+    }
+    const answer =
+      card === undefined || withCard === undefined
+        ? await createOrder.send(context, query)
+        : await withCard.call(createOrder, context, query, card);
+    if (!isOutcomeOf(action, answer?.outcome)) {
+      throw new Error(
+        `The create order call of ${JSON.stringify(source.supplier)} answered no createOrder outcome`,
+      );
+    }
+    return answer;
+  }
+
+  /** The source of the row and its adapter's Create order call; a plain `Error` for an adapter without it. */
+  private createOrderCallOf(row: RowSource): {
+    readonly source: HookSource;
+    readonly createOrder: CreateOrderCall & AirlineCardOrderExtension;
+  } {
+    const { source, adapter } = routeByRow(this.directory, row);
+    const { createOrder } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof createOrder?.send !== "function" || typeof createOrder.placement !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no create order call`);
+    }
+    return { source, createOrder };
   }
 
   // ---- Read order ------------------------------------------------------------------------------------------------
@@ -1563,9 +1809,12 @@ export class SupplyEngine {
     return undefined;
   }
 
-  /** The one error event of a failing hook: ids and names only (see the file header). */
+  /**
+   * The one error event of a failing hook: ids and names only (see the file header). 2026-12-08 (OBE-193): also of a
+   * failing settings resolver, named as a handler at the pre-action point of Search.
+   */
   private hookFailed(
-    binding: HookBinding,
+    binding: Pick<HookBinding, "hook" | "action" | "name">,
     call: HookCall,
     source: HookSource | null,
     failure: HookFailure,
@@ -1622,12 +1871,62 @@ function closedSearch(
   };
 }
 
-/** The deadline of a source's search: the one its search call declares, else DEFAULT_SEARCH_DEADLINE_MS. */
-function deadlineOf(search: TimedSearchCall): number {
+/** True for a deadline the engine applies: a finite number of milliseconds above 0. */
+const isDeadline = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0;
+
+/**
+ * The deadline of a source's search: a rule's (`ruled`, OBE-193), else the one its search call declares, else
+ * DEFAULT_SEARCH_DEADLINE_MS.
+ */
+function deadlineOf(search: TimedSearchCall, ruled: number | null = null): number {
+  if (isDeadline(ruled)) {
+    return ruled;
+  }
   const declared = search.deadlineMs;
-  return typeof declared === "number" && Number.isFinite(declared) && declared > 0
-    ? declared
-    : DEFAULT_SEARCH_DEADLINE_MS;
+  return isDeadline(declared) ? declared : DEFAULT_SEARCH_DEADLINE_MS;
+}
+
+/**
+ * A resolver's answer as the engine applies it (OBE-193), or `undefined` when it is outside its shape: a list of
+ * `count` deadlines, each `null` or a positive number of milliseconds, and the merge's settings as an object. The merge
+ * checks the settings' values itself (merge.ts).
+ */
+function checkSearchSettings(answer: unknown, count: number): SearchSettings | undefined {
+  try {
+    if (typeof answer !== "object" || answer === null) {
+      return undefined;
+    }
+    const { deadlines, merge } = answer as { readonly deadlines?: unknown; readonly merge?: unknown };
+    if (
+      !Array.isArray(deadlines) ||
+      deadlines.length !== count ||
+      !deadlines.every((deadline) => deadline === null || isDeadline(deadline)) ||
+      typeof merge !== "object" ||
+      merge === null
+    ) {
+      return undefined;
+    }
+    const given = merge as MergeSettings;
+    const settings: MergeSettings = Object.freeze({
+      shares: given.shares,
+      preferredSource: given.preferredSource,
+      minimumSaving: given.minimumSaving,
+    });
+    if (settings.preferredSource !== null && typeof settings.preferredSource !== "string") {
+      return undefined;
+    }
+    // The merge refuses a share rule or a minimum saving it does not know with a plain `Error`: asked here with no
+    // source, so such an answer closes the search as outside its shape instead of failing it unlogged at post-merge.
+    mergeOffers([], { limit: 0, currency: "" }, settings);
+    return Object.freeze({
+      deadlines: Object.freeze([...(deadlines as (number | null)[])]),
+      merge: settings,
+    });
+  } catch {
+    // A getter that throws while the engine reads the answer, or settings the merge refuses.
+    return undefined;
+  }
 }
 
 /** The supplement of a source's answer (SearchSupplement), as the adapter gave it. */

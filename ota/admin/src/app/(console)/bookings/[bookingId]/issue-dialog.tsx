@@ -35,7 +35,7 @@ export const ISSUE_STRINGS = Object.freeze({
   trigger: "Issue tickets",
   title: (reference: string) => `Issue the tickets of ${reference}?`,
   confirm: "Issue tickets",
-  amadeus: "Amadeus issues the tickets (Flight Order Issue); the traveller gets the e-ticket receipts.",
+  supplierIssues: "The supplier issues the tickets; the traveller gets the e-ticket receipts.",
   capture: "The authorised payment is captured first:",
   paid: "The booking is paid.",
   notApplicable: "The booking has no payment to take.",
@@ -50,7 +50,7 @@ export const ISSUE_STRINGS = Object.freeze({
   allowUnpaid: "Issue although the payment is not captured",
   allowUnpaidHint: "Owner and admin only.",
   notify: "E-mail the e-ticket receipts to the traveller",
-  timeout: "If Amadeus does not answer, resync the booking before you try again.",
+  timeout: "If the supplier does not answer, resync the booking before you try again.",
 });
 
 export interface IssueDialogProps {
@@ -87,19 +87,19 @@ function IssueSummary({ plan, canAllowUnpaid }: Pick<IssueDialogProps, "plan" | 
     case "capture":
       return (
         <p>
-          {ISSUE_STRINGS.capture} <Money value={plan.amount} />. {ISSUE_STRINGS.amadeus}
+          {ISSUE_STRINGS.capture} <Money value={plan.amount} />. {ISSUE_STRINGS.supplierIssues}
         </p>
       );
     case "paid":
       return (
         <p>
-          {ISSUE_STRINGS.paid} {ISSUE_STRINGS.amadeus}
+          {ISSUE_STRINGS.paid} {ISSUE_STRINGS.supplierIssues}
         </p>
       );
     case "not_applicable":
       return (
         <p>
-          {ISSUE_STRINGS.notApplicable} {ISSUE_STRINGS.amadeus}
+          {ISSUE_STRINGS.notApplicable} {ISSUE_STRINGS.supplierIssues}
         </p>
       );
     case "unpaid":

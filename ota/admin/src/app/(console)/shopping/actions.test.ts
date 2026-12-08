@@ -731,7 +731,7 @@ describe("every shopping action", () => {
     expect(await searchOffers(offerForm())).toMatchObject({
       ok: false,
       code: "SUPPLIER_NOT_CONFIGURED",
-      message: "No Amadeus connection is active for this environment. Set it up in the portal.",
+      message: "No supplier connection is active for this environment. Set it up in the portal.",
       requestId: "req_fake_1",
     });
   });

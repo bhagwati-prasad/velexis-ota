@@ -1,7 +1,7 @@
 {
   "id": "console-manage-booking",
   "title": "Staff manage bookings in the OTA admin",
-  "summary": "The owner works the console: the needs-attention lists, a booking's timeline and staff notes, issuing a manual-review booking, cancelling a booking ticketed today (void), capturing and refunding a Stripe payment, the PNR lookup with office isolation, queues, the supplier log and the reconciliation review.",
+  "summary": "The owner works the console: the needs-attention lists, the open cases, a booking's timeline and staff notes, issuing a manual-review booking, cancelling a booking ticketed today (void), capturing and refunding a Stripe payment, the PNR lookup with office isolation, queues, the supplier log and the reconciliation review.",
   "apps": ["ota-admin", "sdk", "ota-api", "portal", "storefront"],
   "roles": ["OTA owner", "OTA staff"],
   "duration": "40 min",
@@ -29,11 +29,24 @@
       "title": "Dashboard and bookings list",
       "url": "http://localhost:3002/bookings",
       "actions": "Open the dashboard (`/`) and **Bookings**. Try a saved view (Needs attention: Ticketing problems, Reconciliation review, Deadline within 24 h, Cancellation requested, Schedule changed; Lists: All bookings, To issue, Reconciling, Cancelled, Imported) and the filters (Search, Status, Ticketing, Payment, Channel, Sort, and more: record locator, booking reference, customer e-mail, traveller last name, dates).",
-      "expect": "The dashboard shows three counts (Ticketing failed or in manual review, Ticketing deadline within 24 h, Outcome unknown (reconciling)), Authorised, not captured, Last queue read (only for an OTA with its own Amadeus connection: since OAD-024 an OTA on the Velexis account has no such tile, and the dashboard sends no queue read) and Latest bookings; a count that is not 0 is amber and equals the total of its saved view. The list shows only this OTA's bookings of the current environment (TEST), 25 a page, with reference, record locator (\"None yet\"), lead traveller, route and departure, status, ticketing, payment, total (with net and markup), channel and created time in the OTA's time zone. Filters are kept in the URL. 2026-12-03 (OBE-154): for a booking that Velexis supplies (an OTA made through the portal books through Velexis), the record locator column and the booking page still show the supplier's own locator, not the airline's: the console does not tell the source yet, until a follow-up the owner has been asked about, while the storefront shows only the airline's reference, or none.",
+      "expect": "The dashboard shows three counts (Ticketing failed or in manual review, Ticketing deadline within 24 h, Outcome unknown (reconciling)), Authorised, not captured, Last queue read (only for an OTA with its own Amadeus connection: since OAD-024 an OTA on the Velexis account has no such tile, and the dashboard sends no queue read) and Latest bookings; a count that is not 0 is amber and equals the total of its saved view. The list shows only this OTA's bookings of the current environment (TEST), 25 a page, with reference, record locator (\"None yet\"), lead traveller, route and departure, status, ticketing, payment, total (with net and markup), channel and created time in the OTA's time zone; since OAD-025 a column **Supply** shows the booking's supply label and supply id (\"Velexis\" for an OTA on Velexis supply). Filters are kept in the URL. 2026-12-03 (OBE-154): for a booking that Velexis supplies (an OTA made through the portal books through Velexis), the record locator column and the booking page still show the supplier's own locator, not the airline's: the console does not tell the source yet, until a follow-up the owner has been asked about, while the storefront shows only the airline's reference, or none.",
       "code": [
         "ota/admin/src/app/(console)/page.tsx",
         "ota/admin/src/app/(console)/bookings/page.tsx",
         "ota/backend/src/console/console-bookings.service.ts"
+      ]
+    },
+    {
+      "id": "open-cases",
+      "app": "ota-admin",
+      "title": "Open cases",
+      "url": "http://localhost:3002/open-cases",
+      "actions": "Open **Open cases**, the last entry under Operations (every role with `bookings:read`, with or without the Amadeus tools). Read the page's HTML. Try it as an agent or a viewer too: every staff role has `bookings:read` today.",
+      "expect": "The page lists the environment's open cases, the nearest deadline first, each with its booking reference (a link to the booking), the case (\"Paid, no ticket yet\" or \"Booking outcome not known yet\"), the state \"Open\", the opening time and the deadline in the OTA's time zone, and \"Overdue\" in words once a deadline has passed. Today it shows \"No open cases in this environment.\": nothing adds a `booking_supplier_orders` row before OBE-169 to OBE-174, so no case can arise on the stub. The help text says \"Velexis support works these cases. To ask about one, write to Velexis support with the booking reference.\" The HTML names no supplier, supplier order number, code or supplier tool. Every role sees the same page (a session without `bookings:read` would get no menu entry and \"You cannot open the open cases\" without a call).",
+      "data": "One `GET /v1/console/open-cases` (`consoleListOpenCases`) per page view, read through `tenantTx` from the open-case marks of `tenant_<key>.booking_supplier_orders`; no row is written.",
+      "code": [
+        "ota/admin/src/app/(console)/open-cases/page.tsx",
+        "ota/backend/src/console/open-cases.service.ts"
       ]
     },
     {
@@ -69,7 +82,7 @@
       "title": "Cancel a booking ticketed today (void)",
       "url": "http://localhost:3002/bookings/bkg_…",
       "actions": "Open another airline-card booking ticketed today → **Cancel the booking**. Read the dialog; choose **Reason category** \"The customer asked\" and write a reason; keep \"E-mail the cancellation to the traveller\"; press **Cancel the booking**.",
-      "expect": "The dialog says \"The tickets were issued today: Amadeus voids them while the void window is open (until midnight, the OTA's time).\" and offers only *No refund from the console* (the void reverses the airline's charge; airline cards are never refunded through Stripe). After confirming: \"Booking cancelled.\" and status Cancelled; the traveller gets the cancellation e-mail.",
+      "expect": "The dialog says \"The tickets were issued today: the supplier voids them while the void window is open (until midnight, the OTA's time).\" and offers only *No refund from the console* (the void reverses the airline's charge; airline cards are never refunded through Stripe). After confirming: \"Booking cancelled.\" and status Cancelled; the traveller gets the cancellation e-mail.",
       "data": "`bookings.status = cancelled`, `cancelled_by = staff`, `cancel_reason` = `customer_request: <reason>`; `payment_events` has `airline.void_expected`; no `refunds` row; `staff_actions` `booking.cancel`.",
       "code": [
         "ota/admin/src/app/(console)/bookings/[bookingId]/cancel-dialog.tsx",

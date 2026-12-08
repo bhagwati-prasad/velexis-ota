@@ -91,7 +91,7 @@ describe("/portal", () => {
         ["OTA overview", `${TEST_PORTAL_URL}/otas/${TENANT_ID}`],
         ["API keys", `${TEST_PORTAL_URL}/otas/${TENANT_ID}/api-keys`],
         ["Domains", `${TEST_PORTAL_URL}/otas/${TENANT_ID}/domains`],
-        ["Amadeus", `${TEST_PORTAL_URL}/otas/${TENANT_ID}/amadeus`],
+        ["Suppliers", `${TEST_PORTAL_URL}/otas/${TENANT_ID}/suppliers`],
         ["Payments and Stripe", `${TEST_PORTAL_URL}/otas/${TENANT_ID}/payments`],
         ["Team", `${TEST_PORTAL_URL}/otas/${TENANT_ID}/team`],
         ["Billing", `${TEST_PORTAL_URL}/otas/${TENANT_ID}/billing`],

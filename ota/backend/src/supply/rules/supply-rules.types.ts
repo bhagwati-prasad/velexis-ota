@@ -9,6 +9,8 @@
 // applies them: the API's engine binds it at the pre-action point of Search; the handlers of OBE-191 to OBE-193 follow.
 // 2026-12-03 (wave-80 records): since OBE-191 the carrier rules (carrier-rules.ts) apply `block_carrier` at the
 // post-action points of Search and of Price, after the selection; OBE-192 and OBE-193 follow.
+// 2026-12-08 (OBE-193): the settings resolver (search-settings.ts) applies `set_deadline`, `set_share` and
+// `prefer_source`: the API's engine asks it once per search, before the fan-out; it is no hook binding.
 //
 //   Effect           Fits the hook  Its values
 //   exclude_source   pre-action     none: it removes the source the conditions match (OBE-190)

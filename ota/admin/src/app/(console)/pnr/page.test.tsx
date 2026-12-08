@@ -370,7 +370,7 @@ describe("/pnr", () => {
     api.on(LOOKUP, () => apiError("SUPPLIER_NOT_CONFIGURED", 424));
     const page = await renderPage("recordLocator=L2P9XC");
     const alert = within(page).getByRole("alert");
-    expect(alert.textContent).toContain("No Amadeus connection is active for this environment.");
+    expect(alert.textContent).toContain("No supplier connection is active for this environment.");
     expect(within(alert).getByRole("link", { name: "Try again" }).getAttribute("href")).toBe(
       "/pnr?recordLocator=L2P9XC",
     );

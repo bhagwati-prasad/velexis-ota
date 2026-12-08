@@ -22,6 +22,7 @@ import type {
 
 import { DEFAULT_LOCALE, type MoneyValue } from "@/components/money";
 import { STATUS_LABELS } from "@/components/status-badge";
+import { supplyOf } from "@/lib/supply";
 
 /** The route of the list. */
 export const BOOKINGS_PATH = "/bookings";
@@ -659,7 +660,7 @@ export const BOOKING_VIEWS: readonly BookingView[] = [
   {
     id: "imported",
     label: "Imported",
-    description: "Bookings imported from Amadeus by record locator",
+    description: "Bookings imported by record locator",
     group: "lists",
     emptyMessage: "No booking was imported.",
     filters: { source: ["import"] },
@@ -969,6 +970,12 @@ export interface BookingRow {
   readonly channel: string;
   readonly created: ShownTime;
   readonly scheduleChanged: boolean;
+  /**
+   * The booking's supply (OAD-025, lib/supply.ts): `supplyLabel` and `supplyId` as answered, `null` each when the answer
+   * has none.
+   */
+  readonly supplyLabel: string | null;
+  readonly supplyId: string | null;
 }
 
 const TIME_FORMAT: Intl.DateTimeFormatOptions = {
@@ -1015,6 +1022,7 @@ export function formatInstant(value: string, timeZone: string): string {
 
 /** The row of a booking of `console.bookings.list`, times in the OTA's time zone. */
 export function bookingRow(summary: ConsoleBookingSummary, timeZone: string): BookingRow {
+  const supply = supplyOf(summary);
   return {
     id: summary.id,
     reference: summary.reference,
@@ -1041,5 +1049,7 @@ export function bookingRow(summary: ConsoleBookingSummary, timeZone: string): Bo
     channel: SOURCE_LABELS[summary.channel] ?? summary.channel,
     created: { label: formatInstant(summary.createdAt, timeZone), dateTime: summary.createdAt },
     scheduleChanged: summary.hasScheduleChange,
+    supplyLabel: supply?.label ?? null,
+    supplyId: supply?.id ?? null,
   };
 }

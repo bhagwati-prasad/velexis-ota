@@ -13,6 +13,7 @@
 // client (src/supply/adapters/pkfare/) hands over allow-list copies of its bodies, which then go through the steps
 // below like every body. Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where
 // the owner may change it: the member `supplierOperation`, left out of an Amadeus record.
+// 2026-12-03: accepted with the owner's go for wave 81.
 //
 // Bodies are stored as `supplierRequestBody` makes them (the column comments of tenant.sql):
 //   1. the shared redactor of @velexis/logger (`redactPayload`): document, discount and card numbers masked to their

@@ -258,25 +258,25 @@ export function RadioField({
 // ---- The order's edits ----------------------------------------------------------------------------------------------
 
 export const PATCH_STRINGS = Object.freeze({
-  title: "Edit the Amadeus order",
+  title: "Edit the order",
   description:
-    "Each change is sent to Amadeus (Flight Order Management PATCH) with the version shown on this page; if someone changed the booking meanwhile, reload and try again.",
+    "Each change is sent to the supplier with the version shown on this page; if someone changed the booking meanwhile, reload and try again.",
   editTraveler: (name: string) => `Edit ${name}`,
   editTravelerTitle: (name: string) => `Edit the traveller ${name}?`,
   editTravelerSummary:
-    "The name, date of birth, gender, e-mail and phone are sent to Amadeus and merged over the traveller's other data; the rest of the traveller's contact (other phones, an address) is kept. Identity documents are not changed here.",
+    "The name, date of birth, gender, e-mail and phone are sent to the supplier and merged over the traveller's other data; the rest of the traveller's contact (other phones, an address) is kept. Identity documents are not changed here.",
   editContact: (purpose: string) => `Edit the ${purpose.toLowerCase()} contact`,
   editContactTitle: (purpose: string) => `Edit the ${purpose.toLowerCase()} contact?`,
   editContactSummary:
     "The contact replaces the order's contact of the same purpose: every field below is sent as it is, and what the order has besides (other phones, a state, a post box) is kept.",
   addRemark: "Add a remark",
   addRemarkTitle: "Add a remark to the order?",
-  addRemarkSummary: "The remark is added to the order's remarks in Amadeus; the other remarks stay.",
+  addRemarkSummary: "The remark is added to the order's remarks at the supplier; the other remarks stay.",
   agreement: "Change the ticketing agreement",
   agreementTitle: "Change the ticketing agreement?",
   agreementSummary:
-    "Amadeus applies the option when the order is not issued in time. The ticketing deadline follows the new agreement.",
-  save: "Save to Amadeus",
+    "The supplier applies the option when the order is not issued in time. The ticketing deadline follows the new agreement.",
+  save: "Save to the order",
   notify: "E-mail the traveller about the change",
   notifyHint: "The booking's contact e-mail gets the updated booking.",
   firstName: "First name",
@@ -294,7 +294,7 @@ export const PATCH_STRINGS = Object.freeze({
   countryCode: "Country code",
   remarkType: "Remark type",
   remarkText: "Remark",
-  remarkTextHint: "Amadeus stores remarks in capital letters.",
+  remarkTextHint: "Remarks are stored in capital letters.",
   agreementOption: "Option",
   agreementDelay: "Delay",
   agreementDelayHint: "Whole days, like 2D (for the two delay options only).",
@@ -759,7 +759,7 @@ export function BookingEditPanel({
 // ---- Resync ---------------------------------------------------------------------------------------------------------
 
 export const RESYNC_STRINGS = Object.freeze({
-  button: "Resync from Amadeus",
+  button: "Resync from the supplier",
   working: "Resyncing…",
   changes: "Changes applied",
   requestId: (requestId: string) => `Request id ${requestId}`,

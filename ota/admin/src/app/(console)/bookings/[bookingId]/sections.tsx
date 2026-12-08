@@ -6,7 +6,8 @@
 //   Overview                `console.bookings.get`: the states that need staff (below), the booking's facts, the
 //                           itinerary, ticketing, the pricing with its net and markup lines, the payment summary, the
 //                           cancellation and both its `canCancel`s (FIX-W28-CANCEL), the supplier sync with the last
-//                           Amadeus calls, and the console actions the caller may take now with the reasons of the others
+//                           supplier calls, the booking's supply (OAD-025: `supplyLabel` and `supplyId`,
+//                           lib/supply.ts), and the console actions the caller may take now with the reasons of the others
 //   Travellers and contacts `get`: travellers (identity documents, discount card numbers and the forms of
 //                           identification cut to their last 4 here, whatever the API sends), contacts, every remark,
 //                           the ticketing agreement, automated processes
@@ -27,6 +28,11 @@
 // and no raw view of an Amadeus payload (the order view is the only one), `?tab=amadeus-order` shows the overview
 // (`tabOf`), the overview's "What you can do now" leaves out "Open the Amadeus order", and the travellers' note does not
 // point to the order.
+//
+// Neutral words (OAD-025; multi-supplier plan §4.7, plan key OS-14): every text of this file names no supplier, for an
+// OTA on Velexis supply and for one with its own connection alike ("the supplier", "Sync from the supplier"). The words
+// of the Amadeus order tab, an Amadeus tool, are in order-tab.ts, which keeps the supplier's name; this file renders
+// them only where the tab is. `test/neutral-wording.test.ts` checks both. Code comments are not texts.
 //
 // What needs staff (routes.md §3.2 "State") is listed above the tabs: a booking whose outcome is unknown (`pending`)
 // with the time the reconciliation decides by, a reconciliation handed to the staff, ticketing in manual review or
@@ -62,7 +68,10 @@ import { StatusBadge, toneClasses, type StatusTone } from "@/components/status-b
 import { Badge } from "@/components/ui/badge";
 import { errorMessage, type VelexisErrorLike } from "@/lib/errors";
 import type { StaffEnvironment } from "@/lib/permissions";
+import { SUPPLY_STRINGS, supplyOf, type Supply } from "@/lib/supply";
 import { cn } from "@/lib/utils";
+
+import { ORDER_STRINGS, ORDER_TAB, ORDER_UNAVAILABLE } from "./order-tab";
 
 // ---- Types of the answers -------------------------------------------------------------------------------------------
 
@@ -124,7 +133,7 @@ export interface BookingActionSlots {
   readonly payments?: Readonly<Record<string, ReactNode>>;
 }
 
-/** The outcome of a "Sync from Amadeus" (`console.bookings.get` with `refresh: true`). */
+/** The outcome of a "Sync from the supplier" (`console.bookings.get` with `refresh: true`). */
 export type RefreshOutcome =
   | { readonly ok: true }
   /** The refresh failed at Amadeus; the page shows the booking read again without it. */
@@ -136,7 +145,7 @@ export type RefreshOutcome =
 export const BOOKING_TABS = [
   { id: "overview", label: "Overview" },
   { id: "travellers", label: "Travellers and contacts" },
-  { id: "amadeus-order", label: "Amadeus order" },
+  { id: ORDER_TAB.id, label: ORDER_TAB.label },
   { id: "tickets", label: "Tickets and documents" },
   { id: "payments", label: "Payments" },
   { id: "timeline", label: "Timeline and notes" },
@@ -150,14 +159,14 @@ export type BookingTab = (typeof BOOKING_TABS)[number]["id"];
 export const DEFAULT_TAB: BookingTab = "overview";
 /** The tab's search parameter. */
 export const TAB_PARAM = "tab";
-/** The search parameter of "Sync from Amadeus" (`refresh=1`). */
+/** The search parameter of "Sync from the supplier" (`refresh=1`). */
 export const REFRESH_PARAM = "refresh";
 
 /** A booking id as the API writes it (`ConsoleBooking.id`). */
 export const BOOKING_ID_PATTERN = /^bkg_[0-9A-Za-z]{16,40}$/;
 
 /** The tab that is an Amadeus tool: rendered only for an OTA with the tools (OAD-024). */
-export const AMADEUS_ORDER_TAB = "amadeus-order" satisfies BookingTab;
+export const AMADEUS_ORDER_TAB = ORDER_TAB.id satisfies BookingTab;
 
 /** The tabs of the page for an OTA with (`amadeusTools`) or without the Amadeus tools, in their order. */
 export function bookingTabs(amadeusTools: boolean): readonly (typeof BOOKING_TABS)[number][] {
@@ -173,7 +182,7 @@ export function tabOf(value: string | readonly string[] | undefined, amadeusTool
   return tab?.id ?? DEFAULT_TAB;
 }
 
-/** The URL of a booking's page: its tab (none for the overview) and, for "Sync from Amadeus", `refresh=1`. */
+/** The URL of a booking's page: its tab (none for the overview) and, for "Sync from the supplier", `refresh=1`. */
 export function bookingHref(
   bookingId: string,
   options: { readonly tab?: BookingTab; readonly refresh?: boolean } = {},
@@ -204,30 +213,29 @@ export const DETAIL_STRINGS = Object.freeze({
   guest: "Guest booking",
   attention: "Needs attention",
   actions: "Booking actions",
-  sync: "Sync from Amadeus",
-  synced: "Synchronised with Amadeus just now.",
-  syncThrottled: "Synchronised with Amadeus moments ago: this is the data of that sync.",
-  syncOrderNotFound: "Amadeus no longer has this order.",
-  syncFailed: "The sync with Amadeus failed, so this is the stored booking.",
-  syncNothing: "Nothing was synchronised: the booking has no Amadeus order to read, or it is cancelled.",
+  sync: "Sync from the supplier",
+  synced: "Synchronised with the supplier just now.",
+  syncThrottled: "Synchronised with the supplier moments ago: this is the data of that sync.",
+  syncOrderNotFound: "The supplier no longer has this order.",
+  syncFailed: "The sync with the supplier failed, so this is the stored booking.",
+  syncNothing: "Nothing was synchronised: the booking has no supplier order to read, or it is cancelled.",
   version: "Version",
   recordLocator: "Record locator",
   noRecordLocator: "None yet",
-  amadeusOrder: "Amadeus order",
   // Overview
   facts: "Booking",
   itinerary: "Itinerary",
   ticketing: "Ticketing",
   pricing: "Pricing",
-  pricingDescription: "Net cost from Amadeus, the OTA's markup and fees, and the selling total.",
+  pricingDescription: "Net cost from the supplier, the OTA's markup and fees, and the selling total.",
   paymentSummary: "Payment",
   cancellation: "Cancellation",
   supplierSync: "Supplier sync",
-  recentCalls: "Recent Amadeus calls",
+  recentCalls: "Recent supplier calls",
   consoleActions: "What you can do now",
   fareConditions: "Fare conditions",
   failure: "Failure",
-  warnings: "Amadeus warnings",
+  warnings: "Supplier warnings",
   // Travellers
   travelers: "Travellers",
   contacts: "Contacts",
@@ -235,20 +243,10 @@ export const DETAIL_STRINGS = Object.freeze({
   agreement: "Ticketing agreement",
   automatedProcess: "Automated processes",
   otherElements: "Commissions and forms of identification",
-  documentsMasked:
-    "Identity document, card and identification numbers show their last 4 characters only; the Amadeus order has them in full.",
-  // Without the Amadeus tools (OAD-024) the note does not point to the order view, which is not rendered.
+  // With the Amadeus tools the note points to the order view (`ORDER_STRINGS.documentsMasked` of order-tab.ts); without
+  // them (OAD-024) it does not, as that view is not rendered.
   documentsMaskedOnly:
     "Identity document, card and identification numbers show their last 4 characters only.",
-  // Amadeus order
-  orderTitle: "Amadeus order",
-  orderIntro:
-    "Read from Amadeus when this tab opens (Flight Order Management GET): the verbatim order with net prices and the travellers' full documents. Each read is recorded in the staff actions and refreshes the stored order.",
-  orderData: "Flight order",
-  orderIncluded: "Included (bag options)",
-  orderDictionaries: "Dictionaries",
-  orderFailed: "The Amadeus order could not be read",
-  orderAgain: "Read again",
   // Tickets
   tickets: "Tickets",
   documents: "Documents",
@@ -258,7 +256,7 @@ export const DETAIL_STRINGS = Object.freeze({
   noServices: "No services booked.",
   // Payments
   payments: "Payments",
-  formsOfPayment: "Forms of payment on the Amadeus order",
+  formsOfPayment: "Forms of payment on the supplier order",
   noPayments: "No payments.",
   noFormsOfPayment: "None recorded.",
   paymentEvents: "Events",
@@ -267,7 +265,7 @@ export const DETAIL_STRINGS = Object.freeze({
   paymentUnavailable: "This payment could not be loaded",
   paymentsPermission: "Needs the permission payments:read for the payments' events and refunds.",
   airlineCard:
-    "Charged by the airline through Amadeus: the card cannot be charged again, and refunds go through the airline, not the console.",
+    "Charged by the airline through the supplier: the card cannot be charged again, and refunds go through the airline, not the console.",
   // Timeline
   notes: "Notes",
   events: "Timeline",
@@ -395,8 +393,8 @@ const CONSOLE_ACTIONS = [
   ["canIssue", "Issue tickets"],
   ["canPatch", "Edit travellers, contacts, remarks and the ticketing agreement"],
   ["canCancel", "Cancel the booking"],
-  ["canResync", "Resync from Amadeus"],
-  ["canRetrieve", "Open the Amadeus order"],
+  ["canResync", "Resync from the supplier"],
+  ["canRetrieve", ORDER_STRINGS.open],
   ["canAddNote", "Add a note"],
   // OAD-022 (OBE-099): `canCloseReview` is answered since OBE-099; an older answer without it reads as not offered.
   ["canCloseReview", "Close the reconciliation review"],
@@ -408,7 +406,7 @@ const CONSOLE_REASONS: Readonly<Record<string, string>> = {
   cancelled: "the booking is cancelled",
   failed: "the booking failed",
   pending: "the booking's outcome is not known yet",
-  no_amadeus_order: "the booking has no Amadeus order",
+  no_amadeus_order: "the booking has no supplier order",
   already_ticketed: "the tickets are issued",
   flown: "the trip has started or is over",
   deadline_passed: "the ticketing deadline has passed",
@@ -782,7 +780,7 @@ export function attentionOf(booking: ConsoleBooking, timeZone: string): Attentio
             ? "Outcome unknown, reconciling"
             : `Outcome unknown, reconciling until ${when(until)}`,
         detail:
-          "Amadeus did not confirm the order. The reconciliation looks for it in the queuing office and decides; issue and cancel wait for it.",
+          "The supplier did not confirm the order. The reconciliation looks for it in the queuing office and decides; issue and cancel wait for it.",
       });
     } else {
       items.push({
@@ -833,7 +831,7 @@ export function attentionOf(booking: ConsoleBooking, timeZone: string): Attentio
       id: "cancellation",
       tone: "warning",
       title: "Cancellation requested, not completed",
-      detail: `Requested ${when(cancellation.requestedAt)}; it waits for Amadeus's answer or for the staff.`,
+      detail: `Requested ${when(cancellation.requestedAt)}; it waits for the supplier's answer or for the staff.`,
     });
   }
 
@@ -857,7 +855,7 @@ export function attentionOf(booking: ConsoleBooking, timeZone: string): Attentio
     items.push({
       id: "sync",
       tone: "warning",
-      title: "The last sync with Amadeus failed",
+      title: "The last sync with the supplier failed",
       ...(sync.lastError === null ? {} : { detail: sync.lastError }),
     });
   }
@@ -941,7 +939,7 @@ function Header({ booking, tab }: { readonly booking: ConsoleBooking; readonly t
   );
 }
 
-/** The result of "Sync from Amadeus". */
+/** The result of "Sync from the supplier". */
 function RefreshNotice({
   booking,
   refresh,
@@ -1013,6 +1011,16 @@ function Tabs({
 
 // ---- Overview -------------------------------------------------------------------------------------------------------
 
+/** The supply of the booking (lib/supply.ts): the label as answered, then the supply id; either may be missing. */
+function SupplyValue({ supply }: { readonly supply: Supply }) {
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-2">
+      {supply.label === undefined ? null : <span>{supply.label}</span>}
+      {supply.id === undefined ? null : <span className="font-mono">{supply.id}</span>}
+    </span>
+  );
+}
+
 function BookingFacts({
   booking,
   timeZone,
@@ -1021,6 +1029,7 @@ function BookingFacts({
   readonly timeZone: string;
 }) {
   const customer = booking.customer;
+  const supply = supplyOf(booking);
   return (
     <Section id="facts" title={DETAIL_STRINGS.facts}>
       <Facts
@@ -1038,11 +1047,13 @@ function BookingFacts({
                   .join(", "),
           ],
           [
-            "Amadeus order id",
+            "Supplier order id",
             booking.amadeusOrderId === null ? null : (
               <span className="font-mono">{booking.amadeusOrderId}</span>
             ),
           ],
+          // The booking's supply (OAD-025): its label and id as answered; a booking without either has no row.
+          ...(supply === undefined ? [] : [[SUPPLY_STRINGS.label, <SupplyValue supply={supply} />] as const]),
           ["Environment", <EnvironmentPill environment={booking.environment} />],
           ["Channel", labelOf(CHANNEL_LABELS, booking.channel)],
           ["Customer", customer === null ? DETAIL_STRINGS.guest : customerText(customer)],
@@ -1352,7 +1363,7 @@ function SupplierSyncSection({
           ["Last error", sync.lastError],
           ["Next scheduled sync", instant(sync.nextScheduledSyncAt, timeZone)],
           [
-            "Amadeus call of the last attempt",
+            "Supplier call of the last attempt",
             sync.lastSupplierRequestId === null ? null : <code>{sync.lastSupplierRequestId}</code>,
           ],
         ]}
@@ -1386,8 +1397,8 @@ function SupplierCalls({
   return (
     <SimpleTable
       caption={DETAIL_STRINGS.recentCalls}
-      columns={["Time", "Operation", "Amadeus API", "HTTP", "Outcome", "Duration", "Amadeus errors"]}
-      empty="No Amadeus calls for this booking."
+      columns={["Time", "Operation", "Supplier API", "HTTP", "Outcome", "Duration", "Supplier errors"]}
+      empty="No supplier calls for this booking."
       rows={calls.map((call) => ({
         key: call.id,
         cells: [
@@ -1415,7 +1426,7 @@ function ConsoleActionsSection({
   readonly amadeusTools: boolean;
 }) {
   const { consoleActions } = booking;
-  // "Open the Amadeus order" only where the tab is (OAD-024).
+  // "Open the order" only where the tab is (OAD-024).
   const shown = CONSOLE_ACTIONS.filter(([key]) => amadeusTools || key !== "canRetrieve");
   return (
     <Section id="console-actions" title={DETAIL_STRINGS.consoleActions}>
@@ -1468,7 +1479,7 @@ function FailureSection({ booking }: { readonly booking: ConsoleBooking }) {
           ["Code", <code>{failure.code}</code>],
           ["Message", failure.message],
           [
-            "Amadeus",
+            "Supplier",
             supplier === null
               ? null
               : [
@@ -1662,7 +1673,7 @@ function TravellersTab({
       <Section
         id="travellers"
         title={DETAIL_STRINGS.travelers}
-        description={amadeusTools ? DETAIL_STRINGS.documentsMasked : DETAIL_STRINGS.documentsMaskedOnly}
+        description={amadeusTools ? ORDER_STRINGS.documentsMasked : DETAIL_STRINGS.documentsMaskedOnly}
       >
         <div className="grid gap-3 lg:grid-cols-2">
           {booking.travelers.map((traveler) => (
@@ -1715,7 +1726,7 @@ function TravellersTab({
           items={[
             ["Option", agreement?.option === undefined ? null : humanize(agreement.option)],
             ["Delay", agreement?.delay ?? null],
-            ["Applies at (Amadeus)", agreement?.dateTime ?? null],
+            ["Applies at (supplier time)", agreement?.dateTime ?? null],
             [
               "Segments",
               agreement?.segmentIds === undefined
@@ -1760,13 +1771,7 @@ function TravellersTab({
 
 // ---- Amadeus order -------------------------------------------------------------------------------------------------
 
-/** Why the order cannot be opened (`consoleActions.reasons.canRetrieve`). */
-const ORDER_UNAVAILABLE: Readonly<Record<string, string>> = {
-  no_permission: "Your role cannot open the Amadeus order.",
-  pending: "The order is not known yet: the reconciliation decides first.",
-  failed: "The booking failed, so there is no Amadeus order.",
-  no_amadeus_order: "The booking has no Amadeus order.",
-};
+// Rendered only for an OTA with the Amadeus tools; its words are order-tab.ts's (`ORDER_STRINGS`, `ORDER_UNAVAILABLE`).
 
 function AmadeusOrderTab({
   bookingId,
@@ -1778,28 +1783,28 @@ function AmadeusOrderTab({
   readonly timeZone: string;
 }) {
   const again = (
-    <Link href={bookingHref(bookingId, { tab: "amadeus-order" })} prefetch={false} className={LINK_CLASS}>
-      {DETAIL_STRINGS.orderAgain}
+    <Link href={bookingHref(bookingId, { tab: ORDER_TAB.id })} prefetch={false} className={LINK_CLASS}>
+      {ORDER_STRINGS.again}
     </Link>
   );
   switch (view.state) {
     case "unavailable":
       return (
-        <Section id="amadeus-order" title={DETAIL_STRINGS.orderTitle}>
+        <Section id={ORDER_TAB.id} title={ORDER_STRINGS.title}>
           <p className="text-sm">
             {view.reason === undefined
-              ? "The Amadeus order cannot be opened for this booking."
-              : (ORDER_UNAVAILABLE[view.reason] ??
-                `The Amadeus order cannot be opened: ${humanize(view.reason)}.`)}
+              ? ORDER_STRINGS.cannotOpen
+              : (ORDER_UNAVAILABLE[view.reason] ?? ORDER_STRINGS.cannotOpenBecause(humanize(view.reason)))}
           </p>
         </Section>
       );
     case "failed":
       return (
-        <ErrorState title={DETAIL_STRINGS.orderFailed} error={view.error}>
+        <ErrorState title={ORDER_STRINGS.failed} error={view.error}>
           {view.supplier === undefined ? null : (
             <p className="text-sm">
-              Amadeus{view.supplier.code === undefined ? "" : ` ${view.supplier.code}`}
+              {ORDER_STRINGS.supplier}
+              {view.supplier.code === undefined ? "" : ` ${view.supplier.code}`}
               {view.supplier.title === undefined ? "" : `: ${view.supplier.title}`}
             </p>
           )}
@@ -1811,17 +1816,17 @@ function AmadeusOrderTab({
       const { call, amadeus } = retrieval;
       const warnings = amadeus.warnings ?? [];
       return (
-        <Section id="amadeus-order" title={DETAIL_STRINGS.orderTitle} description={DETAIL_STRINGS.orderIntro}>
+        <Section id={ORDER_TAB.id} title={ORDER_STRINGS.title} description={ORDER_STRINGS.intro}>
           <Facts
             items={[
               ["Flight order id", <code>{retrieval.flightOrderId}</code>],
               ["Read", instant(retrieval.retrievedAt, timeZone)],
               [
-                "Amadeus call",
+                ORDER_STRINGS.call,
                 `${call.httpMethod} ${call.path} → ${call.httpStatus} in ${call.durationMs} ms`,
               ],
               ["Office", call.officeId],
-              ["Amadeus request id", call.correlationId],
+              [ORDER_STRINGS.requestId, call.correlationId],
               ["Call log entry", <code>{call.supplierRequestId}</code>],
               ["Stored order refreshed", yesNo(retrieval.snapshotUpdated)],
             ]}
@@ -1835,12 +1840,12 @@ function AmadeusOrderTab({
               ))}
             </ul>
           )}
-          <JsonView label={DETAIL_STRINGS.orderData} value={amadeus.data} open />
+          <JsonView label={ORDER_STRINGS.data} value={amadeus.data} open />
           {amadeus.included === undefined ? null : (
-            <JsonView label={DETAIL_STRINGS.orderIncluded} value={amadeus.included} />
+            <JsonView label={ORDER_STRINGS.included} value={amadeus.included} />
           )}
           {amadeus.dictionaries === undefined ? null : (
-            <JsonView label={DETAIL_STRINGS.orderDictionaries} value={amadeus.dictionaries} />
+            <JsonView label={ORDER_STRINGS.dictionaries} value={amadeus.dictionaries} />
           )}
           {again}
         </Section>
@@ -2323,7 +2328,7 @@ export interface BookingDetailProps {
   readonly tab: BookingTab;
   /** The OTA's time zone (`tenant.timeZone`): instants are shown in it; airport times stay local. */
   readonly timeZone: string;
-  /** The outcome of "Sync from Amadeus", when the page was asked for one. */
+  /** The outcome of "Sync from the supplier", when the page was asked for one. */
   readonly refresh?: RefreshOutcome | undefined;
   /** The Payments tab's payments (only when that tab is open). */
   readonly payments?: PaymentsView | undefined;
@@ -2396,7 +2401,7 @@ function TabContent({
           amadeusTools={amadeusTools}
         />
       );
-    case "amadeus-order":
+    case ORDER_TAB.id:
       // Never for an OTA without the Amadeus tools: `tabOf` gave it the overview (BookingDetail).
       return (
         <AmadeusOrderTab

@@ -29,7 +29,7 @@
 // the partner key's ciphertext, encrypted as the platform encrypts it. An OTA's PKFare connection is
 // `insertSupplierConnectionRow` with `provider: "pkfare"`, `credential_source: "velexis"` and `supply_source_id` set to
 // that source. Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner
-// may change it: the name `insertSupplierAccountRow`.
+// may change it: the name `insertSupplierAccountRow`. 2026-12-03: accepted with the owner's go for wave 81.
 import {
   sql,
   type Kysely,

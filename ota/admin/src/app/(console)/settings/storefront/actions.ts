@@ -63,7 +63,7 @@ const WRITE_PERMISSION: StaffPermission = "settings:write";
 
 const STRINGS = Object.freeze({
   saved: "Saved. The storefront shows the change within 5 minutes.",
-  savedSearch: "Saved. The storefront's next search asks Amadeus for this number of offers.",
+  savedSearch: "Saved. The storefront's next search asks the supplier for this number of offers.",
   unchangedSearch: "Nothing to save: the offers per search are as shown.",
   staleForm: "This form is out of date. Reload the page and try again.",
   changed:

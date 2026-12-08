@@ -517,7 +517,7 @@ export const TEMPLATE_KEYS: readonly (Choice<TemplateKey> & {
     value: "booking.confirmed",
     label: "Booking confirmed",
     audience: "travellers",
-    detail: "Sent when Amadeus confirmed the booking.",
+    detail: "Sent when the supplier confirmed the booking.",
   },
   {
     value: "booking.ticketed",
@@ -554,6 +554,13 @@ export const TEMPLATE_KEYS: readonly (Choice<TemplateKey> & {
     label: "Booking updated",
     audience: "travellers",
     detail: "Sent when the booking's contacts or travellers changed.",
+  },
+  {
+    value: "booking.confirmed_ticketless",
+    label: "Booking confirmed without e-tickets",
+    audience: "travellers",
+    detail:
+      "Sent when the booking is complete without e-tickets, with the airline reference to check in with.",
   },
   {
     value: "staff.ticketing_failed",

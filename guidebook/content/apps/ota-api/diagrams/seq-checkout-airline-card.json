@@ -119,7 +119,8 @@
       "from": "api",
       "to": "ama",
       "label": "Flight Create Orders issue=true, formOfPayments.creditCard (60 s)",
-      "kind": "call"
+      "kind": "call",
+      "note": "Since OBE-128 through the ingestion engine's Create order (`SupplyEngine.createOrder`): the card goes to the Amadeus adapter's own extension, and `create-order-call.ts` is the only reader of the full card (OADR-0004 point 2)."
     },
     {
       "from": "ama",

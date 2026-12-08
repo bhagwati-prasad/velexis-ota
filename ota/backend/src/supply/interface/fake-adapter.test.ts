@@ -379,6 +379,73 @@ describe("the fake adapter", () => {
     expect(adapter.capabilities.servicing.cancel).toBe("request");
   });
 
+  it("places its orders nowhere and answers the Create order outcomes it is scripted, in order, else `created` (OBE-128)", async () => {
+    const adapter = new FakeAdapter();
+    const context = { ...fakeCallContext({ operation: "checkout.complete" }), bookingId: "bkg_1" };
+    const offer = fakeOffer();
+    const query = {
+      offers: [{ supplierOfferRef: offer.supplierOfferRef, payload: adapter.payloadOf(offer) }],
+      travelers: [],
+      contacts: [],
+      remarks: [],
+      reference: "VXK7M2Q9",
+      queue: null,
+      queuingOfficeId: null,
+      ownerOfficeId: null,
+      issue: false,
+    };
+    const refusal = new AppError("SOLD_OUT");
+    adapter.scriptCreateOrder(
+      { outcome: "rejected", error: refusal },
+      { outcome: "not_sent" },
+      { outcome: "unknown" },
+      { outcome: "unknown", unreadable: true },
+    );
+
+    expect(await adapter.createOrder.placement(context)).toEqual({
+      connectionId: null,
+      queuingOfficeId: null,
+      ownerOfficeId: null,
+    });
+    expect(await adapter.createOrder.send(context, query)).toEqual({
+      outcome: "rejected",
+      error: refusal,
+      call: null,
+    });
+    expect(await adapter.createOrder.send(context, query)).toMatchObject({
+      outcome: "not_sent",
+      error: { code: "SUPPLIER_UNAVAILABLE" },
+      call: null,
+    });
+    const unknown = await adapter.createOrder.send(context, query);
+    expect(unknown).toMatchObject({ outcome: "unknown", error: { code: "SUPPLIER_TIMEOUT" }, call: null });
+    expect(unknown).not.toHaveProperty("unreadable");
+    expect(await adapter.createOrder.send(context, query)).toMatchObject({
+      outcome: "unknown",
+      unreadable: true,
+    });
+    const created = await adapter.createOrder.send(context, query);
+    expect(created).toMatchObject({
+      outcome: "created",
+      order: { supplierOrderRef: "fake-order-of-VXK7M2Q9", recordLocator: null },
+      call: { supplierRequestId: null, durationMs: 0 },
+    });
+    expect(adapter.callsOf("createOrder.placement")).toEqual([
+      { action: "createOrder.placement", context, aborted: false },
+    ]);
+    expect(adapter.callsOf("createOrder.create")).toEqual(
+      ["rejected", "not_sent", "unknown", "unknown", "created"].map((outcome) => ({
+        action: "createOrder.create",
+        context,
+        query,
+        outcome,
+        aborted: false,
+      })),
+    );
+    // No airline-card extension: the fake sells no order with the airline's card.
+    expect("sendWithAirlineCard" in adapter.createOrder).toBe(false);
+  });
+
   it("has its Find order call whatever the declaration says, and answers the scripted steps in order, then absent (OBE-135)", async () => {
     const without = new FakeAdapter({ capabilities: { findOrder: "none" } });
     expect(without.capabilities.findOrder).toBe("none");

@@ -11,26 +11,26 @@
 // orchestrator's constructor takes the engine (ruling T: the positional harnesses below gain it, and OBE-119's test of
 // `repriceWithExtras` runs it on the Amadeus adapter with its stub client instead of the client); the fake source shows
 // the fall-back to the flights alone for a refused extra and the source's error as Price answers it otherwise.
+// 2026-12-07 (OBE-128): Create order goes through the engine, so the orchestrator's constructor loses the connection
+// resolver (ruling T: the positional harnesses below lose that argument, and the claim takes the source's placement);
+// the fake source shows the four outcomes of step 2 (`created` reaching the record step, `rejected` voiding,
+// `not_sent` keeping the authorisation, `unknown` leaving the booking pending without `reconcile_until`). The tests of
+// the airline card's two Flight Create Orders bodies moved with them into the Amadeus adapter
+// (create-order-call.test.ts).
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
-import {
-  amadeusFixtureBody,
-  buildCreatedOrderBody,
-  buildOrderRequestInput,
-} from "../../test/builders/bookings";
+import { amadeusFixtureBody, buildCreatedOrderBody } from "../../test/builders/bookings";
 import { FAKE_SUPPLIER, FakeAdapter } from "../../test/supply/fake-adapter";
 import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
 import { NO_HOOK_BINDINGS, SupplyEngine } from "../supply/engine";
 import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
 import { AmadeusCallError, mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
-import { SensitiveCard } from "../payments/airline-card/sensitive-card";
 import type { ParsedOffer } from "../shopping/offers.mapper";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
 import type { CheckoutPricedOffer } from "../shopping/priced-offers.service";
 import { AMADEUS_SUPPLIER } from "../supply/readers";
 import {
   airlineCardDeclined,
-  airlineCardOrderBody,
   BookingOrchestrator,
   CAPTURE_RETRY_DELAY_MS,
   confirmedOffersOf,
@@ -39,7 +39,6 @@ import {
   notSentAnswer,
   PAYMENT_JOBS,
   reconciledFailure,
-  redactedAirlineCardOrderBody,
   REPRICE_AFTER_MS,
   rejectionAnswer,
   sellingPartsOf,
@@ -49,7 +48,6 @@ import type { RequestTenant } from "../tenancy/tenant-context";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import type * as Readers from "../supply/readers";
 import { SNAPSHOT_KEY } from "../shopping/priced-offers.mapper";
-import { buildCreateOrderRequest } from "./order-request.builder";
 import {
   deadlineLocalOf,
   FIRST_TICKETING_RETRY_MS,
@@ -399,7 +397,7 @@ describe("the re-price with the checkout's extras (OBE-119)", () => {
       unreached, // recorder
       { forCheckout: vi.fn(() => Promise.resolve(base)), storeServicesPricing } as never,
       unreached, // amadeus: since OBE-130 the price with extras goes through the engine
-      unreached, // connections
+      // Ruling T (OBE-128): the connection resolver leaves the constructor (the placement comes from the engine).
       // Ruling T (OBE-130): the engine joins the constructor; here over the Amadeus adapter with the stub client.
       engineOf({ other: new AmadeusAdapter({ quoteAirOffers } as never) }),
       unreached, // gateway
@@ -518,7 +516,7 @@ describe("the re-price with the checkout's extras through the engine (OBE-130)",
       unreached, // recorder
       { forCheckout: vi.fn(() => Promise.resolve(base)), repriceForCheckout } as never,
       unreached, // amadeus
-      unreached, // connections
+      // Ruling T (OBE-128): the connection resolver leaves the constructor (the placement comes from the engine).
       engineOf({ other: fake }),
       unreached, // gateway
       unreached, // staffRecipients
@@ -724,64 +722,9 @@ describe("the segments recorded", () => {
 });
 
 describe("the Flight Create Orders of an airline-card booking (OBE-051)", () => {
-  // Test data only: Visa's documented test PAN and a made-up security code, holder and expiry.
+  // OBE-128 (2026-12-07): the tests of the two Flight Create Orders bodies moved, unchanged, with the functions they
+  // prove into the Amadeus adapter (src/supply/adapters/amadeus/create-order-call.test.ts).
   const TEST_PAN = "4111111111111111";
-  const card = (): SensitiveCard =>
-    SensitiveCard.from({
-      brand: "VISA",
-      holderName: "Anna Berg",
-      number: TEST_PAN,
-      expiryMonth: 3,
-      expiryYear: 2098,
-      securityCode: "123",
-    });
-  const built = buildCreateOrderRequest(buildOrderRequestInput({ issue: true }));
-
-  it("pays the offers with the card: brand, holder in upper case, YYYY-MM expiry, ECOMMERCE, no 3-D Secure [OBE-051 AC1]", () => {
-    const body = airlineCardOrderBody(built.body, card(), ["1"]);
-
-    expect(body.data["formOfPayments"]).toEqual([
-      {
-        creditCard: {
-          brand: "VISA",
-          holder: "ANNA BERG",
-          number: TEST_PAN,
-          expiryDate: "2098-03",
-          securityCode: "123",
-          flightOfferIds: ["1"],
-          paymentOperationContext: { interactionCondition: "ECOMMERCE" },
-        },
-      },
-    ]);
-    // Everything else is the builder's order, which the request keeps unchanged.
-    const { formOfPayments: _sent, ...rest } = body.data;
-    const { formOfPayments: _other, ...expected } = built.body.data;
-    expect(rest).toEqual(expected);
-    expect(built.body.data["formOfPayments"]).toEqual([
-      { other: { method: expect.any(String), flightOfferIds: expect.any(Array) } },
-    ]);
-  });
-
-  it("keeps for supplier_requests a copy built from the card with the brand and the last 4 digits only: no holder, no expiry, no code [FIX-W29-SECURITY AC2]", () => {
-    const redacted = redactedAirlineCardOrderBody(built.body, card(), ["1"]);
-    const text = JSON.stringify(redacted);
-
-    expect(redacted.data["formOfPayments"]).toEqual([
-      {
-        creditCard: {
-          brand: "VISA",
-          number: "1111",
-          flightOfferIds: ["1"],
-          paymentOperationContext: { interactionCondition: "ECOMMERCE" },
-        },
-      },
-    ]);
-    expect(text).not.toContain(TEST_PAN);
-    expect(text).not.toContain(TEST_PAN.slice(-12));
-    expect(text).not.toContain('"123"');
-    expect(text).not.toContain("2098");
-    expect(text).not.toContain("ANNA BERG");
-  });
 
   it("answers a card the airline declined 402 PAYMENT_DECLINED, the supplier issue for console scope only", () => {
     const declined = airlineCardDeclined(httpError(400, 1304));
@@ -925,7 +868,7 @@ function claimHarness(supplier: string, supplyId: string | null = null) {
     unreached, // recorder: after the insert
     unreached, // pricedOffers
     unreached, // amadeus
-    unreached, // connections
+    // Ruling T (OBE-128): the connection resolver leaves the constructor (the placement comes from the engine).
     unreached, // engine (OBE-130; ruling T)
     unreached, // gateway
     unreached, // staffRecipients
@@ -946,9 +889,11 @@ function claimHarness(supplier: string, supplyId: string | null = null) {
     actor: { type: "guest", id: null },
     requestId: "req_01JA4H1A3C5E7G9J1L3N5Q7S9U",
   } as unknown as RequestTenant;
-  const connection = {
+  // Ruling T (OBE-128): the claim takes the source's placement (the engine's), where it took the Amadeus connection.
+  const placement = {
     connectionId: "sc_01JA4H1A3C5E7G9J1L3N5Q7S9U",
-    offices: { queuing: "NCE1A0950", owner: "NCE1A0950" },
+    queuingOfficeId: "NCE1A0950",
+    ownerOfficeId: "NCE1A0951",
   };
   const claim = () =>
     (
@@ -958,10 +903,10 @@ function claimHarness(supplier: string, supplyId: string | null = null) {
           tenant: RequestTenant,
           prepared: unknown,
           state: undefined,
-          connection: unknown,
+          placement: unknown,
         ): Promise<unknown>;
       }
-    ).claimIn({} as TenantTransaction, tenant, prepared, undefined, connection);
+    ).claimIn({} as TenantTransaction, tenant, prepared, undefined, placement);
   return { claim, insertBooking, pricedOfferSource, pricedOfferId: pricedRow.id };
 }
 
@@ -1009,6 +954,19 @@ describe("the claim's booking (OBE-125)", () => {
   });
 });
 
+describe("the claim's placement (OBE-128)", () => {
+  it("[OBE-128] stores the connection and offices of the source's placement", async () => {
+    const h = claimHarness("amadeus");
+    await expect(h.claim()).rejects.toBeInstanceOf(StopAfterInsert);
+    const [, , row] = h.insertBooking.mock.calls[0] ?? [];
+    expect(row).toMatchObject({
+      supplier_connection_id: "sc_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+      queuing_office_id: "NCE1A0950",
+      owner_office_id: "NCE1A0951",
+    });
+  });
+});
+
 describe("the warnings a completion answers (OBE-150)", () => {
   const VELEXIS_ID = "sup_0123456789ABCDEF";
   const OWN_ID = "sup_FEDCBA9876543210";
@@ -1048,8 +1006,8 @@ describe("the warnings a completion answers (OBE-150)", () => {
       },
     },
   ) as never;
+  // Ruling T (OBE-128): the connection resolver leaves the constructor, so one argument fewer.
   const orchestrator = new BookingOrchestrator(
-    unreached,
     unreached,
     unreached,
     unreached,
@@ -1098,5 +1056,289 @@ describe("the warnings a completion answers (OBE-150)", () => {
     reads.supplySourceOfId.mockClear();
     expect(await answered(VELEXIS_ID, [own])).toEqual([own]);
     expect(reads.supplySourceOfId).not.toHaveBeenCalled();
+  });
+});
+
+// ---- Create order through the engine (OBE-128) ---------------------------------------------------------------------
+
+class StopAfterRecord extends Error {}
+
+/**
+ * Step 2 of a claimed Stripe booking whose row names the fake source (OBE-128): `afterClaim` with the re-price and the
+ * record of what is sent stubbed (nothing to re-price, nothing decided), the engine over the fake source, and the
+ * steps after an answer as spies. The priced offer's row is of the supplier `other`, read with the Amadeus readers (the
+ * look-up's spy above), so its confirmed offers are the stub's; the booking's own row routes the order.
+ */
+function createOrderHarness(steps: Parameters<FakeAdapter["scriptCreateOrder"]>) {
+  const fake = new FakeAdapter();
+  fake.scriptCreateOrder(...steps);
+  const answer = amadeusFixtureBody("flight-offers-price");
+  const [offer] = (answer["data"] as { flightOffers: Array<{ id: string }> }).flightOffers;
+  const priced = {
+    row: {
+      id: "prc_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+      supplier: "other",
+      response: {
+        ...answer,
+        [SNAPSHOT_KEY]: {
+          version: 2,
+          searchId: "srch_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+          resultsTotal: "98.47",
+          minorUnits: 2,
+          fareRules: false,
+          offers: [{ offerId: "off_01JA4H1A3C5E7G9J1L3N5Q7S9U", supplierOfferRef: offer?.id }],
+          feeLines: [],
+          optionIds: {},
+          loads: {},
+        },
+      },
+    },
+    owner: null,
+    minorUnits: 2,
+    pricedOffer: {},
+  };
+  const booking = {
+    id: "bkg_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    reference: "VXK7M2Q9",
+    environment: "test",
+    status: "pending",
+    supplier: FAKE_SUPPLIER,
+    supplyId: "sup_fake",
+    customerId: "cus_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    queuingOfficeId: null,
+    ownerOfficeId: null,
+    createOrderStartedAt: new Date("2027-01-01T09:59:00Z"),
+  };
+  const prepared = {
+    checkout: { id: "chk_01JA4H1A3C5E7G9J1L3N5Q7S9U", totalAmount: "98.47", currency: "EUR" },
+    children: { contacts: [], remarks: [], ancillaries: [] },
+    travelers: [],
+    settings: { bookingQueueNumber: null, bookingQueueCategory: 0, defaultLocale: "en" },
+    policy: "issue_after_payment",
+    priced,
+    payment: { id: "pay_01JA4H1A3C5E7G9J1L3N5Q7S9U", method: "card" },
+    minorUnits: 2,
+    locale: "en",
+  };
+  const claim = { booking, payment: prepared.payment };
+  const updateBooking = vi.fn((_trx: unknown, _id: string, _values: Record<string, unknown>) =>
+    Promise.resolve(),
+  );
+  const event = vi.fn((_trx: unknown, _id: string, _event: Record<string, unknown>) => Promise.resolve());
+  const record = vi.fn((_trx: unknown, _input: Record<string, unknown>) =>
+    Promise.reject(new StopAfterRecord("stop at the record step")),
+  );
+  const voided = { status: "canceled" };
+  const bookingsQueue = { add: vi.fn() };
+  const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const unreached = new Proxy(
+    {},
+    {
+      get: (_target, name) => {
+        throw new Error(`not reached in this case: ${String(name)}`);
+      },
+    },
+  ) as never;
+  const orchestrator = new BookingOrchestrator(
+    { run: (work: (trx: unknown) => unknown) => Promise.resolve(work({})) } as never,
+    { requestId: () => "req-1" } as never,
+    unreached, // callers
+    unreached, // requestContext
+    unreached, // customers
+    { booking: vi.fn(() => Promise.resolve(booking)), updateBooking } as never,
+    { checkout: vi.fn(() => Promise.resolve(prepared.checkout)) } as never,
+    unreached, // payments
+    unreached, // checkoutDocuments
+    unreached, // bookingDocuments
+    { event, record } as never,
+    unreached, // pricedOffers
+    unreached, // amadeus: Create order goes through the engine
+    engineOf({ [FAKE_SUPPLIER]: fake }),
+    unreached, // gateway: the void is the spy below
+    unreached, // staffRecipients
+    unreached, // paymentsQueue
+    bookingsQueue as never,
+    unreached, // reconcile
+    unreached, // guestAccess
+    { now: () => new Date("2027-01-01T10:00:00Z") } as never,
+    unreached, // ids
+    logger as never,
+    { get: () => "example.test" } as never,
+  );
+  const internals = orchestrator as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  vi.spyOn(internals, "repriceIfNeeded").mockResolvedValue(undefined);
+  vi.spyOn(internals, "recordSending").mockResolvedValue(undefined);
+  vi.spyOn(internals, "velexisSource").mockResolvedValue(false);
+  const failBooking = vi.spyOn(internals, "failBooking").mockResolvedValue(undefined);
+  const gatewayVoid = vi.spyOn(internals, "voidPayment").mockResolvedValue(voided);
+  const tenant = {
+    tenantId: "ten_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    key: "alpha",
+    schemaName: "tenant_alpha",
+    environment: "test",
+    actor: { type: "guest", id: null },
+    requestId: "req-1",
+  };
+  const run = async (): Promise<unknown> => {
+    try {
+      return await internals["afterClaim"]?.(
+        tenant,
+        { tenantId: tenant.tenantId, environment: "test", requestId: "req-1" },
+        prepared,
+        claim,
+        { status: "authorized", providerPaymentId: "pi_1" },
+        { checkoutId: prepared.checkout.id, airline: undefined },
+      );
+    } catch (error) {
+      return error;
+    }
+  };
+  return {
+    fake,
+    run,
+    failBooking,
+    gatewayVoid,
+    updateBooking,
+    event,
+    record,
+    bookingsQueue,
+    logger,
+    booking,
+    voided,
+  };
+}
+
+describe("Create order through the engine, with the fake source (OBE-128)", () => {
+  it("sends the order to the booking row's source with the confirmed offers, the reference and the claim's offices", async () => {
+    const h = createOrderHarness([]);
+    await h.run();
+
+    const [sent] = h.fake.callsOf("createOrder.create");
+    expect(sent?.context).toMatchObject({
+      tenantId: "ten_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+      operation: "checkout.complete",
+      requestId: "req-1",
+      bookingId: h.booking.id,
+    });
+    expect(sent?.query).toMatchObject({
+      offers: [{ supplierOfferRef: "2", payload: expect.objectContaining({ id: "2" }) }],
+      reference: "VXK7M2Q9",
+      queue: null,
+      queuingOfficeId: null,
+      ownerOfficeId: null,
+      issue: false,
+    });
+    expect(h.fake.callsOf("createOrder.placement")).toEqual([]);
+  });
+
+  it("records a created order as the adapter gave it: the neutral order and its call record [OBE-128]", async () => {
+    const h = createOrderHarness([]);
+    const answer = await h.run();
+
+    expect(h.record).toHaveBeenCalledOnce();
+    const [, input] = h.record.mock.calls[0] ?? [];
+    expect(input?.["order"]).toMatchObject({
+      supplierOrderRef: "fake-order-of-VXK7M2Q9",
+      recordLocator: null,
+    });
+    expect(input?.["supplierRequestId"]).toBeNull();
+    // OBE-154: a record step that fails leaves the order to be found again: a 504, nothing voided.
+    expect(h.logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ bookingId: h.booking.id }),
+      "bookings.record_failed",
+    );
+    expect(answer).toMatchObject({ code: "SUPPLIER_TIMEOUT", status: 504 });
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.failBooking).not.toHaveBeenCalled();
+  });
+
+  it("voids the authorisation and fails the booking for rejected, with the source's error [OADR-0003 point 9]", async () => {
+    const refusal = new AppError("SOLD_OUT");
+    const h = createOrderHarness([{ outcome: "rejected", error: refusal }]);
+
+    expect(await h.run()).toBe(refusal);
+    expect(h.gatewayVoid).toHaveBeenCalledOnce();
+    expect(h.failBooking).toHaveBeenCalledOnce();
+    expect(h.failBooking.mock.calls[0]?.[3]).toEqual({ code: "SOLD_OUT", voided: h.voided });
+    expect(h.logger.warn).toHaveBeenCalledWith(
+      { bookingId: h.booking.id, code: "SOLD_OUT", outcome: "rejected" },
+      "bookings.create_order_failed",
+    );
+    expect(h.record).not.toHaveBeenCalled();
+  });
+
+  it("fails the booking and keeps the authorisation for not_sent, answering the error as before", async () => {
+    const error = new AppError("SUPPLIER_TIMEOUT");
+    const h = createOrderHarness([{ outcome: "not_sent", error }]);
+
+    expect(await h.run()).toEqual(notSentAnswer(error));
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.failBooking.mock.calls[0]?.[3]).toEqual({ code: "SUPPLIER_TIMEOUT", voided: false });
+    expect(h.record).not.toHaveBeenCalled();
+  });
+
+  it("keeps the booking pending and voids nothing for unknown; a source the reconciliation does not look for gets no reconcile_until (bookings_supplier_fence_ck) [OBE-128 AC]", async () => {
+    const h = createOrderHarness([{ outcome: "unknown" }]);
+    const answer = await h.run();
+
+    expect(answer).toMatchObject({
+      code: "SUPPLIER_TIMEOUT",
+      status: 504,
+      details: { bookingId: h.booking.id },
+    });
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.failBooking).not.toHaveBeenCalled();
+    expect(h.record).not.toHaveBeenCalled();
+    expect(h.updateBooking).toHaveBeenCalledOnce();
+    const [, , values] = h.updateBooking.mock.calls[0] ?? [];
+    expect(values).not.toHaveProperty("reconcile_until");
+    expect(values).toMatchObject({ issue_requested: false });
+    expect(h.event).toHaveBeenCalledOnce();
+    expect(h.event.mock.calls[0]?.[2]).toMatchObject({
+      type: "booking.supplier_timeout",
+      statusTo: "pending",
+      data: { reason: "SUPPLIER_TIMEOUT", reconcileUntil: null },
+    });
+    // No reconciliation job: the fake source is not one the reconciliation looks for.
+    expect(h.bookingsQueue.add).not.toHaveBeenCalled();
+    expect(h.logger.error).not.toHaveBeenCalledWith(expect.anything(), "bookings.reconcile_not_scheduled");
+    expect(h.logger.warn).toHaveBeenCalledWith(
+      { bookingId: h.booking.id, code: "SUPPLIER_TIMEOUT", outcome: "unknown" },
+      "bookings.create_order_timeout",
+    );
+  });
+
+  it("treats an answer that cannot be read as an order to find again: pending, nothing voided", async () => {
+    const h = createOrderHarness([{ outcome: "unknown", unreadable: true }]);
+
+    expect(await h.run()).toMatchObject({ code: "SUPPLIER_TIMEOUT", status: 504 });
+    expect(h.logger.error).toHaveBeenCalledWith(
+      { bookingId: h.booking.id },
+      "bookings.create_order_unreadable",
+    );
+    expect(h.event.mock.calls[0]?.[2]).toMatchObject({ data: { reason: "create_order_unreadable" } });
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.failBooking).not.toHaveBeenCalled();
+  });
+
+  it("answers unknown for an adapter that classifies nothing: the booking stays pending and nothing is voided [OBE-128 AC]", async () => {
+    // An adapter without a classifier of its own answers `unknown` for every failure (the plan's row "Create order").
+    const h = createOrderHarness([{ outcome: "unknown", error: new AppError("SUPPLIER_ERROR") }]);
+
+    expect(await h.run()).toMatchObject({ code: "SUPPLIER_TIMEOUT", status: 504 });
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.failBooking).not.toHaveBeenCalled();
+    expect(h.updateBooking.mock.calls[0]?.[2]).not.toHaveProperty("reconcile_until");
+  });
+
+  it("fails the booking unsent when the engine throws: an unknown source never reaches a supplier", async () => {
+    const h = createOrderHarness([]);
+    Object.assign(h.booking, { supplier: "nobody" });
+
+    const answer = await h.run();
+    expect(answer).toBeInstanceOf(Error);
+    expect(h.failBooking.mock.calls[0]?.[3]).toEqual({ code: "INTERNAL_ERROR", voided: false });
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.fake.calls).toEqual([]);
   });
 });

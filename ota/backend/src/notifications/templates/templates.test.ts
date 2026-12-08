@@ -80,7 +80,7 @@ function unescapeAttribute(value: string): string {
 const hrefsOf = (html: string): string[] =>
   [...html.matchAll(/href="([^"]*)"/g)].map((match) => unescapeAttribute(match[1] ?? ""));
 
-// Reading the 42 files and checking and compiling them takes a few milliseconds; once, here, with the default budget.
+// Reading the 45 files and checking and compiling them takes a few milliseconds; once, here, with the default budget.
 beforeAll(async () => {
   for (const key of TEMPLATE_KEYS) {
     const source = await loadTemplateDefault(key);
@@ -289,6 +289,50 @@ describe("the booking e-mails", () => {
     for (const href of hrefsOf(rendered.html ?? "")) {
       expect(href === "https://demo.ota.example.com" || href.startsWith("mailto:"), href).toBe(true);
     }
+  });
+
+  it("[OBE-186 AC1] booking.confirmed_ticketless names the airline's reference as what the traveller uses, and no ticket or receipt", () => {
+    const rendered = compiledOf("booking.confirmed_ticketless").render(
+      sample("booking.confirmed_ticketless"),
+    );
+
+    expect(rendered.subject).toBe("Your booking VX7K2M9Q with Demo Travel is confirmed: no e-ticket needed");
+    for (const part of [rendered.html ?? "", rendered.text.replace(/\s+/g, " ")]) {
+      expect(part).toContain("The airline issues no e-ticket for this booking");
+      expect(part).toContain("ABC123");
+      expect(part).toContain("to check in and to manage your trip with the airline");
+      expect(part).toContain("This e-mail is not an invoice.");
+      // No ticket number, no attachment and no receipt promised.
+      for (const absent of ["0571234567890", "attached", "receipts will", "e-tickets follow", "E-tickets"]) {
+        expect([absent, part.includes(absent)]).toEqual([absent, false]);
+      }
+    }
+    expect(rendered.text).toContain("Use the airline reference ABC123 to check in");
+    // It names no supplier: neither Amadeus nor a booking system.
+    for (const part of [rendered.subject, rendered.html ?? "", rendered.text]) {
+      expect(part).not.toMatch(/amadeus|pkfare|supplier/i);
+    }
+  });
+
+  it("[OBE-186 step 4] booking.confirmed_ticketless without an airline reference names none and points to the booking page", () => {
+    const rendered = compiledOf("booking.confirmed_ticketless").render(
+      withValue(sample("booking.confirmed_ticketless"), "booking.recordLocator", ""),
+    );
+
+    for (const part of [rendered.html ?? "", rendered.text.replace(/\s+/g, " ")]) {
+      expect(part).toContain("Use the airline's booking reference to check in");
+      expect(part).toContain("You will find it on your booking page as soon as the airline gives it.");
+      expect(part).not.toContain("Airline reference");
+      expect(part).not.toContain("ABC123");
+    }
+  });
+
+  it("[OBE-186 step 4] booking.confirmed_ticketless takes the booking variables only and attaches nothing", () => {
+    expect(TEMPLATE_REGISTRY["booking.confirmed_ticketless"].audience).toBe("traveller");
+    expect(callerVariables("booking.confirmed_ticketless")).toEqual(
+      callerVariables("booking.ticketing_delayed"),
+    );
+    expect(attachesDocuments("booking.confirmed_ticketless")).toBe(false);
   });
 
   it("[OBE-055 step 1] the e-ticket e-mail lists each ticket with its traveller", () => {

@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 export const NOTE_STRINGS = Object.freeze({
   title: "Add a note",
   label: "Note",
-  hint: "Internal unless you tick the box below. Notes are never sent to Amadeus.",
+  hint: "Internal unless you tick the box below. Notes are never sent to the supplier.",
   visible: "Visible to the customer in their booking's timeline",
   submit: "Add note",
   working: "Saving…",

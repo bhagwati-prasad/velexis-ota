@@ -161,6 +161,12 @@
       "code": "ota/admin/src/app/(console)/bookings/page.tsx"
     },
     {
+      "route": "/open-cases",
+      "title": "Open cases",
+      "purpose": "The environment's open cases (kind, state, opened, deadline with \"Overdue\"), the most urgent first, each linking its booking; no supplier details, help text to Velexis support (OAD-027; bookings:read, every OTA)",
+      "code": "ota/admin/src/app/(console)/open-cases/page.tsx"
+    },
+    {
       "route": "/bookings/[bookingId]",
       "title": "Booking",
       "purpose": "Seven tabs (?tab=; six without the OTA's own Amadeus connection, no Amadeus order tab since OAD-024); issue, cancel, resync, patch, notes, capture, refund, close review",
@@ -344,6 +350,12 @@
     },
     {
       "method": "GET",
+      "path": "/v1/console/open-cases",
+      "operationId": "consoleListOpenCases",
+      "purpose": "Called: the open-cases page (OAD-027)"
+    },
+    {
+      "method": "GET",
       "path": "/v1/console/bookings/{bookingId}",
       "operationId": "consoleGetBooking",
       "purpose": "Called: detail (refresh=true for Sync)"
@@ -376,7 +388,7 @@
       "method": "POST",
       "path": "/v1/console/bookings/{bookingId}/resync",
       "operationId": "consoleResyncBooking",
-      "purpose": "Called: Resync from Amadeus"
+      "purpose": "Called: Resync from the supplier"
     },
     {
       "method": "POST",

@@ -95,7 +95,7 @@ describe("error messages", () => {
       "This record changed; reload to see the latest version.",
     );
     expect(errorMessage("ENVIRONMENT_NOT_ALLOWED")).toBe("Live is not available for this OTA or role.");
-    expect(errorMessage("SUPPLIER_TIMEOUT")).toBe("Amadeus did not answer. Resync before retrying.");
+    expect(errorMessage("SUPPLIER_TIMEOUT")).toBe("The supplier did not answer. Resync before retrying.");
   });
 
   it("maps an SDK error's code to the admin's message, never the API's own message", async () => {

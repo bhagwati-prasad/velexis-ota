@@ -15,6 +15,10 @@
 // tool operation is sent, so the OTA API refuses none and records no `denied` staff action (OBE-106). The journeys of
 // the tools themselves run on an OTA with its own Amadeus test connection (X-055's `newOwnerWithOwnTestConnection`).
 //
+// The supply (OAD-025; multi-supplier plan §4.7). The journey's OTA is on Velexis supply, so the bookings list has its
+// column "Supply" with the label `Velexis` over each booking's supply id (`supplyLabel` and `supplyId` of OBE-148), the
+// booking's overview its row "Supply" with both, and neither page names the supplier (the console's neutral words).
+//
 // The two bookings are airline-card bookings, made in `beforeAll` through the OTA API as the OTA's storefront edge
 // (`EdgeApi` of support/ota.ts: no preview serves this OTA's host, and the airline card needs no Stripe), with the
 // airline card switched on for its test storefront first, and never in the 3 minutes before the OTA's midnight (below).
@@ -121,6 +125,13 @@ async function expectAdminPage(target: Page, title: string): Promise<void> {
 const badge = (target: Page, kind: "booking" | "ticketing") =>
   target.getByRole("main").locator(`[data-kind="${kind}"]`).first();
 
+/** A supply id as the API writes it (OBE-148): `sup_` and 16 characters. */
+const SUPPLY_ID = /sup_[0-9A-HJKMNP-TV-Z]{16}/;
+
+/** The value of the fact `label` in `scope` (a `<dt>` and its `<dd>`, sections.tsx of the booking page). */
+const factOf = (scope: ReturnType<Page["getByRole"]>, label: string) =>
+  scope.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd[1]");
+
 /** Opens the booking `reference` from the bookings list. */
 async function openFromList(reference: string): Promise<void> {
   await page.goto("/bookings");
@@ -188,6 +199,21 @@ test("the owner opens the console from the portal and lands on /bookings of the 
   await expect(list.getByRole("link", { name: manualReview.reference, exact: true })).toBeVisible();
   await expect(list.getByRole("link", { name: ticketed.reference, exact: true })).toBeVisible();
   await expectAdminPage(page, "Bookings");
+
+  // [OAD-025 AC3] The column "Supply": Velexis supplies both bookings, each with its supply id. No supplier is named.
+  const table = list.getByRole("table", { name: "Bookings" });
+  const headers = await table.getByRole("columnheader").allTextContents();
+  const supplyColumn = headers.indexOf("Supply");
+  expect(supplyColumn).toBeGreaterThan(-1);
+  for (const booking of [manualReview, ticketed]) {
+    const row = table
+      .getByRole("row")
+      .filter({ has: page.getByRole("link", { name: booking.reference, exact: true }) });
+    const supply = row.getByRole("cell").nth(supplyColumn);
+    await expect(supply).toContainText("Velexis");
+    await expect(supply).toContainText(SUPPLY_ID);
+  }
+  await expect(list).not.toContainText(/Amadeus/i);
 
   // The staff session is in the four `__Host-` cookies of README §4, all httpOnly, Secure and SameSite=Lax: compared
   // without their values, which are tokens.
@@ -268,6 +294,11 @@ test("an OTA on the Velexis test pool gets no Amadeus tool: none in the menu, a 
 
 test("issues the manual-review booking with a reason, and it is ticketed [OAD-016 AC1]", async () => {
   await openFromList(manualReview.reference);
+  // [OAD-025 AC3] The overview's row "Supply": the label and the supply id; the page's words name no supplier.
+  const facts = page.getByRole("main").getByRole("region", { name: "Booking", exact: true });
+  await expect(factOf(facts, "Supply")).toContainText("Velexis");
+  await expect(factOf(facts, "Supply")).toContainText(SUPPLY_ID);
+  await expect(page.getByRole("main").getByRole("link", { name: "Sync from the supplier" })).toBeVisible();
   await expect(badge(page, "ticketing")).toHaveAttribute("data-status", "manual_review");
   await expect(badge(page, "booking")).toHaveText("Confirmed");
 

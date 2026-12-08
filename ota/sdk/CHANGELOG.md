@@ -6,12 +6,16 @@ A method that will be removed is marked `@deprecated` in its JSDoc for at least 
 
 ## 1.1.0 (unreleased)
 
-The changes that ship in the minor version 1.1.0 ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) Annex A part 4), recorded in the wave-80 records on 2026-12-03; SDK-021 adds the rest of this section. `VERSION` stays `1.0.0` until this version is released.
+The changes that ship in the minor version 1.1.0 ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) Annex A part 4), recorded in the wave-80 records on 2026-12-03 and the wave-81 records on 2026-12-08; SDK-021 adds the rest of this section. `VERSION` stays `1.0.0` until this version is released.
 
 ### Changed
 
 - `FlightOffer.source` and the items of `PricingRuleScope.sources` and `FeeRuleScope.sources` (the new schema `FlightOfferSource`) gain the values `LCC` and `OTHER`, and `source` is the offer's content type, whatever the supplier (OBE-153, [`docs/extensions.md`](docs/extensions.md) §4). New values of a response enumeration and a changed meaning: code that switches over `source` keeps a default branch. The SDK's types follow the generated ones and its methods do not change.
 - `BookingRecordLocator` gains the optional member `kind` (`airline` or `supplier`), and which records `Booking.recordLocators` lists and which one is the main locator follow the rule of [`docs/extensions.md`](docs/extensions.md) §4 (OBE-154). Readers written before stay valid; the SDK's types and methods do not change, and the member passes through as the API answers it.
+
+### Added
+
+- `BookingTicketing` gains the optional member `ticketless` (present and `true` only for a booking that is complete without e-ticket numbers: status `ticketed` and no e-ticket; the traveller checks in with the airline's reference), and `NotificationTemplateKey` gains the value `booking.confirmed_ticketless`, the e-mail that confirms such a booking (OBE-186, [`docs/extensions.md`](docs/extensions.md) §4; recorded in the wave-81 records on 2026-12-08). A new response property and a new value of a response enumeration, so a minor version ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) Annex A rule 4.1); the SDK's types and methods do not change. No booking is ticketless before the low-cost record step (OBE-181).
 
 ## 1.0.0 (unreleased)
 

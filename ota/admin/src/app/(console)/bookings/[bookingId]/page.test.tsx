@@ -1068,8 +1068,8 @@ describe("/bookings/[bookingId]", () => {
       "Success",
     ]);
     expect(region(page, "Fare conditions").textContent).toContain("€80.00");
-    // "Sync from Amadeus" reads the booking with refresh, never prefetched.
-    expect(within(page).getByRole("link", { name: "Sync from Amadeus" }).getAttribute("href")).toBe(
+    // "Sync from the supplier" reads the booking with refresh, never prefetched.
+    expect(within(page).getByRole("link", { name: "Sync from the supplier" }).getAttribute("href")).toBe(
       `/bookings/${BOOKING_ID}?refresh=1`,
     );
     // The stored order of console.bookings.get is not rendered: the Amadeus order tab reads the order anew.
@@ -1188,7 +1188,7 @@ describe("/bookings/[bookingId]", () => {
         "None",
       ],
     ]);
-    expect(region(page, "Forms of payment on the Amadeus order").textContent).toContain(
+    expect(region(page, "Forms of payment on the supplier order").textContent).toContain(
       "Other: ACCOUNT · flight offers 1",
     );
 
@@ -1260,7 +1260,7 @@ describe("/bookings/[bookingId]", () => {
     expect(card.textContent).toContain("Airline · Airline card");
     expect(card.textContent).toContain("Processing");
     expect(card.textContent).toContain(
-      "Charged by the airline through Amadeus: the card cannot be charged again, and refunds go through the airline, not the console.",
+      "Charged by the airline through the supplier: the card cannot be charged again, and refunds go through the airline, not the console.",
     );
     expect(fact(card, "Card")).toBe("VISA •••• 1111");
     expect(fact(card, "Account")).toBe("None");
@@ -1271,8 +1271,8 @@ describe("/bookings/[bookingId]", () => {
     expect(rowsOf(events as HTMLElement).map((row) => row[1])).toEqual(["payment.created"]);
     expect(refunds).toBeUndefined();
     expect(card.textContent).toContain("No refunds.");
-    expect(region(payments, "Forms of payment on the Amadeus order").textContent).toBe(
-      "Forms of payment on the Amadeus orderCard VISA •••• 1111 · flight offers 1",
+    expect(region(payments, "Forms of payment on the supplier order").textContent).toBe(
+      "Forms of payment on the supplier orderCard VISA •••• 1111 · flight offers 1",
     );
 
     const timeline = region(pages.get("timeline") as HTMLElement, "Timeline");
@@ -1367,7 +1367,7 @@ describe("/bookings/[bookingId]", () => {
 
     const alert = within(page).getByRole("alert");
     expect(alert.textContent).toContain("The Amadeus order could not be read");
-    expect(alert.textContent).toContain("Amadeus refused the request.");
+    expect(alert.textContent).toContain("The supplier refused the request.");
     expect(alert.textContent).toContain("Amadeus 4926: INVALID DATA RECEIVED");
     expect(alert.textContent).toContain("req_fake_1");
     expect(alert.textContent).not.toContain("The API refused the request");
@@ -1377,7 +1377,7 @@ describe("/bookings/[bookingId]", () => {
     api.on(RETRIEVE(BOOKING_ID), () => apiError("SUPPLIER_TIMEOUT", 504, {}, { "Retry-After": "60" }));
     page = await renderTab(BOOKING_ID, "amadeus-order");
     expect(within(page).getByRole("alert").textContent).toContain(
-      "Amadeus did not answer. Resync before retrying.",
+      "The supplier did not answer. Resync before retrying.",
     );
   });
 
@@ -1417,7 +1417,7 @@ describe("/bookings/[bookingId]", () => {
     expect(attention.querySelector('[data-attention="reconciling"]')?.textContent).toContain(
       `Outcome unknown, reconciling until ${when(until)}`,
     );
-    expect(within(page).queryByRole("link", { name: "Sync from Amadeus" })).toBeNull();
+    expect(within(page).queryByRole("link", { name: "Sync from the supplier" })).toBeNull();
     expect(page.textContent).toContain("Record locator None yet");
 
     bookingAnswers({
@@ -1549,9 +1549,9 @@ describe("/bookings/[bookingId]", () => {
     let page = await renderPage(BOOKING_ID, "tab=tickets&refresh=1");
 
     expect(api.sent(GET(BOOKING_ID)).map((request) => request.url.search)).toEqual(["?refresh=true"]);
-    expect(within(page).getByRole("status").textContent).toBe("Synchronised with Amadeus just now.");
+    expect(within(page).getByRole("status").textContent).toBe("Synchronised with the supplier just now.");
     expect(currentTab(page)).toBe("Tickets and documents");
-    expect(within(page).getByRole("link", { name: "Sync from Amadeus" }).getAttribute("href")).toBe(
+    expect(within(page).getByRole("link", { name: "Sync from the supplier" }).getAttribute("href")).toBe(
       `/bookings/${BOOKING_ID}?tab=tickets&refresh=1`,
     );
 
@@ -1570,7 +1570,7 @@ describe("/bookings/[bookingId]", () => {
     ).toEqual(["?refresh=true", ""]);
     const notice = within(page).getByRole("status");
     expect(notice.textContent).toContain(
-      "The sync with Amadeus failed, so this is the stored booking. Amadeus answered with an error.",
+      "The sync with the supplier failed, so this is the stored booking. The supplier answered with an error.",
     );
     expect(notice.textContent).toContain("req_fake_1");
     expect(within(page).getByRole("heading", { level: 1 }).textContent).toBe("Booking VX7K2Q");
@@ -1583,7 +1583,7 @@ describe("/bookings/[bookingId]", () => {
     );
     page = await renderPage(BOOKING_ID, "refresh=1");
     expect(within(page).getByRole("status").textContent).toBe(
-      "Synchronised with Amadeus moments ago: this is the data of that sync.",
+      "Synchronised with the supplier moments ago: this is the data of that sync.",
     );
     api.on(GET(BOOKING_ID), () =>
       Response.json(
@@ -1595,9 +1595,9 @@ describe("/bookings/[bookingId]", () => {
     );
     page = await renderPage(BOOKING_ID, "refresh=1");
     expect(within(page).getByRole("status").textContent).toBe(
-      "Nothing was synchronised: the booking has no Amadeus order to read, or it is cancelled.",
+      "Nothing was synchronised: the booking has no supplier order to read, or it is cancelled.",
     );
-    expect(within(page).queryByRole("link", { name: "Sync from Amadeus" })).toBeNull();
+    expect(within(page).queryByRole("link", { name: "Sync from the supplier" })).toBeNull();
   });
 
   it("redirects an expired session to /auth/refresh back to this tab, and an ended one to the portal", async () => {
@@ -1754,7 +1754,7 @@ describe("/bookings/[bookingId] actions (OAD-008)", () => {
     expect(buttonsOf(bar as HTMLElement)).toEqual([
       "Issue tickets",
       "Cancel the booking",
-      "Resync from Amadeus",
+      "Resync from the supplier",
     ]);
     const issue = within(bar as HTMLElement).getByRole("button", { name: "Issue tickets" });
     expect(issue.getAttribute("data-urgent")).toBe("true");
@@ -1767,7 +1767,7 @@ describe("/bookings/[bookingId] actions (OAD-008)", () => {
     bookingAnswers(ticketedBooking());
 
     const travellers = await renderTab(BOOKING_ID, "travellers");
-    const edits = region(travellers, "Edit the Amadeus order");
+    const edits = region(travellers, "Edit the order");
     expect(buttonsOf(edits)).toEqual([
       "Edit ANNA BERG",
       "Edit LEO BERG",
@@ -1778,7 +1778,7 @@ describe("/bookings/[bookingId] actions (OAD-008)", () => {
     // Already ticketed (`canIssue: false`): no issue; cancel and resync stay.
     expect(buttonsOf(actionBar(travellers) as HTMLElement)).toEqual([
       "Cancel the booking",
-      "Resync from Amadeus",
+      "Resync from the supplier",
     ]);
 
     const keys: string[] = [];
@@ -1787,7 +1787,7 @@ describe("/bookings/[bookingId] actions (OAD-008)", () => {
       const form = within(timeline).getByRole("form", { name: "Add a note" });
       expect(form.querySelector<HTMLInputElement>('input[name="bookingId"]')?.value).toBe(BOOKING_ID);
       keys.push(form.querySelector<HTMLInputElement>('input[name="actionKey"]')?.value ?? "");
-      expect(within(timeline).queryByRole("region", { name: "Edit the Amadeus order" })).toBeNull();
+      expect(within(timeline).queryByRole("region", { name: "Edit the order" })).toBeNull();
     }
     // A fresh idempotency key with every render of the page.
     expect(keys.every((key) => /^[0-9a-f-]{36}$/.test(key))).toBe(true);
@@ -1799,14 +1799,14 @@ describe("/bookings/[bookingId] actions (OAD-008)", () => {
     bookingAnswers(airlineCardBooking());
     let page = await renderTab(AIRLINE_BOOKING_ID, "travellers");
     expect(actionBar(page)).toBeNull();
-    expect(within(page).queryByRole("region", { name: "Edit the Amadeus order" })).toBeNull();
+    expect(within(page).queryByRole("region", { name: "Edit the order" })).toBeNull();
     page = await renderTab(AIRLINE_BOOKING_ID, "timeline");
     expect(within(page).queryByRole("form", { name: "Add a note" })).toBeNull();
 
     staffOf("owner");
     bookingAnswers({ ...airlineCardBooking(), status: "pending" });
     page = await renderTab(AIRLINE_BOOKING_ID, "overview");
-    expect(buttonsOf(actionBar(page) as HTMLElement)).toEqual(["Resync from Amadeus"]);
+    expect(buttonsOf(actionBar(page) as HTMLElement)).toEqual(["Resync from the supplier"]);
   });
 
   it("[OAD-022 AC1] offers Close the review for a booking in Reconciliation review to staff with bookings:cancel only", async () => {
@@ -1838,7 +1838,7 @@ describe("/bookings/[bookingId] actions (OAD-008)", () => {
       bookingAnswers(inReview(true));
       const page = await renderTab(AIRLINE_BOOKING_ID, "overview");
       const bar = actionBar(page) as HTMLElement;
-      expect(buttonsOf(bar), role).toEqual(["Close the review", "Resync from Amadeus"]);
+      expect(buttonsOf(bar), role).toEqual(["Close the review", "Resync from the supplier"]);
       expect(
         within(bar).getByRole("button", { name: "Close the review" }).getAttribute("aria-haspopup"),
       ).toBe("dialog");
@@ -2018,7 +2018,7 @@ describe("/bookings/[bookingId] without the Amadeus tools (OAD-024)", () => {
     expect(currentTab(page)).toBe("Overview");
     expect(region(page, "Booking")).toBeTruthy();
     expect(region(page, "What you can do now")).toBeTruthy();
-    expect(within(page).getByRole("link", { name: "Sync from Amadeus" }).getAttribute("href")).toBe(
+    expect(within(page).getByRole("link", { name: "Sync from the supplier" }).getAttribute("href")).toBe(
       `/bookings/${BOOKING_ID}?refresh=1`,
     );
     expect(api.sent(RETRIEVE(BOOKING_ID))).toHaveLength(0);
@@ -2065,5 +2065,82 @@ describe("/bookings/[bookingId] without the Amadeus tools (OAD-024)", () => {
     expect(currentTab(order)).toBe("Amadeus order");
     expect(region(order, "Amadeus order").textContent).toContain("Flight order");
     expect(api.sent(RETRIEVE(BOOKING_ID))).toHaveLength(1);
+  });
+});
+
+/** A supply id as the API writes it (OBE-148; dummy). */
+const SUPPLY_ID = "sup_01JC8Z5V2K7N3Q9R";
+
+describe("/bookings/[bookingId] in neutral words, with its supply (OAD-025)", () => {
+  it("[OAD-025 AC3] shows the supply label and id in the overview, and no row for a booking without them", async () => {
+    api = fakeOtaApi({ profile: withoutAmadeusTools(true) });
+    vi.stubGlobal("fetch", api.fetch);
+    bookingAnswers(ticketedBooking({ supplyId: SUPPLY_ID, supplyLabel: "Velexis" }));
+    const velexis = await renderTab(BOOKING_ID, "overview");
+    expect(fact(region(velexis, "Booking"), "Supply")).toBe(`Velexis${SUPPLY_ID}`);
+
+    // The OTA's own source: the label as answered (the source row's supplier key, OBE-148), beside its id.
+    bookingAnswers(ticketedBooking({ supplyId: SUPPLY_ID, supplyLabel: "own-supplier" }));
+    const own = await renderTab(BOOKING_ID, "overview");
+    expect(fact(region(own, "Booking"), "Supply")).toBe(`own-supplier${SUPPLY_ID}`);
+
+    // The id alone when the API could not tell the source; no row at all without either member.
+    bookingAnswers(ticketedBooking({ supplyId: SUPPLY_ID }));
+    expect(fact(region(await renderTab(BOOKING_ID, "overview"), "Booking"), "Supply")).toBe(SUPPLY_ID);
+    bookingAnswers(ticketedBooking());
+    const none = await renderTab(BOOKING_ID, "overview");
+    expect([...region(none, "Booking").querySelectorAll("dt")].map((term) => term.textContent)).not.toContain(
+      "Supply",
+    );
+  });
+
+  it("[OAD-025 AC1] names no supplier on any tab for an OTA without the tools", async () => {
+    api = fakeOtaApi({ profile: withoutAmadeusTools(false) });
+    vi.stubGlobal("fetch", api.fetch);
+    bookingAnswers(
+      ticketedBooking({
+        supplyId: SUPPLY_ID,
+        supplyLabel: "Velexis",
+        failure: {
+          code: "SUPPLIER_ERROR",
+          message: "The order could not be made.",
+          supplier: { provider: "amadeus", code: 141 },
+        },
+        warnings: [{ code: 4000, title: "CHECK THE ORDER" }],
+        supplierSync: { ...ticketedBooking().supplierSync, status: "failed", lastError: "Timed out." },
+      }),
+    );
+    api.on(PAYMENT(STRIPE_PAYMENT_ID), () => Response.json(stripePayment()));
+
+    for (const tab of BOOKING_TABS) {
+      const page = await renderTab(BOOKING_ID, tab.id);
+      expect(page.textContent, tab.id).not.toMatch(/amadeus/i);
+    }
+    const overview = await renderTab(BOOKING_ID, "overview");
+    expect(within(overview).getByRole("link", { name: "Sync from the supplier" })).toBeTruthy();
+    expect(fact(region(overview, "Failure"), "Supplier")).toBe("141");
+    expect(region(overview, "Supplier warnings")).toBeTruthy();
+    expect(region(overview, "Needs attention").textContent).toContain(
+      "The last sync with the supplier failed",
+    );
+    expect(fact(region(overview, "Booking"), "Supplier order id")).toBe("eJzTd9cPNfX09DUFAAsGAkQ");
+  });
+
+  it("[OAD-025 AC2] keeps the order tab's words for an OTA with its own Amadeus connection", async () => {
+    api = fakeOtaApi({ profile: withAmadeusTools(staffProfile({ role: "agent" })) });
+    vi.stubGlobal("fetch", api.fetch);
+    bookingAnswers(ticketedBooking());
+    api.on(RETRIEVE(BOOKING_ID), () => Response.json(retrieval()));
+
+    const travellers = await renderTab(BOOKING_ID, "travellers");
+    expect(region(travellers, "Travellers").textContent).toContain(
+      "Identity document, card and identification numbers show their last 4 characters only; the Amadeus order has them in full.",
+    );
+    const order = await renderTab(BOOKING_ID, "amadeus-order");
+    const view = region(order, "Amadeus order");
+    expect(view.textContent).toContain("Read from Amadeus when this tab opens");
+    expect(fact(view, "Amadeus request id")).not.toBe("");
+    // The rest of the page is neutral for this OTA too: the sync link and the overview's words.
+    expect(within(order).getByRole("link", { name: "Sync from the supplier" })).toBeTruthy();
   });
 });

@@ -29,6 +29,7 @@
 // PKF-014). A caller that wants another attempt makes it. Proposed (lead), made after the owner's go for wave 80 and named
 // in the wave's report, where the owner may change it: the operation names, the kinds (OrderPricing a write), every
 // time-out above, the path left to the caller, and no automatic repeat of any call.
+// 2026-12-03: accepted with the owner's go for wave 81.
 
 /** The PKFare operations the client sends, by the names of PKFare's pages (`supplier_requests.supplier_operation`). */
 export type PkfareOperationName =

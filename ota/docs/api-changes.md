@@ -1,6 +1,6 @@
 # OTA API changes, part 1
 
-This document lists the spec-first changes to the OTA OpenAPI document that the MVP needs before the code is written: the cookie session mode of the hosted storefront, the airline-card payment method, the payment account modes in the storefront configuration, the OTA admin's first-party service credential, and the new error codes. Part 2, [`api-changes-console-and-internal.md`](api-changes-console-and-internal.md), covers console settings, console payments, public storefront pages and assets, and internal endpoints. For each change it gives the operation ids, `x-sdk-method`, a request and response sketch, the tables and the error codes, so that an agent can edit the document without guessing.
+This document lists the spec-first changes to the OTA OpenAPI document that the MVP needs before the code is written: the cookie session mode of the hosted storefront, the airline-card payment method, the payment account modes in the storefront configuration, the OTA admin's first-party service credential, the new error codes and, for M7, ticketless bookings (§7). Part 2, [`api-changes-console-and-internal.md`](api-changes-console-and-internal.md), covers console settings, console payments, public storefront pages and assets, and internal endpoints. For each change it gives the operation ids, `x-sdk-method`, a request and response sketch, the tables and the error codes, so that an agent can edit the document without guessing.
 
 Related: [ADR-0006](../../docs/mvp/adr/0006-contract-first-openapi.md) (workflow), [ADR-0008](../../docs/mvp/adr/0008-identity-accounts-customers-sessions.md), [ADR-0011](../../docs/mvp/adr/0011-payments-stripe-and-airline-card.md), [ADR-0018](../../docs/mvp/adr/0018-hosted-storefront-custom-domains.md), [ADR-0019](../../docs/mvp/adr/0019-vanilla-js-sdk-jsdoc.md), [`data-model.md`](data-model.md), [`scope.md`](scope.md).
 
@@ -236,3 +236,16 @@ Added to `x-error-catalogue` (and so to `@velexis/errors`) in the task that firs
 | `NOT_IMPLEMENTED` | 501 | The operation is part of the contract but not available yet (`details.milestone`). | Route-parity allow-list (M2) |
 | `CHECKOUT_BEING_COMPLETED` | 409 | The checkout is being completed: its booking (`details.bookingId`) is pending while the order is created or looked for; nothing of the checkout can change until it is decided. | The checkout set steps, `checkout.createPayment`, `checkout.updatePayment` (M3, FIX-W22) |
 | `MFA_REQUIRED` | 403 | The OTA is live and the portal account has no multi-factor authentication ([PADR-0008](../../platform/docs/adr/0008-email-verification-and-mfa-policy.md)); the platform document's code of the same name and status. | `console.auth.signIn`, a portal token whose `mfa` flag is not true for a live OTA (M4, FIX-W23-STAFF) |
+
+
+## 7. (M7) Ticketless bookings: `BookingTicketing.ticketless` and `booking.confirmed_ticketless` (OBE-186)
+
+**Why.** Some content is complete without e-ticket numbers: the traveller checks in with the airline's own reference ([OADR-0020](adr/0020-suppliers-paid-from-a-balance.md) item 12, in the part accepted with the owner's go for wave 81 on 2026-12-03; the multi-supplier plan §4.11, plan key OS-20). No booking is ticketless before OBE-181, which records such orders.
+
+- `BookingTicketing.ticketless` (optional boolean, response only): true for a booking whose status is `ticketed` and that has no e-ticket in `tickets`; absent otherwise, never `false`. Its `ticketing.message` then says that the airline issues no e-ticket and names the airline's reference (the main record locator; for a source Velexis supplies the airline's own, never the supplier's). bookings.getTicketingStatus's `message` says the same without the reference.
+- The descriptions of `BookingStatus` (`ticketed`), `Booking.tickets`, `Booking.documents` and `listBookingDocuments` say that such a booking has no e-ticket and no e-ticket receipt, and that its itinerary shows the airline's reference and no ticket number.
+- `NotificationTemplateKey` gains `booking.confirmed_ticketless` (traveller, after `booking.updated`): the step that makes a booking `ticketed` without writing an e-ticket queues it once (dedupe key `booking.confirmed_ticketless:<bkg_…>`) in place of `booking.ticketed`. Its variables are the booking variables; it lists no ticket and attaches nothing ([OADR-0013](adr/0013-notifications-and-booking-documents.md) point 4, its note of 2026-12-03).
+- Tables: none changed (no migration); a tenant without a row of the key uses the code default (OADR-0013 point 3). Errors: none added.
+- SDK: [`extensions.md`](../sdk/docs/extensions.md) §4; types and methods unchanged, a minor version (Annex A rule 4.1).
+
+The words of this section are Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may change them.
