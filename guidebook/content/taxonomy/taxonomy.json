@@ -315,7 +315,7 @@
               "label": "Ticketing",
               "description": "When and whether tickets are issued: the OTA's ticketing policy, ticketing status and unpaid issue.",
               "apps": ["ota-api", "ota-admin", "storefront"],
-              "terms": ["ticketing-policy", "ticketing-status", "allow-unpaid"]
+              "terms": ["ticketing-policy", "ticketing-status", "ticketless-booking", "allow-unpaid"]
             },
             {
               "id": "reconciliation",

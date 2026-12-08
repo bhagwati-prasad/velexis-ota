@@ -265,6 +265,9 @@ Default) and whether it is sent. `/settings/templates/[key]/email/[locale]` edit
 "Send this template" (off: the language's template or the default is used), **Preview** (every role, in a sandboxed
 iframe), **Save** and **Reset to default** (owner/admin).
 
+2026-12-03 (OBE-186): the list has `booking.confirmed_ticketless` ("Booking confirmed without e-tickets", to the
+traveller), sent in place of `booking.ticketed` for a [[ticketless-booking]]; it attaches no document.
+
 ### Supplier log `/supplier-log`
 
 Only with the OTA's own Amadeus account (OAD-024, 2026-11-28): for an OTA on the Velexis account the menu has no

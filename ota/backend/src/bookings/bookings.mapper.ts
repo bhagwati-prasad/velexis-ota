@@ -18,7 +18,12 @@
 //   - 2026-12-02 (OBE-150): for a booking of a source Velexis supplies (`velexisSource`, told by OBE-148's helper
 //     after the tenant transaction), customer scope answers `amadeus: null` for the booking and no `amadeus` member of
 //     its fare rules; its tickets never carry one (`customerTicketsOf`), and the dictionaries keep no `amadeus` member,
-//     as before. Console scope (`toCustomerBooking` with `scope: "console"`) is OBE-152's and keeps them.
+//     as before. Console scope (`toCustomerBooking` with `scope: "console"`) is OBE-152's and keeps them;
+//   - 2026-12-03 (OBE-186): a ticketless booking (order-recorder.ts `isTicketless`: `ticketed` without an e-ticket row)
+//     answers `ticketing.ticketless: true` and a line that names the airline's reference (`toBooking`), and its
+//     ticketing status (`toTicketingStatus`) a line that names none: the caller does not tell the booking's source, so
+//     the stored record locator, which for a Velexis source is the supplier's, is never put in it. Proposed (lead),
+//     made after the owner's go for wave 81 and named in the wave's report, where the owner may change it.
 //
 // Lists use keyset cursors (`encodeListCursor`): the sort key of the last row in UTC with microseconds, its id, and a
 // fingerprint of the filters and sort, so a cursor of other filters is refused (`400 VALIDATION_FAILED`).
@@ -45,6 +50,7 @@ import type {
   SummarySegmentRow,
 } from "./bookings.repository";
 import {
+  isTicketless,
   ticketingMessageOf,
   toBooking,
   type Booking,
@@ -1200,8 +1206,14 @@ export function toTicketingStatus(input: TicketingStatusInput): BookingTicketing
         ? "We are confirming your booking with the airline. This can take a few minutes."
         : failed
           ? "Your booking could not be confirmed by the airline."
-          : // The stored fact of a confirmation held back (OBE-143), derived by BookingsRepository.booking.
-            ticketingMessageOf(booking.status, booking.ticketingStatus, booking.confirmationHeld === true),
+          : // The stored fact of a confirmation held back (OBE-143), derived by BookingsRepository.booking; a ticketless
+            // booking's line without the airline's reference (OBE-186, see the file header).
+            ticketingMessageOf(
+              booking.status,
+              booking.ticketingStatus,
+              booking.confirmationHeld === true,
+              isTicketless(booking.status, input.tickets) ? { airlineReference: null } : undefined,
+            ),
     tickets: [...input.tickets],
     pollAfterSeconds: pollAfterSecondsOf(booking.status, booking.ticketingStatus),
     lastSyncedAt: booking.lastSyncedAt?.toISOString() ?? null,

@@ -14,6 +14,14 @@
 // masked number `•••••<last 4>` of `booking_travelers.document_last4`, the form `TravelerDocument.numberMasked` has. The
 // full number never reaches a renderer: the repository does not read `documents_ciphertext`.
 //
+// A ticketless booking (OBE-186; OADR-0020 item 12 in the part accepted with the owner's go for wave 81): `ticketed`
+// without an e-ticket (`isTicketlessDocument`, the rule of bookings/order-recorder.ts `isTicketless`). Its itinerary
+// shows the airline's reference (`recordLocator`, the main locator the processor read) as what the traveller checks in
+// with, has no e-ticket column and no ticket number, and promises no e-ticket or receipt; no receipt is rendered for it,
+// since it has no e-ticket (documents.processor.ts). Proposed (lead), made after the owner's go for wave 81 and named
+// in the wave's report, where the owner may change it: the status label "Confirmed (no e-ticket)" and the notice's
+// words.
+//
 // Texts are English (the documents' locale is `en`) and dates are formatted here from the local date-times Amadeus
 // gives, or from instants converted to the OTA's time zone in SQL, never with the runtime's locale data, so a Node or
 // ICU update cannot change a document's bytes.
@@ -566,12 +574,29 @@ export function itineraryFileName(booking: Pick<DocumentBooking, "reference">): 
   return `${safeFileName(booking.reference)}-itinerary.pdf`;
 }
 
+/** The ticket type of an e-ticket (`booking_tickets.document_type`). */
+const E_TICKET = "ETICKET";
+
+/** A ticketless booking (see the file header): `ticketed`, and no e-ticket among its tickets. */
+export function isTicketlessDocument(data: Pick<DocumentData, "booking" | "tickets">): boolean {
+  return (
+    data.booking.status === "ticketed" && !data.tickets.some((ticket) => ticket.documentType === E_TICKET)
+  );
+}
+
+/** The notice of a ticketless booking's itinerary: no e-ticket, and the airline's reference to check in with. */
+export function ticketlessNotice(recordLocator: string | null): string {
+  return recordLocator === null
+    ? "The airline issues no e-ticket for this booking. Check in with the airline's booking reference."
+    : `The airline issues no e-ticket for this booking. Check in with the airline reference ${recordLocator}.`;
+}
+
 /** The e-ticket numbers of a traveller, in issue order. */
 function ticketsOf(data: DocumentData, traveler: DocumentTraveler): string {
   const numbers = data.tickets
     .filter(
       (ticket) =>
-        ticket.documentType === "ETICKET" &&
+        ticket.documentType === E_TICKET &&
         (ticket.travelerId === traveler.id || ticket.amadeusTravelerId === traveler.amadeusTravelerId),
     )
     .map((ticket) => ticket.documentNumber);
@@ -586,6 +611,7 @@ function ticketsOf(data: DocumentData, traveler: DocumentTraveler): string {
 export function itineraryDefinition(data: DocumentData): TDocumentDefinitions {
   const { booking } = data;
   const cancelled = booking.status === "cancelled";
+  const ticketless = isTicketlessDocument(data);
   const issuer = (data.brand.legalName ?? data.brand.name).trim();
   const content: Content[] = [headerBlock(data, "Itinerary", `Booking ${booking.reference}`)];
   if (cancelled) {
@@ -603,19 +629,32 @@ export function itineraryDefinition(data: DocumentData): TDocumentDefinitions {
       ["Booking reference", booking.reference],
       ["Airline reference (PNR)", booking.recordLocator ?? "—"],
       ["Booked on", formatDate(booking.bookedLocal)],
-      ["Status", bookingStatusLabel(booking.status)],
+      ["Status", ticketless ? "Confirmed (no e-ticket)" : bookingStatusLabel(booking.status)],
     ]),
+    ...(ticketless
+      ? [{ text: ticketlessNotice(booking.recordLocator), style: "notice", margin: [0, 8, 0, 0] } as Content]
+      : []),
     sectionHeading(data, "Travellers"),
-    dataTable(
-      ["*", 80, 130, 110],
-      ["Name", "Type", "Travel document", "E-ticket"],
-      data.travelers.map((traveler) => [
-        { text: travelerName(traveler), bold: true },
-        travelerTypeLabel(traveler.travelerType),
-        maskedDocument(traveler),
-        ticketsOf(data, traveler),
-      ]),
-    ),
+    ticketless
+      ? dataTable(
+          ["*", 100, 160],
+          ["Name", "Type", "Travel document"],
+          data.travelers.map((traveler) => [
+            { text: travelerName(traveler), bold: true },
+            travelerTypeLabel(traveler.travelerType),
+            maskedDocument(traveler),
+          ]),
+        )
+      : dataTable(
+          ["*", 80, 130, 110],
+          ["Name", "Type", "Travel document", "E-ticket"],
+          data.travelers.map((traveler) => [
+            { text: travelerName(traveler), bold: true },
+            travelerTypeLabel(traveler.travelerType),
+            maskedDocument(traveler),
+            ticketsOf(data, traveler),
+          ]),
+        ),
     sectionHeading(data, "Flights"),
     ...flightsBlock(data, data.segments),
     { text: "All times are local to the airport.", style: "notice", margin: [0, 4, 0, 0] },

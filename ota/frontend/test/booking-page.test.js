@@ -5,7 +5,9 @@
 // download URL is asked on each click, the timeline, the fare rules, the contact change (`ifMatch`, `409
 // VERSION_CONFLICT` reloaded with `refresh: true`, `412`, field errors), the cancellation dialog (quote, confirm with a
 // stable idempotency key, `409 REFUND_AMOUNT_CHANGED` asked again, `request_only`, `not_allowed`, `504`), the ticketing
-// polled while open (fake timers), "Refresh from airline", and `401` / `404`.
+// polled while open (fake timers), "Refresh from airline", and `401` / `404`. OBE-186: a ticketless booking
+// (`ticketing.ticketless`) and a booking whose confirmation is held back ("finalising", told by the API's ticketing line
+// only), with no supplier named.
 import {
   AuthenticationError,
   ConflictError,
@@ -27,6 +29,7 @@ import { client as storefrontClient } from "../src/lib/client.js";
 import { formatMoney } from "../src/lib/format.js";
 import {
   ACTION_CONTROLS,
+  FINALISING_MESSAGE,
   contactsUpdate,
   downloadTarget,
   fareRulesWaitMessage,
@@ -35,6 +38,7 @@ import {
   RULES_RETRY_MAX_SECONDS,
   rulesClientOf,
   start,
+  statusCodeOf,
 } from "../src/pages/booking.js";
 import { STOREFRONT_ROOT } from "./helpers/storefront.js";
 
@@ -1801,6 +1805,154 @@ describe("booking page: cancellation", () => {
     expect(cancellationKey(BOOKING_ID, 3, { ...body, comment: "x" })).not.toBe(key);
     expect(key.length).toBeGreaterThanOrEqual(16);
     expect(key.length).toBeLessThanOrEqual(128);
+  });
+});
+
+describe("booking page: ticketless and finalising bookings (OBE-186)", () => {
+  it("[OBE-186 AC3] a ticketless booking: 'Confirmed, no e-ticket', the airline reference to check in with, no ticket number", async () => {
+    const ticketless = booking({
+      tickets: [],
+      recordLocator: "AFX7Y2",
+      recordLocators: [{ reference: "AFX7Y2", originSystemCode: "AF", primary: true, kind: "airline" }],
+      ticketing: {
+        status: "issued",
+        policy: "issue_at_booking",
+        deadlineAt: null,
+        ticketless: true,
+        message:
+          "Your booking is confirmed. The airline issues no e-ticket for it: use the airline reference AFX7Y2 to check in.",
+      },
+    });
+    const { client } = await openBooking({ fake: fakeApi({ get: [ticketless] }) });
+
+    expect(text($("[data-booking-status]"))).toBe("Confirmed, no e-ticket");
+    expect($("[data-booking-status]").dataset["status"]).toBe("ticketless");
+    expect($("[data-booking-banner]").hidden).toBe(false);
+    expect(text($("[data-booking-banner]"))).toBe(
+      "The airline issues no e-ticket for this booking: you check in with the airline's booking reference.",
+    );
+    expect(text($("[data-airline-references]"))).toBe("Airline reference for online check-in: AF AFX7Y2");
+    const travellers = items("[data-travellers]");
+    expect(travellers).toHaveLength(2);
+    for (const traveller of travellers) {
+      expect(traveller).toContain("No e-ticket: check in with the airline's booking reference");
+      expect(traveller).not.toMatch(/E-tickets? \d/);
+    }
+    // The line is shown, not only written: the travellers' ticket line is not hidden for a ticketless booking.
+    for (const line of Array.from(document.querySelectorAll('[data-travellers] [data-field="tickets"]'))) {
+      expect(/** @type {HTMLElement} */ (line).hidden).toBe(false);
+    }
+    expect(client.bookings.getTicketingStatus).not.toHaveBeenCalled();
+    expect(text($("[data-booking-page]"))).not.toMatch(/amadeus|pkfare|supplier/i);
+  });
+
+  it("[OBE-186 AC3] a held-back confirmation: 'Being finalised' and 'We are finalising your booking' until it is decided", async () => {
+    vi.useFakeTimers();
+    const held = booking({
+      status: "confirmed",
+      tickets: [],
+      ticketing: {
+        status: "pending",
+        policy: "issue_after_payment",
+        deadlineAt: null,
+        message: FINALISING_MESSAGE,
+      },
+      allowedActions: actions({ canDownloadDocuments: false, reasons: { canDownloadDocuments: "pending" } }),
+    });
+    const { client } = await openBooking({
+      fake: fakeApi({
+        get: [held, booking()],
+        getTicketingStatus: [
+          ticketing({
+            bookingStatus: "confirmed",
+            status: "pending",
+            message: FINALISING_MESSAGE,
+            pollAfterSeconds: 5,
+          }),
+          ticketing(),
+        ],
+      }),
+    });
+
+    expect(text($("[data-booking-status]"))).toBe("Being finalised");
+    expect(text($("[data-booking-banner]"))).toBe(
+      "We are finalising your booking. We will e-mail you as soon as it is confirmed.",
+    );
+    const page = text($("[data-booking-page]"));
+    expect(page).not.toContain("Tickets are being issued");
+    expect(page).not.toContain("not been charged");
+    expect(page).not.toMatch(/amadeus|pkfare|supplier/i);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    await settle();
+    expect(client.bookings.getTicketingStatus).toHaveBeenCalledTimes(2);
+    expect(text($("[data-booking-status]"))).toBe("Ticketed");
+    expect($("[data-booking-banner]").hidden).toBe(true);
+  });
+
+  it("[OBE-186 AC3] the latest poll's line decides: a released confirmation reads 'Confirmed' before the booking is read again", async () => {
+    const held = booking({
+      status: "confirmed",
+      tickets: [],
+      ticketing: {
+        status: "pending",
+        policy: "issue_after_payment",
+        deadlineAt: null,
+        message: FINALISING_MESSAGE,
+      },
+      allowedActions: actions({ canDownloadDocuments: false, reasons: { canDownloadDocuments: "pending" } }),
+    });
+    const { client } = await openBooking({
+      fake: fakeApi({
+        get: [held],
+        getTicketingStatus: [
+          ticketing({
+            bookingStatus: "confirmed",
+            status: "pending",
+            message: "Your booking is confirmed. E-tickets are being issued.",
+            pollAfterSeconds: 60,
+          }),
+        ],
+      }),
+    });
+
+    expect(client.bookings.getTicketingStatus).toHaveBeenCalledTimes(1);
+    expect(text($("[data-booking-status]"))).toBe("Confirmed");
+    expect($("[data-booking-status]").dataset["status"]).toBe("confirmed");
+    expect(text($("[data-booking-banner]"))).toBe("Tickets are being issued; we will e-mail you");
+  });
+
+  it("[OBE-186] tells the status from the API's fields only; a confirmed booking that waits for its tickets keeps its word", () => {
+    const confirmed = booking({
+      status: "confirmed",
+      ticketing: {
+        status: "pending",
+        policy: "issue_after_payment",
+        deadlineAt: null,
+        message: "Your booking is confirmed. E-tickets are being issued.",
+      },
+    });
+    expect(statusCodeOf(/** @type {never} */ (confirmed))).toBe("confirmed");
+    expect(statusCodeOf(/** @type {never} */ (confirmed), FINALISING_MESSAGE)).toBe("finalising");
+    expect(
+      statusCodeOf(/** @type {never} */ (booking({ ticketing: { status: "issued", ticketless: true } }))),
+    ).toBe("ticketless");
+    // ticketless counts on a ticketed booking only; a pending cancellation and a cancelled booking keep their words.
+    expect(statusCodeOf(/** @type {never} */ ({ ...confirmed, ticketing: { ticketless: true } }))).toBe(
+      "confirmed",
+    );
+    expect(
+      statusCodeOf(
+        /** @type {never} */ (booking({ status: "cancelled", ticketing: { message: FINALISING_MESSAGE } })),
+      ),
+    ).toBe("cancelled");
+    expect(
+      statusCodeOf(
+        /** @type {never} */ (
+          booking({ cancellation: { status: "pending" }, ticketing: { ticketless: true } })
+        ),
+      ),
+    ).toBe("cancellation_requested");
   });
 });
 

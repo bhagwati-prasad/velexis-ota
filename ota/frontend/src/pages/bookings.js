@@ -12,6 +12,21 @@
 // 3. A card per booking (`tpl-booking-row`, partials/templates/booking-row.html): route, dates, travellers, reference,
 //    status (a word and a colour), a schedule change, the total; it links to `/booking.html?id=bkg_…`.
 //
+// 4. A card's state from the API's own fields (OBE-186; OADR-0020 items 11 and 12 in the parts accepted with the owner's
+//    go for wave 81). The summary has only `status` and `ticketingStatus`, which cannot tell a ticketless booking from
+//    a ticketed one, nor a held-back confirmation ("finalising") from a confirmed booking that waits for its tickets.
+//    Once a page of cards is shown with the summary's words, `bookings.get({ bookingId })` is asked for each live card
+//    whose summary cannot tell (`needsDetail`: not cancelled, failed or pending, and its tickets `pending` or the
+//    booking `ticketed`), at most DETAIL_CONCURRENCY calls in flight for the whole page. A card then shows the words of
+//    the booking page (booking.js `statusCodeOf`): "Confirmed, no e-ticket" for `ticketing.ticketless: true`, and
+//    "Being finalised" while `ticketing.message` is OBE-143's sentence (FINALISING_MESSAGE); any other answer, and a
+//    call that fails, keep the summary's words, with no error shown. No supplier is named. The cost: up to one extra
+//    call per card, so up to 20 per page of the list (PAGE_SIZE); a member of the summary that tells the state would
+//    save them and is the owner's later option, in another task. Proposed (lead), made after the owner's go for wave 81
+//    and named in the wave's report, where the owner may change it: the extra calls (the lead's ruling on step 5), the
+//    cards asked for (the ruling's "ticketed" read as the booking status, since the ticketing status has no `ticketed`),
+//    the bound of 4 and the cards' notices.
+//
 // States (pages-account.md §2): empty upcoming ("No upcoming trips", the search and the guest lookup), empty past or
 // cancelled (a short message), and the shared states of a failed call with Retry.
 
@@ -26,6 +41,7 @@ import { withQuery } from "../lib/url.js";
 
 /** @typedef {import("@velexis/ota-sdk").VelexisClient} VelexisClient */
 /** @typedef {import("@velexis/ota-sdk").Schemas["BookingSummary"]} BookingSummary */
+/** @typedef {import("@velexis/ota-sdk").Schemas["Booking"]} Booking */
 /** @typedef {import("@velexis/ota-sdk").Page<BookingSummary>} BookingsPage */
 /** @typedef {import("../lib/config.js").StorefrontConfig} StorefrontConfig */
 /** @typedef {import("../lib/session.js").SessionInfo} SessionInfo */
@@ -42,6 +58,15 @@ export const TAB_SORT = Object.freeze({ upcoming: "departure", past: "-departure
 export const LOOKUP_PATH = "/lookup.html";
 /** Ticketing states of a booking whose tickets are still to come. */
 const TICKETS_OPEN = new Set(["pending", "in_progress"]);
+/** Booking states in which the traveller can act (booking.js `LIVE`). */
+const LIVE = new Set(["confirmed", "ticketed", "partially_ticketed"]);
+/**
+ * The API's ticketing line of a recorded booking whose confirmation is held back (OBE-143's sentence of
+ * `ticketingMessageOf`; booking.js FINALISING_MESSAGE): the one field that tells the "finalising" state (OBE-186).
+ */
+export const FINALISING_MESSAGE = "We are finalising your booking.";
+/** At most this many `bookings.get` calls of the cards' states are in flight (OBE-186). */
+export const DETAIL_CONCURRENCY = 4;
 /** The date of a card: "Fri 20 Nov 2026". */
 const CARD_DATE = /** @type {const} */ ({
   weekday: "short",
@@ -134,9 +159,54 @@ export function bookingRow(booking, locale) {
 }
 
 /**
+ * Whether a card's state needs the full booking (OBE-186, step 4 at the top of this file): a live booking whose tickets
+ * are `pending` (it may be finalising) or that is `ticketed` (it may be ticketless). A cancelled, failed or pending
+ * booking and any other ticketing state are told by the summary.
+ * @param {BookingSummary} booking
+ */
+export function needsDetail(booking) {
+  return LIVE.has(booking.status) && (booking.ticketingStatus === "pending" || booking.status === "ticketed");
+}
+
+/**
+ * The state the full booking tells and its summary cannot, by the booking page's rules (booking.js `statusCodeOf`):
+ * `finalising` for a live booking whose ticketing line is FINALISING_MESSAGE, `ticketless` for a ticketed booking whose
+ * `ticketing.ticketless` is true, else `null` (the card keeps the summary's words; a pending cancellation goes first on
+ * the booking page, so it keeps them too).
+ * @param {Booking} booking
+ * @returns {"finalising" | "ticketless" | null}
+ */
+export function detailCode(booking) {
+  if (booking.status !== "cancelled" && booking.cancellation?.status === "pending") {
+    return null;
+  }
+  if (LIVE.has(booking.status) && booking.ticketing?.message === FINALISING_MESSAGE) {
+    return "finalising";
+  }
+  return booking.status === "ticketed" && booking.ticketing?.ticketless === true ? "ticketless" : null;
+}
+
+/**
+ * The fields of a card that change once the full booking is known (OBE-186), or `null` when they stay the summary's:
+ * the booking page's status word and a notice (a schedule change still goes first).
+ * @param {BookingSummary} summary
+ * @param {Booking} booking
+ */
+export function detailRow(summary, booking) {
+  const code = detailCode(booking);
+  if (code === null) {
+    return null;
+  }
+  const notice = summary.hasScheduleChange
+    ? t("bookings.scheduleChanged")
+    : t(code === "ticketless" ? "booking.noTicket" : "booking.finalising");
+  return { status: t(`bookingStatus.${code}`), statusCode: code, notice, noNotice: false };
+}
+
+/**
  * Runs My bookings (see the top of this file) in `doc`, with what boot() returned. Returns `null` when the page has no
- * bookings area, else `{ done, destroy }`: `done` settles once the first page (or a state) is shown, or the visitor was
- * sent on.
+ * bookings area, else `{ done, details, destroy }`: `done` settles once the first page (or a state) is shown, or the
+ * visitor was sent on; `details()` settles once no card's `bookings.get` is waiting or running (step 4).
  * @param {{ config: StorefrontConfig, client: PageClient, session?: SessionInfo | null }} context
  * @param {{ doc?: Document, location?: Location, replace?: (url: string) => void }} [env] for tests
  */
@@ -179,6 +249,11 @@ export function start(context, env = {}) {
   /** Running calls, aborted by destroy. @type {Set<AbortController>} */
   const controllers = new Set();
 
+  /** Cards whose full booking is still to be asked for (step 4). @type {Array<{ summary: BookingSummary, row: Element }>} */
+  const detailQueue = [];
+  /** The running askers of `detailQueue`, at most DETAIL_CONCURRENCY. @type {Set<Promise<void>>} */
+  const detailWorkers = new Set();
+
   const track = () => {
     const controller = new AbortController();
     controllers.add(controller);
@@ -209,15 +284,49 @@ export function start(context, env = {}) {
   };
 
   /**
-   * The cards of `bookings`, appended to the list. Returns the first new card's link.
+   * The cards of `bookings`, appended to the list. Returns the first new card's link and the cards with their bookings.
    * @param {ReadonlyArray<BookingSummary>} bookings
-   * @returns {HTMLAnchorElement | null}
    */
   const append = (bookings) => {
     const rows = bookings.map((booking) => fill(clone("tpl-booking-row", doc), bookingRow(booking, locale)));
     el.list.append(...rows);
     shown += rows.length;
-    return /** @type {HTMLAnchorElement | null} */ (rows[0]?.querySelector("a") ?? null);
+    return {
+      first: /** @type {HTMLAnchorElement | null} */ (rows[0]?.querySelector("a") ?? null),
+      cards: bookings.map((summary, index) => ({ summary, row: /** @type {Element} */ (rows[index]) })),
+    };
+  };
+
+  /** Asks for the full bookings of `detailQueue`, one at a time, until it is empty or the page is destroyed. */
+  const askDetails = async () => {
+    for (let card = detailQueue.shift(); card !== undefined && !destroyed; card = detailQueue.shift()) {
+      const call = track();
+      try {
+        const booking = await client.bookings.get({ bookingId: card.summary.id }, { signal: call.signal });
+        const fields = destroyed ? null : detailRow(card.summary, booking);
+        if (fields !== null) {
+          fill(card.row, fields);
+        }
+      } catch {
+        // The card keeps the summary's words (step 4): no error is shown.
+      } finally {
+        call.done();
+      }
+    }
+  };
+
+  /**
+   * Step 4: queues the shown cards whose summary cannot tell their state and starts askers up to DETAIL_CONCURRENCY.
+   * @param {ReadonlyArray<{ summary: BookingSummary, row: Element }>} cards
+   */
+  const showDetails = (cards) => {
+    detailQueue.push(...cards.filter((card) => needsDetail(card.summary)));
+    while (!destroyed && detailQueue.length > 0 && detailWorkers.size < DETAIL_CONCURRENCY) {
+      const worker = askDetails().finally(() => {
+        detailWorkers.delete(worker);
+      });
+      detailWorkers.add(worker);
+    }
   };
 
   /** Shows the list (or the tab's empty state) and "Load more" while more pages exist. */
@@ -271,10 +380,12 @@ export function start(context, env = {}) {
       return;
     }
     el.list.replaceChildren();
+    detailQueue.length = 0;
     shown = 0;
-    append(current.data);
+    const { cards } = append(current.data);
     showList();
     live.announce(shown > 0 ? t("bookings.loaded", { count: shown }) : t(`bookings.empty.${tab}`));
+    showDetails(cards);
   };
 
   /** "Load more": the next page, appended; the focus moves to its first booking. */
@@ -294,10 +405,11 @@ export function start(context, env = {}) {
       }
       if (next) {
         current = next;
-        const first = append(next.data);
+        const { first, cards } = append(next.data);
         showList();
         live.announce(t("bookings.loadedMore", { count: next.data.length }));
         first?.focus();
+        showDetails(cards);
       } else {
         el.loadMore.hidden = true;
       }
@@ -337,8 +449,14 @@ export function start(context, env = {}) {
 
   return {
     done,
+    async details() {
+      while (detailWorkers.size > 0) {
+        await Promise.all(Array.from(detailWorkers));
+      }
+    },
     destroy() {
       destroyed = true;
+      detailQueue.length = 0;
       for (const controller of controllers) {
         controller.abort();
       }
