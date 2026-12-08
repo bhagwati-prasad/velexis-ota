@@ -1,5 +1,7 @@
 // Unit tests of the record locators an OTA may see of a booking (OBE-154, record-locators.ts): the kind rule, the
 // records and main locator by source, the list answers' main locator and the sources read before a transaction.
+// OBE-217: a Velexis source's records name their offer by its position in the order (`offerIdOf`, order-recorder.ts
+// `orderOfferIdsOf`), or `null` for an offer outside the order; an own source's as stored.
 import { describe, expect, it, vi } from "vitest";
 import type { PlatformSupplyIdSource, PlatformSupplySource } from "../tenancy/platform-read.types";
 import type { TenantTransaction, TenantTx } from "../tenancy/tenant-tx";
@@ -14,6 +16,7 @@ import {
   visibleRecordsOf,
   type StoredRecord,
 } from "./record-locators";
+import { orderOfferIdsOf } from "./order-recorder";
 
 const TENANT_ID = "ten_01JA4CE5H8K1M4P7R0T3V6Y9B2";
 const VELEXIS_ID = "sup_0123456789ABCDEF";
@@ -160,6 +163,48 @@ describe("visibleRecordsOf and mainLocatorOf [OBE-154]", () => {
     expect(mainLocatorOf(BOOKING, [], true)).toBeNull();
     // A record that repeats the booking's main record is the supplier's too.
     expect(mainLocatorOf(BOOKING, [record("QX8P4R", "1A", false)], true)).toBeNull();
+  });
+});
+
+describe("the offer ids of the records (OBE-217)", () => {
+  // The supplier's own offer references, as the record step stores them; the order's one segment names the first.
+  const OFFER_REF = "stub-offer-7f3a9c";
+  const withOffer = (stored: StoredRecord, flightOfferId: string | null): StoredRecord => ({
+    ...stored,
+    flightOfferId,
+  });
+  const records = [
+    withOffer(SUPPLIER_RECORD, OFFER_REF),
+    withOffer(AIRLINE_RECORD, OFFER_REF),
+    withOffer(SECOND_AIRLINE_RECORD, "stub-offer-elsewhere"),
+    withOffer(record("IBN0NE", "IB", false), null),
+  ];
+  const segments = [{ amadeusFlightOfferId: OFFER_REF }];
+
+  it("[OBE-217 AC1] a Velexis source: the offer's position in the order, null for an offer outside it or none", () => {
+    const visible = visibleRecordsOf(BOOKING, records, true, orderOfferIdsOf(segments, true).of);
+    expect(visible.recordLocators.map(({ reference, flightOfferId }) => [reference, flightOfferId])).toEqual([
+      ["AFX7Y2", "1"],
+      ["KLM9Z1", null],
+      ["IBN0NE", null],
+    ]);
+    expect(JSON.stringify(visible)).not.toContain("stub-offer");
+  });
+
+  it("[OBE-217 AC1] the OTA's own source: the stored offer ids, with or without the order's numbering", () => {
+    for (const visible of [
+      visibleRecordsOf(BOOKING, records, false, orderOfferIdsOf(segments, false).of),
+      visibleRecordsOf(BOOKING, records, false),
+    ]) {
+      expect(
+        visible.recordLocators.map(({ reference, flightOfferId }) => [reference, flightOfferId]),
+      ).toEqual([
+        ["QX8P4R", OFFER_REF],
+        ["AFX7Y2", OFFER_REF],
+        ["KLM9Z1", "stub-offer-elsewhere"],
+        ["IBN0NE", null],
+      ]);
+    }
   });
 });
 

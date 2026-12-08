@@ -1,6 +1,6 @@
 # OTA API changes, part 1
 
-This document lists the spec-first changes to the OTA OpenAPI document that the MVP needs before the code is written: the cookie session mode of the hosted storefront, the airline-card payment method, the payment account modes in the storefront configuration, the OTA admin's first-party service credential, the new error codes and, for M7, ticketless bookings (§7). Part 2, [`api-changes-console-and-internal.md`](api-changes-console-and-internal.md), covers console settings, console payments, public storefront pages and assets, and internal endpoints. For each change it gives the operation ids, `x-sdk-method`, a request and response sketch, the tables and the error codes, so that an agent can edit the document without guessing.
+This document lists the spec-first changes to the OTA OpenAPI document that the MVP needs before the code is written: the cookie session mode of the hosted storefront, the airline-card payment method, the payment account modes in the storefront configuration, the OTA admin's first-party service credential, the new error codes and, for M7, ticketless bookings (§7) and a Velexis source's neutral offer ids (§8). Part 2, [`api-changes-console-and-internal.md`](api-changes-console-and-internal.md), covers console settings, console payments, public storefront pages and assets, and internal endpoints. For each change it gives the operation ids, `x-sdk-method`, a request and response sketch, the tables and the error codes, so that an agent can edit the document without guessing.
 
 Related: [ADR-0006](../../docs/mvp/adr/0006-contract-first-openapi.md) (workflow), [ADR-0008](../../docs/mvp/adr/0008-identity-accounts-customers-sessions.md), [ADR-0011](../../docs/mvp/adr/0011-payments-stripe-and-airline-card.md), [ADR-0018](../../docs/mvp/adr/0018-hosted-storefront-custom-domains.md), [ADR-0019](../../docs/mvp/adr/0019-vanilla-js-sdk-jsdoc.md), [`data-model.md`](data-model.md), [`scope.md`](scope.md).
 
@@ -249,3 +249,16 @@ Added to `x-error-catalogue` (and so to `@velexis/errors`) in the task that firs
 - SDK: [`extensions.md`](../sdk/docs/extensions.md) §4; types and methods unchanged, a minor version (Annex A rule 4.1).
 
 The words of this section are Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may change them.
+
+## 8. (M7) A Velexis source's neutral offer ids: `flightOfferId` of `BookingSegment`, `BookingFareRule` and `BookingRecordLocator` (OBE-217)
+
+**Why.** For a Velexis source no answer shows the supplier's own offer reference ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) item 18 and Annex A rule 1.1). The record step stores each segment's offer as the supplier names it: for Amadeus the offer's id inside the order, for another supplier its whole offer reference (for PKFare the price reference of OBE-161). OBE-157's walk found it in `BookingSegment.flightOfferId` on the stub source. Annex A rule 3.5 (Proposed (lead); accepted with the owner's go for wave 82 on 2026-12-08, ADR-0030 item 26) approves the changed meaning.
+
+- `BookingSegment.flightOfferId`, `BookingFareRule.flightOfferId` and `BookingRecordLocator.flightOfferId` (types unchanged) quote rule 3.5: the flight offer's id inside the order; for a Velexis source, the position of the offer in the order (`"1"`, `"2"`, … in the order of the booking's segments), never the supplier's own offer reference. An OTA's own source answers the stored id, as before.
+- `BookingRecordLocator.flightOfferId` is `null` when the record names no offer, and for a Velexis source also when it names an offer that is not in the order. `BookingFareRule.flightOfferId` numbers an offer that no segment of the booking names after those that one names (the member is required).
+- Where: every customer answer that carries a `Booking` (`completeCheckout`'s `CheckoutCompletion`, bookings.get, `cancelBooking`'s `CancellationResult`), `BookingFareRules` (bookings.getFareRules and `Booking.fareRules`) and `CancellationQuote.conditions`. Console answers are unchanged: whether the console answers the neutral value too is the owner's question.
+- Not changed: `BookingFareRules.amadeus[].flightOfferId` (left out for a Velexis source since OBE-150) and `BookingAncillaryOption.amadeus.flightOfferId` (inside the `amadeus` mapping that OBE-185 empties); `BookingSegment.id` and the segment ids other members name (OBE-217's check: the Amadeus adapter and the test fake number the segments inside the order, and no other adapter reads orders yet).
+- Tables: none changed; `booking_segments.amadeus_flight_offer_id` keeps the supplier's value. Errors: none added.
+- SDK: types and methods unchanged; SDK-021 carries the change-log line.
+
+The words of this section are Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change them.

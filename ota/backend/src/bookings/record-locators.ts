@@ -45,6 +45,11 @@
 //   - the storefront's choice of the airline records (booking.js and confirmation.js `isAirlineRecord`: by `kind`, and
 //     for an answer without it every record whose system is not `1A`, as before).
 // 2026-12-03: accepted with the owner's go for wave 81.
+//
+// OBE-217 (ADR-0030 Annex A rule 3.5, accepted with the owner's go for wave 82): a Velexis source's records answer no
+// supplier offer reference either. `visibleRecordsOf` takes the order's offer ids (order-recorder.ts `orderOfferIdsOf`,
+// which `toBooking` passes): each airline record's `flightOfferId` is its offer's position in the order, or `null` when
+// the record names an offer that is not in the order. The OTA's own source answers the stored id, as before.
 import type { components } from "@velexis/api-types";
 import { sql } from "@velexis/db";
 import type { TenantTransaction, TenantTx } from "../tenancy/tenant-tx";
@@ -100,14 +105,25 @@ export interface VisibleLocators {
 
 /**
  * The record locators a booking's answer shows (`Booking.recordLocator` and `recordLocators`; see the file header):
- * every record with its kind for the OTA's own source, the airline records only for a Velexis source.
+ * every record with its kind for the OTA's own source, the airline records only for a Velexis source. `offerIdOf` is
+ * the answer for a record's stored offer id (OBE-217: order-recorder.ts `orderOfferIdsOf`, which numbers a Velexis
+ * source's offers); without it the stored id is answered, for the callers that read the main locator only.
  */
 export function visibleRecordsOf(
   booking: LocatorBooking,
   records: readonly StoredRecord[],
   velexisSource: boolean,
+  offerIdOf: (storedOfferId: string) => string | null = (storedOfferId) => storedOfferId,
 ): VisibleLocators {
   const kinded = records.map((record) => ({ record, kind: recordKindOf(booking, record) }));
+  const answerOf = (record: StoredRecord, kind: RecordKind, primary: boolean): BookingRecordLocator => ({
+    reference: record.reference,
+    originSystemCode: record.originSystemCode,
+    flightOfferId: record.flightOfferId === null ? null : offerIdOf(record.flightOfferId),
+    creationDate: record.creationDate,
+    primary,
+    kind,
+  });
   if (!velexisSource) {
     return {
       recordLocator: booking.recordLocator,
@@ -121,15 +137,6 @@ export function visibleRecordsOf(
     recordLocators: airline.map((record) => answerOf(record, "airline", record === main)),
   };
 }
-
-const answerOf = (record: StoredRecord, kind: RecordKind, primary: boolean): BookingRecordLocator => ({
-  reference: record.reference,
-  originSystemCode: record.originSystemCode,
-  flightOfferId: record.flightOfferId,
-  creationDate: record.creationDate,
-  primary,
-  kind,
-});
 
 /**
  * The main locator of a booking for its e-mails, staff alerts, documents and new events: `bookings.record_locator` for

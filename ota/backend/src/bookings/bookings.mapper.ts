@@ -23,7 +23,13 @@
 //     answers `ticketing.ticketless: true` and a line that names the airline's reference (`toBooking`), and its
 //     ticketing status (`toTicketingStatus`) a line that names none: the caller does not tell the booking's source, so
 //     the stored record locator, which for a Velexis source is the supplier's, is never put in it. Proposed (lead),
-//     made after the owner's go for wave 81 and named in the wave's report, where the owner may change it.
+//     made after the owner's go for wave 81 and named in the wave's report, where the owner may change it;
+//   - 2026-12-08 (OBE-217; ADR-0030 Annex A rule 3.5, accepted with the owner's go for wave 82): for a booking of a
+//     source Velexis supplies, a fare rule's `flightOfferId` is its offer's position in the order, numbered as the
+//     booking's segments name the offers (order-recorder.ts `orderOfferIdsOf`), never the supplier's offer reference;
+//     an offer that no segment names is numbered after them, in the order of the stored rules. Proposed (lead), made
+//     after the owner's go for wave 82 and named in the wave's report, where the owner may change it: that numbering
+//     of an offer outside the segments (the member is required, so it cannot be `null` as a record's is).
 //
 // Lists use keyset cursors (`encodeListCursor`): the sort key of the last row in UTC with microseconds, its id, and a
 // fingerprint of the filters and sort, so a cursor of other filters is refused (`400 VALIDATION_FAILED`).
@@ -45,12 +51,14 @@ import type {
   BookingListRow,
   BookingRefundRow,
   BookingRow,
+  BookingSegmentRow,
   BookingTicketRow,
   BookingTravelerRow,
   SummarySegmentRow,
 } from "./bookings.repository";
 import {
   isTicketless,
+  orderOfferIdsOf,
   ticketingMessageOf,
   toBooking,
   type Booking,
@@ -571,14 +579,28 @@ export interface FareRulesInput {
   readonly minorUnits: number;
   /**
    * The booking's source is one Velexis supplies (OBE-150): the answer has no `amadeus` member. Absent for the answers
-   * that keep it (console scope, OBE-152's) or read only the rules.
+   * that keep it (console scope, OBE-152's) or read only the rules. Since OBE-217 its rules' `flightOfferId` is the
+   * offer's position in the order (see the file header).
    */
   readonly velexisSource?: boolean | undefined;
+  /**
+   * The booking's segments in their order (BookingsRepository.children), which number a Velexis source's offers as
+   * BookingSegment.flightOfferId does (OBE-217). Without them the rules' own offers are numbered in their order.
+   */
+  readonly segments?: readonly Pick<BookingSegmentRow, "amadeusFlightOfferId">[] | undefined;
 }
 
 /** The fare rules of a booking in customer scope (BookingFareRules; see the file header). */
 export function toBookingFareRules(input: FareRulesInput): BookingFareRules {
   const { booking, stored, minorUnits } = input;
+  // OBE-217: the segments' offers first, then any other offer of the stored rules (see the file header).
+  const offerIds = orderOfferIdsOf(
+    [
+      ...(input.segments ?? []),
+      ...stored.offers.map((offer) => ({ amadeusFlightOfferId: offer.flightOfferId })),
+    ],
+    input.velexisSource === true,
+  );
   const penaltyCurrency =
     stored.offers
       .map((offer) => (isRecord(offer.fareRules) ? text(offer.fareRules["currency"]) : undefined))
@@ -595,7 +617,8 @@ export function toBookingFareRules(input: FareRulesInput): BookingFareRules {
       const rebook = isRecord(rule["rebookConditions"]) ? rule["rebookConditions"] : undefined;
       return [
         {
-          flightOfferId: offer.flightOfferId,
+          // Never null: every stored offer is numbered.
+          flightOfferId: offerIds.of(offer.flightOfferId) ?? "",
           category: category as BookingFareRule["category"],
           applicable: rule["notApplicable"] !== true,
           chargeable: typeof rule["isChargeable"] === "boolean" ? rule["isChargeable"] : null,

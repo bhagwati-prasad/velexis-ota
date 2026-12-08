@@ -44,6 +44,9 @@
 // 2026-12-03 (OBE-154): bookings.list builds its page after the transaction too, so each card's `recordLocator`
 // follows its source: for a Velexis source the airline's reference or `null` (record-locators.ts); bookings.get's
 // `recordLocators` list the airline's records only for such a source (order-recorder.ts `toBooking`).
+// 2026-12-08 (OBE-217): for such a source the offer ids of bookings.get and bookings.getFareRules are the offers'
+// positions in the order, the fare rules numbered by the booking's segments as its itineraries are
+// (bookings.mapper.ts `toBookingFareRules` with `segments`).
 import { Inject, Injectable } from "@nestjs/common";
 import type { operations } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -347,7 +350,14 @@ export class CustomerBookingsService {
             velexisSource,
             fareRules:
               wantsFareRules && storedRules !== undefined
-                ? toBookingFareRules({ booking, stored: storedRules, offers, minorUnits, velexisSource })
+                ? toBookingFareRules({
+                    booking,
+                    stored: storedRules,
+                    offers,
+                    minorUnits,
+                    velexisSource,
+                    segments: children.segments,
+                  })
                 : null,
             warnings: velexisSource ? ownWarnings : [...supplierWarnings, ...ownWarnings],
           });
@@ -443,7 +453,7 @@ export class CustomerBookingsService {
       }
     }
     const draft = await this.tx.run(async (trx): Promise<SupplyDraft<BookingFareRules>> => {
-      const { booking, details, minorUnits } = await this.readBooking(trx, bookingId);
+      const { booking, details, children, minorUnits } = await this.readBooking(trx, bookingId);
       const stored = storedFareRulesOf(details.orderIncluded) ?? {
         loadedAt: now.toISOString(),
         types: [...types],
@@ -459,6 +469,7 @@ export class CustomerBookingsService {
             offers,
             minorUnits,
             velexisSource: supply.isVelexis(booking),
+            segments: children.segments,
           }),
       };
     });

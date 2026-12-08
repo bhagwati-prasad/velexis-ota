@@ -10164,7 +10164,7 @@ export interface components {
             reference: string;
             /** @description System that created it (1A = Amadeus, otherwise the airline code). */
             originSystemCode: string;
-            /** @description Amadeus flight offer id inside the order. */
+            /** @description The flight offer's id inside the order; for a Velexis source, the position of the offer in the order (`"1"`, `"2"`, … in the order of the booking's segments), never the supplier's own offer reference. `null` when the record names no offer; for a Velexis source also when it names an offer that is not in the order. */
             flightOfferId?: string | null;
             /** @description Creation date-time as given by Amadeus. */
             creationDate?: string | null;
@@ -10199,7 +10199,7 @@ export interface components {
         BookingSegment: {
             /** @description Amadeus segment id (referenced by tickets, ancillaries, remarks). */
             id: string;
-            /** @description Amadeus flight offer id inside the order. */
+            /** @description The flight offer's id inside the order; for a Velexis source, the position of the offer in the order (`"1"`, `"2"`, … in the order of the booking's segments), never the supplier's own offer reference. */
             flightOfferId: string;
             /** @description Departure. */
             departure: components["schemas"]["SegmentEndpoint"];
@@ -10758,7 +10758,7 @@ export interface components {
         };
         /** @description One fare-rule category of a booked flight offer (Amadeus fareRules.rules[]). */
         BookingFareRule: {
-            /** @description Amadeus flight offer id inside the order. */
+            /** @description The flight offer's id inside the order; for a Velexis source, the position of the offer in the order (`"1"`, `"2"`, … in the order of the booking's segments), never the supplier's own offer reference. For a Velexis source an offer that no segment of the booking names is numbered after those that one names. */
             flightOfferId: string;
             /**
              * @description Kind of modification.

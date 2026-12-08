@@ -19,6 +19,11 @@
 // fact `BookingRow.confirmationHeld`). `ticketingMessageOf` answers "We are finalising your booking." while it is held
 // back and keeps its other sentences. Against PostgreSQL, with a repeated and a concurrent call:
 // test/integration/supply/held-confirmation.int.test.ts.
+//
+// OBE-217: the offer ids of the booking as an answer (`toBooking`, `orderOfferIdsOf`). For a Velexis source the
+// segments and the airline records answer each offer's position in the order, never the supplier's offer reference
+// the record step stores (`segmentPlansOf`); an own source answers the stored ids as before. Through checkout, the
+// booking reads and the cancellation against PostgreSQL: test/integration/supply/velexis-offer-ids.int.test.ts.
 import type { ConfigService } from "@nestjs/config";
 import type { TenantSchema } from "@velexis/db";
 import type { PinoLogger } from "nestjs-pino";
@@ -39,6 +44,7 @@ import { toTicketingStatus } from "./bookings.mapper";
 import type {
   BookingChildren,
   BookingRow,
+  BookingSegmentRow,
   BookingSettingsRow,
   BookingsRepository,
 } from "./bookings.repository";
@@ -46,8 +52,11 @@ import * as orderRecorder from "./order-recorder";
 import {
   holdsConfirmation,
   OrderRecorder,
+  orderOfferIdsOf,
   readCreatedOrder,
+  segmentPlansOf,
   ticketingMessageOf,
+  toBooking,
   type BookingTravelerDocuments,
   type RecordOrderInput,
   type ReleaseConfirmationInput,
@@ -748,5 +757,179 @@ describe("ticketingMessageOf with the held-back confirmation (OBE-143 step 5)", 
     );
     const { confirmationHeld: _left, ...withoutFact } = row;
     expect(status(withoutFact as BookingRow)).toBe("Your booking is confirmed. E-tickets are being issued.");
+  });
+});
+
+describe("the offer ids of a booking's answer (OBE-217)", () => {
+  // Two offers of the supplier's own references priced together (two bounds), the first with two segments.
+  const OUTBOUND_REF = "stub-offer-7f3a9c";
+  const RETURN_REF = "stub-offer-2b81d4";
+  const segment = (
+    amadeusFlightOfferId: string,
+    itineraryIndex: number,
+    segmentIndex: number,
+    amadeusSegmentId: string,
+  ): BookingSegmentRow => ({
+    id: `seg_${String(itineraryIndex)}${String(segmentIndex)}`,
+    amadeusFlightOfferId,
+    amadeusSegmentId,
+    itineraryIndex,
+    segmentIndex,
+    carrierCode: "IB",
+    flightNumber: `34${String(itineraryIndex)}${String(segmentIndex)}`,
+    operatingCarrierCode: null,
+    aircraftCode: null,
+    departureIata: "MAD",
+    departureTerminal: null,
+    departureLocal: "2027-03-01T07:15:00",
+    departureAt: new Date("2027-03-01T06:15:00Z"),
+    arrivalIata: "ORY",
+    arrivalTerminal: null,
+    arrivalLocal: "2027-03-01T09:20:00",
+    arrivalAt: new Date("2027-03-01T08:20:00Z"),
+    durationMinutes: 125,
+    numberOfStops: 0,
+    cabin: "ECONOMY",
+    bookingClass: "Y",
+    fareBasis: null,
+    brandedFare: null,
+    includedCheckedBags: null,
+    status: "confirmed",
+    isFlown: false,
+  });
+  const SEGMENTS = [
+    segment(OUTBOUND_REF, 0, 0, "1"),
+    segment(OUTBOUND_REF, 0, 1, "2"),
+    segment(RETURN_REF, 1, 0, "3"),
+  ];
+  const record = (
+    reference: string,
+    originSystemCode: string,
+    flightOfferId: string | null,
+    isPrimary: boolean,
+  ) => ({
+    reference,
+    originSystemCode,
+    creationDate: null,
+    flightOfferId,
+    isPrimary,
+  });
+  const RECORDS = [
+    record("S7Q2LM", "1S", OUTBOUND_REF, true),
+    record("AFX7Y2", "IB", RETURN_REF, false),
+    record("IBK4P9", "IB", OUTBOUND_REF, false),
+    record("IBZ8W3", "IB", "stub-offer-elsewhere", false),
+    record("IBN0NE", "IB", null, false),
+  ];
+  const booking = {
+    ...HELD,
+    status: "confirmed",
+    confirmationHeld: false,
+    recordLocator: "S7Q2LM",
+    originSystemCode: "1S",
+    tripType: "round_trip",
+    currency: "EUR",
+    netBaseAmount: "180.00",
+    netFeesAmount: "20.00",
+    markupAmount: "20.90",
+    feesAmount: "0.00",
+    cardFeeAmount: "0.00",
+    ancillariesAmount: "0.00",
+    taxesAmount: "20.00",
+    totalAmount: "240.90",
+    amountPaid: "240.90",
+    amountRefunded: "0.00",
+    metadata: {},
+    lastSyncedAt: null,
+    cancelledAt: null,
+    version: 1,
+    createdAt: NOW,
+    updatedAt: NOW,
+  } as BookingRow;
+  const answer = (velexisSource: boolean | undefined) =>
+    toBooking({
+      booking,
+      children: {
+        travelers: [],
+        contacts: [],
+        segments: SEGMENTS,
+        tickets: [],
+        remarks: [],
+        associatedRecords: RECORDS,
+      },
+      travelers: [],
+      payments: [],
+      policy: "issue_after_payment",
+      minorUnits: 2,
+      now: NOW,
+      velexisSource,
+    });
+
+  it("numbers a Velexis source's offers by their first segment, and none that no segment names", () => {
+    const ids = orderOfferIdsOf(SEGMENTS, true);
+    expect([OUTBOUND_REF, RETURN_REF, "stub-offer-elsewhere"].map((id) => ids.of(id))).toEqual([
+      "1",
+      "2",
+      null,
+    ]);
+    // An own source answers what is stored, whatever it is.
+    const own = orderOfferIdsOf(SEGMENTS, false);
+    expect([OUTBOUND_REF, "stub-offer-elsewhere"].map((id) => own.of(id))).toEqual([
+      OUTBOUND_REF,
+      "stub-offer-elsewhere",
+    ]);
+    expect(orderOfferIdsOf([], true).of(OUTBOUND_REF)).toBeNull();
+  });
+
+  it("[OBE-217 AC1] a Velexis source's segments and records answer the offers' positions, never the stored reference", () => {
+    const velexis = answer(true);
+    expect(
+      velexis.itineraries.map((itinerary) =>
+        itinerary.segments.map(({ id, flightOfferId }) => [id, flightOfferId]),
+      ),
+    ).toEqual([
+      [
+        ["1", "1"],
+        ["2", "1"],
+      ],
+      [["3", "2"]],
+    ]);
+    expect(velexis.recordLocators.map(({ reference, flightOfferId }) => [reference, flightOfferId])).toEqual([
+      ["AFX7Y2", "2"],
+      ["IBK4P9", "1"],
+      ["IBZ8W3", null],
+      ["IBN0NE", null],
+    ]);
+    const text = JSON.stringify(velexis);
+    expect(text).not.toContain(OUTBOUND_REF);
+    expect(text).not.toContain(RETURN_REF);
+    expect(text).not.toContain("stub-offer-elsewhere");
+  });
+
+  it("[OBE-217 AC1] an own source answers the stored offer ids as before", () => {
+    for (const velexisSource of [false, undefined]) {
+      const own = answer(velexisSource);
+      expect(own.itineraries.flatMap((itinerary) => itinerary.segments.map((s) => s.flightOfferId))).toEqual([
+        OUTBOUND_REF,
+        OUTBOUND_REF,
+        RETURN_REF,
+      ]);
+      expect(own.recordLocators.map(({ reference, flightOfferId }) => [reference, flightOfferId])).toEqual([
+        ["S7Q2LM", OUTBOUND_REF],
+        ["AFX7Y2", RETURN_REF],
+        ["IBK4P9", OUTBOUND_REF],
+        ["IBZ8W3", "stub-offer-elsewhere"],
+        ["IBN0NE", null],
+      ]);
+    }
+  });
+
+  it("[OBE-217 step 2] the record step still stores each segment's offer reference as the supplier gives it", () => {
+    const order = fakeOrder();
+    const [offer] = order.offers;
+    expect(offer).toBeDefined();
+    expect(segmentPlansOf(order.offers).map((plan) => plan.amadeusFlightOfferId)).toEqual([
+      offer?.supplierOfferRef,
+    ]);
   });
 });

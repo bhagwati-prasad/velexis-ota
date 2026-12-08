@@ -88,6 +88,18 @@
 // `toBooking` turns the stored rows into the contract's Booking in customer scope: selling amounts only (no net,
 // markup or office), documents with `numberMasked`, discount numbers masked, customer-visible remarks only. Bookings
 // without an Amadeus order view leave `amadeus` out (bookings.get of OBE-046 adds it).
+//
+// Neutral offer ids (OBE-217; ADR-0030 item 18 and Annex A rule 3.5, accepted with the owner's go for wave 82): the
+// record step stores each segment's offer reference as the supplier gives it (`booking_segments.amadeus_flight_offer_id`:
+// for Amadeus the offer's id inside the order, for another supplier its whole offer reference), and the column's
+// readers (order-diff.ts, the itinerary PDF, the Amadeus-only booking changes) keep it. For a booking of a Velexis source
+// (`BookingViewInput.velexisSource`) no answer carries it: `BookingSegment.flightOfferId`,
+// `BookingRecordLocator.flightOfferId` (record-locators.ts) and `BookingFareRule.flightOfferId` (bookings.mapper.ts
+// `toBookingFareRules`) answer the 1-based position of the offer in the order, as text, the offers numbered in the
+// order their ids first appear in the booking's segments (`orderOfferIdsOf`); a record that names an offer outside the
+// order answers `null`. An OTA's own source answers the stored id, as before. Console answers pass no `velexisSource`
+// and stay as they are (the console scope is the owner's question). Proposed (lead), made after the owner's go for wave
+// 82 and named in the wave's report, where the owner may change it: the names `OrderOfferIds` and `orderOfferIdsOf`.
 import { Inject, Injectable, type FactoryProvider } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { components } from "@velexis/api-types";
@@ -123,6 +135,7 @@ import {
   BookingsRepository,
   type BookingChildren,
   type BookingRow,
+  type BookingSegmentRow,
   type BookingSettingsRow,
   type BookingTravelerRow,
 } from "./bookings.repository";
@@ -1242,6 +1255,7 @@ export interface BookingViewInput {
   /**
    * The booking's source is one Velexis supplies, as OBE-148's helper told it after the tenant transaction (OBE-150).
    * Since OBE-154 its record locators are the airline's only, in every scope (record-locators.ts `visibleRecordsOf`).
+   * Since OBE-217 its offer ids are their positions in the order (`orderOfferIdsOf`).
    */
   readonly velexisSource?: boolean | undefined;
 }
@@ -1312,7 +1326,38 @@ function metadataOf(value: unknown): Record<string, string> {
     : {};
 }
 
-function itinerariesOf(children: BookingChildren): BookingItinerary[] {
+/** The offer ids a booking's answers show (see the file header, OBE-217). */
+export interface OrderOfferIds {
+  /**
+   * The answer for an offer id stored with the booking (a segment's, a record's, a fare rule's): the stored id for an
+   * OTA's own source; for a Velexis source the offer's 1-based position in the order as text, or `null` for an offer
+   * that no segment of the booking names.
+   */
+  of(storedOfferId: string): string | null;
+}
+
+/**
+ * The offer ids of a booking's answers (see the file header): for a Velexis source the offers are numbered `"1"`,
+ * `"2"`, … in the order their stored ids first appear in `segments` (the booking's segments in their order, itinerary
+ * then segment, as BookingsRepository.children reads them).
+ */
+export function orderOfferIdsOf(
+  segments: readonly Pick<BookingSegmentRow, "amadeusFlightOfferId">[],
+  velexisSource: boolean,
+): OrderOfferIds {
+  if (!velexisSource) {
+    return { of: (storedOfferId) => storedOfferId };
+  }
+  const positions = new Map<string, string>();
+  for (const { amadeusFlightOfferId } of segments) {
+    if (!positions.has(amadeusFlightOfferId)) {
+      positions.set(amadeusFlightOfferId, String(positions.size + 1));
+    }
+  }
+  return { of: (storedOfferId) => positions.get(storedOfferId) ?? null };
+}
+
+function itinerariesOf(children: BookingChildren, offerIds: OrderOfferIds): BookingItinerary[] {
   const byIndex = new Map<number, BookingChildren["segments"][number][]>();
   for (const segment of children.segments) {
     byIndex.set(segment.itineraryIndex, [...(byIndex.get(segment.itineraryIndex) ?? []), segment]);
@@ -1339,7 +1384,8 @@ function itinerariesOf(children: BookingChildren): BookingItinerary[] {
           stops: segments.length - 1,
           segments: segments.map((segment): BookingSegment => ({
             id: segment.amadeusSegmentId,
-            flightOfferId: segment.amadeusFlightOfferId,
+            // OBE-217: never null here, as the positions are numbered from these segments.
+            flightOfferId: offerIds.of(segment.amadeusFlightOfferId) ?? "",
             departure: {
               iataCode: segment.departureIata,
               terminal: segment.departureTerminal,
@@ -1508,8 +1554,15 @@ export function toBooking(input: BookingViewInput): Booking {
   const cardFee = new Money(booking.cardFeeAmount);
   const lastSync = booking.lastSyncedAt;
   // OBE-154: each record with its kind; for a Velexis source the airline's only, and the first of them as the main
-  // locator (record-locators.ts). OBE-186: a ticketless booking's line names that main locator.
-  const locators = visibleRecordsOf(booking, children.associatedRecords, input.velexisSource === true);
+  // locator (record-locators.ts). OBE-186: a ticketless booking's line names that main locator. OBE-217: a Velexis
+  // source's offer ids are their positions in the order, in the segments and the records alike.
+  const offerIds = orderOfferIdsOf(children.segments, input.velexisSource === true);
+  const locators = visibleRecordsOf(
+    booking,
+    children.associatedRecords,
+    input.velexisSource === true,
+    offerIds.of,
+  );
   const ticketless = isTicketless(booking.status, children.tickets);
   return {
     id: booking.id,
@@ -1520,7 +1573,7 @@ export function toBooking(input: BookingViewInput): Booking {
     isGuest: booking.customerId === null,
     ...locators,
     tripType: (booking.tripType ?? "one_way") as Booking["tripType"],
-    itineraries: itinerariesOf(children),
+    itineraries: itinerariesOf(children, offerIds),
     travelers,
     contacts,
     ancillaries: [],

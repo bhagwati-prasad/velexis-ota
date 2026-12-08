@@ -236,6 +236,10 @@
 // owner's go for wave 80 and named in the wave's report, where the owner may change it: bookings.quoteCancellation
 // leaves out the same refresh's warnings that bookings.get leaves out.
 // 2026-12-03: accepted with the owner's go for wave 81.
+// 2026-12-08 (OBE-217; ADR-0030 Annex A rule 3.5, accepted with the owner's go for wave 82): for such a source the
+// quote's `conditions` name each offer by its position in the order (bookings.mapper.ts `toBookingFareRules` with the
+// booking's segments), never by the supplier's offer reference, so the source is also looked up when the quote shows
+// conditions. The booking of a cancellation's answer is bookings.get's (`answer`), which numbers them alike.
 //
 // Log lines carry ids, modes and codes, never an amount with a person's data, an address or an Amadeus body.
 import { InjectQueue } from "@nestjs/bullmq";
@@ -2273,7 +2277,8 @@ export class CancellationService {
 
   /**
    * The quote of the booking as it is stored now (see the file header), as a draft: the supplier's warnings are left
-   * out for a source Velexis supplies (OBE-150); the booking's source is asked only when the supplier gave some.
+   * out for a source Velexis supplies (OBE-150) and the conditions name the offers by their positions (OBE-217); the
+   * booking's source is asked only when the supplier gave warnings or the quote shows conditions.
    */
   private async computeQuote(
     trx: TenantTransaction,
@@ -2345,7 +2350,9 @@ export class CancellationService {
     });
     const lines = refundLinesOf(lineTravelersOf(children, details.orderSnapshot), estimate, minorUnits);
     const stored = storedFareRulesOf(details.orderIncluded);
-    const conditions: BookingFareRule[] =
+    // OBE-217: for a source Velexis supplies the conditions' offer ids are the offers' positions in the order, numbered
+    // by the booking's segments as its itineraries are (bookings.mapper.ts `toBookingFareRules`).
+    const conditionsOf = (velexisSource: boolean): BookingFareRule[] =>
       stored === undefined || !stored.types.includes("refunds")
         ? []
         : toBookingFareRules({
@@ -2353,7 +2360,10 @@ export class CancellationService {
             stored,
             offers: snapshotOffersOf(details.orderSnapshot, booking.supplier),
             minorUnits,
+            velexisSource,
+            segments: children.segments,
           }).rules.filter((rule) => QUOTE_CONDITION_CATEGORIES.has(rule.category));
+    const conditions = conditionsOf(false);
     const currency = booking.currency;
     const quote: CancellationQuote = {
       bookingId,
@@ -2380,16 +2390,23 @@ export class CancellationService {
       source: "policy",
       warnings: [...ownWarnings, ...(mode.mode === "request_only" ? [REQUEST_ONLY_WARNING] : [])],
     };
+    // The booking's source is asked when the answer depends on it: the supplier gave warnings, or the quote shows
+    // conditions (OBE-217).
+    const asks = supplierWarnings.length > 0 || conditions.length > 0;
     return {
-      rows: supplierWarnings.length === 0 ? [] : [booking],
-      finish: (supply) => ({
-        v: 1,
-        version: booking.version,
-        quote:
-          supplierWarnings.length === 0 || supply.isVelexis(booking)
-            ? quote
-            : { ...quote, warnings: [...supplierWarnings, ...(quote.warnings ?? [])] },
-      }),
+      rows: asks ? [booking] : [],
+      finish: (supply) => {
+        const velexis = asks && supply.isVelexis(booking);
+        const sourced = velexis ? { ...quote, conditions: conditionsOf(true) } : quote;
+        return {
+          v: 1,
+          version: booking.version,
+          quote:
+            supplierWarnings.length === 0 || velexis
+              ? sourced
+              : { ...sourced, warnings: [...supplierWarnings, ...(sourced.warnings ?? [])] },
+        };
+      },
     };
   }
 

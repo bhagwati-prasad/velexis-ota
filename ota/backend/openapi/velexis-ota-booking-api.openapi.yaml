@@ -39495,7 +39495,10 @@ components:
           type:
             - string
             - 'null'
-          description: Amadeus flight offer id inside the order.
+          description: >-
+            The flight offer's id inside the order; for a Velexis source, the position of the offer in the order (`"1"`,
+            `"2"`, … in the order of the booking's segments), never the supplier's own offer reference. `null` when the
+            record names no offer; for a Velexis source also when it names an offer that is not in the order.
         creationDate:
           type:
             - string
@@ -39579,7 +39582,9 @@ components:
           description: Amadeus segment id (referenced by tickets, ancillaries, remarks).
         flightOfferId:
           type: string
-          description: Amadeus flight offer id inside the order.
+          description: >-
+            The flight offer's id inside the order; for a Velexis source, the position of the offer in the order (`"1"`,
+            `"2"`, … in the order of the booking's segments), never the supplier's own offer reference.
         departure:
           $ref: '#/components/schemas/SegmentEndpoint'
           description: Departure.
@@ -40794,7 +40799,10 @@ components:
       properties:
         flightOfferId:
           type: string
-          description: Amadeus flight offer id inside the order.
+          description: >-
+            The flight offer's id inside the order; for a Velexis source, the position of the offer in the order (`"1"`,
+            `"2"`, … in the order of the booking's segments), never the supplier's own offer reference. For a Velexis
+            source an offer that no segment of the booking names is numbered after those that one names.
         category:
           type: string
           enum:

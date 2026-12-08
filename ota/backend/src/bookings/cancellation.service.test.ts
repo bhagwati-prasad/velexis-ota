@@ -15,6 +15,7 @@ import { localDayOf } from "./cancellation-mode";
 import { SupplyEngine } from "../supply/engine";
 import type { ServicingCapability } from "../supply/interface";
 import { UnknownSupplierError } from "../supply/registry/supply-registry";
+import { AMADEUS_SUPPLIER } from "./supplier-order";
 import {
   authorisationSettlementOf,
   BOOKING_BUSY_RETRY_AFTER_SECONDS,
@@ -640,8 +641,14 @@ describe("a cancellation through the engine [OBE-136]", () => {
     servicing: ServicingCapability,
     ticketing: Ticketing,
     supplier?: string,
-    // OBE-150: the booking's supply id and the refresh's outcome (by default refreshed, without warnings).
-    extra: { readonly supplyId?: string; readonly outcome?: RefreshOutcome } = {},
+    // OBE-150: the booking's supply id and the refresh's outcome (by default refreshed, without warnings). OBE-217: the
+    // stored fare rules (`orderIncluded`) and the offer reference the booking's segment was stored with.
+    extra: {
+      readonly supplyId?: string;
+      readonly outcome?: RefreshOutcome;
+      readonly orderIncluded?: unknown;
+      readonly segmentOfferId?: string;
+    } = {},
   ) {
     const fake = new FakeAdapter({ capabilities: { servicing } });
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), setContext: vi.fn() };
@@ -684,6 +691,7 @@ describe("a cancellation through the engine [OBE-136]", () => {
           departureAt: new Date(NOW.getTime() + 10 * DAY),
           arrivalAt: new Date(NOW.getTime() + 10 * DAY),
           isFlown: false,
+          ...(extra.segmentOfferId === undefined ? {} : { amadeusFlightOfferId: extra.segmentOfferId }),
         },
       ],
       tickets: ticked(ticketing),
@@ -715,7 +723,9 @@ describe("a cancellation through the engine [OBE-136]", () => {
       { run: (work: (trx: unknown) => Promise<unknown>) => work(trx) } as never,
       {
         booking: vi.fn(() => Promise.resolve(row)),
-        bookingDetails: vi.fn(() => Promise.resolve({ orderSnapshot: null, orderIncluded: null })),
+        bookingDetails: vi.fn(() =>
+          Promise.resolve({ orderSnapshot: null, orderIncluded: extra.orderIncluded ?? null }),
+        ),
         children: vi.fn(() => Promise.resolve(children)),
         paymentIdsOf: vi.fn(() => Promise.resolve([])),
       } as never,
@@ -935,6 +945,84 @@ describe("a cancellation through the engine [OBE-136]", () => {
     const gone = await quoteOf("velexis", { supplyId: SUPPLY_ID, outcome: { kind: "not_found" } });
     expect(gone.quote.warnings).toEqual([ORDER_NOT_FOUND_WARNING, REQUEST_ONLY_WARNING]);
     expect(gone.reads.supplySourceOfId).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-217 AC1] names the offer of a Velexis source's quote conditions by its position, an own source's as stored", async () => {
+    // The supplier's own offer reference, as the record step stores it on the segment and the refresh on the rules.
+    const OFFER_REF = "stub-offer-7f3a9c";
+    // A rule of an offer that no segment names, stored first: the segments number the booked offer "1" and this one
+    // after it ("2"), so the conditions must be numbered from the segments, not from the stored rules' order.
+    const OTHER_REF = "stub-offer-elsewhere";
+    const SUPPLY_ID = "sup_01JA4CG3S8W1Z4C7F0H3M6P9T3";
+    const orderIncluded = {
+      fareRules: {
+        loadedAt: NOW.toISOString(),
+        types: ["refunds"],
+        offers: [
+          {
+            flightOfferId: OTHER_REF,
+            fareRules: {
+              currency: "EUR",
+              rules: [{ category: "CANCELLATION", maxPenaltyAmount: "60.00", isChargeable: true }],
+            },
+          },
+          {
+            flightOfferId: OFFER_REF,
+            fareRules: {
+              currency: "EUR",
+              rules: [
+                { category: "REFUND", maxPenaltyAmount: "40.00", isChargeable: true },
+                { category: "EXCHANGE", maxPenaltyAmount: "25.00", isChargeable: true },
+              ],
+            },
+          },
+        ],
+      },
+    };
+    const quoteOf = async (credentialSource: "velexis" | "tenant", supplyId?: string) => {
+      // A supplier without an adapter: the quote is a request, and the stored order is read as its own.
+      const h = staffHarness(BY_API, "ticketed yesterday", AMADEUS_SUPPLIER, {
+        ...(supplyId === undefined ? {} : { supplyId }),
+        orderIncluded,
+        segmentOfferId: OFFER_REF,
+      });
+      const reads = {
+        supplySourceOfId: vi.fn((id: string) =>
+          Promise.resolve({ supplyId: id, supplySourceId: "ssr_1", current: true }),
+        ),
+        supplySource: vi.fn(() =>
+          Promise.resolve({
+            id: "ssr_1",
+            supplier: AMADEUS_SUPPLIER,
+            environment: "test",
+            credentialSource,
+            tenantId: credentialSource === "velexis" ? null : TENANT_ID,
+            salesStop: null,
+            supplyId: SUPPLY_ID,
+            supplierAccountId: null,
+          }),
+        ),
+      };
+      Object.assign(h.service, { platform: reads });
+      return { quote: await h.quote(), reads };
+    };
+
+    // Velexis's source: the source is looked up for the conditions, which name the offer "1", never its reference.
+    const velexis = await quoteOf("velexis", SUPPLY_ID);
+    expect(velexis.reads.supplySourceOfId).toHaveBeenCalledWith(SUPPLY_ID);
+    expect(velexis.quote.conditions?.map((rule) => [rule.category, rule.flightOfferId])).toEqual([
+      ["CANCELLATION", "2"],
+      ["REFUND", "1"],
+    ]);
+    expect(JSON.stringify(velexis.quote)).not.toContain(OFFER_REF);
+    expect(JSON.stringify(velexis.quote)).not.toContain(OTHER_REF);
+    // The OTA's own source, and a booking without a supply id: the stored offer ids, as before.
+    for (const own of [await quoteOf("tenant", SUPPLY_ID), await quoteOf("velexis")]) {
+      expect(own.quote.conditions?.map((rule) => [rule.category, rule.flightOfferId])).toEqual([
+        ["CANCELLATION", OTHER_REF],
+        ["REFUND", OFFER_REF],
+      ]);
+    }
   });
 
   it("releases the claim and lets the error go on when the engine throws (a defect of the adapter)", async () => {

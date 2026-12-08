@@ -8,6 +8,12 @@
 // (OrderRecorder.event around stand-ins of the repository, the outbox and the document requests:
 // `booking.confirmed_ticketless` once, in place of `booking.ticketed`). No booking is ticketless before OBE-181, so the
 // rows are built here.
+//
+// OBE-217: a Velexis source's fare rules name each offer by its position in the order, numbered by the booking's
+// segments (`toBookingFareRules` with `segments`), never by the supplier's offer reference; an own source as before.
+// The two tests of OBE-150 and OBE-154 that answered a Velexis source's stored offer id changed with it, visibly: the
+// fare rules of OBE-150's test answer the position "1" where the stored id is "2", and OBE-154's booking has the
+// segment of the offer its records name (a booking with records and no segment is not one the record step writes).
 import type { ConfigService } from "@nestjs/config";
 import { isAppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
@@ -29,6 +35,7 @@ import type {
   BookingListRow,
   BookingRefundRow,
   BookingRow,
+  BookingSegmentRow,
   BookingSettingsRow,
   BookingsRepository,
   SummarySegmentRow,
@@ -305,8 +312,74 @@ describe("the fare rules of a booking", () => {
     expect(velexis).not.toHaveProperty("amadeus");
     const { amadeus, ...rest } = fareRules(false);
     expect(amadeus).toHaveLength(1);
-    expect(velexis).toEqual(rest);
+    // OBE-217: the same rules, each naming its offer by its position in the order ("1"), not the stored id ("2").
+    expect(rest.rules.map((rule) => rule.flightOfferId)).toEqual(["2"]);
+    expect(velexis).toEqual({ ...rest, rules: rest.rules.map((rule) => ({ ...rule, flightOfferId: "1" })) });
     expect(fareRules(undefined).amadeus).toEqual(amadeus);
+  });
+
+  describe("the offer ids of a Velexis source's rules (OBE-217)", () => {
+    // Two offers of the supplier's own references priced together; the stored rules name both and one more.
+    const OUTBOUND_REF = "stub-offer-7f3a9c";
+    const RETURN_REF = "stub-offer-2b81d4";
+    const rule = (category: string) => ({
+      rules: [{ category, maxPenaltyAmount: "40.00", isChargeable: true }],
+    });
+    const stored: StoredFareRules = {
+      loadedAt: now.toISOString(),
+      types: ["refunds"],
+      offers: [
+        { flightOfferId: RETURN_REF, fareRules: rule("REFUND") },
+        { flightOfferId: OUTBOUND_REF, fareRules: rule("REFUND") },
+        { flightOfferId: "stub-offer-elsewhere", fareRules: rule("CANCELLATION") },
+      ],
+    };
+    const segments = [OUTBOUND_REF, OUTBOUND_REF, RETURN_REF].map((amadeusFlightOfferId) => ({
+      amadeusFlightOfferId,
+    }));
+    const fareRules = (velexisSource: boolean | undefined, withSegments = true) =>
+      toBookingFareRules({
+        booking: { id: "bkg_01JA4CG3S8W1Z4C7F0H3L6P9T2", currency: "EUR" },
+        stored,
+        offers: [],
+        minorUnits: 2,
+        velexisSource,
+        ...(withSegments ? { segments } : {}),
+      });
+
+    it("[OBE-217 AC1] numbers each rule's offer as the segments do, an offer they do not name after them", () => {
+      const velexis = fareRules(true);
+      expect(velexis.rules.map((entry) => [entry.flightOfferId, entry.category])).toEqual([
+        ["2", "REFUND"],
+        ["1", "REFUND"],
+        ["3", "CANCELLATION"],
+      ]);
+      expect(velexis).not.toHaveProperty("amadeus");
+      const text = JSON.stringify(velexis);
+      for (const ref of [OUTBOUND_REF, RETURN_REF, "stub-offer-elsewhere"]) {
+        expect(text).not.toContain(ref);
+      }
+    });
+
+    it("[OBE-217 AC1] numbers the rules' own offers in their order when no segment is given, never their references", () => {
+      expect(fareRules(true, false).rules.map((entry) => entry.flightOfferId)).toEqual(["1", "2", "3"]);
+    });
+
+    it("[OBE-217 AC1] an own source's rules and amadeus member name the stored offer ids as before", () => {
+      for (const velexisSource of [false, undefined]) {
+        const own = fareRules(velexisSource);
+        expect(own.rules.map((entry) => entry.flightOfferId)).toEqual([
+          RETURN_REF,
+          OUTBOUND_REF,
+          "stub-offer-elsewhere",
+        ]);
+        expect(own.amadeus?.map((entry) => entry.flightOfferId)).toEqual([
+          RETURN_REF,
+          OUTBOUND_REF,
+          "stub-offer-elsewhere",
+        ]);
+      }
+    });
   });
 });
 
@@ -772,13 +845,49 @@ describe("toCustomerBooking record locators by source [OBE-154]", () => {
     flightOfferId: "1",
     isPrimary: false,
   };
+  // The booking's flight, of the offer its records name (OBE-217: a Velexis source's records answer its position).
+  const segment = {
+    id: "seg_01JA4CG3S8W1Z4C7F0H3L6P9T7",
+    amadeusFlightOfferId: "1",
+    amadeusSegmentId: "1",
+    itineraryIndex: 0,
+    segmentIndex: 0,
+    carrierCode: "AF",
+    flightNumber: "1001",
+    operatingCarrierCode: null,
+    aircraftCode: null,
+    departureIata: "CDG",
+    departureTerminal: null,
+    departureLocal: "2027-03-01T10:00:00",
+    departureAt: new Date("2027-03-01T09:00:00Z"),
+    arrivalIata: "NCE",
+    arrivalTerminal: null,
+    arrivalLocal: "2027-03-01T11:35:00",
+    arrivalAt: new Date("2027-03-01T10:35:00Z"),
+    durationMinutes: 95,
+    numberOfStops: 0,
+    cabin: "ECONOMY",
+    bookingClass: "Y",
+    fareBasis: null,
+    brandedFare: null,
+    includedCheckedBags: null,
+    status: "confirmed",
+    isFlown: false,
+  } satisfies BookingSegmentRow;
   const input = (
     scope: "customer" | "console",
     velexisSource: boolean | undefined,
     associatedRecords: CustomerBookingInput["children"]["associatedRecords"],
   ): CustomerBookingInput => ({
     booking,
-    children: { travelers: [], contacts: [], segments: [], tickets: [], remarks: [], associatedRecords },
+    children: {
+      travelers: [],
+      contacts: [],
+      segments: [segment],
+      tickets: [],
+      remarks: [],
+      associatedRecords,
+    },
     travelers: [],
     payments: [],
     policy: "issue_after_payment",
