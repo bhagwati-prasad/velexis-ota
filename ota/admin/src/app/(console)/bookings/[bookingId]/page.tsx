@@ -57,6 +57,7 @@ import {
 import { CancelDialog } from "@/app/(console)/bookings/[bookingId]/cancel-dialog";
 import { IssueDialog } from "@/app/(console)/bookings/[bookingId]/issue-dialog";
 import { NoteForm } from "@/app/(console)/bookings/[bookingId]/note-form";
+import { ORDER_TAB } from "@/app/(console)/bookings/[bookingId]/order-tab";
 import {
   BookingEditPanel,
   ResyncForm,
@@ -507,7 +508,7 @@ export default async function BookingPage({
       ? await loadPayments(request.console, booking, can(staff, PAYMENTS_PERMISSION), here)
       : undefined;
   // Never for an OTA without the Amadeus tools: `tabOf` gave it the overview.
-  const order = tab === "amadeus-order" ? await loadOrder(request.console, booking, here) : undefined;
+  const order = tab === ORDER_TAB.id ? await loadOrder(request.console, booking, here) : undefined;
   const timeZone = staff.tenant.timeZone;
   return (
     <BookingDetail

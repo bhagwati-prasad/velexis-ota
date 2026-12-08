@@ -381,7 +381,7 @@ describe("issueTickets", () => {
       ],
       [
         apiError("SUPPLIER_TIMEOUT", 504, {}, { "Retry-After": "60" }),
-        { code: "SUPPLIER_TIMEOUT", message: "Amadeus did not answer. Resync before retrying." },
+        { code: "SUPPLIER_TIMEOUT", message: "The supplier did not answer. Resync before retrying." },
       ],
       [
         apiError("ALREADY_ISSUED", 409, { details: { status: "ticketed" } }),
@@ -655,7 +655,7 @@ describe("patchBooking", () => {
       }),
     );
 
-    expect(state).toEqual({ ok: true, message: "Saved to the Amadeus order." });
+    expect(state).toEqual({ ok: true, message: "Saved to the order." });
     const request = only(PATCH);
     expect(request.method).toBe("PATCH");
     expect(request.url.pathname).toBe(`/v1/console/bookings/${BOOKING_ID}`);
@@ -1047,7 +1047,7 @@ describe("resyncBooking", () => {
 
     expect(state).toEqual({
       ok: true,
-      message: "Synchronised with Amadeus: 2 changes.",
+      message: "Synchronised with the supplier: 2 changes.",
       changes: [
         {
           path: "/itineraries/0/segments/0/departure/at",
@@ -1446,9 +1446,9 @@ describe("closeBookingReview", () => {
     );
     expect(none).toMatchObject({
       code: "NOT_FOUND",
-      message: "Amadeus has no order with this record locator. Check it in the queuing office.",
+      message: "The supplier has no order with this record locator. Check it in the queuing office.",
       fieldErrors: {
-        recordLocator: "Amadeus has no order with this record locator. Check it in the queuing office.",
+        recordLocator: "The supplier has no order with this record locator. Check it in the queuing office.",
       },
     });
     // Amadeus answered 200 without an order: the API's 404 carries the same mark, with the status Amadeus gave
@@ -1458,9 +1458,9 @@ describe("closeBookingReview", () => {
     );
     expect(empty).toMatchObject({
       code: "NOT_FOUND",
-      message: "Amadeus has no order with this record locator. Check it in the queuing office.",
+      message: "The supplier has no order with this record locator. Check it in the queuing office.",
       fieldErrors: {
-        recordLocator: "Amadeus has no order with this record locator. Check it in the queuing office.",
+        recordLocator: "The supplier has no order with this record locator. Check it in the queuing office.",
       },
     });
     // OBE-151: a source Velexis supplies answers the same 404 with the neutral reason and without error.supplier, and
@@ -1468,9 +1468,9 @@ describe("closeBookingReview", () => {
     const neutral = await at(() => apiError("NOT_FOUND", 404, { details: { reason: "order_not_found" } }));
     expect(neutral).toMatchObject({
       code: "NOT_FOUND",
-      message: "Amadeus has no order with this record locator. Check it in the queuing office.",
+      message: "The supplier has no order with this record locator. Check it in the queuing office.",
       fieldErrors: {
-        recordLocator: "Amadeus has no order with this record locator. Check it in the queuing office.",
+        recordLocator: "The supplier has no order with this record locator. Check it in the queuing office.",
       },
     });
     // A booking the environment does not have is no record locator's fault.

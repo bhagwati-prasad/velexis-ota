@@ -153,7 +153,7 @@ const STRINGS = Object.freeze({
   notRefundable: "This payment cannot be refunded in its current state. Reload the page.",
   notCapturable: "This payment can no longer be captured in its current state. Reload the page.",
   cancelRejected:
-    "Amadeus refused the cancellation: the tickets can no longer be voided. Cancel and refund with the airline.",
+    "The supplier refused the cancellation: the tickets can no longer be voided. Cancel and refund with the airline.",
   // The page showed a release or void, the API found a request to the airline after its refresh (FIX-W37-OTA).
   refundNotAvailable:
     "A ticket was issued before today (or at an unknown time), so this cancellation is a request to the airline: the " +
@@ -170,12 +170,12 @@ const STRINGS = Object.freeze({
       ? `This order is already booking ${reference}: it cannot close this review. Check the record locator.`
       : "This order is already a booking of this OTA: it cannot close this review. Check the record locator.";
   },
-  orderNotFound: "Amadeus has no order with this record locator. Check it in the queuing office.",
+  orderNotFound: "The supplier has no order with this record locator. Check it in the queuing office.",
   officeNotAllowed: "This order belongs to an office outside this OTA's offices. Check the record locator.",
   orderNotRecordable:
     "The order carries this booking's remark but cannot be recorded on it. Contact Velexis support with the request id.",
   // Successes
-  patched: "Saved to the Amadeus order.",
+  patched: "Saved to the order.",
   issued: "Tickets issued.",
   issueRecorded: (status: string) =>
     `The issuance was recorded: ticketing is now ${status.replaceAll("_", " ")}.`,
@@ -185,8 +185,8 @@ const STRINGS = Object.freeze({
   cancelPending: "Cancellation requested from the airline: the booking is not cancelled yet.",
   resynced: (count: number) =>
     count === 0
-      ? "Synchronised with Amadeus: nothing changed."
-      : `Synchronised with Amadeus: ${count} change${count === 1 ? "" : "s"}.`,
+      ? "Synchronised with the supplier: nothing changed."
+      : `Synchronised with the supplier: ${count} change${count === 1 ? "" : "s"}.`,
   noteAdded: "Note added.",
   captured: (amount: string) => `Captured ${amount}.`,
   refundRequested: (amount: string) => `Refund of ${amount} requested: Stripe completes it.`,

@@ -1,9 +1,11 @@
 // Errors of the OTA API as the OTA admin shows them (README §10, routes.md §1, conventions §3 and §6): the code of a
 // `VelexisError` becomes a message in the admin's own words, the API's `fieldErrors` (JSON pointers into the
 // request) become messages per form field, and the request id stays beside the message so staff can quote it. The
-// error envelope's own `message`, stacks and supplier payloads are never shown from here. A field error keeps the
-// API's field message when it has one: the backend builds it from the schema, never from the rejected value
-// (conventions §6); without one the field gets a message by its code.
+// error envelope's own `message`, stacks and supplier payloads are never shown from here. No message names a supplier
+// (OAD-025; multi-supplier plan §4.7): the supplier codes say "the supplier", for an OTA on Velexis supply and one with
+// its own connection alike, since one message serves every page. A field error keeps the API's field message when it
+// has one: the backend builds it from the schema, never from the rejected value (conventions §6); without one the field
+// gets a message by its code.
 //
 // No server-only import and no SDK runtime import (OADR-0018 point 1): `error.tsx` boundaries and forms, which are
 // client components, use this module too. An error is recognised by its shape, which the SDK's `VelexisError`
@@ -68,19 +70,21 @@ export const ERROR_MESSAGES: Readonly<Partial<Record<KnownErrorCode, string>>> =
   PAYMENT_REQUIRED: "This booking is not paid yet.",
   PAYMENT_DECLINED: "The payment was declined.",
   UNPROCESSABLE: "The request could not be processed with these values.",
-  TRAVELER_DATA_INVALID: "Amadeus refused the traveller details. Check names, dates of birth and documents.",
-  CONTACT_DATA_INVALID: "Amadeus refused the contact details. Check the e-mail address and the phone number.",
+  TRAVELER_DATA_INVALID:
+    "The supplier refused the traveller details. Check names, dates of birth and documents.",
+  CONTACT_DATA_INVALID:
+    "The supplier refused the contact details. Check the e-mail address and the phone number.",
   ACCOUNT_LOCKED: "This account is locked for a few minutes after too many attempts.",
-  SUPPLIER_NOT_CONFIGURED: "No Amadeus connection is active for this environment. Set it up in the portal.",
+  SUPPLIER_NOT_CONFIGURED: "No supplier connection is active for this environment. Set it up in the portal.",
   RATE_LIMITED: "Too many requests. Try again in a moment.",
   INTERNAL_ERROR:
     "The OTA API had an unexpected problem. Try again, and quote the request id if it persists.",
-  SUPPLIER_ERROR: "Amadeus answered with an error.",
-  TICKETING_FAILED: "Amadeus could not issue the tickets.",
+  SUPPLIER_ERROR: "The supplier answered with an error.",
+  TICKETING_FAILED: "The supplier could not issue the tickets.",
   SERVICE_UNAVAILABLE: "The OTA API is unavailable right now. Try again in a moment.",
-  SUPPLIER_UNAVAILABLE: "Amadeus is unavailable right now. Try again in a moment.",
-  SUPPLIER_TIMEOUT: "Amadeus did not answer. Resync before retrying.",
-  SUPPLIER_REJECTED: "Amadeus refused the request.",
+  SUPPLIER_UNAVAILABLE: "The supplier is unavailable right now. Try again in a moment.",
+  SUPPLIER_TIMEOUT: "The supplier did not answer. Resync before retrying.",
+  SUPPLIER_REJECTED: "The supplier refused the request.",
   REFRESH_TOKEN_INVALID: "Your console session has ended. Open the console again from the portal.",
   REFRESH_TOKEN_REUSED: "Your console session has ended. Open the console again from the portal.",
   PORTAL_TOKEN_INVALID:
@@ -89,8 +93,8 @@ export const ERROR_MESSAGES: Readonly<Partial<Record<KnownErrorCode, string>>> =
   STAFF_MFA_REQUIRED: "Two-factor authentication is required to open the console.",
   MFA_REQUIRED:
     "This OTA is live: turn on two-factor authentication in the portal first, then open the console again.",
-  OFFICE_NOT_ALLOWED: "This Amadeus office is not one of this OTA's offices.",
-  ORDER_ALREADY_IMPORTED: "This Amadeus order is already imported.",
+  OFFICE_NOT_ALLOWED: "This office is not one of this OTA's offices.",
+  ORDER_ALREADY_IMPORTED: "This order is already imported.",
   NOT_IMPLEMENTED: "This function is not available yet.",
   ENVIRONMENT_NOT_ALLOWED: "Live is not available for this OTA or role.",
   TEMPLATE_INVALID: "The template does not compile. Check the highlighted parts.",

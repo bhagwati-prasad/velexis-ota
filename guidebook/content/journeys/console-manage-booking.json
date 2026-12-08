@@ -69,7 +69,7 @@
       "title": "Cancel a booking ticketed today (void)",
       "url": "http://localhost:3002/bookings/bkg_…",
       "actions": "Open another airline-card booking ticketed today → **Cancel the booking**. Read the dialog; choose **Reason category** \"The customer asked\" and write a reason; keep \"E-mail the cancellation to the traveller\"; press **Cancel the booking**.",
-      "expect": "The dialog says \"The tickets were issued today: Amadeus voids them while the void window is open (until midnight, the OTA's time).\" and offers only *No refund from the console* (the void reverses the airline's charge; airline cards are never refunded through Stripe). After confirming: \"Booking cancelled.\" and status Cancelled; the traveller gets the cancellation e-mail.",
+      "expect": "The dialog says \"The tickets were issued today: the supplier voids them while the void window is open (until midnight, the OTA's time).\" and offers only *No refund from the console* (the void reverses the airline's charge; airline cards are never refunded through Stripe). After confirming: \"Booking cancelled.\" and status Cancelled; the traveller gets the cancellation e-mail.",
       "data": "`bookings.status = cancelled`, `cancelled_by = staff`, `cancel_reason` = `customer_request: <reason>`; `payment_events` has `airline.void_expected`; no `refunds` row; `staff_actions` `booking.cancel`.",
       "code": [
         "ota/admin/src/app/(console)/bookings/[bookingId]/cancel-dialog.tsx",

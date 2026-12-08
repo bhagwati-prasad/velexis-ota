@@ -91,7 +91,7 @@ er-settings
 | `t:<tenantId>:<env>:pages:<locale>` | Content page caches, deleted by every page change |
 | `rl:<throttler>:<tracker>` | Console rate limit `ota_console`: 600 requests a minute per principal (the staff session or the key) |
 
-The 10 s throttle of **Sync from Amadeus** and **Resync** is not a Redis key: the API compares the booking's last
+The 10 s throttle of **Sync from the supplier** and **Resync** is not a Redis key: the API compares the booking's last
 sync time in PostgreSQL (`CONSOLE_REFRESH_THROTTLE_MS` of `repo:ota/backend/src/console/console-bookings.mapper.ts`).
 
 **Queues** (BullMQ on the OTA worker, triggered indirectly): `ota-payments` (`refund.submit`, `payment.void`,

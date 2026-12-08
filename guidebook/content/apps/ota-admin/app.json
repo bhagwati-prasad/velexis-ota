@@ -388,7 +388,7 @@
       "method": "POST",
       "path": "/v1/console/bookings/{bookingId}/resync",
       "operationId": "consoleResyncBooking",
-      "purpose": "Called: Resync from Amadeus"
+      "purpose": "Called: Resync from the supplier"
     },
     {
       "method": "POST",

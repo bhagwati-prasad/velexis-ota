@@ -1,4 +1,4 @@
-// The portal's pages of this OTA (README §5 `/portal`, routes.md §11, OAD-012): API keys, domains, Amadeus, payments
+// The portal's pages of this OTA (README §5 `/portal`, routes.md §11, OAD-012): API keys, domains, suppliers, payments
 // and Stripe, team, billing, go-live and the OTA's settings belong to the platform, so the admin only links to them.
 // A link is built from two values and nothing else: the configured `PUBLIC_PORTAL_URL` and the id of the staff
 // session's OTA (`console.auth.me` → `tenant.id`), as `${PUBLIC_PORTAL_URL}/otas/<tenantId>/<area>` (the portal's
@@ -44,10 +44,12 @@ export const PORTAL_AREAS: readonly PortalArea[] = Object.freeze([
     description: "The storefront's Velexis address and the custom domains with their DNS records.",
   },
   {
-    id: "amadeus",
-    path: "amadeus",
-    label: "Amadeus",
-    description: "The Amadeus connection of each environment, the office settings and live access.",
+    // The portal's Suppliers page (PFE-032; PADR-0020 item 11), whose old `amadeus` path redirects to it; this entry
+    // links it since OAD-025.
+    id: "suppliers",
+    path: "suppliers",
+    label: "Suppliers",
+    description: "Where the storefront's flights come from in each environment, and live access.",
   },
   {
     id: "payments",
