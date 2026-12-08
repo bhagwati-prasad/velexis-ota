@@ -417,6 +417,15 @@ export class AmadeusClient {
     return this.resolver.tenantOffices(tenantId, environment);
   }
 
+  /**
+   * The tenant's connection as a new order is placed with it (`ConnectionResolver.resolve` with no order office and
+   * the default need, as the booking orchestration resolved it before OBE-128): what the claim stores before Flight
+   * Create Orders (create-order-call.ts, `placement`). Its `424` and `503` as the resolver throws them.
+   */
+  connectionOf(tenantId: string, environment: AmadeusEnvironment): Promise<ResolvedAmadeusConnection> {
+    return this.resolver.resolve(tenantId, environment);
+  }
+
   // ---- Shopping ------------------------------------------------------------------------------------------------------
 
   /** Flight Offers Search, POST (`X-HTTP-Method-Override: GET`). */

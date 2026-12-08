@@ -2,10 +2,12 @@
 // keeps today's `createFailureKind` unchanged"; OADR-0003 points 7 and 9). Two classifications of a failed call, moved
 // here unchanged from the business code, so that the adapter classifies its own failures (plan §4.1, plan key E3-13):
 //   - `createFailureKind`, with the two sets it reads, from bookings/booking-orchestrator.service.ts: how a Flight
-//     Create Orders call failed (`rejected`, `not_sent`, `unknown`), which the orchestrator still asks for its own call
-//     and re-exports, with its type, for the business files that read it (booking-changes.service.ts,
-//     console/console-booking-actions.service.ts) until the task that takes the orchestrator's last adapter import
-//     away (OBE-128, OBE-130 or OBE-132; X-060's list in eslint.config.mjs);
+//     Create Orders call failed (`rejected`, `not_sent`, `unknown`), which the adapter's Create order call
+//     (create-order-call.ts) reads into the outcomes of the interface since OBE-128 (2026-12-07; until then the
+//     orchestrator asked it for its own call); the orchestrator keeps its import and re-exports it, with its type, for
+//     the business files that read it (booking-changes.service.ts, console/console-booking-actions.service.ts) until
+//     the task that takes the orchestrator's last adapter import away (OBE-130 or OBE-132; X-060's list in
+//     eslint.config.mjs);
 //   - `deleteFailureOf` and `DeleteOutcome`, from bookings/cancellation.service.ts: how a Flight Order Management DELETE
 //     ended, which the adapter's Cancel or release call (cancel-order-call.ts) reads into the outcomes of the interface.
 // Like every file of the folder it imports no business module (X-060 step 2): only `@velexis/errors` and the folder's

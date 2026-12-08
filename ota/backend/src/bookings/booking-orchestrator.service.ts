@@ -11,7 +11,8 @@
 //      it is `pending`, `504 SUPPLIER_TIMEOUT` with the same details (the order may exist: never a second Flight Create
 //      Orders); `410 CHECKOUT_EXPIRED`; travellers and contacts against the requirements (`422 CHECKOUT_INCOMPLETE`);
 //      the payment (`paymentId`, else the checkout's active one; an airline-card payment is `422 UNPROCESSABLE`,
-//      `details.reason = use_airline_card_completion`). The tenant's Amadeus connection is resolved (`424`). The
+//      `details.reason = use_airline_card_completion`). The source's placement is asked (`424`; since OBE-128 through
+//      the engine: for Amadeus the tenant's connection and offices). The
 //      PaymentIntent is read again from Stripe: `requires_capture` for exactly the checkout total (`409
 //      PAYMENT_AMOUNT_MISMATCH` otherwise); not confirmed yet `402 PAYMENT_REQUIRED`, declined `402 PAYMENT_DECLINED`.
 //      A total above `expectedTotal` is `409 PRICE_CHANGED` (nothing claimed, nothing voided).
@@ -33,7 +34,8 @@
 //      `pending` and undecided (else nothing is sent), and it records what is sent: `issue_requested` and, after an
 //      accepted re-price, the priced offer sent with its amounts, so that a process that dies after the send leaves a
 //      booking whose reconciliation captures the re-priced total (the checkout moves only once the order may exist).
-//      Then Flight Create Orders (order-request.builder.ts). Its outcomes (`createFailureKind`):
+//      Then Create order through the engine (since OBE-128; for Amadeus Flight Create Orders, the adapter's
+//      create-order-call.ts). Its outcomes (the adapter's; for Amadeus `createFailureKind`):
 //        - rejected (Amadeus answered a `4xx` business refusal: sold out, data, price, ticketing): the authorisation
 //          is voided, the booking `failed` (`checkout_id` cleared, so the checkout stays open and can be completed
 //          again with a new payment), and `409 SOLD_OUT`, `409 PRICE_CHANGED`, `422 TRAVELER_DATA_INVALID`,
@@ -144,6 +146,28 @@
 // marked (`supplierWarnings`) and left out of the answer when OBE-148's helper, asked outside any transaction, says the
 // booking's source is Velexis's (`answeredWarnings`); Velexis's own warnings stay. Proposed (lead), made after the
 // owner's go for wave 80 and named in the wave's report, where the owner may change it: the marking and its names.
+// 2026-12-07 (OBE-128; multi-supplier plan §4.1, the row "Create order", plan key E3-05; OADR-0003 point 9): step 2's
+// order goes through the ingestion engine. Before the claim, `SupplyEngine.orderPlacement`, routed by the priced
+// offer's row, gives the source's placement (for Amadeus the tenant's connection and offices, resolved by the adapter as
+// this file resolved them), which the claim stores; this file no longer takes the connection resolver. After the
+// claim, `SupplyEngine.createOrder`, routed by the booking's row, sends the order the Amadeus adapter builds
+// (create-order-request.ts, the builder moved there) with the confirmed offers, travellers, contacts, remarks,
+// reference, queue, the offices the claim stored and the issue flag. This file knows the outcomes only:
+//   - `created`: the neutral order the adapter read and redacted, recorded with the call's `supplier_requests` id;
+//   - `rejected`, `not_sent` and `unknown`: the paths of step 2 above, unchanged (OADR-0003 point 9), each with the
+//     adapter's error; an `unknown` answer that could not be read is `create_order_unreadable` as before, and an error
+//     the engine throws (a request that cannot be built, an unknown source) is `not_sent`, as a request that never left;
+//   - the engine's pre-action point may refuse the order, and a failing hook fails it closed: both answer `not_sent`.
+// The airline card is the Amadeus adapter's extension (`sendWithAirlineCard`): this file hands the SensitiveCard to the
+// engine and never reads it; the adapter alone builds the body with the card and the redacted copy for
+// `supplier_requests`. The unknown outcome of a source the reconciliation does not look for (RECONCILE_SUPPLIERS of
+// reconcile.service.ts: Amadeus alone) writes no `reconcile_until`, which the CHECK `bookings_supplier_fence_ck` refuses
+// on such a booking, and queues no `booking.reconcile`: the booking stays pending, nothing is voided, and its event
+// says it is not looked for automatically. Every API answer is unchanged. `createFailureKind` stays imported here only
+// for its re-export. Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the
+// owner may change it: the placement asked once before the claim, the offices read from the claimed booking, an error
+// the engine throws as `not_sent`, and the unknown outcome of a source without reconciliation (no window, no job, its
+// event's `reconcileUntil: null` and summary).
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -153,13 +177,8 @@ import { AppError, toErrorEnvelope } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import type { JobsOptions, Queue } from "bullmq";
 import { PinoLogger } from "nestjs-pino";
-import { AmadeusClient, type AmadeusResponse } from "../supply/adapters/amadeus/amadeus.client";
+import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import { bookingOrderOffice, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
-import {
-  ConnectionResolver,
-  type ResolvedAmadeusConnection,
-} from "../supply/adapters/amadeus/connection-resolver";
-import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
 import { createFailureKind, type CreateFailureKind } from "../supply/adapters/amadeus/order-failures";
 import {
   extraNets,
@@ -220,7 +239,14 @@ import {
   type ServicesPricing,
 } from "../shopping/priced-offers.service";
 import { SupplyEngine, type ExtrasPriceAnswer } from "../supply/engine";
-import type { ExtrasPriceQuery } from "../supply/interface";
+import type {
+  CreateOrderCallResult,
+  CreateOrderQuery,
+  ExtrasPriceQuery,
+  NeutralOrder,
+  OrderPlacement,
+  SupplyCallContext,
+} from "../supply/interface";
 import { CallerContext } from "../tenancy/caller-resolver";
 import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
@@ -253,8 +279,6 @@ import {
   type Warning,
 } from "./order-recorder";
 import {
-  amadeusOfferIdsOf,
-  buildCreateOrderRequest,
   buildIssueRequest,
   issueAtCreate,
   pricingTravelersOf,
@@ -266,6 +290,7 @@ import {
   AIRLINE_CARD_NOT_TICKETED,
   CAPTURE_RETRY_DELAY_MS,
   mustCaptureOrder,
+  RECONCILE_SUPPLIERS,
   RECONCILE_WINDOW_MS,
   reconcileJob,
   ReconcileRepository,
@@ -340,9 +365,6 @@ interface AirlineCardSend {
 
 /** The warning of an airline-card order that came back without every ticket (`201`, OADR-0004). */
 export const TICKETING_MANUAL_REVIEW_WARNING = "TICKETING_MANUAL_REVIEW";
-
-/** `paymentOperationContext` of the airline card (no 3-D Secure in the MVP, ADR-0011 (B)). */
-const AIRLINE_CARD_OPERATION_CONTEXT = Object.freeze({ interactionCondition: "ECOMMERCE" });
 
 /** The statuses of an airline-card payment that a completion may send the card for. */
 const AIRLINE_CARD_PAYABLE: ReadonlySet<string> = new Set(["requires_payment_method", "failed"]);
@@ -615,7 +637,9 @@ export function notSentAnswer(error: unknown): unknown {
 // console/console-booking-actions.service.ts) and this file's tests. The re-export is removed with this file's last
 // adapter import, by whichever of OBE-128, OBE-130 and OBE-132 takes it away (X-060's list in eslint.config.mjs).
 // Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change
-// it. 2026-12-01: accepted with the owner's go for wave 78.
+// it. 2026-12-01: accepted with the owner's go for wave 78. 2026-12-07 (OBE-128): this file no longer calls it (the
+// adapter's Create order call classifies its own failures, create-order-call.ts); the import stays for this re-export
+// until OBE-130 or OBE-132 takes this file's last adapter import away.
 export { createFailureKind, type CreateFailureKind };
 
 /** True for an airline-card payment (`payments.method = airline_card`): the airline charges it (OADR-0004). */
@@ -623,53 +647,10 @@ export function isAirlineCard(payment: Pick<PaymentRow, "method">): boolean {
   return payment.method === AIRLINE_CARD_METHOD;
 }
 
-/** The `formOfPayments` entry of the airline card for the offers (`creditCard`, Amadeus CreditCard). */
-function creditCardFormOfPayment(creditCard: object, flightOfferIds: readonly string[]): JsonObject[] {
-  return [
-    {
-      creditCard: {
-        ...creditCard,
-        flightOfferIds: [...flightOfferIds],
-        paymentOperationContext: { ...AIRLINE_CARD_OPERATION_CONTEXT },
-      },
-    },
-  ];
-}
-
-/**
- * The Flight Create Orders body of an airline-card booking (OBE-051): the builder's body with `formOfPayments`
- * replaced by the card for the offers. `card.toAmadeusCreditCard()` is read here and nowhere else; the body is handed
- * to the Amadeus client and dropped after the call.
- */
-export function airlineCardOrderBody(
-  body: { readonly data: JsonObject },
-  card: SensitiveCard,
-  flightOfferIds: readonly string[],
-): { readonly data: JsonObject } {
-  return {
-    data: {
-      ...body.data,
-      formOfPayments: creditCardFormOfPayment(card.toAmadeusCreditCard(), flightOfferIds),
-    },
-  };
-}
-
-/**
- * The copy of an airline-card order body that `supplier_requests` keeps (OADR-0004 point 2): the card's brand and last
- * 4 digits; no holder, no expiry and no security code (FIX-W29-SECURITY). Built before the call.
- */
-export function redactedAirlineCardOrderBody(
-  body: { readonly data: JsonObject },
-  card: SensitiveCard,
-  flightOfferIds: readonly string[],
-): { readonly data: JsonObject } {
-  return {
-    data: {
-      ...body.data,
-      formOfPayments: creditCardFormOfPayment(card.toRedactedCreditCard(), flightOfferIds),
-    },
-  };
-}
+// The airline card's Flight Create Orders bodies (`airlineCardOrderBody`, `redactedAirlineCardOrderBody`, OBE-051 and
+// FIX-W29-SECURITY) moved, unchanged, into the Amadeus adapter's Create order call with their tests
+// (src/supply/adapters/amadeus/create-order-call.ts; OBE-128 step 6): the adapter's airline-card extension is the only
+// reader of the full card, and this file hands the SensitiveCard to the engine without reading it.
 
 /** The answer to a card the airline declined (Amadeus 1304): `402 PAYMENT_DECLINED`, the supplier issue for console. */
 export function airlineCardDeclined(error: AppError): AppError {
@@ -715,7 +696,6 @@ export class BookingOrchestrator {
     private readonly recorder: OrderRecorder,
     private readonly pricedOffers: PricedOffersService,
     private readonly amadeus: AmadeusClient,
-    private readonly connections: ConnectionResolver,
     private readonly engine: SupplyEngine,
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
     private readonly staffRecipients: StaffRecipients,
@@ -794,31 +774,28 @@ export class BookingOrchestrator {
     let claimed:
       | { readonly prepared: Prepared; readonly claim: Claimed; readonly state: GatewayState | undefined }
       | undefined;
-    let connection: ResolvedAmadeusConnection | undefined;
+    let placement: OrderPlacement | undefined;
     for (let attempt = 1; attempt <= CLAIM_ATTEMPTS && claimed === undefined; attempt += 1) {
       const prepared = await this.tx.run((trx) => this.prepare(trx, tenant, request));
-      connection ??= await this.connections.resolve(tenant.tenantId, tenant.environment);
+      // Where the priced offer's source places the order (OBE-128): the adapter's placement through the engine, routed
+      // by the priced offer's row (for Amadeus the tenant's connection and offices; `424` without one).
+      placement ??= await this.engine.orderPlacement(this.supplyContext(tenant), {
+        supplier: prepared.priced.row.supplier,
+        supplyId: prepared.priced.row.supplyId ?? null,
+      });
       const state = await admit(prepared);
-      const claim = await this.claim(tenant, prepared, state, connection);
+      const claim = await this.claim(tenant, prepared, state, placement);
       if (claim !== undefined) {
         claimed = { prepared, claim, state };
       }
     }
-    if (claimed === undefined || connection === undefined) {
+    if (claimed === undefined || placement === undefined) {
       // CONFLICT is not one of the operation's codes; a 503 releases the Idempotency-Key, so the same call can retry.
       throw new AppError("SERVICE_UNAVAILABLE", {
         message: "The checkout changed while it was completed; try again.",
       });
     }
-    return await this.afterClaim(
-      tenant,
-      ctx,
-      connection,
-      claimed.prepared,
-      claimed.claim,
-      claimed.state,
-      request,
-    );
+    return await this.afterClaim(tenant, ctx, claimed.prepared, claimed.claim, claimed.state, request);
   }
 
   // ---- Step 0: read ------------------------------------------------------------------------------------------------
@@ -1039,11 +1016,11 @@ export class BookingOrchestrator {
     tenant: RequestTenant,
     prepared: Prepared,
     state: GatewayState | undefined,
-    connection: ResolvedAmadeusConnection,
+    placement: OrderPlacement,
   ): Promise<Claimed | undefined> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.tx.run((trx) => this.claimIn(trx, tenant, prepared, state, connection));
+        return await this.tx.run((trx) => this.claimIn(trx, tenant, prepared, state, placement));
       } catch (error) {
         if (isUniqueViolation(error, REFERENCE_UNIQUE) && attempt < 3) {
           continue;
@@ -1064,7 +1041,7 @@ export class BookingOrchestrator {
     tenant: RequestTenant,
     prepared: Prepared,
     state: GatewayState | undefined,
-    connection: ResolvedAmadeusConnection,
+    placement: OrderPlacement,
   ): Promise<Claimed | undefined> {
     const now = this.clock.now();
     const checkout = await this.checkouts.checkout(trx, prepared.checkout.id, true);
@@ -1163,9 +1140,10 @@ export class BookingOrchestrator {
       priced_offer_id: priced.row.id,
       created_by_staff_id: prepared.createdByStaffId,
       status: "pending",
-      supplier_connection_id: connection.connectionId,
-      queuing_office_id: connection.offices.queuing,
-      owner_office_id: connection.offices.owner,
+      // Where the source places the order (OBE-128): the adapter's placement, `null` where the source has none.
+      supplier_connection_id: placement.connectionId,
+      queuing_office_id: placement.queuingOfficeId,
+      owner_office_id: placement.ownerOfficeId,
       last_ticketing_date: priced.row.lastTicketingDate,
       // The airline card is always sent with issue=true (the card is used once, OADR-0004).
       issue_requested:
@@ -1231,7 +1209,6 @@ export class BookingOrchestrator {
   private async afterClaim(
     tenant: RequestTenant,
     ctx: GatewayContext,
-    connection: ResolvedAmadeusConnection,
     prepared: Prepared,
     claim: Claimed,
     state: GatewayState | undefined,
@@ -1257,10 +1234,11 @@ export class BookingOrchestrator {
       throw error;
     }
 
-    const flightOffers = confirmedPayloadsOf(priced);
+    const confirmed = confirmedOffersOf(priced);
     // The airline card is used once: the order is issued at its creation (OADR-0004).
     const issue =
-      input.airline !== undefined || issueAtCreate(prepared.policy, requiresInstantTicketing(flightOffers));
+      input.airline !== undefined ||
+      issueAtCreate(prepared.policy, requiresInstantTicketing(confirmed.map((entry) => entry.payload)));
     if (input.airline !== undefined) {
       // The limits once more, right before the card is sent (see the file header, step 2): a refusal sends nothing.
       try {
@@ -1284,36 +1262,23 @@ export class BookingOrchestrator {
     if (decided !== undefined) {
       throw decided;
     }
-    let reply: AmadeusResponse<unknown>;
+    const sent = { priced, repriced, issue, airline: input.airline };
+    // Create order through the engine (OBE-128), routed by the booking's row to the source that priced its offer, with
+    // the offices the claim stored; the airline card goes to the adapter's extension alone (see the file header).
+    let created: CreateOrderCallResult;
     try {
-      const request = buildCreateOrderRequest({
-        flightOffers,
-        travelers: prepared.travelers.map(orderTravelerOf),
-        contacts: prepared.children.contacts,
-        remarks: prepared.children.remarks,
-        reference: booking.reference,
-        queue:
-          prepared.settings.bookingQueueNumber === null
-            ? null
-            : {
-                number: prepared.settings.bookingQueueNumber,
-                category: prepared.settings.bookingQueueCategory,
-              },
-        offices: connection.offices,
-        issue,
-      });
-      reply = await this.sendOrder(tenant, booking.id, request, flightOffers, input.airline?.card);
+      created = await this.engine.createOrder(
+        { ...this.supplyContext(tenant), bookingId: booking.id },
+        { supplier: booking.supplier, supplyId: booking.supplyId ?? null },
+        this.createOrderQuery(prepared, booking, confirmed, issue),
+        input.airline?.card,
+      );
     } catch (error) {
-      throw await this.afterCreateFailure(tenant, ctx, prepared, claim, error, {
-        priced,
-        repriced,
-        issue,
-        airline: input.airline,
-      });
+      // Nothing answered for the order (a request that cannot be built, an unknown source, a defect): not sent, as a
+      // request that never left (OADR-0003 point 9).
+      throw await this.afterCreateFailure(tenant, ctx, prepared, claim, "not_sent", error, sent);
     }
-    // An Amadeus answer: Amadeus until bookings carry their source (OBE-125).
-    const order = readCreatedOrder(reply.body, AMADEUS_SUPPLIER);
-    if (order === undefined) {
+    if (created.outcome === "unknown" && created.unreadable === true) {
       // The order exists (a 2xx) but its answer cannot be recorded: it is found again like a lost answer (OBE-043).
       this.logger.error({ bookingId: booking.id }, "bookings.create_order_unreadable");
       throw await this.unknownOutcome(tenant, prepared, claim, "create_order_unreadable", {
@@ -1321,6 +1286,11 @@ export class BookingOrchestrator {
         issue,
       });
     }
+    if (created.outcome !== "created") {
+      throw await this.afterCreateFailure(tenant, ctx, prepared, claim, created.outcome, created.error, sent);
+    }
+    // The neutral order, redacted by the adapter's step (OBE-127, OBE-128).
+    const { order } = created;
     warnings.push(...supplierWarnings(order.warnings));
 
     let velexisSource: boolean;
@@ -1349,8 +1319,7 @@ export class BookingOrchestrator {
           schema: tenant.schemaName,
           tenantKey: tenant.key,
           booking: current,
-          // The neutral order, redacted by the adapter's step (OBE-127).
-          order: neutralOrderOf(order),
+          order,
           travelers: prepared.travelers,
           contacts: prepared.children.contacts,
           remarks: prepared.children.remarks,
@@ -1360,7 +1329,7 @@ export class BookingOrchestrator {
           locale: prepared.locale,
           actor: tenant.actor,
           requestId: this.requestId(tenant),
-          supplierRequestId: reply.call.supplierRequestId,
+          supplierRequestId: created.call.supplierRequestId,
           now,
           velexisSource,
         });
@@ -1479,33 +1448,30 @@ export class BookingOrchestrator {
   }
 
   /**
-   * Sends Flight Create Orders. With the airline card (OBE-051), the copy for `supplier_requests` is built from the
-   * SensitiveCard first, then the body with the card's values, which is handed to the client alone and dropped once it
-   * answered (see the file header).
+   * The Create order query of a claimed booking (OBE-128): the priced offer's confirmed offers verbatim, in the order of
+   * its snapshot, the travellers (their documents decrypted, in memory only), contacts and special requests, the
+   * booking's reference, the tenant's booking queue, the offices the claim stored, and the issue flag.
    */
-  private async sendOrder(
-    tenant: RequestTenant,
-    bookingId: string,
-    request: ReturnType<typeof buildCreateOrderRequest>,
-    flightOffers: readonly unknown[],
-    card: SensitiveCard | undefined,
-  ): Promise<AmadeusResponse<unknown>> {
-    type Body = Parameters<AmadeusClient["createFlightOrders"]>[1]["body"];
-    const context = this.callContext(tenant, bookingId);
-    if (card === undefined) {
-      return await this.amadeus.createFlightOrders(context, {
-        body: request.body as unknown as Body,
-        query: request.query,
-      });
-    }
-    const offerIds = amadeusOfferIdsOf(flightOffers);
-    const redactedRequest = redactedAirlineCardOrderBody(request.body, card, offerIds);
-    // The body with the card is built in the call and referenced nowhere else: it ends with this call.
-    return await this.amadeus.createFlightOrders(
-      context,
-      { body: airlineCardOrderBody(request.body, card, offerIds) as unknown as Body, query: request.query },
-      { redactedRequest },
-    );
+  private createOrderQuery(
+    prepared: Prepared,
+    booking: BookingRow,
+    confirmed: ReadonlyArray<{ readonly payload: unknown; readonly parsed: ParsedOffer }>,
+    issue: boolean,
+  ): CreateOrderQuery {
+    return {
+      offers: confirmed.map(({ payload, parsed }) => ({ supplierOfferRef: parsed.supplierOfferRef, payload })),
+      travelers: prepared.travelers.map(orderTravelerOf),
+      contacts: prepared.children.contacts,
+      remarks: prepared.children.remarks,
+      reference: booking.reference,
+      queue:
+        prepared.settings.bookingQueueNumber === null
+          ? null
+          : { number: prepared.settings.bookingQueueNumber, category: prepared.settings.bookingQueueCategory },
+      queuingOfficeId: booking.queuingOfficeId,
+      ownerOfficeId: booking.ownerOfficeId,
+      issue,
+    };
   }
 
   // ---- Step 2: re-price --------------------------------------------------------------------------------------------
@@ -1961,12 +1927,17 @@ export class BookingOrchestrator {
 
   // ---- Step 2: failures --------------------------------------------------------------------------------------------
 
-  /** The answer after Flight Create Orders failed (see the file header). */
+  /**
+   * The answer after Create order failed (see the file header): `kind` is the outcome the source's adapter gave
+   * (OBE-128; until then this file classified the client's error with `createFailureKind`), `not_sent` for an error the
+   * engine threw.
+   */
   private async afterCreateFailure(
     tenant: RequestTenant,
     ctx: GatewayContext,
     prepared: Prepared,
     claim: Claimed,
+    kind: Exclude<CreateOrderCallResult["outcome"], "created">,
     error: unknown,
     sent: {
       readonly priced: CheckoutPricedOffer;
@@ -1976,7 +1947,6 @@ export class BookingOrchestrator {
     },
   ): Promise<unknown> {
     const { priced, airline } = sent;
-    const kind = createFailureKind(error);
     const code = error instanceof AppError ? error.code : "INTERNAL_ERROR";
     this.logger.warn(
       { bookingId: claim.booking.id, code, outcome: kind },
@@ -2053,9 +2023,13 @@ export class BookingOrchestrator {
           await this.moveToPricedOffer(trx, prepared, booking.id, sent.repriced, now);
         }
         const started = booking.createOrderStartedAt ?? now;
-        const until = new Date(started.getTime() + RECONCILE_WINDOW_MS);
+        // Only a source the reconciliation looks for gets its window and job (OBE-128): the CHECK
+        // `bookings_supplier_fence_ck` refuses `reconcile_until` on any other source's booking, which stays pending.
+        const until = RECONCILE_SUPPLIERS.includes(booking.supplier)
+          ? new Date(started.getTime() + RECONCILE_WINDOW_MS)
+          : null;
         await this.repository.updateBooking(trx, booking.id, {
-          reconcile_until: until,
+          ...(until === null ? {} : { reconcile_until: until }),
           issue_requested: sent.issue,
           updated_at: now,
         });
@@ -2064,14 +2038,19 @@ export class BookingOrchestrator {
           actor: eventActorOf(tenant.actor),
           statusFrom: "pending",
           statusTo: "pending",
-          summary: `The supplier did not confirm booking ${booking.reference}; the order is looked for until ${until.toISOString()}.`,
-          data: { checkoutId: prepared.checkout.id, reason, reconcileUntil: until.toISOString() },
+          summary:
+            until === null
+              ? `The supplier did not confirm booking ${booking.reference}; its source is not looked for automatically.`
+              : `The supplier did not confirm booking ${booking.reference}; the order is looked for until ${until.toISOString()}.`,
+          data: { checkoutId: prepared.checkout.id, reason, reconcileUntil: until?.toISOString() ?? null },
           visibleToCustomer: false,
           requestId: this.requestId(tenant),
           now,
         });
-        const job = reconcileJob(tenant.tenantId, booking.id, "first");
-        afterCommit(trx, () => this.enqueue(tenant, this.bookingsQueue, job.name, job.data, job.opts));
+        if (until !== null) {
+          const job = reconcileJob(tenant.tenantId, booking.id, "first");
+          afterCommit(trx, () => this.enqueue(tenant, this.bookingsQueue, job.name, job.data, job.opts));
+        }
         return booking;
       });
     } catch (error) {
@@ -2395,7 +2374,7 @@ export class BookingOrchestrator {
   private async issue(
     tenant: RequestTenant,
     claimed: BookingRow,
-    order: CreatedOrder,
+    order: NeutralOrder,
     warnings: Warning[],
     velexisSource: boolean,
   ): Promise<void> {
@@ -2437,7 +2416,7 @@ export class BookingOrchestrator {
       const reply = await this.amadeus.issueFlightOrder(
         this.callContext(tenant, started.id, bookingOrderOffice(started) ?? undefined),
         {
-          flightOrderId: order.id,
+          flightOrderId: order.supplierOrderRef,
           body: buildIssueRequest(offerIds) as unknown as Parameters<
             AmadeusClient["issueFlightOrder"]
           >[1]["body"],
@@ -2818,6 +2797,21 @@ export class BookingOrchestrator {
   /** What `settleAirlineCardOrder` (reconcile.service.ts) writes with. */
   private settlementDeps(): AirlineCardSettlementDeps {
     return { bookings: this.repository, payments: this.payments, recorder: this.recorder, ids: this.ids };
+  }
+
+  /**
+   * The engine's call context of the completion (OBE-128): the request's ids, the staff member of a console call, and no
+   * deadline of the engine's own (the source's applies).
+   */
+  private supplyContext(tenant: RequestTenant): SupplyCallContext {
+    return {
+      tenantId: tenant.tenantId,
+      environment: tenant.environment,
+      operation: "checkout.complete",
+      requestId: this.requestId(tenant),
+      ...(tenant.actor.type === "staff" && tenant.actor.id !== null ? { staffId: tenant.actor.id } : {}),
+      signal: new AbortController().signal,
+    };
   }
 
   private callContext(tenant: RequestTenant, bookingId: string, orderOffice?: string): AmadeusCallContext {

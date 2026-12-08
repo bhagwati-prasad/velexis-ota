@@ -245,6 +245,29 @@
 // point also runs for the upsell and the extras catalogue (`pricePoints`), so the handler runs there too, and leaves
 // the two loads of a priced offer (flights.getAncillaries, flights.getFareRules) as they are. The engine itself does
 // not change.
+//
+// Create order through the engine (OBE-128; plan §4.1, the row "Create order", plan key E3-05; OADR-0003 point 9,
+// OADR-0004): Create order joined the adapter interface (`createOrder`), and two methods here run it for
+// checkout.complete and checkout.completeWithAirlineCard (bookings/booking-orchestrator.service.ts), routed by the
+// source of a row, so a row without a known source is refused before any hook or call (`unknown-source-refused`).
+//   - `orderPlacement` asks the adapter where it places the tenant's new orders (the connection and offices the claim
+//     stores), with the source of the priced offer's row, before the claim. No hook point runs: nothing is sent.
+//   - `createOrder` sends the order of a claimed booking with the source of the booking's row. Its pre-action point may
+//     refuse it (actions.ts: `refuse`), and a failing hook fails it closed: both close it `not_sent`, with the
+//     closing's error and no call, so nothing is sent and the caller keeps today's `not_sent` path. The hook sees the
+//     offers by their supplier offer reference, the travellers by their ids, the booking reference and the issue flag:
+//     no payload, no personal data, no card. Then the adapter's `send` answers one of the row's outcomes (`created`,
+//     `rejected`, `not_sent`, `unknown`), as the adapter classifies its own failures; an answer outside them is a plain
+//     `Error`. An adapter that classifies nothing answers `unknown`, which keeps the booking pending.
+//   - The airline card stays outside the common interface: `createOrder` takes it, opaque (`OrderAirlineCard`), and
+//     hands it to the adapter's extension `sendWithAirlineCard` (`AirlineCardOrderExtension`), the only code that reads
+//     it; an adapter without the extension is refused with a plain `Error` before any hook or call.
+//   - No post-action point runs (actions.ts: `none`), and the engine gives the call no deadline of its own: the
+//     adapter's (for Amadeus the client's timeout of Flight Create Orders) applies.
+// Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may change it:
+// the methods `orderPlacement` and `createOrder`, `OrderAirlineCard` and `AirlineCardOrderExtension`, the hook's view of
+// the request, no hook point for the placement, the plain `Error` for a card without the extension, and no deadline of
+// the engine's own.
 import { Inject, Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -260,6 +283,10 @@ import type {
   CardFeeQuery,
   CardFeeQuoteCall,
   CardFeeQuoteCallResult,
+  CreateOrderCall,
+  CreateOrderCallResult,
+  CreateOrderContext,
+  CreateOrderQuery,
   FindOrderCall,
   FindOrderCallResult,
   FindOrderContext,
@@ -268,6 +295,7 @@ import type {
   NeutralPricedOffer,
   NotificationCall,
   NotificationTrigger,
+  OrderPlacement,
   OutcomeOf,
   PriceCall,
   PriceCallResult,
@@ -501,10 +529,30 @@ export interface UpsellSupplement {
 /** The answer of Upsell: an outcome of Price's set, with the supplement an answer may carry. */
 export type UpsellAnswer = UpsellCallResult & UpsellSupplement;
 
+/**
+ * The airline card of an order (OBE-128): opaque to the engine, which hands it to the adapter's airline-card extension
+ * (`sendWithAirlineCard`), the only code that reads it (see the file header).
+ */
+export type OrderAirlineCard = object;
+
+/**
+ * The airline card's extension of a Create order call (OBE-128), outside the common interface: the same order paid with
+ * the card. Only an adapter that sells with the airline's card has it.
+ */
+export interface AirlineCardOrderExtension {
+  readonly sendWithAirlineCard?: (
+    context: CreateOrderContext,
+    query: CreateOrderQuery,
+    card: OrderAirlineCard,
+  ) => Promise<CreateOrderCallResult>;
+}
+
 /** What the engine calls on a registered adapter beside its declaration. */
 export interface EngineCalls {
   readonly search?: TimedSearchCall;
   readonly price?: PriceCall;
+  /** Create order (OBE-128), with the airline card's extension of an adapter that has one. */
+  readonly createOrder?: CreateOrderCall & AirlineCardOrderExtension;
   /** Read order (OBE-134). */
   readonly readOrder?: ReadOrderCall;
   /** Cancel or release (OBE-136). */
@@ -628,6 +676,19 @@ function upsellView(query: UpsellQuery): PriceRequestView {
 function once<T>(make: () => T): () => T {
   let made: { value: T } | undefined;
   return () => (made ??= { value: make() }).value;
+}
+
+/**
+ * Create order's request as its pre-action hook sees it (OBE-128): the offers by their supplier offer reference, the
+ * travellers by their ids, the booking reference and the issue flag, read-only; no payload, no personal data, no card.
+ */
+function createOrderView(query: CreateOrderQuery): DeepReadonly<BookingRequest> {
+  return readOnlyCopy({
+    offers: query.offers.map((offer) => ({ supplierOfferRef: offer.supplierOfferRef })),
+    travelerIds: query.travelers.map((traveler) => traveler.travelerId),
+    reference: query.reference,
+    issue: query.issue,
+  }) as DeepReadonly<BookingRequest>;
 }
 
 /**
@@ -1222,6 +1283,71 @@ export class SupplyEngine {
       throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no upsell call`);
     }
     return { source, call: upsell };
+  }
+
+  // ---- Create order ----------------------------------------------------------------------------------------------
+
+  /**
+   * Where the source of the priced offer's row places the tenant's new orders (OBE-128): the adapter's `placement`,
+   * asked before the claim, with no hook (see the file header). A plain `Error` for an adapter without the call.
+   */
+  async orderPlacement(context: SupplyCallContext, row: RowSource): Promise<OrderPlacement> {
+    const { createOrder } = this.createOrderCallOf(row);
+    return await createOrder.placement(context);
+  }
+
+  /**
+   * Create order (OBE-128): the source of the booking's row, the action's pre-action point, which may refuse it, and
+   * the adapter's `send`, or its airline-card extension with `card` (see the file header). A refusal or a failing hook
+   * closes it `not_sent` with no call. A plain `Error` for an adapter without the call, a card for an adapter without
+   * the extension (both before any hook or call), or an answer outside Create order's outcomes.
+   */
+  async createOrder(
+    context: CreateOrderContext,
+    row: RowSource,
+    query: CreateOrderQuery,
+    card?: OrderAirlineCard,
+  ): Promise<CreateOrderCallResult> {
+    const { source, createOrder } = this.createOrderCallOf(row);
+    const withCard = createOrder.sendWithAirlineCard;
+    if (card !== undefined && typeof withCard !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} takes no airline card`);
+    }
+    const action = "createOrder" as const;
+    const call = hookCall(context);
+    const closing = await this.refusalPoint(action, call, source, () =>
+      Object.freeze({ call, action, source, request: createOrderView(query) }),
+    );
+    if (closing !== undefined) {
+      const outcome = closedOutcome(action, closing.kind);
+      if (outcome !== "not_sent") {
+        throw new Error(`A closed create order answers not_sent, not ${outcome}`);
+      }
+      return { outcome, error: closing.error, call: null };
+    }
+    const answer =
+      card === undefined || withCard === undefined
+        ? await createOrder.send(context, query)
+        : await withCard.call(createOrder, context, query, card);
+    if (!isOutcomeOf(action, answer?.outcome)) {
+      throw new Error(
+        `The create order call of ${JSON.stringify(source.supplier)} answered no createOrder outcome`,
+      );
+    }
+    return answer;
+  }
+
+  /** The source of the row and its adapter's Create order call; a plain `Error` for an adapter without it. */
+  private createOrderCallOf(row: RowSource): {
+    readonly source: HookSource;
+    readonly createOrder: CreateOrderCall & AirlineCardOrderExtension;
+  } {
+    const { source, adapter } = routeByRow(this.directory, row);
+    const { createOrder } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof createOrder?.send !== "function" || typeof createOrder.placement !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no create order call`);
+    }
+    return { source, createOrder };
   }
 
   // ---- Read order ------------------------------------------------------------------------------------------------
