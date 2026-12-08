@@ -75,6 +75,10 @@
 // step's). `notification.read` reads the fake's own messages, which `notificationOf` builds (`{ supplier, reference }`
 // and whatever else a test makes it claim), into their trigger, the reference alone, and any other message into none;
 // each reading is recorded as `notification.read`.
+//
+// The search deadline (OBE-193): the fake's search call declares no deadline by default, so the engine gives it
+// `DEFAULT_SEARCH_DEADLINE_MS`; a test that passes `searchDeadlineMs` has it declare that deadline (`deadlineMs`), as the
+// Amadeus search call declares its client's timeout, to prove that a rule's deadline replaces the declared one.
 import { AppError } from "@velexis/errors";
 import type { BookingAction } from "../../src/supply/engine/actions";
 import type { BookingRequest } from "../../src/supply/engine/hooks";
@@ -416,6 +420,8 @@ export type FakeCall =
 export interface FakeAdapterOptions {
   readonly supplier?: string;
   readonly capabilities?: Partial<SupplierCapabilities>;
+  /** The deadline the search call declares (milliseconds; OBE-193); none by default. */
+  readonly searchDeadlineMs?: number;
 }
 
 const DEFAULT_ERRORS = {
@@ -470,7 +476,8 @@ function wait(ms: number, signal: AbortSignal): Promise<"elapsed" | "aborted"> {
 export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePreparedUpsell> {
   readonly supplier: string;
   readonly readers: SupplierReaders;
-  readonly search: SearchCall<FakePreparedSearch>;
+  /** Search, with the deadline it declares when the options give one (OBE-193). */
+  readonly search: SearchCall<FakePreparedSearch> & { readonly deadlineMs?: number };
   readonly price: PriceCall;
   /** Create order (OBE-128): no airline-card extension (see the file header). */
   readonly createOrder: CreateOrderCall;
@@ -533,6 +540,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
         return this.preparation(query);
       },
       send: (context, request) => this.sendSearch(context, request),
+      ...(options.searchDeadlineMs === undefined ? {} : { deadlineMs: options.searchDeadlineMs }),
     };
     this.price = { send: (context, query) => this.sendPrice(context, query) };
     this.createOrder = {

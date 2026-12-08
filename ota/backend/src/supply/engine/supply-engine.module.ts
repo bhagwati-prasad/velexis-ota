@@ -41,14 +41,23 @@
 // `NO_HOOK_BINDINGS`: Search and Price run in the API only. Proposed (lead), made after the owner's go for wave 80 and
 // named in the wave's report, where the owner may change it: the handler provided here (unexported) and its bindings
 // spread after the selection's in `apiHookBindings`.
-import { Module, type FactoryProvider } from "@nestjs/common";
+//
+// 2026-12-08 (OBE-193): the API's module provides the engine's settings resolver (src/supply/rules/search-settings.ts),
+// the engine's optional fourth constructor parameter (`SEARCH_SETTINGS_RESOLVER`): the deadlines, the shares, the
+// preferred source and the minimum saving that Velexis's rules set. It is no hook binding: `apiHookBindings` and its
+// order stay as they were. The worker twin provides none, so its engine keeps the defaults in code (each source's
+// declared deadline, `DEFAULT_MERGE_SETTINGS`): Search runs in the API only. Proposed (lead), made after the owner's go
+// for wave 81 and named in the wave's report, where the owner may change it: the resolver provided here (unexported)
+// and bound to the token with `useExisting`.
+import { Module, type ExistingProvider, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../../tenancy/tenancy.module";
 import { CarrierRules } from "../rules/carrier-rules";
+import { SearchSettingsRules } from "../rules/search-settings";
 import { SupplierSelection } from "../rules/supplier-selection";
 import { VelexisSupplyRulesReader } from "../rules/velexis-rules.reader";
 import { SupplyModule, SupplyWorkerModule } from "../supply.module";
 import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS, type HookBinding } from "./hooks";
-import { SupplyEngine } from "./supply-engine";
+import { SEARCH_SETTINGS_RESOLVER, SupplyEngine } from "./supply-engine";
 
 /**
  * The API's bound handlers, in the fixed order of plan §4.3: the supplier selection at the pre-action point of Search
@@ -61,9 +70,23 @@ export const apiHookBindings: FactoryProvider<readonly HookBinding[]> = {
     Object.freeze([selection.binding, ...carriers.bindings]),
 };
 
+/** The API's settings resolver (OBE-193), the engine's optional fourth constructor parameter. */
+export const apiSearchSettings: ExistingProvider<SearchSettingsRules> = {
+  provide: SEARCH_SETTINGS_RESOLVER,
+  useExisting: SearchSettingsRules,
+};
+
 @Module({
   imports: [SupplyModule, TenancyModule.forApi()],
-  providers: [VelexisSupplyRulesReader, SupplierSelection, CarrierRules, apiHookBindings, SupplyEngine],
+  providers: [
+    VelexisSupplyRulesReader,
+    SupplierSelection,
+    CarrierRules,
+    apiHookBindings,
+    SearchSettingsRules,
+    apiSearchSettings,
+    SupplyEngine,
+  ],
   exports: [SupplyEngine],
 })
 export class SupplyEngineModule {}

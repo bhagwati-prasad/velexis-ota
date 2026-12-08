@@ -13,6 +13,13 @@
 // only), and provides the handler. So the API's module's providers gain it, its bindings gain the handler's two, and a
 // search with no rule reads the tenant's rules at each bound point that runs (pre-action, then the one source's
 // post-action) instead of once; each changed test says so. The worker twin still binds no handler.
+//
+// 2026-12-08 (OBE-193; ruling T): the API's module also provides the engine's settings resolver
+// (src/supply/rules/search-settings.ts) and binds it to the engine's optional token `SEARCH_SETTINGS_RESOLVER`; it is
+// no hook binding, so the bindings and their order (the test "[OBE-190] [OBE-191 AC3]") stay as they were. So the API's
+// module's providers gain the resolver and its token, and a search with no rule reads the tenant's rules once more,
+// before the fan-out (the block's note of 2026-12-03 allows at most one more read per search); each changed test says
+// so. The worker twin provides no resolver and keeps the defaults.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { Module, type Provider } from "@nestjs/common";
@@ -28,6 +35,7 @@ import { TenancyModule } from "../../tenancy/tenancy.module";
 import { SUPPLY_ACTIONS, type SearchQuery } from "../interface";
 import { SupplyRegistry, type SupplySource } from "../registry/supply-registry";
 import { CARRIER_RULES, CarrierRules } from "../rules/carrier-rules";
+import { SearchSettingsRules } from "../rules/search-settings";
 import { SUPPLIER_SELECTION, SupplierSelection } from "../rules/supplier-selection";
 import { VelexisSupplyRulesReader } from "../rules/velexis-rules.reader";
 import { SupplyModule, SupplyWorkerModule } from "../supply.module";
@@ -35,7 +43,12 @@ import { AmadeusToolCalls } from "../tools/amadeus-tool-calls";
 import { HOOKS } from "./actions";
 import { NO_HOOK_BINDINGS, SUPPLY_HOOK_BINDINGS, type HookBinding } from "./hooks";
 import { SupplyEngine } from "./supply-engine";
-import { apiHookBindings, SupplyEngineModule, SupplyEngineWorkerModule } from "./supply-engine.module";
+import {
+  apiHookBindings,
+  apiSearchSettings,
+  SupplyEngineModule,
+  SupplyEngineWorkerModule,
+} from "./supply-engine.module";
 
 const ENGINE_DIR = join(APP_DIR, "src", "supply", "engine");
 
@@ -115,11 +128,15 @@ describe("SupplyEngineModule", () => {
       SupplyEngine,
     ]);
     // Ruling T (OBE-191's note of 2026-12-02): the API's module provides the carrier rules beside the selection.
+    // Ruling T (OBE-193, 2026-12-08): and the settings resolver with its token, before the engine; no binding is added,
+    // so the binding pin "[OBE-190] [OBE-191 AC3]" stays as the block's note of 2026-12-03 asks.
     expect(Reflect.getMetadata("providers", SupplyEngineModule)).toEqual([
       VelexisSupplyRulesReader,
       SupplierSelection,
       CarrierRules,
       apiHookBindings,
+      SearchSettingsRules,
+      apiSearchSettings,
       SupplyEngine,
     ]);
     expect(Reflect.getMetadata("exports", SupplyEngineWorkerModule)).toEqual([SupplyEngine]);
@@ -172,6 +189,9 @@ describe("SupplyEngineModule", () => {
 
   // Ruling T (OBE-191's note of 2026-12-02): with the carrier rules bound at Search's post-action, the rules are read
   // once per bound point that runs: at pre-action, then for the one source's answer. The price leg is OBE-191's.
+  // Ruling T (OBE-193, 2026-12-08; the block's note of 2026-12-03 allows at most one more cached rules read per
+  // search): and once by the settings resolver, after the pre-action point and before the fan-out; with no rule it
+  // answers the defaults and reads no owner.
   it("[OBE-190] [OBE-191 AC1] with no rule, the API's engine changes no request and no answer, and reads the tenant's rules once per bound point", async () => {
     const a = new FakeAdapter({ supplier: "fake-a" });
     const { app, logger, platform } = await contextOfEngineProviders([a]);
@@ -188,6 +208,7 @@ describe("SupplyEngineModule", () => {
       });
       expect(a.callsOf("search.prepare")[0]?.query).toBe(QUERY);
       expect(platform.velexisSupplyRules.mock.calls).toEqual([
+        ["ten_fake", "test"],
         ["ten_fake", "test"],
         ["ten_fake", "test"],
       ]);

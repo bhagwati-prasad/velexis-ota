@@ -73,13 +73,44 @@
 // allowance equals another unknown one); an offer whose total is no decimal string never a duplicate; and a minimum
 // saving that is no decimal string, or is negative, refused as a plain `Error`. 2026-12-01: accepted with the owner's
 // go for wave 78.
+//
+// 2026-12-08 (OBE-193; plan §4.3, plan key E8-07): stored rules set the settings per search. The engine asks its
+// optional settings resolver (`SearchSettingsResolver`, supply-engine.ts; the API's is src/supply/rules/
+// search-settings.ts) once per search, before the fan-out, and hands the merge what it answers; without a resolver, or
+// when no rule applies, the merge keeps the defaults above. Two settings change shape:
+//   - `shares` is `"equal"` or the shares a rule sets per source (`RuleShares`: whole percent of the limit, by the
+//     source's supply id). The merge applies them over the sources that answered (`ruleShares`): a source with a share
+//     first keeps up to its percent of the limit (rounded down); the sources without one divide the rest of the limit
+//     equally (the remainder to the first of them in the registry's order); a source with fewer offers than its place
+//     keeps them all. Then whatever of the limit is still unused (a short source's place, shares that add up to less
+//     than 100 percent, the rounding) passes on as step 2 has it: divided again among the sources that still have
+//     offers, the remainder to the first of them. Shares that add up to more than 100 percent are cut in the registry's
+//     order, so the merged list never exceeds the limit. Without a limit every offer stays, whatever the shares.
+//   - `preferredSource` and `minimumSaving` keep their meaning; a rule sets them (`prefer_source`), and the removal of
+//     duplicates applies them before the shares, in the order of plan §4.3.
+// The merge never changes a price and adds no source and no order across sources, whatever the settings.
+// Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may change it:
+// the names `RuleShares` and `ruleShares`; a rule's share as a guaranteed place of its percent of the limit, rounded
+// down, with the rest divided equally among the sources without a share; the unused part passed on by step 2's rule
+// (a source whose share is 0 percent included); and shares above 100 percent in all cut in the registry's order.
 import { Decimal } from "decimal.js";
 import type { NeutralOffer, SearchLimits } from "../interface";
 import type { SupplySource } from "../registry/supply-registry";
 import type { MergedOffer, RankedOffer } from "./supply-engine";
 
-/** How the limit is shared among the sources that answered: equal shares (step 2 of the file header). */
-export type ShareRule = "equal";
+/**
+ * The shares a stored rule sets (OBE-193): a whole percent from 0 to 100 of the limit per source, by the source's supply
+ * id. A source that is not named has no share of its own (see the file header).
+ */
+export interface RuleShares {
+  readonly percents: ReadonlyMap<string, number>;
+}
+
+/**
+ * How the limit is shared among the sources that answered: equal shares (step 2 of the file header), or the shares
+ * rules set (OBE-193).
+ */
+export type ShareRule = "equal" | RuleShares;
 
 /** The settings of the merge (see the file header). */
 export interface MergeSettings {
@@ -176,6 +207,70 @@ export function equalShares(limit: number, available: readonly number[]): number
     kept[first] = (kept[first] ?? 0) + extra;
     left -= extra;
   }
+}
+
+/** True for a share a rule may set: a whole percent from 0 to 100. */
+const isPercent = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100;
+
+/**
+ * The offers each source keeps under the shares rules set (OBE-193; see the file header), for sources with `available`
+ * offers each and the share `percents` of each (`undefined` for none), in the registry's order. Without any share it is
+ * `equalShares`.
+ */
+export function ruleShares(
+  limit: number,
+  available: readonly number[],
+  percents: readonly (number | undefined)[],
+): number[] {
+  if (percents.every((percent) => percent === undefined)) {
+    return equalShares(limit, available);
+  }
+  if (limit === Number.POSITIVE_INFINITY) {
+    return [...available];
+  }
+  // The places: a share's percent of the limit, rounded down; the rest divided equally among the sources without one.
+  const places = percents.map((percent) => (percent === undefined ? 0 : Math.floor((limit * percent) / 100)));
+  const unshared = percents.flatMap((percent, index) => (percent === undefined ? [index] : []));
+  const rest = Math.max(0, limit - places.reduce((sum, place) => sum + place, 0));
+  unshared.forEach((index, order) => {
+    places[index] = Math.floor(rest / unshared.length) + (order === 0 ? rest % unshared.length : 0);
+  });
+  // Each source keeps up to its place; places beyond the limit are cut in the registry's order.
+  let left = limit;
+  const kept = available.map((count, index) => {
+    const keeps = Math.min(count, places[index] ?? 0, left);
+    left -= keeps;
+    return keeps;
+  });
+  // What is still unused passes on (step 2): divided again among the sources that still have offers.
+  const passed = equalShares(
+    left,
+    available.map((count, index) => count - (kept[index] ?? 0)),
+  );
+  return kept.map((keeps, index) => keeps + (passed[index] ?? 0));
+}
+
+/** The shares of `sources` under `rule`, or a plain `Error` for a rule the merge does not know. */
+function sharesOf(
+  rule: ShareRule,
+  limit: number,
+  sources: readonly SupplySource[],
+  available: readonly number[],
+): number[] {
+  if (rule === "equal") {
+    return equalShares(limit, available);
+  }
+  const percents: unknown = typeof rule === "object" && rule !== null ? rule.percents : undefined;
+  if (!(percents instanceof Map) || ![...percents.values()].every(isPercent)) {
+    throw new Error(`Unknown share rule ${JSON.stringify(rule)}`);
+  }
+  const shares = percents as ReadonlyMap<string, number>;
+  return ruleShares(
+    limit,
+    available,
+    sources.map(({ supplyId }) => (supplyId === null ? undefined : shares.get(supplyId))),
+  );
 }
 
 /**
@@ -294,7 +389,7 @@ export function mergeOffers(
   if (limit !== Number.POSITIVE_INFINITY && !(Number.isInteger(limit) && limit >= 0)) {
     throw new Error(`The limit of a merged list is a whole number, not ${String(limit)}`);
   }
-  if (settings.shares !== "equal") {
+  if (settings.shares !== "equal" && (typeof settings.shares !== "object" || settings.shares === null)) {
     throw new Error(`Unknown share rule ${JSON.stringify(settings.shares)}`);
   }
   const quoted = sources.map(({ offers }) =>
@@ -306,8 +401,10 @@ export function mergeOffers(
     sources.map(({ source }, index) => ({ source, offers: quoted[index] ?? [] })),
     settings,
   );
-  const shares = equalShares(
+  const shares = sharesOf(
+    settings.shares,
     limit,
+    sources.map(({ source }) => source),
     unique.map((offers) => offers.length),
   );
   const offers: MergedOffer[] = [];
