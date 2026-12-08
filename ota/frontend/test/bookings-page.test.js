@@ -2,7 +2,9 @@
 // 4): bookings.html with its partials expanded by the build's include plugin, run by src/pages/bookings.js against a
 // fake SDK. It covers the tabs (`bookings.list` with the tab's timeframe, 20 per page and the tab's order), the cards,
 // "Load more" with `page.next()`, the empty states, visitors sent to sign-in (or to the lookup without customer
-// accounts), `401` and a failed list with Retry.
+// accounts), `401` and a failed list with Retry. OBE-186: a card's state from the API's own fields (`bookings.get` for
+// the live cards whose summary cannot tell it, at most 4 in flight): a ticketless card, a finalising card, a failed
+// call that keeps the summary's words, the cards that are not asked for and the bound.
 import { AuthenticationError, ServerError } from "@velexis/ota-sdk";
 import { Browser } from "happy-dom";
 import { readFileSync } from "node:fs";
@@ -11,7 +13,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 import { includePartials } from "../scripts/vite-plugins.js";
 import { formatLocalDate, formatMoney } from "../src/lib/format.js";
-import { PAGE_SIZE, bookingRow, start, tabOf } from "../src/pages/bookings.js";
+import { FINALISING_MESSAGE as BOOKING_PAGE_FINALISING_MESSAGE } from "../src/pages/booking.js";
+import {
+  DETAIL_CONCURRENCY,
+  FINALISING_MESSAGE,
+  PAGE_SIZE,
+  bookingRow,
+  detailCode,
+  detailRow,
+  needsDetail,
+  start,
+  tabOf,
+} from "../src/pages/bookings.js";
 import { STOREFRONT_ROOT } from "./helpers/storefront.js";
 
 /** The mocked boot() of the page module never resolves here (the static import above). */
@@ -87,10 +100,25 @@ const apiError = (ErrorClass, code, status) =>
   new ErrorClass({ code, message: `${code} from the fake API`, status, requestId: "req_bookings" });
 
 /**
- * A fake API whose `bookings.list` answers its list in turn (the last one again; an Error is thrown).
- * @param {unknown[]} answers
+ * A full booking of `bookings.get` for a card (OBE-186): only the members the cards read.
+ * @param {{ bookingId: string }} params
+ * @param {Record<string, unknown>} [overrides]
  */
-function fakeApi(answers) {
+const fullBooking = ({ bookingId }, overrides = {}) => ({
+  id: bookingId,
+  status: "ticketed",
+  cancellation: null,
+  ticketing: { status: "issued", message: "Your tickets are issued." },
+  ...overrides,
+});
+
+/**
+ * A fake API whose `bookings.list` answers its list in turn (the last one again; an Error is thrown), and whose
+ * `bookings.get` answers `get` (by default a booking whose state the summary already tells).
+ * @param {unknown[]} answers
+ * @param {{ get?: (params: { bookingId: string }, options?: { signal?: AbortSignal }) => Promise<unknown> }} [options]
+ */
+function fakeApi(answers, { get = async (params) => fullBooking(params) } = {}) {
   let calls = 0;
   const list = vi.fn(async () => {
     const answer = answers[Math.min(calls, answers.length - 1)];
@@ -100,7 +128,7 @@ function fakeApi(answers) {
     }
     return answer;
   });
-  return { client: { bookings: { list } } };
+  return { client: { bookings: { list, get: vi.fn(get) } } };
 }
 
 /** @type {Browser | undefined} */
@@ -370,5 +398,275 @@ describe("my bookings: access and failures", () => {
     await vi.waitFor(() => expect(cards()).toHaveLength(1), { timeout: 2000 }); // the retried list's promise
     expect(client.bookings.list).toHaveBeenCalledTimes(2);
     expect($("[data-bookings-state]").children).toHaveLength(0);
+  });
+});
+
+describe("my bookings: a card's state from the API's own fields (OBE-186)", () => {
+  const badgeOf = (/** @type {Element | undefined} */ card) =>
+    /** @type {HTMLElement} */ (card?.querySelector("[data-booking-status]"));
+  const noticeOf = (/** @type {Element | undefined} */ card) =>
+    /** @type {HTMLElement} */ (card?.querySelector('[data-field="notice"]'));
+
+  it("[OBE-186 AC3] a ticketless card: the summary's words first, then 'Confirmed, no e-ticket' from ticketless: true", async () => {
+    /** @type {(value: unknown) => void} */
+    let answer = () => {};
+    const get = vi.fn(
+      (/** @type {{ bookingId: string }} */ params) =>
+        new Promise((resolve) => {
+          answer = () =>
+            resolve(
+              fullBooking(params, {
+                ticketing: {
+                  status: "issued",
+                  ticketless: true,
+                  message: "Your booking is confirmed. Use the airline's reference ABC123 with the airline.",
+                },
+              }),
+            );
+        }),
+    );
+    const { view, client } = await openBookings({ fake: fakeApi([pageOf([[summary(1)]])], { get }) });
+
+    // The list is shown with the summary's words before the full booking answers.
+    const [card] = cards();
+    expect(text(badgeOf(card))).toBe("Ticketed");
+    expect(noticeOf(card).hidden).toBe(true);
+    expect(client.bookings.get).toHaveBeenCalledTimes(1);
+    expect(client.bookings.get).toHaveBeenCalledWith(
+      { bookingId: "bkg_01JBOOKINGSLIST00001" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    answer(undefined);
+    await view.details();
+    expect(text(badgeOf(card))).toBe("Confirmed, no e-ticket");
+    expect(badgeOf(card).dataset["status"]).toBe("ticketless");
+    expect(noticeOf(card).hidden).toBe(false);
+    expect(text(noticeOf(card))).toBe("No e-ticket: check in with the airline's booking reference");
+    expect(text(card)).not.toMatch(/PKFare|Amadeus|supplier/i);
+  });
+
+  it("[OBE-186 AC3] a finalising card: 'Being finalised' while the API's ticketing line is OBE-143's sentence", async () => {
+    const get = async (/** @type {{ bookingId: string }} */ params) =>
+      fullBooking(params, {
+        status: "confirmed",
+        ticketing: { status: "pending", message: FINALISING_MESSAGE },
+      });
+    const { view } = await openBookings({
+      fake: fakeApi([pageOf([[summary(1, { status: "confirmed", ticketingStatus: "pending" })]])], { get }),
+    });
+    const [card] = cards();
+    await view.details();
+
+    expect(text(badgeOf(card))).toBe("Being finalised");
+    expect(badgeOf(card).dataset["status"]).toBe("finalising");
+    expect(text(noticeOf(card))).toBe(
+      "We are finalising your booking. We will e-mail you as soon as it is confirmed.",
+    );
+    // The same sentence as the booking page's rule.
+    expect(FINALISING_MESSAGE).toBe(BOOKING_PAGE_FINALISING_MESSAGE);
+  });
+
+  it("[OBE-186 AC3] a card whose full booking cannot be fetched keeps the summary's words, with no error shown", async () => {
+    const get = async () => {
+      throw apiError(ServerError, "SERVICE_UNAVAILABLE", 503);
+    };
+    const { view, client, replace } = await openBookings({
+      fake: fakeApi(
+        [pageOf([[summary(1, { status: "confirmed", ticketingStatus: "pending" }), summary(2)]])],
+        { get },
+      ),
+    });
+    await view.details();
+
+    expect(client.bookings.get).toHaveBeenCalledTimes(2);
+    const [pending, ticketed] = cards();
+    expect(text(badgeOf(pending))).toBe("Confirmed");
+    expect(badgeOf(pending).dataset["status"]).toBe("confirmed");
+    expect(text(noticeOf(pending))).toBe("Tickets are being issued");
+    expect(text(badgeOf(ticketed))).toBe("Ticketed");
+    expect(noticeOf(ticketed).hidden).toBe(true);
+    expect($("[data-bookings-state]").children).toHaveLength(0);
+    expect(text($("[data-load-more-state]"))).toBe("");
+    expect($("[data-bookings-content]").hidden).toBe(false);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-186 AC3] cancelled, failed and pending cards and those the summary tells are not fetched", async () => {
+    const told = [
+      summary(1, { status: "cancelled", ticketingStatus: "not_applicable" }),
+      summary(2, { status: "cancelled", ticketingStatus: "pending" }),
+      summary(3, { status: "failed", ticketingStatus: "not_applicable" }),
+      summary(4, { status: "failed", ticketingStatus: "pending" }),
+      summary(5, { status: "pending", ticketingStatus: "pending" }),
+      summary(6, { status: "confirmed", ticketingStatus: "in_progress" }),
+      summary(7, { status: "partially_ticketed", ticketingStatus: "partially_issued" }),
+    ];
+    const { view, client } = await openBookings({ fake: fakeApi([pageOf([told])]) });
+    await view.details();
+    expect(client.bookings.get).not.toHaveBeenCalled();
+    expect(cards().map((card) => badgeOf(card).dataset["status"])).toEqual([
+      "cancelled",
+      "cancelled",
+      "failed",
+      "failed",
+      "pending",
+      "confirmed",
+      "partially_ticketed",
+    ]);
+
+    for (const booking of told) {
+      expect(needsDetail(/** @type {never} */ (booking))).toBe(false);
+    }
+    expect(needsDetail(/** @type {never} */ (summary(8)))).toBe(true);
+    expect(
+      needsDetail(/** @type {never} */ (summary(9, { status: "confirmed", ticketingStatus: "pending" }))),
+    ).toBe(true);
+    expect(
+      needsDetail(
+        /** @type {never} */ (summary(10, { status: "partially_ticketed", ticketingStatus: "pending" })),
+      ),
+    ).toBe(true);
+  });
+
+  it("[OBE-186 AC3] the booking page's rules: a pending cancellation and other answers keep the summary's words", () => {
+    const params = { bookingId: "bkg_01JBOOKINGSLIST00001" };
+    const ticketless = { status: "issued", ticketless: true, message: "Your booking is confirmed." };
+    expect(detailCode(/** @type {never} */ (fullBooking(params, { ticketing: ticketless })))).toBe(
+      "ticketless",
+    );
+    expect(
+      detailCode(
+        /** @type {never} */ (
+          fullBooking(params, { ticketing: ticketless, cancellation: { status: "pending" } })
+        ),
+      ),
+    ).toBeNull();
+    // ticketless counts on a ticketed booking only.
+    expect(
+      detailCode(/** @type {never} */ (fullBooking(params, { status: "confirmed", ticketing: ticketless }))),
+    ).toBeNull();
+    expect(
+      detailCode(
+        /** @type {never} */ (
+          fullBooking(params, {
+            status: "cancelled",
+            ticketing: { status: "pending", message: FINALISING_MESSAGE },
+          })
+        ),
+      ),
+    ).toBeNull();
+    expect(detailCode(/** @type {never} */ (fullBooking(params)))).toBeNull();
+    expect(
+      detailRow(/** @type {never} */ (summary(1)), /** @type {never} */ (fullBooking(params))),
+    ).toBeNull();
+    // A schedule change still goes first.
+    expect(
+      detailRow(
+        /** @type {never} */ (summary(1, { hasScheduleChange: true })),
+        /** @type {never} */ (fullBooking(params, { ticketing: ticketless })),
+      ),
+    ).toEqual({
+      status: "Confirmed, no e-ticket",
+      statusCode: "ticketless",
+      notice: "The airline changed the flight times",
+      noNotice: false,
+    });
+  });
+
+  it("[OBE-186 AC3] at most 4 calls are in flight for the whole page, 'Load more' included", async () => {
+    let inFlight = 0;
+    let most = 0;
+    /** @type {Array<() => void>} */
+    const waiting = [];
+    const get = vi.fn(
+      (/** @type {{ bookingId: string }} */ params) =>
+        new Promise((resolve) => {
+          inFlight += 1;
+          most = Math.max(most, inFlight);
+          waiting.push(() => {
+            inFlight -= 1;
+            resolve(
+              fullBooking(params, {
+                ticketing: { status: "issued", ticketless: true, message: "Confirmed." },
+              }),
+            );
+          });
+        }),
+    );
+    const first = Array.from({ length: 20 }, (_, i) => summary(i + 1));
+    const page = pageOf([first, [summary(21), summary(22)]]);
+    const { view, client } = await openBookings({ fake: fakeApi([page], { get }) });
+
+    expect(DETAIL_CONCURRENCY).toBe(4);
+    expect(client.bookings.get).toHaveBeenCalledTimes(4);
+    $('button[data-action="load-more"]').click();
+    await vi.waitFor(() => expect(cards()).toHaveLength(22), { timeout: 2000 }); // the next page's promise
+    expect(client.bookings.get).toHaveBeenCalledTimes(4);
+
+    while (waiting.length > 0) {
+      for (const release of waiting.splice(0)) {
+        release();
+      }
+      await vi.waitFor(() => expect(inFlight === 0 || waiting.length > 0).toBe(true), { timeout: 2000 }); // the next calls
+      expect(inFlight).toBeLessThanOrEqual(DETAIL_CONCURRENCY);
+    }
+    await view.details();
+
+    expect(most).toBe(DETAIL_CONCURRENCY);
+    expect(client.bookings.get).toHaveBeenCalledTimes(22);
+    expect(new Set(client.bookings.get.mock.calls.map(([params]) => params.bookingId)).size).toBe(22);
+    expect(cards().every((card) => badgeOf(card).dataset["status"] === "ticketless")).toBe(true);
+  });
+
+  it("[OBE-186] destroying the page aborts the cards' calls and asks for no more", async () => {
+    /** @type {AbortSignal[]} */
+    const signals = [];
+    const get = vi.fn(
+      (/** @type {{ bookingId: string }} */ _params, /** @type {{ signal: AbortSignal }} */ options) =>
+        new Promise((_resolve, reject) => {
+          signals.push(options.signal);
+          options.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        }),
+    );
+    const first = Array.from({ length: 6 }, (_, i) => summary(i + 1));
+    const { view, client } = await openBookings({ fake: fakeApi([pageOf([first])], { get }) });
+    expect(client.bookings.get).toHaveBeenCalledTimes(4);
+
+    view.destroy();
+    await view.details();
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    expect(client.bookings.get).toHaveBeenCalledTimes(4);
+    expect(cards().every((card) => badgeOf(card).dataset["status"] === "ticketed")).toBe(true);
+  });
+
+  it("[OBE-186] an answer that arrives after the page is destroyed changes no card", async () => {
+    /** @type {Array<() => void>} */
+    const waiting = [];
+    // A call that does not listen to its signal: it answers a ticketless booking all the same.
+    const get = vi.fn(
+      (/** @type {{ bookingId: string }} */ params) =>
+        new Promise((resolve) => {
+          waiting.push(() =>
+            resolve(
+              fullBooking(params, {
+                ticketing: { status: "issued", ticketless: true, message: "Confirmed." },
+              }),
+            ),
+          );
+        }),
+    );
+    const { view, client } = await openBookings({
+      fake: fakeApi([pageOf([[summary(1), summary(2)]])], { get }),
+    });
+    expect(client.bookings.get).toHaveBeenCalledTimes(2);
+
+    view.destroy();
+    for (const release of waiting.splice(0)) {
+      release();
+    }
+    await view.details();
+    expect(cards().map((card) => text(badgeOf(card)))).toEqual(["Ticketed", "Ticketed"]);
+    expect(cards().every((card) => badgeOf(card).dataset["status"] === "ticketed")).toBe(true);
   });
 });
