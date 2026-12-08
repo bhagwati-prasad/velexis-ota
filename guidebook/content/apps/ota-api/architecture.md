@@ -499,6 +499,22 @@ broken-fake names, the base query and the deadlines of the fake are Proposed (le
 go for wave 76 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's
 go for wave 77 ("and then start wave 77").
 
+Since OBE-157 the customer leak walk (`repo:ota/backend/test/integration/supply/customer-leak-walk.int.test.ts`) runs
+every customer operation of shopping, checkout and bookings, taken from `otaOperations` by tag, for two OTAs on
+Velexis supply: one on the Velexis Amadeus account with the Amadeus stub, and one on a stub source that the fake
+adapter serves (Create order through the engine, OBE-128, and a ticketless booking, OBE-186). It calls them as the
+storefront edge, with a publishable key and with a secret key, walks a supplier outage, a refusal and a time-out, and
+checks each answer against the OTA document and with `customerScopeLeaks` of `repo:ota/backend/test/support/json-walk.ts`
+in its Velexis mode: no `amadeus` member that is not `null` (but the extras options' mapping, one allowance by schema
+path that OBE-185 removes), no supplier word (names, office ids, hosts, supplier-side record locators and order
+references), no record locator that is not the airline's and no Amadeus search echo. An operation of these areas that
+is neither walked nor on its short list of deferred operations fails the test, and a positive control on an OTA's own
+Amadeus connection (X-055) must find each kind of leak. Run it after `no-net-amounts` with
+`pnpm --filter @velexis/ota-backend test:int customer-leak-walk no-net-amounts`. Since OBE-217 the walk passes: it
+stopped in wave 81 on a booking segment's `flightOfferId` that carried the stub source's own offer reference, and a
+Velexis source's segments, airline records and fare rules now answer the offer's position in the order. The set-up and the supplier words are Proposed (lead), made after the owner's go for wave 81
+and named in the wave's report, where the owner may change it.
+
 ## Where to change things
 
 | To change … | Look at |
