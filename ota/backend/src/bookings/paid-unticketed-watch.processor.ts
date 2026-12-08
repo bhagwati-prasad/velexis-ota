@@ -35,7 +35,7 @@
 // open and alerted; the run logs `bookings.case_opened_not_reported` with ids only and goes on with its other cases,
 // since a later run does not open the case again; the run's counts stay as they were. Proposed (lead), made after the
 // owner's go for wave 80 and named in the wave's report, where the owner may change it: the log line's name, and that a
-// failed report neither fails the run nor is tried again.
+// failed report neither fails the run nor is tried again. 2026-12-03: accepted with the owner's go for wave 81.
 //
 // N and H (A32) are named constants that wait for the owner (plan §8; OADR-0020 item 7, proposed): N =
 // PAID_UNTICKETED_AFTER_MS here, 30 minutes; H, 24 hours, is OPEN_CASE_AGE_MAX of deploy/scripts/healthcheck.sh. The

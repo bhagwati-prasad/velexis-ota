@@ -74,7 +74,7 @@
 // the hooks of Price see the source's supply id and the carrier rules (src/supply/rules/carrier-rules.ts) can tell a
 // Velexis source; the routing stays by the supplier alone, and no answer changes without a rule. Proposed (lead), made
 // after the owner's go for wave 80 and named in the wave's report, where the owner may change it: the supply id given
-// with the row.
+// with the row. 2026-12-03: accepted with the owner's go for wave 81.
 //
 // 2026-12-01 (OBE-130; multi-supplier plan §4.1, the row "Price, extras", §4.2 and §4.11, plan key E3-07; ADR-0030 items 4
 // and 12, OADR-0019 items 2 and 6): the catalogue (`ancillaries`, `ancillariesForCheckout`) asks the capability of the

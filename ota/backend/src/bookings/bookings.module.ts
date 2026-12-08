@@ -77,6 +77,7 @@
 // module's QueuesModule registers; the producer reads the owner of the supply id through TenancyModule's PlatformCache.
 // Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change it:
 // the producer in the worker's module only (OBE-173 and OBE-178 add it where they open cases).
+// 2026-12-03: accepted with the owner's go for wave 81.
 import { Module } from "@nestjs/common";
 import { AmadeusModule, AmadeusWorkerModule } from "../supply/adapters/amadeus/amadeus.module";
 import { SupplyEngineModule, SupplyEngineWorkerModule } from "../supply/engine/supply-engine.module";

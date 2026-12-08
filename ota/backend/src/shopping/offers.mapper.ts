@@ -99,6 +99,7 @@ export const TRAVEL_CLASSES: readonly TravelClass[] = Object.freeze([
  * Amadeus offer reader (supply/adapters/amadeus/offer-reader.ts). Proposed (lead), made after the owner's go for wave
  * 80 and named in the wave's report, where the owner may change it: the names `AMADEUS_OFFER_SOURCES` and
  * `AmadeusOfferSource`, and `OfferSource` and `OFFER_SOURCES` naming the seven.
+ * 2026-12-03: accepted with the owner's go for wave 81.
  */
 export const OFFER_SOURCES: readonly OfferSource[] = Object.freeze([
   "GDS",
@@ -120,7 +121,7 @@ export const AMADEUS_OFFER_SOURCES: readonly AmadeusOfferSource[] = Object.freez
 /**
  * A stored row's `source` as the content type it holds (OBE-153), or `undefined` for a value of none of the seven,
  * which the column's CHECK never stores. Proposed (lead), made after the owner's go for wave 80 and named in the
- * wave's report, where the owner may change it: the name.
+ * wave's report, where the owner may change it: the name. 2026-12-03: accepted with the owner's go for wave 81.
  */
 export function offerSourceOf(source: string): OfferSource | undefined {
   return oneOf(source, OFFER_SOURCES) ? source : undefined;

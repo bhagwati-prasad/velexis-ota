@@ -32,6 +32,7 @@
 // the path rule; a redirect recorded as `server_error` and an unreadable 2xx answer as `server_error`; the answer copy
 // kept to `errorCode` and the caller's copy of `data`; the log events `pkfare.call` and
 // `pkfare.supplier_request_not_recorded`; the error classes and their kinds and reasons.
+// 2026-12-03: accepted with the owner's go for wave 81.
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { aadFor, decryptValue, type KeyProvider } from "@velexis/crypto";
 import { PinoLogger } from "nestjs-pino";

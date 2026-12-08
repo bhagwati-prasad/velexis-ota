@@ -260,6 +260,7 @@ const TRIP_TYPES = choicesOf<TripType>({
  * The content types of `FlightOffer.source` (OBE-153): Amadeus's five values by their codes, and the two new ones,
  * `LCC` and `OTHER`, by name, for both rule forms. Proposed (lead), made after the owner's go for wave 80 and named in
  * the wave's report, where the owner may change it: the field's hint below.
+ * 2026-12-03: accepted with the owner's go for wave 81.
  */
 const SOURCES = choicesOf<Source>({
   GDS: "GDS",

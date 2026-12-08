@@ -215,7 +215,7 @@ export interface AmadeusCallInfo {
    * `velexis` for Velexis's account), so this folder's writers of a supplier issue attach one only for the OTA's own
    * (error-mapper.ts `ownSupplierIssue`, OBE-151). Not part of what the console's raw calls return. Absent (a call info
    * built elsewhere) reads as not the OTA's own. Proposed (lead), made after the owner's go for wave 80 and named in the
-   * wave's report, where the owner may change it: this member.
+   * wave's report, where the owner may change it: this member. 2026-12-03: accepted with the owner's go for wave 81.
    */
   readonly credentialSource?: ResolvedAmadeusConnection["credentialSource"];
 }

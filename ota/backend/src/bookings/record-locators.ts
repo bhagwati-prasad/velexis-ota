@@ -44,6 +44,7 @@
 //     the `booking.created` summary names no locator;
 //   - the storefront's choice of the airline records (booking.js and confirmation.js `isAirlineRecord`: by `kind`, and
 //     for an answer without it every record whose system is not `1A`, as before).
+// 2026-12-03: accepted with the owner's go for wave 81.
 import type { components } from "@velexis/api-types";
 import { sql } from "@velexis/db";
 import type { TenantTransaction, TenantTx } from "../tenancy/tenant-tx";

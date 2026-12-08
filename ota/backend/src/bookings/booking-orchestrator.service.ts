@@ -146,6 +146,7 @@
 // marked (`supplierWarnings`) and left out of the answer when OBE-148's helper, asked outside any transaction, says the
 // booking's source is Velexis's (`answeredWarnings`); Velexis's own warnings stay. Proposed (lead), made after the
 // owner's go for wave 80 and named in the wave's report, where the owner may change it: the marking and its names.
+// 2026-12-03: accepted with the owner's go for wave 81.
 // 2026-12-07 (OBE-128; multi-supplier plan §4.1, the row "Create order", plan key E3-05; OADR-0003 point 9): step 2's
 // order goes through the ingestion engine. Before the claim, `SupplyEngine.orderPlacement`, routed by the priced
 // offer's row, gives the source's placement (for Amadeus the tenant's connection and offices, resolved by the adapter as

@@ -54,6 +54,7 @@
 // answers no provisioning job (`jobId: null`), so none of the job checks above applies. The platform step was accepted
 // with the owner's go for wave 80 on 2026-12-02 (ADR-0030 item 26). Proposed (lead), made after the owner's go for wave
 // 80 and named in the wave's report, where the owner may change it: the outcome's value and the log line's name.
+// 2026-12-03: accepted with the owner's go for wave 81.
 import { OnWorkerEvent, Processor, WorkerHost } from "@nestjs/bullmq";
 import {
   MessageValidationError,

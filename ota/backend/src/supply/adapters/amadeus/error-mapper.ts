@@ -38,6 +38,7 @@
 // Console scope then shows the issue for an own source and never for a Velexis source; customer scope never shows it.
 // Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change
 // it: the parameter, its default (no issue) and the name `ownSupplierIssue`.
+// 2026-12-03: accepted with the owner's go for wave 81.
 import { AppError, type FieldError, type OtaErrorCode, type SupplierIssue } from "@velexis/errors";
 import type { CredentialSource } from "../../../tenancy/platform-read.repository";
 

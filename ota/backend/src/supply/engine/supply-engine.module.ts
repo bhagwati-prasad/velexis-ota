@@ -40,7 +40,7 @@
 // handler beside the selection, with what it reads (the same reader, cache and clock). The worker twin still keeps
 // `NO_HOOK_BINDINGS`: Search and Price run in the API only. Proposed (lead), made after the owner's go for wave 80 and
 // named in the wave's report, where the owner may change it: the handler provided here (unexported) and its bindings
-// spread after the selection's in `apiHookBindings`.
+// spread after the selection's in `apiHookBindings`. 2026-12-03: accepted with the owner's go for wave 81.
 //
 // 2026-12-08 (OBE-193): the API's module provides the engine's settings resolver (src/supply/rules/search-settings.ts),
 // the engine's optional fourth constructor parameter (`SEARCH_SETTINGS_RESOLVER`): the deadlines, the shares, the

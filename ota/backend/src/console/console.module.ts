@@ -83,7 +83,7 @@
 // SupplierOrdersRepository (bookings/supplier-orders.repository.ts), a plain provider without state that BookingsModule
 // provides and does not export, so this module provides it again, as it does TicketingRepository. Proposed (lead), made
 // after the owner's go for wave 80 and named in the wave's report, where the owner may change it: the second provision
-// of the repository here.
+// of the repository here. 2026-12-03: accepted with the owner's go for wave 81.
 import { Global, Module } from "@nestjs/common";
 import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";

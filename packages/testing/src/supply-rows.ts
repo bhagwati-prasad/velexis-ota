@@ -48,6 +48,7 @@
 // PKFare tests use this function. Proposed (lead), made after the owner's go for wave 80 and named in the wave's
 // report, where the owner may change it: the names `insertVelexisSupplierAccount`, `SupplierAccountInsert`,
 // `SupplierAccountRecord` and `WrittenSupplierAccount`, and the answer (the stored row with its source and supply id).
+// 2026-12-03: accepted with the owner's go for wave 81.
 import { randomBytes } from "node:crypto";
 import type { Insertable, PlatformDatabase, Selectable } from "@velexis/db";
 

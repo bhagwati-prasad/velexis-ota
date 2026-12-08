@@ -235,6 +235,7 @@
 // stay for every source, and nothing is looked up when the supplier gave no warning. Proposed (lead), made after the
 // owner's go for wave 80 and named in the wave's report, where the owner may change it: bookings.quoteCancellation
 // leaves out the same refresh's warnings that bookings.get leaves out.
+// 2026-12-03: accepted with the owner's go for wave 81.
 //
 // Log lines carry ids, modes and codes, never an amount with a person's data, an address or an Amadeus body.
 import { InjectQueue } from "@nestjs/bullmq";
@@ -2178,6 +2179,7 @@ export interface StaffCancelOutcome {
  * The warning of a staff cancellation whose order the supplier no longer had (the booking was cancelled locally). Its
  * words name no supplier, for every supply source (OBE-151 step 3; multi-supplier plan §4.7). Proposed (lead), made
  * after the owner's go for wave 80 and named in the wave's report, where the owner may change it: these words.
+ * 2026-12-03: accepted with the owner's go for wave 81.
  */
 export const ORDER_GONE_WARNING: Warning = Object.freeze({
   title: "ORDER NOT FOUND AT THE SUPPLIER",
@@ -2190,7 +2192,7 @@ export const ORDER_GONE_WARNING: Warning = Object.freeze({
  * The warning of a staff cancellation in `request_only` mode (lead decision (2c) of 2026-10-30, third batch): no DELETE
  * was sent, the booking records a request to the airline and stays as it is. Its words name no supplier (OBE-151 step
  * 3; Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change
- * it).
+ * it; 2026-12-03: accepted with the owner's go for wave 81).
  */
 export const STAFF_REQUEST_ONLY_WARNING: Warning = Object.freeze({
   title: "CANCELLATION REQUESTED FROM THE AIRLINE",
