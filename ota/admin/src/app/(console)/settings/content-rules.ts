@@ -517,7 +517,7 @@ export const TEMPLATE_KEYS: readonly (Choice<TemplateKey> & {
     value: "booking.confirmed",
     label: "Booking confirmed",
     audience: "travellers",
-    detail: "Sent when Amadeus confirmed the booking.",
+    detail: "Sent when the supplier confirmed the booking.",
   },
   {
     value: "booking.ticketed",

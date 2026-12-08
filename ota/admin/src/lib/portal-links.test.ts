@@ -13,7 +13,7 @@ describe("portalLinks", () => {
       ["overview", `${PORTAL}/otas/${TENANT}`],
       ["api-keys", `${PORTAL}/otas/${TENANT}/api-keys`],
       ["domains", `${PORTAL}/otas/${TENANT}/domains`],
-      ["amadeus", `${PORTAL}/otas/${TENANT}/amadeus`],
+      ["suppliers", `${PORTAL}/otas/${TENANT}/suppliers`],
       ["payments", `${PORTAL}/otas/${TENANT}/payments`],
       ["team", `${PORTAL}/otas/${TENANT}/team`],
       ["billing", `${PORTAL}/otas/${TENANT}/billing`],

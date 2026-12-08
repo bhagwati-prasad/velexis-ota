@@ -220,7 +220,7 @@ export const FEE_TYPES = choicesOf<FeeType>({
   payment_card: {
     label: "Card fee",
     detail:
-      "Charged when the card brand is known at checkout, on top of the Amadeus card fee; limit it to card brands below.",
+      "Charged when the card brand is known at checkout, on top of the supplier's card fee; limit it to card brands below.",
   },
   ancillary_service: {
     label: "Extras fee",

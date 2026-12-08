@@ -12,6 +12,7 @@ import type { BookingRow, ShownTime } from "@/app/(console)/bookings/views";
 import { DataTable, type ListPage } from "@/components/data-table";
 import { Money } from "@/components/money";
 import { StatusBadge } from "@/components/status-badge";
+import { SUPPLY_STRINGS } from "@/lib/supply";
 
 export const TABLE_COLUMN_STRINGS = Object.freeze({
   caption: "Bookings",
@@ -24,6 +25,7 @@ export const TABLE_COLUMN_STRINGS = Object.freeze({
   payment: "Payment",
   total: "Total",
   channel: "Channel",
+  supply: SUPPLY_STRINGS.label,
   created: "Created",
   guest: "Guest booking",
   noRecordLocator: "None yet",
@@ -150,6 +152,19 @@ const COLUMNS: ColumnDef<BookingRow>[] = [
     cell: ({ row }) => row.original.channel,
   },
   {
+    // The booking's supply (OAD-025): the label as answered over the supply id; nothing when the answer has neither.
+    id: "supply",
+    header: TABLE_COLUMN_STRINGS.supply,
+    cell: ({ row }) => (
+      <div className="grid gap-0.5">
+        {row.original.supplyLabel === null ? null : <span>{row.original.supplyLabel}</span>}
+        {row.original.supplyId === null ? null : (
+          <span className={`${MUTED} font-mono`}>{row.original.supplyId}</span>
+        )}
+      </div>
+    ),
+  },
+  {
     id: "created",
     header: TABLE_COLUMN_STRINGS.created,
     cell: ({ row }) => <Time value={row.original.created} />,
@@ -169,8 +184,8 @@ export interface BookingsTableProps {
 
 /**
  * The bookings of one page: reference (linking to the detail page), record locator, travellers, route and first
- * departure, booking, ticketing and payment status, the selling total with its net cost and markup, channel and
- * creation time.
+ * departure, booking, ticketing and payment status, the selling total with its net cost and markup, channel, supply
+ * (label and id) and creation time.
  */
 export function BookingsTable({ rows, page, totalCount, emptyMessage }: BookingsTableProps) {
   return (

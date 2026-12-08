@@ -95,7 +95,15 @@ PERMISSIONS.admin = PERMISSIONS.owner;
 export interface StaffShape {
   readonly role?: StaffRole;
   readonly environments?: ("test" | "live")[];
+  /**
+   * `tenant.supplierTools` of the answer (OBE-106; lib/supplier-tools.ts): left out when not given, as an answer from
+   * before the member has none; `[]` for an OTA on Velexis supply, `["amadeus"]` for one with its own connection.
+   */
+  readonly supplierTools?: SupplierTools;
 }
+
+/** `ConsoleTenant.supplierTools`. */
+type SupplierTools = NonNullable<ConsoleStaffProfile["tenant"]["supplierTools"]>;
 
 function staffMember(role: StaffRole): ConsoleStaffProfile["staff"] {
   return {
@@ -113,7 +121,7 @@ function staffMember(role: StaffRole): ConsoleStaffProfile["staff"] {
   };
 }
 
-function consoleTenant(): ConsoleStaffProfile["tenant"] {
+function consoleTenant(supplierTools?: SupplierTools): ConsoleStaffProfile["tenant"] {
   return {
     id: TENANT_ID,
     key: "demo",
@@ -130,6 +138,7 @@ function consoleTenant(): ConsoleStaffProfile["tenant"] {
       defaultOfficeId: "OSLN12345",
       queuingOfficeId: null,
     },
+    ...(supplierTools === undefined ? {} : { supplierTools: [...supplierTools] }),
   };
 }
 
@@ -138,7 +147,7 @@ export function staffProfile(shape: StaffShape = {}): ConsoleStaffProfile {
   const role = shape.role ?? "agent";
   return {
     staff: staffMember(role),
-    tenant: consoleTenant(),
+    tenant: consoleTenant(shape.supplierTools),
     permissions: [...PERMISSIONS[role]],
     session: {
       id: "asn_01JBT6V2B3K8Q4M9N5P7R1T0VY",
@@ -165,7 +174,7 @@ export function staffSession(
       subject: { type: "staff", id: STAFF_ID, roles: [role] },
     },
     staff: staffMember(role),
-    tenant: consoleTenant(),
+    tenant: consoleTenant(shape.supplierTools),
     permissions: [...PERMISSIONS[role]],
     environments: shape.environments ?? ["test", "live"],
   };

@@ -745,7 +745,7 @@ describe("BookingEditPanel and ResyncForm", () => {
   it("lists the changes a resync applied", async () => {
     actions.resyncBooking.mockResolvedValueOnce({
       ok: true,
-      message: "Synchronised with Amadeus: 1 change.",
+      message: "Synchronised with the supplier: 1 change.",
       changes: [{ path: "/status", label: "Status", before: "confirmed", after: "ticketed" }],
     });
     render(<ResyncForm bookingId={BOOKING_ID} />);

@@ -110,7 +110,7 @@
       "title": "Limit the offers per search",
       "url": "http://localhost:3002/settings/storefront",
       "actions": "On **Features and search**, in the **Search** section, set **Offers per search** to `40`, press **Save search**, run a storefront search, then open **Supplier log** (`/supplier-log`) and find that search's Flight Offers Search call. Press **Use the default** and **Save search** again. The supplier log is an Amadeus tool (OAD-024): it needs an OTA with an active Amadeus connection of its own, as the end-to-end journey's OTA has (`newOwnerWithOwnTestConnection` of `tools/e2e/support/ota.ts`); for an OTA made through the portal the menu has no **Supplier log**, and `/supplier-log` shows \"Not available for this OTA\".",
-      "expect": "\"Saved. The storefront's next search asks Amadeus for this number of offers.\" The field shows \"Default: 150 offers per search\" beside it. The supplier log shows the Amadeus call with `max=40`; after **Use the default**, the next search asks for `max=150`. Saving the same value twice: \"Nothing to save: the offers per search are as shown.\"",
+      "expect": "\"Saved. The storefront's next search asks the supplier for this number of offers.\" The field shows \"Default: 150 offers per search\" beside it. The supplier log shows the Amadeus call with `max=40`; after **Use the default**, the next search asks for `max=150`. Saving the same value twice: \"Nothing to save: the offers per search are as shown.\"",
       "code": [
         "ota/admin/src/app/(console)/supplier-log/page.tsx",
         "ota/backend/src/shopping/searches.service.ts"

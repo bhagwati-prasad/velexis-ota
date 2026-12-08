@@ -205,7 +205,7 @@ export const DASHBOARD_STRINGS = Object.freeze({
   allAuthorized: "All authorised payments",
   noBooking: "No booking yet",
   queueTitle: "Last queue read",
-  queueIntro: "The newest stored read of an Amadeus office queue, by the scheduled poller or a staff member.",
+  queueIntro: "The newest stored read of an office queue, by the scheduled poller or a staff member.",
   queueEmpty: "No queue has been read in this environment yet.",
   queue: (queueId: number) => `Queue ${queueId}`,
   openQueue: (queueId: number) => `Open queue ${queueId}`,

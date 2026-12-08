@@ -1,5 +1,5 @@
 // `/portal` (README §5, routes.md §11, OAD-012): links back to the portal's pages of this OTA (API keys, domains,
-// Amadeus, payments and Stripe, team, billing, go-live and the OTA's settings). These areas belong to the platform, so
+// suppliers, payments and Stripe, team, billing, go-live and the OTA's settings). These areas belong to the platform, so
 // the admin only links to them; every role sees the page, and the portal checks its own roles when a page opens.
 //
 // The links come from `lib/portal-links.ts`: the configured `PUBLIC_PORTAL_URL` and the id of the session's OTA
@@ -21,7 +21,7 @@ export const metadata: Metadata = { title: "Portal links" };
 const PAGE_STRINGS = Object.freeze({
   title: "Portal links",
   intro: (tenant: string) =>
-    `${tenant}'s API keys, domains, Amadeus and Stripe connections, team, billing and go-live are managed in the Velexis portal. These links open this OTA's pages there.`,
+    `${tenant}'s API keys, domains, suppliers and Stripe connections, team, billing and go-live are managed in the Velexis portal. These links open this OTA's pages there.`,
   roles:
     "The portal decides what your portal account may open there: some pages are for owners, admins or finance members only.",
   unavailableTitle: "The portal links could not be shown",

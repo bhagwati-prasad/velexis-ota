@@ -68,6 +68,9 @@ function signedIn(): void {
   );
 }
 
+/** A supply id as the API writes it (OBE-148; dummy). */
+const SUPPLY_ID = "sup_01JC8Z5V2K7N3Q9R";
+
 /** A row of `console.bookings.list` (dummy data). */
 function summary(overrides: Partial<ConsoleBookingSummary> = {}): ConsoleBookingSummary {
   return {
@@ -306,7 +309,8 @@ describe("/bookings", () => {
 
   it("renders the columns of routes.md §3.1 and sends the browser nothing else of a row", async () => {
     listAnswers([
-      summary(),
+      // OAD-025: a Velexis-supplied booking with its supply label and id (OBE-148); the second one has neither.
+      summary({ supplyId: SUPPLY_ID, supplyLabel: "Velexis" }),
       summary({
         id: "bkg_01JA4D9X2Z5C8F1H4K7N0Q3T6X",
         reference: "VX9P2Q",
@@ -342,13 +346,15 @@ describe("/bookings", () => {
       "Payment",
       "Total",
       "Channel",
+      "Supply",
       "Created",
     ]);
     const cells = (row: HTMLElement | undefined) =>
       within(row as HTMLElement)
         .getAllByRole("cell")
         .map((cell) => cell.textContent);
-    const [reference, locator, travelers, route, status, ticketing, payment, total, channel] = cells(first);
+    const [reference, locator, travelers, route, status, ticketing, payment, total, channel, supply] =
+      cells(first);
     expect(reference).toBe("VX3L8R");
     expect(
       within(first as HTMLElement)
@@ -365,15 +371,27 @@ describe("/bookings", () => {
     expect(payment).toBe("Authorised");
     expect(total).toBe("€1,414.06Net €1,310.56Markup €71.00");
     expect(channel).toBe("Storefront");
+    // [OAD-025 AC3] The supply label over the supply id.
+    expect(supply).toBe(`Velexis${SUPPLY_ID}`);
     expect(
       within(first as HTMLElement)
-        .getAllByRole("cell")[9]
+        .getAllByRole("cell")[10]
         ?.querySelector("time")
         ?.getAttribute("datetime"),
     ).toBe("2026-10-09T18:02:13Z");
 
-    const [, guestLocator, guestTravelers, , guestStatus, guestTicketing, guestPayment, , guestChannel] =
-      cells(second);
+    const [
+      ,
+      guestLocator,
+      guestTravelers,
+      ,
+      guestStatus,
+      guestTicketing,
+      guestPayment,
+      ,
+      guestChannel,
+      guestSupply,
+    ] = cells(second);
     expect(cells(second)[0]).toBe("VX9P2QGuest booking");
     expect(guestLocator).toBe("None yet");
     expect(guestTravelers).toBe("ANNA BERG");
@@ -381,6 +399,8 @@ describe("/bookings", () => {
     expect(guestTicketing).toBe("Not issued");
     expect(guestPayment).toBe("Not applicable");
     expect(guestChannel).toBe("Imported");
+    // [OAD-025 AC3] A booking without supply members shows nothing in the column.
+    expect(guestSupply).toBe("");
 
     // The customer's e-mail address, the order id and the tags are not shown, so they never reach the browser.
     expect(page.innerHTML).not.toContain("anna.berg@example.com");

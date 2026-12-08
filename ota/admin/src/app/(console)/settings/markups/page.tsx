@@ -40,7 +40,7 @@ export const metadata: Metadata = { title: "Markup rules" };
 const PAGE_STRINGS = Object.freeze({
   title: "Markup rules",
   intro:
-    "How Amadeus net prices become this OTA's selling prices. The rules are shared by the test and live environments, and a change applies to the next search.",
+    "How the supplier's net prices become this OTA's selling prices. The rules are shared by the test and live environments, and a change applies to the next search.",
   newRule: "New markup rule",
   readOnly: "Read only: changing markup rules needs the permission settings:write.",
   unavailableTitle: "The markup rules could not be loaded",
