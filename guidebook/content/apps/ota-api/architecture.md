@@ -205,8 +205,12 @@ seq-checkout-stripe
 ```
 
 Since OBE-120 and OBE-130 the re-price of checkout.complete (Price, or the price with extras for a checkout with
-extras) goes through the ingestion engine; Create Orders and Flight Order Issue still call Amadeus directly (OBE-128,
-OBE-132). Since OBE-143 the record step has an option for a source that tickets later and is paid from a supplier
+extras) goes through the ingestion engine. Since OBE-128 Create Orders does too: the engine asks the source's adapter
+where the order goes (the connection and its offices, stored by the claim), then sends a neutral query, and the adapter
+answers `created`, `rejected`, `not_sent` or `unknown`, each taking its path of OADR-0003 point 9 (an adapter that does
+not classify a failure answers `unknown`; an unknown outcome of a source the reconciliation cannot search writes no
+`reconcile_until`). The airline card is the Amadeus adapter's own extension, its only reader of the full card. Flight
+Order Issue still calls Amadeus directly (OBE-132). Since OBE-143 the record step has an option for a source that tickets later and is paid from a supplier
 balance (its ticketing capability: `issuance` `later`, `payment` `supplier_balance`): it writes the booking as before
 but queues no `booking.confirmed` and writes no `booking.created` until ticketing is accepted, when
 `OrderRecorder.releaseConfirmation` does both once; meanwhile the booking's ticketing message reads "We are finalising
@@ -512,7 +516,7 @@ go for wave 77 ("and then start wave 77").
 | Airline card validation, limits, completion | `repo:ota/backend/src/payments/airline-card/airline-card-completion.service.ts`, `repo:ota/backend/src/payments/airline-card/card-validation.ts`, `repo:ota/backend/src/payments/airline-card/abuse-limits.ts` |
 | Stripe webhooks and their processing | `repo:ota/backend/src/payments/webhooks/webhook-receiver.service.ts`, `repo:ota/backend/src/payments/stripe-events.processor.ts` |
 | Capture retry, void, refunds jobs | `repo:ota/backend/src/payments/payments.processor.ts`, `repo:ota/backend/src/payments/refunds-sweep.processor.ts` |
-| Booking creation (claim, order, record, capture, issue) | `repo:ota/backend/src/bookings/booking-orchestrator.service.ts`, `repo:ota/backend/src/bookings/order-request.builder.ts`, `repo:ota/backend/src/bookings/order-recorder.ts`, `repo:ota/backend/src/supply/interface/orders.ts`, `repo:ota/backend/src/supply/adapters/amadeus/order-reader.ts` |
+| Booking creation (claim, order, record, capture, issue) | `repo:ota/backend/src/bookings/booking-orchestrator.service.ts`, `repo:ota/backend/src/bookings/order-request.builder.ts`, `repo:ota/backend/src/supply/adapters/amadeus/create-order-call.ts`, `repo:ota/backend/src/supply/adapters/amadeus/create-order-request.ts`, `repo:ota/backend/src/bookings/order-recorder.ts`, `repo:ota/backend/src/supply/interface/orders.ts`, `repo:ota/backend/src/supply/adapters/amadeus/order-reader.ts` |
 | Booking reference format, VELEXIS remark | `repo:ota/backend/src/bookings/booking-reference.ts` |
 | Whether a booking has an order at its supplier (`supplier_order_ref`, else an Amadeus booking's `amadeus_order_id`) | `repo:ota/backend/src/bookings/supplier-order.ts` (`hasSupplierOrder`, OBE-125) |
 | Which suppliers each booking job serves, and the report of a booking of an unknown source | `repo:ota/docs/architecture-booking.md` §6; `repo:ota/backend/src/bookings/reconcile.processor.ts` (`reportUnknownSources`, OBE-126); `REGISTERED_SUPPLIERS` in `repo:ota/backend/src/supply/registry/supply-registry.ts` |

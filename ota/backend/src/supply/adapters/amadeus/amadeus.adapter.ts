@@ -217,10 +217,22 @@
 // engine calls it for neither (amadeus.adapter.test.ts). Its declaration is unchanged: `void: api` stays the same-day
 // void of Cancel or release and `refund: request` the request for the staff (bookings/cancellation-mode.ts), neither of
 // them a service request of the adapter's.
+//
+// Create order (OBE-128; plan §4.1, the row "Create order", plan key E3-05; OADR-0003 points 3 and 9, OADR-0004). The
+// adapter gets its Create order call, `AmadeusCreateOrderCall` of create-order-call.ts, on its one constructor
+// parameter, the client. The engine (src/supply/engine/) calls it for checkout.complete and
+// checkout.completeWithAirlineCard; no business module does. `placement` is the tenant's connection and offices the claim
+// stores (the client's `connectionOf`, the resolver the orchestrator called before), and `send` the Flight Create
+// Orders of before, built by the adapter's pure step (create-order-request.ts, `buildCreateOrderRequest`, moved there
+// from bookings/order-request.builder.ts with its unit tests) and classified by `createFailureKind` (order-failures.ts):
+// `created` with the neutral order of `neutralOrderOf`, else `rejected`, `not_sent` or `unknown`, as OADR-0003 point 9
+// reads each answer. The airline card is the Amadeus-only extension `sendWithAirlineCard` of the same call, outside the
+// common interface: the only reader of the full card (create-order-call.ts). The declaration is unchanged.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";
 import { AmadeusCancelOrderCall } from "./cancel-order-call";
+import { AmadeusCreateOrderCall } from "./create-order-call";
 import { AmadeusExtrasCall } from "./extras-call";
 import { AmadeusCardFeeCall } from "./card-fee-call";
 import { AmadeusFindOrderCall } from "./find-order-call";
@@ -247,8 +259,9 @@ export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
 });
 
 /**
- * The Amadeus adapter: its declaration, its search call, its price call, its Read order call, its upsell call, its
- * Cancel or release call, its Find order call, its extras call and its card-fee quote call (see the file header).
+ * The Amadeus adapter: its declaration, its search call, its price call, its Create order call, its Read order call,
+ * its upsell call, its Cancel or release call, its Find order call, its extras call and its card-fee quote call (see
+ * the file header).
  */
 @Injectable()
 export class AmadeusAdapter implements Pick<
@@ -257,6 +270,7 @@ export class AmadeusAdapter implements Pick<
   | "capabilities"
   | "search"
   | "price"
+  | "createOrder"
   | "readOrder"
   | "upsell"
   | "cancelOrRelease"
@@ -268,6 +282,7 @@ export class AmadeusAdapter implements Pick<
   readonly capabilities = AMADEUS_CAPABILITIES;
   readonly search: AmadeusSearchCall;
   readonly price: AmadeusPriceCall;
+  readonly createOrder: AmadeusCreateOrderCall;
   readonly readOrder: AmadeusReadOrderCall;
   readonly upsell: AmadeusUpsellCall;
   readonly cancelOrRelease: AmadeusCancelOrderCall;
@@ -278,6 +293,7 @@ export class AmadeusAdapter implements Pick<
   constructor(private readonly client: AmadeusClient) {
     this.search = new AmadeusSearchCall(this.client);
     this.price = new AmadeusPriceCall(this.client);
+    this.createOrder = new AmadeusCreateOrderCall(this.client);
     this.readOrder = new AmadeusReadOrderCall(this.client);
     this.upsell = new AmadeusUpsellCall(this.client);
     this.cancelOrRelease = new AmadeusCancelOrderCall(this.client);
