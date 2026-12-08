@@ -314,6 +314,71 @@ describe("ConsoleNav model", () => {
     expect(links()).toEqual(expect.arrayContaining(["Dashboard", "Bookings", "Payments", "Portal links"]));
   });
 
+  it("[OAD-027 AC1] lists Open cases under Operations for bookings:read, with or without the Amadeus tools", () => {
+    const entry = NAV_SECTIONS.find((section) => section.id === "operations")?.entries.find(
+      (candidate) => candidate.id === "open-cases",
+    );
+    expect(entry).toEqual({
+      id: "open-cases",
+      label: "Open cases",
+      href: "/open-cases",
+      permission: "bookings:read",
+    });
+    const operations = (sections: ReturnType<typeof consoleNavigation>) =>
+      sections.find((section) => section.id === "operations")?.entries.map((candidate) => candidate.id);
+    for (const role of ["owner", "agent", "finance", "viewer"] as const) {
+      // Last of the group, whether the OTA has the Amadeus tools or not (OAD-024 does not hide it), so the tools keep
+      // their places after Bookings.
+      const withTools = operations(consoleNavigation(staffProfile({ role }), true));
+      expect(withTools?.at(-1)).toBe("open-cases");
+      expect(withTools?.slice(0, 2)).toEqual(["dashboard", "bookings"]);
+      expect(operations(consoleNavigation(staffProfile({ role })))).toEqual([
+        "dashboard",
+        "bookings",
+        "open-cases",
+      ]);
+    }
+    expect(operations(consoleNavigation(staffProfile({ role: "owner" }), true))).toEqual([
+      "dashboard",
+      "bookings",
+      "pnr",
+      "queues",
+      "shopping",
+      "open-cases",
+    ]);
+    expect(currentNavEntry(consoleNavigation(staffProfile({ role: "viewer" })), "/open-cases")?.id).toBe(
+      "open-cases",
+    );
+  });
+
+  it("[OAD-027 AC3] hides Open cases from staff without bookings:read", () => {
+    const profile: ReturnType<typeof staffProfile> = {
+      ...staffProfile({ role: "viewer" }),
+      permissions: ["customers:read"],
+    };
+    const ids = consoleNavigation(profile, true).flatMap((section) =>
+      section.entries.map((entry) => entry.id),
+    );
+    expect(ids).not.toContain("open-cases");
+    expect(ids).not.toContain("bookings");
+
+    const links = () =>
+      within(screen.getByRole("navigation", { name: "Console" }))
+        .getAllByRole("link")
+        .map((link) => link.textContent);
+    render(<ConsoleNav profile={profile} amadeusTools />);
+    expect(links()).not.toContain("Open cases");
+    cleanup();
+
+    render(<ConsoleNav profile={staffProfile({ role: "viewer" })} />);
+    const shown = within(screen.getByRole("navigation", { name: "Console" })).getByRole("link", {
+      name: "Open cases",
+    });
+    expect(shown.getAttribute("href")).toBe("/open-cases");
+    // The entry is the menu link and nothing else: no supplier name, order number or code beside it.
+    expect(shown.textContent).toBe("Open cases");
+  });
+
   it("marks the most specific entry of the current path", () => {
     const sections = consoleNavigation(staffProfile({ role: "owner" }), true);
     expect(currentNavEntry(sections, "/")?.id).toBe("dashboard");

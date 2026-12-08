@@ -38,6 +38,7 @@ components
 | `repo:ota/admin/src/app/(console)/layout.tsx` | Shell: OTA name, navigation by permission (and, for PNR lookup, Queues, Shopping and Supplier log, by `hasAmadeusTools`, OAD-024), environment switch/badge, live colours, [[billing-notice]], "This OTA is suspended" |
 | `repo:ota/admin/src/app/(console)/env-actions.ts` | `switchEnvironment`, `resetEnvironment` |
 | `repo:ota/admin/src/app/(console)/bookings/` | List (`views.ts` URL model and saved views, `filters.tsx`, `bookings-table.tsx`) and detail (`page.tsx` reads per tab, `sections.tsx`, `actions.ts`, `action-rules.ts`, dialogs) |
+| `repo:ota/admin/src/app/(console)/open-cases/page.tsx` | The open cases of the environment (OAD-027): `console.bookings.listOpenCases`, the most urgent first, "Overdue" in words, no supplier details |
 | `repo:ota/admin/src/app/(console)/pnr/` | Lookup page, import dialog, `actions.ts` (`importBooking`, `searchCustomers`, `readRawOrders`, `readRawOrder`) |
 | `repo:ota/admin/src/app/(console)/queues/` | Snapshot list and one queue (`queue-views.tsx`) |
 | `repo:ota/admin/src/app/(console)/shopping/` | Raw Amadeus reads (`actions.ts`: `searchOffers`, `searchAvailability`, `upsellOffer`, `quoteOffer`, all `maxRetries: 0`) |
@@ -283,6 +284,7 @@ static security headers.
 | Image upload limits | `repo:ota/admin/src/app/(console)/settings/assets/asset-rules.ts`, API `repo:ota/backend/src/settings/assets.service.ts` |
 | Content pages | `repo:ota/admin/src/app/(console)/settings/pages/page-form.tsx`, `repo:ota/admin/src/app/(console)/settings/pages/actions.ts`, `repo:ota/admin/src/app/(console)/settings/content-rules.ts`, API `repo:ota/backend/src/settings/pages.service.ts` |
 | E-mail templates, preview frame | `repo:ota/admin/src/app/(console)/settings/templates/template-form.tsx`, `repo:ota/admin/src/app/(console)/settings/templates/preview-frame.tsx`, API `repo:ota/backend/src/settings/templates.service.ts`, defaults in `repo:ota/backend/src/notifications/templates` |
+| Open cases | `repo:ota/admin/src/app/(console)/open-cases/page.tsx`, API `repo:ota/backend/src/console/open-cases.service.ts` |
 | Supplier log | `repo:ota/admin/src/app/(console)/supplier-log/page.tsx`, API `repo:ota/backend/src/console/supplier-log.controller.ts` |
 | Portal links | `repo:ota/admin/src/lib/portal-links.ts`, `repo:ota/admin/src/app/(console)/portal/page.tsx` |
 | Config validation, CSP, headers | `repo:ota/admin/src/config.ts`, `repo:ota/admin/src/middleware.ts`, `repo:ota/admin/next.config.ts` |

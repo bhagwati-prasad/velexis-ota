@@ -97,6 +97,7 @@ const ROUTES = Object.freeze({
   "/": "dashboard and bookings",
   "/bookings": "dashboard and bookings",
   "/bookings/[bookingId]": "dashboard and bookings",
+  "/open-cases": "dashboard and bookings",
   "/payments": "payments and customers",
   "/payments/[paymentId]": "payments and customers",
   "/customers": "payments and customers",
@@ -652,7 +653,7 @@ test("the journey's route list is the built OTA admin's [OAD-019 step 1]", () =>
   expect(built).toEqual(Object.keys(ROUTES).sort((a, b) => a.localeCompare(b)));
 });
 
-test("the dashboard and the bookings pages pass axe and send the admin's headers [OAD-019 step 1]", async () => {
+test("the dashboard, the bookings and the open-cases pages pass axe and send the admin's headers [OAD-019 step 1]", async () => {
   await visit("/", "/", "Dashboard");
   await visit("/bookings", "/bookings", "Bookings");
   await expect(
@@ -660,6 +661,10 @@ test("the dashboard and the bookings pages pass axe and send the admin's headers
   ).toBeVisible();
   await visit("/bookings/[bookingId]", `/bookings/${encodeURIComponent(booking.bookingId)}`, "Booking");
   await expect(page.getByRole("heading", { level: 1 })).toContainText(booking.reference);
+  // The open cases (OAD-027): the journey's OTA is on its own Amadeus connection, so it has none and the page shows
+  // the empty list (page.test.tsx proves the rows, the overdue mark and the refusals).
+  await visit("/open-cases", "/open-cases", "Open cases");
+  await expect(page.getByRole("main").getByText("No open cases in this environment.")).toBeVisible();
 });
 
 test("the payments and customers pages pass axe and send the admin's headers [OAD-019 step 1]", async () => {
