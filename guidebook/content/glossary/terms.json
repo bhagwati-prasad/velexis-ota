@@ -5690,6 +5690,21 @@
     "classOf": "Lifecycle"
   },
   {
+    "id": "ticketless-booking",
+    "term": "Ticketless booking",
+    "aliases": ["ticketless", "booking.confirmed_ticketless", "no e-ticket"],
+    "category": "travel",
+    "definition": "A booking that is `ticketed` (complete) while no e-ticket row exists, because the airline issues no e-ticket for it (OBE-186). The booking answer carries `ticketing.ticketless: true` (absent otherwise, never `false`) and a [[ticketing-status]] message naming the airline's booking reference to check in with; the traveller gets the `booking.confirmed_ticketless` e-mail (no attachment) in place of `booking.ticketed`, and the itinerary PDF shows the airline reference and no ticket numbers, with no e-ticket receipt. The storefront confirmation and booking pages show \"Your booking is confirmed\" without ticket numbers; my-bookings words its card \"Confirmed, no e-ticket\" once it has asked `bookings.get` for the card (the booking summary has no such member, so the list asks for each live card whose summary cannot tell, at most 4 at a time). Today every ticketed path writes its ticket rows in the same step, so no booking is ticketless before OBE-181.",
+    "apps": ["ota-api", "storefront", "ota-admin", "sdk"],
+    "related": ["ticketing-status", "booking", "pending-confirmation"],
+    "see": [
+      "ota/backend/src/bookings/order-recorder.ts",
+      "ota/backend/src/documents/renderers/itinerary.renderer.ts",
+      "ota/frontend/src/pages/confirmation.js"
+    ],
+    "classOf": "Lifecycle"
+  },
+  {
     "id": "tls-ask-endpoint",
     "term": "TLS ask endpoint",
     "aliases": ["/internal/tls/ask", "tlsAsk", "tlsask:"],

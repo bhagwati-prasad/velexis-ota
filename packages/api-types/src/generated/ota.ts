@@ -1641,7 +1641,7 @@ export interface paths {
         };
         /**
          * List documents of a booking
-         * @description Lists the booking's generated documents that are ready to download (`booking_documents` with status `ready`): e-ticket receipts and EMD receipts (one per ticket, after issuance), the itinerary (after booking, regenerated after changes — older versions `superseded`), invoices (after capture) and credit notes (after refunds). In the MVP Velexis renders the itinerary and one e-ticket receipt per e-ticket only (OADR-0013 point 6). A superseded version, a document whose rendering failed and one not rendered yet are not listed, so each document appears in its newest ready version. Newest first (`createdAt`, then `id`); filter by `kind`. Documents are rendered by Velexis as PDFs (storefront branding) and kept by its storage (ADR-0017); download them with bookings.getDocumentDownloadUrl. No Amadeus call. Booking of the key's environment only (`404` otherwise).
+         * @description Lists the booking's generated documents that are ready to download (`booking_documents` with status `ready`): e-ticket receipts and EMD receipts (one per ticket, after issuance), the itinerary (after booking, regenerated after changes — older versions `superseded`), invoices (after capture) and credit notes (after refunds). In the MVP Velexis renders the itinerary and one e-ticket receipt per e-ticket only (OADR-0013 point 6); a ticketless booking (`Booking.ticketing.ticketless`) has no e-ticket, so no e-ticket receipt, and its itinerary shows the airline's reference and no ticket number. A superseded version, a document whose rendering failed and one not rendered yet are not listed, so each document appears in its newest ready version. Newest first (`createdAt`, then `id`); filter by `kind`. Documents are rendered by Velexis as PDFs (storefront branding) and kept by its storage (ADR-0017); download them with bookings.getDocumentDownloadUrl. No Amadeus call. Booking of the key's environment only (`404` otherwise).
          *
          *     **Caching.** `private, no-store`.
          */
@@ -10060,7 +10060,7 @@ export interface components {
             warnings?: components["schemas"]["Warning"][];
         };
         /**
-         * @description Booking state (bookings.status): `pending` create-order outcome not yet known (e.g. after a supplier timeout), `confirmed` Amadeus order exists, not ticketed, `ticketed` every traveller ticketed, `partially_ticketed`, `cancelled`, `failed` create-order failed (never listed to customers).
+         * @description Booking state (bookings.status): `pending` create-order outcome not yet known (e.g. after a supplier timeout), `confirmed` Amadeus order exists, not ticketed, `ticketed` every traveller ticketed, or the booking is complete without e-ticket numbers (a ticketless booking: `ticketing.ticketless` true, no e-ticket in `tickets`, no e-ticket receipt), `partially_ticketed`, `cancelled`, `failed` create-order failed (never listed to customers).
          * @enum {string}
          */
         BookingStatus: "pending" | "confirmed" | "ticketed" | "partially_ticketed" | "cancelled" | "failed";
@@ -10098,7 +10098,7 @@ export interface components {
             contacts: components["schemas"]["Contact"][];
             /** @description Booked bags, seats, meals and services. */
             ancillaries: components["schemas"]["BookingAncillary"][];
-            /** @description Issued travel documents (e-tickets, EMDs). */
+            /** @description Issued travel documents (e-tickets, EMDs). A ticketless booking (`ticketing.ticketless`) has no e-ticket here: the traveller uses the airline's reference (`recordLocator`). */
             tickets: components["schemas"]["Ticket"][];
             /** @description Payments (clientSecret always null here). */
             payments: components["schemas"]["Payment"][];
@@ -10106,7 +10106,7 @@ export interface components {
             refunds: components["schemas"]["Refund"][];
             /** @description Customer-visible remarks (special requests). */
             remarks: components["schemas"]["Remark"][];
-            /** @description Current documents (latest per kind and ticket); full list via bookings.listDocuments. */
+            /** @description Current documents (latest per kind and ticket); full list via bookings.listDocuments. A ticketless booking (`ticketing.ticketless`) has its itinerary, which shows the airline's reference and no ticket number, and no e-ticket receipt. */
             documents?: components["schemas"]["Document"][];
             /** @description Amounts. */
             totals: components["schemas"]["BookingTotals"];
@@ -10285,6 +10285,8 @@ export interface components {
             issuedAt?: string | null;
             /** @description Localised status text for the customer. */
             message?: string | null;
+            /** @description True for a booking that is complete without e-ticket numbers: status `ticketed` and no e-ticket in `tickets`. The traveller uses the airline's reference (`recordLocator`, the main record locator) with the airline; the booking has no e-ticket receipt, and its confirmation e-mail is `booking.confirmed_ticketless`. Absent otherwise (never `false`). */
+            ticketless?: boolean;
         };
         /** @description Self-service actions available to this caller now (status, flown segments, ticketing state, storefront settings). */
         BookingAllowedActions: {
@@ -13818,10 +13820,10 @@ export interface components {
             fileName?: string;
         };
         /**
-         * @description The notification template keys of the MVP (OADR-0013 point 4): customers `auth.*` and `account.*`, travellers `booking.*`, the OTA's staff `staff.*`. Later releases add keys with their code defaults. `account.email_changed` and `account.deleted` (OADR-0013 point 4 as revised on 2026-10-24): account.update sends the first to the current address when a change of the address is asked for (a security notice: when, never the new address, no link that acts on the account), account.delete the second, its confirmation, to the address before it was replaced (when, the erasure date, whether booking records are kept). `booking.updated` (OADR-0013 point 4 as revised on 2026-10-23) tells the traveller that the booking changed: a contacts change (bookings.update) and a staff patch with `notifyCustomer` (console.bookings.patch) send it to the booking's contact e-mail, the itinerary attached when one is ready; when the contact e-mail changed, the previous address gets a short notice of the same key (`update.contactNotice`: the booking reference only, no other booking data, no attachment).
+         * @description The notification template keys of the MVP (OADR-0013 point 4): customers `auth.*` and `account.*`, travellers `booking.*`, the OTA's staff `staff.*`. Later releases add keys with their code defaults. `account.email_changed` and `account.deleted` (OADR-0013 point 4 as revised on 2026-10-24): account.update sends the first to the current address when a change of the address is asked for (a security notice: when, never the new address, no link that acts on the account), account.delete the second, its confirmation, to the address before it was replaced (when, the erasure date, whether booking records are kept). `booking.updated` (OADR-0013 point 4 as revised on 2026-10-23) tells the traveller that the booking changed: a contacts change (bookings.update) and a staff patch with `notifyCustomer` (console.bookings.patch) send it to the booking's contact e-mail, the itinerary attached when one is ready; when the contact e-mail changed, the previous address gets a short notice of the same key (`update.contactNotice`: the booking reference only, no other booking data, no attachment). `booking.confirmed_ticketless` (OADR-0013 point 4 as noted on 2026-12-03, OBE-186) tells the traveller that a booking is complete without e-ticket numbers (`BookingTicketing.ticketless`): the step that makes the booking `ticketed` without writing an e-ticket queues it once, in place of `booking.ticketed`; it names the airline's reference (`booking.recordLocator`) as what the traveller uses with the airline, lists no ticket number and attaches nothing.
          * @enum {string}
          */
-        NotificationTemplateKey: "auth.verify_email" | "auth.password_reset" | "account.email_changed" | "account.deleted" | "booking.confirmed" | "booking.ticketed" | "booking.ticketing_delayed" | "booking.cancelled" | "booking.cancellation_requested" | "booking.not_confirmed" | "booking.updated" | "staff.ticketing_failed" | "staff.manual_review" | "staff.airline_card_alert";
+        NotificationTemplateKey: "auth.verify_email" | "auth.password_reset" | "account.email_changed" | "account.deleted" | "booking.confirmed" | "booking.ticketed" | "booking.ticketing_delayed" | "booking.cancelled" | "booking.cancellation_requested" | "booking.not_confirmed" | "booking.updated" | "booking.confirmed_ticketless" | "staff.ticketing_failed" | "staff.manual_review" | "staff.airline_card_alert";
         /**
          * @description Delivery channel of a notification template; `email` only in the MVP.
          * @enum {string}

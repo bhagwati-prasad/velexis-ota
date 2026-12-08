@@ -5,6 +5,9 @@
 // module's one way to write a booking event) calls `afterBookingEvent` in the transaction that writes the event,
 //   booking.created    the order was recorded: the itinerary, and a receipt per e-ticket when the order came back issued;
 //   booking.ticketed   tickets were stored: a receipt per e-ticket and a new itinerary (the previous one superseded);
+//                      a ticketless booking (`ticketed` without an e-ticket, OBE-186) gets the itinerary only, which
+//                      shows the airline's reference and no ticket number (renderers/itinerary.renderer.ts), and no
+//                      receipt, since it has no e-ticket to render one for;
 //   booking.schedule_changed  the airline changed the flights (any synchronisation that found it, FIX-W27-SYNC, lead
 //                      decision (3) of 2026-10-23): a new itinerary with the new times;
 //   booking.cancelled  a new itinerary, marked cancelled;

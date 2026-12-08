@@ -556,6 +556,13 @@ export const TEMPLATE_KEYS: readonly (Choice<TemplateKey> & {
     detail: "Sent when the booking's contacts or travellers changed.",
   },
   {
+    value: "booking.confirmed_ticketless",
+    label: "Booking confirmed without e-tickets",
+    audience: "travellers",
+    detail:
+      "Sent when the booking is complete without e-tickets, with the airline reference to check in with.",
+  },
+  {
     value: "staff.ticketing_failed",
     label: "Ticketing failed",
     audience: "staff",
