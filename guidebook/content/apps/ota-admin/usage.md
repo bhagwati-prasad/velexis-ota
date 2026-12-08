@@ -74,7 +74,7 @@ viewer. Most local testing happens in TEST against the Amadeus stub and Stripe t
 ## Tour
 
 Every route, in the order of the navigation (`repo:ota/admin/src/components/console-nav.tsx`). The navigation
-labels, by group: **Operations** (Dashboard, Bookings, PNR lookup, Queues, Shopping), **Payments and customers**
+labels, by group: **Operations** (Dashboard, Bookings, PNR lookup, Queues, Shopping, Open cases), **Payments and customers**
 (Payments, Customers), **Settings** (Markups, Fees, Storefront, Assets, Pages, E-mail templates), **Support** (Supplier
 log, Portal links). An entry the role cannot read is left out, and so is a group left empty. PNR lookup, Queues,
 Shopping and Supplier log are Amadeus tools: since OAD-024 (2026-11-28) they are listed only for an OTA with an active
@@ -133,6 +133,24 @@ closure's found order still use the supplier's own record locator, as for an OTA
 owner has been asked about. Only the customer side follows the [[record-locator]] rule so far: the API's customer
 answers, the storefront and the e-mails, alerts, PDFs and events of the other paths show the airline's reference, or
 none while the airline has given none.
+
+### Open cases `/open-cases`
+
+Since OAD-027 (2026-12-07) the menu lists **Open cases** last under Operations for every role with
+`bookings:read`, with or without the Amadeus tools (`repo:ota/admin/src/app/(console)/open-cases/page.tsx`). The page
+reads `console.bookings.listOpenCases` (OBE-176) once in the environment of the switch: the bookings whose source is
+paid from a supplier balance and that hold captured money without a ticket, or whose order answer was lost.
+
+| Area | What to try | Should happen |
+|---|---|---|
+| Rows | An OTA on Velexis supply with a booking paid and not ticketed | Booking reference (a link to its page), the case ("Paid, no ticket yet" or "Booking outcome not known yet"), the state ("Open"), opened and deadline in the OTA's time zone; the nearest deadline first |
+| Overdue | Wait until a deadline passes (24 h after the capture today), reload | "Overdue" in words next to that deadline, not colour alone |
+| No supplier details | Read the page's HTML | No supplier name, supplier order number, code or link to a supplier tool; the help text: "Velexis support works these cases. To ask about one, write to Velexis support with the booking reference." |
+| Empty | An OTA with no open case (any OTA on its own Amadeus connection) | "No open cases in this environment." |
+| Without `bookings:read` | A role whose session lacks it | No menu entry; a direct link shows "You cannot open the open cases" without a request |
+
+The page shows the deadline as the API answers it and sets no number of its own: N, K and H (OADR-0020 item 7) stay
+the owner's to set.
 
 ### Booking detail `/bookings/[bookingId]`
 

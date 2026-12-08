@@ -3,8 +3,9 @@
 // The navigation of the console shell (README §5 and §8): every area of the route map, shown only to staff whose
 // role and session hold the area's read permission (`can()` of lib/permissions.ts). The four Amadeus tools (PNR lookup,
 // Queues, Shopping and Supplier log) are shown only to an OTA that may use them (`hasAmadeusTools` of
-// lib/supplier-tools.ts, which the shell decides on the server: OAD-024). Hiding is for clarity; the pages and the API
-// check again. The current page is marked with `aria-current`.
+// lib/supplier-tools.ts, which the shell decides on the server: OAD-024). Open cases (OAD-027) is not one of them: it
+// is shown with `bookings:read` alone. Hiding is for clarity; the pages and the API check again. The current page is
+// marked with `aria-current`.
 import type { StaffPermission } from "@velexis/ota-sdk";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -45,6 +46,9 @@ export const NAV_SECTIONS: readonly NavSection[] = [
       { id: "pnr", label: "PNR lookup", href: "/pnr", permission: "bookings:read", amadeusTool: true },
       { id: "queues", label: "Queues", href: "/queues", permission: "queues:read", amadeusTool: true },
       { id: "shopping", label: "Shopping", href: "/shopping", permission: "amadeus:read", amadeusTool: true },
+      // The open cases (OAD-027): every OTA's staff with `bookings:read`, with or without the Amadeus tools, last in the
+      // group so the tools keep their places after Bookings (OAD-024).
+      { id: "open-cases", label: "Open cases", href: "/open-cases", permission: "bookings:read" },
     ],
   },
   {
