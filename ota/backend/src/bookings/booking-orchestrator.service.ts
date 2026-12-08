@@ -1459,7 +1459,10 @@ export class BookingOrchestrator {
     issue: boolean,
   ): CreateOrderQuery {
     return {
-      offers: confirmed.map(({ payload, parsed }) => ({ supplierOfferRef: parsed.supplierOfferRef, payload })),
+      offers: confirmed.map(({ payload, parsed }) => ({
+        supplierOfferRef: parsed.supplierOfferRef,
+        payload,
+      })),
       travelers: prepared.travelers.map(orderTravelerOf),
       contacts: prepared.children.contacts,
       remarks: prepared.children.remarks,
@@ -1467,7 +1470,10 @@ export class BookingOrchestrator {
       queue:
         prepared.settings.bookingQueueNumber === null
           ? null
-          : { number: prepared.settings.bookingQueueNumber, category: prepared.settings.bookingQueueCategory },
+          : {
+              number: prepared.settings.bookingQueueNumber,
+              category: prepared.settings.bookingQueueCategory,
+            },
       queuingOfficeId: booking.queuingOfficeId,
       ownerOfficeId: booking.ownerOfficeId,
       issue,

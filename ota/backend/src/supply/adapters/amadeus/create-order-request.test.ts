@@ -178,4 +178,3 @@ describe("Flight Create Orders", () => {
     expect(() => buildCreateOrderRequest(buildOrderRequestInput({ reference: "nope" }))).toThrow(TypeError);
   });
 });
-

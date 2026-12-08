@@ -2008,7 +2008,10 @@ describe("upsell through the engine [OBE-121]", () => {
 });
 
 describe("Create order through the engine [OBE-128]", () => {
-  const orderContext = () => ({ ...fakeCallContext({ operation: "checkout.complete" }), bookingId: "bkg_engine" });
+  const orderContext = () => ({
+    ...fakeCallContext({ operation: "checkout.complete" }),
+    bookingId: "bkg_engine",
+  });
   /** A Create order query of one fake offer and one traveller, new each time. */
   const orderQuery = (adapter: FakeAdapter): CreateOrderQuery => {
     const offer = fakeOffer();
@@ -2140,10 +2143,14 @@ describe("Create order through the engine [OBE-128]", () => {
     expect(h.b.callsOf("createOrder.create")).toEqual([]);
 
     const refusal = new AppError("FORBIDDEN");
-    const refused = harness([{ name: "no", hook: "pre-action", action: "createOrder", run: () => ({ refuse: refusal }) }]);
+    const refused = harness([
+      { name: "no", hook: "pre-action", action: "createOrder", run: () => ({ refuse: refusal }) },
+    ]);
     const refusedCard = vi.fn();
     Object.assign(refused.b.createOrder, { sendWithAirlineCard: refusedCard });
-    expect(await refused.engine.createOrder(orderContext(), { supplier: B }, orderQuery(refused.b), card)).toEqual({
+    expect(
+      await refused.engine.createOrder(orderContext(), { supplier: B }, orderQuery(refused.b), card),
+    ).toEqual({
       outcome: "not_sent",
       error: refusal,
       call: null,

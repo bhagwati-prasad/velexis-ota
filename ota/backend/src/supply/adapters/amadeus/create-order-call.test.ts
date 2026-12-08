@@ -157,7 +157,9 @@ describe("the Amadeus Create order call [OBE-128]", () => {
       JSON.stringify({ body: request.body, query: request.query }),
     );
     expect(createFlightOrders.mock.calls[0]).toHaveLength(2);
-    expect(createFlightOrders.mock.calls[1]?.[0]).toMatchObject({ staffId: "stf_01JA4CG3S8W1Z4C7F0H3L6P9T2" });
+    expect(createFlightOrders.mock.calls[1]?.[0]).toMatchObject({
+      staffId: "stf_01JA4CG3S8W1Z4C7F0H3L6P9T2",
+    });
   });
 
   it("answers created with the neutral order of the answer and the call record of the request", async () => {
@@ -180,7 +182,11 @@ describe("the Amadeus Create order call [OBE-128]", () => {
 
   it("answers rejected for an Amadeus 4xx business refusal, with the client's error [OADR-0003 point 9]", async () => {
     for (const error of [
-      mapAmadeusError("createFlightOrders", { kind: "http", status: 400, issues: [{ status: 400, code: 34651, title: "SOLD OUT" }] }, "tenant"),
+      mapAmadeusError(
+        "createFlightOrders",
+        { kind: "http", status: 400, issues: [{ status: 400, code: 34651, title: "SOLD OUT" }] },
+        "tenant",
+      ),
       amadeusError("PRICE_CHANGED", 400),
       amadeusError("PAYMENT_DECLINED", 400),
     ]) {
@@ -268,8 +274,13 @@ describe("the airline card of the Amadeus Create order call [OBE-128 step 6]", (
       requestId: CONTEXT.requestId,
       bookingId: CONTEXT.bookingId,
     });
-    expect(sent).toEqual({ body: airlineCardOrderBody(request.body, sensitive, ["2"]), query: { issue: true } });
-    expect(options).toEqual({ redactedRequest: redactedAirlineCardOrderBody(request.body, sensitive, ["2"]) });
+    expect(sent).toEqual({
+      body: airlineCardOrderBody(request.body, sensitive, ["2"]),
+      query: { issue: true },
+    });
+    expect(options).toEqual({
+      redactedRequest: redactedAirlineCardOrderBody(request.body, sensitive, ["2"]),
+    });
     const stored = JSON.stringify(options);
     expect(stored).not.toContain(TEST_PAN);
     expect(stored).not.toContain('"123"');

@@ -762,14 +762,20 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
     return Promise.resolve({ connectionId: null, queuingOfficeId: null, ownerOfficeId: null });
   }
 
-  private sendCreateOrder(context: CreateOrderContext, query: CreateOrderQuery): Promise<CreateOrderCallResult> {
+  private sendCreateOrder(
+    context: CreateOrderContext,
+    query: CreateOrderQuery,
+  ): Promise<CreateOrderCallResult> {
     const step = this.createOrderSteps.shift() ?? { outcome: "created" };
     let result: CreateOrderCallResult;
     if (step.outcome === "created") {
       const supplierOrderRef = `fake-order-of-${query.reference}`;
       result = {
         outcome: "created",
-        order: step.order ?? { ...fakeOrder({ supplierOrderRef }), snapshot: this.snapshotOf(supplierOrderRef) },
+        order: step.order ?? {
+          ...fakeOrder({ supplierOrderRef }),
+          snapshot: this.snapshotOf(supplierOrderRef),
+        },
         call: { supplierRequestId: null, durationMs: 0 },
       };
     } else if (step.outcome === "unknown") {
@@ -786,7 +792,13 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
         call: null,
       };
     }
-    this.calls.push({ action: "createOrder.create", context, query, outcome: result.outcome, aborted: false });
+    this.calls.push({
+      action: "createOrder.create",
+      context,
+      query,
+      outcome: result.outcome,
+      aborted: false,
+    });
     return Promise.resolve(result);
   }
 

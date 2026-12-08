@@ -1193,7 +1193,19 @@ function createOrderHarness(steps: Parameters<FakeAdapter["scriptCreateOrder"]>)
       return error;
     }
   };
-  return { fake, run, failBooking, gatewayVoid, updateBooking, event, record, bookingsQueue, logger, booking, voided };
+  return {
+    fake,
+    run,
+    failBooking,
+    gatewayVoid,
+    updateBooking,
+    event,
+    record,
+    bookingsQueue,
+    logger,
+    booking,
+    voided,
+  };
 }
 
 describe("Create order through the engine, with the fake source (OBE-128)", () => {
@@ -1225,10 +1237,16 @@ describe("Create order through the engine, with the fake source (OBE-128)", () =
 
     expect(h.record).toHaveBeenCalledOnce();
     const [, input] = h.record.mock.calls[0] ?? [];
-    expect(input?.["order"]).toMatchObject({ supplierOrderRef: "fake-order-of-VXK7M2Q9", recordLocator: null });
+    expect(input?.["order"]).toMatchObject({
+      supplierOrderRef: "fake-order-of-VXK7M2Q9",
+      recordLocator: null,
+    });
     expect(input?.["supplierRequestId"]).toBeNull();
     // OBE-154: a record step that fails leaves the order to be found again: a 504, nothing voided.
-    expect(h.logger.error).toHaveBeenCalledWith(expect.objectContaining({ bookingId: h.booking.id }), "bookings.record_failed");
+    expect(h.logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ bookingId: h.booking.id }),
+      "bookings.record_failed",
+    );
     expect(answer).toMatchObject({ code: "SUPPLIER_TIMEOUT", status: 504 });
     expect(h.gatewayVoid).not.toHaveBeenCalled();
     expect(h.failBooking).not.toHaveBeenCalled();
@@ -1263,7 +1281,11 @@ describe("Create order through the engine, with the fake source (OBE-128)", () =
     const h = createOrderHarness([{ outcome: "unknown" }]);
     const answer = await h.run();
 
-    expect(answer).toMatchObject({ code: "SUPPLIER_TIMEOUT", status: 504, details: { bookingId: h.booking.id } });
+    expect(answer).toMatchObject({
+      code: "SUPPLIER_TIMEOUT",
+      status: 504,
+      details: { bookingId: h.booking.id },
+    });
     expect(h.gatewayVoid).not.toHaveBeenCalled();
     expect(h.failBooking).not.toHaveBeenCalled();
     expect(h.record).not.toHaveBeenCalled();
@@ -1290,7 +1312,10 @@ describe("Create order through the engine, with the fake source (OBE-128)", () =
     const h = createOrderHarness([{ outcome: "unknown", unreadable: true }]);
 
     expect(await h.run()).toMatchObject({ code: "SUPPLIER_TIMEOUT", status: 504 });
-    expect(h.logger.error).toHaveBeenCalledWith({ bookingId: h.booking.id }, "bookings.create_order_unreadable");
+    expect(h.logger.error).toHaveBeenCalledWith(
+      { bookingId: h.booking.id },
+      "bookings.create_order_unreadable",
+    );
     expect(h.event.mock.calls[0]?.[2]).toMatchObject({ data: { reason: "create_order_unreadable" } });
     expect(h.gatewayVoid).not.toHaveBeenCalled();
     expect(h.failBooking).not.toHaveBeenCalled();

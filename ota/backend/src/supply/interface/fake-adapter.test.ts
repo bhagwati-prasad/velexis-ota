@@ -420,7 +420,10 @@ describe("the fake adapter", () => {
     const unknown = await adapter.createOrder.send(context, query);
     expect(unknown).toMatchObject({ outcome: "unknown", error: { code: "SUPPLIER_TIMEOUT" }, call: null });
     expect(unknown).not.toHaveProperty("unreadable");
-    expect(await adapter.createOrder.send(context, query)).toMatchObject({ outcome: "unknown", unreadable: true });
+    expect(await adapter.createOrder.send(context, query)).toMatchObject({
+      outcome: "unknown",
+      unreadable: true,
+    });
     const created = await adapter.createOrder.send(context, query);
     expect(created).toMatchObject({
       outcome: "created",

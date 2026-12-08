@@ -181,7 +181,11 @@ beforeAll(async () => {
     max: 2,
   });
   migrator = createPlatformDb<PlatformDatabase>(migratorPool);
-  otaPool = createPool(db.urlFor("ota"), { applicationName: "ota-test-app", logger: quietPoolLogger, max: 2 });
+  otaPool = createPool(db.urlFor("ota"), {
+    applicationName: "ota-test-app",
+    logger: quietPoolLogger,
+    max: 2,
+  });
   tenantDb = createTenantDb(otaPool, { appEnv: "test" });
   const credentials = {
     clientId: `ota-own-${randomBytes(4).toString("hex")}`,
@@ -357,7 +361,9 @@ describe("Create order through the worker's engine, on the Amadeus stub [OBE-128
   });
 
   it("refuses a row of a supplier without an adapter before any call", async () => {
-    await expect(createOrder(orderQuery(), { supplier: "fake-gone" })).rejects.toBeInstanceOf(UnknownSourceError);
+    await expect(createOrder(orderQuery(), { supplier: "fake-gone" })).rejects.toBeInstanceOf(
+      UnknownSourceError,
+    );
     expect(stub.requests()).toEqual([]);
   });
 });
@@ -412,7 +418,9 @@ async function bookingState(id: string) {
 function unknownOutcomeHarness() {
   const tenants = { require: () => ({ schemaName: SCHEMA }), requestId: () => "req-obe128" };
   const tx = new TenantTx(tenantDb, tenants as unknown as TenantContext);
-  const event = vi.fn((_trx: unknown, _bookingId: string, _event: Record<string, unknown>) => Promise.resolve());
+  const event = vi.fn((_trx: unknown, _bookingId: string, _event: Record<string, unknown>) =>
+    Promise.resolve(),
+  );
   const add = vi.fn(() => Promise.resolve());
   const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const guestAccess = {
@@ -483,7 +491,11 @@ describe("the unknown outcome of a source the reconciliation does not look for [
 
     const answer = await h.run(booking.id);
 
-    expect(answer).toMatchObject({ code: "SUPPLIER_TIMEOUT", status: 504, details: { bookingId: booking.id } });
+    expect(answer).toMatchObject({
+      code: "SUPPLIER_TIMEOUT",
+      status: 504,
+      details: { bookingId: booking.id },
+    });
     // The transaction committed: no error was caught and logged (a CHECK violation would be `reconcile_not_scheduled`).
     expect(h.logger.error).not.toHaveBeenCalled();
     expect(await bookingState(booking.id)).toEqual({
