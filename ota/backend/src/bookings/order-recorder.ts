@@ -72,6 +72,19 @@
 // dedupe key `booking.ticketed:<bkg_…>:v<version>`), which the worker sends with the receipts attached once they are
 // ready (notifications/attachments.ts), as it sends `booking.confirmed` with the itinerary.
 //
+// Ticketless bookings (OBE-186; OADR-0020 item 12 in the part accepted with the owner's go for wave 81, multi-supplier
+// plan §4.11, plan key OS-20): a booking that is `ticketed` without an e-ticket row (`isTicketless`) is complete
+// without e-ticket numbers. The traveller uses the airline's reference, the main locator of record-locators.ts, with the
+// airline. Its `booking.ticketed` event queues `booking.confirmed_ticketless` in place of the `booking.ticketed` e-mail,
+// once per booking (dedupe key `booking.confirmed_ticketless:<bkg_…>`): the booking variables, the main locator as
+// `booking.recordLocator`, no ticket and no attachment. Its answer carries `ticketing.ticketless: true` (absent
+// otherwise) and `ticketingMessageOf` gives it a sentence that names that reference. No path makes a booking `ticketed`
+// without its e-tickets yet (`ticketingStateOf` asks for every traveller's e-ticket): OBE-181 does. Proposed (lead),
+// made after the owner's go for wave 81 and named in the wave's report, where the owner may change it: "without ticket
+// rows" read as without an e-ticket row (`booking_tickets.document_type` `ETICKET`; an EMD is no ticket for the
+// flight), the names `TICKETLESS_EMAIL`, `isTicketless` and `TicketlessMessage`, the dedupe key without a version, and
+// the sentences' words.
+//
 // `toBooking` turns the stored rows into the contract's Booking in customer scope: selling amounts only (no net,
 // markup or office), documents with `numberMasked`, discount numbers masked, customer-visible remarks only. Bookings
 // without an Amadeus order view leave `amadeus` out (bookings.get of OBE-046 adds it).
@@ -152,6 +165,20 @@ export const TICKETED_EVENT = "booking.ticketed";
 
 /** The ticket type of an e-ticket (`booking_tickets.document_type`), the tickets the e-ticket e-mail lists. */
 const E_TICKET_TYPE = "ETICKET";
+
+/** The traveller's e-mail of a ticketless booking, queued in place of the `booking.ticketed` e-mail (OBE-186). */
+export const TICKETLESS_EMAIL = "booking.confirmed_ticketless";
+
+/**
+ * A booking that is complete without e-ticket numbers (OBE-186, see the file header): `ticketed`, and no e-ticket among
+ * its stored tickets.
+ */
+export function isTicketless(
+  bookingStatus: string,
+  tickets: ReadonlyArray<{ readonly documentType: string }>,
+): boolean {
+  return bookingStatus === "ticketed" && !tickets.some((ticket) => ticket.documentType === E_TICKET_TYPE);
+}
 
 /** A BCP 47 locale as the outbox accepts it. */
 const LOCALE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$/;
@@ -925,8 +952,10 @@ export class OrderRecorder {
   /**
    * The outbox `booking.ticketed` e-mail of a `booking.ticketed` event (see the file header): the booking's e-tickets
    * to the primary contact (or the booking's contact e-mail), in the contact's language or the storefront's, once per
-   * booking version. A booking without e-tickets queues nothing; a call the outbox refuses (InvalidNotificationError,
-   * raised before any SQL) is logged and skipped: the tickets are recorded all the same.
+   * booking version. A ticketless booking (`isTicketless`) gets `booking.confirmed_ticketless` in its place, once per
+   * booking, with the airline's reference and no ticket (OBE-186); any other booking without e-tickets queues nothing.
+   * A call the outbox refuses (InvalidNotificationError, raised before any SQL) is logged and skipped: the tickets are
+   * recorded all the same.
    */
   private async ticketedEmail(
     trx: TenantTransaction,
@@ -939,7 +968,8 @@ export class OrderRecorder {
     }
     const children = await this.repository.children(trx, bookingId);
     const tickets = children.tickets.filter((ticket) => ticket.documentType === E_TICKET_TYPE);
-    if (tickets.length === 0) {
+    const ticketless = isTicketless(booking.status, children.tickets);
+    if (tickets.length === 0 && !ticketless) {
       return;
     }
     const settings = await this.repository.settings(trx);
@@ -951,41 +981,56 @@ export class OrderRecorder {
         `${traveler.firstName} ${traveler.lastName}`.trim(),
       ]),
     );
+    const bookingData = {
+      reference: booking.reference,
+      // OBE-154: the helper's main locator, "" without one (record-locators.ts). For a ticketless booking it is the
+      // airline's reference the traveller uses (OBE-186).
+      recordLocator: (await mainLocatorIn(trx, booking, velexisSource)) ?? "",
+      url: `${storefrontUrl(this.tenants.require().key, this.baseDomain)}/booking.html?id=${booking.id}`,
+      total: { amount: booking.totalAmount, currency: booking.currency },
+      contact: { firstName: primary?.firstName ?? "", lastName: primary?.lastName ?? "" },
+      travellers: children.travelers.map((traveler) => ({
+        firstName: traveler.firstName,
+        lastName: traveler.lastName,
+      })),
+      segments: children.segments.map((segment) => ({
+        origin: segment.departureIata,
+        destination: segment.arrivalIata,
+        departureAt: segment.departureLocal,
+        arrivalAt: segment.arrivalLocal,
+        carrierCode: segment.carrierCode,
+        flightNumber: segment.flightNumber,
+      })),
+    };
+    const common = {
+      to: primary?.email ?? booking.contactEmail,
+      locale: language !== null && LOCALE.test(language) ? language : (settings?.defaultLocale ?? "en"),
+      customerId: booking.customerId,
+      bookingId: booking.id,
+    };
     try {
-      await this.outbox.enqueue(trx, {
-        templateKey: TICKETED_EVENT,
-        to: primary?.email ?? booking.contactEmail,
-        locale: language !== null && LOCALE.test(language) ? language : (settings?.defaultLocale ?? "en"),
-        customerId: booking.customerId,
-        bookingId: booking.id,
-        dedupeKey: `${TICKETED_EVENT}:${booking.id}:v${booking.version}`,
-        data: {
-          booking: {
-            reference: booking.reference,
-            // OBE-154: the helper's main locator, "" without one (record-locators.ts).
-            recordLocator: (await mainLocatorIn(trx, booking, velexisSource)) ?? "",
-            url: `${storefrontUrl(this.tenants.require().key, this.baseDomain)}/booking.html?id=${booking.id}`,
-            total: { amount: booking.totalAmount, currency: booking.currency },
-            contact: { firstName: primary?.firstName ?? "", lastName: primary?.lastName ?? "" },
-            travellers: children.travelers.map((traveler) => ({
-              firstName: traveler.firstName,
-              lastName: traveler.lastName,
-            })),
-            segments: children.segments.map((segment) => ({
-              origin: segment.departureIata,
-              destination: segment.arrivalIata,
-              departureAt: segment.departureLocal,
-              arrivalAt: segment.arrivalLocal,
-              carrierCode: segment.carrierCode,
-              flightNumber: segment.flightNumber,
-            })),
-          },
-          tickets: tickets.map((ticket) => ({
-            number: ticket.documentNumber,
-            travellerName: names.get(ticket.amadeusTravelerId ?? "") ?? "",
-          })),
-        },
-      });
+      await this.outbox.enqueue(
+        trx,
+        ticketless
+          ? {
+              ...common,
+              templateKey: TICKETLESS_EMAIL,
+              dedupeKey: `${TICKETLESS_EMAIL}:${booking.id}`,
+              data: { booking: bookingData },
+            }
+          : {
+              ...common,
+              templateKey: TICKETED_EVENT,
+              dedupeKey: `${TICKETED_EVENT}:${booking.id}:v${booking.version}`,
+              data: {
+                booking: bookingData,
+                tickets: tickets.map((ticket) => ({
+                  number: ticket.documentNumber,
+                  travellerName: names.get(ticket.amadeusTravelerId ?? "") ?? "",
+                })),
+              },
+            },
+      );
     } catch (error) {
       if (!(error instanceof InvalidNotificationError)) {
         throw error;
@@ -1206,15 +1251,23 @@ const money = (amount: string, currency: string, minorUnits: number): MoneyAmoun
   currency,
 });
 
+/** What the line of a ticketless booking names (OBE-186): the airline's reference, the main locator, or `null`. */
+export interface TicketlessMessage {
+  readonly airlineReference: string | null;
+}
+
 /**
  * The customer's line about the ticketing state (BookingTicketing.message). `confirmationHeld` is the stored fact of
  * OBE-143 (BookingRow.confirmationHeld): while the confirmation of a source that tickets later is held back, a
  * recorded booking reads "We are finalising your booking." (multi-supplier plan §4.10) whatever its ticketing status.
+ * `ticketless` is given for a ticketless booking (`isTicketless`, OBE-186): a `ticketed` one then reads that the
+ * airline issues no e-ticket and that the traveller uses the airline's reference, named when it is known.
  */
 export function ticketingMessageOf(
   bookingStatus: string,
   ticketingStatus: string,
   confirmationHeld = false,
+  ticketless?: TicketlessMessage,
 ): string | null {
   if (bookingStatus === "pending") {
     return "We are confirming your booking with the airline.";
@@ -1224,6 +1277,11 @@ export function ticketingMessageOf(
   }
   if (confirmationHeld) {
     return "We are finalising your booking.";
+  }
+  if (ticketless !== undefined && bookingStatus === "ticketed") {
+    return ticketless.airlineReference === null
+      ? "Your booking is confirmed. The airline issues no e-ticket for it: you check in with the airline's booking reference."
+      : `Your booking is confirmed. The airline issues no e-ticket for it: use the airline reference ${ticketless.airlineReference} to check in.`;
   }
   switch (ticketingStatus) {
     case "issued":
@@ -1449,6 +1507,10 @@ export function toBooking(input: BookingViewInput): Booking {
   const fees = new Money(booking.netFeesAmount ?? "0").plus(booking.feesAmount);
   const cardFee = new Money(booking.cardFeeAmount);
   const lastSync = booking.lastSyncedAt;
+  // OBE-154: each record with its kind; for a Velexis source the airline's only, and the first of them as the main
+  // locator (record-locators.ts). OBE-186: a ticketless booking's line names that main locator.
+  const locators = visibleRecordsOf(booking, children.associatedRecords, input.velexisSource === true);
+  const ticketless = isTicketless(booking.status, children.tickets);
   return {
     id: booking.id,
     reference: booking.reference,
@@ -1456,9 +1518,7 @@ export function toBooking(input: BookingViewInput): Booking {
     channel: booking.channel as Booking["channel"],
     customerId: booking.customerId,
     isGuest: booking.customerId === null,
-    // OBE-154: each record with its kind; for a Velexis source the airline's only, and the first of them as the main
-    // locator (record-locators.ts).
-    ...visibleRecordsOf(booking, children.associatedRecords, input.velexisSource === true),
+    ...locators,
     tripType: (booking.tripType ?? "one_way") as Booking["tripType"],
     itineraries: itinerariesOf(children),
     travelers,
@@ -1485,7 +1545,14 @@ export function toBooking(input: BookingViewInput): Booking {
       deadlineAt: booking.ticketingDeadlineAt?.toISOString() ?? null,
       lastTicketingDate: booking.lastTicketingDate,
       issuedAt: booking.issuedAt?.toISOString() ?? null,
-      message: ticketingMessageOf(booking.status, booking.ticketingStatus, booking.confirmationHeld === true),
+      message: ticketingMessageOf(
+        booking.status,
+        booking.ticketingStatus,
+        booking.confirmationHeld === true,
+        ticketless ? { airlineReference: locators.recordLocator } : undefined,
+      ),
+      // OBE-186: absent unless true.
+      ...(ticketless ? { ticketless: true } : {}),
     },
     allowedActions: allowedActionsOf(booking),
     cancellation: null,

@@ -230,6 +230,15 @@ of OBE-143 too) names the airline's reference as the main locator, or no locator
 The source read, the main locator and their names are Proposed (lead), made after the owner's go for wave 80 and
 named in the wave's report, where the owner may change it.
 
+2026-12-03 (OBE-186): a [[ticketless-booking]] is `ticketed` without an e-ticket row (`isTicketless`). Its answer
+carries `ticketing.ticketless: true` and a line that names the airline's reference (the main locator), and its
+`booking.ticketed` event queues `booking.confirmed_ticketless` once, in place of the e-ticket e-mail
+(`OrderRecorder.event`); the itinerary shows the airline's reference and no ticket number, and no receipt is rendered.
+Every path that makes a booking `ticketed` today (the record step, the ticketing job, the sync, a PNR import, the
+console's issue) asks for every traveller's e-ticket and writes the rows in the same step, so no booking is ticketless
+before OBE-181. The rule (an e-ticket row, not any ticket row), the names, the dedupe key and the words are Proposed
+(lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may change it.
+
 The airline-card path (PCI, edge only; `repo:ota/backend/src/payments/airline-card`):
 
 ```diagram
@@ -524,6 +533,7 @@ go for wave 77 ("and then start wave 77").
 | The orders of a source paid from a supplier balance: the write-aheads set once and the one writer of the open-case mark (`booking_supplier_orders`, OBE-168) | `repo:ota/backend/migrations/tenant/0011_add_booking_supplier_orders.sql`, `repo:ota/backend/src/bookings/supplier-orders.repository.ts` (`setOrderWriteAhead`, `setTicketingWriteAhead`, `markOpenCase`), `repo:ota/docs/data-model.md` §3.15 |
 | The watchdog of captured money without a ticket: open-case mark, daily alert, oldest open case in the readiness (`supply.paid_unticketed_watch`, OBE-175); since OBE-176 the report of a case it opens on a booking of a Velexis source (`supply.case_opened`) | `repo:ota/backend/src/bookings/paid-unticketed-watch.processor.ts`, `repo:ota/backend/src/bookings/supply-events.producer.ts`, `repo:ota/backend/src/health/queue-age.ts`, `repo:deploy/scripts/healthcheck.sh` (`OPEN_CASE_AGE_MAX`) |
 | The confirmation held back for a source that tickets later and is paid from a supplier balance: the record step's option, the second entry at "ticketing accepted", the stored fact and the "We are finalising your booking." sentence (OBE-143) | `repo:ota/backend/src/bookings/order-recorder.ts` (`holdsConfirmation`, `releaseConfirmation`, `ticketingMessageOf`), `repo:ota/backend/src/bookings/bookings.repository.ts` (`confirmationHeld`), `repo:ota/docs/flows/ticketing-and-documents.md` §3 step 7 |
+| A ticketless booking: its answer, its line and its e-mail `booking.confirmed_ticketless` (OBE-186) | `repo:ota/backend/src/bookings/order-recorder.ts` (`isTicketless`, `TICKETLESS_EMAIL`, `ticketingMessageOf`, `OrderRecorder.event`), `repo:ota/backend/src/bookings/bookings.mapper.ts` (`toTicketingStatus`), `repo:ota/backend/src/documents/renderers/itinerary.renderer.ts` (`isTicketlessDocument`) |
 | Ticketing retries and deadlines | `repo:ota/backend/src/bookings/ticketing.service.ts`, `repo:ota/backend/src/bookings/ticketing-schedule.ts` |
 | Reconciliation after a timeout | `repo:ota/backend/src/bookings/reconcile.service.ts`, `repo:ota/backend/src/console/review-closure.service.ts`, `repo:ota/backend/src/supply/adapters/amadeus/find-order-call.ts` |
 | Booking sync and schedule changes | `repo:ota/backend/src/bookings/booking-sync.service.ts`, `repo:ota/backend/src/bookings/order-diff.ts`, `repo:ota/backend/src/bookings/sync-schedule.ts`, `repo:ota/backend/src/supply/adapters/amadeus/read-order-call.ts` |
