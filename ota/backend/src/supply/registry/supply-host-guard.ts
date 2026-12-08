@@ -53,7 +53,7 @@
 // registers the PKFare adapter. Proposed (lead), made after the owner's go for wave 80 and named in the wave's report,
 // where the owner may change it: the names `SupplierHostResolver`, `SupplierCallTarget`, `SupplierTargetInput`,
 // `TargetResolution`, `SUPPLIER_HOST_OVERRIDES` and the refusals `no_supply_source`, `no_supplier_account` and
-// `account_mismatch`.
+// `account_mismatch`. 2026-12-03: accepted with the owner's go for wave 81.
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { ApiConfig } from "../../config";

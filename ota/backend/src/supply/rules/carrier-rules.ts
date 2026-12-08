@@ -51,7 +51,7 @@
 // the file, the class `CarrierRules` with its `bindings`, `onSearch` and `onPrice`, the constant `CARRIER_RULES`,
 // `offerRuleCodes` and the facts it reads (the validating and marketing carriers, the first itinerary's route, the
 // first departure date, no other list), a whole priced offer refused when one of its offers is blocked, and the loads
-// of a priced offer left unrefused (`PRICED_OFFER_LOADS`).
+// of a priced offer left unrefused (`PRICED_OFFER_LOADS`). 2026-12-03: accepted with the owner's go for wave 81.
 import { Injectable } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { Clock } from "../../common/clock";

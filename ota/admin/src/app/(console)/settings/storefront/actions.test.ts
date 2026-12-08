@@ -1366,7 +1366,7 @@ describe("/settings/storefront", () => {
 // ---- The offers per search (OAD-021) ----------------------------------------------------------------------------
 
 describe("the offers per search (OAD-021)", () => {
-  const SAVED_SEARCH = "Saved. The storefront's next search asks Amadeus for this number of offers.";
+  const SAVED_SEARCH = "Saved. The storefront's next search asks the supplier for this number of offers.";
   const UNCHANGED_SEARCH = "Nothing to save: the offers per search are as shown.";
   const FIELD_MESSAGE =
     "Enter a whole number of offers from 1 to 250, or leave the field empty for the default (150).";

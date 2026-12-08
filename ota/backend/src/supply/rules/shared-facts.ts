@@ -15,6 +15,7 @@
 //
 // Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change it:
 // the file's name and place, and `calendarDate` moved with `velexisSupplyIdOf`.
+// 2026-12-03: accepted with the owner's go for wave 81.
 import type { PlatformCache } from "../../tenancy/platform-cache";
 import type { TenantEnvironment } from "../../tenancy/tenant-context";
 import type { HookSource } from "../engine/hooks";

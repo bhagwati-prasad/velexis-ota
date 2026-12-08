@@ -165,7 +165,9 @@ Flights come from [[amadeus-enterprise]] (ADR-0012, `repo:docs/mvp/adr/0012-amad
   is on. Since OBE-190 a Velexis supply rule with the effect "exclude a source" can keep a search from calling a
   Velexis source; that source's row of the search names the rule (`rule:<rule id>@<version>`). Since OBE-191 a Velexis
   rule with the effect "block a carrier" drops that carrier's offers of a Velexis source from a search, and pricing
-  such an offer answers `409 SOLD_OUT`; the OTA's own account is never touched.
+  such an offer answers `409 SOLD_OUT`; the OTA's own account is never touched. Since OBE-193 Velexis's stored rules
+  can also set a Velexis source's search deadline, its share of a search's offers and a preferred source with its
+  minimum saving; a search that also calls the OTA's own account keeps the defaults.
 - **Tokens.** One OAuth token per credential set and environment, shared by every OTA on the shared account, cached
   encrypted in Redis `amadeus:token:<credId>:<env>` for `expires_in` − 60 s, with a 10 s refill lock
   ([[amadeus-token-cache]]).

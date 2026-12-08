@@ -499,12 +499,21 @@ export const STRINGS = Object.freeze({
   "confirmation.title": "Your booking",
   "confirmation.loading": "Loading your booking…",
   "confirmation.ticketed": "Your tickets are issued",
+  // A booking complete without e-tickets, and one whose confirmation is held back (OBE-186).
+  "confirmation.ticketless": "Your booking is confirmed",
+  "confirmation.finalising": "We are finalising your booking",
   "confirmation.confirmed": "Booking confirmed",
   "confirmation.pending": "We are confirming your booking with the airline",
   "confirmation.failed": "Your booking did not go through",
   "confirmation.cancelled": "This booking is cancelled",
   "confirmation.ticketedText": "Your e-tickets are ready.",
   "confirmation.ticketedEmail": "Your e-tickets are ready. We have sent them to {email}.",
+  "confirmation.ticketlessText":
+    "The airline issues no e-ticket for this booking: you check in with the airline's booking reference.",
+  "confirmation.ticketlessEmail":
+    "The airline issues no e-ticket for this booking: you check in with the airline's booking reference. We have sent the details to {email}.",
+  "confirmation.finalisingText": "We will e-mail you as soon as your booking is confirmed.",
+  "confirmation.finalisingEmail": "We will e-mail {email} as soon as your booking is confirmed.",
   "confirmation.confirmedText": "Your tickets are being issued. We will e-mail you when they are ready.",
   "confirmation.confirmedEmail":
     "Your tickets are being issued. We will e-mail them to {email} when they are ready.",
@@ -549,6 +558,9 @@ export const STRINGS = Object.freeze({
   "bookingStatus.pending": "Being confirmed",
   "bookingStatus.confirmed": "Confirmed",
   "bookingStatus.ticketed": "Ticketed",
+  // The booking page's words for a ticketless booking and a held-back confirmation (OBE-186).
+  "bookingStatus.ticketless": "Confirmed, no e-ticket",
+  "bookingStatus.finalising": "Being finalised",
   "bookingStatus.partially_ticketed": "Partly ticketed",
   "bookingStatus.cancelled": "Cancelled",
   "bookingStatus.failed": "Not completed",
@@ -569,6 +581,10 @@ export const STRINGS = Object.freeze({
   "booking.refreshFailed":
     "The airline is not answering right now. These are the details we saved last; try again in a minute.",
   "booking.ticketing": "Tickets are being issued; we will e-mail you",
+  "booking.finalising": "We are finalising your booking. We will e-mail you as soon as it is confirmed.",
+  "booking.ticketless":
+    "The airline issues no e-ticket for this booking: you check in with the airline's booking reference.",
+  "booking.noTicket": "No e-ticket: check in with the airline's booking reference",
   "booking.pendingBooking":
     "We are confirming your booking with the airline. This page updates by itself, and we will e-mail you.",
   "booking.failedBooking": "This booking did not go through. You have not been charged.",

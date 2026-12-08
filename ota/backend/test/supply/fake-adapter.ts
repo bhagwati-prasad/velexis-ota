@@ -60,6 +60,14 @@
 // zero in the query's minor units; each failure carries its scripted error, else a default one of its outcome. Each
 // quote is recorded as `cardFeeQuote.send` with its context and query.
 //
+// Create order (OBE-128) has its member of the interface too: `createOrder.placement` answers a placement without a
+// connection or offices (`null` each: the fake places its orders nowhere), and `createOrder.send` the outcomes scripted
+// with `scriptCreateOrder`, used in order, else `created` with a `fakeOrder` of the query's offers' references; each
+// failure carries its scripted error, else a default one of its outcome (`unknown` with `unreadable` only when
+// scripted). Each placement is recorded as `createOrder.placement` and each order as `createOrder.create`
+// (`createOrder.send` stays the step's). The fake has no airline-card
+// extension: it shows an adapter that sells no order with the airline's card.
+//
 // The service request and the notification (OBE-139) have their optional members of the interface too, there whatever
 // the declaration says. `serviceRequest.ask` answers the outcomes scripted with `scriptServiceRequest`, used in order,
 // else `quoted` with an amount of 0.00 EUR for a quote and `completed` for a submit; a refusal carries its scripted
@@ -67,6 +75,10 @@
 // step's). `notification.read` reads the fake's own messages, which `notificationOf` builds (`{ supplier, reference }`
 // and whatever else a test makes it claim), into their trigger, the reference alone, and any other message into none;
 // each reading is recorded as `notification.read`.
+//
+// The search deadline (OBE-193): the fake's search call declares no deadline by default, so the engine gives it
+// `DEFAULT_SEARCH_DEADLINE_MS`; a test that passes `searchDeadlineMs` has it declare that deadline (`deadlineMs`), as the
+// Amadeus search call declares its client's timeout, to prove that a rule's deadline replaces the declared one.
 import { AppError } from "@velexis/errors";
 import type { BookingAction } from "../../src/supply/engine/actions";
 import type { BookingRequest } from "../../src/supply/engine/hooks";
@@ -84,6 +96,10 @@ import type {
   CardFeeQuery,
   CardFeeQuoteCall,
   CardFeeQuoteCallResult,
+  CreateOrderCall,
+  CreateOrderCallResult,
+  CreateOrderContext,
+  CreateOrderQuery,
   FindOrderCall,
   FindOrderCallResult,
   FindOrderContext,
@@ -95,6 +111,7 @@ import type {
   NeutralPricingReply,
   NotificationCall,
   NotificationTrigger,
+  OrderPlacement,
   OutcomeOf,
   PriceCall,
   PriceCallResult,
@@ -228,6 +245,16 @@ export type FakeCancelStep =
       readonly error?: AppError;
     };
 
+/** One scripted Create order answer (OBE-128). */
+export type FakeCreateOrderStep =
+  | {
+      readonly outcome: "created";
+      /** The order answered; a `fakeOrder` of the query's offers by default. */
+      readonly order?: NeutralOrder;
+    }
+  | { readonly outcome: "rejected" | "not_sent"; readonly error?: AppError }
+  | { readonly outcome: "unknown"; readonly error?: AppError; readonly unreadable?: boolean };
+
 /** One scripted Find order answer (OBE-135). */
 export type FakeFindOrderStep =
   | {
@@ -295,6 +322,20 @@ export type FakeCall =
       readonly query: ReadOrderQuery;
       readonly outcome: ReadOrderCallResult["outcome"];
       /** A read answers at once, so nothing aborts it. */
+      readonly aborted: false;
+    }
+  | {
+      readonly action: "createOrder.placement";
+      readonly context: SupplyCallContext;
+      /** A placement answers at once, so nothing aborts it. */
+      readonly aborted: false;
+    }
+  | {
+      readonly action: "createOrder.create";
+      readonly context: CreateOrderContext;
+      readonly query: CreateOrderQuery;
+      readonly outcome: CreateOrderCallResult["outcome"];
+      /** An order answers at once, so nothing aborts it. */
       readonly aborted: false;
     }
   | {
@@ -379,6 +420,8 @@ export type FakeCall =
 export interface FakeAdapterOptions {
   readonly supplier?: string;
   readonly capabilities?: Partial<SupplierCapabilities>;
+  /** The deadline the search call declares (milliseconds; OBE-193); none by default. */
+  readonly searchDeadlineMs?: number;
 }
 
 const DEFAULT_ERRORS = {
@@ -389,6 +432,13 @@ const DEFAULT_ERRORS = {
   unavailable: "SUPPLIER_UNAVAILABLE",
   not_found: "NOT_FOUND",
 } as const;
+
+/** The default error of each failed Create order outcome (OBE-128). */
+const DEFAULT_CREATE_ORDER_ERRORS = {
+  rejected: "SUPPLIER_REJECTED",
+  not_sent: "SUPPLIER_UNAVAILABLE",
+  unknown: "SUPPLIER_TIMEOUT",
+} as const satisfies Readonly<Record<Exclude<CreateOrderCallResult["outcome"], "created">, string>>;
 
 /** The default error of each failed Cancel or release outcome (OBE-136). */
 const DEFAULT_CANCEL_ERRORS = {
@@ -426,8 +476,11 @@ function wait(ms: number, signal: AbortSignal): Promise<"elapsed" | "aborted"> {
 export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePreparedUpsell> {
   readonly supplier: string;
   readonly readers: SupplierReaders;
-  readonly search: SearchCall<FakePreparedSearch>;
+  /** Search, with the deadline it declares when the options give one (OBE-193). */
+  readonly search: SearchCall<FakePreparedSearch> & { readonly deadlineMs?: number };
   readonly price: PriceCall;
+  /** Create order (OBE-128): no airline-card extension (see the file header). */
+  readonly createOrder: CreateOrderCall;
   readonly readOrder: ReadOrderCall;
   /** Cancel or release (OBE-136): there whatever the declaration says (see the file header). */
   readonly cancelOrRelease: CancelOrReleaseCall;
@@ -453,6 +506,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   private readonly searchSteps: FakeSearchStep[] = [];
   private readonly priceSteps: FakePriceStep[] = [];
   private readonly readOrderSteps: FakeReadOrderStep[] = [];
+  private readonly createOrderSteps: FakeCreateOrderStep[] = [];
   private readonly cancelSteps: FakeCancelStep[] = [];
   private readonly findOrderSteps: FakeFindOrderStep[] = [];
   private readonly cardFeeSteps: FakeCardFeeStep[] = [];
@@ -486,8 +540,13 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
         return this.preparation(query);
       },
       send: (context, request) => this.sendSearch(context, request),
+      ...(options.searchDeadlineMs === undefined ? {} : { deadlineMs: options.searchDeadlineMs }),
     };
     this.price = { send: (context, query) => this.sendPrice(context, query) };
+    this.createOrder = {
+      placement: (context) => this.placeOrder(context),
+      send: (context, query) => this.sendCreateOrder(context, query),
+    };
     this.readOrder = { read: (context, query) => this.sendReadOrder(context, query) };
     this.cancelOrRelease = { cancel: (context, query) => this.sendCancel(context, query) };
     this.findOrder = { find: (context, query) => this.sendFindOrder(context, query) };
@@ -579,6 +638,12 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   /** Adds Read order answers, used in order. */
   scriptReadOrder(...steps: FakeReadOrderStep[]): this {
     this.readOrderSteps.push(...steps);
+    return this;
+  }
+
+  /** Adds Create order answers, used in order (OBE-128). */
+  scriptCreateOrder(...steps: FakeCreateOrderStep[]): this {
+    this.createOrderSteps.push(...steps);
     return this;
   }
 
@@ -689,6 +754,51 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
       };
     }
     this.calls.push({ action: "readOrder.read", context, query, outcome: result.outcome, aborted: false });
+    return Promise.resolve(result);
+  }
+
+  private placeOrder(context: SupplyCallContext): Promise<OrderPlacement> {
+    this.calls.push({ action: "createOrder.placement", context, aborted: false });
+    return Promise.resolve({ connectionId: null, queuingOfficeId: null, ownerOfficeId: null });
+  }
+
+  private sendCreateOrder(
+    context: CreateOrderContext,
+    query: CreateOrderQuery,
+  ): Promise<CreateOrderCallResult> {
+    const step = this.createOrderSteps.shift() ?? { outcome: "created" };
+    let result: CreateOrderCallResult;
+    if (step.outcome === "created") {
+      const supplierOrderRef = `fake-order-of-${query.reference}`;
+      result = {
+        outcome: "created",
+        order: step.order ?? {
+          ...fakeOrder({ supplierOrderRef }),
+          snapshot: this.snapshotOf(supplierOrderRef),
+        },
+        call: { supplierRequestId: null, durationMs: 0 },
+      };
+    } else if (step.outcome === "unknown") {
+      result = {
+        outcome: "unknown",
+        error: step.error ?? new AppError(DEFAULT_CREATE_ORDER_ERRORS.unknown),
+        ...(step.unreadable === true ? { unreadable: true } : {}),
+        call: null,
+      };
+    } else {
+      result = {
+        outcome: step.outcome,
+        error: step.error ?? new AppError(DEFAULT_CREATE_ORDER_ERRORS[step.outcome]),
+        call: null,
+      };
+    }
+    this.calls.push({
+      action: "createOrder.create",
+      context,
+      query,
+      outcome: result.outcome,
+      aborted: false,
+    });
     return Promise.resolve(result);
   }
 

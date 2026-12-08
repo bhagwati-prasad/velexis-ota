@@ -277,6 +277,16 @@ confirmation-states
 | Stub `ticketing-failed` | "Booking confirmed" and "Your tickets are being issued. We will e-mail you when they are ready." (polled 10 minutes) |
 | `pending=1` | "We are confirming your booking with the airline", polled every 10 s up to 30 minutes, then "Check again"; `pending=1` leaves the address once decided |
 | Open the link in another browser | "Find your booking" link to `/lookup.html` (`401`) |
+| A [[ticketless-booking]] (`ticketing.ticketless: true`) | "Your booking is confirmed" and "The airline issues no e-ticket for this booking: you check in with the airline's booking reference.", no ticket numbers, links to the booking page and documents |
+| A held confirmation (the API's message "We are finalising your booking.") | "We are finalising your booking" and "We will e-mail you as soon as your booking is confirmed.", no documents link |
+
+2026-12-03 (OBE-186): both rows read the API's fields only (`ticketing.ticketless`, and the ticketing message, which
+the held state carries with no structured member). Neither can be produced from the stub today: every ticketed path
+still writes its ticket rows, and no caller holds a confirmation back before ticketing is accepted (OBE-143, OBE-178).
+The two states are OADR-0020 items 11 and 12 in the parts OBE-186 builds, accepted with the owner's go for wave 81 on
+2026-12-03; the "finalising" state told by the API's sentence (`FINALISING_MESSAGE`), the states' names and words and
+the documents link of a ticketless booking are Proposed (lead), made after the owner's go for wave 81 and named in the
+wave's report, where the owner may change it.
 
 Code: `repo:ota/frontend/src/pages/confirmation.js`.
 
@@ -291,6 +301,25 @@ newest first.
 | New customer | "No upcoming trips" with the search and "Booked as a guest? Find your booking" |
 | `?tab=nonsense` | Upcoming |
 | A cancellation waiting for staff | Card shows the booking's status; the booking page says "Cancellation requested" |
+| A [[ticketless-booking]] | The card first shows the summary's "Ticketed", then "Confirmed, no e-ticket" and "No e-ticket: check in with the airline's booking reference" |
+| A held confirmation | The card first shows "Confirmed" and "Tickets are being issued", then "Being finalised" and "We are finalising your booking. We will e-mail you as soon as it is confirmed." |
+| The booking call fails for a card | The card keeps the summary's words; no error is shown |
+
+2026-12-03 (OBE-186, the lead's ruling on step 5): the booking summary the list reads has only `status` and
+`ticketingStatus`, which cannot tell a [[ticketless-booking]] or a held confirmation. So once a page of cards is shown,
+the page asks `bookings.get` for each live card whose summary cannot tell (not cancelled, failed or pending, and its
+tickets `pending` or the booking `ticketed`), at most 4 calls in flight, and words the card by the booking page's rules
+(`ticketing.ticketless`, and the API's ticketing message for the held state). The cost is up to one extra call per card,
+so up to 20 per page; a summary member that tells the state is the owner's later option, in another task. Cancelled,
+failed and pending cards are never asked for. Neither state can be produced from the stub today (see the confirmation
+page above): in the browser's network panel you see one `GET /v1/bookings/{id}` per ticketed or `pending` live card.
+The ruling (up to 20 calls a page, at most 4 in flight, "Load more" included, and a failed call keeping the summary's
+words) is Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may
+change it. Two open points stay the owner's: a held booking whose summary `ticketingStatus` is `in_progress` (or any
+state but `pending`) is not asked for, so its card keeps the summary's words while the booking page says "Being
+finalised" (OBE-178); and the chips of the states `ticketless` and `finalising` have no colour of their own, since the
+`data-[status=…]` classes live in `repo:ota/frontend/partials/templates/booking-row.html` and `repo:ota/frontend/booking.html`, so they
+show the muted default.
 
 Code: `repo:ota/frontend/src/pages/bookings.js`, `repo:ota/frontend/partials/templates/booking-row.html`. Index:
 `bookings_customer_upcoming_idx` / `bookings_customer_past_idx`.
@@ -317,6 +346,8 @@ cancel-dialog-states
 | Download a document twice | A new signed URL each click (5-minute [[signed-url]]); "being prepared" for a pending document |
 | Open **Changes and refunds** on a booking made < 60 s ago | "The fare rules will be available in about a minute" (`429`), Retry enabled after `Retry-After` |
 | Refresh from airline twice in a minute | Second one keeps the saved booking (throttled) |
+| A [[ticketless-booking]] | Status "Confirmed, no e-ticket", the banner "The airline issues no e-ticket for this booking: you check in with the airline's booking reference.", and "No e-ticket: check in with the airline's booking reference" in place of each traveller's ticket number |
+| A held confirmation | Status "Being finalised" and "We are finalising your booking. We will e-mail you as soon as it is confirmed."; once a ticketing poll's message is no longer that sentence, the status and the banner both change (for example to "Confirmed" and "Tickets are being issued; we will e-mail you") |
 
 Code: `repo:ota/frontend/src/pages/booking.js`, `repo:ota/frontend/src/components/cancel-dialog.js`,
 `repo:ota/frontend/src/components/booking-timeline.js`.

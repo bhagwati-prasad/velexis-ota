@@ -154,12 +154,12 @@ export const SECTION_STRINGS = Object.freeze({
     consent: { title: "Cookie consent", description: "The consent banner and its cookie categories." },
     operations: {
       title: "Operations",
-      description: "Where staff alerts go, and the Amadeus queue every new order is placed on.",
+      description: "Where staff alerts go, and the queue every new order is placed on.",
     },
     search: {
       title: "Search",
       description:
-        "How many flight offers each search of the storefront asks Amadeus for; travellers see at most this many results.",
+        "How many flight offers each search of the storefront asks the supplier for; travellers see at most this many results.",
     },
   } satisfies Record<SettingsSection, { readonly title: string; readonly description: string }>,
   // Brand
@@ -271,7 +271,7 @@ export const SECTION_STRINGS = Object.freeze({
     "Ticketing failures, manual reviews and airline-card bookings are reported here; empty: the OTA's owners.",
   queueNumber: "Booking queue number",
   queueNumberHint:
-    "The Amadeus queue of the queuing office where every new order is placed, so an order made during a timeout can be found (0 to 99; empty: none).",
+    "The queue of the queuing office where every new order is placed, so an order made during a timeout can be found (0 to 99; empty: none).",
   queueCategory: "Booking queue category",
   queueCategoryHint: "0 to 255.",
   // Search

@@ -10,6 +10,9 @@
 // card-fee quote through the engine").
 // 2026-12-01 (OBE-139): the service request, with its observing hooks and the missing-operation answer, and
 // `notification-triggers-read-only` ("Service request through the engine", and the notification's describe).
+// 2026-12-07 (OBE-128): Create order goes to the row's source only, with its pre-action point that may refuse it and
+// fails it closed, the four outcomes of the adapter as they came, the placement with no hook, and the airline card for
+// an adapter with the extension only ("Create order through the engine").
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -20,6 +23,7 @@ import {
   SUPPLY_ACTIONS,
   type ExtrasPriceQuery,
   type CardFeeQuery,
+  type CreateOrderQuery,
   type NeutralOffer,
   type NotificationTrigger,
   type PriceQuery,
@@ -2000,6 +2004,210 @@ describe("upsell through the engine [OBE-121]", () => {
     const h = harness();
     vi.spyOn(h.b.upsell, "send").mockResolvedValueOnce({ outcome: "created" } as never);
     await expect(upsellOnB(h)).rejects.toThrow("answered no price outcome");
+  });
+});
+
+describe("Create order through the engine [OBE-128]", () => {
+  const orderContext = () => ({
+    ...fakeCallContext({ operation: "checkout.complete" }),
+    bookingId: "bkg_engine",
+  });
+  /** A Create order query of one fake offer and one traveller, new each time. */
+  const orderQuery = (adapter: FakeAdapter): CreateOrderQuery => {
+    const offer = fakeOffer();
+    return {
+      offers: [{ supplierOfferRef: offer.supplierOfferRef, payload: adapter.payloadOf(offer) }],
+      travelers: [
+        {
+          travelerId: "1",
+          firstName: "ANNA",
+          middleName: null,
+          lastName: TRAVELLER,
+          secondLastName: null,
+          dateOfBirth: "1988-04-12",
+          gender: "FEMALE",
+          contact: null,
+          documents: [],
+          discounts: [],
+          loyaltyPrograms: null,
+          emergencyContact: null,
+        },
+      ],
+      contacts: [],
+      remarks: [{ text: SECRET, travelerIds: ["1"] }],
+      reference: "VXK7M2Q9",
+      queue: null,
+      queuingOfficeId: null,
+      ownerOfficeId: null,
+      issue: true,
+    };
+  };
+
+  it("goes to the row's source only and answers each of the four outcomes of the adapter as it came", async () => {
+    const error = new AppError("SOLD_OUT");
+    for (const step of [
+      { outcome: "created" as const },
+      { outcome: "rejected" as const, error },
+      { outcome: "not_sent" as const },
+      { outcome: "unknown" as const },
+      { outcome: "unknown" as const, unreadable: true },
+    ]) {
+      const h = harness();
+      h.b.scriptCreateOrder(step);
+      const context = orderContext();
+      const query = orderQuery(h.b);
+      const answer = await h.engine.createOrder(context, { supplier: B, supplyId: "sup_b" }, query);
+      expect(answer.outcome).toBe(step.outcome);
+      if (step.outcome === "rejected") {
+        expect(answer).toEqual({ outcome: "rejected", error, call: null });
+      }
+      if ("unreadable" in step) {
+        expect(answer).toMatchObject({ outcome: "unknown", unreadable: true });
+      }
+      expect(h.a.calls).toEqual([]);
+      expect(h.b.callsOf("createOrder.create")).toEqual([
+        { action: "createOrder.create", context, query, outcome: step.outcome, aborted: false },
+      ]);
+      expect(h.b.callsOf("createOrder.send")).toEqual([]);
+    }
+  });
+
+  it("asks the row's source where it places the order, with no hook, and sends nothing", async () => {
+    const seen = vi.fn();
+    const h = harness([{ name: "seen", hook: "pre-action", action: "createOrder", run: seen }]);
+    const context = fakeCallContext({ operation: "checkout.complete" });
+    expect(await h.engine.orderPlacement(context, { supplier: B })).toEqual({
+      connectionId: null,
+      queuingOfficeId: null,
+      ownerOfficeId: null,
+    });
+    expect(seen).not.toHaveBeenCalled();
+    expect(h.a.calls).toEqual([]);
+    expect(h.b.calls).toEqual([{ action: "createOrder.placement", context, aborted: false }]);
+  });
+
+  it("refuses a row without a known source before any hook and any call (unknown-source-refused)", async () => {
+    const seen = vi.fn();
+    const h = harness([{ name: "seen", hook: "pre-action", action: "createOrder", run: seen }]);
+    for (const supplier of [null, undefined, "", "amadeus"]) {
+      await expect(
+        h.engine.createOrder(orderContext(), { supplier }, orderQuery(h.b)),
+      ).rejects.toBeInstanceOf(UnknownSourceError);
+      await expect(h.engine.orderPlacement(orderContext(), { supplier })).rejects.toBeInstanceOf(
+        UnknownSourceError,
+      );
+    }
+    expect(seen).not.toHaveBeenCalled();
+    expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+  });
+
+  it("refuses an adapter without the call, a card for an adapter without the extension, and an answer outside the row's set", async () => {
+    const seen = vi.fn();
+    const h = harness([{ name: "seen", hook: "pre-action", action: "createOrder", run: seen }]);
+    const bare = { supplier: A, capabilities: h.a.capabilities };
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [], notOn: [] }), adapter: () => bare },
+      [],
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    await expect(engine.createOrder(orderContext(), { supplier: A }, orderQuery(h.a))).rejects.toThrow(
+      "has no create order call",
+    );
+    await expect(engine.orderPlacement(orderContext(), { supplier: A })).rejects.toThrow(
+      "has no create order call",
+    );
+    // The fake has no airline-card extension: the card is refused before any hook or call.
+    await expect(
+      h.engine.createOrder(orderContext(), { supplier: B }, orderQuery(h.b), { brand: "VISA" }),
+    ).rejects.toThrow("takes no airline card");
+    expect(seen).not.toHaveBeenCalled();
+    expect(h.b.calls).toEqual([]);
+    vi.spyOn(h.b.createOrder, "send").mockResolvedValueOnce({ outcome: "cancelled" } as never);
+    await expect(h.engine.createOrder(orderContext(), { supplier: B }, orderQuery(h.b))).rejects.toThrow(
+      "answered no createOrder outcome",
+    );
+  });
+
+  it("hands the card to the adapter's extension alone, and runs the pre-action point before it", async () => {
+    const h = harness();
+    const order = await h.b.createOrder.send(orderContext(), orderQuery(h.b));
+    h.b.calls.length = 0;
+    const withCard = vi.fn((..._args: unknown[]) => Promise.resolve(order));
+    Object.assign(h.b.createOrder, { sendWithAirlineCard: withCard });
+    const card = Object.freeze({ brand: "VISA" });
+    const context = orderContext();
+    const query = orderQuery(h.b);
+
+    expect(await h.engine.createOrder(context, { supplier: B }, query, card)).toBe(order);
+    expect(withCard).toHaveBeenCalledExactlyOnceWith(context, query, card);
+    expect(h.b.callsOf("createOrder.create")).toEqual([]);
+
+    const refusal = new AppError("FORBIDDEN");
+    const refused = harness([
+      { name: "no", hook: "pre-action", action: "createOrder", run: () => ({ refuse: refusal }) },
+    ]);
+    const refusedCard = vi.fn();
+    Object.assign(refused.b.createOrder, { sendWithAirlineCard: refusedCard });
+    expect(
+      await refused.engine.createOrder(orderContext(), { supplier: B }, orderQuery(refused.b), card),
+    ).toEqual({
+      outcome: "not_sent",
+      error: refusal,
+      call: null,
+    });
+    expect(refusedCard).not.toHaveBeenCalled();
+  });
+
+  it("may be refused at pre-action: not_sent with the hook's error, and nothing is sent", async () => {
+    const refusal = new AppError("SUPPLIER_NOT_CONFIGURED", { message: "not this source" });
+    const inputs: unknown[] = [];
+    const h = harness([
+      {
+        name: "no",
+        hook: "pre-action",
+        action: "createOrder",
+        run: (input) => {
+          inputs.push(input);
+          return { refuse: refusal };
+        },
+      },
+    ]);
+    const query = orderQuery(h.b);
+    const answer = await h.engine.createOrder(orderContext(), { supplier: B, supplyId: "sup_b" }, query);
+    expect(answer).toEqual({ outcome: "not_sent", error: refusal, call: null });
+    expect(h.b.calls).toEqual([]);
+    // The hook sees ids, the reference and the flag: no payload, no personal data.
+    expect(inputs).toHaveLength(1);
+    const [input] = inputs as Array<Record<string, unknown>>;
+    expect(input).toMatchObject({
+      action: "createOrder",
+      source: { supplier: B, supplyId: "sup_b" },
+      call: { operation: "checkout.complete" },
+      request: {
+        offers: [{ supplierOfferRef: query.offers[0]?.supplierOfferRef }],
+        travelerIds: ["1"],
+        reference: "VXK7M2Q9",
+        issue: true,
+      },
+    });
+    expect(Object.keys((input as { request: object }).request).sort()).toEqual([
+      "issue",
+      "offers",
+      "reference",
+      "travelerIds",
+    ]);
+    const seen = JSON.stringify(input);
+    for (const word of [TRAVELLER, SECRET, "payload", "bkg_engine"]) {
+      expect(seen).not.toContain(word);
+    }
+  });
+
+  it("fails closed when its pre-action hook fails: not_sent with 503, one event, and nothing is sent (hook-failure-fails-closed)", async () => {
+    const h = harness([failing("pre-action", "createOrder")]);
+    const answer = await h.engine.createOrder(orderContext(), { supplier: B }, orderQuery(h.b));
+    expect(answer).toMatchObject({ outcome: "not_sent", error: { code: "SERVICE_UNAVAILABLE" }, call: null });
+    expect(h.b.calls).toEqual([]);
+    expectOneEvent(h.logger, hookFailed("pre-action", "createOrder", B, true, "checkout.complete"));
   });
 });
 

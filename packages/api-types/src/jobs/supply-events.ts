@@ -13,6 +13,7 @@
 // the commit that opened it. Proposed (lead), made after the owner's go for wave 80 and named in the wave's report,
 // where the owner may change it: the payload's member names (`environment`, `bookingId`, `supplyId`, `kind`,
 // `openedAt`, `deadlineAt`), the constant and type names of this file and the file's place in the package.
+// 2026-12-03: accepted with the owner's go for wave 81.
 import { jobMessageSchema, type JsonSchema } from "./envelope.js";
 import type { TenantReportEnvelope } from "./tenant-events.js";
 

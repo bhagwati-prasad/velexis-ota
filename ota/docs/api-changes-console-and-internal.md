@@ -336,7 +336,7 @@ The role holder reads one booking with the support token of the redeem ([multi-s
 
 ## 10. Console open cases (OBE-176)
 
-[OADR-0020](adr/0020-suppliers-paid-from-a-balance.md) item 9, the part OBE-176 builds (accepted with the owner's go for wave 80 on 2026-12-02, ADR-0030 item 26): the console lists the open cases of the request's environment. A case is one supplier-side question on one booking whose source is paid from a supplier balance, with its open-case mark on `booking_supplier_orders` (OBE-168). The operation's and the SDK method's names were accepted with the same go; the path, the schemas' and members' names, the value `open`, the order and the list without pagination are Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change it.
+[OADR-0020](adr/0020-suppliers-paid-from-a-balance.md) item 9, the part OBE-176 builds (accepted with the owner's go for wave 80 on 2026-12-02, ADR-0030 item 26): the console lists the open cases of the request's environment. A case is one supplier-side question on one booking whose source is paid from a supplier balance, with its open-case mark on `booking_supplier_orders` (OBE-168). The operation's and the SDK method's names were accepted with the same go; the path, the schemas' and members' names, the value `open`, the order and the list without pagination are Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change it. 2026-12-03: accepted with the owner's go for wave 81.
 
 | Operation | HTTP | SDK | Permission | Tables |
 |---|---|---|---|---|

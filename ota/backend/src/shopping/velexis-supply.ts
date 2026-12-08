@@ -20,6 +20,7 @@
 // Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change it:
 // the file, its names (`SupplyRow`, `VelexisSupply`, `SupplyDraft`, `velexisSupplyOf`, `finishDraft`), the draft that a
 // transaction returns, and a request that fails when the platform cannot be read.
+// 2026-12-03: accepted with the owner's go for wave 81.
 import { supplySourceLabelOf, type SupplyIdReads, type SupplyTenant } from "../supply/registry/supply-label";
 
 /** A stored row's source as the answers know it: its supplier and the supply id it was written with. */

@@ -22,6 +22,7 @@
 // `ContentTypeInput` and `VelexisContentType`; a source whose owner the helper cannot tell (`null`: no supply id, or an
 // id the platform does not know) taking the Velexis mapping, so that no value Amadeus names reaches an answer unless
 // the source is known to be the OTA's own; the upsell applying it too; and a pricing comparing the stored value.
+// 2026-12-03: accepted with the owner's go for wave 81.
 import type { OfferContentType } from "../interface";
 import {
   supplySourceLabelOf,

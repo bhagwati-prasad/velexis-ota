@@ -153,6 +153,7 @@ describe("(console) layout", () => {
       ["Dashboard", "/"],
       ["Bookings", "/bookings"],
       ["PNR lookup", "/pnr"],
+      ["Open cases", "/open-cases"],
       ["Payments", "/payments"],
       ["Customers", "/customers"],
       ["Markups", "/settings/markups"],
@@ -221,6 +222,7 @@ describe("(console) layout", () => {
       expect(labels).toEqual([
         "Dashboard",
         "Bookings",
+        "Open cases",
         "Payments",
         "Customers",
         "Markups",

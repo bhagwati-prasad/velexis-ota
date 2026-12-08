@@ -50,6 +50,11 @@
 // offers a Velexis rule blocks) and of Price (a refusal, `409 SOLD_OUT`, when a rule blocks a confirmed offer). The
 // inputs and results of both points stay as OBE-114 made them; the handler reads the source of the input (`source`)
 // and its offers.
+//
+// 2026-12-08 (OBE-193): the rules for the deadlines, the shares, the preferred source and the minimum saving are no
+// binding either: the engine's optional settings resolver (`SearchSettingsResolver`, supply-engine.ts) answers them once
+// per search, before the fan-out, and the merge applies the shares and the preferred source at the post-merge point,
+// before the handlers bound there. No point, input or result here changes.
 import type { AppError } from "@velexis/errors";
 import type { TenantEnvironment } from "../../tenancy/tenant-context";
 import type {

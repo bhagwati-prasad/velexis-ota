@@ -14,6 +14,7 @@
 // offer's source, as the orchestrator's claim writes them (OBE-147), as supply-id-surface.int.test.ts does: a full
 // checkout is the subject of the checkout files. Proposed (lead), made after the owner's go for wave 80 and named in the
 // wave's report, where the owner may change it: this file's scenarios, its inline rows and its JSON walk.
+// 2026-12-03: accepted with the owner's go for wave 81.
 import { randomBytes, randomUUID } from "node:crypto";
 import type { OtaOperationId } from "@velexis/api-types/operations";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";

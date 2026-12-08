@@ -28,7 +28,11 @@ Who uses it, and how ([[cookie-mode]], [[token-mode]], [[server-mode]] are chose
 Status (2026-11-20): version **1.0.0 prepared but not published**. `package.json` is `"private": true` with licence
 `UNLICENSED`; the npm publish workflow is a draft waiting for the owner's approval
 (`repo:ota/sdk/release/sdk-publish.draft.yml`). Inside the monorepo the storefront and the OTA admin use it as
-`workspace:*`.
+`workspace:*`. The changelog's section 1.1.0 (unreleased; `VERSION` stays `1.0.0` until it ships) gathers the minor changes of
+the multi-supplier work: since the wave-80 records `FlightOffer.source` as the content type (OBE-153) and
+`BookingRecordLocator.kind` (OBE-154), and since the wave-81 records the optional `BookingTicketing.ticketless` and the
+template key `booking.confirmed_ticketless` of a [[ticketless-booking]] (OBE-186); the SDK's methods do not change
+(`repo:ota/sdk/CHANGELOG.md`).
 
 ```note
 The repository's `docs/velexis-sdk/` folder is the original **reference design** (contract `.d.ts`, guides B1–B4 and a

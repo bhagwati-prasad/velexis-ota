@@ -57,10 +57,10 @@ export const CANCEL_STRINGS = Object.freeze({
   title: (reference: string) => `Cancel ${reference}?`,
   confirm: "Cancel the booking",
   supplier: {
-    release: "Nothing is ticketed: Amadeus cancels the order and releases the seats.",
-    void: "The tickets were issued today: Amadeus voids them while the void window is open (until midnight, the OTA's time).",
+    release: "Nothing is ticketed: the supplier cancels the order and releases the seats.",
+    void: "The tickets were issued today: the supplier voids them while the void window is open (until midnight, the OTA's time).",
     request_only:
-      "A ticket was issued before today (or at an unknown time): Amadeus is not asked to void the tickets. The booking records a request to the airline and stays as it is, and no money moves now: cancel it with the airline, resync the booking, then refund from the payment.",
+      "A ticket was issued before today (or at an unknown time): the supplier is not asked to void the tickets. The booking records a request to the airline and stays as it is, and no money moves now: cancel it with the airline, resync the booking, then refund from the payment.",
   } satisfies Record<CancelSupplierStep, string>,
   /** The money of a request to the airline (`request_only`): no refund choice (FIX-W37-OTA). */
   requestMoney:
@@ -70,7 +70,7 @@ export const CANCEL_STRINGS = Object.freeze({
   amount: (currency: string) => `Amount (${currency})`,
   amountHint: "Digits with at most two decimals, like 120.50.",
   notify: "E-mail the cancellation to the traveller",
-  timeout: "If Amadeus does not answer, resync the booking before you try again.",
+  timeout: "If the supplier does not answer, resync the booking before you try again.",
 });
 
 /** The words of each refund mode for a payment, and what it does. */
