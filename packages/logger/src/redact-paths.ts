@@ -54,7 +54,7 @@
  * `partnerId` and `partnerKey` are censored at the top level and one level down (a body logged as the value of a key).
  * The PKFare client logs no body; these paths are the safety net. Proposed (lead), made after the owner's go for wave 80
  * and named in the wave's report, where the owner may change it: the four keys and their two depths, the partner id
- * among them.
+ * among them. 2026-12-03: accepted with the owner's go for wave 81.
  *
  * Every path costs time on every line (about 0.1 ms per line for this list): log events, not loops.
  */

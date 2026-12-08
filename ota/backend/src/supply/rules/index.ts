@@ -6,7 +6,9 @@
 // (OBE-190): and the first handler, the supplier selection (supplier-selection.ts), which the API's engine binds at the
 // pre-action point of Search; the handlers of OBE-191 to OBE-193 follow. 2026-12-02 (OBE-191): and the carrier rules
 // (carrier-rules.ts), which the API's engine binds at the post-action points of Search and of Price, with the functions
-// both handlers share (shared-facts.ts: a source's owner and a calendar date).
+// both handlers share (shared-facts.ts: a source's owner and a calendar date). 2026-12-08 (OBE-193): and the settings
+// resolver (search-settings.ts), which the API's engine asks once per search for the deadlines, the shares, the
+// preferred source and the minimum saving that rules set; it is no hook binding.
 export {
   AMOUNT_PATTERN,
   CONDITION_CODES,
@@ -45,3 +47,10 @@ export { VelexisSupplyRulesReader } from "./velexis-rules.reader";
 export { ruleSkipReason, searchRuleCodes, SUPPLIER_SELECTION, SupplierSelection } from "./supplier-selection";
 export { CARRIER_RULES, CarrierRules, offerRuleCodes, PRICED_OFFER_LOADS } from "./carrier-rules";
 export { calendarDate, velexisSupplyIdOf, type SourceOwnerReads } from "./shared-facts";
+export {
+  resolveSearchSettings,
+  SEARCH_SETTINGS,
+  SearchSettingsRules,
+  type SearchSettingsFacts,
+  type SettingsSource,
+} from "./search-settings";

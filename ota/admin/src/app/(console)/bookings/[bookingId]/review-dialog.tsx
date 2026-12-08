@@ -53,11 +53,11 @@ export const REVIEW_STRINGS = Object.freeze({
   title: (reference: string) => `Close the reconciliation review of ${reference}?`,
   confirm: "Close the review",
   summary: (reference: string) =>
-    `Amadeus did not confirm this order and the reconciliation could not decide. Look in the queuing office for an order with the remark VELEXIS ${reference}, then say what you found. Amadeus is never asked to create the order again.`,
+    `The supplier did not confirm this order and the reconciliation could not decide. Look in the queuing office for an order with the remark VELEXIS ${reference}, then say what you found. The supplier is never asked to create the order again.`,
   outcome: "What you found",
   recordLocator: "Record locator",
   recordLocatorHint:
-    "5 to 8 letters and digits, as Amadeus shows it (like L2P9XC). The API reads the order in the booking's office and accepts it only with this booking's remark.",
+    "5 to 8 letters and digits, as the supplier shows it (like L2P9XC). The API reads the order in the booking's office and accepts it only with this booking's remark.",
   note: "Note",
   noteRequired: "Note (required)",
   noteHint:

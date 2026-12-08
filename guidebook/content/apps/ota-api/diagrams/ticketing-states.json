@@ -20,7 +20,7 @@
       "id": "issued",
       "label": "issued",
       "kind": "final",
-      "detail": "All tickets stored; booking `ticketed`."
+      "detail": "All tickets stored; booking `ticketed`. Since OBE-186 a `ticketed` booking without an e-ticket row is a [[ticketless-booking]] (`ticketing.ticketless: true`, the e-mail `booking.confirmed_ticketless`); none exists before OBE-181."
     },
     {
       "id": "partially_issued",

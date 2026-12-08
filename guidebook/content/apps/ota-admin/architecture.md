@@ -38,6 +38,7 @@ components
 | `repo:ota/admin/src/app/(console)/layout.tsx` | Shell: OTA name, navigation by permission (and, for PNR lookup, Queues, Shopping and Supplier log, by `hasAmadeusTools`, OAD-024), environment switch/badge, live colours, [[billing-notice]], "This OTA is suspended" |
 | `repo:ota/admin/src/app/(console)/env-actions.ts` | `switchEnvironment`, `resetEnvironment` |
 | `repo:ota/admin/src/app/(console)/bookings/` | List (`views.ts` URL model and saved views, `filters.tsx`, `bookings-table.tsx`) and detail (`page.tsx` reads per tab, `sections.tsx`, `actions.ts`, `action-rules.ts`, dialogs) |
+| `repo:ota/admin/src/app/(console)/open-cases/page.tsx` | The open cases of the environment (OAD-027): `console.bookings.listOpenCases`, the most urgent first, "Overdue" in words, no supplier details |
 | `repo:ota/admin/src/app/(console)/pnr/` | Lookup page, import dialog, `actions.ts` (`importBooking`, `searchCustomers`, `readRawOrders`, `readRawOrder`) |
 | `repo:ota/admin/src/app/(console)/queues/` | Snapshot list and one queue (`queue-views.tsx`) |
 | `repo:ota/admin/src/app/(console)/shopping/` | Raw Amadeus reads (`actions.ts`: `searchOffers`, `searchAvailability`, `upsellOffer`, `quoteOffer`, all `maxRetries: 0`) |
@@ -90,7 +91,7 @@ er-settings
 | `t:<tenantId>:<env>:pages:<locale>` | Content page caches, deleted by every page change |
 | `rl:<throttler>:<tracker>` | Console rate limit `ota_console`: 600 requests a minute per principal (the staff session or the key) |
 
-The 10 s throttle of **Sync from Amadeus** and **Resync** is not a Redis key: the API compares the booking's last
+The 10 s throttle of **Sync from the supplier** and **Resync** is not a Redis key: the API compares the booking's last
 sync time in PostgreSQL (`CONSOLE_REFRESH_THROTTLE_MS` of `repo:ota/backend/src/console/console-bookings.mapper.ts`).
 
 **Queues** (BullMQ on the OTA worker, triggered indirectly): `ota-payments` (`refund.submit`, `payment.void`,
@@ -247,8 +248,9 @@ static security headers.
 |---|---|---|
 | Unit / lib | `repo:ota/admin/src/lib` `*.test.ts`, `repo:ota/admin/src/config.test.ts` | `pnpm --filter @velexis/ota-admin exec vitest run src/lib/permissions.test.ts` |
 | Route handlers, middleware | `src/app/sso/route.test.ts`, `src/app/auth/*/route.test.ts`, `src/middleware.test.ts` | `… vitest run src/middleware.test.ts` |
-| Pages (server-rendered against a fake API) | `src/app/(console)/**/page.test.tsx`, `dashboard.test.tsx`, `layout.test.tsx` with `repo:ota/admin/src/test/fake-ota-api.ts` | `… vitest run "src/app/(console)/bookings/page.test.tsx"` |
+| Pages (server-rendered against a fake API) | `src/app/(console)/**/page.test.tsx`, `dashboard.test.tsx`, `layout.test.tsx` (its two exact menu lists name **Open cases** since OAD-027) with `repo:ota/admin/src/test/fake-ota-api.ts` | `… vitest run "src/app/(console)/bookings/page.test.tsx"` |
 | Server actions | `src/app/**/actions.test.ts` (real SDK, fake `fetch`) | `… vitest run "src/app/(console)/bookings/[bookingId]/actions.test.ts"` |
+| Console texts name no supplier (OAD-025) | `repo:ota/admin/src/test/neutral-wording.test.ts`: every text a page, dialog, hint or error of every OTA can show, outside the tool screens and the order tab | `… vitest run src/test/neutral-wording.test.ts` |
 | Dialogs / forms (happy-dom) | `dialogs.test.tsx`, `import-dialog.test.tsx`, `theme-editor.test.tsx`, … | — |
 | Built pages (no card field in the build) | `repo:ota/admin/src/app/built-pages.test.ts` | slow: runs `next build` |
 | End to end | `repo:tools/e2e/specs/ota-admin/sso-bookings.e2e.ts`, `pnr-import`, `settings-effects`, `roles`, `live-environment`, `a11y-headers`, `session-expiry`, `reconciliation-review`, nightly `payments` | `E2E_WITH_OTA=1 pnpm test:e2e -- --project=ota-admin specs/ota-admin/roles.e2e.ts` |
@@ -283,6 +285,7 @@ static security headers.
 | Image upload limits | `repo:ota/admin/src/app/(console)/settings/assets/asset-rules.ts`, API `repo:ota/backend/src/settings/assets.service.ts` |
 | Content pages | `repo:ota/admin/src/app/(console)/settings/pages/page-form.tsx`, `repo:ota/admin/src/app/(console)/settings/pages/actions.ts`, `repo:ota/admin/src/app/(console)/settings/content-rules.ts`, API `repo:ota/backend/src/settings/pages.service.ts` |
 | E-mail templates, preview frame | `repo:ota/admin/src/app/(console)/settings/templates/template-form.tsx`, `repo:ota/admin/src/app/(console)/settings/templates/preview-frame.tsx`, API `repo:ota/backend/src/settings/templates.service.ts`, defaults in `repo:ota/backend/src/notifications/templates` |
+| Open cases | `repo:ota/admin/src/app/(console)/open-cases/page.tsx`, API `repo:ota/backend/src/console/open-cases.service.ts` |
 | Supplier log | `repo:ota/admin/src/app/(console)/supplier-log/page.tsx`, API `repo:ota/backend/src/console/supplier-log.controller.ts` |
 | Portal links | `repo:ota/admin/src/lib/portal-links.ts`, `repo:ota/admin/src/app/(console)/portal/page.tsx` |
 | Config validation, CSP, headers | `repo:ota/admin/src/config.ts`, `repo:ota/admin/src/middleware.ts`, `repo:ota/admin/next.config.ts` |

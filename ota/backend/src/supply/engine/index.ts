@@ -1,7 +1,8 @@
 // The ingestion engine (OBE-114; multi-supplier plan §4.1 and §4.3; OADR-0019 items 3, 4, 8, 11, 12 and 14): the action
 // table, the hooks, routing by row and the pipeline; the merge of a search since OBE-116 (merge.ts). Business code
 // imports the engine from here and the module from supply-engine.module.ts; no file of this folder imports a business
-// module (X-060; supply-engine.module.test.ts).
+// module (X-060; supply-engine.module.test.ts). 2026-12-08 (OBE-193): and the optional settings resolver's interface and
+// token, with the shares rules set (merge.ts).
 export {
   ACTION_POLICIES,
   BOOKING_ACTIONS,
@@ -46,10 +47,12 @@ export {
   mergeOffers,
   quotesCurrency,
   removeDuplicates,
+  ruleShares,
   type MergeResult,
   type MergeSettings,
   type MergeSource,
   type MergeTerms,
+  type RuleShares,
   type ShareRule,
   type SourceMerge,
 } from "./merge";
@@ -60,9 +63,11 @@ export {
   HOOK_FAILED_EVENT,
   NOTIFICATION_DROP_REASONS,
   NOTIFICATION_DROPPED_EVENT,
+  SEARCH_SETTINGS_RESOLVER,
   searchFailureOf,
   sellsExtras,
   SupplyEngine,
+  type AirlineCardOrderExtension,
   type BookingAnswer,
   type BookingStep,
   type BookingSteps,
@@ -76,6 +81,7 @@ export {
   type NotificationDropReason,
   type NotifiedBooking,
   type OneWayCombinationRefs,
+  type OrderAirlineCard,
   type PlannedPreparation,
   type PriceAnswer,
   type PriceCallContext,
@@ -83,6 +89,9 @@ export {
   type RankedOffer,
   type SearchAnswer,
   type SearchPlan,
+  type SearchSettings,
+  type SearchSettingsInput,
+  type SearchSettingsResolver,
   type SearchSourceAnswer,
   type SearchSupplement,
   type SourceSkipReason,

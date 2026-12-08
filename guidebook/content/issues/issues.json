@@ -67,5 +67,47 @@
     "journey": "team-and-console-sso",
     "step": "role-change",
     "terms": ["invitation", "tenant-role"]
+  },
+  {
+    "id": "KI-047",
+    "title": "A booking of a Velexis source answers the supplier's own offer reference in flightOfferId",
+    "app": "ota-api",
+    "severity": "medium",
+    "kind": "security",
+    "status": "confirmed",
+    "where": [
+      "ota/backend/src/bookings/order-recorder.ts:310",
+      "ota/backend/src/bookings/order-recorder.ts:1095",
+      "ota/backend/src/bookings/order-recorder.ts:1342",
+      "ota/backend/src/bookings/booking-sync.service.ts:1056",
+      "ota/backend/src/bookings/bookings.mapper.ts:598",
+      "ota/backend/src/bookings/order-recorder.ts:609",
+      "ota/backend/src/bookings/record-locators.ts:127"
+    ],
+    "summary": "For a source that Velexis supplies, no customer answer may show the supplier's name, payload, error codes, call log or order reference (ADR-0030 item 18, Annex A rule 1.1). The record step plans each segment with the offer's `supplierOfferRef` (the opaque reference the adapter alone reads), stores it in `booking_segments.amadeus_flight_offer_id` and answers it as `BookingSegment.flightOfferId` in every `Booking` (checkout completion, the booking reads, cancellation). `BookingFareRule.flightOfferId` (from a sync's fare rules) and `BookingRecordLocator.flightOfferId` (from the order's associated records) follow the same pattern, and `BookingSegment.id` is a lower risk. For a Velexis Amadeus source the value is Amadeus's id of the offer inside the order (`\"1\"`), so nothing shows today; it is latent while only the test fake creates orders through another source, and goes live with PKFare, whose whole price reference would be answered (OBE-161, OBE-164, OBE-169). Found by OBE-157's customer leak walk (step 6), which stopped on it and is not merged; two independent checks agree. The walk caught it only because the fake's references contain its supplier id: its supplier words hold no offer reference, so a real adapter's opaque reference would pass it, and OBE-217's own test checks by value instead. See [[ingestion-engine]] and [[supply-source]].",
+    "reproduce": [
+      "Check out the pushed, unmerged branch `task/OBE-157-customer-leak-walk` and run `pnpm --filter @velexis/ota-backend test:int customer-leak-walk` (services up, migrations applied).",
+      "The walk's Velexis mode fails on 18 answers of the stub source (the tenant whose Velexis source the fake adapter serves): `completeCheckout` and `cancelBooking` at `/booking/itineraries/0/segments/0/flightOfferId`, `getBooking` at `/itineraries/0/segments/0/flightOfferId`, each holding the fake's own reference (`fake-1`).",
+      "On the merged tree, read `itinerariesOf` in `order-recorder.ts`: the answer copies the stored offer reference whatever the booking's source."
+    ],
+    "expected": "For a Velexis source the three members answer a value Velexis chooses (never the supplier's offer reference); an OTA's own source answers as today.",
+    "actual": "Every customer answer of a booking carries the adapter's own offer reference in `BookingSegment.flightOfferId`, and the fare rules and record locators can carry it too.",
+    "fix": "OBE-217 (todo; Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may change it): option (a), at answer time, for a Velexis source the 1-based position of the offer in the order as text (what Amadeus itself answers), alike in `BookingSegment.flightOfferId`, `BookingFareRule.flightOfferId` and `BookingRecordLocator.flightOfferId` (`null` for a record outside the order), with `BookingSegment.id` checked; customer scope only (the console scope is the owner's question); the types do not change, the descriptions do, with rule 3.5 in ADR-0030 Annex A Part 3 and a row in `ota/docs/api-changes.md`. The owner's alternative is option (b), a contract change (the members nullable or left out for a Velexis source), which is breaking and needs the owner's word. OBE-157 and OBE-158 depend on OBE-217; OBE-157's branch then merges unchanged.",
+    "files": [
+      "ota/backend/src/bookings/order-recorder.ts",
+      "ota/backend/src/bookings/bookings.mapper.ts",
+      "ota/backend/src/bookings/record-locators.ts",
+      "ota/backend/src/bookings/customer-bookings.service.ts",
+      "ota/backend/src/bookings/cancellation.service.ts",
+      "ota/backend/src/bookings/bookings.repository.ts",
+      "ota/backend/openapi/velexis-ota-booking-api.openapi.yaml",
+      "ota/docs/api-changes.md",
+      "docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md"
+    ],
+    "newFiles": ["ota/backend/test/integration/supply/velexis-offer-ids.int.test.ts"],
+    "migration": false,
+    "journey": "book-with-stripe",
+    "step": "email",
+    "terms": ["booking", "supply-source", "flight-offer", "record-locator"]
   }
 ]

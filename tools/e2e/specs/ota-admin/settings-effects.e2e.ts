@@ -483,7 +483,7 @@ test("an owner sets 40 offers per search and the storefront's next search follow
   await field.fill(String(OFFERS_PER_SEARCH));
   await search.getByRole("button", { name: "Save search" }).click();
   await expect(search.getByRole("status")).toHaveText(
-    "Saved. The storefront's next search asks Amadeus for this number of offers.",
+    "Saved. The storefront's next search asks the supplier for this number of offers.",
   );
   await expect(search.getByText(`Current setting: ${OFFERS_PER_SEARCH} offers per search.`)).toBeVisible();
   await expect(field).toHaveValue(String(OFFERS_PER_SEARCH));
@@ -503,7 +503,7 @@ test("an owner sets 40 offers per search and the storefront's next search follow
   await expect(field).toBeFocused();
   await search.getByRole("button", { name: "Save search" }).click();
   await expect(search.getByRole("status")).toHaveText(
-    "Saved. The storefront's next search asks Amadeus for this number of offers.",
+    "Saved. The storefront's next search asks the supplier for this number of offers.",
   );
   await expect(
     search.getByText(`Current setting: the default, ${DEFAULT_OFFERS_PER_SEARCH} offers per search.`),

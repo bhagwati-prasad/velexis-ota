@@ -1,7 +1,17 @@
 "use client";
 
 import type { components } from "@velexis/api-types/platform";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 import {
   saveConnectionSettings,
@@ -224,6 +234,199 @@ function labelOptions(labels: Readonly<Record<string, string>>): ReactNode[] {
   ));
 }
 
+/** What a row of a list gets from the form: each prop keeps its identity while the row itself does not change. */
+interface RowProps<Values> {
+  /** The row's own key (`Row.key`): its fields' ids, and what its callbacks name. */
+  readonly rowKey: number;
+  /** The row's position in its list, from 1: its legend and the name of its "Remove" button. */
+  readonly position: number;
+  readonly values: Values;
+  readonly ids: Ids;
+  /** The problems of the last answer by element id (`Problems.byId`). */
+  readonly errors: Readonly<Record<string, string>>;
+  /** The connection's offices: the only ones an office field offers. */
+  readonly officeIds: readonly string[];
+  readonly onChange: (key: number, field: keyof Values, value: string) => void;
+  readonly onRemove: (key: number) => void;
+}
+
+/**
+ * One automated process of the list. Memoised: adding, changing or removing another row renders only the rows whose
+ * position, values or problems changed (FIX-W82-PAD025).
+ */
+const AutomatedRow = memo(function AutomatedRow({
+  rowKey,
+  position,
+  values,
+  ids,
+  errors,
+  officeIds,
+  onChange,
+  onRemove,
+}: RowProps<AutomatedProcessValues>) {
+  const id = (field: keyof AutomatedProcessValues) => ids.automated(rowKey, field);
+  const error = (field: keyof AutomatedProcessValues) => errors[id(field)];
+  return (
+    <fieldset className="grid min-w-0 gap-3 rounded-lg border p-4" data-automated-row="">
+      <legend className="px-1 text-sm font-medium">{S.automatedRow(position)}</legend>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field id={id("code")} label={S.automatedCodeLabel} error={error("code")}>
+          {(control) => (
+            <select
+              {...control}
+              name="automatedCode"
+              value={values.code}
+              onChange={(event) => onChange(rowKey, "code", event.currentTarget.value)}
+              className={SELECT_CLASS}
+            >
+              {labelOptions(S.automatedCodes)}
+            </select>
+          )}
+        </Field>
+        <Field id={id("queueNumber")} label={S.queueNumberLabel} error={error("queueNumber")}>
+          {(control) => (
+            <Input
+              {...control}
+              name="automatedQueueNumber"
+              value={values.queueNumber}
+              onChange={(event) => onChange(rowKey, "queueNumber", event.currentTarget.value)}
+              {...DIGITS_INPUT}
+            />
+          )}
+        </Field>
+        <Field id={id("queueCategory")} label={S.queueCategoryLabel} error={error("queueCategory")}>
+          {(control) => (
+            <Input
+              {...control}
+              name="automatedQueueCategory"
+              value={values.queueCategory}
+              onChange={(event) => onChange(rowKey, "queueCategory", event.currentTarget.value)}
+              {...DIGITS_INPUT}
+            />
+          )}
+        </Field>
+        <Field id={id("officeId")} label={S.officeLabel} error={error("officeId")}>
+          {(control) => (
+            <select
+              {...control}
+              name="automatedOfficeId"
+              value={values.officeId}
+              onChange={(event) => onChange(rowKey, "officeId", event.currentTarget.value)}
+              className={`${SELECT_CLASS} font-mono`}
+            >
+              <option value="">{S.officeNone}</option>
+              {officeOptions(officeIds)}
+            </select>
+          )}
+        </Field>
+        <Field id={id("delay")} label={S.automatedDelayLabel} error={error("delay")}>
+          {(control) => (
+            <Input
+              {...control}
+              name="automatedDelay"
+              value={values.delay}
+              onChange={(event) => onChange(rowKey, "delay", event.currentTarget.value)}
+              {...DIGITS_INPUT}
+            />
+          )}
+        </Field>
+      </div>
+      <Field id={id("text")} label={S.textLabel} error={error("text")}>
+        {(control) => (
+          <Input
+            {...control}
+            name="automatedText"
+            value={values.text}
+            autoComplete="off"
+            maxLength={TEXT_MAX_LENGTH}
+            onChange={(event) => onChange(rowKey, "text", event.currentTarget.value)}
+          />
+        )}
+      </Field>
+      <div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={S.removeAutomated(position)}
+          onClick={() => onRemove(rowKey)}
+        >
+          {S.remove}
+        </Button>
+      </div>
+    </fieldset>
+  );
+});
+
+/** One monitored queue of the list, memoised as `AutomatedRow` is. */
+const QueueRow = memo(function QueueRow({
+  rowKey,
+  position,
+  values,
+  ids,
+  errors,
+  officeIds,
+  onChange,
+  onRemove,
+}: RowProps<MonitoredQueueValues>) {
+  const id = (field: keyof MonitoredQueueValues) => ids.queue(rowKey, field);
+  const error = (field: keyof MonitoredQueueValues) => errors[id(field)];
+  return (
+    <fieldset className="grid min-w-0 gap-3 rounded-lg border p-4" data-queue-row="">
+      <legend className="px-1 text-sm font-medium">{S.queueRow(position)}</legend>
+      <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
+        <Field id={id("officeId")} label={S.officeLabel} error={error("officeId")}>
+          {(control) => (
+            <select
+              {...control}
+              name="queueOfficeId"
+              value={values.officeId}
+              onChange={(event) => onChange(rowKey, "officeId", event.currentTarget.value)}
+              className={`${SELECT_CLASS} font-mono`}
+            >
+              {values.officeId === "" ? <option value="">{S.officePlaceholder}</option> : null}
+              {officeOptions(officeIds)}
+            </select>
+          )}
+        </Field>
+        <Field id={id("queueId")} label={S.queueIdLabel} hint={S.queueIdHint} error={error("queueId")}>
+          {(control) => (
+            <Input
+              {...control}
+              name="queueId"
+              value={values.queueId}
+              onChange={(event) => onChange(rowKey, "queueId", event.currentTarget.value)}
+              {...DIGITS_INPUT}
+            />
+          )}
+        </Field>
+        <Field id={id("category")} label={S.categoryLabel} hint={S.categoryHint} error={error("category")}>
+          {(control) => (
+            <Input
+              {...control}
+              name="queueCategory"
+              value={values.category}
+              onChange={(event) => onChange(rowKey, "category", event.currentTarget.value)}
+              {...DIGITS_INPUT}
+            />
+          )}
+        </Field>
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label={S.removeQueue(position)}
+            onClick={() => onRemove(rowKey)}
+          >
+            {S.remove}
+          </Button>
+        </div>
+      </div>
+    </fieldset>
+  );
+});
+
 export interface ConnectionSettingsFormProps {
   readonly tenantId: string;
   readonly environment: components["schemas"]["Environment"];
@@ -256,7 +459,8 @@ export function ConnectionSettingsForm({
     saveConnectionSettings,
     { status: "idle", version, fieldErrors: {} },
   );
-  const ids = idsOf(useId());
+  const idPrefix = useId();
+  const ids = useMemo(() => idsOf(idPrefix), [idPrefix]);
   const [editor, setEditor] = useState<Editor>(() => editorOf(values, 0));
   const [problems, setProblems] = useState<Problems>(NO_PROBLEMS);
   const writable = tenantStatus === "active";
@@ -292,22 +496,27 @@ export function ConnectionSettingsForm({
   const setField = (field: SingleField, value: string): void => {
     setEditor((previous) => ({ ...previous, fields: { ...previous.fields, [field]: value } }));
   };
-  const setAutomated = (key: number, field: keyof AutomatedProcessValues, value: string): void => {
-    setEditor((previous) => ({
-      ...previous,
-      automated: previous.automated.map((row) =>
-        row.key === key ? { key, values: { ...row.values, [field]: value } } : row,
-      ),
-    }));
-  };
-  const setQueue = (key: number, field: keyof MonitoredQueueValues, value: string): void => {
+  // The rows' callbacks keep their identity from render to render (they change the editor through its previous value
+  // only), so a row whose own props did not change is not rendered again when another row is added, changed or removed.
+  const setAutomated = useCallback(
+    (key: number, field: keyof AutomatedProcessValues, value: string): void => {
+      setEditor((previous) => ({
+        ...previous,
+        automated: previous.automated.map((row) =>
+          row.key === key ? { key, values: { ...row.values, [field]: value } } : row,
+        ),
+      }));
+    },
+    [],
+  );
+  const setQueue = useCallback((key: number, field: keyof MonitoredQueueValues, value: string): void => {
     setEditor((previous) => ({
       ...previous,
       queues: previous.queues.map((row) =>
         row.key === key ? { key, values: { ...row.values, [field]: value } } : row,
       ),
     }));
-  };
+  }, []);
   const addAutomated = (): void => {
     setEditor((previous) =>
       previous.automated.length >= AUTOMATED_PROCESS_MAX
@@ -347,17 +556,17 @@ export function ConnectionSettingsForm({
           },
     );
   };
-  const removeAutomated = (key: number): void => {
+  const removeAutomated = useCallback((key: number): void => {
     setEditor((previous) => ({
       ...previous,
       automated: previous.automated.filter((row) => row.key !== key),
     }));
     focusAfterRemove.current = "automated";
-  };
-  const removeQueue = (key: number): void => {
+  }, []);
+  const removeQueue = useCallback((key: number): void => {
     setEditor((previous) => ({ ...previous, queues: previous.queues.filter((row) => row.key !== key) }));
     focusAfterRemove.current = "queues";
-  };
+  }, []);
   // A "Remove" button goes with its row, which would leave the focus nowhere: once the row is gone, the focus moves to
   // the "Add" button of its list. After an answer with problems, the first field with one takes the focus (a list's
   // own problem, its list, which is focusable by script for that).
@@ -515,112 +724,19 @@ export function ConnectionSettingsForm({
               {editor.automated.length === 0 ? (
                 <p className="text-sm text-muted-foreground">{S.automatedNone}</p>
               ) : null}
-              {editor.automated.map((row, index) => {
-                const id = (field: keyof AutomatedProcessValues) => ids.automated(row.key, field);
-                const error = (field: keyof AutomatedProcessValues) => problems.byId[id(field)];
-                return (
-                  <fieldset
-                    key={row.key}
-                    className="grid min-w-0 gap-3 rounded-lg border p-4"
-                    data-automated-row=""
-                  >
-                    <legend className="px-1 text-sm font-medium">{S.automatedRow(index + 1)}</legend>
-                    <div className="grid gap-3 sm:grid-cols-3">
-                      <Field id={id("code")} label={S.automatedCodeLabel} error={error("code")}>
-                        {(control) => (
-                          <select
-                            {...control}
-                            name="automatedCode"
-                            value={row.values.code}
-                            onChange={(event) => setAutomated(row.key, "code", event.currentTarget.value)}
-                            className={SELECT_CLASS}
-                          >
-                            {labelOptions(S.automatedCodes)}
-                          </select>
-                        )}
-                      </Field>
-                      <Field id={id("queueNumber")} label={S.queueNumberLabel} error={error("queueNumber")}>
-                        {(control) => (
-                          <Input
-                            {...control}
-                            name="automatedQueueNumber"
-                            value={row.values.queueNumber}
-                            onChange={(event) =>
-                              setAutomated(row.key, "queueNumber", event.currentTarget.value)
-                            }
-                            {...DIGITS_INPUT}
-                          />
-                        )}
-                      </Field>
-                      <Field
-                        id={id("queueCategory")}
-                        label={S.queueCategoryLabel}
-                        error={error("queueCategory")}
-                      >
-                        {(control) => (
-                          <Input
-                            {...control}
-                            name="automatedQueueCategory"
-                            value={row.values.queueCategory}
-                            onChange={(event) =>
-                              setAutomated(row.key, "queueCategory", event.currentTarget.value)
-                            }
-                            {...DIGITS_INPUT}
-                          />
-                        )}
-                      </Field>
-                      <Field id={id("officeId")} label={S.officeLabel} error={error("officeId")}>
-                        {(control) => (
-                          <select
-                            {...control}
-                            name="automatedOfficeId"
-                            value={row.values.officeId}
-                            onChange={(event) => setAutomated(row.key, "officeId", event.currentTarget.value)}
-                            className={`${SELECT_CLASS} font-mono`}
-                          >
-                            <option value="">{S.officeNone}</option>
-                            {officeOptions(officeIds)}
-                          </select>
-                        )}
-                      </Field>
-                      <Field id={id("delay")} label={S.automatedDelayLabel} error={error("delay")}>
-                        {(control) => (
-                          <Input
-                            {...control}
-                            name="automatedDelay"
-                            value={row.values.delay}
-                            onChange={(event) => setAutomated(row.key, "delay", event.currentTarget.value)}
-                            {...DIGITS_INPUT}
-                          />
-                        )}
-                      </Field>
-                    </div>
-                    <Field id={id("text")} label={S.textLabel} error={error("text")}>
-                      {(control) => (
-                        <Input
-                          {...control}
-                          name="automatedText"
-                          value={row.values.text}
-                          autoComplete="off"
-                          maxLength={TEXT_MAX_LENGTH}
-                          onChange={(event) => setAutomated(row.key, "text", event.currentTarget.value)}
-                        />
-                      )}
-                    </Field>
-                    <div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        aria-label={S.removeAutomated(index + 1)}
-                        onClick={() => removeAutomated(row.key)}
-                      >
-                        {S.remove}
-                      </Button>
-                    </div>
-                  </fieldset>
-                );
-              })}
+              {editor.automated.map((row, index) => (
+                <AutomatedRow
+                  key={row.key}
+                  rowKey={row.key}
+                  position={index + 1}
+                  values={row.values}
+                  ids={ids}
+                  errors={problems.byId}
+                  officeIds={officeIds}
+                  onChange={setAutomated}
+                  onRemove={removeAutomated}
+                />
+              ))}
               <div className="grid gap-2">
                 <div>
                   <Button
@@ -656,80 +772,19 @@ export function ConnectionSettingsForm({
             {editor.queues.length === 0 ? (
               <p className="text-sm text-muted-foreground">{S.queuesNone}</p>
             ) : null}
-            {editor.queues.map((row, index) => {
-              const id = (field: keyof MonitoredQueueValues) => ids.queue(row.key, field);
-              const error = (field: keyof MonitoredQueueValues) => problems.byId[id(field)];
-              return (
-                <fieldset
-                  key={row.key}
-                  className="grid min-w-0 gap-3 rounded-lg border p-4"
-                  data-queue-row=""
-                >
-                  <legend className="px-1 text-sm font-medium">{S.queueRow(index + 1)}</legend>
-                  <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_1fr_auto]">
-                    <Field id={id("officeId")} label={S.officeLabel} error={error("officeId")}>
-                      {(control) => (
-                        <select
-                          {...control}
-                          name="queueOfficeId"
-                          value={row.values.officeId}
-                          onChange={(event) => setQueue(row.key, "officeId", event.currentTarget.value)}
-                          className={`${SELECT_CLASS} font-mono`}
-                        >
-                          {row.values.officeId === "" ? (
-                            <option value="">{S.officePlaceholder}</option>
-                          ) : null}
-                          {officeOptions(officeIds)}
-                        </select>
-                      )}
-                    </Field>
-                    <Field
-                      id={id("queueId")}
-                      label={S.queueIdLabel}
-                      hint={S.queueIdHint}
-                      error={error("queueId")}
-                    >
-                      {(control) => (
-                        <Input
-                          {...control}
-                          name="queueId"
-                          value={row.values.queueId}
-                          onChange={(event) => setQueue(row.key, "queueId", event.currentTarget.value)}
-                          {...DIGITS_INPUT}
-                        />
-                      )}
-                    </Field>
-                    <Field
-                      id={id("category")}
-                      label={S.categoryLabel}
-                      hint={S.categoryHint}
-                      error={error("category")}
-                    >
-                      {(control) => (
-                        <Input
-                          {...control}
-                          name="queueCategory"
-                          value={row.values.category}
-                          onChange={(event) => setQueue(row.key, "category", event.currentTarget.value)}
-                          {...DIGITS_INPUT}
-                        />
-                      )}
-                    </Field>
-                    <div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        aria-label={S.removeQueue(index + 1)}
-                        onClick={() => removeQueue(row.key)}
-                      >
-                        {S.remove}
-                      </Button>
-                    </div>
-                  </div>
-                </fieldset>
-              );
-            })}
+            {editor.queues.map((row, index) => (
+              <QueueRow
+                key={row.key}
+                rowKey={row.key}
+                position={index + 1}
+                values={row.values}
+                ids={ids}
+                errors={problems.byId}
+                officeIds={officeIds}
+                onChange={setQueue}
+                onRemove={removeQueue}
+              />
+            ))}
             <div className="grid gap-2">
               <div>
                 <Button

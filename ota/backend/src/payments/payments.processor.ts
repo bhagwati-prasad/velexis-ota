@@ -553,7 +553,7 @@ export const sourcedAlert = (alert: PaymentAlert, velexisSource: boolean): Payme
  * transaction that sends them, never inside it. Proposed (lead), made after the owner's go for wave 80 and named in the
  * wave's report, where the owner may change it: a platform or tenant database that cannot be read now answers every
  * booking as a Velexis source (logged `payments.alert_source_unread`), so the alert is still sent, without a supplier's
- * record locator, and no money job waits for the platform.
+ * record locator, and no money job waits for the platform. 2026-12-03: accepted with the owner's go for wave 81.
  */
 export async function alertSourcesOf(
   tx: Pick<TenantTx, "run">,

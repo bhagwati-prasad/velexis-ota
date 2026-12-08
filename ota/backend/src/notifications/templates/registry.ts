@@ -3,7 +3,8 @@
 // `<key>.{subject,html,txt}.hbs` in this folder. OBE-030 wrote the defaults of the account e-mails, OBE-055 those of the
 // nine booking and staff keys, FIX-W28-NOTIFY the one of `booking.updated` (OADR-0013 item 4 as revised on
 // 2026-10-23) and FIX-W29-OTA those of `account.email_changed` and `account.deleted` (OADR-0013 item 4 as revised on
-// 2026-10-24), so every MVP key has one; the provisioning seed (provisioning/seeds/templates.seed.ts)
+// 2026-10-24), and OBE-186 the one of `booking.confirmed_ticketless` (OADR-0013 item 4, its note of 2026-12-03), so
+// every key has one; the provisioning seed (provisioning/seeds/templates.seed.ts)
 // copies the defaults into a new tenant's `notification_templates`, and every key without a row uses the code default
 // at send time. templates.test.ts compiles each default in strict mode against its allow-list and renders it with its
 // sample data.
@@ -26,7 +27,8 @@ import { join } from "node:path";
 /**
  * The MVP template keys of OADR-0013 item 4, in the order of the decision, with `booking.updated` of its revision of
  * 2026-10-23 after the other traveller keys and `account.email_changed` and `account.deleted` of its revision of
- * 2026-10-24 after the other customer keys. E-mail only.
+ * 2026-10-24 after the other customer keys, and `booking.confirmed_ticketless` of its note of 2026-12-03 (OBE-186)
+ * after `booking.updated`. E-mail only.
  */
 export const TEMPLATE_KEYS = Object.freeze([
   "auth.verify_email",
@@ -40,6 +42,7 @@ export const TEMPLATE_KEYS = Object.freeze([
   "booking.cancellation_requested",
   "booking.not_confirmed",
   "booking.updated",
+  "booking.confirmed_ticketless",
   "staff.ticketing_failed",
   "staff.manual_review",
   "staff.airline_card_alert",
@@ -367,6 +370,13 @@ export const TEMPLATE_REGISTRY: Readonly<Record<TemplateKey, TemplateDefinition>
       documents: { attached: true },
     },
   ),
+  // OBE-186: the confirmation of a ticketless booking (bookings/order-recorder.ts `isTicketless`), queued in place of
+  // `booking.ticketed`. Its `booking.recordLocator` is the airline's reference the traveller uses (the main locator of
+  // record-locators.ts). It lists no ticket and attaches nothing, so it has no `documents.attached`: the go for wave 81
+  // did not add notifications/attachments.ts to OBE-186's files, whose question stays open.
+  "booking.confirmed_ticketless": define("booking.confirmed_ticketless", "traveller", BOOKING_VARIABLES, {
+    booking: SAMPLE_BOOKING,
+  }),
   "staff.ticketing_failed": define(
     "staff.ticketing_failed",
     "staff",

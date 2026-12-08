@@ -50,7 +50,7 @@
 // under the CHECK of 0013, and it reads no column of 0013. A PKFare row reaches the support reads once a later block
 // gives it an answer of its own. Proposed (lead), made after the owner's go for wave 80 and named in the wave's report,
 // where the owner may change it: the support reads' booking log kept to Amadeus rows by its two Amadeus columns, and
-// the old ids of a rotated own source left to a later block.
+// the old ids of a rotated own source left to a later block. 2026-12-03: accepted with the owner's go for wave 81.
 //
 // Like every tenant repository it takes the `tenantTx` transaction first, never opens one and never names a tenant
 // schema.

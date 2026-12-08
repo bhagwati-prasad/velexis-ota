@@ -8,6 +8,7 @@
 // every item: the mark holds no state; OBE-198 moves this read to its case table and adds the states and the kinds of
 // plan §4.12. Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may
 // change it: the file's and the class's names, the value `open`, and the list in one answer without pagination.
+// 2026-12-03: accepted with the owner's go for wave 81.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { SupplierOrdersRepository, type OpenCaseRow } from "../bookings/supplier-orders.repository";

@@ -33,6 +33,15 @@
 // (`canModifyTravelerDocuments`, `canModifyLoyaltyPrograms`, `canAddRemarks`, `canAddAncillaries`) have none.
 // States (pages-account.md §3): `401` without a session or guest token → "Find your booking" with the lookup link;
 // `404` → "Booking not found"; the shared states with Retry.
+//
+// OBE-186 (OADR-0020 items 11 and 12 in the parts accepted with the owner's go for wave 81), from the API's fields only:
+// a `ticketed` booking whose `ticketing.ticketless` is true shows the status "Confirmed, no e-ticket", a banner that the
+// traveller checks in with the airline's reference (the airline references line under the reference) and "No e-ticket"
+// for each traveller instead of ticket numbers; a recorded booking whose ticketing line is OBE-143's sentence
+// (`FINALISING_MESSAGE`, the latest poll's or the booking's: the API has no structured member for the held state) shows
+// the status "Being finalised" and the banner "We are finalising your booking". No supplier is named. Proposed (lead),
+// made after the owner's go for wave 81 and named in the wave's report, where the owner may change it: the state told
+// by the line's text, the status codes `ticketless` and `finalising` and the words.
 
 import { boot, renderState } from "../boot.js";
 import { mount as mountTimeline } from "../components/booking-timeline.js";
@@ -100,6 +109,11 @@ export const RULES_RETRY_MAX_SECONDS = 10;
 export const RULES_ABOUT_A_MINUTE_SECONDS = 90;
 /** How long the issue of tickets is polled; the banner already says that the tickets follow by e-mail. */
 export const TICKETING_POLL_LIMIT_MS = 10 * 60_000;
+/**
+ * The API's ticketing line of a recorded booking whose confirmation is held back (OBE-143's sentence of
+ * `ticketingMessageOf`): the one field that tells the "finalising" state (OBE-186).
+ */
+export const FINALISING_MESSAGE = "We are finalising your booking.";
 /** Booking states in which the traveller can act. */
 const LIVE = new Set(["confirmed", "ticketed", "partially_ticketed"]);
 /** Ticketing states that are still moving (polled). */
@@ -193,12 +207,21 @@ function compact(value) {
 
 /**
  * The status the page shows: the booking's own, or `cancellation_requested` for a live booking whose cancellation
- * waits for the staff or the airline.
+ * waits for the staff or the airline; for a live booking (OBE-186) `finalising` while its ticketing line is
+ * FINALISING_MESSAGE (`message`: the latest poll's, else the booking's), and `ticketless` for a ticketed booking whose
+ * `ticketing.ticketless` is true.
  * @param {Booking} booking
+ * @param {string | null} [message] the ticketing line of the latest poll, when there is one
  */
-export function statusCodeOf(booking) {
-  return booking.status !== "cancelled" && booking.cancellation?.status === "pending"
-    ? "cancellation_requested"
+export function statusCodeOf(booking, message = booking.ticketing?.message ?? null) {
+  if (booking.status !== "cancelled" && booking.cancellation?.status === "pending") {
+    return "cancellation_requested";
+  }
+  if (LIVE.has(booking.status) && message === FINALISING_MESSAGE) {
+    return "finalising";
+  }
+  return booking.status === "ticketed" && booking.ticketing?.ticketless === true
+    ? "ticketless"
     : booking.status;
 }
 
@@ -725,6 +748,7 @@ export function start(context, env = {}) {
     const tickets = list(booking.tickets).filter(
       (ticket) => FLIGHT_TICKETS.has(ticket?.documentType) && ticket.status === "ISSUED",
     );
+    const ticketless = booking.status === "ticketed" && booking.ticketing?.ticketless === true;
     el.travellers.replaceChildren(
       ...list(booking.travelers).map((traveller) => {
         const name = [text(traveller?.name?.firstName), text(traveller?.name?.lastName)]
@@ -741,8 +765,10 @@ export function start(context, env = {}) {
           tickets:
             numbers.length > 0
               ? t("booking.tickets", { count: numbers.length, numbers: numbers.join(", ") })
-              : null,
-          noTickets: numbers.length === 0,
+              : ticketless
+                ? t("booking.noTicket")
+                : null,
+          noTickets: numbers.length === 0 && !ticketless,
         });
       }),
     );
@@ -832,6 +858,19 @@ export function start(context, env = {}) {
     el.actions.hidden = el.changeContacts.hidden && el.cancel.hidden && el.cancelUnavailable.hidden;
   };
 
+  /**
+   * The status word (statusCodeOf) from the booking and the latest poll's line, so a confirmation that is no longer held
+   * back stops reading "Being finalised" as soon as a poll says so (OBE-186), as the banner does.
+   */
+  const renderStatusWord = () => {
+    if (!booking) {
+      return;
+    }
+    const code = statusCodeOf(booking, status ? (status.message ?? null) : undefined);
+    el.status.dataset.status = code;
+    el.status.textContent = hasString(`bookingStatus.${code}`) ? t(`bookingStatus.${code}`) : code;
+  };
+
   /** The banner of a booking that is being confirmed, has failed, or waits for its tickets. */
   const renderBanner = () => {
     if (!booking) {
@@ -839,14 +878,19 @@ export function start(context, env = {}) {
     }
     const bookingStatus = status?.bookingStatus ?? booking.status;
     const ticketing = status?.status ?? booking.ticketing?.status;
+    const line = status ? (status.message ?? null) : (booking.ticketing?.message ?? null);
     const message =
       bookingStatus === "pending"
         ? t("booking.pendingBooking")
         : bookingStatus === "failed"
           ? t("booking.failedBooking")
-          : LIVE.has(bookingStatus) && !TICKETING_DONE.has(String(ticketing))
-            ? t("booking.ticketing")
-            : null;
+          : LIVE.has(bookingStatus) && line === FINALISING_MESSAGE
+            ? t("booking.finalising")
+            : bookingStatus === "ticketed" && booking.ticketing?.ticketless === true
+              ? t("booking.ticketless")
+              : LIVE.has(bookingStatus) && !TICKETING_DONE.has(String(ticketing))
+                ? t("booking.ticketing")
+                : null;
     el.banner.textContent = message ?? "";
     el.banner.hidden = message === null;
   };
@@ -861,9 +905,7 @@ export function start(context, env = {}) {
     el.content.hidden = false;
     el.back.hidden = session === null;
     setTitle(t("booking.title", { reference: booking.reference }));
-    const code = statusCodeOf(booking);
-    el.status.dataset.status = code;
-    el.status.textContent = hasString(`bookingStatus.${code}`) ? t(`bookingStatus.${code}`) : code;
+    renderStatusWord();
     el.reference.textContent = booking.reference;
     const references = list(booking.recordLocators)
       .filter(isAirlineRecord)
@@ -1217,6 +1259,7 @@ export function start(context, env = {}) {
     }
     status = next;
     renderBanner();
+    renderStatusWord();
     if (moving()) {
       const after = next.pollAfterSeconds;
       if (typeof after === "number" && after > 0) {
@@ -1233,6 +1276,7 @@ export function start(context, env = {}) {
     if (reloaded && !destroyed) {
       status = next;
       renderBanner();
+      renderStatusWord();
     }
   };
 

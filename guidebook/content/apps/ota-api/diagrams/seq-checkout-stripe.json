@@ -112,7 +112,8 @@
       "from": "api",
       "to": "ama",
       "label": "(re-price when the priced offer expired or is older than 10 min) Flight Create Orders: remark VELEXIS <ref>, booking queue, issue=false",
-      "kind": "call"
+      "kind": "call",
+      "note": "Since OBE-128 through the ingestion engine: the source's adapter says where the order goes (`orderPlacement`, asked once before the claim) and sends the neutral query (`createOrder`); it answers `created`, `rejected`, `not_sent` or `unknown`, each on its path of OADR-0003 point 9."
     },
     {
       "from": "ama",

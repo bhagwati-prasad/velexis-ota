@@ -2,17 +2,35 @@
 // price, office, card, staff remark or full document number), fare rules without the net refund preview, events
 // without their actor, list cards and tabs, the ticketing status's polling, and the keyset cursors. Pure functions over
 // the Amadeus stub's synthetic order (test/builders/bookings.ts); no service is called.
+//
+// OBE-186: a ticketless booking built from rows (`ticketed`, no e-ticket row): its answer (`ticketing.ticketless`, the
+// line that names the airline's reference), its ticketing status, and the e-mail its `booking.ticketed` event queues
+// (OrderRecorder.event around stand-ins of the repository, the outbox and the document requests:
+// `booking.confirmed_ticketless` once, in place of `booking.ticketed`). No booking is ticketless before OBE-181, so the
+// rows are built here.
+import type { ConfigService } from "@nestjs/config";
 import { isAppError } from "@velexis/errors";
-import { describe, expect, it } from "vitest";
+import type { PinoLogger } from "nestjs-pino";
+import { describe, expect, it, vi } from "vitest";
+import type { IdGenerator } from "../common/ids";
+import type { SharedConfig } from "../config";
+import type { DocumentRequests } from "../documents/documents.processor";
+import type { OutboxService } from "../notifications/outbox.service";
+import { TEMPLATE_KEYS } from "../notifications/templates/registry";
+import type { TenantContext } from "../tenancy/tenant-context";
+import type { TenantTransaction } from "../tenancy/tenant-tx";
 import { buildCreatedOrderBody } from "../../test/builders/bookings";
 import { newDocumentNumber } from "../../test/builders/checkouts";
 import { FAKE_SUPPLIER, FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
 import { AMADEUS_SUPPLIER } from "../supply/readers";
 import type {
+  BookingChildren,
   BookingEventRow,
   BookingListRow,
   BookingRefundRow,
   BookingRow,
+  BookingSettingsRow,
+  BookingsRepository,
   SummarySegmentRow,
 } from "./bookings.repository";
 import {
@@ -37,6 +55,14 @@ import {
   type CustomerBookingInput,
   type StoredFareRules,
 } from "./bookings.mapper";
+import {
+  isTicketless,
+  OrderRecorder,
+  TICKETED_EVENT,
+  TICKETLESS_EMAIL,
+  ticketingMessageOf,
+  type BookingTravelerDocuments,
+} from "./order-recorder";
 import {
   CANCELLATION_EVENTS,
   cancellationStateOf,
@@ -830,6 +856,364 @@ describe("toCustomerBooking record locators by source [OBE-154]", () => {
     expect(answer.recordLocator).toBeNull();
     expect(answer.recordLocators).toEqual([]);
     expect(JSON.stringify(answer)).not.toContain(SUPPLIER_RECORD);
+  });
+});
+
+describe("a ticketless booking built from rows [OBE-186]", () => {
+  // The supplier's record copied into bookings.record_locator, and the airline's own reference as a record of its own.
+  const SUPPLIER_RECORD = "QX8P4T";
+  const AIRLINE_RECORD = "AFX7Y3";
+  const booking = {
+    id: "bkg_01JA4CG3S8W1Z4C7F0H3L6P9T7",
+    environment: "test",
+    reference: "VX7K2Q9S",
+    channel: "storefront",
+    customerId: null,
+    status: "ticketed",
+    supplier: AMADEUS_SUPPLIER,
+    supplyId: "sup_0123456789ABCDEF",
+    recordLocator: SUPPLIER_RECORD,
+    originSystemCode: "1A",
+    contactEmail: "contact@example.com",
+    lastTicketingDate: null,
+    ticketingDeadlineAt: null,
+    issuedAt: at(-HOUR),
+    tripType: "one_way",
+    ticketingStatus: "issued",
+    ticketingNextAttemptAt: null,
+    ticketingAttempts: 0,
+    currency: "EUR",
+    netBaseAmount: "180.00",
+    netFeesAmount: "20.00",
+    markupAmount: "20.90",
+    feesAmount: "0.00",
+    cardFeeAmount: "0.00",
+    ancillariesAmount: "0.00",
+    taxesAmount: "20.00",
+    totalAmount: "220.90",
+    amountPaid: "220.90",
+    amountRefunded: "0.00",
+    metadata: {},
+    lastSyncedAt: null,
+    cancelledAt: null,
+    version: 3,
+    createdAt: at(-DAY),
+    updatedAt: at(-HOUR),
+    confirmationHeld: false,
+  } as unknown as BookingRow;
+  const supplierRecord = {
+    reference: SUPPLIER_RECORD,
+    originSystemCode: "1A",
+    creationDate: "2026-12-01T10:00:00.000",
+    flightOfferId: "1",
+    isPrimary: true,
+  };
+  const airlineRecord = {
+    reference: AIRLINE_RECORD,
+    originSystemCode: "AF",
+    creationDate: "2026-12-01T10:00:05.000",
+    flightOfferId: "1",
+    isPrimary: false,
+  };
+  type TicketRow = BookingChildren["tickets"][number];
+  const eTicket = {
+    id: "tkt_01JA4CG3S8W1Z4C7F0H3L6P9T7",
+    documentType: "ETICKET",
+    documentNumber: "0571234567891",
+    status: "ISSUED",
+    amadeusTravelerId: "1",
+    segmentIds: ["1"],
+    issuedAt: at(-HOUR),
+  } as unknown as TicketRow;
+  const emd = {
+    ...eTicket,
+    id: "tkt_01JA4CG3S8W1Z4C7F0H3L6P9T8",
+    documentType: "EMD",
+  } as unknown as TicketRow;
+  const children = (
+    tickets: readonly TicketRow[],
+    associatedRecords: BookingChildren["associatedRecords"] = [supplierRecord, airlineRecord],
+  ): BookingChildren =>
+    ({
+      travelers: [{ amadeusTravelerId: "1", firstName: "ALEX", lastName: "TESTER" }],
+      contacts: [
+        { isPrimary: true, email: "alex@example.com", firstName: "Alex", lastName: "Tester", language: "en" },
+      ],
+      segments: [
+        {
+          departureIata: "CDG",
+          arrivalIata: "JFK",
+          departureLocal: "2027-03-01T10:00:00",
+          arrivalLocal: "2027-03-01T12:35:00",
+          carrierCode: "AF",
+          flightNumber: "6",
+        },
+      ],
+      tickets,
+      remarks: [],
+      associatedRecords,
+    }) as unknown as BookingChildren;
+  const input = (
+    row: BookingRow,
+    rows: BookingChildren,
+    velexisSource: boolean | undefined = undefined,
+  ): CustomerBookingInput => ({
+    booking: row,
+    // The answer's itineraries are not what these tests read: no segment rows.
+    children: { ...rows, segments: [] },
+    travelers: [],
+    payments: [],
+    policy: "issue_after_payment",
+    minorUnits: 2,
+    now,
+    allowedActions: {} as CustomerBookingInput["allowedActions"],
+    ancillaries: [],
+    refunds: [],
+    documents: [],
+    cancelledBy: null,
+    cancelReason: null,
+    cancellationFacts: {
+      cancelled: undefined,
+      state: { kind: "none" },
+      claimPending: false,
+      payments: new Map(),
+    },
+    scope: "customer",
+    amadeus: null,
+    fareConditions: null,
+    fareRules: null,
+    syncStatus: "fresh",
+    warnings: [],
+    velexisSource,
+  });
+  const sentence = (reference: string) =>
+    `Your booking is confirmed. The airline issues no e-ticket for it: use the airline reference ${reference} to check in.`;
+  const noReference =
+    "Your booking is confirmed. The airline issues no e-ticket for it: you check in with the airline's booking reference.";
+
+  it("is ticketed without an e-ticket row, and nothing else is [OBE-186 step 2]", () => {
+    expect(isTicketless("ticketed", [])).toBe(true);
+    expect(isTicketless("ticketed", [emd])).toBe(true);
+    expect(isTicketless("ticketed", [eTicket])).toBe(false);
+    expect(isTicketless("ticketed", [emd, eTicket])).toBe(false);
+    for (const status of ["pending", "confirmed", "partially_ticketed", "cancelled", "failed"]) {
+      expect(isTicketless(status, [])).toBe(false);
+    }
+  });
+
+  it("answers ticketless true and a line that names the main locator, an own source's record locator [OBE-186 AC1]", () => {
+    for (const tickets of [[], [emd]]) {
+      const answer = toCustomerBooking(input(booking, children(tickets)));
+      expect(answer.status).toBe("ticketed");
+      expect(answer.ticketing.ticketless).toBe(true);
+      expect(answer.ticketing.message).toBe(sentence(SUPPLIER_RECORD));
+      expect(answer.tickets.filter((ticket) => ticket.documentType === "ETICKET")).toEqual([]);
+    }
+  });
+
+  it("names the airline's reference of a Velexis source, never the supplier's, and none before the airline gave one [OBE-186 step 2]", () => {
+    const answer = toCustomerBooking(input(booking, children([]), true));
+    expect(answer.ticketing).toMatchObject({ ticketless: true, message: sentence(AIRLINE_RECORD) });
+    expect(JSON.stringify(answer)).not.toContain(SUPPLIER_RECORD);
+
+    const before = toCustomerBooking(input(booking, children([], [supplierRecord]), true));
+    expect(before.ticketing).toMatchObject({ ticketless: true, message: noReference });
+    expect(JSON.stringify(before)).not.toContain(SUPPLIER_RECORD);
+  });
+
+  it("answers a booking with tickets as today, without the member [OBE-186 AC2]", () => {
+    const answer = toCustomerBooking(input(booking, children([eTicket])));
+    expect(answer.ticketing).not.toHaveProperty("ticketless");
+    expect(answer.ticketing.message).toBe("Your booking is confirmed and your e-tickets are issued.");
+    for (const status of ["confirmed", "partially_ticketed", "pending"]) {
+      const other = toCustomerBooking(
+        input({ ...booking, status, ticketingStatus: "pending" } as BookingRow, children([])),
+      );
+      expect(other.ticketing).not.toHaveProperty("ticketless");
+    }
+  });
+
+  it("keeps OBE-143's held check before the ticketless line, and the returns for a pending, failed or cancelled booking before both [OBE-186 step 2]", () => {
+    const held = toCustomerBooking(input({ ...booking, confirmationHeld: true } as BookingRow, children([])));
+    expect(held.ticketing.message).toBe("We are finalising your booking.");
+    const ticketless = { airlineReference: "AFX7Y3" };
+    expect(ticketingMessageOf("ticketed", "issued", true, ticketless)).toBe(
+      "We are finalising your booking.",
+    );
+    expect(ticketingMessageOf("pending", "pending", false, ticketless)).toBe(
+      "We are confirming your booking with the airline.",
+    );
+    expect(ticketingMessageOf("failed", "not_applicable", false, ticketless)).toBeNull();
+    expect(ticketingMessageOf("cancelled", "issued", false, ticketless)).toBeNull();
+    // Only a ticketed booking reads the ticketless line.
+    expect(ticketingMessageOf("confirmed", "pending", false, ticketless)).toBe(
+      "Your booking is confirmed. E-tickets are being issued.",
+    );
+    expect(ticketingMessageOf("ticketed", "issued", false, ticketless)).toBe(sentence("AFX7Y3"));
+  });
+
+  it("gives the ticketing status the line without a reference, never the stored record locator [OBE-186 step 2]", () => {
+    const status = (tickets: Parameters<typeof toTicketingStatus>[0]["tickets"]) =>
+      toTicketingStatus({
+        booking,
+        policy: "issue_after_payment",
+        requestedAt: null,
+        lastAttemptAt: null,
+        errorCode: null,
+        tickets,
+      });
+    expect(status([]).message).toBe(noReference);
+    expect(JSON.stringify(status([]))).not.toContain(SUPPLIER_RECORD);
+    const issued = customerTicketsOf([eTicket], []);
+    expect(status(issued).message).toBe("Your booking is confirmed and your e-tickets are issued.");
+  });
+
+  /** OrderRecorder.event around stand-ins: the repository answers the rows given, the outbox records its calls. */
+  function eventHarness(row: BookingRow, rows: BookingChildren) {
+    const enqueue = vi.fn((_trx: TenantTransaction, _message: Record<string, unknown>) => Promise.resolve());
+    const insertEvent = vi.fn((_trx: TenantTransaction, _event: Record<string, unknown>) =>
+      Promise.resolve(),
+    );
+    const afterBookingEvent = vi.fn(() => Promise.resolve());
+    const settings: BookingSettingsRow = {
+      ticketingPolicy: "issue_after_payment",
+      paymentTiming: "pay_now",
+      timeZone: "Europe/Paris",
+      bookingQueueNumber: null,
+      bookingQueueCategory: 0,
+      defaultLocale: "en",
+    };
+    const recorder = new OrderRecorder(
+      {
+        insertEvent,
+        booking: vi.fn(() => Promise.resolve(row)),
+        children: vi.fn(() => Promise.resolve(rows)),
+        settings: vi.fn(() => Promise.resolve(settings)),
+      } as unknown as BookingsRepository,
+      {} as BookingTravelerDocuments,
+      { enqueue } as unknown as OutboxService,
+      { newId: (prefix: string) => `${prefix}_${"1".padStart(26, "0")}` } as unknown as IdGenerator,
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+      { get: () => "example.test" } as unknown as ConfigService<SharedConfig, true>,
+      { afterBookingEvent } as unknown as DocumentRequests,
+      { require: () => ({ key: "alpha" }) } as unknown as TenantContext,
+    );
+    return { recorder, enqueue, insertEvent, afterBookingEvent };
+  }
+
+  /** A transaction whose one read, the booking's stored records (record-locators.ts), answers `records`. */
+  const recordsTrx = (records: readonly Record<string, unknown>[]): TenantTransaction => {
+    const query = {
+      select: () => query,
+      where: () => query,
+      orderBy: () => query,
+      execute: () => Promise.resolve(records.map((record) => ({ bookingId: booking.id, ...record }))),
+    };
+    return { selectFrom: () => query } as unknown as TenantTransaction;
+  };
+
+  const ticketedEvent = (extra: Record<string, unknown> = {}) => ({
+    type: TICKETED_EVENT,
+    actor: { type: "system", id: null },
+    statusFrom: "confirmed",
+    statusTo: "ticketed",
+    summary: "Booking VX7K2Q9S ticketed.",
+    visibleToCustomer: true,
+    requestId: "req_01JA4CG3S8W1Z4C7F0H3L6P9T7",
+    now,
+    ...extra,
+  });
+
+  it("queues booking.confirmed_ticketless once, in place of booking.ticketed, with the airline's reference and no ticket [OBE-186 AC1]", async () => {
+    const h = eventHarness(booking, children([]));
+
+    await h.recorder.event({} as TenantTransaction, booking.id, ticketedEvent());
+
+    expect(h.insertEvent).toHaveBeenCalledOnce();
+    expect(h.afterBookingEvent).toHaveBeenCalledWith({}, booking.id, TICKETED_EVENT);
+    expect(h.enqueue).toHaveBeenCalledOnce();
+    expect(h.enqueue.mock.calls[0]?.[1]).toEqual({
+      templateKey: "booking.confirmed_ticketless",
+      to: "alex@example.com",
+      locale: "en",
+      customerId: null,
+      bookingId: booking.id,
+      // Once per booking: no version in the key.
+      dedupeKey: `booking.confirmed_ticketless:${booking.id}`,
+      data: {
+        booking: {
+          reference: "VX7K2Q9S",
+          recordLocator: SUPPLIER_RECORD,
+          url: `https://alpha.example.test/booking.html?id=${booking.id}`,
+          total: { amount: "220.90", currency: "EUR" },
+          contact: { firstName: "Alex", lastName: "Tester" },
+          travellers: [{ firstName: "ALEX", lastName: "TESTER" }],
+          segments: [
+            {
+              origin: "CDG",
+              destination: "JFK",
+              departureAt: "2027-03-01T10:00:00",
+              arrivalAt: "2027-03-01T12:35:00",
+              carrierCode: "AF",
+              flightNumber: "6",
+            },
+          ],
+        },
+      },
+    });
+    expect(TICKETLESS_EMAIL).toBe("booking.confirmed_ticketless");
+    expect(TEMPLATE_KEYS).toContain(TICKETLESS_EMAIL);
+  });
+
+  it("names a Velexis source's airline reference in the e-mail, never the supplier's [OBE-186 step 4]", async () => {
+    const h = eventHarness(booking, children([]));
+
+    await h.recorder.event(recordsTrx([supplierRecord, airlineRecord]), booking.id, {
+      ...ticketedEvent(),
+      velexisSource: true,
+    });
+
+    expect(h.enqueue.mock.calls.map(([, message]) => message["templateKey"])).toEqual([TICKETLESS_EMAIL]);
+    expect(h.enqueue.mock.calls[0]?.[1]).toMatchObject({
+      data: { booking: { recordLocator: AIRLINE_RECORD } },
+    });
+    expect(JSON.stringify(h.enqueue.mock.calls)).not.toContain(SUPPLIER_RECORD);
+  });
+
+  it("queues booking.ticketed for a booking with e-tickets as before, and nothing for one that is not ticketed [OBE-186 AC2]", async () => {
+    const withTickets = eventHarness(booking, children([eTicket]));
+    await withTickets.recorder.event({} as TenantTransaction, booking.id, ticketedEvent());
+    expect(withTickets.enqueue).toHaveBeenCalledOnce();
+    expect(withTickets.enqueue.mock.calls[0]?.[1]).toMatchObject({
+      templateKey: "booking.ticketed",
+      dedupeKey: `booking.ticketed:${booking.id}:v3`,
+      data: { tickets: [{ number: "0571234567891", travellerName: "ALEX TESTER" }] },
+    });
+
+    for (const status of ["confirmed", "partially_ticketed"]) {
+      const h = eventHarness({ ...booking, status } as BookingRow, children([]));
+      await h.recorder.event({} as TenantTransaction, booking.id, ticketedEvent({ statusTo: status }));
+      expect(h.enqueue).not.toHaveBeenCalled();
+    }
+  });
+
+  it("queues no e-mail when the event asks for none, and none for another event [OBE-186 step 4]", async () => {
+    const silent = eventHarness(booking, children([]));
+    await silent.recorder.event(
+      {} as TenantTransaction,
+      booking.id,
+      ticketedEvent({ notifyCustomer: false }),
+    );
+    expect(silent.enqueue).not.toHaveBeenCalled();
+    expect(silent.afterBookingEvent).toHaveBeenCalledOnce();
+
+    const other = eventHarness(booking, children([]));
+    await other.recorder.event(
+      {} as TenantTransaction,
+      booking.id,
+      ticketedEvent({ type: "booking.synced" }),
+    );
+    expect(other.enqueue).not.toHaveBeenCalled();
   });
 });
 

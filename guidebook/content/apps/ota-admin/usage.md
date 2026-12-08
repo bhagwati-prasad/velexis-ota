@@ -74,7 +74,7 @@ viewer. Most local testing happens in TEST against the Amadeus stub and Stripe t
 ## Tour
 
 Every route, in the order of the navigation (`repo:ota/admin/src/components/console-nav.tsx`). The navigation
-labels, by group: **Operations** (Dashboard, Bookings, PNR lookup, Queues, Shopping), **Payments and customers**
+labels, by group: **Operations** (Dashboard, Bookings, PNR lookup, Queues, Shopping, Open cases), **Payments and customers**
 (Payments, Customers), **Settings** (Markups, Fees, Storefront, Assets, Pages, E-mail templates), **Support** (Supplier
 log, Portal links). An entry the role cannot read is left out, and so is a group left empty. PNR lookup, Queues,
 Shopping and Supplier log are Amadeus tools: since OAD-024 (2026-11-28) they are listed only for an OTA with an active
@@ -125,7 +125,10 @@ sees no queue tile and the API gets no `listSnapshots` call.
 | Filters: Search, Status, Ticketing, Payment, Channel, Sort, then "more" (record locator, reference, customer e-mail, last name, validating airline, tag, departure/created days, deadline window, reconciliation, cancellation requested, schedule changed) | Choose a status, then type a record locator | A choice applies at once; text and days on submit; the cursor resets, the page size stays |
 | Chips for `customerId`, `createdByStaffId`, `ticketingDeadlineBefore` | Open `/bookings?customerId=cus_bad` | The chip shows the API's refusal; nothing else breaks |
 | Paging | Next page of "Deadline within 24 h" | The link carries `asOf` (the window start); **First page** drops it |
-| Columns | Reference ("Guest booking"), record locator ("None yet"), lead traveller (+N), route, departure (local), status, ticketing + deadline, payment, total with net and markup, channel, created (OTA time zone) | No customer e-mail in the HTML |
+| Columns | Reference ("Guest booking"), record locator ("None yet"), lead traveller (+N), route, departure (local), status, ticketing + deadline, payment, total with net and markup, channel, **Supply** (the supply label over the supply id, OAD-025; empty without them), created (OTA time zone) | No customer e-mail in the HTML; for an OTA on Velexis supply each row says "Velexis" |
+
+Since OAD-025 the list and the booking's overview show the booking's supply (its label and its supply id), read by
+`repo:ota/admin/src/lib/supply.ts`; the saved view **Imported** is "Bookings imported by record locator".
 
 2026-12-03 (OBE-154): the console does not tell a booking's source yet. For a booking that Velexis supplies, the
 bookings list, the booking detail, a customer's recent bookings, the patch e-mail, the ticket issue and the review
@@ -134,6 +137,29 @@ owner has been asked about. Only the customer side follows the [[record-locator]
 answers, the storefront and the e-mails, alerts, PDFs and events of the other paths show the airline's reference, or
 none while the airline has given none.
 
+### Open cases `/open-cases`
+
+Since OAD-027 (2026-12-07) the menu lists **Open cases** last under Operations for every role with
+`bookings:read`, with or without the Amadeus tools (`repo:ota/admin/src/app/(console)/open-cases/page.tsx`). The page
+reads `console.bookings.listOpenCases` (OBE-176) once in the environment of the switch: the bookings whose source is
+paid from a supplier balance and that hold captured money without a ticket, or whose order answer was lost.
+
+| Area | What to try | Should happen |
+|---|---|---|
+| Rows | An OTA on Velexis supply with a booking paid and not ticketed | Booking reference (a link to its page), the case ("Paid, no ticket yet" or "Booking outcome not known yet"), the state ("Open"), opened and deadline in the OTA's time zone; the nearest deadline first |
+| Overdue | Wait until a deadline passes (24 h after the capture today), reload | "Overdue" in words next to that deadline, not colour alone |
+| No supplier details | Read the page's HTML | No supplier name, supplier order number, code or link to a supplier tool; the help text: "Velexis support works these cases. To ask about one, write to Velexis support with the booking reference." |
+| Empty | An OTA with no open case (any OTA on its own Amadeus connection) | "No open cases in this environment." |
+| Without `bookings:read` | A role whose session lacks it | No menu entry; a direct link shows "You cannot open the open cases" without a request |
+
+The page shows the deadline as the API answers it and sets no number of its own: N, K and H (OADR-0020 item 7) stay
+the owner's to set. No open case can arise on the stub yet: the cases come from `booking_supplier_orders`, and nothing
+adds a row before OBE-169 to OBE-174, so every OTA sees the empty text today ([[open-case]]). The page is OADR-0020
+item 9 in the part OAD-027 builds, accepted with the owner's go for wave 81 on 2026-12-03; the page's words, the menu
+entry last under Operations, a deadline equal to now counting as overdue, the order (nearest deadline, then earliest
+opening, then booking id) and a kind or state it does not know shown as the API's own value are Proposed (lead), made
+after the owner's go for wave 81 and named in the wave's report, where the owner may change it.
+
 ### Booking detail `/bookings/[bookingId]`
 
 Tabs are links (`?tab=`): Overview, Travellers and contacts, Amadeus order, Tickets and documents, Payments, Timeline
@@ -141,13 +167,26 @@ and notes, Staff actions. The **Amadeus order** tab is an Amadeus tool: since OA
 connection has no such tab, no link to it and no raw view of the order, the page never reads the order, and
 `?tab=amadeus-order` shows the overview. Above the tabs: the alerts that need staff (most urgent first, e.g. "Reconciliation needs
 staff review", "Ticketing needs staff review", "Cancellation requested, not completed", "Schedule changed by the
-airline") and the **Booking actions** bar (Issue tickets, Cancel the booking, Resync from Amadeus, Close the review),
+airline") and the **Booking actions** bar (Issue tickets, Cancel the booking, Resync from the supplier, Close the review),
 each shown only with the permission and when `consoleActions` allow it.
+
+**Neutral words** (OAD-025): every text of the page, its dialogs and its messages says "the supplier" ("Sync from the
+supplier", "Supplier order id", "Recent supplier calls", "The supplier did not answer. Resync before retrying."), for an
+OTA on Velexis supply and for one with its own connection alike. Only the **Amadeus order** tab, an Amadeus tool, keeps
+the supplier's name. The overview's facts have a row **Supply**: the booking's supply label as the API answers it
+("Velexis" for a Velexis source, the supplier key for the OTA's own source) and its supply id (`sup_…`); a booking
+without them has no row. The same holds for the whole console: no page, dialog, hint or error text that every OTA sees
+names a supplier (`repo:ota/admin/src/test/neutral-wording.test.ts`). OBE-151's neutral words and the neutral
+`orderNotFound` that OAD-025 builds on are accepted with the owner's go for wave 81 on 2026-12-03; "the supplier" as
+the one neutral word, the same texts for every OTA (only the tool screens and the order tab keep the name), the
+wording test's tool files, the **Supply** column and row and the portal entry's description are Proposed (lead), made
+after the owner's go for wave 81 and named in the wave's report, where the owner may change it.
 
 | Area | What to try | Should happen |
 |---|---|---|
 | Overview | Read pricing | Net base, taxes, supplier fees, net cost, markup with its rule, service and card fees, selling total, margin %, pricing mode; `cancellation` block; "What you can do now" with the API's reasons |
-| **Sync from Amadeus** (`?refresh=1`, a GET link: a reload syncs again) | Click twice within 10 s | First: "Synchronised with Amadeus just now."; second: "Synchronised with Amadeus moments ago: this is the data of that sync." (the API's 10 s); a supplier error shows "The sync with Amadeus failed, so this is the stored booking." with the request id |
+| **Sync from the supplier** (`?refresh=1`, a GET link: a reload syncs again) | Click twice within 10 s | First: "Synchronised with the supplier just now."; second: "Synchronised with the supplier moments ago: this is the data of that sync." (the API's 10 s); a supplier error shows "The sync with the supplier failed, so this is the stored booking." with the request id |
+| Overview, **Supply** | Open a booking of an OTA on Velexis supply | The row **Supply** shows "Velexis" and the booking's supply id; the bookings list shows the same in its column **Supply** |
 | Travellers and contacts | Edit a traveller's phone; add a remark; change the ticketing agreement | `console.bookings.patch` with `If-Match`; `version + 1`; `booking.patched` event; documents shown with last 4 only |
 | Amadeus order (own Amadeus connection only) | Open the tab | One audited `order.retrieve` (Flight Order Management GET); verbatim order open in a JSON view; **Read again** reads anew; no other tab calls it |
 | Tickets and documents | — | Ticket numbers per traveller and segment |
@@ -161,9 +200,9 @@ Booking actions (`repo:ota/admin/src/app/(console)/bookings/[bookingId]/actions.
 | Action | Rules | Effect to check |
 |---|---|---|
 | **Issue tickets** | `bookings:issue`; reason; "E-mail the e-ticket receipts to the traveller" (on); an authorised Stripe payment is captured first; unpaid only with **Issue although the payment is not captured** ([[allow-unpaid]], owner/admin); [[airline-card]] bookings only with **Settlement with the airline** `CASH` or `ACCOUNT` | "Tickets issued."; `bookings.ticketing_status = issued`, `status = ticketed`, `booking_tickets` rows, `payments.status = captured`, staff actions `payment.capture` + `booking.issue`, e-mail `booking.ticketed` |
-| **Cancel the booking** | `bookings:cancel`; **Reason category** (The customer asked, Duplicate booking, Fraud, Schedule change, Not paid, Ticketing deadline passed, The airline asked, Other) + reason; the dialog names the Amadeus step ([[cancellation-mode]]: release, void, request to the airline) and the refund modes of the payment; "E-mail the cancellation to the traveller" (on) | "Booking cancelled."; `status = cancelled`, `cancelled_by = staff`, `cancel_reason = '<code>: <reason>'`, `refunds` row (`pending` → `succeeded` by webhook), e-mail `booking.cancelled`; in `request_only` the booking stays and `booking.cancellation_requested` is sent |
-| **Resync from Amadeus** | `bookings:write`; no reason; the API allows one per 10 s per booking (`429 RATE_LIMITED` otherwise) | "Synchronised with Amadeus: N changes." with the `changes` listed (or "nothing changed"); `booking.synced`, `booking.resync` staff action |
-| **Close the review** | `bookings:cancel`; only `pending` + [[reconciliation-review]]; Order found (record locator) or Not booked (note required) | See the how-to below. 2026-12-03 (OBE-151): an order the supplier does not have answers `404` with `details.reason` `order_not_found` (and `error.supplier` only for the OTA's own source); the page still shows its own "Amadeus has no order with this record locator" for both, until OAD-025 |
+| **Cancel the booking** | `bookings:cancel`; **Reason category** (The customer asked, Duplicate booking, Fraud, Schedule change, Not paid, Ticketing deadline passed, The airline asked, Other) + reason; the dialog names the supplier's step ([[cancellation-mode]]: release, void, request to the airline) and the refund modes of the payment; "E-mail the cancellation to the traveller" (on) | "Booking cancelled."; `status = cancelled`, `cancelled_by = staff`, `cancel_reason = '<code>: <reason>'`, `refunds` row (`pending` → `succeeded` by webhook), e-mail `booking.cancelled`; in `request_only` the booking stays and `booking.cancellation_requested` is sent |
+| **Resync from the supplier** | `bookings:write`; no reason; the API allows one per 10 s per booking (`429 RATE_LIMITED` otherwise) | "Synchronised with the supplier: N changes." with the `changes` listed (or "nothing changed"); `booking.synced`, `booking.resync` staff action |
+| **Close the review** | `bookings:cancel`; only `pending` + [[reconciliation-review]]; Order found (record locator) or Not booked (note required) | See the how-to below. 2026-12-03 (OBE-151): an order the supplier does not have answers `404` with `details.reason` `order_not_found` (and `error.supplier` only for the OTA's own source); since OAD-025 the page shows its own neutral "The supplier has no order with this record locator. Check it in the queuing office." for both |
 
 ### PNR lookup and import `/pnr`
 
@@ -240,7 +279,7 @@ Payments, Legal and support, SEO and consent, Operations. Each section is its ow
 (**Save branding and theme**, **Save search**, **Save policies** …) and its own `PATCH` with `If-Match`: "Saved. The
 storefront shows the change within 5 minutes." Notable fields: the theme editor with live preview and WCAG contrast
 check ([[theme-editor]]), [[offers-per-search]] (1-250, empty = API default 150, **Use the default**; saved with "Saved.
-The storefront's next search asks Amadeus for this number of offers.", the same value again "Nothing to save: the
+The storefront's next search asks the supplier for this number of offers.", the same value again "Nothing to save: the
 offers per search are as shown."), [[ticketing-policy]] (Manual review and the others), the airline card per
 environment ("Offer the airline card in the test environment"; live only while the platform switch is on).
 Agents, finance and viewers see every field disabled and no Save button.
@@ -265,6 +304,9 @@ Default) and whether it is sent. `/settings/templates/[key]/email/[locale]` edit
 "Send this template" (off: the language's template or the default is used), **Preview** (every role, in a sandboxed
 iframe), **Save** and **Reset to default** (owner/admin).
 
+2026-12-03 (OBE-186): the list has `booking.confirmed_ticketless` ("Booking confirmed without e-tickets", to the
+traveller), sent in place of `booking.ticketed` for a [[ticketless-booking]]; it attaches no document.
+
 ### Supplier log `/supplier-log`
 
 Only with the OTA's own Amadeus account (OAD-024, 2026-11-28): for an OTA on the Velexis account the menu has no
@@ -278,8 +320,8 @@ call. **Show the redacted bodies** adds request and response bodies (20 calls a 
 
 ### Portal links `/portal`
 
-Links to the portal's pages of this OTA: overview, API keys, domains, Amadeus, payments, team, billing, go-live,
-settings. Staff management, API keys and connections live in the portal, not here. No API call besides
+Links to the portal's pages of this OTA: overview, API keys, domains, **Suppliers** (the portal's Suppliers page,
+`/otas/<tenantId>/suppliers`, since OAD-025), payments, team, billing, go-live, settings. Staff management, API keys and connections live in the portal, not here. No API call besides
 `console.auth.me`.
 
 ### Route handlers and probes (no UI)
@@ -575,7 +617,7 @@ finds no such row.
 | "The console is unavailable" | `console.auth.me` failed (OTA API down) | Start the OTA API; `/health/ready` should be `200` |
 | `/health/ready` answers `500` | Invalid configuration (`OTA_API_URL` not loopback, bad `OTA_ADMIN_SERVICE_KEY`) | Read the `ConfigError` in the log; fix `ota/admin/.env.local` |
 | Every call `401`/`403` from the API | `OTA_ADMIN_SERVICE_KEY` differs from the backend's, or the call went through a proxy (`X-Forwarded-For`) | Same key in both env files; `OTA_API_URL=http://127.0.0.1:4000` |
-| PNR lookup: "No Amadeus connection is active for this environment" | The OTA has no connection, or it is not `active` (no office assigned) | Check the portal's Suppliers page (the Amadeus page until PFE-032: an own connection's card, since PFE-033 in the section Amadeus, which shows only while `FEATURE_OWN_AMADEUS` is on, or the Velexis section's state); the platform admin's office pool |
+| PNR lookup: "No supplier connection is active for this environment" (OAD-025's neutral words; "No Amadeus connection …" before) | The OTA has no connection, or it is not `active` (no office assigned) | Check the portal's Suppliers page (the Amadeus page until PFE-032: an own connection's card, since PFE-033 in the section Amadeus, which shows only while `FEATURE_OWN_AMADEUS` is on, or the Velexis section's state); the platform admin's office pool |
 | PNR lookup, Queues, Shopping and Supplier log are missing from the menu, a direct link says "Not available for this OTA", and a booking has no **Amadeus order** tab | Since OAD-024 the Amadeus tools are shown only to an OTA with an active Amadeus connection of its own (`tenant.supplierTools` lists `amadeus`; the API refuses the tool operations otherwise with `403 FEATURE_DISABLED`, OBE-106); the OTA is on the Velexis account, has no connection, or its own is not `active` | Expected for the demo OTA and for an OTA made through the portal. The end-to-end journeys of the tools run on an OTA with its own test connection (`newOwnerWithOwnTestConnection` of `tools/e2e/support/ota.ts`); the second test OTA `demoown` has its own connection on the stub but no staff member: its console automation key reaches the tools (the SDK's smoke test, `ota/sdk/README.md` §8.1) |
 | A settings change is not on the storefront | Storefront tab keeps a 5-minute session copy | Wait or clear the tab's `sessionStorage` |
 | A booking that Velexis supplies shows a record locator in the console, but no airline reference (or another one) on the storefront and in its e-mails | 2026-12-03 (OBE-154): the customer side shows only the airline's reference, none until the airline gives one, and never the supplier's own; the console's bookings list and booking detail, a customer's recent bookings, the patch e-mail, the ticket issue and the review closure's found order do not tell the source yet and still use the supplier's own locator | Expected until the follow-up the owner has been asked about: the customer side is right, and the console's locator is the supplier's (`bookings.record_locator`) |

@@ -160,7 +160,7 @@ export const TICKETING_POLICIES: readonly (Choice<Policies["ticketingPolicy"]> &
   {
     value: "issue_at_booking",
     label: "Issue at booking",
-    detail: "Tickets are issued right after Amadeus confirms the order.",
+    detail: "Tickets are issued right after the supplier confirms the order.",
   },
   {
     value: "manual_review",

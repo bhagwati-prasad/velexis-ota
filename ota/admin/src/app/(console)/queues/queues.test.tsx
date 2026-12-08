@@ -351,13 +351,13 @@ describe("/queues/[queueId]", () => {
     api.on(QUEUE(50), () => apiError("OFFICE_NOT_ALLOWED", 403));
     let page = await renderQueue("50", "officeId=PARXX0000&read=1");
     let alert = within(page).getByRole("alert");
-    expect(alert.textContent).toContain("This Amadeus office is not one of this OTA's offices.");
+    expect(alert.textContent).toContain("This office is not one of this OTA's offices.");
     expect(alert.textContent).toContain("req_fake_1");
 
     api.on(QUEUE(50), () => apiError("SUPPLIER_UNAVAILABLE", 503, {}, { "Retry-After": "60" }));
     page = await renderQueue("50", "read=1");
     alert = within(page).getByRole("alert");
-    expect(alert.textContent).toContain("Amadeus is unavailable right now.");
+    expect(alert.textContent).toContain("The supplier is unavailable right now.");
     expect(within(alert).getByRole("link", { name: "Try again" }).getAttribute("href")).toBe(
       "/queues/50?read=1",
     );

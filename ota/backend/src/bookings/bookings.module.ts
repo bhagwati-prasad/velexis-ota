@@ -58,6 +58,10 @@
 // processes: `BookingsModule` imports `SupplyEngineModule` and `BookingsWorkerModule` its worker twin
 // `SupplyEngineWorkerModule` (src/supply/engine/supply-engine.module.ts), each on the Amadeus client of its process.
 //
+// Since OBE-128 the orchestrator of checkout.complete sends Create order through the ingestion engine too (the
+// Amadeus adapter's placement and Flight Create Orders, on the API's Amadeus client), so it no longer takes the
+// connection resolver; it keeps the Amadeus client for Flight Order Issue. The module's imports do not change.
+//
 // Since OBE-168 (tenant migration 0011) both modules provide SupplierOrdersRepository (supplier-orders.repository.ts),
 // the orders of a source paid from a supplier balance with their write-aheads and the one writer of the open-case mark:
 // its callers run in both processes (the checkout's completion in the API, the follow-up, deadline and watchdog jobs in
@@ -73,6 +77,7 @@
 // module's QueuesModule registers; the producer reads the owner of the supply id through TenancyModule's PlatformCache.
 // Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change it:
 // the producer in the worker's module only (OBE-173 and OBE-178 add it where they open cases).
+// 2026-12-03: accepted with the owner's go for wave 81.
 import { Module } from "@nestjs/common";
 import { AmadeusModule, AmadeusWorkerModule } from "../supply/adapters/amadeus/amadeus.module";
 import { SupplyEngineModule, SupplyEngineWorkerModule } from "../supply/engine/supply-engine.module";

@@ -113,6 +113,24 @@
 // answer, `NotificationCall` and its pure `read`, `NotificationTrigger` with `reference`, and the members
 // `serviceRequest` and `notification`, both optional. 2026-12-02: accepted with the owner's go for wave 79.
 //
+// 2026-12-07 (OBE-128; plan §4.1, the row "Create order", and §4.9, plan key E3-05): Create order joins the calls, for
+// checkout.complete and checkout.completeWithAirlineCard (bookings/booking-orchestrator.service.ts). `placement` answers
+// where the source places the tenant's new orders (the connection and the offices that the claim stores on the
+// booking before anything is sent), and `send` sends the order once for a claimed booking and answers one of the four
+// outcomes of the row: `created` with the neutral order of orders.ts, already redacted, and its call record;
+// `rejected` (the source processed the order and created nothing) and `not_sent` (proof that the request never reached
+// the order), each with the public error; and `unknown` (the order may exist), with the source's error, or, for a
+// created order whose answer cannot be read, an error that says so and `unreadable`. An adapter that cannot prove a
+// refusal or a request that never left answers `unknown` (plan §4.1): the booking stays pending and nothing is voided.
+// The query carries the booking's offers as their stored payloads, its travellers with their opened documents (in
+// memory only), contacts, special requests, reference, queue, the offices of its placement and whether the order is
+// issued at once. The airline card stays outside this interface: one source's adapter takes it in an entry of its own
+// (OBE-128 step 6). Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the
+// owner may change it: the names `CreateOrderCall` with `placement` and `send`, `OrderPlacement`, `CreateOrderContext`,
+// `CreateOrderQuery`, `CreateOrderOffer`, `OrderTraveler`, `OrderTravelDocument`, `OrderContact`, `OrderRemark` and
+// `OrderQueue` (the first three of them moved from bookings/order-request.builder.ts, which keeps their names),
+// `CreateOrderCallResult` with `unreadable`, and the member `createOrder`, required.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -132,6 +150,7 @@ import type {
 import type { NeutralOrder } from "./orders";
 import type {
   CancelOrReleaseOutcome,
+  CreateOrderOutcome,
   FindOrderOutcome,
   PriceOutcome,
   ReadOrderOutcome,
@@ -473,6 +492,148 @@ export type ExtrasPriceCallResult =
 export interface ExtrasCall {
   catalogue(context: SupplyCallContext, query: ExtrasCatalogueQuery): Promise<PriceCallResult>;
   price(context: SupplyCallContext, query: ExtrasPriceQuery): Promise<ExtrasPriceCallResult>;
+}
+
+/**
+ * Where a source places a tenant's new orders (OBE-128): what the claim stores on the booking before Create order is
+ * sent (`bookings.supplier_connection_id`, `queuing_office_id`, `owner_office_id`), and the offices the order is then
+ * sent for. `null` where the source has no such thing.
+ */
+export interface OrderPlacement {
+  /** The tenant's connection that serves the order (`sc_…`), by value. */
+  readonly connectionId: string | null;
+  readonly queuingOfficeId: string | null;
+  readonly ownerOfficeId: string | null;
+}
+
+/** Who creates an order: the interface's context and the claimed booking the order is for (OBE-128). */
+export interface CreateOrderContext extends SupplyCallContext {
+  /** `bkg_…`: the claimed booking; the call log names it. */
+  readonly bookingId: string;
+}
+
+/** One offer of an order: a confirmed offer of the priced offer, as its stored pricing answer holds it (OBE-128). */
+export interface CreateOrderOffer {
+  readonly supplierOfferRef: string;
+  /** The confirmed offer as the stored pricing answer holds it, opaque: only the source's adapter opens it. */
+  readonly payload: unknown;
+}
+
+/** A travel document of a traveller, as the checkout stores it sealed and opens it for the order (OBE-128). */
+export interface OrderTravelDocument {
+  readonly documentType: Schemas["TravelerDocument"]["documentType"];
+  readonly number: string;
+  readonly issuanceDate?: string;
+  readonly expiryDate?: string;
+  readonly issuanceCountry?: string;
+  readonly issuanceLocation?: string;
+  readonly nationality?: string;
+  readonly birthPlace?: string;
+  readonly validityCountry?: string;
+  readonly birthCountry?: string;
+  readonly holder: boolean;
+}
+
+/** A checkout traveller as the order needs it, decrypted lists included (in memory only; OBE-128). */
+export interface OrderTraveler {
+  /** The traveller's id within the priced offer (`"1"`). */
+  readonly travelerId: string;
+  readonly firstName: string | null;
+  readonly middleName: string | null;
+  readonly lastName: string | null;
+  readonly secondLastName: string | null;
+  /** `YYYY-MM-DD`. */
+  readonly dateOfBirth: string | null;
+  readonly gender: string | null;
+  readonly contact: unknown;
+  readonly documents: readonly OrderTravelDocument[];
+  readonly discounts: readonly NonNullable<Schemas["TravelerInput"]["discountEligibility"]>[number][];
+  readonly loyaltyPrograms: unknown;
+  readonly emergencyContact: unknown;
+}
+
+/** A checkout contact as the order needs it (OBE-128). */
+export interface OrderContact {
+  readonly purpose: string;
+  readonly firstName: string | null;
+  readonly lastName: string | null;
+  readonly companyName: string | null;
+  readonly email: string | null;
+  readonly phones: unknown;
+  readonly address: unknown;
+  readonly language: string | null;
+}
+
+/** A special request of the checkout (OBE-128). */
+export interface OrderRemark {
+  readonly text: string;
+  readonly travelerIds: readonly string[];
+}
+
+/** The tenant's booking queue (`storefront_settings.booking_queue_number` and category), or none (OBE-128). */
+export interface OrderQueue {
+  readonly number: number;
+  readonly category: number;
+}
+
+/** What Create order sends: the claimed booking's offers, travellers, contacts and remarks (OBE-128). */
+export interface CreateOrderQuery {
+  /** The priced offer's confirmed offers, in the order of its stored answer. */
+  readonly offers: readonly CreateOrderOffer[];
+  readonly travelers: readonly OrderTraveler[];
+  readonly contacts: readonly OrderContact[];
+  readonly remarks: readonly OrderRemark[];
+  /**
+   * The booking's reference (`bookings.reference`): our reference of the order, which the order carries in the
+   * source's own way, so that Find order can prove an order is the booking's.
+   */
+  readonly reference: string;
+  readonly queue: OrderQueue | null;
+  /** The offices of the booking's placement, as the claim stored them (`OrderPlacement`). */
+  readonly queuingOfficeId: string | null;
+  readonly ownerOfficeId: string | null;
+  /** Whether the order is to be ticketed at its creation. */
+  readonly issue: boolean;
+}
+
+/** The answer of Create order (plan §4.1, the row "Create order"; OBE-128). */
+export type CreateOrderCallResult =
+  | {
+      readonly outcome: Extract<CreateOrderOutcome, "created">;
+      /** The created order, redacted by the adapter: what the record step stores of it. */
+      readonly order: NeutralOrder;
+      readonly call: SupplyCallRecord;
+    }
+  | {
+      /**
+       * `rejected`: the source processed the order and created nothing; `not_sent`: proof that the request never
+       * reached the order (raised before it left the process, or refused before any processing).
+       */
+      readonly outcome: Extract<CreateOrderOutcome, "rejected" | "not_sent">;
+      /** The public error the caller answers, or reads the outcome's code from. */
+      readonly error: AppError;
+      /** `null` when no call log row is known for the call. */
+      readonly call: SupplyCallRecord | null;
+    }
+  | {
+      /** The order may exist: every answer that proves neither a creation nor a refusal. */
+      readonly outcome: Extract<CreateOrderOutcome, "unknown">;
+      /** The source's error, or, for an answer that cannot be read, an error that says so. */
+      readonly error: AppError;
+      /** True when the source answered that it created the order, but the answer cannot be read. */
+      readonly unreadable?: boolean | undefined;
+      readonly call: SupplyCallRecord | null;
+    };
+
+/** Create order (OBE-128): where the source places a tenant's orders, and one order sent for a claimed booking. */
+export interface CreateOrderCall {
+  /**
+   * Where the source places the context's tenant's new orders, asked before the claim. Throws the public error of a
+   * source that cannot serve the tenant (`424 SUPPLIER_NOT_CONFIGURED`, `503`), as its calls would.
+   */
+  placement(context: SupplyCallContext): Promise<OrderPlacement>;
+  /** Sends the order once; the caller never sends it again for the same booking. */
+  send(context: CreateOrderContext, query: CreateOrderQuery): Promise<CreateOrderCallResult>;
 }
 
 /** Who reads an order: the interface's context, the booking it belongs to, and whether a person waits for it. */
@@ -821,6 +982,8 @@ export interface NotificationCall {
 export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly search: SearchCall<Prepared>;
   readonly price: PriceCall;
+  /** Create order (OBE-128). */
+  readonly createOrder: CreateOrderCall;
   /** Read order (OBE-134). */
   readonly readOrder: ReadOrderCall;
   /** Cancel or release (OBE-136). */

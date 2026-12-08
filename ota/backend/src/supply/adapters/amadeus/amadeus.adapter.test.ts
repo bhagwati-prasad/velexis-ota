@@ -15,6 +15,9 @@
 // The card-fee quote call that the adapter has since OBE-131 has its own tests (card-fee-call.test.ts). Ruling T: with
 // it the adapter's members and its declaration gain `cardFeeQuote` (an expected value that changes by design, an added
 // row).
+// The Create order call that the adapter has since OBE-128 has its own tests (create-order-call.test.ts), and its pure
+// step too (create-order-request.test.ts). Ruling T: with it the adapter's members gain `createOrder` (an expected value
+// that changes by design, an added member); the declaration is unchanged.
 // The service request and the notification (OBE-139, step 4): the adapter declares neither, so the engine calls nothing
 // of it for either; its members and its declaration are unchanged.
 import { readdirSync, readFileSync } from "node:fs";
@@ -39,6 +42,7 @@ import { SupplyEngine } from "../../engine/supply-engine";
 import { AMADEUS_CAPABILITIES, AMADEUS_SUPPLIER, AmadeusAdapter } from "./amadeus.adapter";
 import type { AmadeusClient } from "./amadeus.client";
 import { AmadeusCancelOrderCall } from "./cancel-order-call";
+import { AmadeusCreateOrderCall } from "./create-order-call";
 import { AmadeusExtrasCall } from "./extras-call";
 import { AmadeusCardFeeCall } from "./card-fee-call";
 import { AmadeusFindOrderCall } from "./find-order-call";
@@ -74,11 +78,13 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-135): the Find order call joins them, so the list gains `findOrder` by design.
     // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
     // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
+    // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
       "cardFeeQuote",
       "client",
+      "createOrder",
       "extras",
       "findOrder",
       "price",
@@ -103,11 +109,13 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-135): the Find order call joins them, so the list gains `findOrder` by design.
     // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
     // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
+    // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
       "cardFeeQuote",
       "client",
+      "createOrder",
       "extras",
       "findOrder",
       "price",
@@ -133,11 +141,13 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-135): the Find order call joins them, so the list gains `findOrder` by design.
     // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
     // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
+    // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
       "cardFeeQuote",
       "client",
+      "createOrder",
       "extras",
       "findOrder",
       "price",
@@ -169,6 +179,18 @@ describe("the Amadeus adapter", () => {
       refund: "request",
       change: "none",
     });
+  });
+
+  it("has, since OBE-128, its Create order call on the client, with the airline card outside the interface", () => {
+    const client = {} as unknown as AmadeusClient;
+    const adapter = new AmadeusAdapter(client);
+
+    expect(adapter.createOrder).toBeInstanceOf(AmadeusCreateOrderCall);
+    expect(typeof adapter.createOrder.placement).toBe("function");
+    expect(typeof adapter.createOrder.send).toBe("function");
+    // The Amadeus-only extension of the airline card (OADR-0004) is the call's own, not a member of the adapter.
+    expect(typeof adapter.createOrder.sendWithAirlineCard).toBe("function");
+    expect("sendWithAirlineCard" in adapter).toBe(false);
   });
 
   it("declares Find order by queue and remark and, since OBE-135, has its Find order call on the client", () => {

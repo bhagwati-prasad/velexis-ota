@@ -315,14 +315,20 @@
               "label": "Ticketing",
               "description": "When and whether tickets are issued: the OTA's ticketing policy, ticketing status and unpaid issue.",
               "apps": ["ota-api", "ota-admin", "storefront"],
-              "terms": ["ticketing-policy", "ticketing-status", "allow-unpaid"]
+              "terms": ["ticketing-policy", "ticketing-status", "ticketless-booking", "allow-unpaid"]
             },
             {
               "id": "reconciliation",
               "label": "Supplier timeouts and reconciliation",
-              "description": "What happens when Amadeus does not answer an order readably: pending bookings, reconciliation and staff review.",
+              "description": "What happens when the supplier does not answer an order readably, or money is captured without a ticket: pending bookings, reconciliation, open cases and staff review.",
               "apps": ["ota-api", "ota-admin", "storefront"],
-              "terms": ["supplier-timeout", "reconciliation", "reconciliation-review", "reconcile-outcome"]
+              "terms": [
+                "supplier-timeout",
+                "reconciliation",
+                "reconciliation-review",
+                "reconcile-outcome",
+                "open-case"
+              ]
             },
             {
               "id": "notifications-and-documents",

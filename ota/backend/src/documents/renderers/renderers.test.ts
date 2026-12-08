@@ -1,6 +1,8 @@
 // The itinerary and e-ticket receipt renderers (OBE-053; OADR-0013 items 6 and 7): deterministic bytes for the same
 // booking data, masked identity documents, the receipt's content, the cancelled itinerary, the logo, and the bundled
-// fonts and their licence. The PDFs' text is read back with test/support/pdf-text.ts.
+// fonts and their licence. The PDFs' text is read back with test/support/pdf-text.ts. OBE-186: the itinerary of a
+// ticketless booking (`ticketed` without an e-ticket, built here from rows: no booking is ticketless before OBE-181)
+// and no receipt for it.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,6 +26,7 @@ import {
   formatDate,
   formatMoney,
   formatTime,
+  isTicketlessDocument,
   itineraryFileName,
   maskedDocument,
   renderItinerary,
@@ -341,6 +344,67 @@ describe("the airline reference [OBE-154]", () => {
       expect(text, kind).not.toContain("QW3RTY");
       expect(text, kind).not.toMatch(/\bnull\b|\bundefined\b/);
     }
+  });
+});
+
+describe("a ticketless booking [OBE-186]", () => {
+  const ticketless = (overrides: Partial<DocumentData> = {}): DocumentData => {
+    const base = bookingData();
+    return bookingData({ booking: { ...base.booking, status: "ticketed" }, tickets: [], ...overrides });
+  };
+
+  it("is ticketed without an e-ticket; a booking with one, or not ticketed, is not", () => {
+    expect(isTicketlessDocument(ticketless())).toBe(true);
+    expect(isTicketlessDocument(ticketless({ tickets: [{ ...TICKET, documentType: "EMD" }] }))).toBe(true);
+    expect(isTicketlessDocument(bookingData())).toBe(false);
+    const base = bookingData();
+    expect(
+      isTicketlessDocument(bookingData({ booking: { ...base.booking, status: "confirmed" }, tickets: [] })),
+    ).toBe(false);
+  });
+
+  it("[OBE-186 AC1] has an itinerary that shows the airline's reference to check in with and no ticket number", async () => {
+    const text = pdfText(await renderItinerary(ticketless()));
+
+    expect(text).toMatch(/Airline reference \(PNR\)\s*QW3RTY/);
+    expect(text).toContain("Confirmed (no e-ticket)");
+    expect(text.replace(/\s+/g, " ")).toContain(
+      "The airline issues no e-ticket for this booking. Check in with the airline reference QW3RTY.",
+    );
+    expect(text).toContain("SAMPLE / TESTA MARIA");
+    expect(text).toContain("IB 3436");
+    // No e-ticket column, number or promise.
+    for (const absent of ["E-ticket", "075-2412345678", "Not issued yet", "Ticketed", "receipt"]) {
+      expect([absent, text.includes(absent)]).toEqual([absent, false]);
+    }
+  });
+
+  it("[OBE-186 step 3] names no reference when the airline gave none, with the dash of OBE-154", async () => {
+    const base = bookingData();
+    const text = pdfText(
+      await renderItinerary(
+        ticketless({ booking: { ...base.booking, status: "ticketed", recordLocator: null } }),
+      ),
+    );
+
+    expect(text).toMatch(/Airline reference \(PNR\)\s*—/);
+    expect(text.replace(/\s+/g, " ")).toContain(
+      "The airline issues no e-ticket for this booking. Check in with the airline's booking reference.",
+    );
+    expect(text).not.toMatch(/\bnull\b|\bundefined\b/);
+  });
+
+  it("[OBE-186 AC1] has no e-ticket receipt: the receipt renderer refuses every ticket of it", () => {
+    expect(() => eTicketReceiptDefinition(ticketless(), TICKET.id)).toThrow(ReceiptTicketError);
+    const withEmd = ticketless({ tickets: [{ ...TICKET, documentType: "EMD" }] });
+    expect(() => eTicketReceiptDefinition(withEmd, TICKET.id)).toThrow(ReceiptTicketError);
+  });
+
+  it("[OBE-186 AC2] leaves a booking with tickets as it was: the e-ticket column and number", () => {
+    expect(itineraryText).toContain("E-ticket");
+    expect(itineraryText).toContain("075-2412345678");
+    expect(itineraryText).toContain("Ticketed");
+    expect(itineraryText).not.toContain("no e-ticket");
   });
 });
 

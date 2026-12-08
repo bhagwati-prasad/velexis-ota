@@ -215,7 +215,7 @@ export interface AmadeusCallInfo {
    * `velexis` for Velexis's account), so this folder's writers of a supplier issue attach one only for the OTA's own
    * (error-mapper.ts `ownSupplierIssue`, OBE-151). Not part of what the console's raw calls return. Absent (a call info
    * built elsewhere) reads as not the OTA's own. Proposed (lead), made after the owner's go for wave 80 and named in the
-   * wave's report, where the owner may change it: this member.
+   * wave's report, where the owner may change it: this member. 2026-12-03: accepted with the owner's go for wave 81.
    */
   readonly credentialSource?: ResolvedAmadeusConnection["credentialSource"];
 }
@@ -415,6 +415,15 @@ export class AmadeusClient {
    */
   tenantOffices(tenantId: string, environment: AmadeusEnvironment): Promise<TenantOffices> {
     return this.resolver.tenantOffices(tenantId, environment);
+  }
+
+  /**
+   * The tenant's connection as a new order is placed with it (`ConnectionResolver.resolve` with no order office and
+   * the default need, as the booking orchestration resolved it before OBE-128): what the claim stores before Flight
+   * Create Orders (create-order-call.ts, `placement`). Its `424` and `503` as the resolver throws them.
+   */
+  connectionOf(tenantId: string, environment: AmadeusEnvironment): Promise<ResolvedAmadeusConnection> {
+    return this.resolver.resolve(tenantId, environment);
   }
 
   // ---- Shopping ------------------------------------------------------------------------------------------------------

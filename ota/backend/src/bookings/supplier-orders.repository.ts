@@ -44,7 +44,7 @@
 // answers the booking's environment, which its `supply.case_opened` message carries (supply-events.producer.ts).
 // Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change
 // it: the constant's and the methods' names, the reading of "open" for both kinds, and the order of the list (the
-// nearest deadline first, then the booking's id).
+// nearest deadline first, then the booking's id). 2026-12-03: accepted with the owner's go for wave 81.
 import { Injectable } from "@nestjs/common";
 import { sql } from "@velexis/db";
 import { newId } from "../common/ids";
