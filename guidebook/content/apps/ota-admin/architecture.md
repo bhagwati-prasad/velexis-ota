@@ -248,8 +248,9 @@ static security headers.
 |---|---|---|
 | Unit / lib | `repo:ota/admin/src/lib` `*.test.ts`, `repo:ota/admin/src/config.test.ts` | `pnpm --filter @velexis/ota-admin exec vitest run src/lib/permissions.test.ts` |
 | Route handlers, middleware | `src/app/sso/route.test.ts`, `src/app/auth/*/route.test.ts`, `src/middleware.test.ts` | `… vitest run src/middleware.test.ts` |
-| Pages (server-rendered against a fake API) | `src/app/(console)/**/page.test.tsx`, `dashboard.test.tsx`, `layout.test.tsx` with `repo:ota/admin/src/test/fake-ota-api.ts` | `… vitest run "src/app/(console)/bookings/page.test.tsx"` |
+| Pages (server-rendered against a fake API) | `src/app/(console)/**/page.test.tsx`, `dashboard.test.tsx`, `layout.test.tsx` (its two exact menu lists name **Open cases** since OAD-027) with `repo:ota/admin/src/test/fake-ota-api.ts` | `… vitest run "src/app/(console)/bookings/page.test.tsx"` |
 | Server actions | `src/app/**/actions.test.ts` (real SDK, fake `fetch`) | `… vitest run "src/app/(console)/bookings/[bookingId]/actions.test.ts"` |
+| Console texts name no supplier (OAD-025) | `repo:ota/admin/src/test/neutral-wording.test.ts`: every text a page, dialog, hint or error of every OTA can show, outside the tool screens and the order tab | `… vitest run src/test/neutral-wording.test.ts` |
 | Dialogs / forms (happy-dom) | `dialogs.test.tsx`, `import-dialog.test.tsx`, `theme-editor.test.tsx`, … | — |
 | Built pages (no card field in the build) | `repo:ota/admin/src/app/built-pages.test.ts` | slow: runs `next build` |
 | End to end | `repo:tools/e2e/specs/ota-admin/sso-bookings.e2e.ts`, `pnr-import`, `settings-effects`, `roles`, `live-environment`, `a11y-headers`, `session-expiry`, `reconciliation-review`, nightly `payments` | `E2E_WITH_OTA=1 pnpm test:e2e -- --project=ota-admin specs/ota-admin/roles.e2e.ts` |

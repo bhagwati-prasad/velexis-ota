@@ -283,6 +283,10 @@ confirmation-states
 2026-12-03 (OBE-186): both rows read the API's fields only (`ticketing.ticketless`, and the ticketing message, which
 the held state carries with no structured member). Neither can be produced from the stub today: every ticketed path
 still writes its ticket rows, and no caller holds a confirmation back before ticketing is accepted (OBE-143, OBE-178).
+The two states are OADR-0020 items 11 and 12 in the parts OBE-186 builds, accepted with the owner's go for wave 81 on
+2026-12-03; the "finalising" state told by the API's sentence (`FINALISING_MESSAGE`), the states' names and words and
+the documents link of a ticketless booking are Proposed (lead), made after the owner's go for wave 81 and named in the
+wave's report, where the owner may change it.
 
 Code: `repo:ota/frontend/src/pages/confirmation.js`.
 
@@ -309,6 +313,13 @@ tickets `pending` or the booking `ticketed`), at most 4 calls in flight, and wor
 so up to 20 per page; a summary member that tells the state is the owner's later option, in another task. Cancelled,
 failed and pending cards are never asked for. Neither state can be produced from the stub today (see the confirmation
 page above): in the browser's network panel you see one `GET /v1/bookings/{id}` per ticketed or `pending` live card.
+The ruling (up to 20 calls a page, at most 4 in flight, "Load more" included, and a failed call keeping the summary's
+words) is Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may
+change it. Two open points stay the owner's: a held booking whose summary `ticketingStatus` is `in_progress` (or any
+state but `pending`) is not asked for, so its card keeps the summary's words while the booking page says "Being
+finalised" (OBE-178); and the chips of the states `ticketless` and `finalising` have no colour of their own, since the
+`data-[status=…]` classes live in `repo:ota/frontend/partials/templates/booking-row.html` and `repo:ota/frontend/booking.html`, so they
+show the muted default.
 
 Code: `repo:ota/frontend/src/pages/bookings.js`, `repo:ota/frontend/partials/templates/booking-row.html`. Index:
 `bookings_customer_upcoming_idx` / `bookings_customer_past_idx`.

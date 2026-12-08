@@ -173,19 +173,19 @@
     {
       "route": "/confirmation.html?booking=bkg_…",
       "title": "Confirmation",
-      "purpose": "Reference, tickets, ticketing status polling, pending mode",
+      "purpose": "Reference, tickets, ticketing status polling, pending mode; since OBE-186 the ticketless and finalising states",
       "code": "ota/frontend/src/pages/confirmation.js"
     },
     {
       "route": "/bookings.html?tab=upcoming|past|cancelled",
       "title": "My bookings",
-      "purpose": "A signed-in customer's trips in three tabs, 20 at a time",
+      "purpose": "A signed-in customer's trips in three tabs, 20 at a time; since OBE-186 a booking read per live card whose summary cannot tell a ticketless or finalising booking (at most 4 in flight)",
       "code": "ota/frontend/src/pages/bookings.js"
     },
     {
       "route": "/booking.html?id=bkg_…",
       "title": "Booking detail",
-      "purpose": "Trip, tickets, documents, contact change, cancellation with refund preview, history, fare rules",
+      "purpose": "Trip, tickets, documents, contact change, cancellation with refund preview, history, fare rules; since OBE-186 \"Confirmed, no e-ticket\" and \"Being finalised\"",
       "code": "ota/frontend/src/pages/booking.js"
     },
     {
@@ -416,7 +416,7 @@
       "method": "GET",
       "path": "/api/v1/bookings/{bookingId}",
       "operationId": "getBooking",
-      "purpose": "Confirmation and booking pages (refresh=true: from airline)"
+      "purpose": "Confirmation, booking and (since OBE-186, for a live card whose summary cannot tell) my-bookings pages (refresh=true: from airline)"
     },
     {
       "method": "GET",

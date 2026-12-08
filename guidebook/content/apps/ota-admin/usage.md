@@ -153,7 +153,12 @@ paid from a supplier balance and that hold captured money without a ticket, or w
 | Without `bookings:read` | A role whose session lacks it | No menu entry; a direct link shows "You cannot open the open cases" without a request |
 
 The page shows the deadline as the API answers it and sets no number of its own: N, K and H (OADR-0020 item 7) stay
-the owner's to set.
+the owner's to set. No open case can arise on the stub yet: the cases come from `booking_supplier_orders`, and nothing
+adds a row before OBE-169 to OBE-174, so every OTA sees the empty text today ([[open-case]]). The page is OADR-0020
+item 9 in the part OAD-027 builds, accepted with the owner's go for wave 81 on 2026-12-03; the page's words, the menu
+entry last under Operations, a deadline equal to now counting as overdue, the order (nearest deadline, then earliest
+opening, then booking id) and a kind or state it does not know shown as the API's own value are Proposed (lead), made
+after the owner's go for wave 81 and named in the wave's report, where the owner may change it.
 
 ### Booking detail `/bookings/[bookingId]`
 
@@ -171,7 +176,11 @@ OTA on Velexis supply and for one with its own connection alike. Only the **Amad
 the supplier's name. The overview's facts have a row **Supply**: the booking's supply label as the API answers it
 ("Velexis" for a Velexis source, the supplier key for the OTA's own source) and its supply id (`sup_…`); a booking
 without them has no row. The same holds for the whole console: no page, dialog, hint or error text that every OTA sees
-names a supplier (`repo:ota/admin/src/test/neutral-wording.test.ts`).
+names a supplier (`repo:ota/admin/src/test/neutral-wording.test.ts`). OBE-151's neutral words and the neutral
+`orderNotFound` that OAD-025 builds on are accepted with the owner's go for wave 81 on 2026-12-03; "the supplier" as
+the one neutral word, the same texts for every OTA (only the tool screens and the order tab keep the name), the
+wording test's tool files, the **Supply** column and row and the portal entry's description are Proposed (lead), made
+after the owner's go for wave 81 and named in the wave's report, where the owner may change it.
 
 | Area | What to try | Should happen |
 |---|---|---|

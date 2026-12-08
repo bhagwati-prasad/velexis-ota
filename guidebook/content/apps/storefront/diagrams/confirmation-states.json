@@ -22,10 +22,22 @@
       "detail": "Polled for at most 10 minutes; the e-mail follows."
     },
     {
+      "id": "finalising",
+      "label": "We are finalising your booking",
+      "kind": "normal",
+      "detail": "OBE-186: the API's ticketing line is OBE-143's sentence \"We are finalising your booking.\" (a recorded booking whose confirmation is held back until ticketing is accepted); \"We will e-mail you as soon as your booking is confirmed.\", the booking link and no documents link. Nothing holds a confirmation back yet (OBE-178)."
+    },
+    {
       "id": "ticketed",
       "label": "Your tickets are issued",
       "kind": "final",
       "detail": "Ticket numbers, link to the booking page and documents."
+    },
+    {
+      "id": "ticketless",
+      "label": "Your booking is confirmed (no e-ticket)",
+      "kind": "final",
+      "detail": "OBE-186: a `ticketed` booking whose `ticketing.ticketless` is true. \"The airline issues no e-ticket for this booking: you check in with the airline's booking reference.\", no ticket numbers, links to the booking page and documents (the itinerary, no receipt). No booking is ticketless before OBE-181."
     },
     {
       "id": "failed",
@@ -100,6 +112,26 @@
       "from": "issuing",
       "to": "ticketed",
       "label": "tickets issued"
+    },
+    {
+      "from": "loading",
+      "to": "ticketless",
+      "label": "ticketed, ticketing.ticketless"
+    },
+    {
+      "from": "loading",
+      "to": "finalising",
+      "label": "line \"We are finalising your booking.\""
+    },
+    {
+      "from": "finalising",
+      "to": "issuing",
+      "label": "ticketing accepted (another line)"
+    },
+    {
+      "from": "finalising",
+      "to": "ticketless",
+      "label": "ticketed without an e-ticket"
     }
   ]
 }
