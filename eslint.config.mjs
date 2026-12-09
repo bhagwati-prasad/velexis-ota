@@ -156,7 +156,6 @@ export const ADAPTER_IMPORT_LIST = Object.freeze([
   // OBE-135 keeps a re-export of RECONCILE_QUEUE_LIST_MAX until OBE-141 (ruling S4; OBE-141 step 3), and with it
   // queueRecordLocatorOf, which console/queues.service.ts reads from it.
   { file: "src/bookings/reconcile.service.ts", removedBy: ["OBE-141"] },
-  { file: "src/bookings/ticketing.service.ts", removedBy: ["OBE-133"] },
   { file: "src/checkout/checkout.module.ts", removedBy: ["OBE-141"] },
   // The `amadeus:ping` command, a type import and a lazy import.
   { file: "src/cli.ts", removedBy: ["OBE-141"] },

@@ -263,9 +263,26 @@ Proposed (lead), made after the owner's go for wave 82 and named in the wave's r
 the wave's report: the record step's own failed issue (`OrderRecorder.record` in `order-recorder.ts`, an order created
 with `issue` whose tickets are missing) still writes a next attempt whatever the source, which the CHECK would refuse for
 a source other than Amadeus (OBE-178 changes it); the ticketing job and the console's issue (`console.bookings.issue`)
-still call the Amadeus client's Flight Order Issue directly until OBE-133 and OBE-137, so a staff issue of a booking
-whose request was `accepted` is not refused yet; the orchestrator's unused `AmadeusClient` constructor parameter and its
-X-060 entry stay until OBE-137 (above).
+called the Amadeus client's Flight Order Issue directly until OBE-133 and OBE-137 (both in wave 83: the ticketing job
+below); the orchestrator's unused `AmadeusClient` constructor parameter and its X-060 entry stay until OBE-137 (above).
+
+Since OBE-133 the ticketing job goes through the ingestion engine too (`repo:ota/backend/src/bookings/ticketing.service.ts`,
+which imports nothing from `supply/adapters/` any more and left X-060's list): each attempt reads the order with the
+engine's Read order and asks for the tickets with its Request ticketing, routed by the claimed booking's row, and the
+Amadeus adapter sends the Flight Order Management GET and the Flight Order Issue of before, byte for byte, with the
+job's operation `ticketing.issue`. Every attempt reads first (tickets the read shows are recorded and nothing is
+requested; a read that answers `not_found` or `unavailable` sends nothing), sends one request at most, and never one
+after the source accepted the request: the claim reads `booking.ticketing_accepted` after its lock, and from then on an
+attempt (an abandoned claim included) only reads the order and records the tickets it shows, or puts the booking back to
+`pending` to wait for them. `recordIssuedTickets` records the neutral order as the engine answered it, its snapshot and
+ticket details as the adapter redacted them. For Amadeus the retry schedule, the 8 attempts, the deadline rule and the
+give-up alert stay; a failed attempt of a source paid from a supplier balance, or of a source other than Amadeus, writes
+no next attempt and raises the same [[staff-alert]] as the completion's issue step. The proofs are
+`repo:ota/backend/src/bookings/ticketing.service.test.ts` (the fake source) and
+`repo:ota/backend/test/integration/supply/ticketing-job.int.test.ts` (PostgreSQL and the stub). OADR-0020 items 5 and 8 in
+the part this builds are accepted with the owner's go for wave 83 on 2026-12-09; the job's new outcomes and the accepted
+booking's read without a ticket going back to `pending` without an event are Proposed (lead), made after the owner's go
+for wave 83 and named in the wave's report, where the owner may change it.
 
 Since OBE-142 a step of its own runs between the created order and the record step, for every source and both
 completions: [[check-payable]], the engine's Check payable, asks the booking's source whether the created order may be

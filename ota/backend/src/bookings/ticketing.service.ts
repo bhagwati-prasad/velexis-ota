@@ -19,13 +19,15 @@
 //      attempt that may issue, `ticketing_attempts + 1`; it commits before Amadeus is called. An attempt that may not
 //      issue any more (ticketing-schedule.ts: the last failure was for payment reasons, eight attempts were made, or
 //      the deadline is less than 2 hours away; a worker that was down can be late) only re-reads the order.
-//   2. Resync. Flight Order Management GET, always first: tickets that an earlier, timed-out call issued are recorded
-//      instead of issued twice (OADR-0008 point 4). Tickets for every traveller, or for some, are recorded (step 4).
-//      A GET that fails is a failed attempt: the order is never issued without it.
-//   3. Issue. Without tickets, and when the attempt may issue: Flight Order Issue with the OTA-merchant form of payment
-//      for the order's offers (order-request.builder.ts). An answer with tickets is recorded; a refusal, an answer
-//      without tickets or no answer at all (a timeout "may have issued": the next attempt starts with a resync, flow
-//      §4) is a failed attempt.
+//   2. Resync. Read order through the engine (for Amadeus Flight Order Management GET), always first: tickets that an
+//      earlier, timed-out call issued are recorded instead of issued twice (OADR-0008 point 4). Tickets for every
+//      traveller, or for some, are recorded (step 4). A read that fails is a failed attempt: the order is never issued
+//      without it.
+//   3. Issue. Without tickets, and when the attempt may issue: Request ticketing through the engine (for Amadeus Flight
+//      Order Issue with the OTA-merchant form of payment for the order's offers, the adapter's issue-request.ts). An
+//      answer with tickets is recorded; `accepted` is stored (OBE-133, below); a refusal, an answer without tickets or
+//      no answer at all (a timeout "may have issued": the next attempt starts with a resync, flow §4) is a failed
+//      attempt.
 //   4. Result (T2), fenced by the claim: the booking is locked again and must still be `confirmed` and `in_progress`
 //      with the claim's `ticketing_last_attempt_at`; otherwise the claim was taken over (or the booking changed) and
 //      nothing is written. Tickets: `booking_tickets` (a number the booking has already is kept), `ticketed` /
@@ -61,24 +63,53 @@
 // `in_progress`, so no claim is abandoned and taken over), nothing schedules a retry (no `ticketing_next_attempt_at`,
 // which the CHECK `bookings_supplier_fence_ck` refuses anyway on a booking of a supplier but Amadeus), and
 // `ticketingAcceptedOf`, which a ticketing claim reads after its lock, refuses a second request (checkout.complete's
-// issue step, booking-orchestrator.service.ts). checkout.complete's issue step calls it today; the ticketing job reuses
-// it with OBE-133. The tickets come later, by polling (OBE-178). Proposed (lead), made after the owner's go for wave 82
-// and named in the wave's report, where the owner may change it: the names `recordTicketingAccepted`,
+// issue step, booking-orchestrator.service.ts). checkout.complete's issue step calls it, console.bookings.issue too
+// (OBE-137), and the ticketing job reuses both since OBE-133 (below). The tickets come later, by polling (OBE-178).
+// Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it:
+// the names `recordTicketingAccepted`,
 // `ticketingAcceptedOf`, `TicketingAcceptedEvent` and TICKETING_ACCEPTED_EVENT, the event's text
 // `booking.ticketing_accepted`, its summary and data, staff-only, and `pending` as the ticketing status of an accepted
 // request.
 //
 // OBE-137 (its step 3): `recordIssuedTickets` takes the neutral order (supply/interface NeutralOrder: its tickets with
 // the adapter's redacted details, through OrderRecorder.ticketRows unchanged, and its redacted `snapshot` as
-// `order_snapshot`), which console.bookings.issue reads through the engine's Request ticketing and Read order. The job
-// still reads Amadeus' answer itself until OBE-133 and hands it `neutralOrderOf(order)` (order-reader.ts).
+// `order_snapshot`), which console.bookings.issue reads through the engine's Request ticketing and Read order.
+//
+// The job through the ingestion engine (OBE-133; multi-supplier plan §4.1 and §4.9, plan key E3-10; OADR-0008 points 4
+// and 5; OADR-0020 items 5 and 8 in the part this builds): steps 2 and 3 above go through the engine
+// (`SupplyEngine.readOrder` and `SupplyEngine.requestTicketing`, src/supply/engine/), routed by the claimed row's
+// supplier and supply id, with the order's reference, its offers and the booking's offices; this file imports nothing
+// from src/supply/adapters/. For Amadeus the adapter sends the Flight Order Management GET and the Flight Order Issue
+// of before, byte for byte, with the job's operation (`ticketing.issue`), request id, booking and order office.
+//   - Read first: every attempt reads the order before it asks. Tickets the read shows are recorded and nothing is
+//     requested (OADR-0008 point 4); a read that answers `not_found` or `unavailable`, or that the engine throws, is a
+//     failed attempt and sends no request.
+//   - Request once: an attempt sends at most one request, between its claim (T1) and its fenced result (T2).
+//   - No repeat after `accepted`: a request the source accepted is recorded by `recordTicketingAccepted` (OBE-132). The
+//     claim reads `ticketingAcceptedOf` after its lock: from then on an attempt on the booking, the branch of an
+//     abandoned claim included, only reads the order (`ticketing_attempts` unchanged, as an attempt that may not issue
+//     any more): tickets the read shows are recorded with `recordIssuedTickets`; otherwise the booking goes back to
+//     the acceptance's state (`pending`, no next attempt, no error, no event) and waits for its tickets, which the
+//     polling of OBE-178 reads.
+//   - The failures: for a source the job serves (TICKETING_SUPPLIERS: Amadeus) paid by the agency, the retry schedule,
+//     the 8 attempts, the deadline rule and the give-up alert of before (OADR-0008 points 4 and 5). For any other
+//     source, or one paid from a supplier balance (`ticketing.payment = supplier_balance`, the source's declaration
+//     read through `SupplyEngine.capabilitiesOf`), as checkout.complete's issue step does since OBE-132: `failed` with
+//     no next attempt (which the CHECK `bookings_supplier_fence_ck` refuses on a booking of a supplier but Amadeus),
+//     the event `booking.ticketing_failed` with `retried: false`, and the staff alert `staff.manual_review` of kind
+//     `ticketing_not_resent` (TICKETING_NOT_RESENT of booking-orchestrator.service.ts, the same dedupe key) in its
+//     words; nothing is sent again. The hooks of Read order and Request ticketing observe only.
+// Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change
+// it: the outcomes `accepted`, `awaiting_tickets` and `not_resent` of TicketingOutcome, an accepted booking's read that
+// shows no ticket (or fails) going back to `pending` without an event, its attempt not counted, the read and request
+// failures of a source that is not sent again taking the path of OBE-132, the alert's kind, dedupe key and words reused
+// from OBE-132 with the job's console link and locale, and an error the engine throws read as a failed attempt with
+// the error's code (`INTERNAL_ERROR` for anything but an AppError), as a call error was before.
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AppError } from "@velexis/errors";
 import { sql } from "@velexis/db";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
-import { orderOfficeContext, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
 import { Clock } from "../common/clock";
 import type { WorkerConfig } from "../config";
 import { InvalidNotificationError, OutboxService } from "../notifications/outbox.service";
@@ -86,8 +117,13 @@ import { storefrontUrl } from "../notifications/renderer";
 import { StaffRecipients, type StaffAlertInput } from "../notifications/staff-recipients";
 import type { TemplateKey } from "../notifications/templates/registry";
 import { Money } from "../pricing/pricing.types";
-import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
-import type { NeutralOrder } from "../supply/interface";
+import { SupplyEngine, type RowSource } from "../supply/engine";
+import type {
+  NeutralOrder,
+  ReadOrderContext,
+  RequestTicketingCallResult,
+  RequestTicketingContext,
+} from "../supply/interface";
 import { AMADEUS_SUPPLIER } from "../supply/readers";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
 import { PlatformCache } from "../tenancy/platform-cache";
@@ -95,15 +131,7 @@ import { mainLocatorIn, velexisSourceOf } from "./record-locators";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { BookingsRepository, type BookingChildren } from "./bookings.repository";
 import { cancellationHoldOf, cancellationUndecidedOf } from "./cancellation-state";
-import {
-  OrderRecorder,
-  readCreatedOrder,
-  ticketCoverage,
-  ticketingStateOf,
-  type CreatedOrder,
-  type TicketCoverage,
-} from "./order-recorder";
-import { buildIssueRequest } from "./order-request.builder";
+import { OrderRecorder, ticketCoverage, ticketingStateOf, type TicketCoverage } from "./order-recorder";
 import {
   nextTicketingAttempt,
   ticketingAttemptRefusal,
@@ -120,8 +148,17 @@ import {
 /** A claim older than this counts as abandoned (OADR-0014 point 6). */
 export const TICKETING_CLAIM_TTL_MS = 5 * 60_000;
 
-/** The Velexis operation of the ticketing job's Amadeus calls (`supplier_requests.operation`). */
+/** The Velexis operation of the ticketing job's supplier calls (`supplier_requests.operation`). */
 export const TICKETING_OPERATION = "ticketing.issue";
+
+/** A signal nothing aborts: the engine gives Read order and Request ticketing no deadline of its own (OBE-133). */
+const NO_DEADLINE: AbortSignal = new AbortController().signal;
+
+/**
+ * The kind of the staff alert of a ticketing request that is not sent again (OBE-133, as OBE-132's): the value of
+ * TICKETING_NOT_RESENT of booking-orchestrator.service.ts, which imports this file, so the dedupe key is the same.
+ */
+const TICKETING_NOT_RESENT_KIND = "ticketing_not_resent";
 
 /** The booking events the job writes, all as the system. */
 const SYSTEM_ACTOR = Object.freeze({ type: "system", id: null });
@@ -333,7 +370,7 @@ export type TicketingOutcome =
   | { readonly outcome: "skipped"; readonly reason: TicketingSkip }
   | {
       readonly outcome: "ticketed";
-      /** `resync`: the GET found tickets (no issue call); `issue`: Flight Order Issue answered with them. */
+      /** `resync`: Read order found tickets (no request); `issue`: Request ticketing answered with them. */
       readonly via: "resync" | "issue";
       readonly coverage: Exclude<TicketCoverage, "none">;
       readonly attempts: number;
@@ -351,6 +388,18 @@ export type TicketingOutcome =
       readonly code: string;
       readonly reason: TicketingStop;
     }
+  /** The source accepted the request (OBE-133): stored, and the request is never sent again for the booking. */
+  | { readonly outcome: "accepted"; readonly attempts: number }
+  /**
+   * The request was accepted before, and the read showed no ticket or failed (OBE-133): nothing was requested, and the
+   * booking waits for its tickets (`pending`, no next attempt).
+   */
+  | { readonly outcome: "awaiting_tickets"; readonly attempts: number }
+  /**
+   * A failed attempt of a source that is not sent again (OBE-133, as OBE-132: not a source the job serves, or one
+   * paid from a supplier balance): `failed` with no next attempt, and the staff alerted.
+   */
+  | { readonly outcome: "not_resent"; readonly attempts: number; readonly code: string }
   /** The claim was taken over, or the booking changed meanwhile: nothing was written. */
   | { readonly outcome: "claim_lost" };
 
@@ -363,12 +412,22 @@ interface Claim {
   readonly attempts: number;
   /** Why this attempt may not issue (it only re-reads the order); `undefined` when it may. */
   readonly refusal: TicketingStop | undefined;
+  /**
+   * The booking's ticketing request was accepted (`ticketingAcceptedOf`, read after the claim's lock; OBE-133): the
+   * attempt only reads the order and never sends a request.
+   */
+  readonly accepted: boolean;
   readonly environment: "test" | "live";
   /**
    * The booking's source is one Velexis supplies, told after the claim's transaction (OBE-154): the e-mails and the
    * staff alert hold the airline's record locator, or none (record-locators.ts).
    */
   readonly velexisSource: boolean;
+  /**
+   * A failure is retried by the schedule (OBE-133, as OBE-132): a source the job serves (TICKETING_SUPPLIERS) that is
+   * not paid from a supplier balance. Told after the claim's transaction, from the source's declaration.
+   */
+  readonly resent: boolean;
 }
 
 /** A failed attempt, as the result step records it. */
@@ -379,10 +438,16 @@ interface Failure {
   readonly supplierRequestId: string | null;
 }
 
-/** An Amadeus call's outcome: the order read from the answer, or the code of the failure. */
+/** The read's outcome (Read order through the engine): the neutral order, or the code of the failure. */
 type OrderReply =
-  | { readonly ok: true; readonly order: CreatedOrder; readonly supplierRequestId: string | null }
+  | { readonly ok: true; readonly order: NeutralOrder; readonly supplierRequestId: string | null }
   | { readonly ok: false; readonly code: string; readonly supplierRequestId: string | null };
+
+/** The request's outcome (Request ticketing through the engine), as the result step records it. */
+type IssueReply =
+  | { readonly kind: "issued"; readonly order: NeutralOrder; readonly supplierRequestId: string | null }
+  | { readonly kind: "accepted"; readonly supplierRequestId: string | null }
+  | ({ readonly kind: "failed" } & Failure);
 
 /** Why a booking may not be claimed at `now`, or `undefined` when it may. */
 export function claimSkip(
@@ -585,6 +650,21 @@ const STOP_TEXT: Readonly<Record<TicketingStop, string>> = Object.freeze({
   payment: "the airline refused the form of payment",
 });
 
+/** The engine's row of a claimed booking: its supplier and supply id (routing by row, OBE-114). */
+function rowSourceOf(booking: Pick<TicketingBookingRow, "supplier" | "supplyId">): RowSource {
+  return { supplier: booking.supplier, supplyId: booking.supplyId ?? null };
+}
+
+/** The failure of a request whose answer holds no ticket: nothing was issued by it, as before the engine. */
+function ticketless(supplierRequestId: string | null): IssueReply {
+  return {
+    kind: "failed",
+    code: "TICKETING_FAILED",
+    message: "Flight Order Issue answered without a ticket",
+    supplierRequestId,
+  };
+}
+
 /** Runs one issuance attempt of a booking (see the file header). */
 @Injectable()
 export class TicketingService {
@@ -596,7 +676,7 @@ export class TicketingService {
     private readonly repository: TicketingRepository,
     private readonly bookings: BookingsRepository,
     private readonly recorder: OrderRecorder,
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     private readonly outbox: OutboxService,
     private readonly staffRecipients: StaffRecipients,
     private readonly clock: Clock,
@@ -612,7 +692,7 @@ export class TicketingService {
 
   /**
    * One attempt for the booking `bookingId` of `tenant`, in the tenant's job context; `requestId` names the job in the
-   * Amadeus calls and the events. Amadeus failures are recorded, never thrown; a database error is thrown (the job
+   * supplier calls and the events. Supplier failures are recorded, never thrown; a database error is thrown (the job
    * fails and BullMQ retries it; a claim it left behind is abandoned after 5 minutes).
    */
   async attempt(tenant: PlatformTenant, bookingId: string, requestId: string): Promise<TicketingOutcome> {
@@ -621,22 +701,24 @@ export class TicketingService {
       this.logger.debug({ bookingId, reason: claimed }, "bookings.ticketing_skipped");
       return { outcome: "skipped", reason: claimed };
     }
-    // OBE-154: the booking's source, after the claim's transaction and before the calls (record-locators.ts).
+    // OBE-154: the booking's source, after the claim's transaction and before the calls (record-locators.ts); OBE-133:
+    // whether a failure is retried, from the source's declaration.
     const claim: Claim = {
       ...claimed,
       velexisSource: await velexisSourceOf(this.platform, tenant.id, claimed.booking),
+      resent: this.resentOf(claimed.booking),
     };
-    const context: AmadeusCallContext = {
+    const context: ReadOrderContext & RequestTicketingContext = {
       tenantId: tenant.id,
       environment: claim.environment,
       operation: TICKETING_OPERATION,
       requestId,
       bookingId,
-      ...orderOfficeContext(claim.booking),
+      signal: NO_DEADLINE,
     };
 
-    // Step 2: the resync, always first.
-    const resynced = await this.getOrder(context, claim.booking);
+    // Step 2: the resync, always first (read first, OBE-133).
+    const resynced = await this.readOrder(context, claim.booking);
     if (resynced.ok && ticketCoverage(resynced.order.travelerIds, resynced.order.tickets) !== "none") {
       return await this.recordTickets(
         tenant,
@@ -646,6 +728,10 @@ export class TicketingService {
         resynced.supplierRequestId,
         requestId,
       );
+    }
+    if (claim.accepted) {
+      // No repeat after `accepted` (OBE-133, step 4): the read found nothing to record, and nothing is requested.
+      return await this.awaitTickets(claim, resynced);
     }
     if (claim.refusal !== undefined) {
       // No issuance any more: the resync found nothing to record, so the job gives up.
@@ -673,34 +759,23 @@ export class TicketingService {
       );
     }
 
-    // Step 3: the issuance.
-    const issued = await this.issueOrder(context, claim.booking, resynced.order);
-    if (issued.ok && ticketCoverage(issued.order.travelerIds, issued.order.tickets) !== "none") {
-      return await this.recordTickets(
-        tenant,
-        claim,
-        issued.order,
-        "issue",
-        issued.supplierRequestId,
-        requestId,
-      );
+    // Step 3: the issuance, one request at most (OBE-133, step 3).
+    const issued = await this.requestTicketing(context, claim.booking, resynced.order);
+    switch (issued.kind) {
+      case "issued":
+        return await this.recordTickets(
+          tenant,
+          claim,
+          issued.order,
+          "issue",
+          issued.supplierRequestId,
+          requestId,
+        );
+      case "accepted":
+        return await this.recordAccepted(claim, issued.supplierRequestId, requestId);
+      case "failed":
+        return await this.recordFailure(tenant, claim, issued, requestId);
     }
-    return await this.recordFailure(
-      tenant,
-      claim,
-      issued.ok
-        ? {
-            code: "TICKETING_FAILED",
-            message: "Flight Order Issue answered without a ticket",
-            supplierRequestId: issued.supplierRequestId,
-          }
-        : {
-            code: issued.code,
-            message: `Flight Order Issue failed: ${issued.code}`,
-            supplierRequestId: issued.supplierRequestId,
-          },
-      requestId,
-    );
   }
 
   // ---- Step 1: the claim -------------------------------------------------------------------------------------------
@@ -708,7 +783,7 @@ export class TicketingService {
   private async claim(
     tenant: PlatformTenant,
     bookingId: string,
-  ): Promise<Omit<Claim, "velexisSource"> | TicketingSkip> {
+  ): Promise<Omit<Claim, "velexisSource" | "resent"> | TicketingSkip> {
     return await this.tx.run(async (trx) => {
       const now = this.clock.now();
       const row = await this.repository.lock(trx, bookingId, { skipLocked: true });
@@ -722,13 +797,18 @@ export class TicketingService {
       if (row.environment !== "test" && row.environment !== "live") {
         return "not_claimable";
       }
-      const refusal = ticketingAttemptRefusal({
-        attempts: row.ticketingAttempts,
-        at: now,
-        deadlineAt: row.ticketingDeadlineAt,
-        lastErrorCode: row.ticketingErrorCode,
-      });
-      const attempts = refusal === undefined ? row.ticketingAttempts + 1 : row.ticketingAttempts;
+      // OBE-133: read after the lock, so an acceptance that committed first is seen here.
+      const accepted = await ticketingAcceptedOf(trx, row.id);
+      const refusal = accepted
+        ? undefined
+        : ticketingAttemptRefusal({
+            attempts: row.ticketingAttempts,
+            at: now,
+            deadlineAt: row.ticketingDeadlineAt,
+            lastErrorCode: row.ticketingErrorCode,
+          });
+      // An attempt that may not issue (refused, or after `accepted`) only reads the order and is not counted.
+      const attempts = refusal === undefined && !accepted ? row.ticketingAttempts + 1 : row.ticketingAttempts;
       await this.bookings.updateBooking(trx, row.id, {
         ticketing_status: "in_progress",
         ticketing_attempts: attempts,
@@ -740,30 +820,57 @@ export class TicketingService {
         {
           bookingId: row.id,
           attempt: attempts,
-          resyncOnly: refusal !== undefined,
+          resyncOnly: refusal !== undefined || accepted,
+          accepted,
           abandoned: row.ticketingStatus === "in_progress",
         },
         "bookings.ticketing_claimed",
       );
-      return { booking: row, claimedAt: now, attempts, refusal, environment: row.environment };
+      return { booking: row, claimedAt: now, attempts, refusal, accepted, environment: row.environment };
     });
   }
 
-  // ---- Steps 2 and 3: Amadeus --------------------------------------------------------------------------------------
-
-  /** Flight Order Management GET of the booking's order. */
-  private async getOrder(context: AmadeusCallContext, booking: TicketingBookingRow): Promise<OrderReply> {
+  /**
+   * Whether a failure of the booking is retried (OBE-133, as OBE-132's issue step): a source the job serves, not paid
+   * from a supplier balance. A source the engine does not know keeps the rule of its supplier (its read fails anyway).
+   */
+  private resentOf(booking: TicketingBookingRow): boolean {
+    if (!TICKETING_SUPPLIERS.includes(booking.supplier)) {
+      return false;
+    }
     try {
-      const reply = await this.amadeus.getFlightOrder(context, {
-        flightOrderId: supplierOrderRefOf(booking) ?? "",
+      return this.engine.capabilitiesOf(rowSourceOf(booking)).ticketing.payment !== "supplier_balance";
+    } catch {
+      return true;
+    }
+  }
+
+  // ---- Steps 2 and 3: the engine -----------------------------------------------------------------------------------
+
+  /** Read order of the booking's order through the engine (for Amadeus Flight Order Management GET). */
+  private async readOrder(context: ReadOrderContext, booking: TicketingBookingRow): Promise<OrderReply> {
+    try {
+      const answer = await this.engine.readOrder(context, rowSourceOf(booking), {
+        supplierOrderRef: supplierOrderRefOf(booking) ?? "",
+        ownerOfficeId: booking.ownerOfficeId,
+        queuingOfficeId: booking.queuingOfficeId,
+        include: [],
+        fareRules: [],
       });
-      // An Amadeus order: Amadeus until bookings carry their source (OBE-125).
-      const order = readCreatedOrder(reply.body, AMADEUS_SUPPLIER);
-      if (order === undefined) {
-        this.logger.warn({ bookingId: booking.id }, "bookings.ticketing_order_unreadable");
-        return { ok: false, code: "SUPPLIER_ERROR", supplierRequestId: reply.call.supplierRequestId };
+      if (answer.outcome === "order") {
+        return { ok: true, order: answer.order, supplierRequestId: answer.call.supplierRequestId };
       }
-      return { ok: true, order, supplierRequestId: reply.call.supplierRequestId };
+      const code = answer.error.code;
+      if (answer.outcome === "unavailable" && answer.call !== null) {
+        // The source answered, with an order its reader cannot read.
+        this.logger.warn({ bookingId: booking.id }, "bookings.ticketing_order_unreadable");
+      } else {
+        this.logger.warn(
+          { bookingId: booking.id, code, outcome: answer.outcome },
+          "bookings.ticketing_resync_failed",
+        );
+      }
+      return { ok: false, code, supplierRequestId: answer.call?.supplierRequestId ?? null };
     } catch (error) {
       const code = codeOf(error);
       this.logger.warn({ bookingId: booking.id, code }, "bookings.ticketing_resync_failed");
@@ -771,31 +878,60 @@ export class TicketingService {
     }
   }
 
-  /** Flight Order Issue of the booking's order, for the offers the resync read. */
-  private async issueOrder(
-    context: AmadeusCallContext,
+  /**
+   * Request ticketing of the booking's order through the engine, for the offers the resync read (for Amadeus Flight
+   * Order Issue with the OTA-merchant form of payment), sent once.
+   */
+  private async requestTicketing(
+    context: RequestTicketingContext,
     booking: TicketingBookingRow,
-    order: CreatedOrder,
-  ): Promise<OrderReply> {
+    order: NeutralOrder,
+  ): Promise<IssueReply> {
+    let answer: RequestTicketingCallResult;
     try {
-      const reply = await this.amadeus.issueFlightOrder(context, {
-        flightOrderId: supplierOrderRefOf(booking) ?? order.id,
-        body: buildIssueRequest(order.offers.map((offer) => offer.supplierOfferRef)) as unknown as Parameters<
-          AmadeusClient["issueFlightOrder"]
-        >[1]["body"],
+      answer = await this.engine.requestTicketing(context, rowSourceOf(booking), {
+        supplierOrderRef: supplierOrderRefOf(booking) ?? order.supplierOrderRef,
+        supplierOfferRefs: order.offers.map((offer) => offer.supplierOfferRef),
+        ownerOfficeId: booking.ownerOfficeId,
+        queuingOfficeId: booking.queuingOfficeId,
       });
-      const issued = readCreatedOrder(reply.body, AMADEUS_SUPPLIER);
-      if (issued === undefined) {
-        // Amadeus answered 2xx, so the tickets may exist: the next attempt's resync reads them.
-        this.logger.warn({ bookingId: booking.id }, "bookings.ticketing_issue_unreadable");
-        return { ok: false, code: "SUPPLIER_ERROR", supplierRequestId: reply.call.supplierRequestId };
-      }
-      return { ok: true, order: issued, supplierRequestId: reply.call.supplierRequestId };
     } catch (error) {
       const code = codeOf(error);
       this.logger.warn({ bookingId: booking.id, code }, "bookings.issue_failed");
-      return { ok: false, code, supplierRequestId: null };
+      return { kind: "failed", code, message: `Flight Order Issue failed: ${code}`, supplierRequestId: null };
     }
+    const supplierRequestId = answer.call?.supplierRequestId ?? null;
+    switch (answer.outcome) {
+      case "issued":
+        if (ticketCoverage(answer.order.travelerIds, answer.order.tickets) !== "none") {
+          return { kind: "issued", order: answer.order, supplierRequestId };
+        }
+        return ticketless(supplierRequestId);
+      case "accepted":
+        return { kind: "accepted", supplierRequestId };
+      case "unknown":
+        if (answer.unreadable === true) {
+          // The source answered 2xx, so the tickets may exist: the next attempt's resync reads them.
+          this.logger.warn({ bookingId: booking.id }, "bookings.ticketing_issue_unreadable");
+          return {
+            kind: "failed",
+            code: answer.error.code,
+            message: `Flight Order Issue failed: ${answer.error.code}`,
+            supplierRequestId,
+          };
+        }
+        if (answer.call !== null && answer.error.code === "TICKETING_FAILED") {
+          // The source answered without a ticket: nothing was issued by this answer.
+          return ticketless(supplierRequestId);
+        }
+        break;
+      case "rejected":
+      case "balance_refused":
+        break;
+    }
+    const code = answer.error.code;
+    this.logger.warn({ bookingId: booking.id, code, outcome: answer.outcome }, "bookings.issue_failed");
+    return { kind: "failed", code, message: `Flight Order Issue failed: ${code}`, supplierRequestId };
   }
 
   // ---- Step 4: the result ------------------------------------------------------------------------------------------
@@ -830,7 +966,7 @@ export class TicketingService {
   private async recordTickets(
     tenant: PlatformTenant,
     claim: Claim,
-    order: CreatedOrder,
+    order: NeutralOrder,
     via: "resync" | "issue",
     supplierRequestId: string | null,
     requestId: string,
@@ -845,27 +981,21 @@ export class TicketingService {
       if (current === undefined) {
         return false;
       }
-      // The job still reads Amadeus' answer itself until OBE-133: its order goes to the neutral form here (OBE-137).
-      await recordIssuedTickets(
-        trx,
-        { bookings: this.bookings, recorder: this.recorder },
-        current,
-        neutralOrderOf(order),
-        {
-          actor: SYSTEM_ACTOR,
-          summary:
-            via === "resync" ? "E-tickets issued (found at the airline and recorded)." : "E-tickets issued.",
-          data: {
-            tickets: order.tickets.map((ticket) => ticket.documentNumber),
-            attempt: claim.attempts,
-            via,
-          },
-          supplierRequestId,
-          requestId,
-          now,
-          velexisSource: claim.velexisSource,
+      // The neutral order the engine answered, its tickets and snapshot redacted by the adapter (OBE-133).
+      await recordIssuedTickets(trx, { bookings: this.bookings, recorder: this.recorder }, current, order, {
+        actor: SYSTEM_ACTOR,
+        summary:
+          via === "resync" ? "E-tickets issued (found at the airline and recorded)." : "E-tickets issued.",
+        data: {
+          tickets: order.tickets.map((ticket) => ticket.documentNumber),
+          attempt: claim.attempts,
+          via,
         },
-      );
+        supplierRequestId,
+        requestId,
+        now,
+        velexisSource: claim.velexisSource,
+      });
       return true;
     });
     if (!written) {
@@ -876,6 +1006,126 @@ export class TicketingService {
       "bookings.ticketed",
     );
     return { outcome: "ticketed", via, coverage, attempts: claim.attempts };
+  }
+
+  /**
+   * A request the source accepted (OBE-133, step 4), fenced by the claim: `recordTicketingAccepted` (OBE-132), so no
+   * attempt sends a request for the booking again.
+   */
+  private async recordAccepted(
+    claim: Claim,
+    supplierRequestId: string | null,
+    requestId: string,
+  ): Promise<TicketingOutcome> {
+    const written = await this.tx.run(async (trx) => {
+      const now = this.clock.now();
+      const current = await this.fenced(trx, claim);
+      if (current === undefined) {
+        return false;
+      }
+      await recordTicketingAccepted(
+        trx,
+        { bookings: this.bookings, recorder: this.recorder },
+        { id: current.id, status: current.status },
+        { actor: SYSTEM_ACTOR, attempt: claim.attempts, supplierRequestId, requestId, now },
+      );
+      return true;
+    });
+    if (!written) {
+      return { outcome: "claim_lost" };
+    }
+    this.logger.info({ bookingId: claim.booking.id, attempt: claim.attempts }, "bookings.ticketing_accepted");
+    return { outcome: "accepted", attempts: claim.attempts };
+  }
+
+  /**
+   * An attempt after `accepted` whose read showed no ticket, or failed (OBE-133, step 4): nothing was requested, and
+   * the booking goes back to the acceptance's state, fenced by the claim (`pending`, no next attempt, no error), with
+   * no event. Its tickets come with a later read (OBE-178's polling, or a later attempt).
+   */
+  private async awaitTickets(claim: Claim, read: OrderReply): Promise<TicketingOutcome> {
+    const written = await this.tx.run(async (trx) => {
+      const now = this.clock.now();
+      const current = await this.fenced(trx, claim);
+      if (current === undefined) {
+        return false;
+      }
+      await this.bookings.updateBooking(trx, current.id, {
+        ticketing_status: "pending",
+        ticketing_next_attempt_at: null,
+        ticketing_error_code: null,
+        ticketing_error: null,
+        updated_at: now,
+      });
+      return true;
+    });
+    if (!written) {
+      return { outcome: "claim_lost" };
+    }
+    this.logger.info(
+      { bookingId: claim.booking.id, attempt: claim.attempts, ...(read.ok ? {} : { code: read.code }) },
+      "bookings.ticketing_awaiting_tickets",
+    );
+    return { outcome: "awaiting_tickets", attempts: claim.attempts };
+  }
+
+  /**
+   * A failed attempt of a source that is not sent again (OBE-133, as OBE-132's issue step), in the result's
+   * transaction: `failed` with no next attempt, the event `booking.ticketing_failed` with `retried: false`, and the
+   * staff alert of kind TICKETING_NOT_RESENT_KIND.
+   */
+  private async recordNotResent(
+    trx: TenantTransaction,
+    tenant: PlatformTenant,
+    claim: Claim,
+    current: TicketingBookingRow,
+    failure: Failure,
+    requestId: string,
+    now: Date,
+  ): Promise<void> {
+    await this.bookings.updateBooking(trx, current.id, {
+      ticketing_status: "failed",
+      ticketing_next_attempt_at: null,
+      ticketing_error_code: failure.code,
+      ticketing_error: `The ticketing request failed: ${failure.code}`,
+      updated_at: now,
+    });
+    await this.recorder.event(trx, current.id, {
+      type: "booking.ticketing_failed",
+      actor: SYSTEM_ACTOR,
+      statusFrom: current.status,
+      statusTo: current.status,
+      summary: "The ticketing request failed; it is not sent again automatically, and the staff were told.",
+      data: { attempt: claim.attempts, code: failure.code, retried: false },
+      visibleToCustomer: false,
+      supplierRequestId: failure.supplierRequestId,
+      requestId,
+      now,
+    });
+    const settings = await this.bookings.settings(trx);
+    const recordLocator = (await mainLocatorIn(trx, current, claim.velexisSource)) ?? "";
+    await this.alert(trx, current.id, {
+      templateKey: "staff.manual_review",
+      locale: settings?.defaultLocale ?? tenant.defaultLocale,
+      bookingId: current.id,
+      dedupeKey: `staff.manual_review:${current.id}:${TICKETING_NOT_RESENT_KIND}`,
+      data: {
+        booking: { reference: current.reference, recordLocator, consoleUrl: this.consoleUrl(current.id) },
+        review: {
+          reason:
+            "The ticketing request for this booking failed and is not sent again automatically. " +
+            "Check the order with the supplier before you issue it or refund the customer.",
+        },
+      },
+    });
+  }
+
+  /** The console's page of the booking, in the OTA admin. */
+  private consoleUrl(bookingId: string): string {
+    return new URL(
+      `bookings/${bookingId}`,
+      this.adminUrl.endsWith("/") ? this.adminUrl : `${this.adminUrl}/`,
+    ).toString();
   }
 
   private async recordFailure(
@@ -889,6 +1139,10 @@ export class TicketingService {
       const current = await this.fenced(trx, claim);
       if (current === undefined) {
         return undefined;
+      }
+      if (claim.refusal === undefined && !claim.resent) {
+        await this.recordNotResent(trx, tenant, claim, current, failure, requestId, now);
+        return "not_resent" as const;
       }
       const next: TicketingNext =
         claim.refusal === undefined
@@ -951,6 +1205,13 @@ export class TicketingService {
     if (result === undefined) {
       return { outcome: "claim_lost" };
     }
+    if (result === "not_resent") {
+      this.logger.error(
+        { tenantId: tenant.id, bookingId: claim.booking.id, attempt: claim.attempts, code: failure.code },
+        "bookings.ticketing_not_resent",
+      );
+      return { outcome: "not_resent", attempts: claim.attempts, code: failure.code };
+    }
     if (result.kind === "retry") {
       this.logger.warn(
         {
@@ -996,10 +1257,7 @@ export class TicketingService {
     const children = await this.bookings.children(trx, booking.id);
     // OBE-154: the helper's main locator, "" without one (record-locators.ts).
     const recordLocator = (await mainLocatorIn(trx, booking, velexisSource)) ?? "";
-    const consoleUrl = new URL(
-      `bookings/${booking.id}`,
-      this.adminUrl.endsWith("/") ? this.adminUrl : `${this.adminUrl}/`,
-    ).toString();
+    const consoleUrl = this.consoleUrl(booking.id);
     await this.alert(trx, booking.id, {
       templateKey: "staff.ticketing_failed",
       locale: settings?.defaultLocale ?? tenant.defaultLocale,

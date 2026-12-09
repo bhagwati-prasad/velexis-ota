@@ -66,12 +66,12 @@
     {
       "from": "in_progress",
       "to": "failed",
-      "label": "issue failed (no retry for a source paid from a supplier balance or outside the ticketing job's: staff alert, OBE-132)"
+      "label": "issue failed (no retry for a source paid from a supplier balance or outside the ticketing job's: staff alert, OBE-132 and OBE-133)"
     },
     {
       "from": "in_progress",
       "to": "pending",
-      "label": "source accepted the request (OBE-132): tickets follow, no second request"
+      "label": "source accepted the request (OBE-132), or a later read after it shows no ticket (OBE-133): tickets follow, no second request"
     },
     {
       "from": "failed",
