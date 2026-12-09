@@ -36,6 +36,19 @@
 // always answered, though not in the document's `required` list. The list cursor is opaque base64url JSON: the sort key
 // (an instant in UTC with microseconds, a total, or `null` for a booking without a ticketing deadline), the id and a
 // fingerprint of the environment, filters and sort, so a cursor of other filters is refused (`400 VALIDATION_FAILED`).
+//
+// Since OBE-137 (plan key E3-14) `consoleActionsOf` also takes the capabilities of the booking's source
+// (`capabilities`, the declaration console-bookings.service.ts reads from the supply registry; `null` for a supplier
+// without one), and the actions that reach the source follow them by one rule, `consoleSourceRefusalOf`, which
+// console-booking-actions.service.ts asks before any call of the same operation: `canPatch` needs `updateOrder` (a
+// change of the order), and `canIssue`, `canResync` and `canRetrieve` need a known source (a declaration). An action
+// whose capability is missing is false with the reason `no_amadeus_order`, the contract's reason for a booking without an
+// order to act on (no contract change); it comes after the booking's own reasons (no order, cancelled, already ticketed,
+// flown, deadline passed) and before `throttled`. `canCancel` keeps its rule: a source that cancels by request, or
+// none, makes the cancellation a request (`cancellationMode`), never a refusal. Proposed (lead), made after the owner's
+// go for wave 83 and named in the wave's report, where the owner may change it: the member `capabilities`, the name
+// `consoleSourceRefusalOf` and its operations, the reason `no_amadeus_order` for a missing capability, its place among
+// the reasons, and a known source as the capability of issue, resync and retrieve.
 import { supplyMembersOf } from "../supply/registry/supply-label";
 import type { components } from "@velexis/api-types";
 import { redactPayload } from "@velexis/logger";
@@ -55,7 +68,7 @@ import type { Booking } from "../bookings/order-recorder";
 import type { StaffPermission } from "../common/auth/roles";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import { invalidCursor } from "../reference/reference.mapper";
-import type { ServicingCapability } from "../supply/interface";
+import type { ServicingCapability, SupplierCapabilities } from "../supply/interface";
 import { orderSnapshotReaderOf } from "../supply/readers";
 import type {
   ConsoleBookingDetailsRow,
@@ -659,6 +672,29 @@ export interface ConsoleActionsInput extends SupplierOrderColumns {
   readonly reconcileOutcome?: string | null;
   /** Whether the caller holds a permission (the staff member's role, or a key-only call's scopes). */
   readonly can: (permission: StaffPermission) => boolean;
+  /**
+   * The capabilities of the booking's source (OBE-137): its declaration, `null` for a supplier without one. The actions
+   * that reach the source follow them (`consoleSourceRefusalOf`).
+   */
+  readonly capabilities: SupplierCapabilities | null;
+}
+
+/** The console operations that reach the booking's source, each refused by `consoleSourceRefusalOf` (OBE-137). */
+export type ConsoleSourceOperation = "patch" | "issue" | "resync" | "retrieve";
+
+/**
+ * Why the booking's source cannot take a console operation (see the file header, OBE-137): `no_amadeus_order` when the
+ * capability the operation needs is missing (`updateOrder` for a patch, a declaration for the others), else
+ * `undefined`. The console's action list and each console operation, before any call, ask this one rule.
+ */
+export function consoleSourceRefusalOf(
+  operation: ConsoleSourceOperation,
+  capabilities: SupplierCapabilities | null,
+): ActionReason | undefined {
+  if (capabilities === null) {
+    return "no_amadeus_order";
+  }
+  return operation === "patch" && capabilities.updateOrder !== true ? "no_amadeus_order" : undefined;
 }
 
 /** Why a booking without an order cannot be acted on at Amadeus, or `undefined` when it has one. */
@@ -773,17 +809,24 @@ export function consoleActionsOf(input: ConsoleActionsInput): ConsoleBookingActi
     }
     return input.ticketingDeadlineAt !== null && input.ticketingDeadlineAt.getTime() <= now
       ? "deadline_passed"
-      : undefined;
+      : source("issue");
   };
+  // OBE-137: the capability of the booking's source the operation needs (consoleSourceRefusalOf).
+  const source = (operation: ConsoleSourceOperation): ActionReason | undefined =>
+    consoleSourceRefusalOf(operation, input.capabilities);
   const throttled =
     input.lastRefreshAt !== null && now - input.lastRefreshAt.getTime() < CONSOLE_REFRESH_THROTTLE_MS;
   return {
     canIssue: decide("canIssue", "bookings:issue", issueReason()),
-    canPatch: decide("canPatch", "bookings:write", live()),
+    canPatch: decide("canPatch", "bookings:write", live() ?? source("patch")),
     // console.bookings.cancel's rule (staffCancelRefusalOf): refused once any segment departed, not only landed.
     canCancel: decide("canCancel", "bookings:cancel", staffCancelRefusalOf(input)),
-    canResync: decide("canResync", "bookings:write", withoutOrder() ?? (throttled ? "throttled" : undefined)),
-    canRetrieve: decide("canRetrieve", "bookings:read", withoutOrder()),
+    canResync: decide(
+      "canResync",
+      "bookings:write",
+      withoutOrder() ?? source("resync") ?? (throttled ? "throttled" : undefined),
+    ),
+    canRetrieve: decide("canRetrieve", "bookings:read", withoutOrder() ?? source("retrieve")),
     canAddNote: decide("canAddNote", "bookings:write", undefined),
     // OBE-099: the staff who cancel bookings and release their payments close a review.
     canCloseReview: decide("canCloseReview", "bookings:cancel", reviewClosureRefusalOf(input)),

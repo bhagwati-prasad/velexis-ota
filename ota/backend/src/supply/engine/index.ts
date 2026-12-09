@@ -2,7 +2,8 @@
 // table, the hooks, routing by row and the pipeline; the merge of a search since OBE-116 (merge.ts). Business code
 // imports the engine from here and the module from supply-engine.module.ts; no file of this folder imports a business
 // module (X-060; supply-engine.module.test.ts). 2026-12-08 (OBE-193): and the optional settings resolver's interface and
-// token, with the shares rules set (merge.ts).
+// token, with the shares rules set (merge.ts). 2026-12-09 (OBE-137, OBE-218's points): and Create order's unknown event
+// CREATE_ORDER_UNKNOWN_EVENT with its type `CreateOrderUnknownFailure`, which OBE-218 added to supply-engine.ts.
 export {
   ACTION_POLICIES,
   BOOKING_ACTIONS,
@@ -59,6 +60,7 @@ export {
 export { UnknownSourceError, type RowSource, type SourceDirectory } from "./routing";
 export {
   answered,
+  CREATE_ORDER_UNKNOWN_EVENT,
   DEFAULT_SEARCH_DEADLINE_MS,
   HOOK_FAILED_EVENT,
   NOTIFICATION_DROP_REASONS,
@@ -71,6 +73,7 @@ export {
   type BookingAnswer,
   type BookingStep,
   type BookingSteps,
+  type CreateOrderUnknownFailure,
   type EngineCalls,
   type ExtrasPriceAnswer,
   type HookFailure,

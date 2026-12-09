@@ -13,6 +13,7 @@
 //   readOrder         the row's      observe     observe      none        the action goes on  -
 //   cancelOrRelease   the row's      observe     observe      none        the action goes on  -
 //   serviceRequest    the row's      observe     observe      none        the action goes on  -
+//   updateOrder       the row's      observe     observe      none        the action goes on  -
 //
 // What a power allows (the hook table of §4.3; hooks.ts types each input and result, and checks.ts checks each
 // result against its row):
@@ -36,6 +37,11 @@
 // observing post-action of the five "observe only" actions, and the column "Closed as" (a refused or failed-closed
 // Search answers `failed` for each of its sources, Price `refused` or `unavailable`, Create order `not_sent`, which
 // is true: nothing left the process). 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
+//
+// 2026-12-09 (OBE-137): Update order (interface/outcomes.ts), the change of an order's contact and traveller details,
+// is a tenth row after the plan's nine: routed by its row, its hooks observe only (the plan's "observe only", as the
+// block's step 1 asks), a failing hook never stops it (`hook-failure-never-blocks-servicing`), and it is a money and
+// servicing action. The go for wave 83 accepts the row's hook policy (the block's note of 2026-11-25).
 import { ACTION_OUTCOMES, SUPPLY_ACTIONS, type OutcomeOf, type SupplyAction } from "../interface";
 
 /** The three hooks (OADR-0019 items 4 and 16), in the order the pipeline runs them. */
@@ -80,6 +86,8 @@ export interface ActionPolicy<A extends SupplyAction> {
  * table's observing row), which stays in this list too.
  * 2026-12-08 (OBE-142): so has Check payable (`checkPayable`, run by the engine's `checkPayable` with this table's
  * observing row), which stays in this list too.
+ * 2026-12-09 (OBE-137): so has Update order, an optional member (`updateOrder`, run by the engine's `updateOrder` with
+ * this table's observing row), which joins this list.
  */
 export const BOOKING_ACTIONS = Object.freeze([
   "createOrder",
@@ -89,6 +97,7 @@ export const BOOKING_ACTIONS = Object.freeze([
   "readOrder",
   "cancelOrRelease",
   "serviceRequest",
+  "updateOrder",
 ] as const satisfies readonly SupplyAction[]);
 export type BookingAction = (typeof BOOKING_ACTIONS)[number];
 
@@ -151,6 +160,7 @@ export const ACTION_POLICIES: { readonly [A in SupplyAction]: ActionPolicy<A> } 
   readOrder: observed("readOrder"),
   cancelOrRelease: observed("cancelOrRelease"),
   serviceRequest: observed("serviceRequest"),
+  updateOrder: observed("updateOrder"),
 });
 
 /** True when `value` is an action of the table. */

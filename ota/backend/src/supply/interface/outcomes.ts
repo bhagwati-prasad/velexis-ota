@@ -12,10 +12,21 @@
 //   readOrder      (sync, polling)           order, not_found, unavailable
 //   cancelOrRelease                          cancelled, order_not_found, refused, version_conflict, not_sent, unknown
 //   serviceRequest (void, refund, change)    quoted, submitted, completed, refused
+//   updateOrder    (beyond the plan's table) applied, refused, version_conflict, not_sent, unknown
 //
 // `not_sent` needs proof that the request never left the process; without it an adapter answers `unknown`, and the
 // booking stays pending (plan §4.1). The hooks of each action are the engine's (OBE-114), not part of this table.
 // Types and constants only: outcomes.test.ts pins every name against the plan's table.
+//
+// 2026-12-09 (OBE-137; plan key E3-14): a tenth action after the plan's nine, which the plan's table does not hold:
+// Update order, the change of a booking order's contact and traveller details (bookings.update and
+// console.bookings.patch). Its outcomes are what the two callers told apart before the engine: `applied` (the source
+// changed the order and answered it), `refused` (a business refusal: nothing changed), `version_conflict` (the order
+// changed at the source meanwhile: nothing changed), `not_sent` (proof that the request never reached the order) and
+// `unknown` (the change may have been applied). Its hooks observe only (engine/actions.ts). The go for wave 83
+// (2026-12-09) accepts the action itself, its outcome set and the hook policy "observe only" (the block's note of
+// 2026-11-25). Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner
+// may change it: the action's name `updateOrder`, the outcome names and its place after the plan's rows.
 
 /** The search outcomes, one per called or skipped source. */
 export const SEARCH_OUTCOMES = Object.freeze(["ok", "empty", "failed", "timed_out", "skipped"] as const);
@@ -74,7 +85,17 @@ export const SERVICE_REQUEST_OUTCOMES = Object.freeze([
 ] as const);
 export type ServiceRequestOutcome = (typeof SERVICE_REQUEST_OUTCOMES)[number];
 
-/** The engine's actions, in the order of the plan's table. */
+/** The outcomes of Update order (OBE-137): the change of an order's contact and traveller details. */
+export const UPDATE_ORDER_OUTCOMES = Object.freeze([
+  "applied",
+  "refused",
+  "version_conflict",
+  "not_sent",
+  "unknown",
+] as const);
+export type UpdateOrderOutcome = (typeof UPDATE_ORDER_OUTCOMES)[number];
+
+/** The engine's actions, in the order of the plan's table, then Update order (OBE-137). */
 export const SUPPLY_ACTIONS = Object.freeze([
   "search",
   "price",
@@ -85,6 +106,7 @@ export const SUPPLY_ACTIONS = Object.freeze([
   "readOrder",
   "cancelOrRelease",
   "serviceRequest",
+  "updateOrder",
 ] as const);
 export type SupplyAction = (typeof SUPPLY_ACTIONS)[number];
 
@@ -99,6 +121,7 @@ export const ACTION_OUTCOMES = Object.freeze({
   readOrder: READ_ORDER_OUTCOMES,
   cancelOrRelease: CANCEL_OR_RELEASE_OUTCOMES,
   serviceRequest: SERVICE_REQUEST_OUTCOMES,
+  updateOrder: UPDATE_ORDER_OUTCOMES,
 } as const satisfies Readonly<Record<SupplyAction, readonly string[]>>);
 
 /** The outcomes of action `A`. */

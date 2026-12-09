@@ -260,6 +260,49 @@ describe("the Amadeus Read order call [OBE-134]", () => {
     }
   });
 
+  it("answers the reply as it came with its call's facts only when the query asks `verbatim` (OBE-137)", async () => {
+    const body = orderBody();
+    const { call } = harness(() =>
+      Promise.resolve({ body, call: { ...CALL, status: 203, correlationId: "corr-1" } }),
+    );
+
+    const plain = await call.read(CONTEXT, QUERY);
+    const verbatim = await call.read(CONTEXT, {
+      ...QUERY,
+      include: [],
+      fareRules: ["refunds"],
+      verbatim: true,
+    });
+
+    expect(plain).not.toHaveProperty("verbatim");
+    if (verbatim.outcome !== "order") {
+      throw new Error("expected an order");
+    }
+    // As it came: the console's own scope, the document number included (nothing stores or logs it).
+    expect(verbatim.verbatim?.body).toBe(body);
+    expect(JSON.stringify(verbatim.verbatim?.body)).toContain("X123456789");
+    expect(verbatim.verbatim?.call).toEqual({
+      officeId: "NCE1A0955",
+      httpStatus: 203,
+      correlationId: "corr-1",
+      api: "FlightOrderManagement",
+      operationId: "getFlightOrder",
+      method: "GET",
+      path: "/v1/booking/flight-orders/eJzTd9f3NjIJdgMADeQCtg?fareRules=refunds",
+    });
+    // The neutral order stays redacted.
+    expect(JSON.stringify(verbatim.order)).not.toContain("X123456789");
+  });
+
+  it("answers no verbatim reply with a failure", async () => {
+    const { call } = harness(() => Promise.reject(new AppError("SUPPLIER_TIMEOUT")));
+
+    const answer = await call.read(CONTEXT, { ...QUERY, verbatim: true });
+
+    expect(answer.outcome).toBe("unavailable");
+    expect(answer).not.toHaveProperty("verbatim");
+  });
+
   it("throws a defect, which is no supplier's answer", async () => {
     const defect = new TypeError("boom");
     const { call } = harness(() => Promise.reject(defect));

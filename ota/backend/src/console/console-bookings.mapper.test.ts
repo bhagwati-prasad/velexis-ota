@@ -19,9 +19,13 @@
 // The stored order as staff see it (`consoleOrderOf`, OBE-134): the snapshot is read by the snapshot reader of the
 // booking's supplier (supply/readers `orderSnapshotReaderOf`); another supplier's snapshot shows no order, and a
 // supplier without a reader is refused, never read with the Amadeus reader.
+//
+// The capabilities of the booking's source (OBE-137, `consoleSourceRefusalOf`): canPatch needs `updateOrder`, canIssue,
+// canResync and canRetrieve a known source; a missing one is false with `no_amadeus_order`, after the booking's own
+// reasons, and the same rule refuses the operation itself.
 import { describe, expect, it } from "vitest";
 import { buildCreatedOrderBody } from "../../test/builders/bookings";
-import { FAKE_SUPPLIER, FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
+import { FAKE_CAPABILITIES, FAKE_SUPPLIER, FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
 import { CANCEL_CUTOFF_MS } from "../bookings/allowed-actions";
 import type { BookingRow } from "../bookings/bookings.repository";
 import { localDayOf, type ModeTicket } from "../bookings/cancellation-mode";
@@ -32,6 +36,7 @@ import {
   consoleActionsOf,
   consoleCancellationModeOf,
   consoleOrderOf,
+  consoleSourceRefusalOf,
   reviewClosureRefusalOf,
   toConsoleBooking,
   toConsoleBookingSummary,
@@ -73,6 +78,7 @@ function input(overrides: Partial<ConsoleActionsInput> = {}): ConsoleActionsInpu
     lastRefreshAt: null,
     now,
     can: () => true,
+    capabilities: FAKE_CAPABILITIES,
     ...overrides,
   };
 }
@@ -683,5 +689,46 @@ describe("toConsoleBooking supply members [OBE-148 AC1, AC2]", () => {
     const answer = toConsoleBooking(base(), input);
     expect(answer.id).toBe(booking.id);
     expect(answer).not.toHaveProperty("supplyId");
+  });
+});
+
+describe("consoleActionsOf: the capabilities of the booking's source (OBE-137)", () => {
+  it("offers a patch to a source that declares Update order only, and refuses it with no_amadeus_order otherwise", () => {
+    const without = consoleActionsOf(input({ capabilities: { ...FAKE_CAPABILITIES, updateOrder: false } }));
+
+    expect(consoleActionsOf(input()).canPatch).toBe(true);
+    expect([without.canPatch, without.reasons["canPatch"]]).toEqual([false, "no_amadeus_order"]);
+    // The other operations need a known source only.
+    expect([without.canIssue, without.canResync, without.canRetrieve]).toEqual([true, true, true]);
+  });
+
+  it("refuses the patch, issue, resync and retrieve of a booking whose supplier declares nothing", () => {
+    const actions = consoleActionsOf(input({ capabilities: null }));
+
+    for (const action of ["canPatch", "canIssue", "canResync", "canRetrieve"] as const) {
+      expect([action, actions[action], actions.reasons[action]]).toEqual([action, false, "no_amadeus_order"]);
+    }
+    // A cancellation keeps its own rule (cancellationMode): a missing declaration never refuses it.
+    expect(actions.canCancel).toBe(true);
+  });
+
+  it("gives the booking's own reasons first", () => {
+    const cancelled = consoleActionsOf(input({ status: "cancelled", capabilities: null }));
+
+    expect(cancelled.reasons["canPatch"]).not.toBe("no_amadeus_order");
+    expect(cancelled.reasons["canIssue"]).not.toBe("no_amadeus_order");
+  });
+
+  it("is the one rule the console operations ask before any call", () => {
+    expect(consoleSourceRefusalOf("patch", { ...FAKE_CAPABILITIES, updateOrder: false })).toBe(
+      "no_amadeus_order",
+    );
+    expect(consoleSourceRefusalOf("patch", FAKE_CAPABILITIES)).toBeUndefined();
+    for (const operation of ["patch", "issue", "resync", "retrieve"] as const) {
+      expect(consoleSourceRefusalOf(operation, null)).toBe("no_amadeus_order");
+    }
+    for (const operation of ["issue", "resync", "retrieve"] as const) {
+      expect(consoleSourceRefusalOf(operation, { ...FAKE_CAPABILITIES, updateOrder: false })).toBeUndefined();
+    }
   });
 });

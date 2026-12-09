@@ -18,6 +18,9 @@
 // engine").
 // 2026-12-08 (OBE-142): Check payable goes to the row's source only, with its observing hooks that see no snapshot,
 // payload or personal data, and the five outcomes of the adapter as they came ("Check payable through the engine").
+// 2026-12-09 (OBE-137): Update order, an optional member beyond the plan's table, goes to the row's source only, with
+// its observing hooks that see the order's references and the names of the changed elements only, and the five outcomes
+// of the adapter as they came ("Update order through the engine"); `hook-failure-never-blocks-servicing` covers it.
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -36,6 +39,7 @@ import {
   type SearchQuery,
   type ServiceRequestQuery,
   type SupplyAction,
+  type UpdateOrderQuery,
   type UpsellQuery,
 } from "../interface";
 import { SupplyRegistry, UnknownSupplierError, type SupplySource } from "../registry/supply-registry";
@@ -1043,7 +1047,8 @@ describe("the hooks' limits", () => {
     });
 
     it("accepts a handler at every other point of the table", () => {
-      expect(BINDABLE).toHaveLength(16);
+      // 16 points of the plan's table, and Update order's two (OBE-137).
+      expect(BINDABLE).toHaveLength(18);
       const { engine } = harness(BINDABLE.map(({ action, hook }) => failing(hook, action)));
       for (const { action, hook } of BINDABLE) {
         expect(engine.handlersAt(action, hook), `${action} ${hook}`).toHaveLength(1);
@@ -1061,6 +1066,7 @@ describe("money-hooks-cannot-mutate", () => {
     "readOrder",
     "cancelOrRelease",
     "serviceRequest",
+    "updateOrder",
   ];
 
   /** Handlers that try every change: write to the input, hand back another request, outcome or source. */
@@ -1289,7 +1295,7 @@ describe("hook-failure-never-blocks-servicing", () => {
   const SERVICING = SUPPLY_ACTIONS.filter((action) => ACTION_POLICIES[action].onHookFailure === "go_on");
   const SERVICING_POINTS = BINDABLE.filter(({ action }) => SERVICING.includes(action));
 
-  it("covers the six other actions, so that the two tests cover every action of plan §4.1", () => {
+  it("covers the six other actions, so that the two tests cover every action of plan §4.1 (and Update order)", () => {
     expect(SERVICING).toEqual([
       "findOrder",
       "checkPayable",
@@ -1297,11 +1303,13 @@ describe("hook-failure-never-blocks-servicing", () => {
       "readOrder",
       "cancelOrRelease",
       "serviceRequest",
+      // Beyond the plan's table (OBE-137): an optional member, observed.
+      "updateOrder",
     ]);
     expect([...new Set([...SERVICING, "search", "price", "createOrder"])].sort()).toEqual(
       [...SUPPLY_ACTIONS].sort(),
     );
-    expect(SERVICING_POINTS).toHaveLength(10);
+    expect(SERVICING_POINTS).toHaveLength(12);
   });
 
   it.each(SERVICING_POINTS)(
@@ -3409,5 +3417,173 @@ describe("notification-triggers-read-only [OBE-139]", () => {
     expect(side.readOrder).not.toHaveBeenCalled();
     expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
     expect(h.logger.warn).not.toHaveBeenCalled();
+  });
+});
+
+// ---- Update order through the engine (OBE-137) -----------------------------------------------------------------------
+
+describe("Update order through the engine [OBE-137]", () => {
+  const QUERY_UPDATE: UpdateOrderQuery = Object.freeze({
+    supplierOrderRef: "fake-order-7",
+    ownerOfficeId: "FAKE0001",
+    queuingOfficeId: "FAKE0001",
+    reference: "VXK7M2Q9",
+    snapshot: Object.freeze({ id: "fake-order-7", travelers: [{ name: TRAVELLER }] }),
+    segmentOfferRefs: ["fake-1"],
+    change: Object.freeze({
+      kind: "contacts_and_requests" as const,
+      contacts: [{ emailAddress: "traveller@example.com", phones: [] }],
+      specialRequests: { stored: {}, added: [{ text: "WHEELCHAIR", travelerIds: [] }] },
+    }),
+  }) as unknown as UpdateOrderQuery;
+  const updateContext = () => ({ ...fakeCallContext({ operation: "bookings.update" }), bookingId: "bkg_1" });
+
+  it("goes to the row's source only and answers each of the five outcomes of the adapter as it came", async () => {
+    const error = new AppError("SUPPLIER_REJECTED");
+    for (const step of [
+      { outcome: "applied" as const },
+      { outcome: "refused" as const, error },
+      { outcome: "version_conflict" as const, error },
+      { outcome: "not_sent" as const, error },
+      { outcome: "unknown" as const, error },
+    ]) {
+      const h = harness();
+      h.b.scriptUpdateOrder(step);
+      const context = updateContext();
+      const answer = await h.engine.updateOrder(context, { supplier: B }, QUERY_UPDATE);
+      expect(answer.outcome).toBe(step.outcome);
+      if (step.outcome !== "applied") {
+        expect(answer.outcome !== "applied" && answer.error).toBe(error);
+      }
+      expect(h.a.calls).toEqual([]);
+      expect(h.b.callsOf("updateOrder.update")).toEqual([
+        { action: "updateOrder.update", context, query: QUERY_UPDATE, outcome: step.outcome, aborted: false },
+      ]);
+    }
+  });
+
+  it("refuses a row without a known source before any hook and any call (unknown-source-refused)", async () => {
+    const seen = vi.fn();
+    const h = harness([
+      { name: "seen", hook: "pre-action", action: "updateOrder", run: seen },
+      { name: "seen", hook: "post-action", action: "updateOrder", run: seen },
+    ]);
+    for (const supplier of [null, undefined, "", "amadeus"]) {
+      await expect(h.engine.updateOrder(updateContext(), { supplier }, QUERY_UPDATE)).rejects.toBeInstanceOf(
+        UnknownSourceError,
+      );
+    }
+    expect(seen).not.toHaveBeenCalled();
+    expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+  });
+
+  it("refuses a source that declares no update, an adapter without the call, and an outcome outside the row's set", async () => {
+    const h = harness();
+    const undeclared = new FakeAdapter({ supplier: A, capabilities: { updateOrder: false } });
+    const bare = { supplier: A, capabilities: h.a.capabilities };
+    for (const adapter of [undeclared, bare]) {
+      const engine = new SupplyEngine(
+        { sources: () => Promise.resolve({ sources: [], notOn: [] }), adapter: () => adapter },
+        [],
+        { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+      );
+      await expect(engine.updateOrder(updateContext(), { supplier: A }, QUERY_UPDATE)).rejects.toThrow(
+        adapter === bare ? "has no update order call" : "declares no update of an order",
+      );
+    }
+    expect(undeclared.calls).toEqual([]);
+    for (const outcome of ["created", "issued", "order", undefined]) {
+      vi.spyOn(h.b.updateOrder, "update").mockResolvedValueOnce({ outcome } as never);
+      await expect(h.engine.updateOrder(updateContext(), { supplier: B }, QUERY_UPDATE)).rejects.toThrow(
+        "answered no updateOrder outcome",
+      );
+    }
+  });
+
+  it("lets its hooks observe the order's references and the changed elements' names only, read-only", async () => {
+    const inputs: unknown[] = [];
+    const h = harness([
+      {
+        name: "pre",
+        hook: "pre-action",
+        action: "updateOrder",
+        run: (input) => {
+          inputs.push(input);
+          return { refuse: new AppError("SERVICE_UNAVAILABLE") } as never;
+        },
+      },
+      {
+        name: "post",
+        hook: "post-action",
+        action: "updateOrder",
+        run: (input) => {
+          inputs.push(input);
+          return { outcome: "refused" } as never;
+        },
+      },
+    ]);
+    const answer = await h.engine.updateOrder(
+      updateContext(),
+      { supplier: B, supplyId: "sup_b" },
+      QUERY_UPDATE,
+    );
+    expect(answer.outcome).toBe("applied");
+    expect(h.b.callsOf("updateOrder.update")).toHaveLength(1);
+    const call = {
+      tenantId: "ten_fake",
+      environment: "test",
+      operation: "bookings.update",
+      requestId: "req_fake",
+    };
+    const request = {
+      supplierOrderRef: "fake-order-7",
+      ownerOfficeId: "FAKE0001",
+      queuingOfficeId: "FAKE0001",
+      reference: "VXK7M2Q9",
+      change: "contacts_and_requests",
+      elements: ["contacts", "remarks"],
+    };
+    const source = { supplier: B, supplyId: "sup_b" };
+    expect(inputs).toEqual([
+      { call, action: "updateOrder", source, request },
+      { call, action: "updateOrder", source, request, outcome: "applied" },
+    ]);
+    // No snapshot, contact, request text or traveller reaches a hook.
+    for (const word of ["snapshot", "traveller@example.com", "WHEELCHAIR", TRAVELLER]) {
+      expect(JSON.stringify(inputs)).not.toContain(word);
+    }
+    expect(inputs.every((input) => Object.isFrozen(input))).toBe(true);
+    expect(Object.isFrozen((inputs[0] as { request: unknown }).request)).toBe(true);
+  });
+
+  it("names the elements of an `elements` change, not their values", async () => {
+    const inputs: unknown[] = [];
+    const h = harness([
+      { name: "pre", hook: "pre-action", action: "updateOrder", run: (input) => void inputs.push(input) },
+    ]);
+    await h.engine.updateOrder(updateContext(), { supplier: B }, {
+      ...QUERY_UPDATE,
+      change: { kind: "elements", elements: { travelers: [{ name: TRAVELLER }], remarks: {} } },
+    } as unknown as UpdateOrderQuery);
+    expect(inputs).toEqual([
+      expect.objectContaining({
+        request: expect.objectContaining({ change: "elements", elements: ["travelers", "remarks"] }),
+      }),
+    ]);
+    expect(JSON.stringify(inputs)).not.toContain(TRAVELLER);
+  });
+
+  it("goes on when a hook fails (hook-failure-never-blocks-servicing), and writes supply.hook_failed", async () => {
+    for (const hook of ["pre-action", "post-action"] as const) {
+      const h = harness([failing(hook, "updateOrder")]);
+      h.b.scriptUpdateOrder({ outcome: "version_conflict" });
+      const answer = await h.engine.updateOrder(updateContext(), { supplier: B }, QUERY_UPDATE);
+      expect(answer.outcome, hook).toBe("version_conflict");
+      expect(h.b.callsOf("updateOrder.update")).toHaveLength(1);
+      expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ hook, action: "updateOrder", source: B, failure: "threw", closed: false }),
+        HOOK_FAILED_EVENT,
+      );
+    }
   });
 });

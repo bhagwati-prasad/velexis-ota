@@ -48,15 +48,39 @@
 // The answer is the booking in customer scope (CustomerBookingsService.get) with its new `ETag`. Only the booking row
 // is locked (the lock order of OADR-0003 point 11 starts with the checkout, which this does not touch); the event and
 // outbox rows' foreign-key locks come after it.
+//
+// Through the ingestion engine (2026-12-09, OBE-137; multi-supplier plan §4.1, plan key E3-14 "Contact change and
+// console booking actions through the engine"; ADR-0030 items 1 and 4, OADR-0019 items 2, 8 and 9). The PATCH above is
+// the engine's Update order (`SupplyEngine.updateOrder`, the adapter's `updateOrder` call), by the booking's source:
+//   - T1 also asks the declaration of the booking's source (`updateOrder`): a source that declares no change of an
+//     order, or a row without a known source, answers `409 BOOKING_NOT_MODIFIABLE` with `details.reason
+//     not_offered_by_airline` and the action, before any call; nothing is read or sent at the source.
+//   - The query is neutral (`UpdateOrderQuery`): the order's reference and offices, the booking's reference, the stored
+//     snapshot (opaque, the adapter's own copy), the segments' offer references, and the change, kind
+//     `contacts_and_requests`: the request's contacts as the contract gives them and the special requests to add with
+//     the stored remarks element they are added to. The adapter builds the PATCH body (for Amadeus
+//     supply/adapters/amadeus/update-order-request.ts, where the builders of the body moved with their unit tests:
+//     `amadeusContactsOf`, `patchRemarksOf` and `flightOfferRefsOf`), byte for byte the body of before.
+//   - The outcome replaces the client's errors: `applied` is recorded (its snapshot, already redacted by the adapter,
+//     with its dictionaries); `refused` answers `updateErrorOf` with the answer's field errors, of which those that
+//     point at `/contacts` become `422 CONTACT_DATA_INVALID`; `version_conflict` and `not_sent` answer their error;
+//     `unknown` (a timeout, a `5xx`, a cut connection, a `2xx` without an order) is followed by the resync, with the
+//     cause `resync_after_timeout` for a timeout and `resync_after_supplier_error` otherwise, then answered with its
+//     error. What the engine throws (a defect of the adapter) goes on as the client's defects did.
+//   - The service imports nothing from src/supply/adapters/ and no longer reads `createFailureKind`: the adapter
+//     classifies its own failures (update-order-call.ts `updateFailureOf`).
+// Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
+// the refusal's reason `not_offered_by_airline` for a source without the capability (and for a row without a known
+// source), its place in T1 after the allowed actions, the request's contacts kept in the contract's shape to compare and
+// project after a resync, and `updateErrorOf` with the answer's field errors.
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import type { Insertable, TenantDatabase } from "@velexis/db";
 import { AppError, isAppError, type FieldError, type OtaErrorCode } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import { AmadeusClient, type PatchFlightOrderRequest } from "../supply/adapters/amadeus/amadeus.client";
-import { bookingOrderOffice, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
-import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
+import { SupplyEngine, UnknownSourceError } from "../supply/engine";
+import type { UpdateOrderCallResult, UpdateOrderContext, UpdateOrderQuery } from "../supply/interface";
 import { ifMatchSatisfied } from "../checkout/checkout.mapper";
 import {
   contactErrors,
@@ -72,24 +96,16 @@ import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { allowedActionsOf, type ActionReason, type BookingAction } from "./allowed-actions";
-import { createFailureKind } from "./booking-orchestrator.service";
-import { VELEXIS_REMARK_PREFIX, velexisRemarkText } from "./booking-reference";
 import { BookingUpdatedEmails } from "./booking-updated-emails";
-import {
-  BookingsRepository,
-  type BookingChildren,
-  type BookingContactRow,
-  type BookingRemarkRow,
-} from "./bookings.repository";
+import { BookingsRepository, type BookingContactRow, type BookingRemarkRow } from "./bookings.repository";
 import { CustomerBookingsService } from "./customer-bookings.service";
 import { eventActorOf, OrderRecorder, type Booking } from "./order-recorder";
-import { SPECIAL_REQUEST_SUBTYPE, VELEXIS_REMARK_SUBTYPE } from "./order-request.builder";
+import { SPECIAL_REQUEST_SUBTYPE } from "./order-request.builder";
 import { velexisSourceOf, type SourcedBooking } from "./record-locators";
 import { supplierOrderColumnsOf, supplierOrderRefOf } from "./supplier-order";
 
 type Schemas = components["schemas"];
 export type BookingUpdateRequest = Schemas["BookingUpdateRequest"];
-type ContactInput = Schemas["ContactInput"];
 type RemarkInput = Schemas["RemarkInput"];
 type Db = TenantDatabase;
 type JsonObject = Record<string, unknown>;
@@ -205,36 +221,6 @@ export function remarkInputErrors(
     .slice(0, MAX_FIELD_ERRORS);
 }
 
-/**
- * True when a failed PATCH may have been applied (OADR-0003 points 7 and 9): a timeout, or any other answer once the
- * request may have reached Amadeus that does not prove a refusal (an Amadeus `5xx`, a cut connection, an answer that
- * cannot be read; `createFailureKind` of Flight Create Orders). A `4xx` refusal (2552 included) and an error raised
- * before the request left the backend changed nothing.
- */
-export function patchOutcomeUnknown(error: unknown): boolean {
-  return (isAppError(error) && error.code === "SUPPLIER_TIMEOUT") || createFailureKind(error) === "unknown";
-}
-
-/** The Amadeus contacts of a request's contacts: the fields the specification declares, without the OTA's `isPrimary`. */
-export function amadeusContactsOf(contacts: readonly ContactInput[]): JsonObject[] {
-  return contacts.map((contact) => {
-    const entry: JsonObject = { purpose: contact.purpose ?? "STANDARD" };
-    for (const field of [
-      "addresseeName",
-      "companyName",
-      "emailAddress",
-      "phones",
-      "address",
-      "language",
-    ] as const) {
-      if (contact[field] !== undefined) {
-        entry[field] = structuredClone(contact[field]);
-      }
-    }
-    return entry;
-  });
-}
-
 /** A special request to add: upper-cased as Amadeus stores it, with its distinct travellers. */
 export interface NewRemark {
   readonly text: string;
@@ -291,47 +277,6 @@ export function newRemarksOf(stored: JsonObject, sent: readonly RemarkInput[]): 
     }
   }
   return added;
-}
-
-/** True for the `VELEXIS <reference>` back-office remark of an Amadeus `remarks.general` entry. */
-const isVelexisRemark = (remark: JsonObject): boolean =>
-  remark["subType"] === VELEXIS_REMARK_SUBTYPE &&
-  (text(remark["text"]) ?? "").startsWith(`${VELEXIS_REMARK_PREFIX} `);
-
-/**
- * The `remarks` element of the PATCH: the stored general remarks, the new special requests and the stored airline
- * remarks; the `VELEXIS <reference>` remark is added back when the stored element lost it.
- */
-export function patchRemarksOf(
-  stored: JsonObject,
-  added: readonly NewRemark[],
-  reference: string,
-): JsonObject {
-  const general = records(stored["general"]).map((remark) => ({ ...remark }));
-  general.push(
-    ...added.map((remark) => ({
-      subType: SPECIAL_REQUEST_SUBTYPE,
-      text: remark.text,
-      ...(remark.travelerIds.length > 0 ? { travelerIds: [...remark.travelerIds] } : {}),
-    })),
-  );
-  if (!general.some(isVelexisRemark)) {
-    general.push({ subType: VELEXIS_REMARK_SUBTYPE, text: velexisRemarkText(reference) });
-  }
-  const airline = records(stored["airline"]).map((remark) => ({ ...remark }));
-  return { general, ...(airline.length > 0 ? { airline } : {}) };
-}
-
-/** The order's flight offers named by id only: the snapshot's, else the booking's segments' (`"1"` when none). */
-export function flightOfferRefsOf(snapshot: unknown, segments: BookingChildren["segments"]): JsonObject[] {
-  const fromSnapshot = isRecord(snapshot)
-    ? records(snapshot["flightOffers"]).flatMap((offer) => text(offer["id"]) ?? [])
-    : [];
-  const ids =
-    fromSnapshot.length > 0
-      ? fromSnapshot
-      : [...new Set(segments.map((segment) => segment.amadeusFlightOfferId))];
-  return (ids.length > 0 ? ids : ["1"]).map((id) => ({ type: "flight-offer", id }));
 }
 
 /** A contact as `booking_contacts` stores it (without its id and times). */
@@ -479,35 +424,24 @@ export function snapshotAfter(
   return redactPayload(snapshot);
 }
 
-/** The OTA path of an Amadeus pointer into the contacts of a request (`/data/contacts/0/emailAddress`), or none. */
-function contactPath(pointer: unknown): string | undefined {
-  if (typeof pointer !== "string") {
-    return undefined;
-  }
-  const match = /^\/data(\/contacts(?:\/.*)?)$/.exec(pointer.replace(/\[(\d+)\]/g, "/$1"));
-  return match?.[1];
-}
+/** True for the path of a field error that points into the request's contacts (`/contacts/0/emailAddress`). */
+const isContactPath = (path: string): boolean => /^\/contacts(?:\/.*)?$/.test(path);
 
 /**
- * The answer of a failed PATCH (see the file header): Amadeus's refusal of the contacts becomes
- * `422 CONTACT_DATA_INVALID` with one field error per issue pointing at them; the codes bookings.update documents pass;
- * any other becomes `502 SUPPLIER_ERROR`.
+ * The answer of a failed PATCH (see the file header): the source's refusal of the contacts (`fieldErrors` of a
+ * `refused` outcome, as paths of the change, OBE-137) becomes `422 CONTACT_DATA_INVALID` with the field errors that
+ * point at them; the codes bookings.update documents pass; any other becomes `502 SUPPLIER_ERROR`.
  */
-export function updateErrorOf(error: unknown): unknown {
+export function updateErrorOf(error: unknown, fieldErrors: readonly FieldError[] = []): unknown {
   if (!isAppError(error)) {
     return error;
   }
-  if (error.code === "SUPPLIER_REJECTED" && error.cause instanceof AmadeusCallError) {
-    const fieldErrors = error.cause.issues.flatMap((issue): FieldError[] => {
-      const path = contactPath(issue.source?.pointer);
-      return path === undefined
-        ? []
-        : [{ path, code: "invalid", ...(issue.title === undefined ? {} : { message: issue.title }) }];
-    });
-    if (fieldErrors.length > 0) {
+  if (error.code === "SUPPLIER_REJECTED") {
+    const contacts = fieldErrors.filter((entry) => isContactPath(entry.path));
+    if (contacts.length > 0) {
       return new AppError("CONTACT_DATA_INVALID", {
         message: "The airline did not accept the contact details.",
-        fieldErrors: fieldErrors.slice(0, MAX_FIELD_ERRORS),
+        fieldErrors: contacts.slice(0, MAX_FIELD_ERRORS).map((entry) => ({ ...entry })),
         ...(error.supplier === undefined ? {} : { supplier: error.supplier }),
         cause: error,
       });
@@ -583,16 +517,20 @@ export class BookingChangesRepository {
 
 // ---- The service ----------------------------------------------------------------------------------------------------
 
+/** A signal nothing aborts: the engine gives Update order no deadline of its own (OBE-137; the client's timeout). */
+const NO_DEADLINE: AbortSignal = new AbortController().signal;
+
 /** What T1 read and built. */
 interface PreparedUpdate {
   readonly bookingId: string;
-  readonly orderId: string;
-  readonly office: string | null;
   /** The booking's `version` at T1. */
   readonly version: number;
-  /** The Flight Order Management PATCH `data`. */
-  readonly data: JsonObject;
-  /** The Amadeus contacts sent, or `undefined` when the request has none. */
+  /** The query of Update order (OBE-137): the order, and the change the adapter builds the request of. */
+  readonly query: UpdateOrderQuery;
+  /**
+   * The contacts sent, as the request gave them (the contract's ContactInput), or `undefined` when the request has
+   * none: what an order read back is compared with (`contactsMatch`) and what a PATCH answer without contacts records.
+   */
   readonly contacts: JsonObject[] | undefined;
   /** The e-mail of the request's primary contact. */
   readonly primaryEmail: string | null;
@@ -649,7 +587,7 @@ export class BookingChangesService {
     private readonly repository: BookingChangesRepository,
     private readonly recorder: OrderRecorder,
     private readonly customerBookings: CustomerBookingsService,
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     private readonly emails: BookingUpdatedEmails,
     private readonly tenants: TenantContext,
     private readonly access: BookingAccessContext,
@@ -676,41 +614,53 @@ export class BookingChangesService {
       ...found,
       velexisSource: await velexisSourceOf(this.platform, tenant.tenantId, found.source),
     };
-    let reply;
-    try {
-      reply = await this.amadeus.patchFlightOrder(this.callContext(tenant, bookingId, prepared.office), {
-        flightOrderId: prepared.orderId,
-        // Built from the validated request and the stored order (see prepare), as JSON.
-        body: { data: prepared.data } as unknown as PatchFlightOrderRequest["body"],
-      });
-    } catch (error) {
-      if (patchOutcomeUnknown(error)) {
-        // The change may have been applied at Amadeus: read the order back before answering.
-        await this.resyncAfterUnknownOutcome(
-          tenant,
-          prepared,
-          isAppError(error) && error.code === "SUPPLIER_TIMEOUT"
-            ? "resync_after_timeout"
-            : "resync_after_supplier_error",
-        );
-      }
-      throw updateErrorOf(error);
+    // Update order through the engine, by the booking's source (OBE-137), with no transaction open.
+    const answer: UpdateOrderCallResult = await this.engine.updateOrder(
+      this.callContext(tenant, bookingId),
+      prepared.source,
+      prepared.query,
+    );
+    if (answer.outcome === "unknown") {
+      // The change may have been applied at the source (a timeout, a 5xx, a cut connection, a 2xx without an order):
+      // read the order back before answering.
+      await this.resyncAfterUnknownOutcome(
+        tenant,
+        prepared,
+        answer.unreadable !== true && answer.error.code === "SUPPLIER_TIMEOUT"
+          ? "resync_after_timeout"
+          : "resync_after_supplier_error",
+      );
+      throw updateErrorOf(answer.error);
     }
-    const replyBody: unknown = reply.body;
-    const replyData = isRecord(replyBody) && isRecord(replyBody["data"]) ? replyBody["data"] : undefined;
-    if (replyData === undefined) {
-      // A 2xx without an order: the change happened, what Amadeus holds is unknown here.
-      await this.resyncAfterUnknownOutcome(tenant, prepared, "resync_after_supplier_error");
-      throw new AppError("SUPPLIER_ERROR");
+    if (answer.outcome === "refused") {
+      throw updateErrorOf(answer.error, answer.fieldErrors);
+    }
+    if (answer.outcome !== "applied") {
+      throw updateErrorOf(answer.error);
     }
     await this.tx.run((trx) =>
       this.record(trx, tenant, prepared, "patched", {
-        data: replyData,
-        dictionaries: isRecord(replyBody) ? replyBody["dictionaries"] : undefined,
-        supplierRequestId: reply.call.supplierRequestId,
+        data: answer.order.snapshot,
+        dictionaries: answer.order.dictionaries,
+        supplierRequestId: answer.call.supplierRequestId,
       }),
     );
     return await this.customerBookings.get(bookingId, { refresh: false });
+  }
+
+  /**
+   * Whether the booking's source declares a change of an order (OBE-137; capabilities.ts `updateOrder`), read through
+   * the engine by the row's supplier and supply id; false for a row without a known source.
+   */
+  private updatable(booking: Pick<SourcedBooking, "supplier" | "supplyId">): boolean {
+    try {
+      return this.engine.capabilitiesOf(booking).updateOrder === true;
+    } catch (error) {
+      if (error instanceof UnknownSourceError) {
+        return false;
+      }
+      throw error;
+    }
   }
 
   /**
@@ -762,12 +712,11 @@ export class BookingChangesService {
     if (orderId === null) {
       throw notModifiable(wanted[0] ?? "canModifyContacts", "pending");
     }
+    // OBE-137: the booking's source must declare a change of an order, asked before anything is sent.
+    if (!this.updatable({ supplier: booking.supplier, supplyId: booking.supplyId ?? null })) {
+      throw notModifiable(wanted[0] ?? "canModifyContacts", "not_offered_by_airline");
+    }
     const snapshot = details.orderSnapshot;
-    const data: JsonObject = {
-      type: "flight-order",
-      id: orderId,
-      flightOffers: flightOfferRefsOf(snapshot, children.segments),
-    };
     let contacts: JsonObject[] | undefined;
     let primaryEmail: string | null = null;
     if (body.contacts !== undefined) {
@@ -783,10 +732,10 @@ export class BookingChangesService {
         });
       }
       primaryEmail = body.contacts[primaryIndexOf(body.contacts)]?.emailAddress ?? null;
-      contacts = amadeusContactsOf(body.contacts);
-      data["contacts"] = contacts;
+      contacts = body.contacts.map((contact) => structuredClone(contact) as JsonObject);
     }
     let remarks: NewRemark[] = [];
+    let stored: JsonObject = {};
     if (body.remarks !== undefined) {
       const errors = remarkInputErrors(
         body.remarks,
@@ -795,21 +744,28 @@ export class BookingChangesService {
       if (errors.length > 0) {
         throw new AppError("VALIDATION_FAILED", { fieldErrors: errors });
       }
-      const stored = storedRemarksOf(snapshot, children.remarks);
+      stored = storedRemarksOf(snapshot, children.remarks);
       remarks = newRemarksOf(stored, body.remarks);
-      if (remarks.length > 0) {
-        data["remarks"] = patchRemarksOf(stored, remarks, booking.reference);
-      }
     }
     if (contacts === undefined && remarks.length === 0) {
       return undefined;
     }
     return {
       bookingId,
-      orderId,
-      office: bookingOrderOffice(booking),
       version: booking.version,
-      data,
+      query: {
+        supplierOrderRef: orderId,
+        ownerOfficeId: booking.ownerOfficeId,
+        queuingOfficeId: booking.queuingOfficeId,
+        reference: booking.reference,
+        snapshot,
+        segmentOfferRefs: children.segments.map((segment) => segment.amadeusFlightOfferId),
+        change: {
+          kind: "contacts_and_requests",
+          ...(body.contacts === undefined ? {} : { contacts: body.contacts }),
+          ...(remarks.length > 0 ? { specialRequests: { stored, added: remarks } } : {}),
+        },
+      },
       contacts,
       primaryEmail,
       remarks,
@@ -1007,14 +963,15 @@ export class BookingChangesService {
     return true;
   }
 
-  private callContext(tenant: RequestTenant, bookingId: string, office: string | null): AmadeusCallContext {
+  /** The context of Update order: the call's ids and the booking; no deadline of the engine's own (OBE-137). */
+  private callContext(tenant: RequestTenant, bookingId: string): UpdateOrderContext {
     return {
       tenantId: tenant.tenantId,
       environment: tenant.environment,
       operation: UPDATE_OPERATION,
       requestId: this.tenants.requestId() ?? tenant.requestId,
       bookingId,
-      ...(office === null ? {} : { orderOffice: office }),
+      signal: NO_DEADLINE,
     };
   }
 }

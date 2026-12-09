@@ -101,6 +101,26 @@ describe("the Amadeus Request ticketing call [OBE-132]", () => {
     expect(issueFlightOrder.mock.calls[2]?.[0]).not.toHaveProperty("orderOffice");
   });
 
+  it("sends the forms of payment the query carries instead of the default, as given (OBE-137)", async () => {
+    const { call, issueFlightOrder } = harness(() =>
+      Promise.resolve({ body: buildCreatedOrderBody({ tickets: "full" }), call: CALL }),
+    );
+    const formsOfPayment = [
+      { other: { method: "CASH", flightOfferIds: ["1"] } },
+      { b2bWallet: { cardId: "w-1", flightOfferIds: ["2"] } },
+    ];
+
+    await call.request(CONTEXT, { ...QUERY, formsOfPayment });
+
+    expect(issueFlightOrder.mock.calls[0]?.[1]).toEqual({
+      flightOrderId: QUERY.supplierOrderRef,
+      body: { data: { formOfPayments: formsOfPayment } },
+    });
+    // A copy: the request never shares the caller's objects.
+    const sent = issueFlightOrder.mock.calls[0]?.[1] as { body: { data: { formOfPayments: unknown[] } } };
+    expect(sent.body.data.formOfPayments[0]).not.toBe(formsOfPayment[0]);
+  });
+
   it("answers issued with the neutral order of the answer, its tickets and the call record of the request", async () => {
     for (const tickets of ["full", "partial"] as const) {
       const body = buildCreatedOrderBody({ tickets, travelerIds: ["1", "2"] });

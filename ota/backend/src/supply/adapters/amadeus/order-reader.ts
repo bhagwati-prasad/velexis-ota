@@ -262,9 +262,10 @@ export function deadlineLocalOf(
 
 /**
  * Forms of identification with their numbers cut to the last 4 characters, after the shared redactor: this file's
- * copy of bookings/identifications.ts `maskedIdentifications` (order-reader.test.ts compares the two).
+ * copy of bookings/identifications.ts `maskedIdentifications` (order-reader.test.ts compares the two). Exported since
+ * OBE-137 for the call log's copy of a console change (update-order-call.ts `keptOrderCopyOf`).
  */
-function maskedIdentifications(value: unknown): JsonObject[] {
+export function maskedIdentifications(value: unknown): JsonObject[] {
   return records(redactPayload(value)).map((entry) => {
     const number = entry["number"];
     return typeof number === "string" ? { ...entry, number: number.slice(-4) } : entry;

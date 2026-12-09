@@ -237,7 +237,7 @@ describe("the Amadeus Create order call [OBE-128]", () => {
     }
   });
 
-  it("throws any other error of the client: a defect", async () => {
+  it("answers any other error of the client not_sent with INTERNAL_ERROR: nothing reached Amadeus (OBE-218)", async () => {
     const defect = new TypeError("not an AppError");
     const { call } = harness(() => Promise.reject(defect));
 

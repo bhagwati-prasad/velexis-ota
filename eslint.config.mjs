@@ -144,8 +144,6 @@ const importExpressionsOf = (/** @type {string} */ specifier, /** @type {string}
  * @type {ReadonlyArray<{readonly file: string, readonly removedBy: readonly string[]}>}
  */
 export const ADAPTER_IMPORT_LIST = Object.freeze([
-  // OBE-137's acceptance: the contact change and the console booking actions go through the engine.
-  { file: "src/bookings/booking-changes.service.ts", removedBy: ["OBE-137"] },
   // Create order (OBE-128), the price with extras (OBE-130) and the issue step (OBE-132) each take some of the
   // orchestrator's call lines away; no block names the task that takes the last import away.
   { file: "src/bookings/booking-orchestrator.service.ts", removedBy: ["OBE-128", "OBE-130", "OBE-132"] },
@@ -162,7 +160,6 @@ export const ADAPTER_IMPORT_LIST = Object.freeze([
   { file: "src/checkout/checkout.module.ts", removedBy: ["OBE-141"] },
   // The `amadeus:ping` command, a type import and a lazy import.
   { file: "src/cli.ts", removedBy: ["OBE-141"] },
-  { file: "src/console/console-booking-actions.service.ts", removedBy: ["OBE-137"] },
   { file: "src/console/console.module.ts", removedBy: ["OBE-141"] },
   { file: "src/jobs/jobs.module.ts", removedBy: ["OBE-141"] },
   { file: "src/payments/payments.module.ts", removedBy: ["OBE-141"] },

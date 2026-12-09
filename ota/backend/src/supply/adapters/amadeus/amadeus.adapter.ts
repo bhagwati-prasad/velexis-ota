@@ -56,6 +56,9 @@
 //   paymentMethods.airlineCard true             checkout.completeWithAirlineCard sends the card in Flight Create Orders
 //                                               (`sendWithAirlineCard`, create-order-call.ts; OBE-051, since OBE-128
 //                                               through the engine)
+//   updateOrder               true              bookings.update and console.bookings.patch change the order with
+//                                               Flight Order Management PATCH (`patchFlightOrder`; update-order-call.ts,
+//                                               since OBE-137 through the engine)
 //
 // Staff's console.bookings.patch passes Amadeus order elements, extras included, to Flight Order Management PATCH; it
 // is a console booking action, which the plan's E3-14 moves through the engine, not the extras step of the flow, so it
@@ -256,6 +259,19 @@
 // (`sendWithAirlineCard`) reads; the extension stays outside the common interface. checkout.completeWithAirlineCard asks
 // the row before the claim. Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where
 // the owner may change it: the values `collected: true` and `airlineCard: true` with the code behind them.
+//
+// Update order (OBE-137; plan key E3-14, "Contact change and console booking actions through the engine"). The
+// declaration gains the row `updateOrder`, true: bookings.update changes the order's contacts and special requests and
+// console.bookings.patch its travellers, contacts, remarks and the other elements staff send, each through one Flight
+// Order Management PATCH (bookings/booking-changes.service.ts, console/console-booking-actions.service.ts). The adapter
+// gets its Update order call, `AmadeusUpdateOrderCall` of update-order-call.ts, on its one constructor parameter, the
+// client; the engine (src/supply/engine/) calls it for both, and no business module calls the client for them. The PATCH
+// body is built by the adapter's pure step (update-order-request.ts, the builders of bookings.update moved there with
+// their unit tests), byte for byte the body of before, and each failure is classified as update-order-call.ts says.
+// The console's other order calls go through the engine too: its retrieve and the reads around its issue through Read
+// order (the retrieve with `verbatim`, read-order-call.ts), its issue through Request ticketing with the forms of payment
+// staff give (request-ticketing-call.ts). Proposed (lead), made after the owner's go for wave 83 and named in the wave's
+// report, where the owner may change it: `updateOrder: true` with the code behind it, and the member `updateOrder`.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";
@@ -271,6 +287,7 @@ import { AmadeusRequestTicketingCall } from "./request-ticketing-call";
 import { AmadeusSearchCall } from "./search-call";
 import type { AmadeusSearchRequest } from "./search-request";
 import { AMADEUS_SUPPLIER } from "./supplier";
+import { AmadeusUpdateOrderCall } from "./update-order-call";
 import { AmadeusUpsellCall } from "./upsell-call";
 import type { AmadeusUpsellRequest } from "./upsell-request";
 
@@ -287,12 +304,13 @@ export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
   upsell: true,
   cardFeeQuote: true,
   paymentMethods: Object.freeze({ collected: true, airlineCard: true }),
+  updateOrder: true,
 });
 
 /**
  * The Amadeus adapter: its declaration, its search call, its price call, its Create order call, its Check payable call,
  * its Request ticketing call, its Read order call, its upsell call, its Cancel or release call, its Find order call,
- * its extras call and its card-fee quote call (see the file header).
+ * its extras call, its card-fee quote call and its Update order call (see the file header).
  */
 @Injectable()
 export class AmadeusAdapter implements Pick<
@@ -310,6 +328,7 @@ export class AmadeusAdapter implements Pick<
   | "findOrder"
   | "extras"
   | "cardFeeQuote"
+  | "updateOrder"
 > {
   readonly supplier = AMADEUS_SUPPLIER;
   readonly capabilities = AMADEUS_CAPABILITIES;
@@ -324,6 +343,7 @@ export class AmadeusAdapter implements Pick<
   readonly findOrder: AmadeusFindOrderCall;
   readonly extras: AmadeusExtrasCall;
   readonly cardFeeQuote: AmadeusCardFeeCall;
+  readonly updateOrder: AmadeusUpdateOrderCall;
 
   constructor(private readonly client: AmadeusClient) {
     this.search = new AmadeusSearchCall(this.client);
@@ -337,5 +357,6 @@ export class AmadeusAdapter implements Pick<
     this.findOrder = new AmadeusFindOrderCall(this.client);
     this.extras = new AmadeusExtrasCall(this.client, this.price);
     this.cardFeeQuote = new AmadeusCardFeeCall(this.client);
+    this.updateOrder = new AmadeusUpdateOrderCall(this.client);
   }
 }

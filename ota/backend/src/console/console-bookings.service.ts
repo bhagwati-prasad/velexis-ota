@@ -60,7 +60,7 @@ import { Clock } from "../common/clock";
 import { FALLBACK_TIME_ZONE } from "../common/time-zones";
 import { PaymentsRepository } from "../payments/payments.repository";
 import { toPayment } from "../payments/payments.service";
-import type { ServicingCapability } from "../supply/interface";
+import type { ServicingCapability, SupplierCapabilities } from "../supply/interface";
 import { SupplyRegistry, UnknownSupplierError } from "../supply/registry/supply-registry";
 import { CallerContext } from "../tenancy/caller-resolver";
 import { TenantContext } from "../tenancy/tenant-context";
@@ -384,6 +384,8 @@ export class ConsoleBookingsService {
           reconcileOutcome: details.reconcileOutcome,
           now,
           can: (permission) => this.can(permission),
+          // OBE-137: the capabilities of the booking's source, which the actions that reach it follow.
+          capabilities: this.capabilitiesOf(booking.supplier),
         }),
         // The API's own clock for a same-day void (lead decision (2a) of 2026-10-30): the OTA admin shows this.
         cancellationMode: consoleCancellationModeOf({
@@ -408,6 +410,21 @@ export class ConsoleBookingsService {
   private servicingOf(supplier: string): ServicingCapability | null {
     try {
       return this.registry.capabilities({ supplier }).servicing;
+    } catch (error) {
+      if (error instanceof UnknownSupplierError) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The declaration of the booking's source (OBE-137): the registry's capabilities of the booking's `supplier`, `null` for
+   * a supplier the registry does not know, as `servicingOf` reads its servicing row.
+   */
+  private capabilitiesOf(supplier: string): SupplierCapabilities | null {
+    try {
+      return this.registry.capabilities({ supplier });
     } catch (error) {
       if (error instanceof UnknownSupplierError) {
         return null;

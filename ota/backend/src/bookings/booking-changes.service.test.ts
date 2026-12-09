@@ -4,14 +4,28 @@
 // fakes (what is checked before Amadeus is called, what a refusal or a timeout leaves, what a PATCH that answered
 // records). The use case against PostgreSQL, Redis, the Amadeus stub and Mailpit is in
 // test/integration/bookings/update.int.test.ts.
+//
+// OBE-137: the PATCH goes through the ingestion engine's Update order. The service over fakes runs on an engine whose
+// Amadeus source is the real adapter over a fake client, so every assertion on what Amadeus is sent stays as it was; the
+// builders of the body (`amadeusContactsOf`, `patchRemarksOf`, `flightOfferRefsOf`) moved into the adapter with their
+// tests (supply/adapters/amadeus/update-order-request.test.ts), as did the classification of a failed PATCH
+// (`patchOutcomeUnknown`, now update-order-call.test.ts `updateFailureOf`). "Update order with the fake source" runs the
+// service on the fake adapter of test/supply/fake-adapter.ts: each outcome of the change, and the refusal of a source
+// that declares no change of an order.
 import type { ConfigService } from "@nestjs/config";
 import type { components } from "@velexis/api-types";
 import type { TenantSchema } from "@velexis/db";
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
+import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
 import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import { mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
+import { updateFieldErrorsOf } from "../supply/adapters/amadeus/update-order-call";
+import { amadeusContactsOf } from "../supply/adapters/amadeus/update-order-request";
+import { SupplyEngine } from "../supply/engine";
+import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
+import { FakeAdapter } from "../../test/supply/fake-adapter";
 import type { BookingAccessContext } from "../common/auth/booking-access.guard";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
@@ -19,17 +33,13 @@ import type { OutboxService } from "../notifications/outbox.service";
 import type { RequestTenant, TenantContext } from "../tenancy/tenant-context";
 import type { TenantTx } from "../tenancy/tenant-tx";
 import {
-  amadeusContactsOf,
   BookingChangesService,
   contactRequirementOf,
   contactsMatch,
   contactValuesOf,
   CONTACTS_UPDATED_EVENT,
-  flightOfferRefsOf,
   newRemarksOf,
   orderHasRemark,
-  patchOutcomeUnknown,
-  patchRemarksOf,
   refuseTravelerChanges,
   remarkInputErrors,
   snapshotAfter,
@@ -44,7 +54,6 @@ import type {
   BookingChildren,
   BookingRemarkRow,
   BookingRow,
-  BookingSegmentRow,
   BookingsRepository,
 } from "./bookings.repository";
 import type { CustomerBookingsService } from "./customer-bookings.service";
@@ -157,18 +166,6 @@ describe("the request rules", () => {
       ),
     ).toEqual([{ path: "/remarks/1/text", code: "minLength", message: "Enter the text of the request." }]);
   });
-
-  it("sends each contact with the fields Amadeus knows, STANDARD by default and without the OTA's isPrimary", () => {
-    expect(
-      amadeusContactsOf([
-        { isPrimary: true, emailAddress: "new@example.com", language: "sv" },
-        { purpose: "INVOICE", companyName: "ACME AB", address: { countryCode: "SE", cityName: "Stockholm" } },
-      ]),
-    ).toEqual([
-      { purpose: "STANDARD", emailAddress: "new@example.com", language: "sv" },
-      { purpose: "INVOICE", companyName: "ACME AB", address: { countryCode: "SE", cityName: "Stockholm" } },
-    ]);
-  });
 });
 
 describe("the remarks of the PATCH", () => {
@@ -194,21 +191,6 @@ describe("the remarks of the PATCH", () => {
     ]);
   });
 
-  it("resends the stored general and airline remarks with the new ones, and the Velexis remark when it was lost", () => {
-    const added = [{ text: "WHEELCHAIR AT ARRIVAL", travelerIds: [] }];
-    expect(patchRemarksOf(stored, added, "VXK7M2Q9")).toEqual({
-      general: [...stored.general, { subType: "GENERAL_MISCELLANEOUS", text: "WHEELCHAIR AT ARRIVAL" }],
-      airline: stored.airline,
-    });
-    expect(patchRemarksOf({ general: [stored.general[0]] }, added, "VXK7M2Q9")).toEqual({
-      general: [
-        stored.general[0],
-        { subType: "GENERAL_MISCELLANEOUS", text: "WHEELCHAIR AT ARRIVAL" },
-        { subType: "BACKOFFICE", text: "VELEXIS VXK7M2Q9" },
-      ],
-    });
-  });
-
   it("reads the stored remarks from the snapshot, else from the booking's general remark rows", () => {
     expect(storedRemarksOf({ remarks: stored }, [])).toBe(stored);
     expect(
@@ -224,20 +206,6 @@ describe("the remarks of the PATCH", () => {
     expect(orderHasRemark(stored, { text: "VEGETARIAN MEAL PLEASE", travelerIds: ["1"] })).toBe(true);
     expect(orderHasRemark(stored, { text: "VEGETARIAN MEAL PLEASE", travelerIds: ["2"] })).toBe(false);
     expect(orderHasRemark(undefined, { text: "VEGETARIAN MEAL PLEASE", travelerIds: ["1"] })).toBe(false);
-  });
-
-  it("names the order's flight offers by id: the snapshot's, else the segments'", () => {
-    expect(flightOfferRefsOf({ flightOffers: [{ id: "2" }, { id: "3" }] }, [])).toEqual([
-      { type: "flight-offer", id: "2" },
-      { type: "flight-offer", id: "3" },
-    ]);
-    expect(
-      flightOfferRefsOf({}, [
-        { amadeusFlightOfferId: "4" },
-        { amadeusFlightOfferId: "4" },
-      ] as BookingSegmentRow[]),
-    ).toEqual([{ type: "flight-offer", id: "4" }]);
-    expect(flightOfferRefsOf(undefined, [])).toEqual([{ type: "flight-offer", id: "1" }]);
   });
 });
 
@@ -311,48 +279,35 @@ describe("the answer of a failed PATCH", () => {
   });
 
   it("answers a refusal pointing at the contacts as 422 CONTACT_DATA_INVALID, and other undocumented codes as 502", () => {
-    const refused = updateErrorOf(
-      amadeus(400, [
-        {
-          status: 400,
-          code: 4926,
-          title: "INVALID DATA RECEIVED",
-          source: { pointer: "/data/contacts[0]/phones[0]/number" },
-        },
-      ]),
-    ) as AppError;
+    // OBE-137: the adapter reads the issues' pointers into the refusal's field errors (`updateFieldErrorsOf`).
+    const rejected = amadeus(400, [
+      {
+        status: 400,
+        code: 4926,
+        title: "INVALID DATA RECEIVED",
+        source: { pointer: "/data/contacts[0]/phones[0]/number" },
+      },
+    ]);
+    const refused = updateErrorOf(rejected, updateFieldErrorsOf(rejected)) as AppError;
     expect([refused.code, refused.fieldErrors]).toEqual([
       "CONTACT_DATA_INVALID",
       [{ path: "/contacts/0/phones/0/number", code: "invalid", message: "INVALID DATA RECEIVED" }],
     ]);
-    const other = updateErrorOf(amadeus(400, [{ status: 400, code: 4926, title: "INVALID DATA RECEIVED" }]));
+    const unpointed = amadeus(400, [{ status: 400, code: 4926, title: "INVALID DATA RECEIVED" }]);
+    const other = updateErrorOf(unpointed, updateFieldErrorsOf(unpointed));
     expect((other as AppError).code).toBe("SUPPLIER_ERROR");
+    // A refusal pointing at another element of the change is no contact error.
+    expect(
+      (
+        updateErrorOf(new AppError("SUPPLIER_REJECTED"), [
+          { path: "/remarks/general/0/text", code: "invalid" },
+          { path: "/contactsOther", code: "invalid" },
+        ]) as AppError
+      ).code,
+    ).toBe("SUPPLIER_ERROR");
     expect((updateErrorOf(new AppError("OFFICE_NOT_ALLOWED")) as AppError).code).toBe("SUPPLIER_ERROR");
     const bug = new Error("not an AppError");
     expect(updateErrorOf(bug)).toBe(bug);
-  });
-
-  it("counts a timeout, an Amadeus 5xx and a cut connection as unknown outcomes, never a refusal or an unsent request", () => {
-    expect(patchOutcomeUnknown(new AppError("SUPPLIER_TIMEOUT"))).toBe(true);
-    expect(patchOutcomeUnknown(mapAmadeusError("patchFlightOrder", { kind: "timeout" }))).toBe(true);
-    expect(patchOutcomeUnknown(amadeus(500, [{ status: 500, code: 141, title: "SYSTEM ERROR" }]))).toBe(true);
-    expect(patchOutcomeUnknown(amadeus(503, []))).toBe(true);
-    expect(
-      patchOutcomeUnknown(mapAmadeusError("patchFlightOrder", { kind: "network", code: "ECONNRESET" })),
-    ).toBe(true);
-
-    expect(
-      patchOutcomeUnknown(amadeus(409, [{ status: 409, code: 2552, title: "SIMULTANEOUS UPDATE" }])),
-    ).toBe(false);
-    expect(
-      patchOutcomeUnknown(amadeus(400, [{ status: 400, code: 4926, title: "INVALID DATA RECEIVED" }])),
-    ).toBe(false);
-    expect(patchOutcomeUnknown(amadeus(429, []))).toBe(false);
-    expect(
-      patchOutcomeUnknown(mapAmadeusError("patchFlightOrder", { kind: "network", code: "ECONNREFUSED" })),
-    ).toBe(false);
-    expect(patchOutcomeUnknown(new AppError("SUPPLIER_UNAVAILABLE"))).toBe(false);
-    expect(patchOutcomeUnknown(new Error("a bug before the call"))).toBe(false);
   });
 });
 
@@ -470,6 +425,8 @@ function setup(
     readonly recordSnapshot?: JsonObject;
     readonly patch?: () => Promise<unknown>;
     readonly refresh?: () => Promise<unknown>;
+    /** The booking source's adapter (OBE-137): the Amadeus adapter over the fake client by default. */
+    readonly adapter?: RegisteredAdapter;
   } = {},
 ) {
   const booking = options.booking ?? bookingRow();
@@ -540,7 +497,7 @@ function setup(
     repository as unknown as BookingChangesRepository,
     recorder as unknown as OrderRecorder,
     customerBookings as unknown as CustomerBookingsService,
-    amadeus as unknown as AmadeusClient,
+    engineOf(options.adapter ?? new AmadeusAdapter(amadeus as unknown as AmadeusClient)),
     new BookingUpdatedEmails(
       outbox as unknown as OutboxService,
       bookings as unknown as BookingsRepository,
@@ -554,6 +511,23 @@ function setup(
     { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
   );
   return { service, amadeus, bookings, repository, recorder, outbox, customerBookings, transactions, writes };
+}
+
+/** The engine of the service (OBE-137): one source, `adapter`, and no hook. */
+function engineOf(adapter: RegisteredAdapter): SupplyEngine {
+  return new SupplyEngine(
+    {
+      sources: () => Promise.resolve({ sources: [], notOn: [] }),
+      adapter: (supplier: string) => {
+        if (supplier !== adapter.supplier) {
+          throw new UnknownSupplierError(supplier);
+        }
+        return adapter;
+      },
+    },
+    [],
+    { info: vi.fn(), warn: vi.fn(), error: vi.fn(), setContext: vi.fn() } as unknown as PinoLogger,
+  );
 }
 
 /** The PATCH `data` the fake client was sent. */
@@ -895,5 +869,177 @@ describe("BookingChangesService.update: the PATCH and the record", () => {
       `booking.contacts_updated:${BOOKING_ID}:v5:new`,
       `booking.contacts_updated:${BOOKING_ID}:v5:old`,
     ]);
+  });
+});
+
+// ---- Update order with the fake source (OBE-137) ----------------------------------------------------------------------
+
+/** A booking of the fake source: its order is the fake's, without an Amadeus order id. */
+const fakeBooking = (values: Partial<BookingRow> = {}): BookingRow =>
+  bookingRow({ supplier: "fake", supplierOrderRef: "fake-order-1", amadeusOrderId: null, ...values });
+
+describe("BookingChangesService.update: Update order with the fake source [OBE-137]", () => {
+  const body = {
+    contacts: [newContact("new@example.com")],
+    remarks: [{ text: "Wheelchair at arrival" }],
+  };
+
+  it("applied: sends the neutral query through the engine and records the change as a PATCH answer was recorded", async () => {
+    const fake = new FakeAdapter();
+    const { service, writes, amadeus, customerBookings } = setup({ booking: fakeBooking(), adapter: fake });
+
+    await service.update(BOOKING_ID, '"3"', body);
+
+    const [call] = fake.callsOf("updateOrder.update");
+    expect(call?.outcome).toBe("applied");
+    expect(call?.context).toMatchObject({ operation: "bookings.update", bookingId: BOOKING_ID });
+    expect(call?.context.staffId).toBeUndefined();
+    expect(call?.query).toEqual({
+      supplierOrderRef: "fake-order-1",
+      ownerOfficeId: "NCE1A0950",
+      queuingOfficeId: undefined,
+      reference: "VXK7M2Q9",
+      snapshot: ORDER_SNAPSHOT,
+      segmentOfferRefs: ["2"],
+      change: {
+        kind: "contacts_and_requests",
+        contacts: body.contacts,
+        specialRequests: {
+          stored: ORDER_SNAPSHOT.remarks,
+          added: [{ text: "WHEELCHAIR AT ARRIVAL", travelerIds: [] }],
+        },
+      },
+    });
+    expect(amadeus.patchFlightOrder).not.toHaveBeenCalled();
+    expect(writes).toEqual([
+      "contacts",
+      "remarks",
+      "booking",
+      CONTACTS_UPDATED_EVENT,
+      "booking.remark_added",
+      "mail:new@example.com",
+      "mail:old@example.com",
+    ]);
+    expect(customerBookings.refresh).not.toHaveBeenCalled();
+  });
+
+  it("refused: the field errors that point at the contacts answer 422 CONTACT_DATA_INVALID, nothing recorded", async () => {
+    const fake = new FakeAdapter().scriptUpdateOrder({
+      outcome: "refused",
+      fieldErrors: [
+        { path: "/contacts/0/emailAddress", code: "invalid", message: "INVALID DATA RECEIVED" },
+        { path: "/remarks/general/2/text", code: "invalid" },
+      ],
+    });
+    const { service, writes, customerBookings } = setup({ booking: fakeBooking(), adapter: fake });
+
+    const error = await rejectionOf(service.update(BOOKING_ID, '"3"', body));
+
+    expect([error.code, error.fieldErrors]).toEqual([
+      "CONTACT_DATA_INVALID",
+      [{ path: "/contacts/0/emailAddress", code: "invalid", message: "INVALID DATA RECEIVED" }],
+    ]);
+    expect(writes).toEqual([]);
+    expect(customerBookings.refresh).not.toHaveBeenCalled();
+  });
+
+  it("refused without a contact field error: the undocumented refusal answers 502 SUPPLIER_ERROR", async () => {
+    const fake = new FakeAdapter().scriptUpdateOrder({ outcome: "refused" });
+    const { service, writes, customerBookings } = setup({ booking: fakeBooking(), adapter: fake });
+
+    expect((await rejectionOf(service.update(BOOKING_ID, '"3"', body))).code).toBe("SUPPLIER_ERROR");
+    expect(writes).toEqual([]);
+    expect(customerBookings.refresh).not.toHaveBeenCalled();
+  });
+
+  it("version conflict and not sent: their errors, no resync, nothing recorded", async () => {
+    for (const [outcome, code] of [
+      ["version_conflict", "VERSION_CONFLICT"],
+      ["not_sent", "SUPPLIER_UNAVAILABLE"],
+    ] as const) {
+      const fake = new FakeAdapter().scriptUpdateOrder({ outcome });
+      const { service, writes, customerBookings } = setup({ booking: fakeBooking(), adapter: fake });
+
+      expect([outcome, (await rejectionOf(service.update(BOOKING_ID, '"3"', body))).code]).toEqual([
+        outcome,
+        code,
+      ]);
+      expect(writes).toEqual([]);
+      expect(customerBookings.refresh).not.toHaveBeenCalled();
+    }
+  });
+
+  it("unknown: a timeout resyncs, records what the order read back holds and answers the 504", async () => {
+    const fake = new FakeAdapter().scriptUpdateOrder({ outcome: "unknown" });
+    const { service, writes, recorder, customerBookings } = setup({
+      booking: fakeBooking(),
+      adapter: fake,
+      refresh: () => Promise.resolve({ kind: "refreshed", warnings: [] }),
+      recordSnapshot: { ...ORDER_SNAPSHOT, contacts: amadeusContactsOf(body.contacts) },
+    });
+
+    const error = await rejectionOf(service.update(BOOKING_ID, '"3"', body));
+
+    expect(error.code).toBe("SUPPLIER_TIMEOUT");
+    expect(customerBookings.refresh).toHaveBeenCalledWith(
+      TENANT,
+      BOOKING_ID,
+      "bookings.update",
+      {},
+      { throttleMs: 0 },
+    );
+    // The order read back has the contacts, not the special request.
+    expect(writes).toEqual([
+      "contacts",
+      "booking",
+      CONTACTS_UPDATED_EVENT,
+      "mail:new@example.com",
+      "mail:old@example.com",
+    ]);
+    expect(
+      recorder.event.mock.calls.map((call) => (call[2] as unknown as { data: JsonObject }).data),
+    ).toEqual([{ cause: "resync_after_timeout", contacts: 1 }]);
+  });
+
+  it("unknown without an order in the answer: resyncs with the supplier error's cause and answers 502", async () => {
+    const fake = new FakeAdapter().scriptUpdateOrder({
+      outcome: "unknown",
+      unreadable: true,
+      error: new AppError("SUPPLIER_ERROR"),
+    });
+    const { service, writes, customerBookings } = setup({ booking: fakeBooking(), adapter: fake });
+
+    expect((await rejectionOf(service.update(BOOKING_ID, '"3"', body))).code).toBe("SUPPLIER_ERROR");
+    expect(customerBookings.refresh).toHaveBeenCalledTimes(1);
+    // The refresh skipped (nothing read): nothing is recorded.
+    expect(writes).toEqual([]);
+  });
+
+  it("a source that declares no change of an order, or a row without a known source: 409 before any call", async () => {
+    for (const [booking, adapter] of [
+      [fakeBooking(), new FakeAdapter({ capabilities: { updateOrder: false } })],
+      [fakeBooking({ supplier: "unknown-source" }), new FakeAdapter()],
+    ] as const) {
+      const { service, writes, customerBookings } = setup({ booking, adapter });
+
+      const error = await rejectionOf(service.update(BOOKING_ID, '"3"', body));
+
+      expect([booking.supplier, error.code, error.details]).toEqual([
+        booking.supplier,
+        "BOOKING_NOT_MODIFIABLE",
+        { reason: "not_offered_by_airline", action: "canModifyContacts" },
+      ]);
+      expect(adapter.callsOf("updateOrder.update")).toEqual([]);
+      expect(writes).toEqual([]);
+      expect(customerBookings.refresh).not.toHaveBeenCalled();
+    }
+  });
+
+  it("an Amadeus booking asks the Amadeus declaration: updateOrder true, so the PATCH is sent", async () => {
+    const { service, amadeus } = setup();
+
+    await service.update(BOOKING_ID, '"3"', { contacts: [newContact("new@example.com")] });
+
+    expect(amadeus.patchFlightOrder).toHaveBeenCalledOnce();
   });
 });

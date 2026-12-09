@@ -29,6 +29,9 @@
 // The payment methods (OBE-129): the declaration gains the row `paymentMethods`, Amadeus taking both the collected
 // payment and the airline card. Ruling T: the declaration's expected value gains it (an added row); the members are
 // unchanged (the airline card stays the Create order call's extension).
+// The Update order call that the adapter has since OBE-137 has its own tests (update-order-call.test.ts and
+// update-order-request.test.ts). Ruling T: with it the adapter's members gain `updateOrder` and the declaration the row
+// `updateOrder` (expected values that change by design: an added member and an added row).
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { PinoLogger } from "nestjs-pino";
@@ -61,6 +64,7 @@ import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
 import { AmadeusRequestTicketingCall } from "./request-ticketing-call";
 import { AmadeusSearchCall } from "./search-call";
+import { AmadeusUpdateOrderCall } from "./update-order-call";
 import { AmadeusUpsellCall } from "./upsell-call";
 
 /** The business modules of the OTA backend (X-060 step 2), which no adapter file imports. */
@@ -93,6 +97,7 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
     // Ruling T (OBE-132): the Request ticketing call joins them, so the list gains `requestTicketing` by design.
     // Ruling T (OBE-142): the Check payable call joins them, so the list gains `checkPayable` by design.
+    // Ruling T (OBE-137): the Update order call joins them, so the list gains `updateOrder` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
@@ -107,6 +112,7 @@ describe("the Amadeus adapter", () => {
       "requestTicketing",
       "search",
       "supplier",
+      "updateOrder",
       "upsell",
     ]);
     expect(adapter.search).toBeInstanceOf(AmadeusSearchCall);
@@ -128,6 +134,7 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
     // Ruling T (OBE-132): the Request ticketing call joins them, so the list gains `requestTicketing` by design.
     // Ruling T (OBE-142): the Check payable call joins them, so the list gains `checkPayable` by design.
+    // Ruling T (OBE-137): the Update order call joins them, so the list gains `updateOrder` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
@@ -142,6 +149,7 @@ describe("the Amadeus adapter", () => {
       "requestTicketing",
       "search",
       "supplier",
+      "updateOrder",
       "upsell",
     ]);
     expect(adapter.price).toBeInstanceOf(AmadeusPriceCall);
@@ -164,6 +172,7 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
     // Ruling T (OBE-132): the Request ticketing call joins them, so the list gains `requestTicketing` by design.
     // Ruling T (OBE-142): the Check payable call joins them, so the list gains `checkPayable` by design.
+    // Ruling T (OBE-137): the Update order call joins them, so the list gains `updateOrder` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
@@ -178,6 +187,7 @@ describe("the Amadeus adapter", () => {
       "requestTicketing",
       "search",
       "supplier",
+      "updateOrder",
       "upsell",
     ]);
     expect(adapter.readOrder).toBeInstanceOf(AmadeusReadOrderCall);
@@ -372,7 +382,16 @@ describe("the Amadeus adapter", () => {
       cardFeeQuote: true,
       // Ruling T (OBE-129): the declaration gains the row `paymentMethods` by design (an added row).
       paymentMethods: { collected: true, airlineCard: true },
+      // Ruling T (OBE-137): the declaration gains the row `updateOrder` by design (an added row).
+      updateOrder: true,
     });
+  });
+
+  it("serves Update order through its call on the client (OBE-137)", () => {
+    const adapter = new AmadeusAdapter({} as unknown as AmadeusClient);
+
+    expect(adapter.capabilities.updateOrder).toBe(true);
+    expect(adapter.updateOrder).toBeInstanceOf(AmadeusUpdateOrderCall);
   });
 
   it("takes at most the journeys of the OTA document's ADVANCED search", () => {

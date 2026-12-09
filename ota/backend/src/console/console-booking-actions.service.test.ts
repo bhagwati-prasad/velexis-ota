@@ -6,10 +6,14 @@
 // warns (FIX-W28-NOTIFY); since OBE-063 the rules of console.bookings.issue (card data, `allowUnpaid`, an airline
 // card's settlement, how the booking's payments pay it, the resync before the issuance, the answers of a failed
 // issuance). Against PostgreSQL and the Amadeus stub: test/integration/console/bookings-actions.int.test.ts and
-// issue-cancel.int.test.ts. Every number here is made up on the spot.
+// issue-cancel.int.test.ts. Every number here is made up on the spot. Since OBE-137 the service reaches the source
+// through the engine: over the Amadeus adapter around the fake client (the assertions as before), and over the fake
+// source (test/supply/fake-adapter.ts) for the outcomes of Update order, Read order and Request ticketing and for the
+// refusal of an operation whose capability the source lacks, before any call.
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
+import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
 import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
 import type {
@@ -31,6 +35,9 @@ import type { PaymentsRepository } from "../payments/payments.repository";
 import type { RequestTenant, TenantContext } from "../tenancy/tenant-context";
 import type { TenantSchema } from "@velexis/db";
 import type { TenantTx } from "../tenancy/tenant-tx";
+import { SupplyEngine } from "../supply/engine";
+import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
+import { FakeAdapter, fakeOrder, fakeTicket } from "../../test/supply/fake-adapter";
 import {
   canonicalJson,
   carriesCardData,
@@ -54,6 +61,7 @@ import {
   refuseAirlineCardIssue,
   refuseIssueRequest,
   refusePatchRequest,
+  type ConsoleIssueRequest,
   type ConsolePatchRequest,
 } from "./console-booking-actions.service";
 import type { ConsoleBooking } from "./console-bookings.mapper";
@@ -478,10 +486,33 @@ const BOOKING = {
   version: 3,
 } as unknown as BookingRow;
 
-/** The service over fakes: one booking, an Amadeus client that answers `patch` as told, and recorded calls. */
-function setup(patch: () => Promise<unknown> = () => Promise.resolve({ body: {}, call: {} })) {
+/** The engine over one adapter, with no supplier connection (OBE-137). */
+function engineOf(adapter: RegisteredAdapter): SupplyEngine {
+  return new SupplyEngine(
+    {
+      sources: () => Promise.resolve({ sources: [], notOn: [] }),
+      adapter: (supplier: string) => {
+        if (supplier !== adapter.supplier) {
+          throw new UnknownSupplierError(supplier);
+        }
+        return adapter;
+      },
+    },
+    [],
+    { info: vi.fn(), warn: vi.fn(), error: vi.fn(), setContext: vi.fn() } as unknown as PinoLogger,
+  );
+}
+
+/**
+ * The service over fakes: one booking, an Amadeus client that answers `patch` as told, and recorded calls. The engine
+ * routes to the Amadeus adapter around that client, or to `adapter` when given (OBE-137).
+ */
+function setup(
+  patch: () => Promise<unknown> = () => Promise.resolve({ body: {}, call: {} }),
+  adapter?: RegisteredAdapter,
+) {
   const transactions: string[] = [];
-  const amadeus = { patchFlightOrder: vi.fn(patch), getFlightOrder: vi.fn() };
+  const amadeus = { patchFlightOrder: vi.fn(patch), getFlightOrder: vi.fn(), issueFlightOrder: vi.fn() };
   const refresh = vi.fn(() => Promise.resolve({ kind: "not_found" as const }));
   const emails = { send: vi.fn(() => Promise.resolve({ updated: true, notice: false })) };
   const consoleGet = vi.fn(() =>
@@ -514,7 +545,7 @@ function setup(patch: () => Promise<unknown> = () => Promise.resolve({ body: {},
     {} as BookingTravelerDocuments,
     { refresh } as unknown as CustomerBookingsService,
     { get: consoleGet } as unknown as ConsoleBookingsService,
-    amadeus as unknown as AmadeusClient,
+    engineOf(adapter ?? new AmadeusAdapter(amadeus as unknown as AmadeusClient)),
     { record: vi.fn() } as unknown as StaffActionsWriter,
     { require: () => TENANT, requestId: () => TENANT.requestId } as unknown as TenantContext,
     { get: () => undefined } as unknown as StaffContext,
@@ -725,7 +756,8 @@ describe("console.bookings.issue's rules (OBE-063)", () => {
     const amadeus404 = new AppError("SUPPLIER_ERROR", {
       cause: new AmadeusCallError("getFlightOrder", { kind: "http", status: 404, issues: [] }),
     });
-    expect((issueResyncAnswerOf(amadeus404) as AppError).code).toBe("SUPPLIER_REJECTED");
+    // The engine's Read order tells an order the source no longer has as `not_found` (OBE-137).
+    expect((issueResyncAnswerOf(amadeus404, "not_found") as AppError).code).toBe("SUPPLIER_REJECTED");
     expect((issueResyncAnswerOf(new AppError("SUPPLIER_TIMEOUT")) as AppError).code).toBe(
       "SUPPLIER_UNAVAILABLE",
     );
@@ -733,5 +765,397 @@ describe("console.bookings.issue's rules (OBE-063)", () => {
       expect((issueResyncAnswerOf(new AppError(code)) as AppError).code).toBe(code);
     }
     expect((issueResyncAnswerOf(new AppError("OFFICE_NOT_ALLOWED")) as AppError).code).toBe("SUPPLIER_ERROR");
+  });
+});
+
+// ---- The source through the engine (OBE-137) -------------------------------------------------------------------------
+
+describe("ConsoleBookingActionsService through the engine, with the fake source [OBE-137]", () => {
+  /** A fake source that answers for the booking's supplier, with its declaration changed by `capabilities`. */
+  const fakeAmadeus = (capabilities: { readonly updateOrder?: boolean } = {}) =>
+    new FakeAdapter({ supplier: "amadeus", capabilities });
+
+  it("refuses a patch, before any call, when the source does not declare Update order", async () => {
+    const fake = fakeAmadeus({ updateOrder: false });
+    const { service, refresh } = setup(undefined, fake);
+
+    const error = await rejectionOf(
+      service.patch(BOOKING.id, '"3"', { contacts: [{ emailAddress: "new@example.com" }] }),
+    );
+
+    expect([error.status, error.code, error.details]).toEqual([
+      409,
+      "BOOKING_NOT_MODIFIABLE",
+      { reason: "no_amadeus_order" },
+    ]);
+    expect(fake.calls).toEqual([]);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("refuses a retrieve, a patch and a resync, before any call, when no source answers for the booking's supplier", async () => {
+    const fake = new FakeAdapter();
+    const { service } = setup(undefined, fake);
+
+    const retrieve = await rejectionOf(service.retrieve(BOOKING.id, {}));
+    const patch = await rejectionOf(
+      service.patch(BOOKING.id, '"3"', { contacts: [{ emailAddress: "new@example.com" }] }),
+    );
+    const resync = await rejectionOf(service.resync(BOOKING.id, {}));
+
+    for (const error of [retrieve, patch, resync]) {
+      expect([error.code, error.details]).toEqual(["BOOKING_NOT_MODIFIABLE", { reason: "no_amadeus_order" }]);
+    }
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("sends the patch as Update order's `elements` change and answers each failed outcome in the operation's codes", async () => {
+    const fake = fakeAmadeus().scriptUpdateOrder(
+      { outcome: "refused" },
+      { outcome: "version_conflict" },
+      { outcome: "not_sent" },
+    );
+    const { service, refresh } = setup(undefined, fake);
+    const patch = () =>
+      rejectionOf(service.patch(BOOKING.id, '"3"', { contacts: [{ emailAddress: "new@example.com" }] }));
+
+    const codes = [(await patch()).code, (await patch()).code, (await patch()).code];
+
+    expect(codes).toEqual(["SUPPLIER_REJECTED", "VERSION_CONFLICT", "SUPPLIER_UNAVAILABLE"]);
+    const [sent] = fake.callsOf("updateOrder.update");
+    expect(sent?.query).toMatchObject({
+      supplierOrderRef: "eJzTd9f",
+      ownerOfficeId: "NCE1A0950",
+      queuingOfficeId: "NCE1A0950",
+      reference: "VXK7M2Q9",
+      change: { kind: "elements", elements: { contacts: [{ emailAddress: "new@example.com" }] } },
+    });
+    // Neither a refusal, nor a conflict, nor a call that never left changed anything at the source: no resync.
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("resyncs after an unknown Update order (a timeout, an answer it cannot read) before it answers", async () => {
+    const fake = fakeAmadeus().scriptUpdateOrder(
+      { outcome: "unknown" },
+      { outcome: "unknown", unreadable: true },
+    );
+    const { service, refresh, emails } = setup(undefined, fake);
+    const patch = () =>
+      rejectionOf(
+        service.patch(BOOKING.id, '"3"', {
+          contacts: [{ emailAddress: "new@example.com" }],
+          notifyCustomer: true,
+        }),
+      );
+
+    const timeout = await patch();
+    const unreadable = await patch();
+
+    expect([timeout.code, unreadable.code]).toEqual(["SUPPLIER_TIMEOUT", "SUPPLIER_ERROR"]);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledWith(TENANT, BOOKING.id, "console.bookings.patch", {}, { throttleMs: 0 });
+    expect(emails.send).not.toHaveBeenCalled();
+  });
+
+  it("answers a retrieve of an order the source no longer has with 404, and an answer without the source's reply with 502", async () => {
+    const fake = fakeAmadeus().scriptReadOrder({ outcome: "not_found" }, { outcome: "order" });
+    const { service } = setup(undefined, fake);
+
+    const gone = await rejectionOf(service.retrieve(BOOKING.id, {}));
+    const bare = await rejectionOf(service.retrieve(BOOKING.id, {}));
+
+    expect([gone.status, gone.code]).toEqual([404, "NOT_FOUND"]);
+    expect(bare.code).toBe("SUPPLIER_ERROR");
+    expect(fake.callsOf("readOrder.read").map((call) => call.query)).toEqual([
+      expect.objectContaining({ supplierOrderRef: "eJzTd9f", ownerOfficeId: "NCE1A0950", verbatim: true }),
+      expect.objectContaining({ supplierOrderRef: "eJzTd9f", verbatim: true }),
+    ]);
+  });
+});
+
+describe("ConsoleBookingActionsService.issue through the engine, with the fake source [OBE-137]", () => {
+  const NOW = new Date("2027-01-10T09:00:00.000Z");
+  const ROW = {
+    id: BOOKING.id,
+    environment: "test",
+    supplier: "amadeus",
+    supplierOrderRef: null,
+    amadeusOrderId: "eJzTd9f",
+    reference: "VXK7M2Q9",
+    status: "confirmed",
+    ownerOfficeId: "NCE1A0950",
+    queuingOfficeId: "NCE1A0950",
+    ticketingStatus: "pending",
+    ticketingAttempts: 0,
+    ticketingLastAttemptAt: null,
+    ticketingNextAttemptAt: null,
+    issuedAt: null,
+    version: 3,
+    paidByAirlineCard: false,
+    cancellationClaimedAt: null,
+    cancellationUndecided: false,
+  };
+
+  /** The service over fakes for an issuance: the booking locked, claimed, and fenced by the claim. */
+  function issueSetup(adapter: RegisteredAdapter, options: { readonly accepted?: boolean } = {}) {
+    let claimed = false;
+    const lock = vi.fn(() => {
+      const row = claimed ? { ...ROW, ticketingStatus: "in_progress", ticketingLastAttemptAt: NOW } : ROW;
+      claimed = true;
+      return Promise.resolve(row);
+    });
+    const query = {
+      select: () => query,
+      where: () => query,
+      limit: () => query,
+      executeTakeFirst: () => Promise.resolve(options.accepted === true ? { id: "evt_1" } : undefined),
+    };
+    const trx = { selectFrom: () => query };
+    const updateBooking = vi.fn(() => Promise.resolve());
+    const event = vi.fn(() => Promise.resolve());
+    const ticketRows = vi.fn(() => []);
+    const record = vi.fn(() => Promise.resolve());
+    const consoleGet = vi.fn(() =>
+      Promise.resolve({ id: BOOKING.id, warnings: [] } as unknown as ConsoleBooking),
+    );
+    const service = new ConsoleBookingActionsService(
+      { run: (work: (trx: unknown) => Promise<unknown>) => work(trx) } as unknown as TenantTx,
+      {
+        booking: () => Promise.resolve({ ...BOOKING, channel: "console" }),
+        bookingDetails: () => Promise.resolve({ orderSnapshot: { flightOffers: [{ id: "1" }] } }),
+        children: () => Promise.resolve({ travelers: [], contacts: [], segments: [], tickets: [] }),
+        paymentIdsOf: () => Promise.resolve([]),
+        travelerIds: () => Promise.resolve(new Map()),
+        insertTickets: vi.fn(() => Promise.resolve()),
+        updateBooking,
+      } as unknown as BookingsRepository,
+      {} as ConsoleBookingsRepository,
+      {} as BookingTravelerDocuments,
+      {} as CustomerBookingsService,
+      { get: consoleGet } as unknown as ConsoleBookingsService,
+      engineOf(adapter),
+      { record } as unknown as StaffActionsWriter,
+      { require: () => TENANT, requestId: () => TENANT.requestId } as unknown as TenantContext,
+      { get: () => undefined } as unknown as StaffContext,
+      new IdGenerator(new Clock()),
+      { now: () => NOW } as unknown as Clock,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+      {} as BookingSyncService,
+      {} as BookingUpdatedEmails,
+      { lock } as unknown as TicketingRepository,
+      { event, ticketRows } as unknown as OrderRecorder,
+      {} as PaymentsRepository,
+      {} as ConsolePaymentsService,
+      {} as CancellationService,
+    );
+    return { service, updateBooking, event, ticketRows, record, consoleGet };
+  }
+
+  it("refuses a staff issue of a booking whose ticketing request the source accepted, before any call", async () => {
+    const fake = new FakeAdapter({ supplier: "amadeus" });
+    const { service, updateBooking } = issueSetup(fake, { accepted: true });
+
+    const error = await rejectionOf(service.issue(BOOKING.id, '"3"', {}));
+
+    expect([error.status, error.code, error.details]).toEqual([
+      409,
+      "BOOKING_NOT_MODIFIABLE",
+      { reason: "ticketing_in_progress" },
+    ]);
+    expect(fake.calls).toEqual([]);
+    expect(updateBooking).not.toHaveBeenCalled();
+  });
+
+  it("refuses an issue, before any call, when no source answers for the booking's supplier", async () => {
+    const fake = new FakeAdapter();
+    const { service, updateBooking } = issueSetup(fake);
+
+    const error = await rejectionOf(service.issue(BOOKING.id, '"3"', {}));
+
+    expect([error.code, error.details]).toEqual(["BOOKING_NOT_MODIFIABLE", { reason: "no_amadeus_order" }]);
+    expect(fake.calls).toEqual([]);
+    expect(updateBooking).not.toHaveBeenCalled();
+  });
+
+  it("reads the order first, then requests ticketing with the source's default form of payment, and records the tickets", async () => {
+    const fake = new FakeAdapter({ supplier: "amadeus" });
+    const { service, ticketRows, event, consoleGet } = issueSetup(fake);
+
+    await service.issue(BOOKING.id, '"3"', {});
+
+    expect(fake.calls.map((call) => call.action)).toEqual(["readOrder.read", "requestTicketing.request"]);
+    const [request] = fake.callsOf("requestTicketing.request");
+    expect(request?.query).toEqual({
+      supplierOrderRef: "eJzTd9f",
+      supplierOfferRefs: ["1"],
+      ownerOfficeId: "NCE1A0950",
+      queuingOfficeId: "NCE1A0950",
+    });
+    expect(ticketRows).toHaveBeenCalledOnce();
+    expect(event).toHaveBeenCalledWith(
+      expect.anything(),
+      BOOKING.id,
+      expect.objectContaining({ type: "booking.ticketed" }),
+    );
+    expect(consoleGet).toHaveBeenCalledOnce();
+  });
+
+  it("passes the request's forms of payment to Request ticketing", async () => {
+    const fake = new FakeAdapter({ supplier: "amadeus" });
+    const { service } = issueSetup(fake);
+    const formOfPayments = [{ other: { method: "CASH", flightOfferIds: ["1"] } }];
+
+    await service.issue(BOOKING.id, '"3"', { formOfPayments } as ConsoleIssueRequest);
+
+    expect(fake.callsOf("requestTicketing.request")[0]?.query.formsOfPayment).toEqual(formOfPayments);
+  });
+
+  it("records an accepted request as the ticketing step's acceptance and answers the booking, with no ticket", async () => {
+    const fake = new FakeAdapter({ supplier: "amadeus" }).scriptRequestTicketing({ outcome: "accepted" });
+    const { service, updateBooking, event, ticketRows, record, consoleGet } = issueSetup(fake);
+
+    await service.issue(BOOKING.id, '"3"', {});
+
+    expect(updateBooking).toHaveBeenLastCalledWith(
+      expect.anything(),
+      BOOKING.id,
+      expect.objectContaining({ ticketing_status: "pending", ticketing_next_attempt_at: null }),
+    );
+    expect(event).toHaveBeenCalledWith(
+      expect.anything(),
+      BOOKING.id,
+      expect.objectContaining({ type: "booking.ticketing_accepted", visibleToCustomer: false }),
+    );
+    expect(ticketRows).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ after: expect.objectContaining({ accepted: true, tickets: 0 }) }),
+    );
+    expect(consoleGet).toHaveBeenCalledOnce();
+  });
+
+  it("releases the claim of a refused request with the refusal's code", async () => {
+    const fake = new FakeAdapter({ supplier: "amadeus" }).scriptRequestTicketing({
+      outcome: "rejected",
+      error: new AppError("SUPPLIER_REJECTED"),
+    });
+    const { service, updateBooking } = issueSetup(fake);
+
+    const error = await rejectionOf(service.issue(BOOKING.id, '"3"', {}));
+
+    expect(error.code).toBe("SUPPLIER_REJECTED");
+    expect(updateBooking).toHaveBeenLastCalledWith(
+      expect.anything(),
+      BOOKING.id,
+      expect.objectContaining({ ticketing_status: "pending", ticketing_error_code: "SUPPLIER_REJECTED" }),
+    );
+  });
+
+  it("reads the order back after an unknown request, never requests again, and releases a claim whose order holds no ticket", async () => {
+    const fake = new FakeAdapter({ supplier: "amadeus" }).scriptRequestTicketing({ outcome: "unknown" });
+    const { service, ticketRows, updateBooking } = issueSetup(fake);
+
+    const error = await rejectionOf(service.issue(BOOKING.id, '"3"', {}));
+
+    expect(error.code).toBe("SUPPLIER_TIMEOUT");
+    expect(fake.calls.map((call) => call.action)).toEqual([
+      "readOrder.read",
+      "requestTicketing.request",
+      "readOrder.read",
+    ]);
+    expect(ticketRows).not.toHaveBeenCalled();
+    expect(updateBooking).toHaveBeenLastCalledWith(
+      expect.anything(),
+      BOOKING.id,
+      expect.objectContaining({ ticketing_error_code: "SUPPLIER_TIMEOUT" }),
+    );
+  });
+
+  it("releases the claim of an answer without a ticket at once: 502 TICKETING_FAILED, no read back (review of OBE-137)", async () => {
+    const fake = new FakeAdapter({ supplier: "amadeus" }).scriptRequestTicketing({
+      outcome: "unknown",
+      error: new AppError("TICKETING_FAILED"),
+      answered: true,
+    });
+    const { service, ticketRows, updateBooking } = issueSetup(fake);
+
+    const error = await rejectionOf(service.issue(BOOKING.id, '"3"', {}));
+
+    expect([error.code, error.message]).toEqual([
+      "TICKETING_FAILED",
+      "Flight Order Issue answered without a ticket.",
+    ]);
+    expect(fake.calls.map((call) => call.action)).toEqual(["readOrder.read", "requestTicketing.request"]);
+    expect(ticketRows).not.toHaveBeenCalled();
+    expect(updateBooking).toHaveBeenLastCalledWith(
+      expect.anything(),
+      BOOKING.id,
+      expect.objectContaining({ ticketing_error_code: "TICKETING_FAILED" }),
+    );
+  });
+
+  it("reads back an answered unknown request whose error is not the ticketless one (review of OBE-137)", async () => {
+    const fake = new FakeAdapter({ supplier: "amadeus" }).scriptRequestTicketing({
+      outcome: "unknown",
+      error: new AppError("SUPPLIER_ERROR"),
+      answered: true,
+    });
+    const { service, updateBooking } = issueSetup(fake);
+
+    const error = await rejectionOf(service.issue(BOOKING.id, '"3"', {}));
+
+    expect(error.code).toBe("SUPPLIER_ERROR");
+    expect(fake.calls.map((call) => call.action)).toEqual([
+      "readOrder.read",
+      "requestTicketing.request",
+      "readOrder.read",
+    ]);
+    expect(updateBooking).toHaveBeenLastCalledWith(
+      expect.anything(),
+      BOOKING.id,
+      expect.objectContaining({ ticketing_error_code: "SUPPLIER_ERROR" }),
+    );
+  });
+
+  it("records the tickets the read after an unknown request finds instead of issuing again", async () => {
+    const placed = fakeOrder({ supplierOrderRef: "eJzTd9f" });
+    const ticketed = { ...placed, tickets: placed.travelerIds.map((travelerId) => fakeTicket(travelerId)) };
+    const fake = new FakeAdapter({ supplier: "amadeus" })
+      .scriptReadOrder({ outcome: "order" }, { outcome: "order", order: ticketed })
+      .scriptRequestTicketing({ outcome: "unknown", unreadable: true });
+    const { service, ticketRows, event, consoleGet } = issueSetup(fake);
+
+    await service.issue(BOOKING.id, '"3"', {});
+
+    expect(fake.callsOf("requestTicketing.request")).toHaveLength(1);
+    expect(ticketRows).toHaveBeenCalledWith(
+      BOOKING.id,
+      {
+        tickets: ticketed.tickets.map(({ details, ...ticket }) => ({ ...ticket, raw: details })),
+        offers: ticketed.offers,
+      },
+      expect.any(Map),
+      NOW,
+    );
+    expect(event).toHaveBeenCalledWith(
+      expect.anything(),
+      BOOKING.id,
+      expect.objectContaining({ type: "booking.ticketed" }),
+    );
+    expect(consoleGet).toHaveBeenCalledOnce();
+  });
+
+  it("answers a resync before the issuance that finds no order with 422, and requests nothing", async () => {
+    const fake = new FakeAdapter({ supplier: "amadeus" }).scriptReadOrder({ outcome: "not_found" });
+    const { service, updateBooking } = issueSetup(fake);
+
+    const error = await rejectionOf(service.issue(BOOKING.id, '"3"', {}));
+
+    expect(error.code).toBe("SUPPLIER_REJECTED");
+    expect(fake.callsOf("requestTicketing.request")).toEqual([]);
+    expect(updateBooking).toHaveBeenLastCalledWith(
+      expect.anything(),
+      BOOKING.id,
+      expect.objectContaining({ ticketing_error_code: "NOT_FOUND" }),
+    );
   });
 });

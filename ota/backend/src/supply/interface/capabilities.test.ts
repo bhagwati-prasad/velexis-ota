@@ -16,6 +16,11 @@
 // airline-card completion (refused for a source without that payment method)", Annex B), pinned against that line as
 // the upsell's is. Ruling T: the expected value of CAPABILITY_ROWS and WHEN_CAPABILITY_MISSING changes by design again
 // (an added row), and the declaration below gains the row.
+//
+// 2026-12-09 (OBE-137): a ninth row, `updateOrder`, after the payment methods, from the plan's key E3-14 ("... the
+// console action list reads the capabilities", Annex B), pinned against that line as the upsell's is. Ruling T: the
+// expected value of CAPABILITY_ROWS and WHEN_CAPABILITY_MISSING changes by design again (an added row), and the
+// declaration below gains the row.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, expectTypeOf, it } from "vitest";
@@ -107,6 +112,13 @@ const ROWS_BEYOND_THE_TABLE: ReadonlyArray<{
     row: "paymentMethods",
     missing: "refuse_method",
   },
+  {
+    planKey: "E3-14",
+    planLine:
+      "Contact change and console booking actions through the engine (`booking-changes.service.ts:663`; `console-booking-actions.service.ts`, 5 call lines); the console action list reads the capabilities",
+    row: "updateOrder",
+    missing: "refuse_change",
+  },
 ];
 
 /** The rows of the first table under `heading` in the plan, as trimmed cells (header and separator left out). */
@@ -137,6 +149,7 @@ const DECLARATION = {
   upsell: false,
   cardFeeQuote: false,
   paymentMethods: { collected: true, airlineCard: false },
+  updateOrder: false,
 } as const satisfies SupplierCapabilities;
 
 describe("the capability declaration (plan §4.2)", () => {
@@ -196,6 +209,15 @@ describe("the capability declaration (plan §4.2)", () => {
       readonly collected: boolean;
       readonly airlineCard: boolean;
     }>();
+  });
+
+  it("[OBE-137 AC2] update order (OBE-137): the plan's line of E3-14, the change refused when missing, true or false", () => {
+    const lines = readFileSync(PLAN, "utf8").split("\n");
+    const line = lines.find((candidate) => candidate.startsWith("| E3-14 |"));
+    expect(line?.split("|")[2]?.trim()).toContain("the console action list reads the capabilities");
+    expect(WHEN_CAPABILITY_MISSING.updateOrder).toBe("refuse_change");
+    expect(CAPABILITY_ROWS.indexOf("updateOrder")).toBe(CAPABILITY_ROWS.indexOf("paymentMethods") + 1);
+    expectTypeOf<SupplierCapabilities["updateOrder"]>().toEqualTypeOf<boolean>();
   });
 
   it("search limits: journeys, travellers, currencies", () => {

@@ -311,6 +311,24 @@
 // go for wave 82 and named in the wave's report, where the owner may change it: the method `checkPayable`, the hooks'
 // view of the query, and no deadline of the engine's own.
 //
+// Update order through the engine (OBE-137; plan key E3-14; the block's steps 1 and 2): Update order joined the adapter
+// interface as an optional member (`updateOrder`), and `updateOrder` here runs it for bookings.update
+// (bookings/booking-changes.service.ts) and console.bookings.patch (console/console-booking-actions.service.ts) with the
+// source its caller read from the booking row, so a row without a known source is refused before any hook or call
+// (`unknown-source-refused`). Its caller asks the declaration first (`capabilitiesOf`, the row `updateOrder`): a
+// source that declares `updateOrder: false` is never called, and the engine refuses it with a plain `Error` before any
+// hook or call, as it refuses an adapter without the call or an answer outside the row's set (`applied`, `refused`,
+// `version_conflict`, `not_sent`, `unknown`). It runs as `cancelOrRelease` does: its hooks observe at both points
+// (actions.ts: "observe only"), read-only; nothing they return is applied, and a failing hook writes
+// `supply.hook_failed` while the change goes on. The hooks see the order by its supplier reference and offices, the
+// booking's reference, the kind of change and the names of the elements it changes (`updateOrderView`), never their
+// values (contacts, travellers and their documents), the stored snapshot or a payload. The engine gives the call no
+// deadline of its own: the adapter's (for Amadeus the client's timeout of Flight Order Management PATCH) applies.
+// `run("updateOrder")` runs the step of an adapter that gives one (`steps`; the fake's), for OBE-114's tests. Proposed
+// (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it: the
+// method `updateOrder`, the plain `Error` for a source that declares no update, the hooks' view of the query, and no
+// deadline of the engine's own.
+//
 // Stored rules for the deadlines, the shares, the preferred source and the minimum saving (OBE-193; plan §4.3, plan key
 // E8-07; ADR-0030 items 13 and 20): the engine takes an optional settings resolver (`SearchSettingsResolver`, the
 // token `SEARCH_SETTINGS_RESOLVER`) as its fourth constructor parameter. The API's engine module provides the one of
@@ -401,6 +419,10 @@ import type {
   UpsellCallResult,
   UpsellPreparation,
   UpsellQuery,
+  UpdateOrderCall,
+  UpdateOrderCallResult,
+  UpdateOrderContext,
+  UpdateOrderQuery,
 } from "../interface";
 import { SERVICE_REQUEST_KINDS, SERVICE_REQUEST_STEPS } from "../interface";
 import { SupplyRegistry, type RegisteredAdapter, type SupplySource } from "../registry/supply-registry";
@@ -705,6 +727,8 @@ export interface EngineCalls {
   readonly serviceRequest?: ServiceRequestCall;
   /** The notification (OBE-139), optional. */
   readonly notification?: NotificationCall;
+  /** Update order (OBE-137), for an adapter that declares it. */
+  readonly updateOrder?: UpdateOrderCall;
   readonly steps?: BookingSteps;
 }
 
@@ -836,6 +860,30 @@ function checkPayableView(query: CheckPayableQuery): DeepReadonly<BookingRequest
     supplierOrderRef: query.order.supplierOrderRef,
     offers: query.order.offers.map((offer) => ({ supplierOfferRef: offer.supplierOfferRef })),
     travelerIds: [...query.order.travelerIds],
+  }) as DeepReadonly<BookingRequest>;
+}
+
+/**
+ * What the hooks of Update order see of its query (OBE-137): the order by its supplier reference and offices, the
+ * booking's reference, the kind of change and the names of the elements it changes, never their values (contacts,
+ * travellers and their documents), the stored snapshot or a payload.
+ */
+function updateOrderView(query: UpdateOrderQuery): DeepReadonly<BookingRequest> {
+  const { change } = query;
+  const elements =
+    change.kind === "elements"
+      ? Object.keys(change.elements)
+      : [
+          ...(change.contacts === undefined ? [] : ["contacts"]),
+          ...(change.specialRequests === undefined ? [] : ["remarks"]),
+        ];
+  return readOnlyCopy({
+    supplierOrderRef: query.supplierOrderRef,
+    ownerOfficeId: query.ownerOfficeId,
+    queuingOfficeId: query.queuingOfficeId,
+    reference: query.reference,
+    change: change.kind,
+    elements,
   }) as DeepReadonly<BookingRequest>;
 }
 
@@ -1700,6 +1748,44 @@ export class SupplyEngine {
     if (!isOutcomeOf(action, answer?.outcome)) {
       throw new Error(
         `The cancel or release call of ${JSON.stringify(source.supplier)} answered no cancelOrRelease outcome`,
+      );
+    }
+    await this.observe(action, "post-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView(), outcome: answer.outcome }),
+    );
+    return answer;
+  }
+
+  // ---- Update order ----------------------------------------------------------------------------------------------
+
+  /**
+   * Update order (OBE-137): the source of the booking's row, its observing hooks and the adapter's call (see the file
+   * header). A plain `Error` for a source that declares no update (its caller asks `capabilitiesOf` first), an adapter
+   * without the call, or an answer outside Update order's outcomes.
+   */
+  async updateOrder(
+    context: UpdateOrderContext,
+    row: RowSource,
+    query: UpdateOrderQuery,
+  ): Promise<UpdateOrderCallResult> {
+    const { source, adapter } = routeByRow(this.directory, row);
+    if (adapter.capabilities.updateOrder !== true) {
+      throw new Error(`The source of ${JSON.stringify(source.supplier)} declares no update of an order`);
+    }
+    const { updateOrder } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof updateOrder?.update !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no update order call`);
+    }
+    const action = "updateOrder" as const;
+    const call = hookCall(context);
+    const requestView = once(() => updateOrderView(query));
+    await this.observe(action, "pre-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView() }),
+    );
+    const answer = await updateOrder.update(context, query);
+    if (!isOutcomeOf(action, answer?.outcome)) {
+      throw new Error(
+        `The update order call of ${JSON.stringify(source.supplier)} answered no updateOrder outcome`,
       );
     }
     await this.observe(action, "post-action", call, source, () =>

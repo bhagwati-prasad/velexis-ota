@@ -24,18 +24,29 @@
 // the class `AmadeusReadOrderCall`, this file's name, the name `rateLimitWaitMs`, an unreadable answer as `unavailable`
 // with `502 SUPPLIER_ERROR` and its call record, and the bags as `{}` when the answer includes none. 2026-11-30:
 // accepted with the owner's go for wave 76 ("start the next development wave").
+//
+// The verbatim read (OBE-137, its step 3; plan key E3-14): console.bookings.retrieve reads the order through the engine
+// with `verbatim`, and its `order` answer then also carries Amadeus's answer as it came (`verbatim.body`: net prices and
+// full documents, console scope only, which nothing here stores or logs) and the call's facts as the console shows them
+// (`verbatim.call`: the office, the HTTP status, the correlation id, and Flight Order Management GET's API, operation id,
+// method and path with the query, `requestPath` of the client), which the retrieve answered from the client before the
+// engine. An answer the order reader cannot read is `unavailable` with `502 SUPPLIER_ERROR`, as for every read.
+// Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
+// `verbatimOf`, the verbatim answer on `order` only, and the path built from the query as the retrieve built it.
 import { AppError, isAppError } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import type {
   OrderOfferFareRules,
   ReadOrderCall,
+  VerbatimOrderReply,
   ReadOrderCallResult,
   ReadOrderContext,
   ReadOrderQuery,
 } from "../../interface";
-import type { AmadeusClient } from "./amadeus.client";
+import { requestPath, type AmadeusCallInfo, type AmadeusClient } from "./amadeus.client";
 import { bookingOrderOffice, type AmadeusCallContext } from "./call-context";
 import { AmadeusCallError } from "./error-mapper";
+import { AMADEUS_OPERATIONS } from "./limits";
 import { neutralOrderOf, readCreatedOrder, type CreatedOrder } from "./order-reader";
 import { AmadeusRateLimitedError } from "./rate-limiter";
 
@@ -112,6 +123,27 @@ function fareRulesOf(data: JsonObject): OrderOfferFareRules[] {
   });
 }
 
+/** Amadeus's answer as it came, with the call's facts as the console shows them (see the file header, OBE-137). */
+export function verbatimOf(
+  body: JsonObject,
+  info: AmadeusCallInfo,
+  query: ReadOrderQuery,
+): VerbatimOrderReply {
+  const spec = AMADEUS_OPERATIONS.getFlightOrder;
+  return {
+    body,
+    call: {
+      officeId: info.officeId,
+      httpStatus: info.status,
+      correlationId: info.correlationId,
+      api: spec.api,
+      operationId: spec.operationId,
+      method: spec.method,
+      path: requestPath(spec.path, { "flight-orderId": query.supplierOrderRef }, amadeusQueryOf(query)),
+    },
+  };
+}
+
 /** The Amadeus Read order call (see the file header). */
 export class AmadeusReadOrderCall implements ReadOrderCall {
   constructor(private readonly client: AmadeusClient) {}
@@ -164,6 +196,7 @@ export class AmadeusReadOrderCall implements ReadOrderCall {
         ? { bags: redactPayload(isRecord(body["included"]) ? (body["included"]["bags"] ?? {}) : {}) }
         : {}),
       ...(query.fareRules.length > 0 ? { fareRules: fareRulesOf(created.data) } : {}),
+      ...(query.verbatim === true ? { verbatim: verbatimOf(body, reply.call, query) } : {}),
       call,
     };
   }

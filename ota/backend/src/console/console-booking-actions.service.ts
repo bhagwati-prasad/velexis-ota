@@ -137,26 +137,60 @@
 //   refused as bookings.cancel refuses it (`409 BOOKING_NOT_MODIFIABLE`, `pending`); each refusal is the staff
 //   writer's `failed` row, as every refused console call's. The same-key replays of its `504` are answered from the
 //   booking (ConsoleCancelBookingIdempotencyHooks).
+//
+// Through the ingestion engine (2026-12-09, OBE-137; multi-supplier plan §4.1, plan key E3-14 "Contact change and
+// console booking actions through the engine"; ADR-0030 items 1 and 4, OADR-0019 items 2, 8 and 9). Every order call
+// above reaches the booking's source through the engine, by the booking row's `supplier`; the file imports nothing from
+// src/supply/adapters/ and no longer reads `createFailureKind`:
+//   - Before any call, each operation that reaches the source asks the capability it needs of the booking's source, the
+//     rule of the console's action list (console-bookings.mapper.ts `consoleSourceRefusalOf`): `patch` needs
+//     `updateOrder`, `retrieve`, `resync` and `issue` a known source. A missing capability answers `409
+//     BOOKING_NOT_MODIFIABLE` with `details.reason no_amadeus_order`, nothing read or sent at the source.
+//   - `retrieve` is Read order with `verbatim`: the source's answer as it came and the call's facts, which the answer
+//     shows as before (for Amadeus read-order-call.ts `verbatimOf`). `not_found` answers `404 NOT_FOUND` with the
+//     supplier, `unavailable` its error as before; an answer the source's order reader cannot read is `unavailable` with
+//     `502 SUPPLIER_ERROR`, and a source without a verbatim answer `502 SUPPLIER_ERROR`.
+//   - `patch` is Update order, kind `elements`: the merged elements as given, in their order; the adapter builds the
+//     body around them (the order's id and flight offers) and passes the call log a copy of the request as Velexis
+//     keeps an order (for Amadeus update-order-call.ts `keptOrderCopyOf`, this file's `keptOrderDataOf` of before).
+//     `applied` is recorded as a PATCH answer was (its snapshot, already redacted by the adapter); `unknown` resyncs as a
+//     timeout did when it is a timeout (`504 SUPPLIER_TIMEOUT`) or an answer without an order (then `502
+//     SUPPLIER_ERROR`); every other failure answers its error as before (`documented`).
+//   - The reads of `issue` (the resync before it and the read after an unknown outcome) are Read order: `not_found`
+//     answers `422 SUPPLIER_REJECTED` (resync the booking), `unavailable` its error (a timeout as `503
+//     SUPPLIER_UNAVAILABLE`), an answer the source's reader cannot read the console's own `502 SUPPLIER_ERROR`.
+//   - The issuance is Request ticketing, with its own claim, capture and fence as above, the request's forms of payment
+//     passed as the query's `formsOfPayment` (absent: the source's default, for Amadeus the OTA-merchant `other` of the
+//     order's offers): `issued` is recorded by `recordIssuedTickets`, which takes the neutral order since this task;
+//     `rejected` and `balance_refused` release the claim and answer their error (`issueAnswerOf`); `unknown` is read back
+//     (`afterUnknownIssue`), except an answer the source gave without a ticket (a call record and `502 TICKETING_FAILED`:
+//     the claim released, `502 TICKETING_FAILED`, as before); `accepted` (a source that tickets later) is recorded by
+//     `recordTicketingAccepted` (`ticketing_status pending`, the staff-only `booking.ticketing_accepted`) with the
+//     `booking.issue` staff action, and the booking answered. A booking whose ticketing request was accepted
+//     (`ticketingAcceptedOf`) is refused at the claim with `409 BOOKING_NOT_MODIFIABLE` (`ticketing_in_progress`): the
+//     request is never sent twice.
+// Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
+// the refusal of a missing capability with `no_amadeus_order`, an unreadable retrieved answer as `502` (it answered
+// before when Amadeus's body had a `data`), a source without a verbatim answer as `502 SUPPLIER_ERROR`, the ticketless
+// answer told from the other unknown outcomes by its call record and its `TICKETING_FAILED` (OBE-137's review: an
+// unknown outcome with a call record and any other error is read back), the accepted request's record and answer, the
+// refusal of an accepted booking with `ticketing_in_progress`, and `issueResyncAnswerOf` with the read's `not_found`.
 import { Injectable } from "@nestjs/common";
 import type { components, operations } from "@velexis/api-types";
 import type { Insertable, TenantDatabase, Updateable } from "@velexis/db";
 import { AppError, isAppError, type FieldError, type OtaErrorCode } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-import {
-  AmadeusClient,
-  requestPath,
-  type IssueFlightOrderRequest,
-  type PatchFlightOrderRequest,
-} from "../supply/adapters/amadeus/amadeus.client";
-import { bookingOrderOffice, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
-import { AmadeusCallError } from "../supply/adapters/amadeus/error-mapper";
-import { AMADEUS_OPERATIONS } from "../supply/adapters/amadeus/limits";
-import {
-  createFailureKind,
-  pendingBookingOf,
-  replayedTimeout,
-} from "../bookings/booking-orchestrator.service";
+import { SupplyEngine, UnknownSourceError } from "../supply/engine";
+import type {
+  NeutralOrder,
+  ReadOrderCallResult,
+  ReadOrderQuery,
+  RequestTicketingCallResult,
+  SupplierCapabilities,
+  SupplyCallContext,
+} from "../supply/interface";
+import { pendingBookingOf, replayedTimeout } from "../bookings/booking-orchestrator.service";
 import { VELEXIS_REMARK_PREFIX, velexisRemarkText } from "../bookings/booking-reference";
 import {
   bookingEtagOf,
@@ -188,19 +222,18 @@ import {
   deadlineLocalOf,
   eventActorOf,
   OrderRecorder,
-  readCreatedOrder,
   ticketCoverage,
-  type CreatedOrder,
   type TicketCoverage,
 } from "../bookings/order-recorder";
 import {
   amadeusOrderContactOf,
   amadeusTravelerOf,
-  buildIssueRequest,
   VELEXIS_REMARK_SUBTYPE,
 } from "../bookings/order-request.builder";
 import {
   recordIssuedTickets,
+  recordTicketingAccepted,
+  ticketingAcceptedOf,
   TicketingRepository,
   ticketingClaimFresh,
   type TicketingBookingRow,
@@ -225,8 +258,10 @@ import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import {
   CONSOLE_BOOKING_CACHE_CONTROL,
   CONSOLE_REFRESH_THROTTLE_MS,
+  consoleSourceRefusalOf,
   maskedIdentifications,
   type ConsoleBooking,
+  type ConsoleSourceOperation,
 } from "./console-bookings.mapper";
 import {
   ConsoleBookingsRepository,
@@ -598,12 +633,12 @@ export function issueAnswerOf(error: unknown): unknown {
 
 /**
  * The answer of a failed resync before an issuance (`resyncBeforeIssue`): nothing was sent for issuance, so a timeout
- * is `503 SUPPLIER_UNAVAILABLE` (a `504` would tell the staff that tickets may have been issued), an order Amadeus no
- * longer has `422 SUPPLIER_REJECTED` (resync the booking), the other documented codes as they are, anything else
- * `502 SUPPLIER_ERROR`.
+ * is `503 SUPPLIER_UNAVAILABLE` (a `504` would tell the staff that tickets may have been issued), an order the source
+ * no longer has (the read's `not_found`, OBE-137) `422 SUPPLIER_REJECTED` (resync the booking), the other documented
+ * codes as they are, anything else `502 SUPPLIER_ERROR`.
  */
-export function issueResyncAnswerOf(error: unknown): unknown {
-  if (isOrderNotFound(error)) {
+export function issueResyncAnswerOf(error: unknown, outcome?: ReadOrderCallResult["outcome"]): unknown {
+  if (outcome === "not_found" && isAppError(error)) {
     return new AppError("SUPPLIER_REJECTED", {
       message: "The supplier no longer has this order: resync the booking.",
       ...(error.supplier === undefined ? {} : { supplier: error.supplier }),
@@ -1063,9 +1098,17 @@ function documented(error: unknown, codes: ReadonlySet<string>): unknown {
   });
 }
 
-/** True for an Amadeus `404` (an order Amadeus no longer has). */
-const isOrderNotFound = (error: unknown): error is AppError =>
-  isAppError(error) && error.cause instanceof AmadeusCallError && error.cause.httpStatus === 404;
+/** A signal nothing aborts: the engine gives Read order, Update order and Request ticketing no deadline (OBE-137). */
+const NO_DEADLINE: AbortSignal = new AbortController().signal;
+
+/**
+ * The elements of a patch's `data` as Update order's change takes them (OBE-137): everything but the envelope (`type`,
+ * `id`, `flightOffers`), which the adapter builds, in the order the merge built them.
+ */
+function changedElementsOf(data: JsonObject): JsonObject {
+  const { type: _type, id: _id, flightOffers: _flightOffers, ...elements } = data;
+  return elements;
+}
 
 /** A sealed document as `booking_travelers` keeps it (StoredDocument), or `undefined` for one without a number. */
 function storedDocumentOf(document: JsonObject): StoredDocument | undefined {
@@ -1100,7 +1143,13 @@ function namePart(name: JsonObject, key: string, stored: string | null): string 
 /** What T1 of a patch read and built. */
 interface PreparedPatch {
   readonly orderId: string;
-  readonly office: string | null;
+  /** The booking's source and offices (OBE-137): the row Update order is routed by, and the order's offices. */
+  readonly source: OrderSource;
+  /** The booking's stored snapshot and its segments' offer references: the order's offers (OBE-137). */
+  readonly snapshot: unknown;
+  readonly segmentOfferRefs: readonly string[];
+  /** The booking's reference (`VX…`). */
+  readonly reference: string;
   /** The booking as T1 read it (the before of a resync after a timeout). */
   readonly previous: BookingState;
   /** The Flight Order Management PATCH `data`. */
@@ -1113,6 +1162,26 @@ interface PreparedPatch {
   readonly sentRemarkKeys: ReadonlySet<string>;
 }
 
+/** The booking's source and the offices of its order (OBE-137): what a call through the engine is routed and sent by. */
+interface OrderSource {
+  readonly supplier: string;
+  readonly supplyId: string | null;
+  readonly ownerOfficeId: string | null;
+  readonly queuingOfficeId: string | null;
+}
+
+/** The source and offices of a booking row (OBE-137). */
+const orderSourceOf = (
+  booking: Pick<BookingRow, "supplier" | "ownerOfficeId" | "queuingOfficeId"> & {
+    readonly supplyId?: string | null | undefined;
+  },
+): OrderSource => ({
+  supplier: booking.supplier,
+  supplyId: booking.supplyId ?? null,
+  ownerOfficeId: booking.ownerOfficeId,
+  queuingOfficeId: booking.queuingOfficeId,
+});
+
 /** What T1 of an issuance claimed and read. */
 interface IssueClaim {
   /** The booking as the claim found it (before `in_progress`). */
@@ -1123,6 +1192,8 @@ interface IssueClaim {
   readonly payment: IssuePayment;
   /** The ids of the order's flight offers (the default form of payment names them). */
   readonly offerIds: readonly string[];
+  /** The booking's source and the offices of its order (OBE-137). */
+  readonly source: OrderSource;
 }
 
 /** Why an order is projected on the booking. */
@@ -1143,7 +1214,7 @@ export class ConsoleBookingActionsService {
     private readonly travelerDocuments: BookingTravelerDocuments,
     private readonly customerBookings: CustomerBookingsService,
     private readonly consoleBookings: ConsoleBookingsService,
-    private readonly amadeus: AmadeusClient,
+    private readonly engine: SupplyEngine,
     private readonly audit: StaffActionsWriter,
     private readonly tenants: TenantContext,
     private readonly staff: StaffContext,
@@ -1169,37 +1240,36 @@ export class ConsoleBookingActionsService {
     const updateSnapshot = query.updateSnapshot !== false;
     const claim = await this.tx.run(async (trx) => {
       const booking = await this.bookingOfEnvironment(trx, tenant, bookingId);
-      return {
-        orderId: this.requireOrder(booking),
-        office: bookingOrderOffice(booking),
-        version: booking.version,
-      };
+      const orderId = this.requireOrder(booking);
+      this.requireSource("retrieve", booking);
+      return { orderId, source: orderSourceOf(booking), version: booking.version };
     });
-    const amadeusQuery = {
-      ...(include.length > 0 ? { include: [...include] } : {}),
-      ...(fareRules.length > 0 ? { fareRules: [...fareRules] } : {}),
-    };
-    let reply;
-    try {
-      reply = await this.amadeus.getFlightOrder(
-        this.callContext(tenant, bookingId, OPERATIONS.retrieve, claim.office),
-        { flightOrderId: claim.orderId, query: amadeusQuery },
-      );
-    } catch (error) {
-      if (isOrderNotFound(error)) {
-        throw new AppError("NOT_FOUND", {
-          message: "The supplier no longer has this order.",
-          ...(error.supplier === undefined ? {} : { supplier: error.supplier }),
-          cause: error,
-        });
-      }
-      throw documented(error, RETRIEVE_SUPPLIER_CODES);
+    // Read order through the engine with the source's answer as it came (OBE-137), no transaction open.
+    const answer = await this.readOrder(
+      tenant,
+      bookingId,
+      OPERATIONS.retrieve,
+      claim.source,
+      { supplierOrderRef: claim.orderId, include, fareRules },
+      true,
+    );
+    if (answer.outcome === "not_found") {
+      const { error } = answer;
+      throw new AppError("NOT_FOUND", {
+        message: "The supplier no longer has this order.",
+        ...(error.supplier === undefined ? {} : { supplier: error.supplier }),
+        cause: error,
+      });
     }
-    const body: unknown = reply.body;
-    if (!isRecord(body) || !isRecord(body["data"])) {
+    if (answer.outcome === "unavailable") {
+      throw documented(answer.error, RETRIEVE_SUPPLIER_CODES);
+    }
+    const verbatim = answer.verbatim;
+    const body: JsonObject | undefined = verbatim === undefined ? undefined : { ...verbatim.body };
+    if (verbatim === undefined || body === undefined || !isRecord(body["data"])) {
       throw new AppError("SUPPLIER_ERROR");
     }
-    const supplierRequestId = reply.call.supplierRequestId;
+    const supplierRequestId = answer.call.supplierRequestId;
     if (supplierRequestId === null) {
       // The answer names its supplier_requests row, which could not be written (the log line says why).
       throw new Error("console.bookings.retrieve: the Amadeus call could not be recorded");
@@ -1258,7 +1328,7 @@ export class ConsoleBookingActionsService {
       });
       return updated;
     });
-    const spec = AMADEUS_OPERATIONS.getFlightOrder;
+    type RetrievalCall = ConsoleFlightOrderRetrieval["call"];
     return {
       bookingId,
       flightOrderId: claim.orderId,
@@ -1269,14 +1339,14 @@ export class ConsoleBookingActionsService {
       call: {
         supplierRequestId,
         environment: tenant.environment,
-        officeId: reply.call.officeId,
-        amadeusApi: spec.api,
-        amadeusOperationId: spec.operationId,
-        httpMethod: spec.method,
-        path: requestPath(spec.path, { "flight-orderId": claim.orderId }, amadeusQuery),
-        httpStatus: reply.call.status,
-        durationMs: reply.call.durationMs,
-        correlationId: reply.call.correlationId,
+        officeId: verbatim.call.officeId,
+        amadeusApi: verbatim.call.api as RetrievalCall["amadeusApi"],
+        amadeusOperationId: verbatim.call.operationId,
+        httpMethod: verbatim.call.method,
+        path: verbatim.call.path,
+        httpStatus: verbatim.call.httpStatus,
+        durationMs: answer.call.durationMs,
+        correlationId: verbatim.call.correlationId,
       },
       amadeus: consoleOrderReplyOf(body) as ConsoleFlightOrderRetrieval["amadeus"],
     };
@@ -1299,37 +1369,39 @@ export class ConsoleBookingActionsService {
     const prepared = await this.tx.run((trx) =>
       this.preparePatch(trx, tenant, bookingId, ifMatch, body, elements.amadeus),
     );
-    let reply;
-    try {
-      reply = await this.amadeus.patchFlightOrder(
-        this.callContext(tenant, bookingId, OPERATIONS.patch, prepared.office),
-        {
-          flightOrderId: prepared.orderId,
-          // Built from the validated request and the stored order (see preparePatch), as JSON.
-          body: { data: prepared.data } as unknown as PatchFlightOrderRequest["body"],
-        },
-        // The supplier log keeps the request as Velexis keeps an order (forms of identification cut, too).
-        { redactedRequest: { data: keptOrderDataOf(prepared.data) } },
-      );
-    } catch (error) {
-      if (isAppError(error) && error.code === "SUPPLIER_TIMEOUT") {
-        // The change may have happened at Amadeus: read the order back before answering, so the booking shows it.
-        await this.resyncAfterTimeout(tenant, bookingId, prepared);
-      }
-      throw documented(error, PATCH_SUPPLIER_CODES);
-    }
-    const replyBody: unknown = reply.body;
-    const replyData = isRecord(replyBody) && isRecord(replyBody["data"]) ? replyBody["data"] : undefined;
-    if (replyData === undefined) {
+    // Update order through the engine, by the booking's source (OBE-137), no transaction open. The adapter builds the
+    // request around the merged elements (built from the validated request and the stored order, see preparePatch) and
+    // passes the call log a copy as Velexis keeps an order (forms of identification cut, too).
+    const answer = await this.engine.updateOrder(
+      this.callContext(tenant, bookingId, OPERATIONS.patch),
+      prepared.source,
+      {
+        supplierOrderRef: prepared.orderId,
+        ownerOfficeId: prepared.source.ownerOfficeId,
+        queuingOfficeId: prepared.source.queuingOfficeId,
+        reference: prepared.reference,
+        snapshot: prepared.snapshot,
+        segmentOfferRefs: prepared.segmentOfferRefs,
+        change: { kind: "elements", elements: changedElementsOf(prepared.data) },
+      },
+    );
+    if (answer.outcome === "unknown" && answer.unreadable === true) {
       // A 2xx without an order: the change happened, its result is unknown here.
       await this.resyncAfterTimeout(tenant, bookingId, prepared);
       throw new AppError("SUPPLIER_ERROR");
     }
+    if (answer.outcome !== "applied") {
+      if (answer.outcome === "unknown" && answer.error.code === "SUPPLIER_TIMEOUT") {
+        // The change may have happened at the source: read the order back before answering, so the booking shows it.
+        await this.resyncAfterTimeout(tenant, bookingId, prepared);
+      }
+      throw documented(answer.error, PATCH_SUPPLIER_CODES);
+    }
     const refused = await this.tx.run((trx) =>
       this.recordPatch(trx, tenant, bookingId, body, elements.amadeus, prepared, {
-        data: replyData,
-        dictionaries: isRecord(replyBody) ? replyBody["dictionaries"] : undefined,
-        supplierRequestId: reply.call.supplierRequestId,
+        data: answer.order.snapshot,
+        dictionaries: answer.order.dictionaries,
+        supplierRequestId: answer.call.supplierRequestId,
       }),
     );
     return await this.answer(
@@ -1400,6 +1472,7 @@ export class ConsoleBookingActionsService {
       throw new AppError("BOOKING_ALREADY_CANCELLED");
     }
     const orderId = this.requireOrder(booking);
+    this.requireSource("patch", booking);
     const stored = await this.bookings.bookingDetails(trx, bookingId);
     const details = await this.repository.details(trx, bookingId);
     if (stored === undefined || details === undefined) {
@@ -1481,7 +1554,10 @@ export class ConsoleBookingActionsService {
     }
     return {
       orderId,
-      office: bookingOrderOffice(booking),
+      source: orderSourceOf(booking),
+      snapshot: stored.orderSnapshot,
+      segmentOfferRefs: children.segments.map((segment) => segment.amadeusFlightOfferId),
+      reference: booking.reference,
       previous: { status: booking.status, version: booking.version },
       data,
       before,
@@ -1811,6 +1887,7 @@ export class ConsoleBookingActionsService {
           details: { status: booking.status },
         });
       }
+      this.requireSource("resync", booking);
     });
     const before = await this.consoleBookings.get(bookingId, { refresh: false });
     const outcome = await this.sync.refresh({ id: tenant.tenantId, key: tenant.key }, bookingId, {
@@ -2117,8 +2194,7 @@ export class ConsoleBookingActionsService {
     if (claim.payment.kind === "capture") {
       await this.captureBeforeIssue(tenant, claim, claim.payment.paymentId, body);
     }
-    const context = this.callContext(tenant, bookingId, OPERATIONS.issue, bookingOrderOffice(claim.booking));
-    const found = await this.resyncBeforeIssue(tenant, claim, context);
+    const found = await this.resyncBeforeIssue(tenant, claim);
     if (found !== undefined) {
       await this.tx.run((trx) =>
         this.recordIssue(trx, tenant, claim, body, found.order, {
@@ -2129,36 +2205,63 @@ export class ConsoleBookingActionsService {
       this.logger.info({ bookingId }, "console.bookings.issue_found_before_issue");
       return await this.consoleBookings.get(bookingId, { refresh: false });
     }
-    const formOfPayments =
-      body.formOfPayments === undefined
-        ? buildIssueRequest(claim.offerIds).data.formOfPayments
-        : body.formOfPayments.map((entry) => ({ ...entry }));
-    let order: CreatedOrder | undefined;
-    let supplierRequestId: string | null = null;
+    // Request ticketing through the engine, by the booking's source (OBE-137), no transaction open: the request's
+    // forms of payment, validated and free of card data (refuseIssueRequest), or the source's default (the job's).
+    let answer: RequestTicketingCallResult;
     try {
-      const reply = await this.amadeus.issueFlightOrder(context, {
-        flightOrderId: claim.orderId,
-        // The request's forms of payment, validated and free of card data (refuseIssueRequest), or the job's default.
-        body: { data: { formOfPayments } } as unknown as IssueFlightOrderRequest["body"],
-      });
-      order = readCreatedOrder(reply.body);
-      supplierRequestId = reply.call.supplierRequestId;
+      answer = await this.engine.requestTicketing(
+        this.callContext(tenant, bookingId, OPERATIONS.issue),
+        claim.source,
+        {
+          supplierOrderRef: claim.orderId,
+          supplierOfferRefs: claim.offerIds,
+          ownerOfficeId: claim.source.ownerOfficeId,
+          queuingOfficeId: claim.source.queuingOfficeId,
+          ...(body.formOfPayments === undefined
+            ? {}
+            : { formsOfPayment: body.formOfPayments.map((entry) => ({ ...entry })) }),
+        },
+      );
     } catch (error) {
-      if (createFailureKind(error) !== "unknown") {
-        // A refusal, or a call that never reached Amadeus: nothing was issued.
-        await this.releaseIssue(tenant, claim, codeOf(error));
-        throw issueAnswerOf(error);
+      // What the engine throws (a defect of the adapter) issued nothing, as a call that never left did before.
+      await this.releaseIssue(tenant, claim, codeOf(error));
+      throw issueAnswerOf(error);
+    }
+    switch (answer.outcome) {
+      case "rejected":
+      case "balance_refused":
+        // A refusal, or a call that never reached the source: nothing was issued.
+        await this.releaseIssue(tenant, claim, codeOf(answer.error));
+        throw issueAnswerOf(answer.error);
+      case "unknown":
+        if (answer.unreadable === true) {
+          // A 2xx that cannot be read: the tickets may exist, so the order is read back as after a timeout.
+          return await this.afterUnknownIssue(tenant, claim, body, new AppError("SUPPLIER_ERROR"));
+        }
+        if (answer.call !== null && answer.error.code === "TICKETING_FAILED") {
+          // The source answered, without a ticket (its `502 TICKETING_FAILED`): nothing was issued by this answer.
+          // Any other unknown outcome, answered or not, may have issued tickets and is read back first.
+          await this.releaseIssue(tenant, claim, "TICKETING_FAILED");
+          throw new AppError("TICKETING_FAILED", {
+            message: "Flight Order Issue answered without a ticket.",
+          });
+        }
+        return await this.afterUnknownIssue(tenant, claim, body, answer.error);
+      case "accepted": {
+        // The source tickets later (OBE-132's outcome): recorded, and the request is never sent again.
+        const supplierRequestId = answer.call.supplierRequestId;
+        await this.tx.run((trx) => this.recordAccepted(trx, tenant, claim, body, supplierRequestId));
+        return await this.consoleBookings.get(bookingId, { refresh: false });
       }
-      return await this.afterUnknownIssue(tenant, claim, body, error);
+      case "issued":
+        break;
     }
-    if (order === undefined) {
-      // A 2xx that cannot be read: the tickets may exist, so the order is read back as after a timeout.
-      return await this.afterUnknownIssue(tenant, claim, body, new AppError("SUPPLIER_ERROR"));
-    }
+    const { order } = answer;
     if (ticketCoverage(order.travelerIds, order.tickets) === "none") {
       await this.releaseIssue(tenant, claim, "TICKETING_FAILED");
       throw new AppError("TICKETING_FAILED", { message: "Flight Order Issue answered without a ticket." });
     }
+    const supplierRequestId = answer.call.supplierRequestId;
     await this.tx.run((trx) =>
       this.recordIssue(trx, tenant, claim, body, order, { via: "issue", supplierRequestId }),
     );
@@ -2203,6 +2306,7 @@ export class ConsoleBookingActionsService {
         details: { status: row.status },
       });
     }
+    this.requireSource("issue", row);
     // A cancellation holds the booking (FIX-W31-OTA, cancellation-state.ts `cancellationHoldOf`): its DELETE is in
     // flight (a fresh `cancellation_claimed_at`) or got no answer and is undecided, as before.
     if (cancellationHoldOf(row, now) !== undefined) {
@@ -2214,6 +2318,14 @@ export class ConsoleBookingActionsService {
     if (ticketingClaimFresh(row, now)) {
       throw new AppError("BOOKING_NOT_MODIFIABLE", {
         message: "The tickets of this booking are being issued right now: reload it in a moment.",
+        details: { reason: "ticketing_in_progress" },
+      });
+    }
+    // OBE-137: a ticketing request the source accepted is never sent again (OBE-132, `ticketingAcceptedOf`).
+    if (await ticketingAcceptedOf(trx, bookingId)) {
+      throw new AppError("BOOKING_NOT_MODIFIABLE", {
+        message:
+          "The supplier accepted this booking's ticketing request: the tickets follow, and it is not sent again.",
         details: { reason: "ticketing_in_progress" },
       });
     }
@@ -2256,6 +2368,7 @@ export class ConsoleBookingActionsService {
       claimedAt: now,
       payment,
       offerIds: flightOfferRefsOf(stored.orderSnapshot, children).map((ref) => String(ref["id"])),
+      source: orderSourceOf(row),
     };
   }
 
@@ -2306,14 +2419,13 @@ export class ConsoleBookingActionsService {
   private async resyncBeforeIssue(
     tenant: RequestTenant,
     claim: IssueClaim,
-    context: AmadeusCallContext,
-  ): Promise<{ readonly order: CreatedOrder; readonly supplierRequestId: string | null } | undefined> {
-    let order: CreatedOrder | undefined;
-    let supplierRequestId: string | null;
+  ): Promise<{ readonly order: NeutralOrder; readonly supplierRequestId: string | null } | undefined> {
+    let answer: ReadOrderCallResult;
     try {
-      const reply = await this.amadeus.getFlightOrder(context, { flightOrderId: claim.orderId });
-      order = readCreatedOrder(reply.body);
-      supplierRequestId = reply.call.supplierRequestId;
+      // Read order through the engine (OBE-137), no transaction open.
+      answer = await this.readOrder(tenant, claim.booking.id, OPERATIONS.issue, claim.source, {
+        supplierOrderRef: claim.orderId,
+      });
     } catch (error) {
       this.logger.warn(
         { bookingId: claim.booking.id, code: codeOf(error) },
@@ -2322,14 +2434,24 @@ export class ConsoleBookingActionsService {
       await this.releaseIssue(tenant, claim, codeOf(error));
       throw issueResyncAnswerOf(error);
     }
-    if (order === undefined) {
+    if (answer.outcome === "unavailable" && answer.call !== null) {
+      // The source answered, with an order its reader cannot read.
       await this.releaseIssue(tenant, claim, "SUPPLIER_ERROR");
       throw new AppError("SUPPLIER_ERROR", {
         message: "The order read before the issuance could not be read; nothing was issued.",
       });
     }
+    if (answer.outcome !== "order") {
+      this.logger.warn(
+        { bookingId: claim.booking.id, code: codeOf(answer.error) },
+        "console.bookings.issue_resync_first_failed",
+      );
+      await this.releaseIssue(tenant, claim, codeOf(answer.error));
+      throw issueResyncAnswerOf(answer.error, answer.outcome);
+    }
+    const { order } = answer;
     return issuedBeforeIssue(claim.booking.status, ticketCoverage(order.travelerIds, order.tickets))
-      ? { order, supplierRequestId }
+      ? { order, supplierRequestId: answer.call.supplierRequestId }
       : undefined;
   }
 
@@ -2346,20 +2468,26 @@ export class ConsoleBookingActionsService {
   ): Promise<ConsoleBooking> {
     const bookingId = claim.booking.id;
     try {
-      const reply = await this.amadeus.getFlightOrder(
-        this.callContext(tenant, bookingId, OPERATIONS.issue, bookingOrderOffice(claim.booking)),
-        { flightOrderId: claim.orderId },
-      );
-      const order = readCreatedOrder(reply.body);
-      if (order !== undefined && ticketCoverage(order.travelerIds, order.tickets) !== "none") {
+      // Read order through the engine (OBE-137), never a second issuance.
+      const answer = await this.readOrder(tenant, bookingId, OPERATIONS.issue, claim.source, {
+        supplierOrderRef: claim.orderId,
+      });
+      if (
+        answer.outcome === "order" &&
+        ticketCoverage(answer.order.travelerIds, answer.order.tickets) !== "none"
+      ) {
+        const { order } = answer;
         await this.tx.run((trx) =>
           this.recordIssue(trx, tenant, claim, body, order, {
             via: "resync",
-            supplierRequestId: reply.call.supplierRequestId,
+            supplierRequestId: answer.call.supplierRequestId,
           }),
         );
         this.logger.info({ bookingId }, "console.bookings.issue_found_after_unknown");
         return await this.consoleBookings.get(bookingId, { refresh: false });
+      }
+      if (answer.outcome !== "order") {
+        this.logger.warn({ bookingId, code: codeOf(answer.error) }, "console.bookings.issue_resync_failed");
       }
     } catch (readError) {
       this.logger.warn({ bookingId, code: codeOf(readError) }, "console.bookings.issue_resync_failed");
@@ -2398,7 +2526,7 @@ export class ConsoleBookingActionsService {
     tenant: RequestTenant,
     claim: IssueClaim,
     body: ConsoleIssueRequest,
-    order: CreatedOrder,
+    order: NeutralOrder,
     via: { readonly via: "issue" | "resync"; readonly supplierRequestId: string | null },
   ): Promise<void> {
     const now = this.clock.now();
@@ -2449,6 +2577,61 @@ export class ConsoleBookingActionsService {
         formOfPayments: redactPayload(body.formOfPayments ?? "default"),
         notifyCustomer: body.notifyCustomer !== false,
         ...(recorded === undefined ? { claimLost: true } : {}),
+      },
+    });
+  }
+
+  /**
+   * T2 of an issuance the source accepted (OBE-137; OBE-132's `accepted`): fenced by the claim, the ticketing step's
+   * record (`recordTicketingAccepted`: `ticketing_status pending`, no ticket, the staff-only
+   * `booking.ticketing_accepted`), and the `booking.issue` staff action with the redacted before and after.
+   */
+  private async recordAccepted(
+    trx: TenantTransaction,
+    tenant: RequestTenant,
+    claim: IssueClaim,
+    body: ConsoleIssueRequest,
+    supplierRequestId: string | null,
+  ): Promise<void> {
+    const now = this.clock.now();
+    const current = await this.fencedIssue(trx, claim);
+    if (current !== undefined) {
+      await recordTicketingAccepted(
+        trx,
+        { bookings: this.bookings, recorder: this.recorder },
+        { id: current.id, status: current.status },
+        {
+          actor: eventActorOf(tenant.actor),
+          attempt: current.ticketingAttempts,
+          supplierRequestId,
+          requestId: this.requestId(tenant),
+          now,
+        },
+      );
+    }
+    await this.audit.record(trx, {
+      action: CONSOLE_BOOKING_ACTIONS.issue,
+      targetType: "booking",
+      targetId: claim.booking.id,
+      bookingId: claim.booking.id,
+      reason: body.reason ?? null,
+      before: {
+        status: claim.booking.status,
+        ticketingStatus: claim.booking.ticketingStatus,
+        version: claim.booking.version,
+        payment: claim.payment.kind,
+      },
+      after: {
+        status: current?.status ?? null,
+        ticketingStatus: current === undefined ? null : "pending",
+        tickets: 0,
+        via: "issue",
+        accepted: true,
+        captured: claim.payment.kind === "capture" && body.capturePayment !== false,
+        allowUnpaid: claim.payment.kind === "unpaid",
+        formOfPayments: redactPayload(body.formOfPayments ?? "default"),
+        notifyCustomer: body.notifyCustomer !== false,
+        ...(current === undefined ? { claimLost: true } : {}),
       },
     });
   }
@@ -2628,12 +2811,15 @@ export class ConsoleBookingActionsService {
     return this.staff.get()?.family.staffId ?? null;
   }
 
+  /**
+   * The context of a call through the engine (OBE-137): the call's ids, the staff member, the booking, and no deadline
+   * of the engine's own (the adapter's applies: for Amadeus the client's timeout, as before).
+   */
   private callContext(
     tenant: RequestTenant,
     bookingId: string,
     operation: string,
-    office: string | null,
-  ): AmadeusCallContext {
+  ): SupplyCallContext & { readonly bookingId: string } {
     return {
       tenantId: tenant.tenantId,
       environment: tenant.environment,
@@ -2641,8 +2827,60 @@ export class ConsoleBookingActionsService {
       requestId: this.requestId(tenant),
       bookingId,
       ...(tenant.actor.type === "staff" && tenant.actor.id !== null ? { staffId: tenant.actor.id } : {}),
-      ...(office === null ? {} : { orderOffice: office }),
+      signal: NO_DEADLINE,
     };
+  }
+
+  /** Read order through the engine by the booking's source and its order's offices (OBE-137). */
+  private async readOrder(
+    tenant: RequestTenant,
+    bookingId: string,
+    operation: string,
+    source: OrderSource,
+    query: Pick<ReadOrderQuery, "supplierOrderRef"> & Partial<Pick<ReadOrderQuery, "include" | "fareRules">>,
+    verbatim = false,
+  ): Promise<ReadOrderCallResult> {
+    return await this.engine.readOrder(this.callContext(tenant, bookingId, operation), source, {
+      supplierOrderRef: query.supplierOrderRef,
+      ownerOfficeId: source.ownerOfficeId,
+      queuingOfficeId: source.queuingOfficeId,
+      include: query.include ?? [],
+      fareRules: query.fareRules ?? [],
+      ...(verbatim ? { verbatim: true } : {}),
+    });
+  }
+
+  /**
+   * `409 BOOKING_NOT_MODIFIABLE` (`details.reason no_amadeus_order`) when the booking's source lacks the capability the
+   * operation needs (OBE-137; console-bookings.mapper.ts `consoleSourceRefusalOf`, the rule of the action list), asked
+   * before any call.
+   */
+  private requireSource(
+    operation: ConsoleSourceOperation,
+    booking: { readonly supplier: string; readonly supplyId?: string | null | undefined },
+  ): void {
+    const reason = consoleSourceRefusalOf(operation, this.capabilitiesOf(booking));
+    if (reason !== undefined) {
+      throw new AppError("BOOKING_NOT_MODIFIABLE", {
+        message: "The booking's supplier does not offer this operation.",
+        details: { reason },
+      });
+    }
+  }
+
+  /** The declaration of the booking's source, through the engine; `null` for a row without a known source (OBE-137). */
+  private capabilitiesOf(booking: {
+    readonly supplier: string;
+    readonly supplyId?: string | null | undefined;
+  }): SupplierCapabilities | null {
+    try {
+      return this.engine.capabilitiesOf({ supplier: booking.supplier, supplyId: booking.supplyId ?? null });
+    } catch (error) {
+      if (error instanceof UnknownSourceError) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   private requestId(tenant: RequestTenant): string {

@@ -76,8 +76,9 @@
 // Request ticketing (OBE-132) has its member of the interface too: `requestTicketing.request` answers the outcomes
 // scripted with `scriptRequestTicketing`, used in order, else `issued` with a `fakeOrder` of the query's order
 // reference, its offers of the query's references and one e-ticket per traveller (`fakeTicket`); each failure carries
-// its scripted error, else a default one of its outcome (`unknown` with `unreadable` only when scripted), and every
-// outcome but `issued` the warnings scripted with it. Each request is recorded as `requestTicketing.request`
+// its scripted error, else a default one of its outcome (`unknown` with `unreadable` only when scripted, and with a
+// call record only when scripted `answered`, OBE-137's review), and every outcome but `issued` the warnings scripted
+// with it. Each request is recorded as `requestTicketing.request`
 // (`requestTicketing.send` stays the step's). The fake declares `ticketing` as the agency's, issued now, by default; a
 // test scripts the declaration (`issuance: later`, `payment: supplier_balance`) to have a source paid from a supplier
 // balance, and the member answers as scripted either way, so a test proves that the flow asks the declaration.
@@ -95,10 +96,21 @@
 // and whatever else a test makes it claim), into their trigger, the reference alone, and any other message into none;
 // each reading is recorded as `notification.read`.
 //
+// Update order (OBE-137) has its optional member of the interface too, there whatever the declaration says, and the
+// fake declares it by default (`updateOrder: true`); a test scripts the declaration `updateOrder: false` to have a source
+// without it, and the member stays there either way, so a test proves that the flow asks the declaration, not the
+// member. `updateOrder.update` answers the outcomes scripted with `scriptUpdateOrder`, used in order, else `applied` with
+// the query's stored snapshot when it is the fake's own, else the fake's snapshot of the query's order (`{ supplier,
+// order }`), with the changed elements of a console change over it; each failure carries its scripted error, else a
+// default one of its outcome (`unknown` with `unreadable` only when scripted), and a refusal the field errors scripted
+// with it. Each change is recorded as `updateOrder.update`
+// (`updateOrder.send` stays the step's). Read order answers the source's verbatim answer (`verbatim`) only when a step
+// scripts one: the fake has no answer of its own as it came.
+//
 // The search deadline (OBE-193): the fake's search call declares no deadline by default, so the engine gives it
 // `DEFAULT_SEARCH_DEADLINE_MS`; a test that passes `searchDeadlineMs` has it declare that deadline (`deadlineMs`), as the
 // Amadeus search call declares its client's timeout, to prove that a rule's deadline replaces the declared one.
-import { AppError } from "@velexis/errors";
+import { AppError, type FieldError } from "@velexis/errors";
 import type { BookingAction } from "../../src/supply/engine/actions";
 import type { BookingRequest } from "../../src/supply/engine/hooks";
 import type { BookingAnswer, BookingSteps } from "../../src/supply/engine/supply-engine";
@@ -163,10 +175,15 @@ import type {
   SupplierCapabilities,
   SupplierReaders,
   SupplyCallContext,
+  UpdateOrderCall,
+  UpdateOrderCallResult,
+  UpdateOrderContext,
+  UpdateOrderQuery,
   UpsellCall,
   UpsellCallResult,
   UpsellPreparation,
   UpsellQuery,
+  VerbatimOrderReply,
 } from "../../src/supply/interface";
 
 /** The supplier the fake serves unless a test names another one (two fake sources need two names). */
@@ -185,6 +202,7 @@ export const FAKE_CAPABILITIES: SupplierCapabilities = Object.freeze({
   upsell: true,
   cardFeeQuote: true,
   paymentMethods: Object.freeze({ collected: true, airlineCard: false }),
+  updateOrder: true,
 });
 
 /** The fake's prepared request: the query it was prepared from. */
@@ -266,9 +284,23 @@ export type FakeReadOrderStep =
       readonly cancelled?: boolean;
       readonly bags?: unknown;
       readonly fareRules?: readonly OrderOfferFareRules[];
+      /** The source's answer as it came (OBE-137), answered when the query asks `verbatim`; none by default. */
+      readonly verbatim?: VerbatimOrderReply;
     }
   | { readonly outcome: "not_found"; readonly error?: AppError }
   | { readonly outcome: "unavailable"; readonly error?: AppError; readonly retryAfterMs?: number };
+
+/** One scripted Update order answer (OBE-137). */
+export type FakeUpdateOrderStep =
+  | {
+      readonly outcome: "applied";
+      /** The order's snapshot answered; the fake's snapshot of the query's order by default. */
+      readonly snapshot?: Record<string, unknown>;
+      readonly dictionaries?: unknown;
+    }
+  | { readonly outcome: "refused"; readonly error?: AppError; readonly fieldErrors?: readonly FieldError[] }
+  | { readonly outcome: "version_conflict" | "not_sent"; readonly error?: AppError }
+  | { readonly outcome: "unknown"; readonly error?: AppError; readonly unreadable?: boolean };
 
 /** One scripted Cancel or release answer (OBE-136). */
 export type FakeCancelStep =
@@ -313,6 +345,8 @@ export type FakeRequestTicketingStep =
       readonly outcome: "unknown";
       readonly error?: AppError;
       readonly unreadable?: boolean;
+      /** The source answered (OBE-137's review): the answer carries a call record, else none. */
+      readonly answered?: boolean;
       readonly warnings?: readonly NeutralOrderWarning[];
     };
 
@@ -421,6 +455,14 @@ export type FakeCall =
       readonly query: CancelOrReleaseQuery;
       readonly outcome: CancelOrReleaseCallResult["outcome"];
       /** A cancellation answers at once, so nothing aborts it. */
+      readonly aborted: false;
+    }
+  | {
+      readonly action: "updateOrder.update";
+      readonly context: UpdateOrderContext;
+      readonly query: UpdateOrderQuery;
+      readonly outcome: UpdateOrderCallResult["outcome"];
+      /** A change answers at once, so nothing aborts it. */
       readonly aborted: false;
     }
   | {
@@ -534,6 +576,14 @@ const DEFAULT_REQUEST_TICKETING_ERRORS = {
   Record<Exclude<RequestTicketingCallResult["outcome"], "issued" | "accepted">, string>
 >;
 
+/** The default error of each failed Update order outcome (OBE-137). */
+const DEFAULT_UPDATE_ORDER_ERRORS = {
+  refused: "SUPPLIER_REJECTED",
+  version_conflict: "VERSION_CONFLICT",
+  not_sent: "SUPPLIER_UNAVAILABLE",
+  unknown: "SUPPLIER_TIMEOUT",
+} as const satisfies Readonly<Record<Exclude<UpdateOrderCallResult["outcome"], "applied">, string>>;
+
 /** The default error of each failed Cancel or release outcome (OBE-136). */
 const DEFAULT_CANCEL_ERRORS = {
   order_not_found: "SUPPLIER_REJECTED",
@@ -582,6 +632,8 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   readonly readOrder: ReadOrderCall;
   /** Cancel or release (OBE-136): there whatever the declaration says (see the file header). */
   readonly cancelOrRelease: CancelOrReleaseCall;
+  /** Update order (OBE-137): there whatever the declaration says (see the file header). */
+  readonly updateOrder: UpdateOrderCall;
   /** Upsell (OBE-121): there whatever the declaration says (see the file header). */
   readonly upsell: UpsellCall<FakePreparedUpsell>;
   /** Find order (OBE-135): there whatever the declaration says (see the file header). */
@@ -608,6 +660,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   private readonly checkPayableSteps: FakeCheckPayableStep[] = [];
   private readonly requestTicketingSteps: FakeRequestTicketingStep[] = [];
   private readonly cancelSteps: FakeCancelStep[] = [];
+  private readonly updateOrderSteps: FakeUpdateOrderStep[] = [];
   private readonly findOrderSteps: FakeFindOrderStep[] = [];
   private readonly cardFeeSteps: FakeCardFeeStep[] = [];
   private readonly serviceRequestSteps: FakeServiceRequestStep[] = [];
@@ -651,6 +704,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
     this.requestTicketing = { request: (context, query) => this.sendRequestTicketing(context, query) };
     this.readOrder = { read: (context, query) => this.sendReadOrder(context, query) };
     this.cancelOrRelease = { cancel: (context, query) => this.sendCancel(context, query) };
+    this.updateOrder = { update: (context, query) => this.sendUpdateOrder(context, query) };
     this.findOrder = { find: (context, query) => this.sendFindOrder(context, query) };
     this.extras = {
       catalogue: (context, query) => this.sendExtrasCatalogue(context, query),
@@ -674,6 +728,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
       readOrder: (context, request) => this.sendStep("readOrder", context, request),
       cancelOrRelease: (context, request) => this.sendStep("cancelOrRelease", context, request),
       serviceRequest: (context, request) => this.sendStep("serviceRequest", context, request),
+      updateOrder: (context, request) => this.sendStep("updateOrder", context, request),
     };
   }
 
@@ -767,6 +822,12 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
     return this;
   }
 
+  /** Adds Update order answers, used in order (OBE-137). */
+  scriptUpdateOrder(...steps: FakeUpdateOrderStep[]): this {
+    this.updateOrderSteps.push(...steps);
+    return this;
+  }
+
   /** Adds Find order answers, used in order (OBE-135). */
   scriptFindOrder(...steps: FakeFindOrderStep[]): this {
     this.findOrderSteps.push(...steps);
@@ -855,6 +916,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
         cancelled: step.cancelled ?? false,
         ...(step.bags === undefined ? {} : { bags: step.bags }),
         ...(step.fareRules === undefined ? {} : { fareRules: step.fareRules }),
+        ...(query.verbatim === true && step.verbatim !== undefined ? { verbatim: step.verbatim } : {}),
         call,
       };
     } else if (step.outcome === "not_found") {
@@ -973,7 +1035,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
               outcome: "unknown",
               error,
               ...(step.unreadable === true ? { unreadable: true } : {}),
-              call: null,
+              call: step.answered === true ? call : null,
               ...warnings,
             }
           : { outcome: step.outcome, error, call: null, ...warnings };
@@ -1003,6 +1065,56 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
           };
     this.calls.push({
       action: "cancelOrRelease.cancel",
+      context,
+      query,
+      outcome: result.outcome,
+      aborted: false,
+    });
+    return Promise.resolve(result);
+  }
+
+  private sendUpdateOrder(
+    context: UpdateOrderContext,
+    query: UpdateOrderQuery,
+  ): Promise<UpdateOrderCallResult> {
+    const step = this.updateOrderSteps.shift() ?? { outcome: "applied" };
+    let result: UpdateOrderCallResult;
+    if (step.outcome === "applied") {
+      const changed = query.change.kind === "elements" ? query.change.elements : {};
+      result = {
+        outcome: "applied",
+        order: {
+          snapshot: step.snapshot ?? {
+            ...(this.ownSnapshot(query.snapshot) ?? this.snapshotOf(query.supplierOrderRef)),
+            ...changed,
+          },
+          ...(step.dictionaries === undefined ? {} : { dictionaries: step.dictionaries }),
+        },
+        call: { supplierRequestId: null, durationMs: 0 },
+      };
+    } else if (step.outcome === "refused") {
+      result = {
+        outcome: "refused",
+        error: step.error ?? new AppError(DEFAULT_UPDATE_ORDER_ERRORS.refused),
+        ...(step.fieldErrors === undefined ? {} : { fieldErrors: step.fieldErrors }),
+        call: null,
+      };
+    } else if (step.outcome === "unknown") {
+      result = {
+        outcome: "unknown",
+        error: step.error ?? new AppError(DEFAULT_UPDATE_ORDER_ERRORS.unknown),
+        ...(step.unreadable === true ? { unreadable: true } : {}),
+        call: null,
+      };
+    } else {
+      result = {
+        outcome: step.outcome,
+        error: step.error ?? new AppError(DEFAULT_UPDATE_ORDER_ERRORS[step.outcome]),
+        call: null,
+      };
+    }
+    this.calls.push({
+      action: "updateOrder.update",
       context,
       query,
       outcome: result.outcome,

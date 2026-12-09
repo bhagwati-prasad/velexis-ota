@@ -167,13 +167,40 @@
 // sent; an adapter that can prove its own error was raised before the request left answers `not_sent` itself (for
 // example with `500 INTERNAL_ERROR` for an error that is not an `AppError`).
 //
+// 2026-12-09 (OBE-137; plan key E3-14; the block's notes of 2026-11-25 and 2026-12-09): Update order joins the calls, as
+// an optional member, for bookings.update and console.bookings.patch: an adapter whose declaration says
+// `updateOrder: true` (capabilities.ts) has it, and only such an adapter's call is ever made. `update` changes the
+// contact and traveller details of a booking's order once and answers one of the five outcomes of Update order
+// (outcomes.ts): `applied` with the order as the source answered the change, redacted by the adapter (what the booking
+// stores of it), and its call record; `refused` (a business refusal; with the refusal's field errors that point into the
+// change, as paths of its elements), `version_conflict` (the order changed at the source meanwhile) and `not_sent`
+// (proof that the request never reached the order), each with the public error and nothing changed; and `unknown` (the
+// change may have been applied), with the source's error, or, for an answer without an order, an error that says so
+// and `unreadable`. The query carries the order's reference and offices, the booking's reference, its stored order
+// snapshot (the adapter's own redacted copy, which only it reads) with its segments' offer references, and the change:
+// the customer's contacts and special requests (`contacts_and_requests`, bookings.update), or the order's elements as
+// console.bookings.patch's contract gives them, each whole, merged by the console with the stored order (`elements`).
+// The adapter builds the source's request from them.
+// Two more members serve the console's actions that now go through the engine (console.bookings.retrieve and issue):
+// Read order's query may ask `verbatim`, and its `order` answer then also carries the source's answer as it came and the
+// call's facts, for console scope only (console.bookings.retrieve answers them; nothing stores or logs them); and Request
+// ticketing's query may carry the forms of payment staff gave (`formsOfPayment`), which the request carries instead of
+// the source's default. The go for wave 83 (2026-12-09) accepts the operation, its capability, its outcome set and the
+// hook policy "observe only" (the block's note of 2026-11-25). Proposed (lead), made after the owner's go for wave 83
+// and named in the wave's report, where the owner may change it: the names `UpdateOrderCall` and its `update`,
+// `UpdateOrderContext` with `bookingId`, `UpdateOrderQuery` with `reference`, `snapshot`, `segmentOfferRefs` and
+// `change`, `UpdateOrderChange` with its two kinds, UPDATE_ORDER_ELEMENTS, `UpdateOrderRemark`, `UpdatedOrder` with
+// `snapshot` and `dictionaries`, `UpdateOrderCallResult` with `fieldErrors` and `unreadable`, the member `updateOrder`,
+// optional; `ReadOrderQuery.verbatim` with `VerbatimOrderReply` and the `order` answer's `verbatim`; and
+// `RequestTicketingQuery.formsOfPayment`.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
 // The engine owns each source's deadline and aborts a late call through `SupplyCallContext.signal`; the call then
 // answers `timed_out` (Search) or `unavailable` (Price). Types and constants only.
 import type { components } from "@velexis/api-types";
-import type { AppError } from "@velexis/errors";
+import type { AppError, FieldError } from "@velexis/errors";
 import type { TenantEnvironment } from "../../tenancy/tenant-context";
 import type { ServiceOperation, SupplierCapabilities } from "./capabilities";
 import type {
@@ -194,6 +221,7 @@ import type {
   RequestTicketingOutcome,
   SearchOutcome,
   ServiceRequestOutcome,
+  UpdateOrderOutcome,
 } from "./outcomes";
 
 type Schemas = components["schemas"];
@@ -736,6 +764,11 @@ export interface RequestTicketingQuery {
   /** The booking's offices of the order (`bookings.owner_office_id`, `queuing_office_id`); `null` when unknown. */
   readonly ownerOfficeId: string | null;
   readonly queuingOfficeId: string | null;
+  /**
+   * The forms of payment staff gave (console.bookings.issue, OBE-137), as its contract gives them and free of card data,
+   * which the request carries instead of the source's default; absent: the source's own default.
+   */
+  readonly formsOfPayment?: readonly Readonly<Record<string, unknown>>[] | undefined;
 }
 
 /** The answer of Request ticketing (plan §4.1, the row "Request ticketing"; OBE-132). */
@@ -807,6 +840,30 @@ export interface ReadOrderQuery {
   readonly include: readonly "bags"[];
   /** The fare rules the answer includes, of these types (the contract's rebooking and refund rules). */
   readonly fareRules: readonly ("rebooks" | "refunds")[];
+  /**
+   * console.bookings.retrieve (OBE-137): the `order` answer also carries the source's answer as it came and the call's
+   * facts (`VerbatimOrderReply`), for console scope only. Absent or false: none.
+   */
+  readonly verbatim?: boolean | undefined;
+}
+
+/**
+ * The source's answer to a verbatim read, as it came (OBE-137): console scope only, since it holds net prices and full
+ * documents. Nothing stores or logs it; console.bookings.retrieve answers it with the call's facts.
+ */
+export interface VerbatimOrderReply {
+  /** The answer's body as the source sent it. */
+  readonly body: Readonly<Record<string, unknown>>;
+  /** The call as the console shows it (the contract's console call, without the ids its caller knows). */
+  readonly call: {
+    readonly officeId: string | null;
+    readonly httpStatus: number;
+    readonly correlationId: string | null;
+    readonly api: string;
+    readonly operationId: string;
+    readonly method: "GET" | "POST" | "PATCH" | "DELETE";
+    readonly path: string;
+  };
 }
 
 /** The fare rules of one offer of an order, as the supplier gives them, redacted. */
@@ -827,6 +884,8 @@ export type ReadOrderCallResult =
       readonly bags?: unknown;
       /** The fare rules of the order's offers, when the query asked for them; none for an offer without. */
       readonly fareRules?: readonly OrderOfferFareRules[] | undefined;
+      /** The source's answer as it came, when the query asked `verbatim` (OBE-137): console scope only. */
+      readonly verbatim?: VerbatimOrderReply | undefined;
       readonly call: SupplyCallRecord;
     }
   | {
@@ -1127,6 +1186,133 @@ export interface NotificationCall {
   read(message: unknown): NotificationTrigger | undefined;
 }
 
+// ---- Update order (OBE-137) -----------------------------------------------------------------------------------------
+
+/** Who changes an order: the interface's context and the booking whose order it is (OBE-137). */
+export interface UpdateOrderContext extends SupplyCallContext {
+  /** `bkg_…`: the booking whose order is changed; the call log names it. */
+  readonly bookingId: string;
+}
+
+/**
+ * The elements of an order that console.bookings.patch replaces, each whole (OBE-137): the names of its contract's
+ * ConsoleBookingPatchRequest, which the console's order view holds.
+ */
+export const UPDATE_ORDER_ELEMENTS = Object.freeze([
+  "travelers",
+  "contacts",
+  "remarks",
+  "formOfPayments",
+  "ticketingAgreement",
+  "automatedProcess",
+  "queuingOfficeId",
+  "ownerOfficeId",
+  "commissions",
+  "formOfIdentifications",
+] as const);
+export type UpdateOrderElement = (typeof UPDATE_ORDER_ELEMENTS)[number];
+
+/** A special request a change adds to the order (OBE-137): its text in upper case and its travellers' ids. */
+export interface UpdateOrderRemark {
+  readonly text: string;
+  readonly travelerIds: readonly string[];
+}
+
+/** What a change of an order's details changes (OBE-137; see the file header). */
+export type UpdateOrderChange =
+  | {
+      /** bookings.update: the customer's contacts and the special requests to add. */
+      readonly kind: "contacts_and_requests";
+      /** The contacts, all of them, as the contract's ContactInput gives them; absent: the contacts stay. */
+      readonly contacts?: readonly Schemas["ContactInput"][] | undefined;
+      /**
+       * The special requests to add, each once, with the order's remarks as the booking knows them (its stored order's,
+       * else those of its remark rows: `stored`); absent: the remarks stay.
+       */
+      readonly specialRequests?:
+        | {
+            readonly stored: Readonly<Record<string, unknown>>;
+            readonly added: readonly UpdateOrderRemark[];
+          }
+        | undefined;
+    }
+  | {
+      /**
+       * console.bookings.patch: the order's elements to replace, each whole, as its contract gives them and merged by
+       * the console with the stored order; the source receives them as given.
+       */
+      readonly kind: "elements";
+      readonly elements: { readonly [E in UpdateOrderElement]?: unknown };
+    };
+
+/** What Update order changes (OBE-137): the booking's order at its source, and the change. */
+export interface UpdateOrderQuery {
+  /** The supplier's reference of the order (`bookings.supplier_order_ref`). */
+  readonly supplierOrderRef: string;
+  /** The booking's offices of the order (`bookings.owner_office_id`, `queuing_office_id`); `null` when unknown. */
+  readonly ownerOfficeId: string | null;
+  readonly queuingOfficeId: string | null;
+  /** The booking's reference (`VX…`), which the order's back-office remark names: a change of the remarks keeps it. */
+  readonly reference: string;
+  /**
+   * The booking's stored order snapshot (`bookings.order_snapshot`), opaque: the adapter's own redacted copy, which only
+   * it reads (the order's offers); `null` when the booking has none.
+   */
+  readonly snapshot: unknown;
+  /** The supplier offer references of the booking's segments, in their order: the order's offers when the snapshot names none. */
+  readonly segmentOfferRefs: readonly string[];
+  readonly change: UpdateOrderChange;
+}
+
+/** The order as the source answered a change (OBE-137). */
+export interface UpdatedOrder {
+  /**
+   * The order as the source answered the change, redacted by the adapter: what the booking stores of it
+   * (`bookings.order_snapshot`) and reads the change back from.
+   */
+  readonly snapshot: Record<string, unknown>;
+  /** The dictionaries of the answer (`bookings.order_dictionaries`), when it has them. */
+  readonly dictionaries?: unknown;
+}
+
+/** The answer of Update order (OBE-137; see the file header). */
+export type UpdateOrderCallResult =
+  | {
+      readonly outcome: Extract<UpdateOrderOutcome, "applied">;
+      readonly order: UpdatedOrder;
+      readonly call: SupplyCallRecord;
+    }
+  | {
+      /** A business refusal: nothing changed. */
+      readonly outcome: Extract<UpdateOrderOutcome, "refused">;
+      /** The public error the caller answers, or reads the outcome's code from. */
+      readonly error: AppError;
+      /** The refusal's field errors that point into the change, as paths of its elements (`/contacts/0/emailAddress`). */
+      readonly fieldErrors?: readonly FieldError[] | undefined;
+      /** `null` when no call log row is known for the call. */
+      readonly call: SupplyCallRecord | null;
+    }
+  | {
+      /** `version_conflict`: the order changed at the source meanwhile; `not_sent`: the request never reached it. */
+      readonly outcome: Extract<UpdateOrderOutcome, "version_conflict" | "not_sent">;
+      readonly error: AppError;
+      readonly call: SupplyCallRecord | null;
+    }
+  | {
+      /** The change may have been applied: every answer that proves neither the change nor a refusal. */
+      readonly outcome: Extract<UpdateOrderOutcome, "unknown">;
+      /** The source's error, or, for an answer without an order, an error that says so. */
+      readonly error: AppError;
+      /** True when the source answered, but the answer holds no order. */
+      readonly unreadable?: boolean | undefined;
+      readonly call: SupplyCallRecord | null;
+    };
+
+/** Update order (OBE-137): one change of a booking order's contact and traveller details at its source. */
+export interface UpdateOrderCall {
+  update(context: UpdateOrderContext, query: UpdateOrderQuery): Promise<UpdateOrderCallResult>;
+}
+
 /** The calls of an adapter, one member per action. */
 export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly search: SearchCall<Prepared>;
@@ -1156,6 +1342,8 @@ export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly serviceRequest?: ServiceRequestCall | undefined;
   /** The notification (OBE-139): optional; an adapter without it reads no inbound message. */
   readonly notification?: NotificationCall | undefined;
+  /** Update order (OBE-137): present when the declaration's `updateOrder` is true, and called only then. */
+  readonly updateOrder?: UpdateOrderCall | undefined;
 }
 
 /** An adapter: the supplier it serves, its capability declaration, its readers and its calls. */

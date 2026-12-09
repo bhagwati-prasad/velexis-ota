@@ -25,6 +25,12 @@
 // the class `AmadeusRequestTicketingCall`, this file's name, `not_sent` read as `rejected`, the client error itself as
 // the outcome's public error, no call record (`null`) on a client error, and an answer without a ticket as `unknown`
 // with `502 TICKETING_FAILED`.
+//
+// The forms of payment staff give (OBE-137, its step 3; plan key E3-14): console.bookings.issue requests the tickets
+// through the engine, and a query with `formsOfPayment` (the console's request, validated and free of card data) sends
+// them as Flight Order Issue's `data.formOfPayments` instead of the OTA-merchant default, byte for byte the body the
+// console sent before the engine; a query without them sends the default, as before. Proposed (lead), made after the
+// owner's go for wave 83 and named in the wave's report, where the owner may change it: `issueBodyOf`.
 import { AppError, isAppError } from "@velexis/errors";
 import type {
   NeutralOrder,
@@ -59,6 +65,15 @@ function ticketlessIssueError(): AppError {
   });
 }
 
+/** The body of Flight Order Issue: the query's forms of payment, else the OTA-merchant default (see the file header). */
+export function issueBodyOf(query: RequestTicketingQuery): {
+  readonly data: { readonly formOfPayments: unknown };
+} {
+  return query.formsOfPayment === undefined
+    ? buildIssueRequest(query.supplierOfferRefs)
+    : { data: { formOfPayments: query.formsOfPayment.map((entry) => ({ ...entry })) } };
+}
+
 /** The Amadeus Request ticketing call (see the file header). */
 export class AmadeusRequestTicketingCall implements RequestTicketingCall {
   constructor(private readonly client: AmadeusClient) {}
@@ -72,7 +87,7 @@ export class AmadeusRequestTicketingCall implements RequestTicketingCall {
     try {
       reply = await this.client.issueFlightOrder(callContextOf(context, query), {
         flightOrderId: query.supplierOrderRef,
-        body: buildIssueRequest(query.supplierOfferRefs) as unknown as IssueInput["body"],
+        body: issueBodyOf(query) as unknown as IssueInput["body"],
       });
     } catch (error) {
       if (!isAppError(error)) {

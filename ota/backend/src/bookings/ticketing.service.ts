@@ -67,11 +67,15 @@
 // `ticketingAcceptedOf`, `TicketingAcceptedEvent` and TICKETING_ACCEPTED_EVENT, the event's text
 // `booking.ticketing_accepted`, its summary and data, staff-only, and `pending` as the ticketing status of an accepted
 // request.
+//
+// OBE-137 (its step 3): `recordIssuedTickets` takes the neutral order (supply/interface NeutralOrder: its tickets with
+// the adapter's redacted details, through OrderRecorder.ticketRows unchanged, and its redacted `snapshot` as
+// `order_snapshot`), which console.bookings.issue reads through the engine's Request ticketing and Read order. The job
+// still reads Amadeus' answer itself until OBE-133 and hands it `neutralOrderOf(order)` (order-reader.ts).
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AppError } from "@velexis/errors";
 import { sql } from "@velexis/db";
-import { redactPayload } from "@velexis/logger";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import { orderOfficeContext, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
@@ -82,6 +86,8 @@ import { storefrontUrl } from "../notifications/renderer";
 import { StaffRecipients, type StaffAlertInput } from "../notifications/staff-recipients";
 import type { TemplateKey } from "../notifications/templates/registry";
 import { Money } from "../pricing/pricing.types";
+import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
+import type { NeutralOrder } from "../supply/interface";
 import { AMADEUS_SUPPLIER } from "../supply/readers";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
 import { PlatformCache } from "../tenancy/platform-cache";
@@ -455,7 +461,7 @@ export async function recordIssuedTickets(
   trx: TenantTransaction,
   deps: { readonly bookings: BookingsRepository; readonly recorder: OrderRecorder },
   current: Pick<TicketingBookingRow, "id" | "status" | "issuedAt">,
-  order: CreatedOrder,
+  order: NeutralOrder,
   event: IssuedTicketsEvent,
 ): Promise<{ readonly status: string; readonly ticketingStatus: string }> {
   const coverage = ticketCoverage(order.travelerIds, order.tickets);
@@ -464,7 +470,19 @@ export async function recordIssuedTickets(
   }
   const { now } = event;
   const travelerIds = await deps.bookings.travelerIds(trx, current.id);
-  await deps.bookings.insertTickets(trx, deps.recorder.ticketRows(current.id, order, travelerIds, now));
+  await deps.bookings.insertTickets(
+    trx,
+    deps.recorder.ticketRows(
+      current.id,
+      {
+        // The neutral tickets carry their details already redacted; the record step's redactor leaves them so.
+        tickets: order.tickets.map(({ details, ...ticket }) => ({ ...ticket, raw: details })),
+        offers: order.offers,
+      },
+      travelerIds,
+      now,
+    ),
+  );
   const state = ticketingStateOf(coverage, { issueRequested: true, policy: "issue_after_payment" });
   await deps.bookings.updateBooking(trx, current.id, {
     status: state.status,
@@ -473,7 +491,7 @@ export async function recordIssuedTickets(
     ticketing_next_attempt_at: null,
     ticketing_error_code: null,
     ticketing_error: null,
-    order_snapshot: JSON.stringify(redactPayload(order.data)),
+    order_snapshot: JSON.stringify(order.snapshot),
     last_synced_at: now,
     updated_at: now,
   });
@@ -827,16 +845,27 @@ export class TicketingService {
       if (current === undefined) {
         return false;
       }
-      await recordIssuedTickets(trx, { bookings: this.bookings, recorder: this.recorder }, current, order, {
-        actor: SYSTEM_ACTOR,
-        summary:
-          via === "resync" ? "E-tickets issued (found at the airline and recorded)." : "E-tickets issued.",
-        data: { tickets: order.tickets.map((ticket) => ticket.documentNumber), attempt: claim.attempts, via },
-        supplierRequestId,
-        requestId,
-        now,
-        velexisSource: claim.velexisSource,
-      });
+      // The job still reads Amadeus' answer itself until OBE-133: its order goes to the neutral form here (OBE-137).
+      await recordIssuedTickets(
+        trx,
+        { bookings: this.bookings, recorder: this.recorder },
+        current,
+        neutralOrderOf(order),
+        {
+          actor: SYSTEM_ACTOR,
+          summary:
+            via === "resync" ? "E-tickets issued (found at the airline and recorded)." : "E-tickets issued.",
+          data: {
+            tickets: order.tickets.map((ticket) => ticket.documentNumber),
+            attempt: claim.attempts,
+            via,
+          },
+          supplierRequestId,
+          requestId,
+          now,
+          velexisSource: claim.velexisSource,
+        },
+      );
       return true;
     });
     if (!written) {

@@ -7,12 +7,13 @@
     "kind": "security",
     "status": "confirmed",
     "where": [
-      "ota/backend/src/console/console-booking-actions.service.ts:790-815",
+      "ota/backend/src/console/console-booking-actions.service.ts:826-852",
       "ota/backend/src/console/pnr-import.service.ts:1519-1531",
-      "ota/backend/src/console/console-booking-actions.service.ts:1962-1963",
+      "ota/backend/src/console/console-booking-actions.service.ts:2040-2041",
       "ota/backend/src/console/pnr-import.service.ts:1461",
-      "ota/backend/src/console/console-booking-actions.service.ts:947-952",
-      "ota/backend/src/supply/adapters/amadeus/order-reader.ts:305",
+      "ota/backend/src/console/console-booking-actions.service.ts:983-988",
+      "ota/backend/src/supply/adapters/amadeus/order-reader.ts:309",
+      "ota/backend/src/supply/adapters/amadeus/update-order-call.ts:92-97",
       "ota/backend/src/supply/supplier-requests.repository.ts:379",
       "packages/logger/src/redact-payload.ts:8-19"
     ],
@@ -24,11 +25,12 @@
     ],
     "expected": "A card number in supplier text never reaches the database whole: it is masked on receipt (as `holdsCardNumber` finds it) or the text is not stored.",
     "actual": "The remark text, the order snapshot and the supplier log keep the number as Amadeus sent it.",
-    "fix": "A later decision (37e): mask card numbers in supplier free text on receipt with a `holdsCardNumber`-like masker in `orderRemarksOf`, `keptOrderDataOf`, the adapter's snapshot (the Amadeus adapter's `neutralOrderOf`, which the sync stores since OBE-134) and the supplier log, or refuse to store such a text. No code now; until then staff never type card data into an order at the airline's or Amadeus's terminal (PCI responsibility matrix row 3).",
+    "fix": "A later decision (37e): mask card numbers in supplier free text on receipt with a `holdsCardNumber`-like masker in `orderRemarksOf`, `keptOrderDataOf` (and its copy in the Amadeus adapter, `keptOrderCopyOf` of `update-order-call.ts`, which keeps console.bookings.patch's request, the stored remarks included, for the supplier log since OBE-137), the adapter's snapshot (the Amadeus adapter's `neutralOrderOf`, which the sync stores since OBE-134) and the supplier log, or refuse to store such a text. No code now; until then staff never type card data into an order at the airline's or Amadeus's terminal (PCI responsibility matrix row 3).",
     "files": [
       "ota/backend/src/console/console-booking-actions.service.ts",
       "ota/backend/src/console/pnr-import.service.ts",
       "ota/backend/src/supply/adapters/amadeus/order-reader.ts",
+      "ota/backend/src/supply/adapters/amadeus/update-order-call.ts",
       "ota/backend/src/supply/supplier-requests.repository.ts",
       "packages/logger/src/redact-payload.ts"
     ],

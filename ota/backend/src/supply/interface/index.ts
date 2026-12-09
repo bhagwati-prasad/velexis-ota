@@ -9,6 +9,7 @@ export {
   SEARCH_SKIP_REASONS,
   SERVICE_REQUEST_KINDS,
   SERVICE_REQUEST_STEPS,
+  UPDATE_ORDER_ELEMENTS,
   type CancelOrReleaseCall,
   type CancelOrReleaseCallResult,
   type CancelOrReleaseContext,
@@ -91,6 +92,15 @@ export {
   type UpsellQuery,
   type UpsellRequestProblem,
   type UpsoldOffer,
+  type UpdatedOrder,
+  type UpdateOrderCall,
+  type UpdateOrderCallResult,
+  type UpdateOrderChange,
+  type UpdateOrderContext,
+  type UpdateOrderElement,
+  type UpdateOrderQuery,
+  type UpdateOrderRemark,
+  type VerbatimOrderReply,
 } from "./adapter";
 export {
   CAPABILITY_ROWS,
@@ -154,6 +164,7 @@ export {
   SEARCH_OUTCOMES,
   SERVICE_REQUEST_OUTCOMES,
   SUPPLY_ACTIONS,
+  UPDATE_ORDER_OUTCOMES,
   type CancelOrReleaseOutcome,
   type CheckPayableOutcome,
   type CreateOrderOutcome,
@@ -165,4 +176,5 @@ export {
   type SearchOutcome,
   type ServiceRequestOutcome,
   type SupplyAction,
+  type UpdateOrderOutcome,
 } from "./outcomes";

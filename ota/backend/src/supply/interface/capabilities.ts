@@ -54,10 +54,24 @@
 // named in the wave's report, where the owner may change it: the row's name `paymentMethods`, its values (`collected`
 // and `airlineCard`, each a boolean), its place after the card-fee quote and the value `refuse_method` of
 // WHEN_CAPABILITY_MISSING for it.
+//
+// 2026-12-09 (OBE-137; plan key E3-14, "the console action list reads the capabilities"): a ninth row, after the
+// payment methods, which the plan's table does not hold either:
+//
+//   updateOrder    true or false                                             the change is refused for that booking
+//
+// `true` is a source that changes an order's contact and traveller details (Update order, outcomes.ts, with its call
+// `updateOrder` of adapter.ts). A source that declares `updateOrder: false` gets no Update order call: bookings.update
+// and console.bookings.patch refuse the change with `409 BOOKING_NOT_MODIFIABLE` before any adapter call, and the
+// console's `canPatch` is false with its reason (console/console-bookings.mapper.ts `consoleActionsOf`). The go for
+// wave 83 (2026-12-09) accepts the operation with its capability (the block's note of 2026-11-25). Proposed (lead),
+// made after the owner's go for wave 83 and named in the wave's report, where the owner may change it: the row's name
+// `updateOrder`, its values (a boolean), its place after the payment methods and the value `refuse_change` of
+// WHEN_CAPABILITY_MISSING for it.
 
 /**
- * The rows of the declaration, in the order of the plan's table, then the upsell (OBE-121), the card-fee quote (OBE-131)
- * and the payment methods (OBE-129).
+ * The rows of the declaration, in the order of the plan's table, then the upsell (OBE-121), the card-fee quote (OBE-131),
+ * the payment methods (OBE-129) and the order's update (OBE-137).
  */
 export const CAPABILITY_ROWS = Object.freeze([
   "searchLimits",
@@ -68,6 +82,7 @@ export const CAPABILITY_ROWS = Object.freeze([
   "upsell",
   "cardFeeQuote",
   "paymentMethods",
+  "updateOrder",
 ] as const);
 export type CapabilityRow = (typeof CAPABILITY_ROWS)[number];
 
@@ -89,6 +104,8 @@ export const WHEN_CAPABILITY_MISSING = Object.freeze({
   cardFeeQuote: "skip_step",
   /** The payment method is refused for that checkout: `403 FEATURE_DISABLED`, nothing sent (OBE-129). */
   paymentMethods: "refuse_method",
+  /** The change of the order's details is refused for that booking: `409 BOOKING_NOT_MODIFIABLE`, nothing sent (OBE-137). */
+  updateOrder: "refuse_change",
 } as const satisfies Readonly<Record<CapabilityRow, string>>);
 
 /** The queries a source can serve; a query beyond one of them skips the source. */
@@ -155,4 +172,6 @@ export interface SupplierCapabilities {
   readonly cardFeeQuote: boolean;
   /** The payment methods the source takes, the card paid to the airline among them (OBE-129). */
   readonly paymentMethods: PaymentMethodsCapability;
+  /** True when the source changes an order's contact and traveller details (Update order, OBE-137). */
+  readonly updateOrder: boolean;
 }

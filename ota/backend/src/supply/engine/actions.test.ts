@@ -1,6 +1,7 @@
 // The engine's action table equals the plan (OBE-114): the column "Hooks" of the action table of §4.1, the hooks of the
 // hook table of §4.3 and its last bullet (which actions a failing hook fails closed). The first tests read the plan
-// itself, so a change on either side fails here until both agree.
+// itself, so a change on either side fails here until both agree. Update order (OBE-137) is no row of the plan's table:
+// an optional member beyond it, whose row observes as the servicing rows do; its own test says so.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -87,7 +88,7 @@ describe("the action table (plan §4.1 and §4.3)", () => {
     expect(ACTION_POLICIES[action].hooks).toEqual(powers);
   });
 
-  it("fails closed exactly where the last bullet of §4.3 says, and lets the six others go on", () => {
+  it("fails closed exactly where the last bullet of §4.3 says, and lets the six others (and Update order) go on", () => {
     const bullet = plan()
       .split("\n")
       .find((line) => line.includes("`hook-failure-fails-closed`"));
@@ -106,7 +107,23 @@ describe("the action table (plan §4.1 and §4.3)", () => {
       "readOrder",
       "cancelOrRelease",
       "serviceRequest",
+      // Beyond the plan's table (OBE-137): an optional member, observed.
+      "updateOrder",
     ]);
+  });
+
+  it("gives Update order, beyond the plan's table, the observing row of the servicing actions (OBE-137)", () => {
+    expect(planTable("### 4.1 The ingestion engine").some((row) => /update order/i.test(row[0] ?? ""))).toBe(
+      false,
+    );
+    expect(ACTION_POLICIES.updateOrder.hooks).toEqual(ACTION_POLICIES.readOrder.hooks);
+    expect(ACTION_POLICIES.updateOrder.hooks).toEqual({
+      "pre-action": "observe",
+      "post-action": "observe",
+      "post-merge": "none",
+    });
+    expect(ACTION_POLICIES.updateOrder.onHookFailure).toBe("go_on");
+    expect(BOOKING_ACTIONS).toContain("updateOrder");
   });
 
   it("a hook may refuse an action exactly where a failing hook fails it closed", () => {
