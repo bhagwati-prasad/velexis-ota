@@ -401,7 +401,7 @@ Capture comes before the ticketing request (proposal). Otherwise a failed captur
 - Check payable refused, or the capture deadline passed: the order is released and the card hold is voided.
 - Ticketing `rejected`, `balance_refused` or `unknown` from a source that is paid from a supplier balance (A34): an **open case** (captured money without a ticket), a staff alert, no re-send. The Amadeus adapter keeps today's retries and its give-up alert.
 - Each background job query names the supplier it serves. The Amadeus retry and reconciliation jobs select Amadeus rows only; a database CHECK and fence tests hold this.
-- The OTA's ticketing policy applies by capability (BM3-03). For an OTA on `manual_review`, a source paid from a supplier balance is left out of the search and refused at completion, so that OTA gets no PKFare content; `issue_at_booking` runs as `issue_after_payment` for such a source. To confirm.
+- The OTA's ticketing policy applies by capability (BM3-03). For an OTA on `manual_review`, a source paid from a supplier balance is left out of the search and refused at completion, so that OTA gets no PKFare content; `issue_at_booking` runs as `issue_after_payment` for such a source. To confirm. 2026-12-09: confirmed by the owner (OADR-0019 question 2; OBE-144).
 
 ### 4.10 PKFare: search, pricing, booking and ticketing
 
