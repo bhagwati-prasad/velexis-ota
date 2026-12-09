@@ -52,6 +52,7 @@
 // e-ticket rows, the supplier words, the areas by tag, the list `NOT_WALKED`, and the list `NOT_A_SUCCESS` with the
 // statuses and codes of the provoked errors (`PROVOKED_ANSWERS`), which keep a walked operation from passing by an error
 // answer.
+// 2026-12-08: accepted with the owner's go for wave 82.
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

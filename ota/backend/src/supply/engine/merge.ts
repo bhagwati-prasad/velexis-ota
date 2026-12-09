@@ -93,6 +93,7 @@
 // the names `RuleShares` and `ruleShares`; a rule's share as a guaranteed place of its percent of the limit, rounded
 // down, with the rest divided equally among the sources without a share; the unused part passed on by step 2's rule
 // (a source whose share is 0 percent included); and shares above 100 percent in all cut in the registry's order.
+// 2026-12-08: accepted with the owner's go for wave 82.
 import { Decimal } from "decimal.js";
 import type { NeutralOffer, SearchLimits } from "../interface";
 import type { SupplySource } from "../registry/supply-registry";

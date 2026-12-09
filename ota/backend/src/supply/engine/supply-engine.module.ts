@@ -49,6 +49,7 @@
 // declared deadline, `DEFAULT_MERGE_SETTINGS`): Search runs in the API only. Proposed (lead), made after the owner's go
 // for wave 81 and named in the wave's report, where the owner may change it: the resolver provided here (unexported)
 // and bound to the token with `useExisting`.
+// 2026-12-08: accepted with the owner's go for wave 82.
 import { Module, type ExistingProvider, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../../tenancy/tenancy.module";
 import { CarrierRules } from "../rules/carrier-rules";

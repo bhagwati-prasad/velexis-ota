@@ -25,7 +25,7 @@
 //    save them and is the owner's later option, in another task. Proposed (lead), made after the owner's go for wave 81
 //    and named in the wave's report, where the owner may change it: the extra calls (the lead's ruling on step 5), the
 //    cards asked for (the ruling's "ticketed" read as the booking status, since the ticketing status has no `ticketed`),
-//    the bound of 4 and the cards' notices.
+//    the bound of 4 and the cards' notices. 2026-12-08: accepted with the owner's go for wave 82.
 //
 // States (pages-account.md §2): empty upcoming ("No upcoming trips", the search and the guest lookup), empty past or
 // cancelled (a short message), and the shared states of a failed call with Retry.

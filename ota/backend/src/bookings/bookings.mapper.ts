@@ -23,7 +23,8 @@
 //     answers `ticketing.ticketless: true` and a line that names the airline's reference (`toBooking`), and its
 //     ticketing status (`toTicketingStatus`) a line that names none: the caller does not tell the booking's source, so
 //     the stored record locator, which for a Velexis source is the supplier's, is never put in it. Proposed (lead),
-//     made after the owner's go for wave 81 and named in the wave's report, where the owner may change it;
+//     made after the owner's go for wave 81 and named in the wave's report, where the owner may change it (2026-12-08:
+//     accepted with the owner's go for wave 82);
 //   - 2026-12-08 (OBE-217; ADR-0030 Annex A rule 3.5, accepted with the owner's go for wave 82): for a booking of a
 //     source Velexis supplies, a fare rule's `flightOfferId` is its offer's position in the order, numbered as the
 //     booking's segments name the offers (order-recorder.ts `orderOfferIdsOf`), never the supplier's offer reference;

@@ -21,6 +21,7 @@
 // the names looked for are those of the suppliers the platform knows today (Amadeus and PKFare, in any letter case),
 // and the tool files are the four tool screens' folders, the order tab's words (`bookings/[bookingId]/order-tab.ts`),
 // `lib/permissions.ts` and `lib/supplier-tools.ts`.
+// 2026-12-08: accepted with the owner's go for wave 82.
 import type {
   ConsoleBooking,
   ConsoleBookingSummary,

@@ -248,7 +248,7 @@ Added to `x-error-catalogue` (and so to `@velexis/errors`) in the task that firs
 - Tables: none changed (no migration); a tenant without a row of the key uses the code default (OADR-0013 point 3). Errors: none added.
 - SDK: [`extensions.md`](../sdk/docs/extensions.md) §4; types and methods unchanged, a minor version (Annex A rule 4.1).
 
-The words of this section are Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may change them.
+The words of this section are Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may change them. 2026-12-08: accepted with the owner's go for wave 82.
 
 ## 8. (M7) A Velexis source's neutral offer ids: `flightOfferId` of `BookingSegment`, `BookingFareRule` and `BookingRecordLocator` (OBE-217)
 

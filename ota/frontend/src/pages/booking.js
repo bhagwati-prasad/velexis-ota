@@ -42,6 +42,7 @@
 // the status "Being finalised" and the banner "We are finalising your booking". No supplier is named. Proposed (lead),
 // made after the owner's go for wave 81 and named in the wave's report, where the owner may change it: the state told
 // by the line's text, the status codes `ticketless` and `finalising` and the words.
+// 2026-12-08: accepted with the owner's go for wave 82.
 
 import { boot, renderState } from "../boot.js";
 import { mount as mountTimeline } from "../components/booking-timeline.js";

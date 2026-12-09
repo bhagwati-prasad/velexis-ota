@@ -40,6 +40,7 @@
 // the class `AmadeusCreateOrderCall`, this file's name, the client's `connectionOf`, the extension's name
 // `sendWithAirlineCard` and its card type `AirlineOrderCard`, the client error itself as the outcome's public error,
 // no call record (`null`) on a failure, and `502 SUPPLIER_ERROR` as the error of an unreadable answer.
+// 2026-12-08: accepted with the owner's go for wave 82.
 import { AppError, isAppError } from "@velexis/errors";
 import type {
   CreateOrderCall,

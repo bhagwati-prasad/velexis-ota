@@ -21,6 +21,7 @@
 // since it has no e-ticket (documents.processor.ts). Proposed (lead), made after the owner's go for wave 81 and named
 // in the wave's report, where the owner may change it: the status label "Confirmed (no e-ticket)" and the notice's
 // words.
+// 2026-12-08: accepted with the owner's go for wave 82.
 //
 // Texts are English (the documents' locale is `en`) and dates are formatted here from the local date-times Amadeus
 // gives, or from instants converted to the OTA's time zone in SQL, never with the runtime's locale data, so a Node or

@@ -84,6 +84,7 @@
 // rows" read as without an e-ticket row (`booking_tickets.document_type` `ETICKET`; an EMD is no ticket for the
 // flight), the names `TICKETLESS_EMAIL`, `isTicketless` and `TicketlessMessage`, the dedupe key without a version, and
 // the sentences' words.
+// 2026-12-08: accepted with the owner's go for wave 82.
 //
 // `toBooking` turns the stored rows into the contract's Booking in customer scope: selling amounts only (no net,
 // markup or office), documents with `numberMasked`, discount numbers masked, customer-visible remarks only. Bookings

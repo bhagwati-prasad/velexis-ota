@@ -52,6 +52,7 @@
 // before the fan-out; the merge's defaults kept whole for a search that calls a source that is not Velexis's; a
 // `prefer_source` rule with a minimum saving in another currency skipped for the next matching rule; and the default
 // kept (not the next rule) when the first rule's preferred source is not among the sources to call.
+// 2026-12-08: accepted with the owner's go for wave 82.
 import { Injectable } from "@nestjs/common";
 import { Clock } from "../../common/clock";
 import { compareRules } from "../../pricing/rule-matcher";

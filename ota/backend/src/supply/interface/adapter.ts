@@ -130,6 +130,7 @@
 // `CreateOrderQuery`, `CreateOrderOffer`, `OrderTraveler`, `OrderTravelDocument`, `OrderContact`, `OrderRemark` and
 // `OrderQueue` (the first three of them moved from bookings/order-request.builder.ts, which keeps their names),
 // `CreateOrderCallResult` with `unreadable`, and the member `createOrder`, required.
+// 2026-12-08: accepted with the owner's go for wave 82.
 //
 // 2026-12-08 (OBE-132; plan §4.1, the row "Request ticketing", and §4.9, steps 7 and 8, plan key E3-09): Request
 // ticketing joins the calls, for checkout.complete's issue step (bookings/booking-orchestrator.service.ts). `request`

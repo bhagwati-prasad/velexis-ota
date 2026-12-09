@@ -29,6 +29,7 @@
 // named. Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may
 // change it: the finalising state told by the line's text (the API's English sentence, compared as it is), the states'
 // names and words, and the documents link of a ticketless booking.
+// 2026-12-08: accepted with the owner's go for wave 82.
 
 import { boot, renderState } from "../boot.js";
 import { airlineLabel, renderItinerary } from "../components/itinerary.js";

@@ -269,6 +269,7 @@
 // the methods `orderPlacement` and `createOrder`, `OrderAirlineCard` and `AirlineCardOrderExtension`, the hook's view of
 // the request, no hook point for the placement, the plain `Error` for a card without the extension, and no deadline of
 // the engine's own.
+// 2026-12-08: accepted with the owner's go for wave 82.
 // 2026-12-08 (OBE-218; the owner's pick 1B for OBE-128's open point (1); OADR-0003 point 9 and its note of 2026-12-08):
 // once the pre-action point has let the order through, it may have left, and "only an answer that proves the order was
 // not created may fail the booking". So a throw of the adapter's `send` or `sendWithAirlineCard` (a plain `Error` or an
@@ -335,6 +336,7 @@
 // `SearchSettingsResolver`, `SearchSettingsInput`, `SearchSettings` and `SEARCH_SETTINGS_RESOLVER`; one resolver call
 // per search before the fan-out, for the sources it will call; the event of a failing resolver at the pre-action point
 // with the resolver's name; and a rule's deadline in place of the declared one, not the shorter of the two.
+// 2026-12-08: accepted with the owner's go for wave 82.
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";

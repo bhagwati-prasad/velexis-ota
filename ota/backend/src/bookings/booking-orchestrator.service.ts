@@ -175,6 +175,9 @@
 // owner may change it: the placement asked once before the claim, the offices read from the claimed booking, an error
 // the engine throws as `not_sent`, and the unknown outcome of a source without reconciliation (no window, no job, its
 // event's `reconcileUntil: null` and summary).
+// 2026-12-08: accepted with the owner's go for wave 82, except the parts that the owner's picks of 2026-12-08 replace
+// (OBE-218, the note of 2026-12-08 below): a throw after the send is `unknown` (1B), and the unknown outcome of a
+// source without reconciliation goes to the staff's review at once (2B).
 // 2026-12-08 (OBE-132; multi-supplier plan §4.1, the row "Request ticketing", and §4.9, steps 7 and 8, plan key E3-09):
 // step 5's issue goes through the ingestion engine (`SupplyEngine.requestTicketing`), routed by the booking's row, with
 // the order's reference, its offers and the offices the booking stored; the Amadeus adapter sends the Flight Order

@@ -28,6 +28,7 @@
 // BOOKING_REFERENCE, with it): anything else is refused with a `TypeError`, as `velexisRemarkText` refuses it.
 // Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may change
 // it: this file and its name, the copy of the reference's pattern, and the names that moved with the builder.
+// 2026-12-08: accepted with the owner's go for wave 82.
 import type { OrderContact, OrderQueue, OrderRemark, OrderTraveler } from "../../interface";
 import { VELEXIS_REMARK_PREFIX, VELEXIS_REMARK_SUBTYPE } from "./find-order-call";
 

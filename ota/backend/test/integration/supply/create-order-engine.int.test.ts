@@ -30,6 +30,7 @@
 // function, `seedPlatformRows`, with `setAmadeusConnection` of test/helpers, which writes through X-075's builders
 // (test/builders/platform-rows.ts; the lead's ruling S18). Proposed (lead), made after the owner's go for wave 81 and
 // named in the wave's report, where the owner may change it: this file's name and its two parts.
+// 2026-12-08: accepted with the owner's go for wave 82.
 import { randomBytes } from "node:crypto";
 import { Module, type INestApplicationContext } from "@nestjs/common";
 import {

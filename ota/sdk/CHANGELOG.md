@@ -6,12 +6,13 @@ A method that will be removed is marked `@deprecated` in its JSDoc for at least 
 
 ## 1.1.0 (unreleased)
 
-The changes that ship in the minor version 1.1.0 ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) Annex A part 4), recorded in the wave-80 records on 2026-12-03 and the wave-81 records on 2026-12-08; SDK-021 adds the rest of this section. `VERSION` stays `1.0.0` until this version is released.
+The changes that ship in the minor version 1.1.0 ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) Annex A part 4), recorded in the wave-80 records on 2026-12-03, the wave-81 records on 2026-12-08 and the wave-82 records on 2026-12-09; SDK-021 adds the rest of this section. `VERSION` stays `1.0.0` until this version is released.
 
 ### Changed
 
 - `FlightOffer.source` and the items of `PricingRuleScope.sources` and `FeeRuleScope.sources` (the new schema `FlightOfferSource`) gain the values `LCC` and `OTHER`, and `source` is the offer's content type, whatever the supplier (OBE-153, [`docs/extensions.md`](docs/extensions.md) §4). New values of a response enumeration and a changed meaning: code that switches over `source` keeps a default branch. The SDK's types follow the generated ones and its methods do not change.
 - `BookingRecordLocator` gains the optional member `kind` (`airline` or `supplier`), and which records `Booking.recordLocators` lists and which one is the main locator follow the rule of [`docs/extensions.md`](docs/extensions.md) §4 (OBE-154). Readers written before stay valid; the SDK's types and methods do not change, and the member passes through as the API answers it.
+- For a booking that a Velexis source supplies, `BookingSegment.flightOfferId`, `BookingFareRule.flightOfferId` and `BookingRecordLocator.flightOfferId` hold the offer's position in the order as text (`"1"`, `"2"`, … in the order of the booking's segments), never the supplier's own offer reference; `BookingRecordLocator.flightOfferId` is also `null` for a record that names an offer outside the order, and a fare rule of an offer that no segment names is numbered after those that one names. An OTA's own supply source answers the stored id, as before, and console answers are unchanged. The types do not change (OBE-217, [ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) Annex A rule 3.5).
 
 ### Added
 
