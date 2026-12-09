@@ -7730,6 +7730,15 @@ paths:
         card brand not in `storefront_settings.accepted_card_brands` → `422 UNPROCESSABLE`.
 
 
+        **The checkout's methods.** The method must be one of the checkout's `paymentMethods` (Checkout): a method
+        outside the list answers `403 FEATURE_DISABLED` with `details.feature` set to the method, as a method that is
+        switched off, and creates no payment. So a checkout whose source takes no card paid to the airline refuses
+        `airline_card`, and one whose source takes no payment the OTA collects refuses `card`, however the OTA's
+        storefront is configured. The refusals of the method itself (the airline card's switches, edge-only rule and
+        suspension; the provider connection; a card brand) answer as described here; the list's refusal comes after
+        them and before any call to the payment provider or a supplier.
+
+
         **Credit-card fee.** `card` is optional: the provider's card form usually reports the brand / BIN only after the
         customer typed the card, i.e. after this payment (and its `clientSecret`) must exist — create the payment
         without `card` and send the hint with **checkout.updatePayment** as soon as the form reports it, before
@@ -37788,6 +37797,25 @@ components:
         ticketing:
           $ref: '#/components/schemas/CheckoutTicketing'
           description: How and when tickets will be issued.
+        paymentMethods:
+          type: array
+          items:
+            type: string
+            enum:
+              - card
+              - apple_pay
+              - google_pay
+              - paypal
+              - airline_card
+          description: >-
+            The payment methods this checkout can be paid with, in the values of the storefront configuration's
+            `payment.supportedMethods`: the methods storefront.get answers the same caller, cut by what the source of
+            the priced offer being bought takes (a source that takes no card paid to the airline leaves out
+            `airline_card`, one that takes no payment the OTA collects leaves out the others). checkout.createPayment
+            refuses a method outside the list (`403 FEATURE_DISABLED`, `details.feature` the method). Empty when no
+            method is left (none of the OTA's for the caller, as without a payment account, or none the source takes,
+            as for a source that is not known). Optional: a reader that finds it absent uses
+            `payment.supportedMethods` of storefront.get.
         bookingId:
           type:
             - string

@@ -10,9 +10,21 @@
 // is computed: an `open` or `payment_pending` checkout is `expired` after `expires_at`, before the expiry job marks it.
 // The active payment is OBE-038's, so `payment` is null and `progress.paymentReady` only reflects `pay_later`.
 //
+// 2026-12-09 (OBE-155; multi-supplier plan §4.8 and §4.9, A6 and A27, plan key OS-10; OADR-0020 item 4): `paymentMethods`
+// is the list of methods the checkout can be paid with: the OTA's methods as storefront.get answers them to the same
+// caller (`otaPaymentMethodsFor`, from the reads CheckoutService makes as storefront.get makes them), cut by the
+// `paymentMethods` row of the priced offer's source (supply/interface/capabilities.ts, OBE-129) in `paymentMethodsFor`:
+// `airline_card` needs `airlineCard`, every other method a payment the OTA collects (`collected`). A source that is not
+// known takes no method. No supplier's name is tested. checkout.createPayment refuses a method outside the list
+// (payments.service.ts). Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where
+// the owner may change it: the method-to-row table, the empty list for a source that is not known, and the OTA's
+// methods composed here rather than read from storefront.get's cache entry (checkout.mapper.test.ts pins them against
+// storefront.mapper.ts's `paymentConfigFor` and `airlineCardFor`).
+//
 // `ETag` is `"<version>"`; `If-Match` takes it quoted, weak (`W/"3"`), bare (`3`), as a list, or `*`.
 import type { components } from "@velexis/api-types";
 import { Money } from "../pricing/pricing.types";
+import type { PaymentMethod, PaymentMethodsCapability } from "../supply/interface/capabilities";
 import type {
   CheckoutAncillaryRow,
   CheckoutContactRow,
@@ -62,6 +74,8 @@ type TravelerType = Schemas["AmadeusTravelerType"];
 type Gender = Schemas["AmadeusStakeholderGender"];
 type ContactPurpose = Schemas["AmadeusContactPurpose"];
 type ServiceName = Schemas["AmadeusServiceName"];
+/** A payment method of a checkout: the values of the storefront configuration's `supportedMethods`. */
+export type CheckoutPaymentMethod = NonNullable<Checkout["paymentMethods"]>[number];
 
 /** `Cache-Control` of every checkout answer: personal, and it changes with every step. */
 export const CHECKOUT_CACHE_CONTROL = "no-store";
@@ -394,6 +408,69 @@ export interface CheckoutViewInput {
   readonly settings: { readonly ticketingPolicy: string; readonly paymentTiming: string };
   readonly bookingId: string | null;
   readonly now: Date;
+  /**
+   * The OTA's payment methods for the caller (`otaPaymentMethodsFor`) and what the priced offer's source takes (its
+   * declaration's `paymentMethods`; `null` for a source that is not known), cut in `paymentMethodsFor`.
+   */
+  readonly paymentMethods: {
+    readonly ota: readonly CheckoutPaymentMethod[];
+    readonly taken: PaymentMethodsCapability | null;
+  };
+}
+
+// ---- The payment methods (OBE-155) ---------------------------------------------------------------------------------
+
+/**
+ * The row value of the source's `paymentMethods` declaration each method needs: the card paid to the airline its own,
+ * every other method a payment the OTA collects through its payment provider.
+ */
+export const METHOD_CAPABILITY: Readonly<Record<CheckoutPaymentMethod, PaymentMethod>> = Object.freeze({
+  card: "collected",
+  apple_pay: "collected",
+  google_pay: "collected",
+  paypal: "collected",
+  airline_card: "airlineCard",
+});
+
+/** The methods checkout.createPayment takes from the payment account (`storefront.get` lists the same ones). */
+const ACCOUNT_METHODS: readonly CheckoutPaymentMethod[] = ["card"];
+
+/** What the OTA's methods for one request depend on, read as storefront.get reads them (CheckoutService). */
+export interface OtaPaymentMethodsInput {
+  /** The storefront's edge, or a `pk_`/`sk_` key caller (console scope included). */
+  readonly caller: "edge" | "key";
+  /** The payment account of the tenant's environment (the gateway's `findAccount`), `null` when none takes payments. */
+  readonly account: { readonly methods: readonly string[] } | null;
+  /** AIRLINE_CARD_ENABLED and the tenant's `airline_card_enabled_<env>` both on. */
+  readonly airlineCardEnabled: boolean;
+  /** True while the airline card is suspended for the tenant and environment, or when Redis cannot say. */
+  readonly airlineCardSuspended: boolean;
+}
+
+/**
+ * The OTA's payment methods as storefront.get answers them to the same caller (`payment.supportedMethods`): the account's
+ * methods checkout.createPayment takes, then the airline card for the edge only, when enabled and not suspended.
+ */
+export function otaPaymentMethodsFor(input: OtaPaymentMethodsInput): CheckoutPaymentMethod[] {
+  const account = input.account;
+  const fromAccount =
+    account === null ? [] : ACCOUNT_METHODS.filter((method) => account.methods.includes(method));
+  const airline =
+    input.caller === "edge" && input.airlineCardEnabled && !input.airlineCardSuspended
+      ? (["airline_card"] as const)
+      : [];
+  return [...fromAccount, ...airline];
+}
+
+/**
+ * The checkout's methods: the OTA's, in their order, that the source takes (`METHOD_CAPABILITY`); none for a source that
+ * is not known (`taken` null).
+ */
+export function paymentMethodsFor(
+  ota: readonly CheckoutPaymentMethod[],
+  taken: PaymentMethodsCapability | null,
+): CheckoutPaymentMethod[] {
+  return taken === null ? [] : ota.filter((method) => taken[METHOD_CAPABILITY[method]]);
 }
 
 /** Completeness of the steps: what each traveller and the contacts still lack, with paths into the checkout. */
@@ -475,6 +552,7 @@ export function toCheckout(input: CheckoutViewInput): Checkout {
     summary: summaryOf(pricedOffer, itineraries),
     conditions: pricedOffer.conditions ?? null,
     ticketing,
+    paymentMethods: paymentMethodsFor(input.paymentMethods.ota, input.paymentMethods.taken),
     bookingId: input.bookingId,
     locale: checkout.locale,
     metadata: metadataOf(checkout.metadata),

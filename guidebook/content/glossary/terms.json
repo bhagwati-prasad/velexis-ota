@@ -878,7 +878,7 @@
     "term": "Checkout",
     "aliases": ["checkouts", "chk_"],
     "category": "travel",
-    "definition": "The server-side record of one purchase attempt (`tenant_<key>.checkouts`, id `chk_…`, with `checkout_*` child rows) opened from a [[priced-offer]]: travellers (documents encrypted), contacts, extras, remarks and payment, a `version` for If-Match and an expiry from `checkout_ttl_minutes`. Its status is `open`, `payment_pending`, `completed`, `expired` or `abandoned`, and it leads to at most one [[booking]].",
+    "definition": "The server-side record of one purchase attempt (`tenant_<key>.checkouts`, id `chk_…`, with `checkout_*` child rows) opened from a [[priced-offer]]: travellers (documents encrypted), contacts, extras, remarks and payment, a `version` for If-Match and an expiry from `checkout_ttl_minutes`. Its status is `open`, `payment_pending`, `completed`, `expired` or `abandoned`, and it leads to at most one [[booking]]. Since OBE-155 its answers carry `paymentMethods`: the methods `storefront.get` answers the same caller, cut by what the [[supply-source]] of its priced offer can take; `checkout.createPayment` refuses any other method with `403 FEATURE_DISABLED`, and the storefront offers exactly those methods. The member's words are Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change them.",
     "apps": ["ota-api", "storefront", "sdk"],
     "related": [
       "priced-offer",

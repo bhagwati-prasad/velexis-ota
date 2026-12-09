@@ -38,6 +38,16 @@
 //      failed (best effort: a failure is logged; the payments queue of OBE-040 voids what is left), and a second
 //      transaction stores the new PaymentIntent id; the answer is `201` with the client secret and the publishable key.
 //
+// The checkout's methods (OBE-155): a method outside the checkout's `paymentMethods` (checkout.mapper.ts: the OTA's
+// methods for the caller, cut by what the priced offer's source takes) answers `403 FEATURE_DISABLED` with
+// `details.feature` set to the method (`refuseOutsideList`), as a method switched off. For a card it comes after step 2
+// (the account's methods included) and for an airline card after its step 2 (the tenant's switch included), so the
+// method's own refusals answer as before; it comes before the card-fee quote (a supplier call), the payment row and any
+// provider call, so nothing is created. Proposed (lead), made after the owner's go for wave 83 and named in the wave's
+// report, where the owner may change it: this place of the refusal (the block's note put it before the dispatch by
+// method, where it would answer the refusals of the airline card's edge-only rule and suspension and of a missing
+// provider connection with `403 FEATURE_DISABLED` instead of their own answers) and its message.
+//
 // createPayment {method: "airline_card", termsAccepted: true, card?} (OBE-050; OADR-0004 points 1, 4 and 5,
 // ota/docs/flows/checkout-airline-card.md §3 steps 1–2): the airline charges the card through Amadeus, so no payment
 // provider is called (airline-card/airline-card.gateway.ts).
@@ -477,6 +487,7 @@ export class PaymentsService {
       const { settings, amounts, cardPlan } = await this.tx.run((trx) =>
         this.prepareCreate(trx, tenant, view.id, "markup_rules", hint, input.acceptLanguage),
       );
+      this.refuseOutsideList(view, body.method);
       const quote =
         cardPlan === undefined
           ? undefined
@@ -542,6 +553,23 @@ export class PaymentsService {
     }
     throw new AppError("CONFLICT", {
       message: "The checkout changed while the payment was created; try again.",
+    });
+  }
+
+  /**
+   * `403 FEATURE_DISABLED` (`details.feature` the method) for a method outside the checkout's `paymentMethods` (OBE-155;
+   * see the file header): after the method's own refusals, before the card-fee quote, the payment row and any provider
+   * call. A checkout answered without the list (none today) is not refused here.
+   */
+  private refuseOutsideList(view: Checkout, method: PaymentCreateRequest["method"]): void {
+    const listed = view.paymentMethods;
+    if (listed === undefined || (listed as readonly string[]).includes(method)) {
+      return;
+    }
+    this.logger.info({ checkoutId: view.id, method }, "payments.method_not_listed");
+    throw new AppError("FEATURE_DISABLED", {
+      message: "This payment method cannot pay for this checkout. Choose another payment method.",
+      details: { feature: method },
     });
   }
 
@@ -884,6 +912,7 @@ export class PaymentsService {
           this.airlineCard.assertEnabled(tenant.environment, settings);
         }),
       );
+      this.refuseOutsideList(view, body.method);
       const quote =
         cardPlan === undefined
           ? undefined

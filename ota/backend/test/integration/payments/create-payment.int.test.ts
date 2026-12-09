@@ -11,6 +11,15 @@
 // API in-process. Every checkout opens from a priced offer the API made from the stub's Madrid–Paris Orly offer 2
 // (moved 60 days ahead, as the checkout tests do), gets its traveller and contact, and is then paid. The Stripe keys
 // are built at run time. Every answer is checked against the OTA document (`expectResponseToMatch`).
+//
+// OBE-155: the checkout's payment methods, cut by its source. A checkout of the fake source (test/supply/fake-adapter.ts,
+// OBE-110) is a checkout opened as above whose priced offer is then moved to the fake's supplier: a spy on the API's
+// registry answers the fake adapter for that supplier (as OBE-157's walk does), and a mock of src/supply/readers reads
+// the fake's stored rows with the Amadeus readers, since they hold the stub's Amadeus answer. Every other supplier is
+// read as before, so the mock changes nothing for the other tests of the file. The edge's airline card is read through
+// a second application on the same database with AIRLINE_CARD_ENABLED=true (as airline-card-payment.int.test.ts starts
+// one), alpha turning it on for its test environment in those tests only. Proposed (lead), made after the owner's go
+// for wave 83 and named in the wave's report, where the owner may change it: this set-up of a fake-source checkout.
 import { randomBytes } from "node:crypto";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
 import {
@@ -33,11 +42,13 @@ import {
 } from "@velexis/testing";
 import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
 import { newId } from "../../../src/common/ids";
 import { seedDefaultMarkupRule } from "../../../src/provisioning/seeds/markup-rules.seed";
 import { seedStorefrontSettings } from "../../../src/provisioning/seeds/storefront-settings.seed";
+import type * as ReadersModule from "../../../src/supply/readers";
+import { SupplyRegistry } from "../../../src/supply/registry/supply-registry";
 import type { OtaPool } from "../../../src/tenancy/tenancy.module";
 import type { TenantTransaction } from "../../../src/tenancy/tenant-tx";
 import { buildContactInput, buildTravelerInput, dateFromToday } from "../../builders/checkouts";
@@ -51,6 +62,27 @@ import {
 import { startFakeStripe, stripeEndpointModule, type FakeStripe } from "../../helpers/fake-stripe";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
+import { FAKE_SUPPLIER, FakeAdapter } from "../../supply/fake-adapter";
+
+/** The supplier of the fake source, for the mock of the readers (hoisted above the imports). */
+const fakeSource = vi.hoisted(() => ({ supplier: "fake" }));
+
+// The fake source's stored rows hold the stub's Amadeus answer (see the file header): read with the Amadeus readers.
+vi.mock("../../../src/supply/readers", async (importOriginal) => {
+  const original = await importOriginal<typeof ReadersModule>();
+  const readAs = (supplier: string): string =>
+    supplier === fakeSource.supplier ? original.AMADEUS_SUPPLIER : supplier;
+  const offerReaderOf = (supplier: string) => original.offerReaderOf(readAs(supplier));
+  return {
+    ...original,
+    offerReaderOf,
+    readStoredOffer: (row: { readonly supplier: string; readonly payload: unknown }) =>
+      offerReaderOf(row.supplier).readOffer(row.payload),
+    amadeusOfferReader: (supplier: string) => original.amadeusOfferReader(readAs(supplier)),
+    pricedOfferReaderOf: (supplier: string) => original.pricedOfferReaderOf(readAs(supplier)),
+    orderSnapshotReaderOf: (supplier: string) => original.orderSnapshotReaderOf(readAs(supplier)),
+  };
+});
 
 const ALPHA_HOST = "alpha.ota.example.com";
 const BETA_HOST = "beta.ota.example.com";
@@ -1002,6 +1034,215 @@ describe("the card fee and the payment's state", () => {
       cardHint: null,
       cardFee: null,
       amount: payment.amount,
+    });
+  });
+});
+
+describe("the checkout's payment methods, cut by its source [OBE-155]", () => {
+  /**
+   * Moves the priced offer of `checkoutId` to the fake source, which the registry of each of `apps` (the API by
+   * default) answers with `fake` (the spies are restored after the test).
+   */
+  async function onFakeSource(
+    checkoutId: string,
+    fake: FakeAdapter,
+    apps: readonly TestApp[] = [api],
+  ): Promise<void> {
+    expect(fake.supplier).toBe(fakeSource.supplier);
+    for (const app of apps) {
+      const registry = app.app.get(SupplyRegistry, { strict: false });
+      vi.spyOn(registry, "adapter").mockImplementation((supplier) =>
+        supplier === fake.supplier ? fake : SupplyRegistry.prototype.adapter.call(registry, supplier),
+      );
+    }
+    await alphaTx(async (trx) => {
+      const checkout = await trx
+        .selectFrom("checkouts")
+        .select("priced_offer_id")
+        .where("id", "=", checkoutId)
+        .executeTakeFirstOrThrow();
+      await trx
+        .updateTable("priced_offers")
+        .set({ supplier: fake.supplier })
+        .where("id", "=", checkout.priced_offer_id)
+        .execute();
+    });
+  }
+
+  const methodsOf = (res: { body: unknown }): unknown =>
+    (res.body as { paymentMethods?: unknown }).paymentMethods;
+
+  it("lists the OTA's methods for an Amadeus source as storefront.get does for the same caller [OBE-155 AC1]", async () => {
+    const byKey = await newCheckout(() => keyHeaders(alphaSk));
+    const byEdge = await newCheckout(() => edgeWrite());
+
+    const keyRead = await getCheckout(keyHeaders(alphaSk), byKey.id);
+    const edgeRead = await getCheckout(edgeHeaders(ALPHA_HOST), byEdge.id);
+    const keyConfig = seen(await request(api.server).get("/v1/storefront").set(keyHeaders(alphaSk)));
+    const edgeConfig = seen(await request(api.server).get("/v1/storefront").set(edgeHeaders(ALPHA_HOST)));
+
+    for (const res of [keyRead, edgeRead]) {
+      expect(res.status).toBe(200);
+      expectResponseToMatch("getCheckout", res);
+    }
+    const supported = (res: { body: unknown }) =>
+      (res.body as { payment: { supportedMethods: unknown } }).payment.supportedMethods;
+    expect(methodsOf(keyRead)).toEqual(supported(keyConfig));
+    expect(methodsOf(edgeRead)).toEqual(supported(edgeConfig));
+    expect(methodsOf(keyRead)).toEqual(["card"]);
+    // A tenant without a payment connection has nothing to pay with, as storefront.get says.
+    const beta = await newCheckout(() => keyHeaders(betaSk), { tenant: "beta" });
+    const betaRead = await getCheckout(keyHeaders(betaSk), beta.id);
+    expectResponseToMatch("getCheckout", betaRead);
+    expect(methodsOf(betaRead)).toEqual([]);
+  });
+
+  it("lists card for a checkout of the fake source, which takes no airline card [OBE-155 AC1]", async () => {
+    const checkout = await newCheckout(() => keyHeaders(alphaSk));
+    const fake = new FakeAdapter();
+    expect(fake.supplier).toBe(FAKE_SUPPLIER);
+    expect(fake.capabilities.paymentMethods).toEqual({ collected: true, airlineCard: false });
+    await onFakeSource(checkout.id, fake);
+
+    const read = await getCheckout(keyHeaders(alphaSk), checkout.id);
+
+    expect(read.status).toBe(200);
+    expectResponseToMatch("getCheckout", read);
+    expect(methodsOf(read)).toEqual(["card"]);
+  });
+
+  it("refuses a method outside the list of a fake-source checkout with 403 FEATURE_DISABLED and creates no payment [OBE-155 AC2]", async () => {
+    const checkout = await newCheckout(() => keyHeaders(alphaSk));
+    // The fake source scripted to take no payment the OTA collects: the OTA's card is cut from the list.
+    await onFakeSource(
+      checkout.id,
+      new FakeAdapter({ capabilities: { paymentMethods: { collected: false, airlineCard: false } } }),
+    );
+    const before = await getCheckout(keyHeaders(alphaSk), checkout.id);
+    expect(methodsOf(before)).toEqual([]);
+
+    const refused = await createPayment(keyHeaders(alphaSk), checkout.id, {
+      ...CARD,
+      card: { brand: "VISA" },
+    });
+
+    expect(refused.status).toBe(403);
+    expectResponseToMatch("createCheckoutPayment", refused);
+    expect((refused.body as ErrorBody).error).toMatchObject({
+      code: "FEATURE_DISABLED",
+      details: { feature: "card" },
+    });
+    expect(await paymentRows(checkout.id)).toEqual([]);
+    // Neither the payment provider nor a supplier was asked: no PaymentIntent, no card-fee quote.
+    expect(stripe.requests).toEqual([]);
+    const after = await getCheckout(keyHeaders(alphaSk), checkout.id);
+    expect(after.body).toMatchObject({ status: "open", version: (before.body as CheckoutBody).version });
+    expect((after.body as CheckoutBody).totals.cardFee).toBeNull();
+  });
+
+  describe("with the airline card on for the storefront's edge", () => {
+    // A second application on the same database with AIRLINE_CARD_ENABLED=true (as airline-card-payment.int.test.ts
+    // starts one), for the edge's airline card: alpha turns it on for its test environment in each test and off again.
+    let apiOn: TestApp;
+
+    beforeAll(async () => {
+      apiOn = await createTestApp({
+        database: db,
+        redis,
+        imports: [stripeEndpointModule(stripe.endpoint)],
+        env: {
+          AMADEUS_BASE_URL_TEST: stub.url,
+          STRIPE_SECRET_KEY_TEST: SECRET_KEY,
+          STRIPE_PUBLISHABLE_KEY_TEST: PUBLISHABLE_KEY,
+          AIRLINE_CARD_ENABLED: "true",
+        },
+      });
+    }, OPENAPI_SETUP_TIMEOUT_MS);
+
+    afterAll(async () => {
+      await apiOn?.close();
+    });
+
+    const airlineCardSetting = (on: boolean): Promise<unknown> =>
+      alphaTx((trx) =>
+        trx.updateTable("storefront_settings").set({ airline_card_enabled_test: on }).execute(),
+      );
+
+    it("lists the airline card to the edge only, as storefront.get does, for an Amadeus source [OBE-155 AC1]", async () => {
+      await airlineCardSetting(true);
+      try {
+        const byEdge = await newCheckout(() => edgeWrite());
+        const byKey = await newCheckout(() => keyHeaders(alphaSk));
+
+        const edgeRead = seen(
+          await request(apiOn.server).get(`/v1/checkouts/${byEdge.id}`).set(edgeHeaders(ALPHA_HOST)),
+        );
+        const keyRead = seen(
+          await request(apiOn.server).get(`/v1/checkouts/${byKey.id}`).set(keyHeaders(alphaSk)),
+        );
+        const edgeConfig = seen(
+          await request(apiOn.server).get("/v1/storefront").set(edgeHeaders(ALPHA_HOST)),
+        );
+        const keyConfig = seen(await request(apiOn.server).get("/v1/storefront").set(keyHeaders(alphaSk)));
+
+        for (const res of [edgeRead, keyRead]) {
+          expect(res.status).toBe(200);
+          expectResponseToMatch("getCheckout", res);
+        }
+        const supported = (res: { body: unknown }) =>
+          (res.body as { payment: { supportedMethods: unknown } }).payment.supportedMethods;
+        expect(methodsOf(edgeRead)).toEqual(["card", "airline_card"]);
+        expect(methodsOf(edgeRead)).toEqual(supported(edgeConfig));
+        expect(methodsOf(keyRead)).toEqual(["card"]);
+        expect(methodsOf(keyRead)).toEqual(supported(keyConfig));
+      } finally {
+        await airlineCardSetting(false);
+      }
+    });
+
+    it("lists card only for the fake source's checkout and refuses its airline card with 403 FEATURE_DISABLED, creating no payment [OBE-155 AC1 AC2]", async () => {
+      await airlineCardSetting(true);
+      try {
+        const checkout = await newCheckout(() => edgeWrite());
+        const fake = new FakeAdapter();
+        expect(fake.capabilities.paymentMethods).toEqual({ collected: true, airlineCard: false });
+        await onFakeSource(checkout.id, fake, [api, apiOn]);
+        const config = seen(await request(apiOn.server).get("/v1/storefront").set(edgeHeaders(ALPHA_HOST)));
+        expect((config.body as { payment: { supportedMethods: unknown } }).payment.supportedMethods).toEqual([
+          "card",
+          "airline_card",
+        ]);
+
+        const before = seen(
+          await request(apiOn.server).get(`/v1/checkouts/${checkout.id}`).set(edgeHeaders(ALPHA_HOST)),
+        );
+        expect(before.status).toBe(200);
+        expectResponseToMatch("getCheckout", before);
+        // The OTA accepts both methods; the source takes no airline card.
+        expect(methodsOf(before)).toEqual(["card"]);
+
+        const refused = seen(
+          await request(apiOn.server)
+            .post(`/v1/checkouts/${checkout.id}/payments`)
+            .set({ ...edgeWrite(), "Idempotency-Key": idempotencyKey() })
+            .send({ method: "airline_card", termsAccepted: true }),
+        );
+
+        expect(refused.status).toBe(403);
+        expectResponseToMatch("createCheckoutPayment", refused);
+        expect((refused.body as ErrorBody).error).toMatchObject({
+          code: "FEATURE_DISABLED",
+          details: { feature: "airline_card" },
+        });
+        expect(await paymentRows(checkout.id)).toEqual([]);
+        expect(stripe.requests).toEqual([]);
+        const after = seen(
+          await request(apiOn.server).get(`/v1/checkouts/${checkout.id}`).set(edgeHeaders(ALPHA_HOST)),
+        );
+        expect(after.body).toMatchObject({ status: "open", version: (before.body as CheckoutBody).version });
+      } finally {
+        await airlineCardSetting(false);
+      }
     });
   });
 });

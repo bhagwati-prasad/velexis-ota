@@ -202,7 +202,7 @@ const NOT_A_SUCCESS: ReadonlyMap<`${Tenant["supply"]} ${OtaOperationId}`, string
   ["stub updateBooking", "a booking change reaches no source but Amadeus yet: 424 SUPPLIER_NOT_CONFIGURED"],
   [
     "stub completeCheckoutWithAirlineCard",
-    "the fake adapter has no airline-card extension: the engine answers 500 INTERNAL_ERROR",
+    "the fake source takes no airline card: 403 FEATURE_DISABLED (OBE-129), its checkout paid by card (OBE-155)",
   ],
 ]);
 
@@ -1058,8 +1058,11 @@ async function airlineCardCompletion(customer: Customer): Promise<void> {
   await customer.call("setCheckoutContacts", "put", `${checkout}/contacts`, {
     contacts: [buildContactInput()],
   });
+  // A source that takes no airline card (the stub's fake, OBE-129) leaves `airline_card` out of its checkouts'
+  // `paymentMethods`, and createPayment refuses it (OBE-155): its checkout is paid by card, and the completion with
+  // the airline card is refused for its source (NOT_A_SUCCESS).
   const paid = await customer.call("createCheckoutPayment", "post", `${checkout}/payments`, {
-    method: "airline_card",
+    method: customer.tenant.supply === "stub" ? "card" : "airline_card",
     termsAccepted: true,
   });
   const paymentId = required(paid, "createCheckoutPayment", (paid.body as { id?: unknown }).id);

@@ -18,10 +18,12 @@
 //    `checkout.setRemarks({ checkoutId, ifMatch, remarks })` for special requests. The expected total is the total on
 //    the screen: the page never adds prices, so the airline's new total comes back as `409 PRICE_CHANGED`, is shown,
 //    and is confirmed with a second call whose `expectedTotal` is that new total.
-// 5. Payment: the methods of `config.payment.supportedMethods` (card, and the airline card only when listed, with its
-//    notice), the total, the fare's conditions at a glance (`checkout.conditions`), the terms, privacy and fare-rules
-//    links and "I accept"; then `checkout.createPayment({ checkoutId, method, termsAccepted: true, returnUrl })` (only
-//    with the box ticked) and the card or airline-card page with `payment=pay_…`.
+// 5. Payment: the methods of `checkout.paymentMethods` (OBE-155: the storefront's methods cut by what the source of the
+//    offer can take; one listed method is offered with no choice), or of `config.payment.supportedMethods` when the
+//    checkout has no such member (card, and the airline card only when listed, with its notice), the total, the fare's
+//    conditions at a glance (`checkout.conditions`), the terms, privacy and fare-rules links and "I accept"; then
+//    `checkout.createPayment({ checkoutId, method, termsAccepted: true, returnUrl })` (only with the box ticked) and the
+//    card or airline-card page with `payment=pay_…`.
 //
 // Every `set*` call sends `ifMatch` with the version of the checkout on the screen. `412 PRECONDITION_FAILED` (another
 // tab changed the checkout) reloads the checkout and applies the step once more on the new version, saying so. The
@@ -148,6 +150,29 @@ export function paymentMethods(payment) {
         supported.includes(method) && (method !== "airline_card" || payment?.airlineCard?.enabled !== false),
     )
   );
+}
+
+/**
+ * The payment methods of a checkout's payment step (OBE-155). With `checkout.paymentMethods` they are the listed
+ * methods that the storefront has a payment page for, in this page's order, and `listed` is true; without the member
+ * they are those of the storefront configuration (`paymentMethods(payment)`), as before, and `listed` is false.
+ * @param {Partial<Checkout> | null | undefined} checkout
+ * @param {Partial<PaymentConfig> | null | undefined} payment
+ * @returns {{ methods: PaymentMethod[], listed: boolean }}
+ */
+export function checkoutPaymentMethods(checkout, payment) {
+  const listedMethods = checkout?.paymentMethods;
+  if (!Array.isArray(listedMethods)) {
+    return { methods: paymentMethods(payment), listed: false };
+  }
+  return {
+    methods: /** @type {PaymentMethod[]} */ (
+      ["card", "airline_card"].filter((method) =>
+        listedMethods.includes(/** @type {PaymentMethod} */ (method)),
+      )
+    ),
+    listed: true,
+  };
 }
 
 /**
@@ -594,9 +619,11 @@ export function start(context, env = {}) {
     if (!checkout) {
       return;
     }
-    const methods = paymentMethods(config?.payment).filter(
-      (method) => method !== "airline_card" || !airlineCardRefused,
-    );
+    const offered = checkoutPaymentMethods(checkout, config?.payment);
+    const methods = offered.methods.filter((method) => method !== "airline_card" || !airlineCardRefused);
+    // One method listed by the checkout is no choice: its radio stays checked but hidden, its label and detail shown.
+    // A checkout without `paymentMethods` keeps today's page (the owner's answer of 2026-12-09).
+    const noChoice = offered.listed && methods.length === 1;
     const previous = checkedInput("input[data-payment-method]", el.paymentMethodList)?.value;
     const selected = methods.find((method) => method === previous) ?? methods[0];
     const brands = list(config?.payment?.pspCardBrands)
@@ -610,13 +637,21 @@ export function start(context, env = {}) {
             : brands.length > 0
               ? t("checkout.cardBrands", { brands: brands.join(", ") })
               : null;
-        return fill(clone("tpl-payment-method", doc), {
+        const item = fill(clone("tpl-payment-method", doc), {
           method,
           label: t(`checkout.method.${method}`),
           detail,
           noDetail: detail === null || detail === "",
           checked: method === selected,
         });
+        const input = /** @type {HTMLInputElement | null} */ (
+          item.querySelector("input[data-payment-method]")
+        );
+        if (noChoice && input !== null) {
+          input.hidden = true;
+          input.checked = true;
+        }
+        return item;
       }),
     );
     el.paymentMethods.hidden = methods.length === 0;

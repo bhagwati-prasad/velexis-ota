@@ -3,8 +3,9 @@
 // src/pages/price.js against a fake SDK. It covers the four steps (travellers from `requirements` with the countries,
 // contacts pre-filled from the first adult and the account, extras with the airline's new total confirmed, special
 // requests, payment methods and terms), `ifMatch` with the displayed version on every `set*` call and the `412`
-// re-apply, field errors with the focused error summary, the airline-card option only when listed, the other states
-// of §7, the history entries of the steps, and the page's script inventory.
+// re-apply, field errors with the focused error summary, the airline-card option only when listed, the checkout's own
+// payment methods (`paymentMethods`, OBE-155: exactly those, one of them with no choice, the storefront's without the
+// member), the other states of §7, the history entries of the steps, and the page's script inventory.
 import {
   ConflictError,
   ExpiredError,
@@ -30,6 +31,7 @@ import { checkoutSteps, firstIncompleteStep, isReachable, stepToShow } from "../
 import { formatMoney } from "../src/lib/format.js";
 import {
   CHECKOUT_ID as CHECKOUT_ID_PATTERN,
+  checkoutPaymentMethods,
   loadCountries,
   paymentMethods,
   readRemarks,
@@ -1197,6 +1199,133 @@ describe("checkout page: steps and data", () => {
     expect(text($("[data-payment-state] [data-field='title']"))).toBe(
       "Paying the airline by card is not available. You can pay by card.",
     );
+  });
+
+  it("[OBE-155 AC3] the payment step offers exactly the checkout's paymentMethods, not the storefront's", async () => {
+    // The storefront takes both methods; the checkout's source takes no airline card.
+    const cut = await openCheckout({
+      fake: fakeApi({ checkout: checkout({ progress: COMPLETE, paymentMethods: ["card", "airline_card"] }) }),
+      query: `id=${CHECKOUT_ID}&step=payment`,
+      config: CONFIG,
+    });
+    // The checkout's list wins over a storefront configuration that lists the card only.
+    expect(
+      Array.from(document.querySelectorAll("input[data-payment-method]"), (input) => [
+        /** @type {HTMLInputElement} */ (input).value,
+        /** @type {HTMLInputElement} */ (input).hidden,
+      ]),
+    ).toEqual([
+      ["card", false],
+      ["airline_card", false],
+    ]);
+    cut.view.destroy();
+
+    const both = await openCheckout({
+      fake: fakeApi({
+        checkout: checkout({ progress: COMPLETE, paymentMethods: ["airline_card", "apple_pay"] }),
+      }),
+      query: `id=${CHECKOUT_ID}&step=payment`,
+      config: AIRLINE_CONFIG,
+    });
+    // `apple_pay` has no payment page here; the one method left is offered with no choice.
+    expect(
+      Array.from(document.querySelectorAll("input[data-payment-method]"), (input) => [
+        /** @type {HTMLInputElement} */ (input).value,
+        /** @type {HTMLInputElement} */ (input).checked,
+        /** @type {HTMLInputElement} */ (input).hidden,
+      ]),
+    ).toEqual([["airline_card", true, true]]);
+    expect(texts("[data-payment-method-list] > li")).toEqual([
+      `Card, charged by the airline ${AIRLINE_CARD_NOTICE}`,
+    ]);
+    expect(text($("[data-payment-total-note]"))).toBe(
+      "The airline charges your card at its own price, shown on the next page.",
+    );
+    both.view.destroy();
+
+    const none = await openCheckout({
+      fake: fakeApi({ checkout: checkout({ progress: COMPLETE, paymentMethods: [] }) }),
+      query: `id=${CHECKOUT_ID}&step=payment`,
+      config: AIRLINE_CONFIG,
+    });
+    // An empty list: no method can pay for the checkout now, as with a storefront that lists no method.
+    expect(document.querySelectorAll("input[data-payment-method]")).toHaveLength(0);
+    expect($("[data-payment-methods]").hidden).toBe(true);
+    expect($("[data-payment-unavailable] [data-state]")).not.toBeNull();
+    expect(none.client.checkout.createPayment).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-155 AC3] a single listed method is offered with no choice and paid with that method", async () => {
+    const { client, navigate } = await openCheckout({
+      fake: fakeApi({ checkout: checkout({ progress: COMPLETE, paymentMethods: ["card"] }) }),
+      query: `id=${CHECKOUT_ID}&step=payment`,
+      config: AIRLINE_CONFIG,
+    });
+    const inputs = /** @type {HTMLInputElement[]} */ (
+      Array.from(document.querySelectorAll("input[data-payment-method]"))
+    );
+    expect(inputs.map((input) => [input.value, input.checked, input.hidden])).toEqual([["card", true, true]]);
+    expect(texts("[data-payment-method-list] > li")).toEqual(["Card Accepted: Visa, Mastercard"]);
+    expect(text($("[data-payment-method-list]"))).not.toContain(AIRLINE_CARD_NOTICE);
+    expect(text($("[data-payment-total-note]"))).toBe(
+      "A card fee may be added on the next page, depending on your card.",
+    );
+    /** @type {HTMLInputElement} */ ($("input[data-terms]")).checked = true;
+    await submit("payment");
+    expect(client.checkout.createPayment).toHaveBeenCalledWith({
+      checkoutId: CHECKOUT_ID,
+      method: "card",
+      termsAccepted: true,
+      returnUrl: `${location.origin}/checkout/complete.html?id=${CHECKOUT_ID}`,
+    });
+    expect(navigate).toHaveBeenCalledWith(`/checkout/pay-card.html?id=${CHECKOUT_ID}&payment=${PAYMENT_ID}`);
+  });
+
+  it("[OBE-155 AC3] without paymentMethods the page falls back to the storefront configuration, as before", async () => {
+    // One configured method and no member: the radio stays visible, as today (the owner's answer of 2026-12-09).
+    const single = await openCheckout({
+      fake: fakeApi({ checkout: checkout({ progress: COMPLETE }) }),
+      query: `id=${CHECKOUT_ID}&step=payment`,
+      config: CONFIG,
+    });
+    expect(
+      Array.from(document.querySelectorAll("input[data-payment-method]"), (input) => [
+        /** @type {HTMLInputElement} */ (input).value,
+        /** @type {HTMLInputElement} */ (input).checked,
+        /** @type {HTMLInputElement} */ (input).hidden,
+      ]),
+    ).toEqual([["card", true, false]]);
+    single.view.destroy();
+
+    await openCheckout({
+      fake: fakeApi({ checkout: checkout({ progress: COMPLETE }) }),
+      query: `id=${CHECKOUT_ID}&step=payment`,
+      config: AIRLINE_CONFIG,
+    });
+    expect(
+      Array.from(document.querySelectorAll("input[data-payment-method]"), (input) => [
+        /** @type {HTMLInputElement} */ (input).value,
+        /** @type {HTMLInputElement} */ (input).hidden,
+      ]),
+    ).toEqual([
+      ["card", false],
+      ["airline_card", false],
+    ]);
+
+    // The helper: the member when present (even empty), the configuration otherwise.
+    expect(checkoutPaymentMethods({}, AIRLINE_CONFIG.payment)).toEqual({
+      methods: ["card", "airline_card"],
+      listed: false,
+    });
+    expect(checkoutPaymentMethods(null, CONFIG.payment)).toEqual({ methods: ["card"], listed: false });
+    expect(checkoutPaymentMethods({ paymentMethods: ["airline_card", "card"] }, CONFIG.payment)).toEqual({
+      methods: ["card", "airline_card"],
+      listed: true,
+    });
+    expect(checkoutPaymentMethods({ paymentMethods: [] }, AIRLINE_CONFIG.payment)).toEqual({
+      methods: [],
+      listed: true,
+    });
   });
 
   it("[OFE-011] 424 PAYMENT_PROVIDER_NOT_CONFIGURED says that payments are not available yet", async () => {

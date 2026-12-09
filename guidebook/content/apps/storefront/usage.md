@@ -188,6 +188,7 @@ checkout-steps
 | Add a bag | The airline's new total is shown; **Confirm the new total** sends it (`409 PRICE_CHANGED` is the normal path) |
 | Address `step=payment` before travellers are complete | The first incomplete step instead |
 | Payment step without ticking the terms | Nothing sent |
+| Payment step of a checkout whose source takes no [[airline-card]] (the storefront offers both) | Only **Card**, with no choice to make (its radio checked but hidden): the page offers exactly the checkout's `paymentMethods` (OBE-155); a checkout answered without the member shows the methods of `storefront.get` as before |
 | Wait past `checkout_ttl_minutes` (default 30) | "Your session expired", back to the price page |
 
 Code: `repo:ota/frontend/src/pages/checkout.js`, `repo:ota/frontend/src/components/traveller-form.js`,

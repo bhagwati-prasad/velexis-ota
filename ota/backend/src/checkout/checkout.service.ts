@@ -36,22 +36,40 @@
 // `details.bookingId`) and an expired or abandoned one (`410 CHECKOUT_EXPIRED`), compare `If-Match` (`412
 // PRECONDITION_FAILED`), check the data against the requirements (requirements.ts; all or nothing), replace their
 // part, bump `checkouts.version` and answer the whole checkout from the same transaction.
-import { Injectable } from "@nestjs/common";
+//
+// 2026-12-09 (OBE-155): every answer carries `paymentMethods` (checkout.mapper.ts): the OTA's methods for the caller,
+// read as storefront.get reads them (storefront.service.ts): the payment account of the tenant's environment through
+// the payment gateway (`findAccount`; none when the platform cannot be read now), and for the storefront's edge, while
+// AIRLINE_CARD_ENABLED and the tenant's `airline_card_enabled_<env>` are on, the airline card's suspension
+// (AirlineCardLimits; left out while suspended or when Redis cannot say); cut by the `paymentMethods` row of the
+// priced offer's source, which the ingestion engine routes by the priced offer's row (`SupplyEngine.capabilitiesOf`;
+// a source that is not known takes no method). CheckoutModule imports PaymentGatewayModule for the gateway and the
+// limits (the owner's answer of 2026-12-09). No payment provider, supplier or Stripe call is made.
+import { Inject, Injectable } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
 import { CustomerContext } from "../common/auth/customer.guard";
 import { Clock } from "../common/clock";
 import { RequestContext } from "../common/http/request-context";
 import { IdGenerator } from "../common/ids";
+import type { ApiConfig } from "../config";
+import { AirlineCardLimits } from "../payments/airline-card/abuse-limits";
+import { airlineCardEnabled } from "../payments/airline-card/airline-card.gateway";
+import { PAYMENT_GATEWAY, type GatewayAccount, type PaymentGateway } from "../payments/payment-gateway";
 import { PricedOffersService, type CheckoutPricedOffer } from "../shopping/priced-offers.service";
+import { SupplyEngine, UnknownSourceError } from "../supply/engine";
+import type { PaymentMethodsCapability } from "../supply/interface/capabilities";
 import { CallerContext } from "../tenancy/caller-resolver";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import {
   effectiveStatus,
   ifMatchSatisfied,
+  otaPaymentMethodsFor,
   toCheckout,
   type Checkout,
+  type CheckoutPaymentMethod,
   type CheckoutContactsRequest,
   type CheckoutCreateRequest,
   type CheckoutRemarksRequest,
@@ -171,6 +189,8 @@ const factsOfRow = (row: CheckoutTravelerRow): TravelerFacts => ({
 
 @Injectable()
 export class CheckoutService {
+  private readonly airlineCardSwitch: boolean;
+
   constructor(
     private readonly tx: TenantTx,
     private readonly tenants: TenantContext,
@@ -183,8 +203,13 @@ export class CheckoutService {
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly logger: PinoLogger,
+    @Inject(PAYMENT_GATEWAY) private readonly payments: PaymentGateway,
+    private readonly airlineCardLimits: AirlineCardLimits,
+    private readonly engine: SupplyEngine,
+    config: ConfigService<ApiConfig, true>,
   ) {
     logger.setContext(CheckoutService.name);
+    this.airlineCardSwitch = config.get("AIRLINE_CARD_ENABLED", { infer: true });
   }
 
   // ---- checkout.create ---------------------------------------------------------------------------------------------
@@ -632,6 +657,94 @@ export class CheckoutService {
       settings,
       bookingId: checkout.status === "completed" ? await this.repository.bookingIdOf(trx, checkout.id) : null,
       now,
+      paymentMethods: {
+        ota: await this.otaPaymentMethods(trx, tenant),
+        taken: this.methodsTakenBy(priced),
+      },
     });
+  }
+
+  // ---- The payment methods (OBE-155) -------------------------------------------------------------------------------
+
+  /** The OTA's payment methods for the caller, read as storefront.get reads them (see the file header). */
+  private async otaPaymentMethods(
+    trx: TenantTransaction,
+    tenant: RequestTenant,
+  ): Promise<CheckoutPaymentMethod[]> {
+    const caller = this.callers.get()?.type === "edge" ? "edge" : "key";
+    const account = await this.paymentAccount(tenant);
+    const enabled = caller === "edge" && (await this.airlineCardOn(trx, tenant));
+    return otaPaymentMethodsFor({
+      caller,
+      account,
+      airlineCardEnabled: enabled,
+      airlineCardSuspended: enabled && (await this.airlineCardSuspended(tenant)),
+    });
+  }
+
+  /** AIRLINE_CARD_ENABLED and the tenant's `storefront_settings.airline_card_enabled_<env>` both on. */
+  private async airlineCardOn(trx: TenantTransaction, tenant: RequestTenant): Promise<boolean> {
+    if (!this.airlineCardSwitch) {
+      return false;
+    }
+    const settings = await trx
+      .selectFrom("storefront_settings")
+      .select([
+        "airline_card_enabled_test as airlineCardEnabledTest",
+        "airline_card_enabled_live as airlineCardEnabledLive",
+      ])
+      .executeTakeFirst();
+    return settings !== undefined && airlineCardEnabled(this.airlineCardSwitch, settings, tenant.environment);
+  }
+
+  /** True while the airline card is suspended for the tenant's environment, or when Redis cannot say (logged). */
+  private async airlineCardSuspended(tenant: RequestTenant): Promise<boolean> {
+    const suspension = await this.airlineCardLimits.suspension(tenant.tenantId, tenant.environment);
+    if (suspension === "unknown") {
+      this.logger.warn({ tenantId: tenant.tenantId }, "checkout.airline_card_suspension_unknown");
+    }
+    return suspension !== "available";
+  }
+
+  /**
+   * The payment account of the tenant's environment; `null` when none can take payments, and when the platform row
+   * cannot be read now (as storefront.get answers it then: without a payment method).
+   */
+  private async paymentAccount(tenant: RequestTenant): Promise<GatewayAccount | null> {
+    try {
+      return await this.payments.findAccount({
+        tenantId: tenant.tenantId,
+        environment: tenant.environment,
+        requestId: this.tenants.requestId() ?? tenant.requestId,
+      });
+    } catch (error) {
+      if (error instanceof AppError && error.code === "SERVICE_UNAVAILABLE") {
+        this.logger.warn({ tenantId: tenant.tenantId }, "checkout.payment_account_unavailable");
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The payment methods the source of the priced offer takes (its declaration's `paymentMethods`, routed by the row);
+   * `null`, so no method, for a source that is not known (logged).
+   */
+  private methodsTakenBy(priced: CheckoutPricedOffer): PaymentMethodsCapability | null {
+    try {
+      return this.engine.capabilitiesOf({
+        supplier: priced.row.supplier,
+        supplyId: priced.row.supplyId ?? null,
+      }).paymentMethods;
+    } catch (error) {
+      if (error instanceof UnknownSourceError) {
+        this.logger.warn(
+          { pricedOfferId: priced.row.id, supplier: priced.row.supplier },
+          "checkout.payment_methods_source_unknown",
+        );
+        return null;
+      }
+      throw error;
+    }
   }
 }
