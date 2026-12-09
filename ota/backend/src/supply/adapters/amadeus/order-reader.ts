@@ -121,8 +121,11 @@ export function ticketsOf(data: JsonObject): OrderTicket[] {
   });
 }
 
-/** Amadeus warnings as the document's Warning (title required; other fields copied when well-typed). */
-function warningsOf(value: unknown): Warning[] {
+/**
+ * Amadeus warnings as the document's Warning (title required; other fields copied when well-typed). Exported since
+ * OBE-132 for the warnings of an issue answer that cannot be read (request-ticketing-call.ts).
+ */
+export function warningsOf(value: unknown): Warning[] {
   return records(value).flatMap((entry) => {
     const title = text(entry["title"]);
     if (title === undefined) {

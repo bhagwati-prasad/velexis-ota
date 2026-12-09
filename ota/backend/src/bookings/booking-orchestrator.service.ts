@@ -65,8 +65,10 @@
 //      delayed 10 minutes and removed once it completed. It is the retry of a failed capture (BullMQ ignores the
 //      failure's add while it holds the job), finds a captured payment and changes nothing on the normal path, and
 //      captures the booking's total with the request's key once after a process that stopped before the capture.
-//   5. Issue. `issue_after_payment` after a capture: Flight Order Issue, then the tickets (T4). A failure leaves the
-//      booking `confirmed` with `ticketing_status = failed` and the next attempt 5 minutes later (OBE-044 retries).
+//   5. Issue. `issue_after_payment` after a capture: Request ticketing through the ingestion engine (for Amadeus Flight
+//      Order Issue; OBE-132, below), then the tickets (T4). A failure leaves the booking `confirmed` with
+//      `ticketing_status = failed` and the next attempt 5 minutes later (OBE-044 retries); a source the ticketing job
+//      does not serve, or one paid from a supplier balance, gets no next attempt and a staff alert instead (OBE-132).
 //      The claim (T3) locks the booking `FOR UPDATE` and, like the ticketing job's claim and console.bookings.issue,
 //      leaves it alone while a cancellation holds it (lead decision (1a) of 2026-10-28, FIX-W32-OTA; cancellation-state.ts
 //      `cancellationHoldOf`: a customer's or staff cancellation whose claim committed between the confirmation and this
@@ -169,17 +171,41 @@
 // owner may change it: the placement asked once before the claim, the offices read from the claimed booking, an error
 // the engine throws as `not_sent`, and the unknown outcome of a source without reconciliation (no window, no job, its
 // event's `reconcileUntil: null` and summary).
+// 2026-12-08 (OBE-132; multi-supplier plan §4.1, the row "Request ticketing", and §4.9, steps 7 and 8, plan key E3-09):
+// step 5's issue goes through the ingestion engine (`SupplyEngine.requestTicketing`), routed by the booking's row, with
+// the order's reference, its offers and the offices the booking stored; the Amadeus adapter sends the Flight Order
+// Issue of before (request-ticketing-call.ts, the builder moved to issue-request.ts), byte-equal. This file no longer
+// calls `issueFlightOrder`. The claim (T3), its cancellation hold and the hooks (observing only) stay. The outcomes:
+//   - `issued`: the tickets of the neutral order (their details redacted by the adapter) and its redacted snapshot,
+//     recorded as before;
+//   - `accepted` (a source that tickets later): `recordTicketingAccepted` of ticketing.service.ts, the one function the
+//     ticketing job reuses with OBE-133: no ticket row, the booking not `ticketed`, `ticketing_status` back to
+//     `pending` and the staff-only event `booking.ticketing_accepted`; the claim reads `ticketingAcceptedOf` after its
+//     lock, so no second request leaves for the booking;
+//   - `rejected`, `balance_refused` and `unknown`, and an error the engine throws: for a source the ticketing job
+//     serves (TICKETING_SUPPLIERS: Amadeus) and paid by the agency, the failure path and retry schedule of before (an
+//     unreadable answer keeps `TICKETING_FAILED`, any other failure the adapter's error code). For any other source, or
+//     one paid from a supplier balance (`ticketing.payment = supplier_balance`): `failed` with no next attempt (which
+//     the CHECK `bookings_supplier_fence_ck` refuses on a booking of a supplier but Amadeus), its
+//     `booking.ticketing_failed` event with `retried: false`, and a staff alert (`staff.manual_review`, kind
+//     TICKETING_NOT_RESENT) in neutral words; nothing is sent again.
+// The record step's own next attempt (order-recorder.ts, an order created with `issue` whose tickets are missing) is
+// OBE-217's file and is not changed here. The constructor keeps its AmadeusClient parameter, unused, because a test
+// outside this task's Files builds the orchestrator with it (create-order-engine.int.test.ts); OBE-141 or OBE-137
+// removes it. `createFailureKind` stays imported here only for its re-export, so this file keeps its X-060 entry until
+// OBE-137. Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may
+// change it: a source that is not sent again (outside TICKETING_SUPPLIERS or paid from a supplier balance), the code of
+// each failure, the event's summary and `retried: false`, the alert's kind and words, `ticketing_error` "The ticketing
+// request failed: <code>" for such a source, the acceptance read in the claim, and the kept constructor parameter.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { components } from "@velexis/api-types";
 import type { TenantDatabase, Updateable } from "@velexis/db";
 import { AppError, toErrorEnvelope } from "@velexis/errors";
-import { redactPayload } from "@velexis/logger";
 import type { JobsOptions, Queue } from "bullmq";
 import { PinoLogger } from "nestjs-pino";
 import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
-import { bookingOrderOffice, type AmadeusCallContext } from "../supply/adapters/amadeus/call-context";
 import { createFailureKind, type CreateFailureKind } from "../supply/adapters/amadeus/order-failures";
 import {
   extraNets,
@@ -231,7 +257,7 @@ import { addSafetyNet, safetyNetJob } from "../payments/payments.processor";
 import { stateValues, toPayment } from "../payments/payments.service";
 import { Money, type FeeLine } from "../pricing/pricing.types";
 import type { ParsedOffer } from "../shopping/offers.mapper";
-import { AMADEUS_SUPPLIER, offerReaderOf, pricedOfferReaderOf } from "../supply/readers";
+import { offerReaderOf, pricedOfferReaderOf } from "../supply/readers";
 import { snapshotOf, warningsOf } from "../shopping/priced-offers.mapper";
 import { finishDraft, velexisSupplyOf, type SupplyDraft } from "../shopping/velexis-supply";
 import {
@@ -246,6 +272,7 @@ import type {
   ExtrasPriceQuery,
   NeutralOrder,
   OrderPlacement,
+  RequestTicketingCallResult,
   SupplyCallContext,
 } from "../supply/interface";
 import { CallerContext } from "../tenancy/caller-resolver";
@@ -268,19 +295,16 @@ import {
   eventActorOf,
   FIRST_TICKETING_RETRY_MS,
   OrderRecorder,
-  readCreatedOrder,
   ticketCoverage,
   ticketingStateOf,
   toBooking,
   type BookingViewInput,
   type CheckoutCompletion,
   type CheckoutTravelerView,
-  type CreatedOrder,
   type RecordedOrder,
   type Warning,
 } from "./order-recorder";
 import {
-  buildIssueRequest,
   issueAtCreate,
   pricingTravelersOf,
   requiresInstantTicketing,
@@ -298,6 +322,7 @@ import {
   settleAirlineCardOrder,
   type AirlineCardSettlementDeps,
 } from "./reconcile.service";
+import { recordTicketingAccepted, TICKETING_SUPPLIERS, ticketingAcceptedOf } from "./ticketing.service";
 
 export { CAPTURE_RETRY_DELAY_MS, RECONCILE_WINDOW_MS };
 
@@ -366,6 +391,12 @@ interface AirlineCardSend {
 
 /** The warning of an airline-card order that came back without every ticket (`201`, OADR-0004). */
 export const TICKETING_MANUAL_REVIEW_WARNING = "TICKETING_MANUAL_REVIEW";
+
+/**
+ * The staff alert's kind of a ticketing request that failed and is not sent again (OBE-132, step 5; the file header):
+ * its dedupe key is `staff.manual_review:<bkg_…>:ticketing_not_resent`.
+ */
+export const TICKETING_NOT_RESENT = "ticketing_not_resent";
 
 /** The statuses of an airline-card payment that a completion may send the card for. */
 const AIRLINE_CARD_PAYABLE: ReadonlySet<string> = new Set(["requires_payment_method", "failed"]);
@@ -696,6 +727,7 @@ export class BookingOrchestrator {
     private readonly bookingDocuments: BookingTravelerDocuments,
     private readonly recorder: OrderRecorder,
     private readonly pricedOffers: PricedOffersService,
+    // Unused since OBE-132 (the file header): kept for a test outside the task's Files that builds the orchestrator.
     private readonly amadeus: AmadeusClient,
     private readonly engine: SupplyEngine,
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
@@ -1422,7 +1454,7 @@ export class BookingOrchestrator {
         recorded.result.coverage === "none" &&
         !issue
       ) {
-        await this.issue(tenant, booking, order, warnings, velexisSource);
+        await this.issue(tenant, booking, order, warnings, velexisSource, prepared.settings.defaultLocale);
       }
     }
 
@@ -2384,11 +2416,17 @@ export class BookingOrchestrator {
     order: NeutralOrder,
     warnings: Warning[],
     velexisSource: boolean,
+    locale: string,
   ): Promise<void> {
     const started = await this.tx.run(async (trx) => {
       const now = this.clock.now();
       const booking = await this.repository.booking(trx, claimed.id, true);
       if (booking === undefined || booking.status !== "confirmed" || booking.ticketingStatus !== "pending") {
+        return undefined;
+      }
+      // A request the source accepted is not sent again (OBE-132, step 4; ticketing.service.ts
+      // `recordTicketingAccepted`): its booking stays `pending` until its tickets come.
+      if (await ticketingAcceptedOf(trx, booking.id)) {
         return undefined;
       }
       // A cancellation holds the booking (FIX-W32-OTA, lead decision (1a) of 2026-10-28; the file header, step 5): its
@@ -2415,29 +2453,41 @@ export class BookingOrchestrator {
     if (started === undefined) {
       return;
     }
-    const offerIds = order.offers.map((offer) => offer.supplierOfferRef);
-    let issued: CreatedOrder | undefined;
+    const row = { supplier: started.supplier, supplyId: started.supplyId ?? null };
+    let answer: RequestTicketingCallResult | undefined;
     let failureCode = "TICKETING_FAILED";
-    let supplierRequestId: string | null = null;
+    // Whether a failure is sent again: a source the ticketing job serves, paid by the agency (the file header). A
+    // booking of any other supplier never is, even when the engine cannot route it.
+    let resent = TICKETING_SUPPLIERS.includes(started.supplier);
     try {
-      const reply = await this.amadeus.issueFlightOrder(
-        this.callContext(tenant, started.id, bookingOrderOffice(started) ?? undefined),
+      resent &&= this.engine.capabilitiesOf(row).ticketing.payment !== "supplier_balance";
+      answer = await this.engine.requestTicketing(
+        { ...this.supplyContext(tenant), bookingId: started.id },
+        row,
         {
-          flightOrderId: order.supplierOrderRef,
-          body: buildIssueRequest(offerIds) as unknown as Parameters<
-            AmadeusClient["issueFlightOrder"]
-          >[1]["body"],
+          supplierOrderRef: order.supplierOrderRef,
+          supplierOfferRefs: order.offers.map((offer) => offer.supplierOfferRef),
+          ownerOfficeId: started.ownerOfficeId,
+          queuingOfficeId: started.queuingOfficeId,
         },
       );
-      supplierRequestId = reply.call.supplierRequestId;
-      issued = readCreatedOrder(reply.body, AMADEUS_SUPPLIER);
       warnings.push(
-        ...supplierWarnings(warningsOf(isRecord(reply.body) ? reply.body["warnings"] : undefined)),
+        ...supplierWarnings(answer.outcome === "issued" ? answer.order.warnings : (answer.warnings ?? [])),
       );
+      if (answer.outcome !== "issued" && answer.outcome !== "accepted") {
+        failureCode =
+          answer.outcome === "unknown" && answer.unreadable === true ? "TICKETING_FAILED" : answer.error.code;
+        this.logger.warn(
+          { bookingId: started.id, code: failureCode, outcome: answer.outcome },
+          "bookings.issue_failed",
+        );
+      }
     } catch (error) {
       failureCode = error instanceof AppError ? error.code : "INTERNAL_ERROR";
       this.logger.warn({ bookingId: started.id, code: failureCode }, "bookings.issue_failed");
     }
+    const supplierRequestId = answer?.call?.supplierRequestId ?? null;
+    const issued = answer?.outcome === "issued" ? answer.order : undefined;
     const coverage = issued === undefined ? "none" : ticketCoverage(issued.travelerIds, issued.tickets);
     await this.tx.run(async (trx) => {
       const now = this.clock.now();
@@ -2445,7 +2495,47 @@ export class BookingOrchestrator {
       if (booking === undefined) {
         return;
       }
+      if (answer?.outcome === "accepted") {
+        await recordTicketingAccepted(trx, { bookings: this.repository, recorder: this.recorder }, booking, {
+          actor: eventActorOf(tenant.actor),
+          attempt: booking.ticketingAttempts,
+          supplierRequestId,
+          requestId: this.requestId(tenant),
+          now,
+        });
+        return;
+      }
       if (issued === undefined || coverage === "none") {
+        if (!resent) {
+          // A source the ticketing job does not serve, or paid from a supplier balance: never sent again, so no next
+          // attempt (which the CHECK `bookings_supplier_fence_ck` refuses on a booking of a supplier but Amadeus) and
+          // a staff alert (OBE-132, step 5).
+          await this.repository.updateBooking(trx, booking.id, {
+            ticketing_status: "failed",
+            ticketing_next_attempt_at: null,
+            ticketing_error_code: failureCode,
+            ticketing_error: `The ticketing request failed: ${failureCode}`,
+            updated_at: now,
+          });
+          await this.recorder.event(trx, booking.id, {
+            type: "booking.ticketing_failed",
+            actor: eventActorOf(tenant.actor),
+            summary:
+              "The ticketing request failed; it is not sent again automatically, and the staff were told.",
+            data: { attempt: booking.ticketingAttempts, code: failureCode, retried: false },
+            visibleToCustomer: false,
+            supplierRequestId,
+            requestId: this.requestId(tenant),
+            now,
+          });
+          await this.staffAlert(trx, booking, velexisSource, TICKETING_NOT_RESENT, {
+            reason:
+              "The ticketing request for this booking failed and is not sent again automatically. " +
+              "Check the order with the supplier before you issue it or refund the customer.",
+            locale,
+          });
+          return;
+        }
         await this.repository.updateBooking(trx, booking.id, {
           ticketing_status: "failed",
           ticketing_next_attempt_at: new Date(now.getTime() + FIRST_TICKETING_RETRY_MS),
@@ -2468,7 +2558,16 @@ export class BookingOrchestrator {
       const travelerIds = await this.repository.travelerIds(trx, booking.id);
       await this.repository.insertTickets(
         trx,
-        this.recorder.ticketRows(booking.id, issued, travelerIds, now),
+        this.recorder.ticketRows(
+          booking.id,
+          // The neutral tickets, whose details the adapter redacted (booking-sync.service.ts `ticketsOf`).
+          {
+            tickets: issued.tickets.map((ticket) => ({ ...ticket, raw: ticket.details })),
+            offers: issued.offers,
+          },
+          travelerIds,
+          now,
+        ),
       );
       const state = ticketingStateOf(coverage, { issueRequested: true, policy: "issue_after_payment" });
       await this.repository.updateBooking(trx, booking.id, {
@@ -2477,7 +2576,8 @@ export class BookingOrchestrator {
         issued_at: now,
         ticketing_error_code: null,
         ticketing_error: null,
-        order_snapshot: JSON.stringify(redactPayload(issued.data)),
+        // The answer's order, redacted by the adapter (`neutralOrderOf`), as stored before the engine.
+        order_snapshot: JSON.stringify(issued.snapshot),
         last_synced_at: now,
         updated_at: now,
       });
@@ -2818,18 +2918,6 @@ export class BookingOrchestrator {
       requestId: this.requestId(tenant),
       ...(tenant.actor.type === "staff" && tenant.actor.id !== null ? { staffId: tenant.actor.id } : {}),
       signal: new AbortController().signal,
-    };
-  }
-
-  private callContext(tenant: RequestTenant, bookingId: string, orderOffice?: string): AmadeusCallContext {
-    return {
-      tenantId: tenant.tenantId,
-      environment: tenant.environment,
-      operation: "checkout.complete",
-      requestId: this.requestId(tenant),
-      bookingId,
-      ...(orderOffice === undefined ? {} : { orderOffice }),
-      ...(tenant.actor.type === "staff" && tenant.actor.id !== null ? { staffId: tenant.actor.id } : {}),
     };
   }
 

@@ -76,7 +76,10 @@ OBE-130 it no longer holds `checkout/ancillaries.service.ts`: the extras catalog
 their source through the engine; `checkout/checkout.module.ts` keeps its entry until OBE-141, and
 `bookings/booking-orchestrator.service.ts` keeps its entry, which still names OBE-128, OBE-130 and OBE-132: since
 OBE-128 its Create order reaches the source through the engine, but the file keeps adapter imports (among them the
-re-export of `createFailureKind` for its two callers) until OBE-132. Since OBE-128 `bookings/order-request.builder.ts`
+re-export of `createFailureKind` for its two callers) until OBE-132. Since OBE-132 its Flight Order Issue goes through
+the engine too; its adapter imports left are the re-export of `createFailureKind` and the `AmadeusClient` type of a
+constructor parameter that is no longer used (a test outside OBE-132's files builds the orchestrator with it), so the
+entry stays until OBE-137 removes it. Since OBE-128 `bookings/order-request.builder.ts`
 has an entry too, for its re-export of `buildCreateOrderRequest` and the names that moved with it until OBE-141. Since OBE-131 it no longer holds
 `payments/card-fees.ts`: the card-fee quote reaches its source through the engine; `payments/payments.module.ts` keeps
 its entry until OBE-141.
@@ -224,7 +227,22 @@ the safer reading (OADR-0003 point 9); and a `pending` booking of a source other
 outcome has no way out, since no reconcile job runs for it and the stale-claim adoption reads Amadeus bookings only.
 The proof is the stub's, `repo:ota/backend/test/integration/supply/create-order-engine.int.test.ts` (7 tests); the proof
 on the real Amadeus test environment has not run, since no office id for the test application was given and the backend
-books only with a connection's offices (ADR-0012). Flight Order Issue still calls Amadeus directly (OBE-132). Since OBE-143 the record step has an option for a source that tickets later and is paid from a supplier
+books only with a connection's offices (ADR-0012).
+
+Since OBE-132 the issue step of checkout.complete goes through the ingestion engine as well: the engine's Request
+ticketing asks the booking's source, routed by its row, and the Amadeus adapter sends the Flight Order Issue of before,
+byte-equal (`repo:ota/backend/src/supply/adapters/amadeus/request-ticketing-call.ts`, its builder in `issue-request.ts`).
+The source answers `issued` (the tickets recorded as before), `accepted` (a source that tickets later: no ticket row, the
+booking stays `confirmed` with its ticketing `pending`, and the staff-only event `booking.ticketing_accepted`, which the
+claim reads so no second request leaves; `recordTicketingAccepted` of `bookings/ticketing.service.ts` stores it, and
+OBE-133 reuses it), or `rejected`, `balance_refused` or `unknown`. For Amadeus those failures keep the failure path and
+the retry schedule of before; for a source paid from a supplier balance, or any source the ticketing job does not
+serve, they write no next attempt (the CHECK `bookings_supplier_fence_ck` would refuse one) and raise a
+[[staff-alert]] in neutral words, and nothing is sent again. The proof is the stub's,
+`repo:ota/backend/test/integration/supply/request-ticketing.int.test.ts`. These readings and names are Proposed (lead),
+made after the owner's go for wave 82 and named in the wave's report, where the owner may change it.
+
+Since OBE-143 the record step has an option for a source that tickets later and is paid from a supplier
 balance (its ticketing capability: `issuance` `later`, `payment` `supplier_balance`): it writes the booking as before
 but queues no `booking.confirmed` and writes no `booking.created` until ticketing is accepted, when
 `OrderRecorder.releaseConfirmation` does both once; meanwhile the booking's ticketing message reads "We are finalising

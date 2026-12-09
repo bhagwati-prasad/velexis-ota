@@ -269,6 +269,20 @@
 // the request, no hook point for the placement, the plain `Error` for a card without the extension, and no deadline of
 // the engine's own.
 //
+// Request ticketing through the engine (OBE-132; plan §4.1, the row "Request ticketing", and §4.9, steps 7 and 8, plan
+// key E3-09): Request ticketing joined the adapter interface (`requestTicketing`), and `requestTicketing` here runs it
+// for checkout.complete's issue step (bookings/booking-orchestrator.service.ts) with the source its caller read from
+// the booking row, so a row without a known source is refused before any hook or call (`unknown-source-refused`). It
+// runs as `cancelOrRelease` does: its hooks observe at both points (actions.ts: "observe only"), with the query and,
+// after the call, the outcome, read-only; nothing they return is applied, and a failing hook writes
+// `supply.hook_failed` while the request goes on. An adapter without the call, or a call answering an outcome outside
+// the row's set (`issued`, `accepted`, `rejected`, `balance_refused`, `unknown`), is refused with a plain `Error`. The
+// engine gives the request no deadline of its own: the adapter's (for Amadeus the client's timeout of Flight Order
+// Issue) applies, and the caller's signal is never aborted. `run("requestTicketing")` still runs the step of an adapter
+// that gives one (`steps`; the fake's), for OBE-114's tests. Proposed (lead), made after the owner's go for wave 82 and
+// named in the wave's report, where the owner may change it: the method `requestTicketing`, the hooks' input of the
+// query as the booking action's `request`, and no deadline of the engine's own.
+//
 // Stored rules for the deadlines, the shares, the preferred source and the minimum saving (OBE-193; plan §4.3, plan key
 // E8-07; ADR-0030 items 13 and 20): the engine takes an optional settings resolver (`SearchSettingsResolver`, the
 // token `SEARCH_SETTINGS_RESOLVER`) as its fourth constructor parameter. The API's engine module provides the one of
@@ -330,6 +344,10 @@ import type {
   ReadOrderCallResult,
   ReadOrderContext,
   ReadOrderQuery,
+  RequestTicketingCall,
+  RequestTicketingCallResult,
+  RequestTicketingContext,
+  RequestTicketingQuery,
   SearchCall,
   SearchCallResult,
   SearchPreparation,
@@ -620,6 +638,8 @@ export interface EngineCalls {
   readonly price?: PriceCall;
   /** Create order (OBE-128), with the airline card's extension of an adapter that has one. */
   readonly createOrder?: CreateOrderCall & AirlineCardOrderExtension;
+  /** Request ticketing (OBE-132). */
+  readonly requestTicketing?: RequestTicketingCall;
   /** Read order (OBE-134). */
   readonly readOrder?: ReadOrderCall;
   /** Cancel or release (OBE-136). */
@@ -1468,6 +1488,40 @@ export class SupplyEngine {
       throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no create order call`);
     }
     return { source, createOrder };
+  }
+
+  // ---- Request ticketing -----------------------------------------------------------------------------------------
+
+  /**
+   * Request ticketing (OBE-132): the source of the booking's row, its observing hooks and the adapter's call (see the
+   * file header). A plain `Error` for an adapter without the call, or an answer outside Request ticketing's outcomes.
+   */
+  async requestTicketing(
+    context: RequestTicketingContext,
+    row: RowSource,
+    query: RequestTicketingQuery,
+  ): Promise<RequestTicketingCallResult> {
+    const { source, adapter } = routeByRow(this.directory, row);
+    const { requestTicketing } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof requestTicketing?.request !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no request ticketing call`);
+    }
+    const action = "requestTicketing" as const;
+    const call = hookCall(context);
+    const requestView = once(() => readOnlyCopy(query) as DeepReadonly<BookingRequest>);
+    await this.observe(action, "pre-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView() }),
+    );
+    const answer = await requestTicketing.request(context, query);
+    if (!isOutcomeOf(action, answer?.outcome)) {
+      throw new Error(
+        `The request ticketing call of ${JSON.stringify(source.supplier)} answered no requestTicketing outcome`,
+      );
+    }
+    await this.observe(action, "post-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView(), outcome: answer.outcome }),
+    );
+    return answer;
   }
 
   // ---- Read order ------------------------------------------------------------------------------------------------

@@ -68,6 +68,15 @@
 // (`createOrder.send` stays the step's). The fake has no airline-card
 // extension: it shows an adapter that sells no order with the airline's card.
 //
+// Request ticketing (OBE-132) has its member of the interface too: `requestTicketing.request` answers the outcomes
+// scripted with `scriptRequestTicketing`, used in order, else `issued` with a `fakeOrder` of the query's order
+// reference, its offers of the query's references and one e-ticket per traveller (`fakeTicket`); each failure carries
+// its scripted error, else a default one of its outcome (`unknown` with `unreadable` only when scripted), and every
+// outcome but `issued` the warnings scripted with it. Each request is recorded as `requestTicketing.request`
+// (`requestTicketing.send` stays the step's). The fake declares `ticketing` as the agency's, issued now, by default; a
+// test scripts the declaration (`issuance: later`, `payment: supplier_balance`) to have a source paid from a supplier
+// balance, and the member answers as scripted either way, so a test proves that the flow asks the declaration.
+//
 // The service request and the notification (OBE-139) have their optional members of the interface too, there whatever
 // the declaration says. `serviceRequest.ask` answers the outcomes scripted with `scriptServiceRequest`, used in order,
 // else `quoted` with an amount of 0.00 EUR for a quote and `completed` for a submit; a refusal carries its scripted
@@ -108,6 +117,8 @@ import type {
   NeutralConfirmedOffer,
   NeutralOffer,
   NeutralOrder,
+  NeutralOrderTicket,
+  NeutralOrderWarning,
   NeutralPricingReply,
   NotificationCall,
   NotificationTrigger,
@@ -122,6 +133,10 @@ import type {
   ReadOrderContext,
   ReadOrderQuery,
   RequestedOffer,
+  RequestTicketingCall,
+  RequestTicketingCallResult,
+  RequestTicketingContext,
+  RequestTicketingQuery,
   SearchCall,
   SearchCallResult,
   SearchPreparation,
@@ -255,6 +270,26 @@ export type FakeCreateOrderStep =
   | { readonly outcome: "rejected" | "not_sent"; readonly error?: AppError }
   | { readonly outcome: "unknown"; readonly error?: AppError; readonly unreadable?: boolean };
 
+/** One scripted Request ticketing answer (OBE-132). */
+export type FakeRequestTicketingStep =
+  | {
+      readonly outcome: "issued";
+      /** The order answered; a `fakeOrder` of the query with one e-ticket per traveller by default. */
+      readonly order?: NeutralOrder;
+    }
+  | { readonly outcome: "accepted"; readonly warnings?: readonly NeutralOrderWarning[] }
+  | {
+      readonly outcome: "rejected" | "balance_refused";
+      readonly error?: AppError;
+      readonly warnings?: readonly NeutralOrderWarning[];
+    }
+  | {
+      readonly outcome: "unknown";
+      readonly error?: AppError;
+      readonly unreadable?: boolean;
+      readonly warnings?: readonly NeutralOrderWarning[];
+    };
+
 /** One scripted Find order answer (OBE-135). */
 export type FakeFindOrderStep =
   | {
@@ -336,6 +371,14 @@ export type FakeCall =
       readonly query: CreateOrderQuery;
       readonly outcome: CreateOrderCallResult["outcome"];
       /** An order answers at once, so nothing aborts it. */
+      readonly aborted: false;
+    }
+  | {
+      readonly action: "requestTicketing.request";
+      readonly context: RequestTicketingContext;
+      readonly query: RequestTicketingQuery;
+      readonly outcome: RequestTicketingCallResult["outcome"];
+      /** A request answers at once, so nothing aborts it. */
       readonly aborted: false;
     }
   | {
@@ -440,6 +483,15 @@ const DEFAULT_CREATE_ORDER_ERRORS = {
   unknown: "SUPPLIER_TIMEOUT",
 } as const satisfies Readonly<Record<Exclude<CreateOrderCallResult["outcome"], "created">, string>>;
 
+/** The default error of each failed Request ticketing outcome (OBE-132). */
+const DEFAULT_REQUEST_TICKETING_ERRORS = {
+  rejected: "TICKETING_FAILED",
+  balance_refused: "TICKETING_FAILED",
+  unknown: "SUPPLIER_TIMEOUT",
+} as const satisfies Readonly<
+  Record<Exclude<RequestTicketingCallResult["outcome"], "issued" | "accepted">, string>
+>;
+
 /** The default error of each failed Cancel or release outcome (OBE-136). */
 const DEFAULT_CANCEL_ERRORS = {
   order_not_found: "SUPPLIER_REJECTED",
@@ -481,6 +533,8 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   readonly price: PriceCall;
   /** Create order (OBE-128): no airline-card extension (see the file header). */
   readonly createOrder: CreateOrderCall;
+  /** Request ticketing (OBE-132): answers as scripted, whatever the declaration says (see the file header). */
+  readonly requestTicketing: RequestTicketingCall;
   readonly readOrder: ReadOrderCall;
   /** Cancel or release (OBE-136): there whatever the declaration says (see the file header). */
   readonly cancelOrRelease: CancelOrReleaseCall;
@@ -507,6 +561,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   private readonly priceSteps: FakePriceStep[] = [];
   private readonly readOrderSteps: FakeReadOrderStep[] = [];
   private readonly createOrderSteps: FakeCreateOrderStep[] = [];
+  private readonly requestTicketingSteps: FakeRequestTicketingStep[] = [];
   private readonly cancelSteps: FakeCancelStep[] = [];
   private readonly findOrderSteps: FakeFindOrderStep[] = [];
   private readonly cardFeeSteps: FakeCardFeeStep[] = [];
@@ -547,6 +602,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
       placement: (context) => this.placeOrder(context),
       send: (context, query) => this.sendCreateOrder(context, query),
     };
+    this.requestTicketing = { request: (context, query) => this.sendRequestTicketing(context, query) };
     this.readOrder = { read: (context, query) => this.sendReadOrder(context, query) };
     this.cancelOrRelease = { cancel: (context, query) => this.sendCancel(context, query) };
     this.findOrder = { find: (context, query) => this.sendFindOrder(context, query) };
@@ -644,6 +700,12 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   /** Adds Create order answers, used in order (OBE-128). */
   scriptCreateOrder(...steps: FakeCreateOrderStep[]): this {
     this.createOrderSteps.push(...steps);
+    return this;
+  }
+
+  /** Adds Request ticketing answers, used in order (OBE-132). */
+  scriptRequestTicketing(...steps: FakeRequestTicketingStep[]): this {
+    this.requestTicketingSteps.push(...steps);
     return this;
   }
 
@@ -794,6 +856,55 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
     }
     this.calls.push({
       action: "createOrder.create",
+      context,
+      query,
+      outcome: result.outcome,
+      aborted: false,
+    });
+    return Promise.resolve(result);
+  }
+
+  private sendRequestTicketing(
+    context: RequestTicketingContext,
+    query: RequestTicketingQuery,
+  ): Promise<RequestTicketingCallResult> {
+    const step = this.requestTicketingSteps.shift() ?? { outcome: "issued" };
+    const call = { supplierRequestId: null, durationMs: 0 };
+    let result: RequestTicketingCallResult;
+    if (step.outcome === "issued") {
+      let order = step.order;
+      if (order === undefined) {
+        const offers = query.supplierOfferRefs.map((supplierOfferRef) => fakeOffer({ supplierOfferRef }));
+        const placed = fakeOrder({
+          supplierOrderRef: query.supplierOrderRef,
+          ...(offers.length > 0 ? { offers } : {}),
+          snapshot: this.snapshotOf(query.supplierOrderRef, offers),
+        });
+        order = { ...placed, tickets: placed.travelerIds.map((travelerId) => fakeTicket(travelerId)) };
+      }
+      result = { outcome: "issued", order, call };
+    } else if (step.outcome === "accepted") {
+      result = {
+        outcome: "accepted",
+        call,
+        ...(step.warnings === undefined ? {} : { warnings: step.warnings }),
+      };
+    } else {
+      const warnings = step.warnings === undefined ? {} : { warnings: step.warnings };
+      const error = step.error ?? new AppError(DEFAULT_REQUEST_TICKETING_ERRORS[step.outcome]);
+      result =
+        step.outcome === "unknown"
+          ? {
+              outcome: "unknown",
+              error,
+              ...(step.unreadable === true ? { unreadable: true } : {}),
+              call: null,
+              ...warnings,
+            }
+          : { outcome: step.outcome, error, call: null, ...warnings };
+    }
+    this.calls.push({
+      action: "requestTicketing.request",
       context,
       query,
       outcome: result.outcome,
@@ -1270,6 +1381,27 @@ export function fakeCallContext(overrides: Partial<SupplyCallContext> = {}): Sup
 }
 
 let orderCount = 0;
+let ticketCount = 0;
+
+/**
+ * An e-ticket of the fake source for `travelerId` (OBE-132): `ETICKET`, `ISSUED`, a number of its own
+ * (`999-<10 digits>`), no segment, and details of the fake's own, already redacted.
+ */
+export function fakeTicket(
+  travelerId: string | null,
+  overrides: Partial<NeutralOrderTicket> = {},
+): NeutralOrderTicket {
+  ticketCount += 1;
+  return {
+    documentType: "ETICKET",
+    documentNumber: `999-${String(ticketCount).padStart(10, "0")}`,
+    documentStatus: "ISSUED",
+    travelerId,
+    segmentIds: [],
+    details: { supplier: FAKE_SUPPLIER },
+    ...overrides,
+  };
+}
 
 /**
  * A neutral order of the fake source for the record step (OBE-127): the offers of `offers` (one `fakeOffer` by

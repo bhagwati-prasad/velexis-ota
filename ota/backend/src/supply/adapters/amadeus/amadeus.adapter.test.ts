@@ -20,6 +20,9 @@
 // that changes by design, an added member); the declaration is unchanged.
 // The service request and the notification (OBE-139, step 4): the adapter declares neither, so the engine calls nothing
 // of it for either; its members and its declaration are unchanged.
+// The Request ticketing call that the adapter has since OBE-132 has its own tests (request-ticketing-call.test.ts), and
+// its pure step too (issue-request.test.ts). Ruling T: with it the adapter's members gain `requestTicketing` (an
+// expected value that changes by design, an added member); the declaration is unchanged.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { PinoLogger } from "nestjs-pino";
@@ -48,6 +51,7 @@ import { AmadeusCardFeeCall } from "./card-fee-call";
 import { AmadeusFindOrderCall } from "./find-order-call";
 import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
+import { AmadeusRequestTicketingCall } from "./request-ticketing-call";
 import { AmadeusSearchCall } from "./search-call";
 import { AmadeusUpsellCall } from "./upsell-call";
 
@@ -79,6 +83,7 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
     // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
     // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
+    // Ruling T (OBE-132): the Request ticketing call joins them, so the list gains `requestTicketing` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
@@ -89,6 +94,7 @@ describe("the Amadeus adapter", () => {
       "findOrder",
       "price",
       "readOrder",
+      "requestTicketing",
       "search",
       "supplier",
       "upsell",
@@ -110,6 +116,7 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
     // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
     // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
+    // Ruling T (OBE-132): the Request ticketing call joins them, so the list gains `requestTicketing` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
@@ -120,6 +127,7 @@ describe("the Amadeus adapter", () => {
       "findOrder",
       "price",
       "readOrder",
+      "requestTicketing",
       "search",
       "supplier",
       "upsell",
@@ -142,6 +150,7 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-130): the extras call joins them, so the list gains `extras` by design.
     // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
     // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
+    // Ruling T (OBE-132): the Request ticketing call joins them, so the list gains `requestTicketing` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
@@ -152,6 +161,7 @@ describe("the Amadeus adapter", () => {
       "findOrder",
       "price",
       "readOrder",
+      "requestTicketing",
       "search",
       "supplier",
       "upsell",
@@ -191,6 +201,19 @@ describe("the Amadeus adapter", () => {
     // The Amadeus-only extension of the airline card (OADR-0004) is the call's own, not a member of the adapter.
     expect(typeof adapter.createOrder.sendWithAirlineCard).toBe("function");
     expect("sendWithAirlineCard" in adapter).toBe(false);
+  });
+
+  it("has, since OBE-132, its Request ticketing call on the client, with today's ticketing declared [OBE-132]", () => {
+    const adapter = new AmadeusAdapter({} as unknown as AmadeusClient);
+
+    expect(adapter.requestTicketing).toBeInstanceOf(AmadeusRequestTicketingCall);
+    expect(typeof adapter.requestTicketing.request).toBe("function");
+    // Flight Order Issue tickets now, paid by the agency: the adapter never answers `accepted` or `balance_refused`.
+    expect(adapter.capabilities.ticketing).toEqual({
+      issuance: "now",
+      payment: "agency",
+      ticketNumbersMayBeAbsent: false,
+    });
   });
 
   it("declares Find order by queue and remark and, since OBE-135, has its Find order call on the client", () => {

@@ -1,10 +1,13 @@
-// The requests the booking orchestration still builds (OBE-042, order-request.builder.ts): Flight Order Issue and the
-// travellers of a re-price; plus the booking reference the VELEXIS remark carries. Pure functions, built from the
-// Amadeus stub's synthetic fixtures and test/builders/bookings.ts; no service is called. OBE-128 (2026-12-07) moved
-// the tests of Flight Create Orders, unchanged, with their builder to the Amadeus adapter
-// (supply/adapters/amadeus/create-order-request.test.ts).
+// The requests the booking orchestration still builds (OBE-042, order-request.builder.ts): the travellers of a
+// re-price; plus the booking reference the VELEXIS remark carries. Pure functions, built from test/builders/bookings.ts;
+// no service is called. OBE-128 (2026-12-07) moved the tests of Flight Create Orders, unchanged, with their builder to
+// the Amadeus adapter (supply/adapters/amadeus/create-order-request.test.ts), and OBE-132 (2026-12-08) the test of
+// Flight Order Issue with its builder (supply/adapters/amadeus/issue-request.test.ts); the re-export of the builder is
+// still the adapter's function.
 import { describe, expect, it } from "vitest";
-import { buildOrderTraveler, buildStoredPassport, pricedFlightOffer } from "../../test/builders/bookings";
+import { buildOrderTraveler, buildStoredPassport } from "../../test/builders/bookings";
+import { amadeusOfferIdsOf as adapterOfferIdsOf } from "../supply/adapters/amadeus/create-order-request";
+import { buildIssueRequest as adapterIssueRequest } from "../supply/adapters/amadeus/issue-request";
 import {
   BOOKING_REFERENCE_ALPHABET,
   BOOKING_REFERENCE_PATTERN,
@@ -44,14 +47,10 @@ describe("the booking reference", () => {
 });
 
 describe("Flight Order Issue and the re-price", () => {
-  it("issues with the same OTA-merchant form of payment for the order's offers", () => {
-    expect(buildIssueRequest(["2"])).toEqual({
-      data: { formOfPayments: [{ other: { method: "ACCOUNT", flightOfferIds: ["2"] } }] },
-    });
-    expect(buildIssueRequest(["1", "2"], "CASH").data.formOfPayments).toEqual([
-      { other: { method: "CASH", flightOfferIds: ["1", "2"] } },
-    ]);
-    expect(amadeusOfferIdsOf([pricedFlightOffer(), { id: 3 }, "x"])).toEqual(["2"]);
+  it("re-exports the adapter's Flight Order Issue builder until OBE-141 [OBE-132]", () => {
+    expect(buildIssueRequest).toBe(adapterIssueRequest);
+    // The offer ids of the moved test came through this file's re-export too (OBE-128): still the adapter's function.
+    expect(amadeusOfferIdsOf).toBe(adapterOfferIdsOf);
   });
 
   it("prices again with each traveller's id, date of birth and discounts only", () => {

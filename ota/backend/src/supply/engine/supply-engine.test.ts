@@ -13,6 +13,9 @@
 // 2026-12-07 (OBE-128): Create order goes to the row's source only, with its pre-action point that may refuse it and
 // fails it closed, the four outcomes of the adapter as they came, the placement with no hook, and the airline card for
 // an adapter with the extension only ("Create order through the engine").
+// 2026-12-08 (OBE-132): Request ticketing goes to the row's source only, with its observing hooks, the five outcomes of
+// the adapter as they came, and the source's ticketing declaration for its caller ("Request ticketing through the
+// engine").
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -1794,6 +1797,176 @@ describe("Cancel or release through the engine [OBE-136]", () => {
       { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
     );
     expect(engine.capabilitiesOf({ supplier: "fake-by-request" }).servicing).toEqual(byRequest);
+    expect(fake.calls).toEqual([]);
+  });
+});
+
+// ---- Request ticketing (OBE-132) -----------------------------------------------------------------------------------
+
+describe("Request ticketing through the engine [OBE-132]", () => {
+  const QUERY_TICKET = Object.freeze({
+    supplierOrderRef: "fake-order-9",
+    supplierOfferRefs: Object.freeze(["fake-1"]),
+    ownerOfficeId: "NCE1A0955",
+    queuingOfficeId: null,
+  });
+  const ticketContext = () => ({
+    ...fakeCallContext({ operation: "checkout.complete" }),
+    bookingId: "bkg_1",
+  });
+
+  it("goes to the row's source only and answers each of the five outcomes of the adapter as it came", async () => {
+    const error = new AppError("TICKETING_FAILED");
+    for (const step of [
+      { outcome: "issued" as const },
+      { outcome: "accepted" as const },
+      { outcome: "rejected" as const, error },
+      { outcome: "balance_refused" as const, error },
+      { outcome: "unknown" as const, unreadable: true },
+    ]) {
+      const h = harness();
+      h.b.scriptRequestTicketing(step);
+      const context = ticketContext();
+      const answer = await h.engine.requestTicketing(context, { supplier: B }, QUERY_TICKET);
+      expect(answer.outcome).toBe(step.outcome);
+      if (step.outcome === "rejected" || step.outcome === "balance_refused") {
+        expect(answer.outcome !== "issued" && answer.outcome !== "accepted" && answer.error).toBe(error);
+      }
+      if (answer.outcome === "issued") {
+        expect(answer.order.supplierOrderRef).toBe("fake-order-9");
+        expect(answer.order.tickets).toHaveLength(answer.order.travelerIds.length);
+      }
+      expect(h.a.calls).toEqual([]);
+      expect(h.b.callsOf("requestTicketing.request")).toEqual([
+        {
+          action: "requestTicketing.request",
+          context,
+          query: QUERY_TICKET,
+          outcome: step.outcome,
+          aborted: false,
+        },
+      ]);
+    }
+  });
+
+  it("refuses a row without a known source before any hook and any call (unknown-source-refused)", async () => {
+    const seen = vi.fn();
+    const h = harness([
+      { name: "seen", hook: "pre-action", action: "requestTicketing", run: seen },
+      { name: "seen", hook: "post-action", action: "requestTicketing", run: seen },
+    ]);
+    for (const supplier of [null, undefined, "", "amadeus"]) {
+      await expect(
+        h.engine.requestTicketing(ticketContext(), { supplier }, QUERY_TICKET),
+      ).rejects.toBeInstanceOf(UnknownSourceError);
+    }
+    expect(seen).not.toHaveBeenCalled();
+    expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+  });
+
+  it("refuses an adapter without the call, and a call answering an outcome outside the row's set", async () => {
+    const h = harness();
+    const bare = { supplier: A, capabilities: h.a.capabilities };
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [], notOn: [] }), adapter: () => bare },
+      [],
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    await expect(engine.requestTicketing(ticketContext(), { supplier: A }, QUERY_TICKET)).rejects.toThrow(
+      "has no request ticketing call",
+    );
+    for (const outcome of ["created", "not_sent", "cancelled"]) {
+      vi.spyOn(h.b.requestTicketing, "request").mockResolvedValueOnce({ outcome } as never);
+      await expect(h.engine.requestTicketing(ticketContext(), { supplier: B }, QUERY_TICKET)).rejects.toThrow(
+        "answered no requestTicketing outcome",
+      );
+    }
+  });
+
+  it("lets its hooks observe the query and the outcome, read-only, and applies nothing they return", async () => {
+    const inputs: unknown[] = [];
+    const h = harness([
+      {
+        name: "pre",
+        hook: "pre-action",
+        action: "requestTicketing",
+        run: (input) => {
+          inputs.push(input);
+          return { refuse: new AppError("SERVICE_UNAVAILABLE") } as never;
+        },
+      },
+      {
+        name: "post",
+        hook: "post-action",
+        action: "requestTicketing",
+        run: (input) => {
+          inputs.push(input);
+          return { outcome: "rejected" } as never;
+        },
+      },
+    ]);
+    h.b.scriptRequestTicketing({ outcome: "accepted" });
+    const answer = await h.engine.requestTicketing(
+      ticketContext(),
+      { supplier: B, supplyId: "sup_b" },
+      QUERY_TICKET,
+    );
+    expect(answer.outcome).toBe("accepted");
+    expect(h.b.callsOf("requestTicketing.request")).toHaveLength(1);
+    const call = {
+      tenantId: "ten_fake",
+      environment: "test",
+      operation: "checkout.complete",
+      requestId: "req_fake",
+    };
+    expect(inputs).toEqual([
+      { call, action: "requestTicketing", source: { supplier: B, supplyId: "sup_b" }, request: QUERY_TICKET },
+      {
+        call,
+        action: "requestTicketing",
+        source: { supplier: B, supplyId: "sup_b" },
+        request: QUERY_TICKET,
+        outcome: "accepted",
+      },
+    ]);
+    expect(inputs.every((input) => Object.isFrozen(input))).toBe(true);
+    expect(Object.isFrozen((inputs[0] as { request: unknown }).request)).toBe(true);
+    expect(h.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("goes on when a hook fails (hook-failure-never-blocks-servicing), and writes supply.hook_failed", async () => {
+    for (const hook of ["pre-action", "post-action"] as const) {
+      const h = harness([failing(hook, "requestTicketing")]);
+      h.b.scriptRequestTicketing({ outcome: "unknown" });
+      const answer = await h.engine.requestTicketing(ticketContext(), { supplier: B }, QUERY_TICKET);
+      expect(answer.outcome, hook).toBe("unknown");
+      expect(h.b.callsOf("requestTicketing.request")).toHaveLength(1);
+      expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          hook,
+          action: "requestTicketing",
+          source: B,
+          failure: "threw",
+          closed: false,
+        }),
+        HOOK_FAILED_EVENT,
+      );
+    }
+  });
+
+  it("answers the ticketing declaration of the row's source, so the caller decides whether a failure is sent again", () => {
+    const balance = {
+      issuance: "later",
+      payment: "supplier_balance",
+      ticketNumbersMayBeAbsent: true,
+    } as const;
+    const fake = new FakeAdapter({ supplier: "fake-balance", capabilities: { ticketing: balance } });
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [], notOn: [] }), adapter: () => fake },
+      [],
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    expect(engine.capabilitiesOf({ supplier: "fake-balance" }).ticketing).toEqual(balance);
     expect(fake.calls).toEqual([]);
   });
 });

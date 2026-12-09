@@ -446,6 +446,83 @@ describe("the fake adapter", () => {
     expect("sendWithAirlineCard" in adapter.createOrder).toBe(false);
   });
 
+  it("answers the Request ticketing outcomes it is scripted, in order, else `issued` with one e-ticket per traveller (OBE-132)", async () => {
+    const adapter = new FakeAdapter({
+      capabilities: {
+        ticketing: { issuance: "later", payment: "supplier_balance", ticketNumbersMayBeAbsent: true },
+      },
+    });
+    const context = { ...fakeCallContext({ operation: "checkout.complete" }), bookingId: "bkg_1" };
+    const offer = fakeOffer();
+    const query = {
+      supplierOrderRef: "fake-order-1",
+      supplierOfferRefs: [offer.supplierOfferRef],
+      ownerOfficeId: null,
+      queuingOfficeId: null,
+    };
+    const refusal = new AppError("PAYMENT_DECLINED");
+    const warnings = [{ code: 4321, title: "LATER" }];
+    adapter.scriptRequestTicketing(
+      { outcome: "accepted", warnings },
+      { outcome: "rejected" },
+      { outcome: "balance_refused", error: refusal },
+      { outcome: "unknown" },
+      { outcome: "unknown", unreadable: true },
+    );
+
+    expect(await adapter.requestTicketing.request(context, query)).toEqual({
+      outcome: "accepted",
+      call: { supplierRequestId: null, durationMs: 0 },
+      warnings,
+    });
+    expect(await adapter.requestTicketing.request(context, query)).toMatchObject({
+      outcome: "rejected",
+      error: { code: "TICKETING_FAILED" },
+      call: null,
+    });
+    expect(await adapter.requestTicketing.request(context, query)).toEqual({
+      outcome: "balance_refused",
+      error: refusal,
+      call: null,
+    });
+    const unknown = await adapter.requestTicketing.request(context, query);
+    expect(unknown).toMatchObject({ outcome: "unknown", error: { code: "SUPPLIER_TIMEOUT" }, call: null });
+    expect(unknown).not.toHaveProperty("unreadable");
+    expect(await adapter.requestTicketing.request(context, query)).toMatchObject({
+      outcome: "unknown",
+      unreadable: true,
+    });
+    const issued = await adapter.requestTicketing.request(context, query);
+    expect(issued).toMatchObject({
+      outcome: "issued",
+      order: { supplierOrderRef: "fake-order-1", travelerIds: ["1"] },
+      call: { supplierRequestId: null, durationMs: 0 },
+    });
+    const tickets = issued.outcome === "issued" ? issued.order.tickets : [];
+    expect(tickets).toEqual([
+      expect.objectContaining({
+        documentType: "ETICKET",
+        documentStatus: "ISSUED",
+        travelerId: "1",
+        details: expect.objectContaining({ supplier: FAKE_SUPPLIER }),
+      }),
+    ]);
+    expect(tickets[0]?.documentNumber).toMatch(/^999-\d{10}$/);
+    expect(
+      issued.outcome === "issued" && issued.order.offers.map((placed) => placed.supplierOfferRef),
+    ).toEqual([offer.supplierOfferRef]);
+    expect(adapter.callsOf("requestTicketing.request")).toEqual(
+      ["accepted", "rejected", "balance_refused", "unknown", "unknown", "issued"].map((outcome) => ({
+        action: "requestTicketing.request",
+        context,
+        query,
+        outcome,
+        aborted: false,
+      })),
+    );
+    expect(adapter.capabilities.ticketing.payment).toBe("supplier_balance");
+  });
+
   it("has its Find order call whatever the declaration says, and answers the scripted steps in order, then absent (OBE-135)", async () => {
     const without = new FakeAdapter({ capabilities: { findOrder: "none" } });
     expect(without.capabilities.findOrder).toBe("none");

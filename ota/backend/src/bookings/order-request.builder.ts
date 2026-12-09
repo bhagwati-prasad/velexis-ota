@@ -11,16 +11,16 @@
 // `OrderQueue` as `BookingQueue`), under the names they had here.
 //
 // What stays here: whether the order is issued at its creation (`issueAtCreate`, `requiresInstantTicketing`), the
-// remarks' sub-types that the record step and the booking changes write, Flight Order Issue
-// (`POST /v1/booking/flight-orders/{id}/issuance`: `data.formOfPayments` with the same `other` method, read from the
-// adapter's step), and the travellers of a re-price.
+// remarks' sub-types that the record step and the booking changes write, and the travellers of a re-price.
+//
+// 2026-12-08 (OBE-132; multi-supplier plan §4.1, the row "Request ticketing", plan key E3-09): Flight Order Issue
+// became the Amadeus adapter's pure step of Request ticketing. `buildIssueRequest` and `IssueOrderRequest` moved,
+// unchanged, with their unit test into src/supply/adapters/amadeus/issue-request.ts; the orchestrator's issue step
+// requests ticketing through the ingestion engine. This file keeps a re-export of both until OBE-141, for the ticketing
+// job, the console's issue and the four integration tests that import the builder here (the block's note of
+// 2026-12-08), so it stays on X-060's list with OBE-141 as the task that removes the entry.
 import type { components } from "@velexis/api-types";
 import type { OrderQueue, OrderTraveler } from "../supply/interface";
-import {
-  formOfPaymentsOf,
-  ORDER_FORM_OF_PAYMENT,
-  type OtherPaymentMethod,
-} from "../supply/adapters/amadeus/create-order-request";
 
 export {
   amadeusOfferIdsOf,
@@ -34,6 +34,7 @@ export {
   type OrderRequestInput,
   type OtherPaymentMethod,
 } from "../supply/adapters/amadeus/create-order-request";
+export { buildIssueRequest, type IssueOrderRequest } from "../supply/adapters/amadeus/issue-request";
 export type { OrderContact, OrderRemark, OrderTraveler } from "../supply/interface";
 
 type Schemas = components["schemas"];
@@ -54,11 +55,6 @@ const isRecord = (value: unknown): value is JsonObject =>
 /** The tenant's booking queue (`storefront_settings`), or none. */
 export type BookingQueue = OrderQueue;
 
-/** The body of Flight Order Issue. */
-export interface IssueOrderRequest {
-  readonly data: { readonly formOfPayments: readonly JsonObject[] };
-}
-
 /** `issue` of Flight Create Orders: `issue_at_booking`, or an offer that must be ticketed at once (OADR-0008 point 1). */
 export function issueAtCreate(policy: TicketingPolicy, instantTicketingRequired: boolean): boolean {
   return policy === "issue_at_booking" || instantTicketingRequired;
@@ -74,14 +70,6 @@ function compact(entries: Record<string, unknown>): JsonObject {
   return Object.fromEntries(
     Object.entries(entries).filter(([, value]) => value !== null && value !== undefined),
   );
-}
-
-/** The Flight Order Issue request: the OTA-merchant form of payment for the order's offers. */
-export function buildIssueRequest(
-  flightOfferIds: readonly string[],
-  method: OtherPaymentMethod = ORDER_FORM_OF_PAYMENT,
-): IssueOrderRequest {
-  return { data: { formOfPayments: formOfPaymentsOf(flightOfferIds, method) } };
 }
 
 /**

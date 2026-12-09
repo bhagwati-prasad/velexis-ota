@@ -17,15 +17,22 @@
 // `not_sent` keeping the authorisation, `unknown` leaving the booking pending without `reconcile_until`). The tests of
 // the airline card's two Flight Create Orders bodies moved with them into the Amadeus adapter
 // (create-order-call.test.ts).
+// 2026-12-08 (OBE-132): step 5's issue goes through the engine's Request ticketing, so the orchestrator never calls
+// the client (its `amadeus` argument stays unreached); the fake source shows the five outcomes (`issued` recorded as
+// before, `accepted` stored as a booking event with no second request, and a source paid from a supplier balance, or
+// one other than Amadeus, failing with no next attempt and a staff alert), and the Amadeus adapter with a stub client
+// the Flight Order Issue of before and its failure path and retry schedule.
+import { redactPayload } from "@velexis/logger";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import { amadeusFixtureBody, buildCreatedOrderBody } from "../../test/builders/bookings";
-import { FAKE_SUPPLIER, FakeAdapter } from "../../test/supply/fake-adapter";
+import { FAKE_SUPPLIER, FakeAdapter, fakeOffer, fakeOrder } from "../../test/supply/fake-adapter";
 import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
 import { NO_HOOK_BINDINGS, SupplyEngine } from "../supply/engine";
 import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
 import { AmadeusCallError, mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
 import type { ParsedOffer } from "../shopping/offers.mapper";
+import type { SupplierCapabilities } from "../supply/interface";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
 import type { CheckoutPricedOffer } from "../shopping/priced-offers.service";
 import { AMADEUS_SUPPLIER } from "../supply/readers";
@@ -44,6 +51,8 @@ import {
   sellingPartsOf,
   supplierWarnings,
 } from "./booking-orchestrator.service";
+import { buildIssueRequest } from "./order-request.builder";
+import { TICKETING_ACCEPTED_EVENT } from "./ticketing.service";
 import type { RequestTenant } from "../tenancy/tenant-context";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import type * as Readers from "../supply/readers";
@@ -1340,5 +1349,500 @@ describe("Create order through the engine, with the fake source (OBE-128)", () =
     expect(h.failBooking.mock.calls[0]?.[3]).toEqual({ code: "INTERNAL_ERROR", voided: false });
     expect(h.gatewayVoid).not.toHaveBeenCalled();
     expect(h.fake.calls).toEqual([]);
+  });
+});
+
+// ---- Request ticketing through the engine (OBE-132) ----------------------------------------------------------------
+
+/**
+ * A transaction whose reads of `booking_events` answer the events the harness recorded, filtered by their `type`
+ * (OBE-132): the claim's cancellation facts and `ticketingAcceptedOf` read them; every other table answers nothing.
+ */
+function eventsTrx(events: ReadonlyArray<Record<string, unknown>>): unknown {
+  return {
+    selectFrom: (table: string) => {
+      const types: Array<(type: unknown) => boolean> = [];
+      const rows = (): Array<Record<string, unknown>> =>
+        table === "booking_events"
+          ? events.filter((event) => types.every((test) => test(event["type"])))
+          : [];
+      const chain: Record<string, unknown> = new Proxy(
+        {},
+        {
+          get: (_target, name) => {
+            if (name === "then") {
+              return undefined;
+            }
+            if (name === "execute") {
+              return () => Promise.resolve(rows().map((event) => ({ id: "evt_1", ...event })));
+            }
+            if (name === "executeTakeFirst") {
+              return () =>
+                Promise.resolve(rows()[0] === undefined ? undefined : { id: "evt_1", ...rows()[0] });
+            }
+            if (name === "where") {
+              return (column: unknown, op: unknown, value: unknown) => {
+                if (column === "type") {
+                  types.push(
+                    op === "in" ? (type) => (value as unknown[]).includes(type) : (type) => type === value,
+                  );
+                }
+                return chain;
+              };
+            }
+            return () => chain;
+          },
+        },
+      );
+      return chain;
+    },
+  };
+}
+
+/**
+ * Step 5 (issue) of a confirmed booking whose row names `supplier` (OBE-132), with the engine over the fake source
+ * (`capabilities` declared, `steps` scripted) and, for Amadeus, the Amadeus adapter with a stub client answering
+ * `issue`. The booking's columns follow `updateBooking`, the events `recorder.event`, so a second `run` sees the first.
+ */
+function issueHarness(
+  options: {
+    readonly supplier?: string;
+    readonly capabilities?: Partial<SupplierCapabilities>;
+    readonly steps?: Parameters<FakeAdapter["scriptRequestTicketing"]>;
+    readonly issue?: () => Promise<unknown>;
+    /** The fake source also serves the Amadeus row, with `capabilities` (the engine's declaration of that row). */
+    readonly fakeServesAmadeus?: boolean;
+  } = {},
+) {
+  const supplier = options.supplier ?? FAKE_SUPPLIER;
+  const fake = new FakeAdapter(
+    options.capabilities === undefined ? {} : { capabilities: options.capabilities },
+  );
+  fake.scriptRequestTicketing(...(options.steps ?? []));
+  const issueFlightOrder = vi.fn((..._args: unknown[]) =>
+    (options.issue ?? (() => Promise.reject(new Error("no answer"))))(),
+  );
+  const booking: Record<string, unknown> = {
+    id: "bkg_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    reference: "VXK7M2Q9",
+    environment: "test",
+    status: "confirmed",
+    supplier,
+    supplyId: supplier === FAKE_SUPPLIER ? "sup_fake" : null,
+    customerId: null,
+    recordLocator: "ABC123",
+    ticketingStatus: "pending",
+    ticketingAttempts: 0,
+    queuingOfficeId: "NCE1A0955",
+    ownerOfficeId: "NCE1A0956",
+  };
+  const COLUMNS: Readonly<Record<string, string>> = {
+    status: "status",
+    ticketing_status: "ticketingStatus",
+    ticketing_attempts: "ticketingAttempts",
+  };
+  const updateBooking = vi.fn((_trx: unknown, _id: string, values: Record<string, unknown>) => {
+    for (const [column, value] of Object.entries(values)) {
+      const field = COLUMNS[column];
+      if (field !== undefined) {
+        booking[field] = value;
+      }
+    }
+    return Promise.resolve();
+  });
+  const events: Array<Record<string, unknown>> = [];
+  const event = vi.fn((_trx: unknown, _id: string, recorded: Record<string, unknown>) => {
+    events.push(recorded);
+    return Promise.resolve();
+  });
+  const ticketRows = vi.fn((_id: string, order: { tickets: ReadonlyArray<{ documentNumber: string }> }) =>
+    order.tickets.map((ticket) => ({ document_number: ticket.documentNumber })),
+  );
+  const insertTickets = vi.fn((_trx: unknown, _rows: unknown) => Promise.resolve());
+  const enqueue = vi.fn((_trx: unknown, _alert: Record<string, unknown>) => Promise.resolve());
+  const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const unreached = new Proxy(
+    {},
+    {
+      get: (_target, name) => {
+        throw new Error(`not reached in this case: ${String(name)}`);
+      },
+    },
+  ) as never;
+  const trx = eventsTrx(events);
+  const orchestrator = new BookingOrchestrator(
+    { run: (work: (trx: unknown) => unknown) => Promise.resolve(work(trx)) } as never,
+    { requestId: () => "req-1" } as never,
+    unreached, // callers
+    unreached, // requestContext
+    unreached, // customers
+    {
+      booking: vi.fn(() => Promise.resolve({ ...booking })),
+      updateBooking,
+      travelerIds: vi.fn(() => Promise.resolve(new Map([["1", "trv_01JA4H1A3C5E7G9J1L3N5Q7S9U"]]))),
+      insertTickets,
+    } as never,
+    unreached, // checkouts
+    unreached, // payments: no cancellation holds the booking
+    unreached, // checkoutDocuments
+    unreached, // bookingDocuments
+    { event, ticketRows } as never,
+    unreached, // pricedOffers
+    unreached, // amadeus: since OBE-132 the issue goes through the engine, never the client
+    engineOf({
+      [FAKE_SUPPLIER]: fake,
+      [AMADEUS_SUPPLIER]:
+        options.fakeServesAmadeus === true ? fake : new AmadeusAdapter({ issueFlightOrder } as never),
+    }),
+    unreached, // gateway
+    { enqueue } as never,
+    unreached, // paymentsQueue
+    unreached, // bookingsQueue
+    unreached, // reconcile
+    unreached, // guestAccess
+    { now: () => new Date("2027-01-01T10:00:00Z") } as never,
+    unreached, // ids
+    logger as never,
+    { get: () => "example.test" } as never,
+  );
+  const order = fakeOrder({
+    supplierOrderRef: "fake-order-of-VXK7M2Q9",
+    offers: [fakeOffer({ supplierOfferRef: "1" })],
+  });
+  const tenant = {
+    tenantId: "ten_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    key: "alpha",
+    schemaName: "tenant_alpha",
+    environment: "test",
+    actor: { type: "guest", id: null },
+    requestId: "req-1",
+  };
+  const warnings: Warning[] = [];
+  const internals = orchestrator as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const run = async (): Promise<void> => {
+    await internals["issue"]?.(tenant, { ...booking }, order, warnings, false, "en");
+  };
+  return {
+    fake,
+    run,
+    booking,
+    events,
+    updateBooking,
+    ticketRows,
+    insertTickets,
+    enqueue,
+    issueFlightOrder,
+    logger,
+    order,
+    warnings,
+    /** The values of the result transaction's update (the last `updateBooking`). */
+    result: (): Record<string, unknown> => updateBooking.mock.calls.at(-1)?.[2] ?? {},
+  };
+}
+
+const NOW = new Date("2027-01-01T10:00:00Z");
+
+describe("Request ticketing through the engine, with the fake source (OBE-132)", () => {
+  it("asks the booking row's source with the order's reference, its offers and the booking's offices, never the client", async () => {
+    const h = issueHarness();
+    await h.run();
+
+    const [sent, ...more] = h.fake.callsOf("requestTicketing.request");
+    expect(more).toEqual([]);
+    expect(sent?.context).toMatchObject({
+      tenantId: "ten_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+      operation: "checkout.complete",
+      requestId: "req-1",
+      bookingId: h.booking["id"],
+    });
+    expect(sent?.query).toEqual({
+      supplierOrderRef: "fake-order-of-VXK7M2Q9",
+      supplierOfferRefs: ["1"],
+      ownerOfficeId: "NCE1A0956",
+      queuingOfficeId: "NCE1A0955",
+    });
+    // The claim (T3) as before: in progress, one more attempt, no next attempt.
+    expect(h.updateBooking.mock.calls[0]?.[2]).toEqual({
+      ticketing_status: "in_progress",
+      ticketing_requested_at: NOW,
+      ticketing_attempts: 1,
+      ticketing_last_attempt_at: NOW,
+      ticketing_next_attempt_at: null,
+      updated_at: NOW,
+    });
+    expect(h.issueFlightOrder).not.toHaveBeenCalled();
+  });
+
+  it("records the tickets of issued as before: the rows, ticketed, the redacted snapshot and booking.ticketed", async () => {
+    const h = issueHarness();
+    await h.run();
+
+    expect(h.ticketRows).toHaveBeenCalledOnce();
+    const [, given] = h.ticketRows.mock.calls[0] ?? [];
+    const [ticket] = (given as unknown as { tickets: Array<Record<string, unknown>> }).tickets;
+    // The neutral ticket with its redacted details as the document (booking-sync.service.ts `ticketsOf`).
+    expect(ticket?.["raw"]).toEqual(ticket?.["details"]);
+    expect(h.insertTickets).toHaveBeenCalledOnce();
+    expect(h.result()).toMatchObject({
+      status: "ticketed",
+      ticketing_status: "issued",
+      issued_at: NOW,
+      ticketing_error_code: null,
+      ticketing_error: null,
+    });
+    // The answer's order snapshot, which the adapter redacted, stored as it came.
+    expect(JSON.parse(String(h.result()["order_snapshot"]))).toMatchObject({
+      supplier: FAKE_SUPPLIER,
+      order: "fake-order-of-VXK7M2Q9",
+    });
+    expect(h.events.map((recorded) => recorded["type"])).toEqual(["booking.ticketed"]);
+    expect(h.events[0]).toMatchObject({
+      statusFrom: "confirmed",
+      statusTo: "ticketed",
+      visibleToCustomer: true,
+    });
+    expect(h.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("stores accepted as a booking event: no ticket row, not ticketed, pending with no next attempt, and no second request [OBE-132 AC]", async () => {
+    const h = issueHarness({ steps: [{ outcome: "accepted" }] });
+    await h.run();
+
+    expect(h.ticketRows).not.toHaveBeenCalled();
+    expect(h.insertTickets).not.toHaveBeenCalled();
+    expect(h.result()).toEqual({
+      ticketing_status: "pending",
+      ticketing_next_attempt_at: null,
+      ticketing_error_code: null,
+      ticketing_error: null,
+      updated_at: NOW,
+    });
+    expect(h.result()).not.toHaveProperty("status");
+    expect(h.booking["status"]).toBe("confirmed");
+    expect(h.events).toHaveLength(1);
+    expect(h.events[0]).toMatchObject({
+      type: TICKETING_ACCEPTED_EVENT,
+      statusFrom: "confirmed",
+      statusTo: "confirmed",
+      data: { attempt: 1 },
+      visibleToCustomer: false,
+    });
+    expect(h.enqueue).not.toHaveBeenCalled();
+
+    // The booking is `pending` again, so only the acceptance read in the claim keeps a second request from leaving.
+    await h.run();
+    expect(h.fake.callsOf("requestTicketing.request")).toHaveLength(1);
+    expect(h.updateBooking).toHaveBeenCalledTimes(2);
+    expect(h.events).toHaveLength(1);
+  });
+
+  it("schedules no next attempt and alerts the staff for each failure of a source paid from a supplier balance, never sending it again [OBE-132 AC]", async () => {
+    for (const step of [
+      { outcome: "rejected" },
+      { outcome: "balance_refused", error: new AppError("PAYMENT_DECLINED") },
+      { outcome: "unknown" },
+      { outcome: "unknown", unreadable: true },
+    ] as const) {
+      const h = issueHarness({
+        capabilities: {
+          ticketing: { issuance: "later", payment: "supplier_balance", ticketNumbersMayBeAbsent: true },
+        },
+        steps: [step],
+      });
+      await h.run();
+      const code =
+        "unreadable" in step
+          ? "TICKETING_FAILED"
+          : "error" in step
+            ? "PAYMENT_DECLINED"
+            : step.outcome === "unknown"
+              ? "SUPPLIER_TIMEOUT"
+              : "TICKETING_FAILED";
+
+      expect(h.result(), step.outcome).toEqual({
+        ticketing_status: "failed",
+        ticketing_next_attempt_at: null,
+        ticketing_error_code: code,
+        ticketing_error: `The ticketing request failed: ${code}`,
+        updated_at: NOW,
+      });
+      expect(h.events).toEqual([
+        expect.objectContaining({
+          type: "booking.ticketing_failed",
+          data: { attempt: 1, code, retried: false },
+          visibleToCustomer: false,
+        }),
+      ]);
+      expect(h.enqueue).toHaveBeenCalledOnce();
+      const [, alert] = h.enqueue.mock.calls[0] ?? [];
+      expect(alert).toMatchObject({
+        templateKey: "staff.manual_review",
+        locale: "en",
+        bookingId: h.booking["id"],
+        dedupeKey: `staff.manual_review:${String(h.booking["id"])}:ticketing_not_resent`,
+      });
+      // Neutral words: no supplier, no airline, no code of the supplier.
+      const reason = JSON.stringify(alert);
+      for (const word of [FAKE_SUPPLIER, "Amadeus", "airline", code]) {
+        expect(reason).not.toContain(word);
+      }
+      expect(h.ticketRows).not.toHaveBeenCalled();
+
+      // Nothing is sent again: the booking is `failed`, and its claim leaves it.
+      await h.run();
+      expect(h.fake.callsOf("requestTicketing.request")).toHaveLength(1);
+    }
+  });
+
+  it("writes no next attempt for a failed issuance of a source other than Amadeus, paid by the agency (bookings_supplier_fence_ck) [OBE-132]", async () => {
+    const h = issueHarness({ steps: [{ outcome: "rejected" }] });
+    await h.run();
+
+    expect(h.result()).toMatchObject({ ticketing_status: "failed", ticketing_next_attempt_at: null });
+    expect(h.enqueue).toHaveBeenCalledOnce();
+    expect(
+      h.updateBooking.mock.calls.every(
+        ([, , values]) => (values["ticketing_next_attempt_at"] ?? null) === null,
+      ),
+    ).toBe(true);
+  });
+
+  it("sends no failure again for a source the ticketing job serves when it is declared paid from a supplier balance [OBE-132 step 5]", async () => {
+    // The row names a supplier of TICKETING_SUPPLIERS (Amadeus), but its declaration says the tickets are paid from a
+    // supplier balance: the declaration decides, so no next attempt, the failure not re-sent and the staff alerted.
+    for (const step of [
+      { outcome: "rejected" },
+      { outcome: "balance_refused", error: new AppError("PAYMENT_DECLINED") },
+      { outcome: "unknown" },
+    ] as const) {
+      const h = issueHarness({
+        supplier: AMADEUS_SUPPLIER,
+        fakeServesAmadeus: true,
+        capabilities: {
+          ticketing: { issuance: "later", payment: "supplier_balance", ticketNumbersMayBeAbsent: true },
+        },
+        steps: [step],
+      });
+      await h.run();
+
+      expect(h.result(), step.outcome).toMatchObject({
+        ticketing_status: "failed",
+        ticketing_next_attempt_at: null,
+      });
+      expect(h.events).toEqual([
+        expect.objectContaining({
+          type: "booking.ticketing_failed",
+          data: expect.objectContaining({ retried: false }),
+        }),
+      ]);
+      expect(h.enqueue).toHaveBeenCalledOnce();
+      expect(h.issueFlightOrder).not.toHaveBeenCalled();
+      expect(h.fake.callsOf("requestTicketing.request")).toHaveLength(1);
+    }
+  });
+
+  it("fails an unknown source unsent, with no next attempt, and alerts the staff", async () => {
+    const h = issueHarness({ supplier: "nobody" });
+    await h.run();
+
+    expect(h.result()).toMatchObject({
+      ticketing_status: "failed",
+      ticketing_next_attempt_at: null,
+      ticketing_error_code: "INTERNAL_ERROR",
+    });
+    expect(h.fake.calls).toEqual([]);
+    expect(h.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the warnings of an answer, marked as the supplier's", async () => {
+    const warning = { code: 4321, title: "LATER", detail: "The tickets follow." };
+    const h = issueHarness({ steps: [{ outcome: "accepted", warnings: [warning] }] });
+    await h.run();
+
+    expect(h.warnings).toEqual([warning]);
+  });
+});
+
+describe("Request ticketing through the engine, with the Amadeus adapter (OBE-132)", () => {
+  const CALL = {
+    supplierRequestId: "sreq_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    officeId: "NCE1A0956",
+    status: 201,
+    durationMs: 12,
+    correlationId: null,
+    attempts: 1,
+  };
+
+  it("sends the Flight Order Issue of before and records its tickets and redacted snapshot as before", async () => {
+    const body = buildCreatedOrderBody({ tickets: "full" });
+    const h = issueHarness({
+      supplier: AMADEUS_SUPPLIER,
+      issue: () => Promise.resolve({ body, call: CALL }),
+    });
+    await h.run();
+
+    expect(h.issueFlightOrder).toHaveBeenCalledOnce();
+    expect(h.issueFlightOrder.mock.calls[0]).toEqual([
+      {
+        tenantId: "ten_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+        environment: "test",
+        operation: "checkout.complete",
+        requestId: "req-1",
+        bookingId: h.booking["id"],
+        orderOffice: "NCE1A0956",
+      },
+      { flightOrderId: "fake-order-of-VXK7M2Q9", body: buildIssueRequest(["1"]) },
+    ]);
+    const read = readCreatedOrder(body);
+    expect(h.result()).toMatchObject({
+      status: "ticketed",
+      ticketing_status: "issued",
+      order_snapshot: JSON.stringify(redactPayload(read?.data)),
+    });
+    expect(h.ticketRows.mock.calls[0]?.[1]).toMatchObject({
+      tickets: [{ documentNumber: "000-0000000001", documentType: "ETICKET", travelerId: "1" }],
+    });
+    expect(h.events[0]).toMatchObject({
+      type: "booking.ticketed",
+      supplierRequestId: CALL.supplierRequestId,
+    });
+  });
+
+  it("takes the failure path and retry schedule of before for every other outcome, with no staff alert [OBE-132 step 3]", async () => {
+    for (const [issue, code] of [
+      [() => Promise.reject(httpError(400, 9112)), "TICKETING_FAILED"],
+      [
+        () =>
+          Promise.reject(
+            new AppError("SUPPLIER_ERROR", {
+              cause: new AmadeusCallError("issueFlightOrder", { kind: "http", status: 500, issues: [] }),
+            }),
+          ),
+        "SUPPLIER_ERROR",
+      ],
+      [() => Promise.resolve({ body: {}, call: CALL }), "TICKETING_FAILED"],
+      [() => Promise.resolve({ body: buildCreatedOrderBody(), call: CALL }), "TICKETING_FAILED"],
+    ] as const) {
+      const h = issueHarness({ supplier: AMADEUS_SUPPLIER, issue });
+      await h.run();
+
+      expect(h.result(), code).toEqual({
+        ticketing_status: "failed",
+        ticketing_next_attempt_at: new Date(NOW.getTime() + FIRST_TICKETING_RETRY_MS),
+        ticketing_error_code: code,
+        ticketing_error: `Flight Order Issue failed: ${code}`,
+        updated_at: NOW,
+      });
+      expect(h.events).toEqual([
+        expect.objectContaining({
+          type: "booking.ticketing_failed",
+          summary: "The airline did not issue the tickets yet; the issuance is retried.",
+          data: { attempt: 1, code },
+          visibleToCustomer: false,
+        }),
+      ]);
+      expect(h.enqueue).not.toHaveBeenCalled();
+      expect(h.logger.warn).toHaveBeenCalledWith(expect.objectContaining({ code }), "bookings.issue_failed");
+    }
   });
 });

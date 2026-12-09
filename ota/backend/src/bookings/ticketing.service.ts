@@ -50,6 +50,23 @@
 // too since FIX-W30-OTA; the other way round, since FIX-W31-OTA both ticketing claims leave a booking alone while a
 // cancellation holds it (step 1: the job skips it, console.bookings.issue answers `409 BOOKING_NOT_MODIFIABLE` with
 // `details.reason = cancellation_pending`), so neither calls Flight Order Issue on an order being deleted.
+//
+// The acceptance of a ticketing request (OBE-132, its step 4; multi-supplier plan §4.1, the row "Request ticketing", and
+// §4.9 step 7; OADR-0020 items 5 and 9 in the part OBE-132 builds): a source that tickets later answers Request
+// ticketing `accepted`. `recordTicketingAccepted` is the one function that stores it, in the caller's transaction
+// whose caller locked the booking and holds its ticketing claim (`in_progress`): no ticket row, the booking not
+// `ticketed`, its `ticketing_status` back to `pending` with no next attempt and no error, and the staff-only booking
+// event `booking.ticketing_accepted` (TICKETING_ACCEPTED_EVENT). The acceptance is that event, as a cancellation's flag
+// is one (cancellation-state.ts), not a column: no reader takes the booking for a claim in flight (it is not
+// `in_progress`, so no claim is abandoned and taken over), nothing schedules a retry (no `ticketing_next_attempt_at`,
+// which the CHECK `bookings_supplier_fence_ck` refuses anyway on a booking of a supplier but Amadeus), and
+// `ticketingAcceptedOf`, which a ticketing claim reads after its lock, refuses a second request (checkout.complete's
+// issue step, booking-orchestrator.service.ts). checkout.complete's issue step calls it today; the ticketing job reuses
+// it with OBE-133. The tickets come later, by polling (OBE-178). Proposed (lead), made after the owner's go for wave 82
+// and named in the wave's report, where the owner may change it: the names `recordTicketingAccepted`,
+// `ticketingAcceptedOf`, `TicketingAcceptedEvent` and TICKETING_ACCEPTED_EVENT, the event's text
+// `booking.ticketing_accepted`, its summary and data, staff-only, and `pending` as the ticketing status of an accepted
+// request.
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AppError } from "@velexis/errors";
@@ -475,6 +492,67 @@ export async function recordIssuedTickets(
     velexisSource: event.velexisSource,
   });
   return { status: state.status, ticketingStatus: state.ticketingStatus };
+}
+
+/** The staff-only booking event of a ticketing request the source accepted (see the file header, OBE-132). */
+export const TICKETING_ACCEPTED_EVENT = "booking.ticketing_accepted";
+
+/** What `recordTicketingAccepted` writes with (the event's facts). */
+export interface TicketingAcceptedEvent {
+  readonly actor: { readonly type: string; readonly id: string | null };
+  /** The attempt that was accepted (`ticketing_attempts` after the claim). */
+  readonly attempt: number;
+  readonly supplierRequestId: string | null;
+  readonly requestId: string;
+  readonly now: Date;
+}
+
+/**
+ * Stores a ticketing request the source accepted (see the file header, OBE-132), in the caller's transaction, whose
+ * caller locked the booking and checked its claim: no ticket row, `ticketing_status` `pending` with no next attempt and
+ * no error, the booking's status unchanged, and the staff-only event TICKETING_ACCEPTED_EVENT.
+ */
+export async function recordTicketingAccepted(
+  trx: TenantTransaction,
+  deps: { readonly bookings: BookingsRepository; readonly recorder: OrderRecorder },
+  current: { readonly id: string; readonly status: string },
+  event: TicketingAcceptedEvent,
+): Promise<void> {
+  const { now } = event;
+  await deps.bookings.updateBooking(trx, current.id, {
+    ticketing_status: "pending",
+    ticketing_next_attempt_at: null,
+    ticketing_error_code: null,
+    ticketing_error: null,
+    updated_at: now,
+  });
+  await deps.recorder.event(trx, current.id, {
+    type: TICKETING_ACCEPTED_EVENT,
+    actor: event.actor,
+    statusFrom: current.status,
+    statusTo: current.status,
+    summary: "The ticketing request was accepted; the tickets follow and the request is not sent again.",
+    data: { attempt: event.attempt },
+    visibleToCustomer: false,
+    supplierRequestId: event.supplierRequestId,
+    requestId: event.requestId,
+    now,
+  });
+}
+
+/**
+ * Whether the booking's ticketing request was accepted (a TICKETING_ACCEPTED_EVENT event; OBE-132), read in `trx` after
+ * the caller's lock of the booking: a ticketing claim that finds it sends no second request.
+ */
+export async function ticketingAcceptedOf(trx: TenantTransaction, bookingId: string): Promise<boolean> {
+  const row = await trx
+    .selectFrom("booking_events")
+    .select("id")
+    .where("booking_id", "=", bookingId)
+    .where("type", "=", TICKETING_ACCEPTED_EVENT)
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
 }
 
 /** The API code of a failed call: an AppError's code, `INTERNAL_ERROR` for anything else (a bug). */

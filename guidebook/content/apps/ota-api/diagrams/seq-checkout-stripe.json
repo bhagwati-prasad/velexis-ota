@@ -143,7 +143,7 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "Flight Order Issue",
+      "label": "Request ticketing through the ingestion engine (since OBE-132): Flight Order Issue",
       "kind": "call"
     },
     {

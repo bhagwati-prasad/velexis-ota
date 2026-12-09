@@ -131,6 +131,21 @@
 // `OrderQueue` (the first three of them moved from bookings/order-request.builder.ts, which keeps their names),
 // `CreateOrderCallResult` with `unreadable`, and the member `createOrder`, required.
 //
+// 2026-12-08 (OBE-132; plan §4.1, the row "Request ticketing", and §4.9, steps 7 and 8, plan key E3-09): Request
+// ticketing joins the calls, for checkout.complete's issue step (bookings/booking-orchestrator.service.ts). `request`
+// asks the source to ticket a booking's order once and answers one of the five outcomes of the row: `issued` with the
+// neutral order of orders.ts, already redacted, with its tickets; `accepted` (the source took the request and tickets
+// later: no ticket yet); `rejected` (an answer that proves no ticket was issued: a refusal, a refusal before any
+// processing, or a request that never left) and `balance_refused` (the source's balance does not pay the tickets), each
+// with the public error; and `unknown` (the tickets may exist), with the source's error, or, for an answer that cannot
+// be read, an error that says so and `unreadable`. A failure that came with an answer may carry the answer's warnings.
+// The query carries the order's reference, its offers by their supplier offer reference and the booking's offices.
+// Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it:
+// the names `RequestTicketingCall` and its `request`, `RequestTicketingContext` with `bookingId`,
+// `RequestTicketingQuery` with `supplierOrderRef`, `supplierOfferRefs`, `ownerOfficeId` and `queuingOfficeId`,
+// `RequestTicketingCallResult` with `unreadable` and `warnings`, the reading of `rejected` above, and the member
+// `requestTicketing`, required.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -147,13 +162,14 @@ import type {
   NeutralPricedOffer,
   NeutralPricingReply,
 } from "./offers";
-import type { NeutralOrder } from "./orders";
+import type { NeutralOrder, NeutralOrderWarning } from "./orders";
 import type {
   CancelOrReleaseOutcome,
   CreateOrderOutcome,
   FindOrderOutcome,
   PriceOutcome,
   ReadOrderOutcome,
+  RequestTicketingOutcome,
   SearchOutcome,
   ServiceRequestOutcome,
 } from "./outcomes";
@@ -636,6 +652,70 @@ export interface CreateOrderCall {
   send(context: CreateOrderContext, query: CreateOrderQuery): Promise<CreateOrderCallResult>;
 }
 
+/** Who requests ticketing: the interface's context and the booking whose order is ticketed (OBE-132). */
+export interface RequestTicketingContext extends SupplyCallContext {
+  /** `bkg_…`: the booking whose order is ticketed; the call log names it. */
+  readonly bookingId: string;
+}
+
+/** What Request ticketing asks (OBE-132): the tickets of the booking's order at its source, for the order's offers. */
+export interface RequestTicketingQuery {
+  /** The supplier's reference of the order (`bookings.supplier_order_ref`). */
+  readonly supplierOrderRef: string;
+  /** The supplier offer references of the order's offers, in the order's order. */
+  readonly supplierOfferRefs: readonly string[];
+  /** The booking's offices of the order (`bookings.owner_office_id`, `queuing_office_id`); `null` when unknown. */
+  readonly ownerOfficeId: string | null;
+  readonly queuingOfficeId: string | null;
+}
+
+/** The answer of Request ticketing (plan §4.1, the row "Request ticketing"; OBE-132). */
+export type RequestTicketingCallResult =
+  | {
+      readonly outcome: Extract<RequestTicketingOutcome, "issued">;
+      /** The ticketed order with its tickets, redacted by the adapter: what the issue step records of it. */
+      readonly order: NeutralOrder;
+      readonly call: SupplyCallRecord;
+    }
+  | {
+      /** The source took the request and tickets later: no ticket yet, and the request is never sent again. */
+      readonly outcome: Extract<RequestTicketingOutcome, "accepted">;
+      readonly call: SupplyCallRecord;
+      readonly warnings?: readonly NeutralOrderWarning[] | undefined;
+    }
+  | {
+      /**
+       * `rejected`: an answer that proves no ticket was issued (a refusal, a refusal before any processing, or a request
+       * that never left); `balance_refused`: the source's balance does not pay the tickets.
+       */
+      readonly outcome: Extract<RequestTicketingOutcome, "rejected" | "balance_refused">;
+      /** The public error the caller answers, or reads the outcome's code from. */
+      readonly error: AppError;
+      /** `null` when no call log row is known for the call. */
+      readonly call: SupplyCallRecord | null;
+      /** The warnings of an answer that came, as the contract's Warning gives them. */
+      readonly warnings?: readonly NeutralOrderWarning[] | undefined;
+    }
+  | {
+      /** The tickets may exist: every answer that proves neither an issuance, an acceptance nor a refusal. */
+      readonly outcome: Extract<RequestTicketingOutcome, "unknown">;
+      /** The source's error, or, for an answer that cannot be read, an error that says so. */
+      readonly error: AppError;
+      /** True when the source answered, but the answer cannot be read. */
+      readonly unreadable?: boolean | undefined;
+      readonly call: SupplyCallRecord | null;
+      readonly warnings?: readonly NeutralOrderWarning[] | undefined;
+    };
+
+/** Request ticketing (OBE-132): one ticketing request of a booking's order at its source. */
+export interface RequestTicketingCall {
+  /** Sends the request once; the caller never sends it again for the same booking after `accepted`. */
+  request(
+    context: RequestTicketingContext,
+    query: RequestTicketingQuery,
+  ): Promise<RequestTicketingCallResult>;
+}
+
 /** Who reads an order: the interface's context, the booking it belongs to, and whether a person waits for it. */
 export interface ReadOrderContext extends SupplyCallContext {
   /** `bkg_…`: the booking whose order is read; the call log names it. */
@@ -984,6 +1064,8 @@ export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly price: PriceCall;
   /** Create order (OBE-128). */
   readonly createOrder: CreateOrderCall;
+  /** Request ticketing (OBE-132). */
+  readonly requestTicketing: RequestTicketingCall;
   /** Read order (OBE-134). */
   readonly readOrder: ReadOrderCall;
   /** Cancel or release (OBE-136). */
