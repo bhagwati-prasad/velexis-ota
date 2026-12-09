@@ -107,7 +107,8 @@
       "from": "api",
       "to": "pg",
       "label": "T1 idempotency (hash without the card), lock checkout, booking pending",
-      "kind": "call"
+      "kind": "call",
+      "note": "Since OBE-129, before this claim, the orchestrator reads the source of the checkout's priced offer and its capability `paymentMethods.airlineCard`: a source without it answers 403 FEATURE_DISABLED (`details.feature = airlineCard`), with nothing claimed or sent."
     },
     {
       "from": "api",
@@ -133,7 +134,8 @@
       "from": "api",
       "to": "pg",
       "label": "T2 booking ticketed, payment captured (airline.charged) only when every ticket came back; otherwise payment stays processing, ticketing manual_review, 201 with warning TICKETING_MANUAL_REVIEW",
-      "kind": "call"
+      "kind": "call",
+      "note": "Since OBE-142 Check payable runs first, through the ingestion engine: only `payable` (the Amadeus adapter's answer from the created order, with no request) reaches this step. Any other outcome: nothing recorded or captured, the booking stays pending with a staff alert, 504 SUPPLIER_TIMEOUT."
     },
     {
       "from": "api",

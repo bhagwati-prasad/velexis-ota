@@ -13,7 +13,7 @@
       "id": "pending",
       "label": "pending",
       "kind": "normal",
-      "detail": "Inserted by the claim (T1) with a new `reference` VX…; Flight Create Orders not answered yet, or since OBE-128 its outcome `unknown`. With `reconcile_until` set (only for a source the reconciliation searches, Amadeus today) the reconciler is looking for the order (max 15 min); `reconcile_outcome = manual_review` hands it to staff, and since OBE-218 an unknown outcome of another source sets it at once."
+      "detail": "Inserted by the claim (T1) with a new `reference` VX…; Flight Create Orders not answered yet, or since OBE-128 its outcome `unknown`. With `reconcile_until` set (only for a source the reconciliation searches, Amadeus today) the reconciler is looking for the order (max 15 min); `reconcile_outcome = manual_review` hands it to staff, and since OBE-218 an unknown outcome of another source sets it at once. Since OBE-142 a created order that the source's Check payable does not answer `payable` also stays here, with its claim, nothing captured or voided, no `reconcile_until` and a staff alert."
     },
     {
       "id": "confirmed",

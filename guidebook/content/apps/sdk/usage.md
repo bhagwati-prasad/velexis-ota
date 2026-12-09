@@ -31,7 +31,9 @@ Status (2026-11-20): version **1.0.0 prepared but not published**. `package.json
 `workspace:*`. The changelog's section 1.1.0 (unreleased; `VERSION` stays `1.0.0` until it ships) gathers the minor changes of
 the multi-supplier work: since the wave-80 records `FlightOffer.source` as the content type (OBE-153) and
 `BookingRecordLocator.kind` (OBE-154), and since the wave-81 records the optional `BookingTicketing.ticketless` and the
-template key `booking.confirmed_ticketless` of a [[ticketless-booking]] (OBE-186); the SDK's methods do not change
+template key `booking.confirmed_ticketless` of a [[ticketless-booking]] (OBE-186), and since the wave-82 records the
+changed meaning of the three `flightOfferId` members of a booking a Velexis source supplies (the offer's position in the
+order, OBE-217; the types do not change); the SDK's methods do not change
 (`repo:ota/sdk/CHANGELOG.md`).
 
 ```note

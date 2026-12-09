@@ -158,7 +158,8 @@ adds a row before OBE-169 to OBE-174, so every OTA sees the empty text today ([[
 item 9 in the part OAD-027 builds, accepted with the owner's go for wave 81 on 2026-12-03; the page's words, the menu
 entry last under Operations, a deadline equal to now counting as overdue, the order (nearest deadline, then earliest
 opening, then booking id) and a kind or state it does not know shown as the API's own value are Proposed (lead), made
-after the owner's go for wave 81 and named in the wave's report, where the owner may change it.
+after the owner's go for wave 81 and named in the wave's report, where the owner may change it. 2026-12-08: accepted
+with the owner's go for wave 82.
 
 ### Booking detail `/bookings/[bookingId]`
 
@@ -180,7 +181,8 @@ names a supplier (`repo:ota/admin/src/test/neutral-wording.test.ts`). OBE-151's 
 `orderNotFound` that OAD-025 builds on are accepted with the owner's go for wave 81 on 2026-12-03; "the supplier" as
 the one neutral word, the same texts for every OTA (only the tool screens and the order tab keep the name), the
 wording test's tool files, the **Supply** column and row and the portal entry's description are Proposed (lead), made
-after the owner's go for wave 81 and named in the wave's report, where the owner may change it.
+after the owner's go for wave 81 and named in the wave's report, where the owner may change it. 2026-12-08: accepted
+with the owner's go for wave 82.
 
 | Area | What to try | Should happen |
 |---|---|---|
@@ -200,7 +202,7 @@ Booking actions (`repo:ota/admin/src/app/(console)/bookings/[bookingId]/actions.
 | Action | Rules | Effect to check |
 |---|---|---|
 | **Issue tickets** | `bookings:issue`; reason; "E-mail the e-ticket receipts to the traveller" (on); an authorised Stripe payment is captured first; unpaid only with **Issue although the payment is not captured** ([[allow-unpaid]], owner/admin); [[airline-card]] bookings only with **Settlement with the airline** `CASH` or `ACCOUNT` | "Tickets issued."; `bookings.ticketing_status = issued`, `status = ticketed`, `booking_tickets` rows, `payments.status = captured`, staff actions `payment.capture` + `booking.issue`, e-mail `booking.ticketed` |
-| **Cancel the booking** | `bookings:cancel`; **Reason category** (The customer asked, Duplicate booking, Fraud, Schedule change, Not paid, Ticketing deadline passed, The airline asked, Other) + reason; the dialog names the supplier's step ([[cancellation-mode]]: release, void, request to the airline) and the refund modes of the payment; "E-mail the cancellation to the traveller" (on) | "Booking cancelled."; `status = cancelled`, `cancelled_by = staff`, `cancel_reason = '<code>: <reason>'`, `refunds` row (`pending` → `succeeded` by webhook), e-mail `booking.cancelled`; in `request_only` the booking stays and `booking.cancellation_requested` is sent; for a booking a Velexis source supplies (Supply "Velexis") the request's texts say "write to Velexis support with the booking reference, then refund from the payment once Velexis support answers" and name no terminal, airline desk or supplier (OAD-026, interim until OBE-198 and OAD-028) |
+| **Cancel the booking** | `bookings:cancel`; **Reason category** (The customer asked, Duplicate booking, Fraud, Schedule change, Not paid, Ticketing deadline passed, The airline asked, Other) + reason; the dialog names the supplier's step ([[cancellation-mode]]: release, void, request to the airline) and the refund modes of the payment; "E-mail the cancellation to the traveller" (on) | "Booking cancelled."; `status = cancelled`, `cancelled_by = staff`, `cancel_reason = '<code>: <reason>'`, `refunds` row (`pending` → `succeeded` by webhook), e-mail `booking.cancelled`; in `request_only` the booking stays and `booking.cancellation_requested` is sent; for a booking a Velexis source supplies (Supply "Velexis") the request's texts say "write to Velexis support with the booking reference, then refund from the payment once Velexis support answers" and name no terminal, airline desk or supplier (OAD-026, interim until OBE-198 and OAD-028). The go for wave 82 accepted the reuse of the open-cases page's help text; the exact words, the dialog's own `refund_not_available` message for such a booking and the plan's member `velexisSupplied` are Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it. Open points: the dialog's time-out hint still says "the supplier" in every cancel dialog (OAD-028); the end-to-end specs `sso-bookings.e2e.ts` and `a11y-headers.e2e.ts` were not run at the merge |
 | **Resync from the supplier** | `bookings:write`; no reason; the API allows one per 10 s per booking (`429 RATE_LIMITED` otherwise) | "Synchronised with the supplier: N changes." with the `changes` listed (or "nothing changed"); `booking.synced`, `booking.resync` staff action |
 | **Close the review** | `bookings:cancel`; only `pending` + [[reconciliation-review]]; Order found (record locator) or Not booked (note required) | See the how-to below. 2026-12-03 (OBE-151): an order the supplier does not have answers `404` with `details.reason` `order_not_found` (and `error.supplier` only for the OTA's own source); since OAD-025 the page shows its own neutral "The supplier has no order with this record locator. Check it in the queuing office." for both |
 
@@ -416,6 +418,11 @@ flow-pnr-import
 2. Look in the queuing office for an order with the remark `VELEXIS <reference>`.
 3. **Close the review** → **Order found** + record locator, or **Not booked** + a note of what you looked for.
 4. Expect Confirmed (order found) or Failed (not booked) and the booking gone from the view.
+
+Since OBE-218 (the owner's pick 2B of 2026-12-08) a booking of a source the reconciliation cannot search comes into this
+view at once after an unknown Create order, with one staff alert that names no supplier; **Not booked** fails it, voids
+the authorisation and e-mails `booking.not_confirmed`, whose flights are read with the booking's own supplier's reader.
+No such booking can arise yet: no source other than Amadeus creates orders before OBE-173 and OBE-198 are merged.
 
 ```diagram
 flow-close-review

@@ -286,7 +286,7 @@ still writes its ticket rows, and no caller holds a confirmation back before tic
 The two states are OADR-0020 items 11 and 12 in the parts OBE-186 builds, accepted with the owner's go for wave 81 on
 2026-12-03; the "finalising" state told by the API's sentence (`FINALISING_MESSAGE`), the states' names and words and
 the documents link of a ticketless booking are Proposed (lead), made after the owner's go for wave 81 and named in the
-wave's report, where the owner may change it.
+wave's report, where the owner may change it. 2026-12-08: accepted with the owner's go for wave 82.
 
 Code: `repo:ota/frontend/src/pages/confirmation.js`.
 
@@ -315,7 +315,8 @@ failed and pending cards are never asked for. Neither state can be produced from
 page above): in the browser's network panel you see one `GET /v1/bookings/{id}` per ticketed or `pending` live card.
 The ruling (up to 20 calls a page, at most 4 in flight, "Load more" included, and a failed call keeping the summary's
 words) is Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the owner may
-change it. Two open points stay the owner's: a held booking whose summary `ticketingStatus` is `in_progress` (or any
+change it. 2026-12-08: accepted with the owner's go for wave 82. Two open points are deferred for later by the owner
+(2026-12-08), and nothing changes them yet: a held booking whose summary `ticketingStatus` is `in_progress` (or any
 state but `pending`) is not asked for, so its card keeps the summary's words while the booking page says "Being
 finalised" (OBE-178); and the chips of the states `ticketless` and `finalising` have no colour of their own, since the
 `data-[status=…]` classes live in `repo:ota/frontend/partials/templates/booking-row.html` and `repo:ota/frontend/booking.html`, so they
