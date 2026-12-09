@@ -77,6 +77,11 @@
 // test scripts the declaration (`issuance: later`, `payment: supplier_balance`) to have a source paid from a supplier
 // balance, and the member answers as scripted either way, so a test proves that the flow asks the declaration.
 //
+// Check payable (OBE-142) has its member of the interface too: `checkPayable.check` answers the outcomes scripted with
+// `scriptCheckPayable`, used in order, else `payable` with no call record (as an adapter that answers from the created
+// order); each failure carries its scripted error, else a default one of its outcome. Each check is recorded as
+// `checkPayable.check` (`checkPayable.send` stays the step's).
+//
 // The service request and the notification (OBE-139) have their optional members of the interface too, there whatever
 // the declaration says. `serviceRequest.ask` answers the outcomes scripted with `scriptServiceRequest`, used in order,
 // else `quoted` with an amount of 0.00 EUR for a quote and `completed` for a submit; a refusal carries its scripted
@@ -105,6 +110,10 @@ import type {
   CardFeeQuery,
   CardFeeQuoteCall,
   CardFeeQuoteCallResult,
+  CheckPayableCall,
+  CheckPayableCallResult,
+  CheckPayableContext,
+  CheckPayableQuery,
   CreateOrderCall,
   CreateOrderCallResult,
   CreateOrderContext,
@@ -270,6 +279,14 @@ export type FakeCreateOrderStep =
   | { readonly outcome: "rejected" | "not_sent"; readonly error?: AppError }
   | { readonly outcome: "unknown"; readonly error?: AppError; readonly unreadable?: boolean };
 
+/** One scripted Check payable answer (OBE-142). */
+export type FakeCheckPayableStep =
+  | { readonly outcome: "payable" }
+  | {
+      readonly outcome: "refused" | "higher_amount" | "balance_short" | "unknown";
+      readonly error?: AppError;
+    };
+
 /** One scripted Request ticketing answer (OBE-132). */
 export type FakeRequestTicketingStep =
   | {
@@ -371,6 +388,14 @@ export type FakeCall =
       readonly query: CreateOrderQuery;
       readonly outcome: CreateOrderCallResult["outcome"];
       /** An order answers at once, so nothing aborts it. */
+      readonly aborted: false;
+    }
+  | {
+      readonly action: "checkPayable.check";
+      readonly context: CheckPayableContext;
+      readonly query: CheckPayableQuery;
+      readonly outcome: CheckPayableCallResult["outcome"];
+      /** A check answers at once, so nothing aborts it. */
       readonly aborted: false;
     }
   | {
@@ -483,6 +508,14 @@ const DEFAULT_CREATE_ORDER_ERRORS = {
   unknown: "SUPPLIER_TIMEOUT",
 } as const satisfies Readonly<Record<Exclude<CreateOrderCallResult["outcome"], "created">, string>>;
 
+/** The default error of each Check payable outcome but `payable` (OBE-142). */
+const DEFAULT_CHECK_PAYABLE_ERRORS = {
+  refused: "SUPPLIER_REJECTED",
+  higher_amount: "PRICE_CHANGED",
+  balance_short: "SUPPLIER_REJECTED",
+  unknown: "SUPPLIER_TIMEOUT",
+} as const satisfies Readonly<Record<Exclude<CheckPayableCallResult["outcome"], "payable">, string>>;
+
 /** The default error of each failed Request ticketing outcome (OBE-132). */
 const DEFAULT_REQUEST_TICKETING_ERRORS = {
   rejected: "TICKETING_FAILED",
@@ -533,6 +566,8 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   readonly price: PriceCall;
   /** Create order (OBE-128): no airline-card extension (see the file header). */
   readonly createOrder: CreateOrderCall;
+  /** Check payable (OBE-142): answers as scripted, else `payable` with no call record (see the file header). */
+  readonly checkPayable: CheckPayableCall;
   /** Request ticketing (OBE-132): answers as scripted, whatever the declaration says (see the file header). */
   readonly requestTicketing: RequestTicketingCall;
   readonly readOrder: ReadOrderCall;
@@ -561,6 +596,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   private readonly priceSteps: FakePriceStep[] = [];
   private readonly readOrderSteps: FakeReadOrderStep[] = [];
   private readonly createOrderSteps: FakeCreateOrderStep[] = [];
+  private readonly checkPayableSteps: FakeCheckPayableStep[] = [];
   private readonly requestTicketingSteps: FakeRequestTicketingStep[] = [];
   private readonly cancelSteps: FakeCancelStep[] = [];
   private readonly findOrderSteps: FakeFindOrderStep[] = [];
@@ -602,6 +638,7 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
       placement: (context) => this.placeOrder(context),
       send: (context, query) => this.sendCreateOrder(context, query),
     };
+    this.checkPayable = { check: (context, query) => this.sendCheckPayable(context, query) };
     this.requestTicketing = { request: (context, query) => this.sendRequestTicketing(context, query) };
     this.readOrder = { read: (context, query) => this.sendReadOrder(context, query) };
     this.cancelOrRelease = { cancel: (context, query) => this.sendCancel(context, query) };
@@ -700,6 +737,12 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
   /** Adds Create order answers, used in order (OBE-128). */
   scriptCreateOrder(...steps: FakeCreateOrderStep[]): this {
     this.createOrderSteps.push(...steps);
+    return this;
+  }
+
+  /** Adds Check payable answers, used in order (OBE-142). */
+  scriptCheckPayable(...steps: FakeCheckPayableStep[]): this {
+    this.checkPayableSteps.push(...steps);
     return this;
   }
 
@@ -856,6 +899,29 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
     }
     this.calls.push({
       action: "createOrder.create",
+      context,
+      query,
+      outcome: result.outcome,
+      aborted: false,
+    });
+    return Promise.resolve(result);
+  }
+
+  private sendCheckPayable(
+    context: CheckPayableContext,
+    query: CheckPayableQuery,
+  ): Promise<CheckPayableCallResult> {
+    const step = this.checkPayableSteps.shift() ?? { outcome: "payable" };
+    const result: CheckPayableCallResult =
+      step.outcome === "payable"
+        ? { outcome: "payable", call: null }
+        : {
+            outcome: step.outcome,
+            error: step.error ?? new AppError(DEFAULT_CHECK_PAYABLE_ERRORS[step.outcome]),
+            call: null,
+          };
+    this.calls.push({
+      action: "checkPayable.check",
       context,
       query,
       outcome: result.outcome,

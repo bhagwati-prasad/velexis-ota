@@ -126,7 +126,8 @@
       "from": "api",
       "to": "pg",
       "label": "T2 record: booking confirmed, children, order_snapshot, booking_events, guest token, outbox, checkout completed",
-      "kind": "call"
+      "kind": "call",
+      "note": "Since OBE-142 Check payable runs first, through the ingestion engine: only `payable` reaches this record step and the capture (the Amadeus adapter answers it from the created order, with no request). Any other outcome: no record, no capture, no void; the booking stays pending with a staff alert, 504 SUPPLIER_TIMEOUT."
     },
     {
       "from": "api",

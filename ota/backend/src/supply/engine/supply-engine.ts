@@ -283,6 +283,21 @@
 // named in the wave's report, where the owner may change it: the method `requestTicketing`, the hooks' input of the
 // query as the booking action's `request`, and no deadline of the engine's own.
 //
+// Check payable through the engine (OBE-142; plan §4.1, the row "Check payable", and §4.9, step 4 of the flow, plan key
+// BM3-01): Check payable joined the adapter interface (`checkPayable`), and `checkPayable` here runs it for
+// checkout.complete and checkout.completeWithAirlineCard (bookings/booking-orchestrator.service.ts), between Create
+// order and the record step, with the source its caller read from the booking row, so a row without a known source is
+// refused before any hook or call (`unknown-source-refused`). It runs as `requestTicketing` does: its hooks observe at
+// both points (actions.ts: "observe only"), read-only; nothing they return is applied, and a failing hook writes
+// `supply.hook_failed` while the check goes on (A19; `hook-failure-never-blocks-servicing`). The hooks see the order by
+// its supplier reference, its offers by their supplier offer reference and its travellers by their ids
+// (`checkPayableView`), never its snapshot, a payload or personal data. An adapter without the call, or a call
+// answering an outcome outside the row's set (`payable`, `refused`, `higher_amount`, `balance_short`, `unknown`), is
+// refused with a plain `Error`. The engine gives the check no deadline of its own. `run("checkPayable")` still runs the
+// step of an adapter that gives one (`steps`; the fake's), for OBE-114's tests. Proposed (lead), made after the owner's
+// go for wave 82 and named in the wave's report, where the owner may change it: the method `checkPayable`, the hooks'
+// view of the query, and no deadline of the engine's own.
+//
 // Stored rules for the deadlines, the shares, the preferred source and the minimum saving (OBE-193; plan §4.3, plan key
 // E8-07; ADR-0030 items 13 and 20): the engine takes an optional settings resolver (`SearchSettingsResolver`, the
 // token `SEARCH_SETTINGS_RESOLVER`) as its fourth constructor parameter. The API's engine module provides the one of
@@ -323,6 +338,10 @@ import type {
   CardFeeQuery,
   CardFeeQuoteCall,
   CardFeeQuoteCallResult,
+  CheckPayableCall,
+  CheckPayableCallResult,
+  CheckPayableContext,
+  CheckPayableQuery,
   CreateOrderCall,
   CreateOrderCallResult,
   CreateOrderContext,
@@ -638,6 +657,8 @@ export interface EngineCalls {
   readonly price?: PriceCall;
   /** Create order (OBE-128), with the airline card's extension of an adapter that has one. */
   readonly createOrder?: CreateOrderCall & AirlineCardOrderExtension;
+  /** Check payable (OBE-142). */
+  readonly checkPayable?: CheckPayableCall;
   /** Request ticketing (OBE-132). */
   readonly requestTicketing?: RequestTicketingCall;
   /** Read order (OBE-134). */
@@ -775,6 +796,18 @@ function createOrderView(query: CreateOrderQuery): DeepReadonly<BookingRequest> 
     travelerIds: query.travelers.map((traveler) => traveler.travelerId),
     reference: query.reference,
     issue: query.issue,
+  }) as DeepReadonly<BookingRequest>;
+}
+
+/**
+ * Check payable's query as its hooks see it (OBE-142): the order's supplier reference, its offers by their supplier
+ * offer reference and its travellers by their ids, read-only; no snapshot, no payload, no personal data.
+ */
+function checkPayableView(query: CheckPayableQuery): DeepReadonly<BookingRequest> {
+  return readOnlyCopy({
+    supplierOrderRef: query.order.supplierOrderRef,
+    offers: query.order.offers.map((offer) => ({ supplierOfferRef: offer.supplierOfferRef })),
+    travelerIds: [...query.order.travelerIds],
   }) as DeepReadonly<BookingRequest>;
 }
 
@@ -1488,6 +1521,40 @@ export class SupplyEngine {
       throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no create order call`);
     }
     return { source, createOrder };
+  }
+
+  // ---- Check payable ---------------------------------------------------------------------------------------------
+
+  /**
+   * Check payable (OBE-142): the source of the booking's row, its observing hooks and the adapter's call (see the file
+   * header). A plain `Error` for an adapter without the call, or an answer outside Check payable's outcomes.
+   */
+  async checkPayable(
+    context: CheckPayableContext,
+    row: RowSource,
+    query: CheckPayableQuery,
+  ): Promise<CheckPayableCallResult> {
+    const { source, adapter } = routeByRow(this.directory, row);
+    const { checkPayable } = adapter as RegisteredAdapter & EngineCalls;
+    if (typeof checkPayable?.check !== "function") {
+      throw new Error(`The adapter of ${JSON.stringify(source.supplier)} has no check payable call`);
+    }
+    const action = "checkPayable" as const;
+    const call = hookCall(context);
+    const requestView = once(() => checkPayableView(query));
+    await this.observe(action, "pre-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView() }),
+    );
+    const answer = await checkPayable.check(context, query);
+    if (!isOutcomeOf(action, answer?.outcome)) {
+      throw new Error(
+        `The check payable call of ${JSON.stringify(source.supplier)} answered no checkPayable outcome`,
+      );
+    }
+    await this.observe(action, "post-action", call, source, () =>
+      Object.freeze({ call, action, source, request: requestView(), outcome: answer.outcome }),
+    );
+    return answer;
   }
 
   // ---- Request ticketing -----------------------------------------------------------------------------------------

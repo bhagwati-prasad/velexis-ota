@@ -16,10 +16,12 @@
 // 2026-12-08 (OBE-132): Request ticketing goes to the row's source only, with its observing hooks, the five outcomes of
 // the adapter as they came, and the source's ticketing declaration for its caller ("Request ticketing through the
 // engine").
+// 2026-12-08 (OBE-142): Check payable goes to the row's source only, with its observing hooks that see no snapshot,
+// payload or personal data, and the five outcomes of the adapter as they came ("Check payable through the engine").
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
-import { FakeAdapter, fakeCallContext, fakeOffer } from "../../../test/supply/fake-adapter";
+import { FakeAdapter, fakeCallContext, fakeOffer, fakeOrder } from "../../../test/supply/fake-adapter";
 import type { PlatformCache } from "../../tenancy/platform-cache";
 import type { PlatformReadRepository } from "../../tenancy/platform-read.repository";
 import {
@@ -1798,6 +1800,163 @@ describe("Cancel or release through the engine [OBE-136]", () => {
     );
     expect(engine.capabilitiesOf({ supplier: "fake-by-request" }).servicing).toEqual(byRequest);
     expect(fake.calls).toEqual([]);
+  });
+});
+
+// ---- Check payable (OBE-142) ---------------------------------------------------------------------------------------
+
+describe("Check payable through the engine [OBE-142]", () => {
+  const ORDER = fakeOrder({
+    supplierOrderRef: "fake-order-7",
+    offers: [fakeOffer({ supplierOfferRef: "fake-1" })],
+  });
+  const QUERY_PAYABLE = Object.freeze({ order: ORDER });
+  const payableContext = () => ({
+    ...fakeCallContext({ operation: "checkout.complete" }),
+    bookingId: "bkg_1",
+  });
+
+  it("goes to the row's source only and answers each of the five outcomes of the adapter as it came", async () => {
+    const error = new AppError("SUPPLIER_REJECTED");
+    for (const step of [
+      { outcome: "payable" as const },
+      { outcome: "refused" as const, error },
+      { outcome: "higher_amount" as const, error },
+      { outcome: "balance_short" as const, error },
+      { outcome: "unknown" as const, error },
+    ]) {
+      const h = harness();
+      h.b.scriptCheckPayable(step);
+      const context = payableContext();
+      const answer = await h.engine.checkPayable(context, { supplier: B }, QUERY_PAYABLE);
+      expect(answer.outcome).toBe(step.outcome);
+      if (step.outcome !== "payable") {
+        expect(answer.outcome !== "payable" && answer.error).toBe(error);
+      }
+      expect(h.a.calls).toEqual([]);
+      expect(h.b.callsOf("checkPayable.check")).toEqual([
+        {
+          action: "checkPayable.check",
+          context,
+          query: QUERY_PAYABLE,
+          outcome: step.outcome,
+          aborted: false,
+        },
+      ]);
+    }
+  });
+
+  it("refuses a row without a known source before any hook and any call (unknown-source-refused)", async () => {
+    const seen = vi.fn();
+    const h = harness([
+      { name: "seen", hook: "pre-action", action: "checkPayable", run: seen },
+      { name: "seen", hook: "post-action", action: "checkPayable", run: seen },
+    ]);
+    for (const supplier of [null, undefined, "", "amadeus"]) {
+      await expect(
+        h.engine.checkPayable(payableContext(), { supplier }, QUERY_PAYABLE),
+      ).rejects.toBeInstanceOf(UnknownSourceError);
+    }
+    expect(seen).not.toHaveBeenCalled();
+    expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
+  });
+
+  it("refuses an adapter without the call, and a call answering an outcome outside the row's set", async () => {
+    const h = harness();
+    const bare = { supplier: A, capabilities: h.a.capabilities };
+    const engine = new SupplyEngine(
+      { sources: () => Promise.resolve({ sources: [], notOn: [] }), adapter: () => bare },
+      [],
+      { setContext: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+    );
+    await expect(engine.checkPayable(payableContext(), { supplier: A }, QUERY_PAYABLE)).rejects.toThrow(
+      "has no check payable call",
+    );
+    for (const outcome of ["created", "issued", "balance_refused", undefined]) {
+      vi.spyOn(h.b.checkPayable, "check").mockResolvedValueOnce({ outcome } as never);
+      await expect(h.engine.checkPayable(payableContext(), { supplier: B }, QUERY_PAYABLE)).rejects.toThrow(
+        "answered no checkPayable outcome",
+      );
+    }
+  });
+
+  it("lets its hooks observe the order by its references only, read-only, and applies nothing they return", async () => {
+    const inputs: unknown[] = [];
+    const h = harness([
+      {
+        name: "pre",
+        hook: "pre-action",
+        action: "checkPayable",
+        run: (input) => {
+          inputs.push(input);
+          return { refuse: new AppError("SERVICE_UNAVAILABLE") } as never;
+        },
+      },
+      {
+        name: "post",
+        hook: "post-action",
+        action: "checkPayable",
+        run: (input) => {
+          inputs.push(input);
+          return { outcome: "refused" } as never;
+        },
+      },
+    ]);
+    h.b.scriptCheckPayable({ outcome: "payable" });
+    const answer = await h.engine.checkPayable(
+      payableContext(),
+      { supplier: B, supplyId: "sup_b" },
+      QUERY_PAYABLE,
+    );
+    expect(answer.outcome).toBe("payable");
+    expect(h.b.callsOf("checkPayable.check")).toHaveLength(1);
+    const call = {
+      tenantId: "ten_fake",
+      environment: "test",
+      operation: "checkout.complete",
+      requestId: "req_fake",
+    };
+    const request = {
+      supplierOrderRef: "fake-order-7",
+      offers: [{ supplierOfferRef: "fake-1" }],
+      travelerIds: [...ORDER.travelerIds],
+    };
+    expect(inputs).toEqual([
+      { call, action: "checkPayable", source: { supplier: B, supplyId: "sup_b" }, request },
+      {
+        call,
+        action: "checkPayable",
+        source: { supplier: B, supplyId: "sup_b" },
+        request,
+        outcome: "payable",
+      },
+    ]);
+    // No snapshot, payload or personal data reaches a hook.
+    expect(JSON.stringify(inputs)).not.toContain("snapshot");
+    expect(JSON.stringify(inputs)).not.toContain("payload");
+    expect(inputs.every((input) => Object.isFrozen(input))).toBe(true);
+    expect(Object.isFrozen((inputs[0] as { request: unknown }).request)).toBe(true);
+    expect(h.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("goes on when a hook fails (hook-failure-never-blocks-servicing), and writes supply.hook_failed", async () => {
+    for (const hook of ["pre-action", "post-action"] as const) {
+      const h = harness([failing(hook, "checkPayable")]);
+      h.b.scriptCheckPayable({ outcome: "balance_short" });
+      const answer = await h.engine.checkPayable(payableContext(), { supplier: B }, QUERY_PAYABLE);
+      expect(answer.outcome, hook).toBe("balance_short");
+      expect(h.b.callsOf("checkPayable.check")).toHaveLength(1);
+      expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          hook,
+          action: "checkPayable",
+          source: B,
+          failure: "threw",
+          closed: false,
+        }),
+        HOOK_FAILED_EVENT,
+      );
+    }
   });
 });
 

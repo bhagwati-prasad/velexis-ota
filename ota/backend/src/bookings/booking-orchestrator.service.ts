@@ -52,6 +52,8 @@
 //          that was accepted moves the booking and the checkout to the new priced offer now, as the order sent holds
 //          it. The answer is `504 SUPPLIER_TIMEOUT` with `details.bookingId`. Nothing is voided and Flight Create
 //          Orders is never sent again for the checkout.
+//   Check payable (OBE-142, below): between the created order and the record step, through the engine; only `payable`
+//      goes on to steps 3 to 5, any other outcome leaves the booking `pending` for the staff, nothing captured.
 //   3. Record (T2): order-recorder.ts (`confirmed` or `ticketed`, children, events, redacted snapshot, deadline,
 //      outbox `booking.confirmed`), checkout `completed`. An order that cannot be recorded (an answer that cannot be
 //      read, a T2 that fails) exists at Amadeus: it is an unknown outcome as above (`504 SUPPLIER_TIMEOUT`).
@@ -197,6 +199,30 @@
 // change it: a source that is not sent again (outside TICKETING_SUPPLIERS or paid from a supplier balance), the code of
 // each failure, the event's summary and `retried: false`, the alert's kind and words, `ticketing_error` "The ticketing
 // request failed: <code>" for such a source, the acceptance read in the claim, and the kept constructor parameter.
+// 2026-12-08 (OBE-142; multi-supplier plan §4.1, the row "Check payable", and §4.9, step 4 of the flow, plan key BM3-01;
+// OADR-0020 items 4 and 6 in the part this builds): Check payable is a step of its own between Create order's `created`
+// and the record step, for every source and both completions (checkout.complete and checkout.completeWithAirlineCard):
+// `SupplyEngine.checkPayable`, routed by the booking's row, with the created order. Its hooks observe only. The Amadeus
+// adapter answers `payable` from the created order without a call, so an Amadeus completion sends the requests of
+// before and writes the same `supplier_requests` rows.
+//   - `payable`: the record step, the capture and the issue, as before.
+//   - `unknown`, and an error the engine throws (an unknown source, an adapter without the call, an answer outside the
+//     five outcomes): no record step, so no confirmation, no `booking.confirmed` e-mail and no capture; nothing voided.
+//     Under the checkout's and the booking's locks (OADR-0003 point 11) the booking stays `pending` with its claim and
+//     the card hold (an accepted re-price moves it and the checkout to the new priced offer, and `issue_requested` is
+//     the flag sent, as the unknown outcome of Create order writes them), with no `reconcile_until` and no
+//     `booking.reconcile` (the reconciliation would record and capture it), the staff-only event NOT_PAYABLE_EVENT and
+//     a staff alert (`staff.manual_review`, kind NOT_PAYABLE) in neutral words; the error log line
+//     `bookings.order_not_payable` names the outcome. The answer is the `504 SUPPLIER_TIMEOUT` of a pending booking,
+//     with its guest token, so the same-key replays answer it as before.
+//   - `refused`, `higher_amount` and `balance_short`: the plan releases the order and voids the hold (§4.9); that
+//     release path is OBE-170's. Until then they take the path of `unknown` (the note of 2026-11-25, accepted with the
+//     owner's go for wave 82), and the staff alert's words are the same for all four.
+// Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it:
+// the step for the airline-card completion too, an error the engine throws read as `unknown`, the event's type
+// (`booking.order_not_payable`), summary and data (the checkout, never the outcome), the alert's kind
+// (`order_not_payable`) and words, the log line's name, no reconciliation window for the pending booking, and the `504`
+// as the answer.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -267,6 +293,7 @@ import {
 } from "../shopping/priced-offers.service";
 import { SupplyEngine, type ExtrasPriceAnswer } from "../supply/engine";
 import type {
+  CheckPayableCallResult,
   CreateOrderCallResult,
   CreateOrderQuery,
   ExtrasPriceQuery,
@@ -397,6 +424,18 @@ export const TICKETING_MANUAL_REVIEW_WARNING = "TICKETING_MANUAL_REVIEW";
  * its dedupe key is `staff.manual_review:<bkg_…>:ticketing_not_resent`.
  */
 export const TICKETING_NOT_RESENT = "ticketing_not_resent";
+
+/**
+ * The staff-only booking event of a created order that Check payable did not answer `payable` (OBE-142; the file
+ * header): the booking stays `pending`, nothing captured.
+ */
+export const NOT_PAYABLE_EVENT = "booking.order_not_payable";
+
+/**
+ * The staff alert's kind of a created order that Check payable did not answer `payable` (OBE-142; the file header): its
+ * dedupe key is `staff.manual_review:<bkg_…>:order_not_payable`.
+ */
+export const NOT_PAYABLE = "order_not_payable";
 
 /** The statuses of an airline-card payment that a completion may send the card for. */
 const AIRLINE_CARD_PAYABLE: ReadonlySet<string> = new Set(["requires_payment_method", "failed"]);
@@ -1326,6 +1365,15 @@ export class BookingOrchestrator {
     const { order } = created;
     warnings.push(...supplierWarnings(order.warnings));
 
+    // Check payable (OBE-142): only `payable` goes on to the record step and the capture (see the file header).
+    const payable = await this.checkPayable(tenant, booking, order);
+    if (payable.outcome !== "payable") {
+      throw await this.notPayable(tenant, prepared, claim, payable.outcome, payable.error, {
+        repriced,
+        issue,
+      });
+    }
+
     let velexisSource: boolean;
     let recorded: { readonly result: RecordedOrder; readonly airlineCaptured: boolean | undefined };
     try {
@@ -1478,6 +1526,32 @@ export class BookingOrchestrator {
       "bookings.completed",
     );
     return completion;
+  }
+
+  /**
+   * Check payable through the engine (OBE-142), routed by the booking's row, with the created order. An error the engine
+   * throws (an unknown source, an adapter without the call, an answer outside the five outcomes) is `unknown`: nothing
+   * proves the order payable.
+   */
+  private async checkPayable(
+    tenant: RequestTenant,
+    booking: BookingRow,
+    order: NeutralOrder,
+  ): Promise<CheckPayableCallResult> {
+    try {
+      return await this.engine.checkPayable(
+        { ...this.supplyContext(tenant), bookingId: booking.id },
+        { supplier: booking.supplier, supplyId: booking.supplyId ?? null },
+        { order },
+      );
+    } catch (error) {
+      if (error instanceof AppError) {
+        return { outcome: "unknown", error, call: null };
+      }
+      // A defect, not a supplier's answer: logged with its stack, then read as `unknown`.
+      this.logger.error({ bookingId: booking.id, err: error }, "bookings.check_payable_error");
+      return { outcome: "unknown", error: new AppError("INTERNAL_ERROR", { cause: error }), call: null };
+    }
   }
 
   /**
@@ -2096,6 +2170,82 @@ export class BookingOrchestrator {
       this.logger.error({ bookingId: claim.booking.id, err: error }, "bookings.reconcile_not_scheduled");
     }
     // The guest follows the pending booking with its token (bookings.getTicketingStatus) until it is decided.
+    return supplierTimeout(claim.booking.id, cause, await this.guestTokenOf(pending));
+  }
+
+  /**
+   * A created order that Check payable did not answer `payable` (OBE-142; the file header): nothing recorded, captured
+   * or voided. The booking stays `pending` with its claim and the card hold, holds what the order sent holds (an accepted
+   * re-price moves it and the checkout to the new priced offer, `issue_requested` is the flag sent), gets no
+   * `reconcile_until` and no `booking.reconcile`, the staff-only event NOT_PAYABLE_EVENT and a staff alert (NOT_PAYABLE)
+   * in neutral words; the error log line names the outcome. Answers the `504 SUPPLIER_TIMEOUT` of a pending booking.
+   * A transaction that fails here is logged and the `504` stays the answer, as the booking is pending either way.
+   */
+  private async notPayable(
+    tenant: RequestTenant,
+    prepared: Prepared,
+    claim: Claimed,
+    outcome: Exclude<CheckPayableCallResult["outcome"], "payable">,
+    cause: AppError,
+    sent: { readonly repriced: Repriced | undefined; readonly issue: boolean },
+  ): Promise<AppError> {
+    this.logger.error(
+      { bookingId: claim.booking.id, outcome, code: cause.code },
+      "bookings.order_not_payable",
+    );
+    let velexisSource = true;
+    try {
+      velexisSource = await this.velexisSource(claim.booking);
+    } catch (error) {
+      // The alert's locator stays the neutral one of a Velexis source (record-locators.ts); the booking has none yet.
+      this.logger.warn({ bookingId: claim.booking.id, err: error }, "bookings.source_not_read");
+    }
+    let pending: BookingRow | undefined;
+    try {
+      pending = await this.tx.run(async (trx): Promise<BookingRow | undefined> => {
+        const now = this.clock.now();
+        // The lock order: the checkout (which an accepted re-price moves), then the booking (OADR-0003 point 11).
+        await this.checkouts.checkout(trx, prepared.checkout.id, true);
+        const booking = await this.repository.booking(trx, claim.booking.id, true);
+        if (booking === undefined || booking.status !== "pending") {
+          return undefined;
+        }
+        if (sent.repriced !== undefined) {
+          await this.moveToPricedOffer(trx, prepared, booking.id, sent.repriced, now);
+        }
+        await this.repository.updateBooking(trx, booking.id, {
+          issue_requested: sent.issue,
+          updated_at: now,
+        });
+        await this.recorder.event(trx, booking.id, {
+          type: NOT_PAYABLE_EVENT,
+          actor: eventActorOf(tenant.actor),
+          statusFrom: "pending",
+          statusTo: "pending",
+          summary:
+            `The order of booking ${booking.reference} was created, but it could not be confirmed as payable; ` +
+            "nothing was captured, and the staff were told.",
+          data: { checkoutId: prepared.checkout.id },
+          visibleToCustomer: false,
+          requestId: this.requestId(tenant),
+          now,
+        });
+        await this.staffAlert(trx, booking, velexisSource, NOT_PAYABLE, {
+          reason:
+            "The order for this booking was created, but it could not be confirmed as payable. The payment was not " +
+            "captured and the card authorisation is kept. Check the order with the supplier, then confirm or cancel " +
+            "the booking.",
+          locale: prepared.settings.defaultLocale,
+        });
+        return booking;
+      });
+    } catch (error) {
+      this.logger.error(
+        { bookingId: claim.booking.id, err: error },
+        "bookings.order_not_payable_not_recorded",
+      );
+    }
+    // The guest follows the pending booking with its token (bookings.getTicketingStatus), as after a lost answer.
     return supplierTimeout(claim.booking.id, cause, await this.guestTokenOf(pending));
   }
 

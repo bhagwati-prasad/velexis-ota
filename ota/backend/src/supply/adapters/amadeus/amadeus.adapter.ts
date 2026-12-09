@@ -238,6 +238,13 @@
 // the neutral order of `neutralOrderOf` and its tickets, else `rejected` or `unknown` (request-ticketing-call.ts says how
 // each answer comes). The declaration is unchanged: `ticketing` says `issuance: now` and `payment: agency`, so it never
 // answers `accepted` or `balance_refused`.
+//
+// Check payable (OBE-142; plan §4.1, the row "Check payable", and §4.9, step 4 of the flow, "answers from the created
+// order", plan key BM3-01). The adapter gets its Check payable call, `AmadeusCheckPayableCall` of check-payable-call.ts,
+// which takes no client: the engine calls it for checkout.complete and checkout.completeWithAirlineCard between Create
+// order and the record step, and it answers `payable` from the created order without a request, a token or a
+// `supplier_requests` row (Amadeus is paid by the agency, so nothing at Amadeus decides whether the order may be paid).
+// A completion sends Amadeus the requests of before. The declaration is unchanged.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";
@@ -245,6 +252,7 @@ import { AmadeusCancelOrderCall } from "./cancel-order-call";
 import { AmadeusCreateOrderCall } from "./create-order-call";
 import { AmadeusExtrasCall } from "./extras-call";
 import { AmadeusCardFeeCall } from "./card-fee-call";
+import { AmadeusCheckPayableCall } from "./check-payable-call";
 import { AmadeusFindOrderCall } from "./find-order-call";
 import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
@@ -270,9 +278,9 @@ export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
 });
 
 /**
- * The Amadeus adapter: its declaration, its search call, its price call, its Create order call, its Request ticketing
- * call, its Read order call, its upsell call, its Cancel or release call, its Find order call, its extras call and its
- * card-fee quote call (see the file header).
+ * The Amadeus adapter: its declaration, its search call, its price call, its Create order call, its Check payable call,
+ * its Request ticketing call, its Read order call, its upsell call, its Cancel or release call, its Find order call,
+ * its extras call and its card-fee quote call (see the file header).
  */
 @Injectable()
 export class AmadeusAdapter implements Pick<
@@ -282,6 +290,7 @@ export class AmadeusAdapter implements Pick<
   | "search"
   | "price"
   | "createOrder"
+  | "checkPayable"
   | "requestTicketing"
   | "readOrder"
   | "upsell"
@@ -295,6 +304,7 @@ export class AmadeusAdapter implements Pick<
   readonly search: AmadeusSearchCall;
   readonly price: AmadeusPriceCall;
   readonly createOrder: AmadeusCreateOrderCall;
+  readonly checkPayable: AmadeusCheckPayableCall;
   readonly requestTicketing: AmadeusRequestTicketingCall;
   readonly readOrder: AmadeusReadOrderCall;
   readonly upsell: AmadeusUpsellCall;
@@ -307,6 +317,7 @@ export class AmadeusAdapter implements Pick<
     this.search = new AmadeusSearchCall(this.client);
     this.price = new AmadeusPriceCall(this.client);
     this.createOrder = new AmadeusCreateOrderCall(this.client);
+    this.checkPayable = new AmadeusCheckPayableCall();
     this.requestTicketing = new AmadeusRequestTicketingCall(this.client);
     this.readOrder = new AmadeusReadOrderCall(this.client);
     this.upsell = new AmadeusUpsellCall(this.client);

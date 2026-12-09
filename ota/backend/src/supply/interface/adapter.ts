@@ -146,6 +146,19 @@
 // `RequestTicketingCallResult` with `unreadable` and `warnings`, the reading of `rejected` above, and the member
 // `requestTicketing`, required.
 //
+// 2026-12-08 (OBE-142; plan §4.1, the row "Check payable", and §4.9, step 4 of the flow, plan key BM3-01): Check
+// payable joins the calls, for checkout.complete and checkout.completeWithAirlineCard, between Create order and the
+// record step (bookings/booking-orchestrator.service.ts). `check` asks whether the order Create order just created may
+// be paid now, and answers one of the five outcomes of the row: `payable`, with its call record or none (an adapter that
+// answers from the created order sends nothing); `refused` (the source refuses the order's payment), `higher_amount`
+// (the order costs more than expected) and `balance_short` (the source's balance does not cover it), each with the
+// public error; and `unknown` (nothing proves the order payable), with the source's error. Only `payable` lets the
+// flow record, confirm and capture. The query carries the created order, as Create order answered it. Proposed (lead),
+// made after the owner's go for wave 82 and named in the wave's report, where the owner may change it: the names
+// `CheckPayableCall` and its `check`, `CheckPayableContext` with `bookingId`, `CheckPayableQuery` with `order`,
+// `CheckPayableCallResult` with a call record that may be `null` on every outcome, and the member `checkPayable`,
+// required.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -165,6 +178,7 @@ import type {
 import type { NeutralOrder, NeutralOrderWarning } from "./orders";
 import type {
   CancelOrReleaseOutcome,
+  CheckPayableOutcome,
   CreateOrderOutcome,
   FindOrderOutcome,
   PriceOutcome,
@@ -652,6 +666,50 @@ export interface CreateOrderCall {
   send(context: CreateOrderContext, query: CreateOrderQuery): Promise<CreateOrderCallResult>;
 }
 
+/** Who checks an order payable: the interface's context and the claimed booking the order is for (OBE-142). */
+export interface CheckPayableContext extends SupplyCallContext {
+  /** `bkg_…`: the claimed booking; the call log names it when the source is called. */
+  readonly bookingId: string;
+}
+
+/** What Check payable asks (OBE-142): whether the order Create order just created may be paid now. */
+export interface CheckPayableQuery {
+  /** The created order, as Create order answered it (redacted by the adapter). */
+  readonly order: NeutralOrder;
+}
+
+/** The answer of Check payable (plan §4.1, the row "Check payable"; OBE-142). */
+export type CheckPayableCallResult =
+  | {
+      /** The order may be paid now: the flow records it and captures the payment. */
+      readonly outcome: Extract<CheckPayableOutcome, "payable">;
+      /** `null` when the source was not called (an answer read from the created order) or no call log row is known. */
+      readonly call: SupplyCallRecord | null;
+    }
+  | {
+      /**
+       * `refused`: the source refuses the order's payment; `higher_amount`: the order costs more than expected;
+       * `balance_short`: the source's balance does not cover the order.
+       */
+      readonly outcome: Extract<CheckPayableOutcome, "refused" | "higher_amount" | "balance_short">;
+      /** The public error of the refusal. */
+      readonly error: AppError;
+      readonly call: SupplyCallRecord | null;
+    }
+  | {
+      /** Nothing proves the order payable: a lost answer, or one that cannot be read. */
+      readonly outcome: Extract<CheckPayableOutcome, "unknown">;
+      /** The source's error, or, for an answer that cannot be read, an error that says so. */
+      readonly error: AppError;
+      readonly call: SupplyCallRecord | null;
+    };
+
+/** Check payable (OBE-142): whether a booking's created order may be paid now, asked once before the record step. */
+export interface CheckPayableCall {
+  /** Asks once for the created order; only `payable` lets the flow go on to the record step and the capture. */
+  check(context: CheckPayableContext, query: CheckPayableQuery): Promise<CheckPayableCallResult>;
+}
+
 /** Who requests ticketing: the interface's context and the booking whose order is ticketed (OBE-132). */
 export interface RequestTicketingContext extends SupplyCallContext {
   /** `bkg_…`: the booking whose order is ticketed; the call log names it. */
@@ -1064,6 +1122,8 @@ export interface SupplierCalls<Prepared, UpsellPrepared = unknown> {
   readonly price: PriceCall;
   /** Create order (OBE-128). */
   readonly createOrder: CreateOrderCall;
+  /** Check payable (OBE-142). */
+  readonly checkPayable: CheckPayableCall;
   /** Request ticketing (OBE-132). */
   readonly requestTicketing: RequestTicketingCall;
   /** Read order (OBE-134). */

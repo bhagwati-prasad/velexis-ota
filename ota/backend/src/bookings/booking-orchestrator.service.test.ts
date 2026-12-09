@@ -22,6 +22,13 @@
 // before, `accepted` stored as a booking event with no second request, and a source paid from a supplier balance, or
 // one other than Amadeus, failing with no next attempt and a staff alert), and the Amadeus adapter with a stub client
 // the Flight Order Issue of before and its failure path and retry schedule.
+// 2026-12-08 (OBE-142): Check payable runs between Create order's `created` and the record step, through the engine;
+// the fake source answers `payable` unless scripted, so the cases above keep their path. The fake source shows the five
+// outcomes: only `payable` reaches the record step and the capture; `refused`, `higher_amount`, `balance_short` and
+// `unknown` (and an error the engine throws) record, capture and void nothing, send no confirmation, and leave the
+// booking pending with a staff alert in neutral words and an error log line that names the outcome. Ruling T: the
+// harness of Create order gains options (the record step's answer, the staff recipients) and returns its spies of the
+// steps after the record; its cases pass none and keep their assertions.
 import { redactPayload } from "@velexis/logger";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
@@ -40,6 +47,8 @@ import {
   airlineCardDeclined,
   BookingOrchestrator,
   CAPTURE_RETRY_DELAY_MS,
+  NOT_PAYABLE,
+  NOT_PAYABLE_EVENT,
   confirmedOffersOf,
   createFailureKind,
   isAirlineCard,
@@ -1078,7 +1087,15 @@ class StopAfterRecord extends Error {}
  * steps after an answer as spies. The priced offer's row is of the supplier `other`, read with the Amadeus readers (the
  * look-up's spy above), so its confirmed offers are the stub's; the booking's own row routes the order.
  */
-function createOrderHarness(steps: Parameters<FakeAdapter["scriptCreateOrder"]>) {
+function createOrderHarness(
+  steps: Parameters<FakeAdapter["scriptCreateOrder"]>,
+  options: {
+    /** The record step's answer (OBE-142); by default it fails, so a case stops there. */
+    readonly recorded?: { readonly status: string; readonly coverage: string };
+    /** The staff recipients (OBE-142); unreached by default. */
+    readonly staffRecipients?: { readonly enqueue: (...args: unknown[]) => Promise<void> };
+  } = {},
+) {
   const fake = new FakeAdapter();
   fake.scriptCreateOrder(...steps);
   const answer = amadeusFixtureBody("flight-offers-price");
@@ -1135,7 +1152,12 @@ function createOrderHarness(steps: Parameters<FakeAdapter["scriptCreateOrder"]>)
   );
   const event = vi.fn((_trx: unknown, _id: string, _event: Record<string, unknown>) => Promise.resolve());
   const record = vi.fn((_trx: unknown, _input: Record<string, unknown>) =>
-    Promise.reject(new StopAfterRecord("stop at the record step")),
+    options.recorded === undefined
+      ? Promise.reject(new StopAfterRecord("stop at the record step"))
+      : Promise.resolve(options.recorded),
+  );
+  const updateCheckout = vi.fn((_trx: unknown, _id: string, _values: Record<string, unknown>) =>
+    Promise.resolve(),
   );
   const voided = { status: "canceled" };
   const bookingsQueue = { add: vi.fn() };
@@ -1154,7 +1176,7 @@ function createOrderHarness(steps: Parameters<FakeAdapter["scriptCreateOrder"]>)
     unreached, // callers
     unreached, // requestContext
     unreached, // customers
-    { booking: vi.fn(() => Promise.resolve(booking)), updateBooking } as never,
+    { booking: vi.fn(() => Promise.resolve(booking)), updateBooking, updateCheckout } as never,
     { checkout: vi.fn(() => Promise.resolve(prepared.checkout)) } as never,
     unreached, // payments
     unreached, // checkoutDocuments
@@ -1164,7 +1186,7 @@ function createOrderHarness(steps: Parameters<FakeAdapter["scriptCreateOrder"]>)
     unreached, // amadeus: Create order goes through the engine
     engineOf({ [FAKE_SUPPLIER]: fake }),
     unreached, // gateway: the void is the spy below
-    unreached, // staffRecipients
+    (options.staffRecipients ?? unreached) as never,
     unreached, // paymentsQueue
     bookingsQueue as never,
     unreached, // reconcile
@@ -1208,12 +1230,14 @@ function createOrderHarness(steps: Parameters<FakeAdapter["scriptCreateOrder"]>)
     failBooking,
     gatewayVoid,
     updateBooking,
+    updateCheckout,
     event,
     record,
     bookingsQueue,
     logger,
     booking,
     voided,
+    internals,
   };
 }
 
@@ -1349,6 +1373,189 @@ describe("Create order through the engine, with the fake source (OBE-128)", () =
     expect(h.failBooking.mock.calls[0]?.[3]).toEqual({ code: "INTERNAL_ERROR", voided: false });
     expect(h.gatewayVoid).not.toHaveBeenCalled();
     expect(h.fake.calls).toEqual([]);
+  });
+});
+
+// ---- Check payable through the engine (OBE-142) -------------------------------------------------------------------
+
+/**
+ * Steps 2 to 5 of a claimed Stripe booking of the fake source (OBE-142): the harness of Create order with a record step
+ * that records (`confirmed`, no ticket), the staff recipients as a spy, and the steps after the record (the capture's
+ * safety net, the capture, the issue, the answer) as spies; the fake answers Check payable as `steps` script it.
+ */
+function checkPayableHarness(steps: Parameters<FakeAdapter["scriptCheckPayable"]>) {
+  const enqueue = vi.fn((..._args: unknown[]) => Promise.resolve());
+  const h = createOrderHarness([], {
+    recorded: { status: "confirmed", coverage: "none" },
+    staffRecipients: { enqueue },
+  });
+  h.fake.scriptCheckPayable(...steps);
+  const safetyNet = vi.spyOn(h.internals, "queueCaptureSafetyNet").mockResolvedValue(undefined);
+  const capture = vi.spyOn(h.internals, "capture").mockResolvedValue(true);
+  const issue = vi.spyOn(h.internals, "issue").mockResolvedValue(undefined);
+  const completion = { booking: { status: "confirmed", ticketing: { status: "pending" } } };
+  const answer = vi.spyOn(h.internals, "answer").mockResolvedValue(completion);
+  vi.spyOn(h.internals, "answeredWarnings").mockImplementation((_booking, warnings) =>
+    Promise.resolve([...(warnings as Warning[])]),
+  );
+  return { ...h, enqueue, safetyNet, capture, issue, answer, completion };
+}
+
+/** The words of an outcome other than `payable`, and the fake supplier's name: none is in the staff's alert. */
+const NOT_NEUTRAL = /refused|higher|amount|balance|short|unknown|fake/i;
+
+/**
+ * A created order that Check payable did not answer `payable` (OBE-142): the `504` of a pending booking, nothing recorded,
+ * captured, voided or failed, no reconciliation window or job, the staff-only event and one staff alert in neutral
+ * words, and the error log line that names the outcome. `unknown` keeps this path; OBE-170 gives the three refusals the
+ * release path, so their case below changes and this helper and the case of `unknown` stay as they are.
+ */
+async function expectPendingForStaff(
+  outcome: "refused" | "higher_amount" | "balance_short" | "unknown",
+  error: AppError,
+): Promise<void> {
+  const h = checkPayableHarness([{ outcome, error }]);
+
+  const answer = await h.run();
+
+  // The answer of a pending booking, as after a lost answer: the same-key replays answer it too.
+  expect(answer, outcome).toMatchObject({
+    code: "SUPPLIER_TIMEOUT",
+    status: 504,
+    details: { bookingId: h.booking.id },
+    cause: error,
+  });
+  // No record step (no confirmation, no booking.confirmed e-mail), no capture, nothing voided or failed.
+  expect(h.record, outcome).not.toHaveBeenCalled();
+  expect(h.updateCheckout, outcome).not.toHaveBeenCalled();
+  expect(h.safetyNet, outcome).not.toHaveBeenCalled();
+  expect(h.capture, outcome).not.toHaveBeenCalled();
+  expect(h.issue, outcome).not.toHaveBeenCalled();
+  expect(h.answer, outcome).not.toHaveBeenCalled();
+  expect(h.gatewayVoid, outcome).not.toHaveBeenCalled();
+  expect(h.failBooking, outcome).not.toHaveBeenCalled();
+  // Pending, with no reconciliation window and no reconciliation job: it would record and capture the order.
+  expect(h.updateBooking, outcome).toHaveBeenCalledOnce();
+  const [, , values] = h.updateBooking.mock.calls[0] ?? [];
+  expect(values, outcome).toEqual({ issue_requested: false, updated_at: expect.any(Date) });
+  expect(h.bookingsQueue.add, outcome).not.toHaveBeenCalled();
+  expect(h.event, outcome).toHaveBeenCalledOnce();
+  expect(h.event.mock.calls[0]?.[2], outcome).toMatchObject({
+    type: NOT_PAYABLE_EVENT,
+    statusFrom: "pending",
+    statusTo: "pending",
+    data: { checkoutId: "chk_01JA4H1A3C5E7G9J1L3N5Q7S9U" },
+    visibleToCustomer: false,
+  });
+  expect(JSON.stringify(h.event.mock.calls[0]?.[2]), outcome).not.toMatch(NOT_NEUTRAL);
+  // One staff alert in neutral words: the same for the four outcomes, naming none of them.
+  expect(h.enqueue, outcome).toHaveBeenCalledOnce();
+  const [, notification] = h.enqueue.mock.calls[0] ?? [];
+  expect(notification, outcome).toMatchObject({
+    templateKey: "staff.manual_review",
+    bookingId: h.booking.id,
+    dedupeKey: `staff.manual_review:${h.booking.id}:${NOT_PAYABLE}`,
+  });
+  const reason = (notification as { data: { review: { reason: string } } }).data.review.reason;
+  expect(reason, outcome).toBe(
+    "The order for this booking was created, but it could not be confirmed as payable. The payment was not " +
+      "captured and the card authorisation is kept. Check the order with the supplier, then confirm or cancel " +
+      "the booking.",
+  );
+  expect(reason, outcome).not.toMatch(NOT_NEUTRAL);
+  // The error log line names the outcome.
+  expect(h.logger.error, outcome).toHaveBeenCalledExactlyOnceWith(
+    { bookingId: h.booking.id, outcome, code: error.code },
+    "bookings.order_not_payable",
+  );
+  expect(h.fake.callsOf("checkPayable.check"), outcome).toHaveLength(1);
+}
+
+describe("Check payable through the engine, with the fake source (OBE-142)", () => {
+  it("asks the booking row's source with the created order, between Create order and the record step", async () => {
+    const h = checkPayableHarness([]);
+    const order: unknown[] = [];
+    h.record.mockImplementationOnce(() => {
+      order.push(...h.fake.calls.map((call) => call.action), "record");
+      return Promise.resolve({ status: "confirmed", coverage: "none" });
+    });
+
+    await h.run();
+
+    expect(order).toEqual(["createOrder.create", "checkPayable.check", "record"]);
+    const [checked] = h.fake.callsOf("checkPayable.check");
+    expect(checked?.context).toMatchObject({
+      tenantId: "ten_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+      operation: "checkout.complete",
+      requestId: "req-1",
+      bookingId: h.booking.id,
+    });
+    // The created order, as Create order answered it, is what the record step records.
+    const [, input] = h.record.mock.calls[0] ?? [];
+    expect(checked?.query).toEqual({ order: input?.["order"] });
+    expect(checked?.query.order.supplierOrderRef).toBe("fake-order-of-VXK7M2Q9");
+  });
+
+  it("goes on to the record step, the capture and the issue for payable only, as before [OBE-142 AC]", async () => {
+    const h = checkPayableHarness([{ outcome: "payable" }]);
+
+    expect(await h.run()).toBe(h.completion);
+    expect(h.record).toHaveBeenCalledOnce();
+    expect(h.updateCheckout.mock.calls[0]?.[2]).toMatchObject({ status: "completed" });
+    expect(h.safetyNet).toHaveBeenCalledOnce();
+    expect(h.capture).toHaveBeenCalledOnce();
+    expect(h.issue).toHaveBeenCalledOnce();
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.failBooking).not.toHaveBeenCalled();
+    expect(h.enqueue).not.toHaveBeenCalled();
+    expect(h.event).not.toHaveBeenCalled();
+    expect(h.logger.error).not.toHaveBeenCalled();
+  });
+
+  it("captures, voids and confirms nothing for unknown: the booking stays pending for the staff [OBE-142 AC]", async () => {
+    await expectPendingForStaff("unknown", new AppError("SUPPLIER_TIMEOUT"));
+  });
+
+  // Until OBE-170's release path (step 4; the note of 2026-11-25, accepted with the owner's go for wave 82).
+  it.each(["refused", "higher_amount", "balance_short"] as const)(
+    "captures, voids and confirms nothing for %s: it takes the path of unknown until OBE-170 [OBE-142 AC]",
+    async (outcome) => {
+      await expectPendingForStaff(outcome, new AppError("SUPPLIER_REJECTED"));
+    },
+  );
+
+  it("takes the path of unknown for an error the engine throws: nothing captured, the defect logged [OBE-142]", async () => {
+    const h = checkPayableHarness([]);
+    const defect = new Error("a defect of the check");
+    vi.spyOn(h.fake.checkPayable, "check").mockRejectedValueOnce(defect);
+
+    expect(await h.run()).toMatchObject({ code: "SUPPLIER_TIMEOUT", status: 504 });
+    expect(h.logger.error).toHaveBeenCalledWith(
+      { bookingId: h.booking.id, err: defect },
+      "bookings.check_payable_error",
+    );
+    expect(h.logger.error).toHaveBeenCalledWith(
+      { bookingId: h.booking.id, outcome: "unknown", code: "INTERNAL_ERROR" },
+      "bookings.order_not_payable",
+    );
+    expect(h.record).not.toHaveBeenCalled();
+    expect(h.capture).not.toHaveBeenCalled();
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.enqueue).toHaveBeenCalledOnce();
+  });
+
+  it("asks no Check payable when Create order did not answer created", async () => {
+    for (const step of [
+      { outcome: "rejected" as const },
+      { outcome: "not_sent" as const },
+      { outcome: "unknown" as const },
+    ]) {
+      const h = createOrderHarness([step]);
+
+      await h.run();
+
+      expect(h.fake.callsOf("checkPayable.check"), step.outcome).toEqual([]);
+    }
   });
 });
 

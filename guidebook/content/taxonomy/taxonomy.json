@@ -258,7 +258,7 @@
               "label": "Ingestion engine",
               "description": "The supply registry (since OBE-146 the sources that sell), the adapters, the readers of stored offers and snapshots, the engine that search (with its merge), pricing, upsell and the booking sync go through, the Amadeus tools class and the adapter conformance suite.",
               "apps": ["ota-api"],
-              "terms": ["ingestion-engine"]
+              "terms": ["ingestion-engine", "check-payable"]
             },
             {
               "id": "flight-shopping",

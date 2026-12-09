@@ -13,6 +13,7 @@ import {
   FakeAdapter,
   fakeCallContext,
   fakeOffer,
+  fakeOrder,
   type FakePreparedSearch,
 } from "../../../test/supply/fake-adapter";
 import { APP_DIR } from "../../config";
@@ -521,6 +522,55 @@ describe("the fake adapter", () => {
       })),
     );
     expect(adapter.capabilities.ticketing.payment).toBe("supplier_balance");
+  });
+
+  it("answers the Check payable outcomes it is scripted, in order, else payable with no call record (OBE-142)", async () => {
+    const adapter = new FakeAdapter();
+    const context = { ...fakeCallContext({ operation: "checkout.complete" }), bookingId: "bkg_1" };
+    const query = { order: fakeOrder({ supplierOrderRef: "fake-order-1" }) };
+    const refusal = new AppError("PAYMENT_DECLINED");
+    adapter.scriptCheckPayable(
+      { outcome: "refused", error: refusal },
+      { outcome: "higher_amount" },
+      { outcome: "balance_short" },
+      { outcome: "unknown" },
+      { outcome: "payable" },
+    );
+
+    expect(await adapter.checkPayable.check(context, query)).toEqual({
+      outcome: "refused",
+      error: refusal,
+      call: null,
+    });
+    expect(await adapter.checkPayable.check(context, query)).toMatchObject({
+      outcome: "higher_amount",
+      error: { code: "PRICE_CHANGED" },
+      call: null,
+    });
+    expect(await adapter.checkPayable.check(context, query)).toMatchObject({
+      outcome: "balance_short",
+      error: { code: "SUPPLIER_REJECTED" },
+      call: null,
+    });
+    expect(await adapter.checkPayable.check(context, query)).toMatchObject({
+      outcome: "unknown",
+      error: { code: "SUPPLIER_TIMEOUT" },
+      call: null,
+    });
+    expect(await adapter.checkPayable.check(context, query)).toEqual({ outcome: "payable", call: null });
+    // None scripted any more: `payable`, as an adapter that answers from the created order.
+    expect(await adapter.checkPayable.check(context, query)).toEqual({ outcome: "payable", call: null });
+    expect(adapter.callsOf("checkPayable.check")).toEqual(
+      ["refused", "higher_amount", "balance_short", "unknown", "payable", "payable"].map((outcome) => ({
+        action: "checkPayable.check",
+        context,
+        query,
+        outcome,
+        aborted: false,
+      })),
+    );
+    // The engine's step for OBE-114's tests stays apart from the member.
+    expect(adapter.callsOf("checkPayable.send")).toEqual([]);
   });
 
   it("has its Find order call whatever the declaration says, and answers the scripted steps in order, then absent (OBE-135)", async () => {

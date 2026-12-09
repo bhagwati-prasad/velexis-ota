@@ -242,6 +242,19 @@ serve, they write no next attempt (the CHECK `bookings_supplier_fence_ck` would 
 `repo:ota/backend/test/integration/supply/request-ticketing.int.test.ts`. These readings and names are Proposed (lead),
 made after the owner's go for wave 82 and named in the wave's report, where the owner may change it.
 
+Since OBE-142 a step of its own runs between the created order and the record step, for every source and both
+completions: [[check-payable]], the engine's Check payable, asks the booking's source whether the created order may be
+paid now (`repo:ota/backend/src/supply/engine/supply-engine.ts`, `checkPayable`). The Amadeus adapter answers `payable`
+from the created order without a request (`repo:ota/backend/src/supply/adapters/amadeus/check-payable-call.ts`), so an
+Amadeus completion sends the requests and writes the `supplier_requests` rows of before. Only `payable` goes on to the
+record step, the capture and the issue. After `refused`, `higher_amount`, `balance_short` or `unknown` (or an error the
+engine throws) nothing is recorded, captured or voided and no confirmation leaves: the booking stays `pending` with its
+card hold and no reconciliation window, with the staff-only event `booking.order_not_payable` and a [[staff-alert]]
+(kind `order_not_payable`) in neutral words, and the API answers `504 SUPPLIER_TIMEOUT`. The release of a refused order
+and the void of its hold are OBE-170's; until then the three refusals take the path of `unknown`. The proof is the
+stub's, `repo:ota/backend/test/integration/supply/check-payable.int.test.ts`. These readings and names are Proposed
+(lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it.
+
 Since OBE-143 the record step has an option for a source that tickets later and is paid from a supplier
 balance (its ticketing capability: `issuance` `later`, `payment` `supplier_balance`): it writes the booking as before
 but queues no `booking.confirmed` and writes no `booking.created` until ticketing is accepted, when

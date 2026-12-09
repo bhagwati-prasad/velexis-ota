@@ -23,6 +23,9 @@
 // The Request ticketing call that the adapter has since OBE-132 has its own tests (request-ticketing-call.test.ts), and
 // its pure step too (issue-request.test.ts). Ruling T: with it the adapter's members gain `requestTicketing` (an
 // expected value that changes by design, an added member); the declaration is unchanged.
+// The Check payable call that the adapter has since OBE-142 has its own tests (check-payable-call.test.ts). Ruling T:
+// with it the adapter's members gain `checkPayable` (an expected value that changes by design, an added member); the
+// declaration is unchanged.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { PinoLogger } from "nestjs-pino";
@@ -48,6 +51,7 @@ import { AmadeusCancelOrderCall } from "./cancel-order-call";
 import { AmadeusCreateOrderCall } from "./create-order-call";
 import { AmadeusExtrasCall } from "./extras-call";
 import { AmadeusCardFeeCall } from "./card-fee-call";
+import { AmadeusCheckPayableCall } from "./check-payable-call";
 import { AmadeusFindOrderCall } from "./find-order-call";
 import { AmadeusPriceCall } from "./price-call";
 import { AmadeusReadOrderCall } from "./read-order-call";
@@ -84,10 +88,12 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
     // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
     // Ruling T (OBE-132): the Request ticketing call joins them, so the list gains `requestTicketing` by design.
+    // Ruling T (OBE-142): the Check payable call joins them, so the list gains `checkPayable` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
       "cardFeeQuote",
+      "checkPayable",
       "client",
       "createOrder",
       "extras",
@@ -117,10 +123,12 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
     // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
     // Ruling T (OBE-132): the Request ticketing call joins them, so the list gains `requestTicketing` by design.
+    // Ruling T (OBE-142): the Check payable call joins them, so the list gains `checkPayable` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
       "cardFeeQuote",
+      "checkPayable",
       "client",
       "createOrder",
       "extras",
@@ -151,10 +159,12 @@ describe("the Amadeus adapter", () => {
     // Ruling T (OBE-131): the card-fee quote call joins them, so the list gains `cardFeeQuote` by design.
     // Ruling T (OBE-128): the Create order call joins them, so the list gains `createOrder` by design.
     // Ruling T (OBE-132): the Request ticketing call joins them, so the list gains `requestTicketing` by design.
+    // Ruling T (OBE-142): the Check payable call joins them, so the list gains `checkPayable` by design.
     expect(Object.keys(adapter).sort()).toEqual([
       "cancelOrRelease",
       "capabilities",
       "cardFeeQuote",
+      "checkPayable",
       "client",
       "createOrder",
       "extras",
@@ -214,6 +224,44 @@ describe("the Amadeus adapter", () => {
       payment: "agency",
       ticketNumbersMayBeAbsent: false,
     });
+  });
+
+  it("has, since OBE-142, its Check payable call, which takes no client and answers payable without a call [OBE-142]", async () => {
+    const client = new Proxy(
+      {},
+      {
+        get: (_target, name) => {
+          throw new Error(`the client is not used by Check payable: ${String(name)}`);
+        },
+      },
+    ) as unknown as AmadeusClient;
+    const adapter = new AmadeusAdapter(client);
+
+    expect(adapter.checkPayable).toBeInstanceOf(AmadeusCheckPayableCall);
+    expect(
+      await adapter.checkPayable.check(
+        {
+          tenantId: "ten_01JA4CG3S8W1Z4C7F0H3L6P9T2",
+          environment: "test",
+          operation: "checkout.complete",
+          requestId: "req-0000-0001",
+          bookingId: "bkg_01JA4CG3S8W1Z4C7F0H3L6P9T2",
+          signal: new AbortController().signal,
+        },
+        {
+          order: {
+            supplierOrderRef: "eJzTd9f3NjIJdgMADeQCtg",
+            recordLocator: null,
+            offers: [],
+            travelerIds: ["1"],
+            tickets: [],
+            payBy: null,
+            snapshot: {},
+            warnings: [],
+          },
+        },
+      ),
+    ).toEqual({ outcome: "payable", call: null });
   });
 
   it("declares Find order by queue and remark and, since OBE-135, has its Find order call on the client", () => {

@@ -78,6 +78,8 @@ export interface ActionPolicy<A extends SupplyAction> {
  * `serviceRequest` with this table's observing row), which stays in this list too.
  * 2026-12-08 (OBE-132): so has Request ticketing (`requestTicketing`, run by the engine's `requestTicketing` with this
  * table's observing row), which stays in this list too.
+ * 2026-12-08 (OBE-142): so has Check payable (`checkPayable`, run by the engine's `checkPayable` with this table's
+ * observing row), which stays in this list too.
  */
 export const BOOKING_ACTIONS = Object.freeze([
   "createOrder",
