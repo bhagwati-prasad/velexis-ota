@@ -64,6 +64,7 @@ import type {
 } from "./hooks";
 import { UnknownSourceError, type SourceDirectory } from "./routing";
 import {
+  CREATE_ORDER_UNKNOWN_EVENT,
   DEFAULT_SEARCH_DEADLINE_MS,
   HOOK_FAILED_EVENT,
   NOTIFICATION_DROPPED_EVENT,
@@ -2433,7 +2434,7 @@ describe("Create order through the engine [OBE-128]", () => {
     expect([...h.a.calls, ...h.b.calls, ...h.off.calls]).toEqual([]);
   });
 
-  it("refuses an adapter without the call, a card for an adapter without the extension, and an answer outside the row's set", async () => {
+  it("refuses an adapter without the call and a card for an adapter without the extension, and reads an answer outside the row's set as unknown", async () => {
     const seen = vi.fn();
     const h = harness([{ name: "seen", hook: "pre-action", action: "createOrder", run: seen }]);
     const bare = { supplier: A, capabilities: h.a.capabilities };
@@ -2455,9 +2456,94 @@ describe("Create order through the engine [OBE-128]", () => {
     expect(seen).not.toHaveBeenCalled();
     expect(h.b.calls).toEqual([]);
     vi.spyOn(h.b.createOrder, "send").mockResolvedValueOnce({ outcome: "cancelled" } as never);
-    await expect(h.engine.createOrder(orderContext(), { supplier: B }, orderQuery(h.b))).rejects.toThrow(
-      "answered no createOrder outcome",
+    await expect(h.engine.createOrder(orderContext(), { supplier: B }, orderQuery(h.b))).resolves.toEqual({
+      outcome: "unknown",
+      error: expect.objectContaining({ code: "SUPPLIER_ERROR" }),
+      call: null,
+    });
+  });
+
+  /** The one event of a Create order read as `unknown`: the supplier, the failure and the error's name only. */
+  function expectUnknownEvent(
+    logger: ReturnType<typeof harness>["logger"],
+    failure: "threw" | "outside_row",
+    errorName: string | null,
+  ): void {
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      { source: B, failure, errorName },
+      CREATE_ORDER_UNKNOWN_EVENT,
     );
+    for (const other of [logger.warn, logger.info, logger.debug]) {
+      expect(other).not.toHaveBeenCalled();
+    }
+    const written = JSON.stringify(logger.error.mock.calls);
+    for (const word of [SECRET, TRAVELLER, "bkg_engine", "payload", "VXK7M2Q9", "4111"]) {
+      expect(written).not.toContain(word);
+    }
+  }
+
+  it("reads a throw of send after the pre-action point as unknown: a plain Error [OBE-218 AC1]", async () => {
+    const seen = vi.fn();
+    const h = harness([{ name: "seen", hook: "pre-action", action: "createOrder", run: seen }]);
+    const send = vi.spyOn(h.b.createOrder, "send").mockRejectedValueOnce(new Error(`${SECRET} 4111`));
+    const answer = await h.engine.createOrder(orderContext(), { supplier: B }, orderQuery(h.b));
+    expect(answer).toEqual({
+      outcome: "unknown",
+      error: expect.objectContaining({ code: "SUPPLIER_ERROR" }),
+      call: null,
+    });
+    expect(answer.outcome === "unknown" && answer.error.cause).toBeUndefined();
+    expect(JSON.stringify(answer)).not.toContain(SECRET);
+    expect(seen).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+    expectUnknownEvent(h.logger, "threw", "Error");
+  });
+
+  it("reads a throw of send after the pre-action point as unknown: an AppError [OBE-218 AC1]", async () => {
+    const seen = vi.fn();
+    const h = harness([{ name: "seen", hook: "pre-action", action: "createOrder", run: seen }]);
+    const thrown = new AppError("SUPPLIER_TIMEOUT", { message: SECRET });
+    vi.spyOn(h.b.createOrder, "send").mockRejectedValueOnce(thrown);
+    const answer = await h.engine.createOrder(orderContext(), { supplier: B }, orderQuery(h.b));
+    expect(answer).toEqual({
+      outcome: "unknown",
+      error: expect.objectContaining({ code: "SUPPLIER_ERROR" }),
+      call: null,
+    });
+    expect(answer.outcome === "unknown" && answer.error).not.toBe(thrown);
+    expect(seen).toHaveBeenCalledOnce();
+    expectUnknownEvent(h.logger, "threw", "AppError");
+  });
+
+  it("reads a throw of sendWithAirlineCard after the pre-action point as unknown, and logs no card [OBE-218 AC1]", async () => {
+    const seen = vi.fn();
+    const h = harness([{ name: "seen", hook: "pre-action", action: "createOrder", run: seen }]);
+    const withCard = vi.fn((..._args: unknown[]) => Promise.reject(new Error("card 4111111111111111")));
+    Object.assign(h.b.createOrder, { sendWithAirlineCard: withCard });
+    const card = Object.freeze({ brand: "VISA", number: "4111111111111111" });
+    const answer = await h.engine.createOrder(orderContext(), { supplier: B }, orderQuery(h.b), card);
+    expect(answer).toEqual({
+      outcome: "unknown",
+      error: expect.objectContaining({ code: "SUPPLIER_ERROR" }),
+      call: null,
+    });
+    expect(JSON.stringify(answer)).not.toContain("4111");
+    expect(seen).toHaveBeenCalledOnce();
+    expect(withCard).toHaveBeenCalledOnce();
+    expect(h.b.callsOf("createOrder.create")).toEqual([]);
+    expectUnknownEvent(h.logger, "threw", "Error");
+  });
+
+  it("logs an answer outside the row's set by its failure only, with no name and nothing of the answer [OBE-218 AC1]", async () => {
+    const seen = vi.fn();
+    const h = harness([{ name: "seen", hook: "pre-action", action: "createOrder", run: seen }]);
+    vi.spyOn(h.b.createOrder, "send").mockResolvedValueOnce({ outcome: "cancelled", order: SECRET } as never);
+    expect(await h.engine.createOrder(orderContext(), { supplier: B }, orderQuery(h.b))).toMatchObject({
+      outcome: "unknown",
+      call: null,
+    });
+    expect(seen).toHaveBeenCalledOnce();
+    expectUnknownEvent(h.logger, "outside_row", null);
   });
 
   it("hands the card to the adapter's extension alone, and runs the pre-action point before it", async () => {

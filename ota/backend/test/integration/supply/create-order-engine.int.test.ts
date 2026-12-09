@@ -20,6 +20,11 @@
 // stays pending without `reconcile_until`, so the CHECK `bookings_supplier_fence_ck` (tenant migration 0010) is never
 // hit and no reconciliation is queued, while the same write of a window on it fails on the CHECK; the Amadeus booking
 // gets its window and its job, as before.
+// 2026-12-08 (OBE-218; the owner's pick 2B): the fake source's booking goes to the staff's review at once: both
+// `manual_review` columns, the event `booking.reconcile_manual_review` after `booking.supplier_timeout`, and one neutral
+// staff alert (`notSearchableReason`). By the owner's decision (rulings T and G8) that case changes its expected values,
+// and the harness gains the staff recipients (a spy), the storefront's default locale and the booking's reference; the
+// Amadeus case stays equal.
 //
 // The platform rows (the tenant and its connection, the OTA's own credentials on the stub) are written in one setup
 // function, `seedPlatformRows`, with `setAmadeusConnection` of test/helpers, which writes through X-075's builders
@@ -43,7 +48,11 @@ import { BookingOrchestrator } from "../../../src/bookings/booking-orchestrator.
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { BookingsRepository } from "../../../src/bookings/bookings.repository";
 import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
-import { RECONCILE_WINDOW_MS } from "../../../src/bookings/reconcile.service";
+import {
+  notSearchableReason,
+  RECONCILE_MANUAL_REVIEW_EVENT,
+  RECONCILE_WINDOW_MS,
+} from "../../../src/bookings/reconcile.service";
 import { CheckoutRepository } from "../../../src/checkout/checkout.repository";
 import { newId } from "../../../src/common/ids";
 import { loadWorkerConfig } from "../../../src/config";
@@ -371,8 +380,11 @@ describe("Create order through the worker's engine, on the Amadeus stub [OBE-128
 // ---- The unknown outcome of a source without reconciliation --------------------------------------------------------
 
 /** A pending booking of `supplier` in tenant_alpha whose order was sent a minute ago; answers its id. */
-async function pendingBooking(supplier: string): Promise<{ readonly id: string; readonly startedAt: Date }> {
+async function pendingBooking(
+  supplier: string,
+): Promise<{ readonly id: string; readonly reference: string; readonly startedAt: Date }> {
   const id = newId("bkg");
+  const reference = newBookingReference();
   const startedAt = new Date(Date.now() - 60_000);
   const departure = new Date(Date.now() + 30 * 24 * 60 * 60_000);
   await tenantTx(tenantDb, SCHEMA, (trx) =>
@@ -381,7 +393,7 @@ async function pendingBooking(supplier: string): Promise<{ readonly id: string; 
       .values({
         id,
         environment: "test",
-        reference: newBookingReference(),
+        reference,
         status: "pending",
         ticketing_status: "pending",
         supplier,
@@ -397,7 +409,7 @@ async function pendingBooking(supplier: string): Promise<{ readonly id: string; 
       })
       .execute(),
   );
-  return { id, startedAt };
+  return { id, reference, startedAt };
 }
 
 /** The booking's state after the unknown outcome. */
@@ -405,7 +417,7 @@ async function bookingState(id: string) {
   return await tenantTx(tenantDb, SCHEMA, (trx) =>
     trx
       .selectFrom("bookings")
-      .select(["status", "reconcile_until", "issue_requested"])
+      .select(["status", "reconcile_until", "issue_requested", "reconcile_outcome", "ticketing_status"])
       .where("id", "=", id)
       .executeTakeFirstOrThrow(),
   );
@@ -422,6 +434,7 @@ function unknownOutcomeHarness() {
     Promise.resolve(),
   );
   const add = vi.fn(() => Promise.resolve());
+  const enqueue = vi.fn((_trx: unknown, _alert: Record<string, unknown>) => Promise.resolve());
   const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const guestAccess = {
     issue: vi.fn(() => Promise.resolve({})),
@@ -451,7 +464,7 @@ function unknownOutcomeHarness() {
     unreached, // amadeus
     unreached, // engine
     unreached, // gateway
-    unreached, // staffRecipients
+    { enqueue } as never, // staffRecipients: the review of a source the reconciliation does not look for (OBE-218)
     unreached, // paymentsQueue
     { add } as never,
     unreached, // reconcile
@@ -475,13 +488,13 @@ function unknownOutcomeHarness() {
         actor: { type: "guest", id: null },
         requestId: "req-obe128",
       },
-      { checkout: { id: newId("chk") } },
+      { checkout: { id: newId("chk") }, settings: { defaultLocale: "en" } },
       { booking: { id: bookingId } },
       "SUPPLIER_TIMEOUT",
       { repriced: undefined, issue: true },
       undefined,
     );
-  return { run, event, add, logger };
+  return { run, event, add, enqueue, logger };
 }
 
 describe("the unknown outcome of a source the reconciliation does not look for [OBE-128, the note of 2026-11-30]", () => {
@@ -502,11 +515,25 @@ describe("the unknown outcome of a source the reconciliation does not look for [
       status: "pending",
       reconcile_until: null,
       issue_requested: true,
+      reconcile_outcome: "manual_review",
+      ticketing_status: "manual_review",
     });
-    expect(h.event).toHaveBeenCalledOnce();
+    expect(h.event).toHaveBeenCalledTimes(2);
     expect(h.event.mock.calls[0]?.[2]).toMatchObject({
       type: "booking.supplier_timeout",
       data: { reason: "SUPPLIER_TIMEOUT", reconcileUntil: null },
+    });
+    expect(h.event.mock.calls[1]?.[2]).toMatchObject({
+      type: RECONCILE_MANUAL_REVIEW_EVENT,
+      statusFrom: "pending",
+      statusTo: "pending",
+      data: { reconcileOutcome: "manual_review", reason: "SUPPLIER_TIMEOUT" },
+    });
+    expect(h.enqueue).toHaveBeenCalledOnce();
+    expect(h.enqueue.mock.calls[0]?.[1]).toMatchObject({
+      templateKey: "staff.manual_review",
+      bookingId: booking.id,
+      data: { review: { reason: notSearchableReason(booking.reference) } },
     });
     expect(h.add).not.toHaveBeenCalled();
 

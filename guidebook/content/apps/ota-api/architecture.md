@@ -217,15 +217,20 @@ answers `created`, `rejected`, `not_sent` or `unknown`, each taking its path of 
 not classify a failure answers `unknown`; an unknown outcome of a source the reconciliation cannot search writes no
 `reconcile_until` and queues no job, and the booking still answers `504`). The airline card is the Amadeus adapter's own
 extension, and `repo:ota/backend/src/supply/adapters/amadeus/create-order-call.ts` is the only reader of the full card
-(OADR-0004 point 2). An error the engine throws (an unknown source, no Create order, a card without the extension, an
-answer outside the four outcomes) is `not_sent`, as the earlier `createFailureKind` answered for any error that is not
-an `AppError`. That reading, the names of the interface's Create order types and the engine's `orderPlacement` and
-`createOrder`, the two Amadeus files and the placement asked once before the claim are Proposed (lead), made after the
-owner's go for wave 81 and named in the wave's report, where the owner may change it. Two open points stay the owner's
-(OBE-128's note of 2026-12-08): an answer outside the four outcomes may come after the request left, so `unknown` may be
-the safer reading (OADR-0003 point 9); and a `pending` booking of a source other than Amadeus after an `unknown`
-outcome has no way out, since no reconcile job runs for it and the stale-claim adoption reads Amadeus bookings only.
-The proof is the stub's, `repo:ota/backend/test/integration/supply/create-order-engine.int.test.ts` (7 tests); the proof
+(OADR-0004 point 2). An error the engine throws before any request (an unknown source, no Create order, a card without
+the extension) is `not_sent`, as the earlier `createFailureKind` answered for any error that is not an `AppError`. That
+reading, the names of the interface's Create order types and the engine's `orderPlacement` and `createOrder`, the two
+Amadeus files and the placement asked once before the claim are Proposed (lead), made after the owner's go for wave 81
+and named in the wave's report, where the owner may change it. The owner settled OBE-128's two open points on
+2026-12-08, and OBE-218 builds them. 1B (OADR-0003 point 9): after the engine's pre-action point nothing throws; a throw
+of the adapter's send and an answer outside the four outcomes are `unknown` (one error line `supply.create_order_unknown`
+with the source and the error's name only), and the Amadeus adapter answers its own errors raised before the request
+left as `not_sent` with `500 INTERNAL_ERROR`. 2B (OADR-0003 point 5): an unknown outcome of a source the reconciliation
+cannot search goes to the staff's review at once, in the same transaction (`reconcile_outcome` and `ticketing_status`
+`manual_review`, the event `booking.reconcile_manual_review`, one neutral staff alert), with no migration; no source
+other than Amadeus creates orders before OBE-173 and OBE-198 are merged. The console's close-review settles such a booking:
+`not_booked` fails it, voids the authorisation and e-mails `booking.not_confirmed`, whose flights are read with the
+offer reader of the booking's own supplier (2026-12-09, the owner's word). The proof of the review is `repo:ota/backend/test/integration/supply/unknown-outcome-review.int.test.ts`. The proof is the stub's, `repo:ota/backend/test/integration/supply/create-order-engine.int.test.ts` (7 tests); the proof
 on the real Amadeus test environment has not run, since no office id for the test application was given and the backend
 books only with a connection's offices (ADR-0012).
 

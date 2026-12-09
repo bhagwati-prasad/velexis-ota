@@ -13,7 +13,7 @@
       "id": "pending",
       "label": "pending",
       "kind": "normal",
-      "detail": "Inserted by the claim (T1) with a new `reference` VX…; Flight Create Orders not answered yet, or since OBE-128 its outcome `unknown`. With `reconcile_until` set (only for a source the reconciliation searches, Amadeus today) the reconciler is looking for the order (max 15 min); `reconcile_outcome = manual_review` hands it to staff."
+      "detail": "Inserted by the claim (T1) with a new `reference` VX…; Flight Create Orders not answered yet, or since OBE-128 its outcome `unknown`. With `reconcile_until` set (only for a source the reconciliation searches, Amadeus today) the reconciler is looking for the order (max 15 min); `reconcile_outcome = manual_review` hands it to staff, and since OBE-218 an unknown outcome of another source sets it at once."
     },
     {
       "id": "confirmed",
@@ -43,7 +43,7 @@
       "id": "failed",
       "label": "failed",
       "kind": "error",
-      "detail": "The source refused the order (`rejected`; Amadeus: a 4xx), the request never reached the order (`not_sent`; since OBE-128 the adapter's outcomes through the engine, and also any error the engine throws), re-price higher (`409 PRICE_CHANGED`), reconciliation found nothing, or staff closed a review as not booked. `failure_code` public, `failure_message` console only."
+      "detail": "The source refused the order (`rejected`; Amadeus: a 4xx), the request never reached the order (`not_sent`; since OBE-128 the adapter's outcomes through the engine, and also any error the engine throws before the request; since OBE-218 a throw of the adapter's send is `unknown` instead), re-price higher (`409 PRICE_CHANGED`), reconciliation found nothing, or staff closed a review as not booked. `failure_code` public, `failure_message` console only."
     },
     {
       "id": "imported",

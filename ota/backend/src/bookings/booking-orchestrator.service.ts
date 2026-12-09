@@ -161,14 +161,16 @@
 //   - `created`: the neutral order the adapter read and redacted, recorded with the call's `supplier_requests` id;
 //   - `rejected`, `not_sent` and `unknown`: the paths of step 2 above, unchanged (OADR-0003 point 9), each with the
 //     adapter's error; an `unknown` answer that could not be read is `create_order_unreadable` as before, and an error
-//     the engine throws (a request that cannot be built, an unknown source) is `not_sent`, as a request that never left;
+//     the engine throws (a request that cannot be built, an unknown source) is `not_sent`, as a request that never left
+//     (since OBE-218 only errors before the send are thrown: see the note of 2026-12-08 below);
 //   - the engine's pre-action point may refuse the order, and a failing hook fails it closed: both answer `not_sent`.
 // The airline card is the Amadeus adapter's extension (`sendWithAirlineCard`): this file hands the SensitiveCard to the
 // engine and never reads it; the adapter alone builds the body with the card and the redacted copy for
 // `supplier_requests`. The unknown outcome of a source the reconciliation does not look for (RECONCILE_SUPPLIERS of
 // reconcile.service.ts: Amadeus alone) writes no `reconcile_until`, which the CHECK `bookings_supplier_fence_ck` refuses
 // on such a booking, and queues no `booking.reconcile`: the booking stays pending, nothing is voided, and its event
-// says it is not looked for automatically. Every API answer is unchanged. `createFailureKind` stays imported here only
+// says it is not looked for automatically (since OBE-218 it goes to the staff's review at once: the note of 2026-12-08
+// below). Every API answer is unchanged. `createFailureKind` stays imported here only
 // for its re-export. Proposed (lead), made after the owner's go for wave 81 and named in the wave's report, where the
 // owner may change it: the placement asked once before the claim, the offices read from the claimed booking, an error
 // the engine throws as `not_sent`, and the unknown outcome of a source without reconciliation (no window, no job, its
@@ -243,6 +245,33 @@
 // existing booking and its priced offer (so a caller who may not see the checkout keeps its `404`), the refusal's
 // message, the info line's name and fields, the unknown source's replay as the stored `504` marked `replayed`, and the
 // error line's name.
+// 2026-12-08 (OBE-218; the owner's picks 1B and 2B for OBE-128's two open points; OADR-0003 points 5 and 9 and their
+// notes of 2026-12-08): two changes to step 2's failures.
+//   - 1B: `SupplyEngine.createOrder` no longer throws after its pre-action point: a throw of the adapter's call and an
+//     answer outside the four outcomes come back as `unknown` (`502 SUPPLIER_ERROR`), which takes the unknown path
+//     here: `504 SUPPLIER_TIMEOUT`, the booking `pending` with its authorisation and its checkout locked, and no second
+//     order. The catch around `engine.createOrder` keeps `not_sent` for what still throws, all of it before the send:
+//     this file's query, an unknown source, an adapter without Create order and a card for an adapter without the
+//     extension. The Amadeus adapter answers its own errors that are not `AppError`s as `not_sent` with `500
+//     INTERNAL_ERROR`, so an Amadeus completion answers as before.
+//   - 2B: `unknownOutcome` hands the booking of a source outside RECONCILE_SUPPLIERS to the staff's review at once, in
+//     its transaction: `reconcile_outcome = manual_review` and `ticketing_status = manual_review` with
+//     `issue_requested` (no `reconcile_until` and no `ticketing_next_attempt_at`, so the CHECK
+//     `bookings_supplier_fence_ck` is never hit, and no job), the `booking.supplier_timeout` event as before, then the
+//     staff-only event RECONCILE_MANUAL_REVIEW_EVENT (`pending` to `pending`, `data` the review and the reason) and one
+//     neutral staff alert (`staff.manual_review`, kind NOT_SEARCHABLE_REVIEW, the text `notSearchableReason` of
+//     reconcile.service.ts, which names no supplier) in the storefront's default locale. It holds for every reason of
+//     `unknownOutcome` (an unknown Create order, `create_order_unreadable`, `record_failed`); Check payable's `unknown`
+//     is OBE-142's `notPayable`, which raises its own alert and does not pass here. Staff settle the booking with the
+//     console's close-review (OBE-099). An Amadeus booking keeps its window, its job and the review at the deadline.
+//     No migration: `bookings_reconcile_outcome_ck` allows `manual_review`, and the fence CHECK does not cover
+//     `reconcile_outcome`. The go-live gate (OADR-0003's note of 2026-12-08): no source other than Amadeus creates
+//     orders before OBE-173 and OBE-198 are merged.
+// Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it:
+// the alert's kind (the reconciliation's own `reconcile_manual_review`, one per booking), the review event's summary,
+// actor (the completion's caller, as its `booking.supplier_timeout`) and `data`, and the warning line
+// `bookings.source_not_read` when the booking's source cannot be told for the alert's locator (OBE-142's event, here
+// with the booking's id and the error's name only, never its message).
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -366,6 +395,8 @@ import {
   AIRLINE_CARD_NOT_TICKETED,
   CAPTURE_RETRY_DELAY_MS,
   mustCaptureOrder,
+  notSearchableReason,
+  RECONCILE_MANUAL_REVIEW_EVENT,
   RECONCILE_SUPPLIERS,
   RECONCILE_WINDOW_MS,
   reconcileJob,
@@ -460,6 +491,13 @@ export const NOT_PAYABLE_EVENT = "booking.order_not_payable";
  * dedupe key is `staff.manual_review:<bkg_…>:order_not_payable`.
  */
 export const NOT_PAYABLE = "order_not_payable";
+
+/**
+ * The staff alert's kind of an unknown outcome of a source the reconciliation does not look for (OBE-218; the file
+ * header): the kind of the reconciliation's own review alert, so its dedupe key is
+ * `staff.manual_review:<bkg_…>:reconcile_manual_review`, one per booking.
+ */
+export const NOT_SEARCHABLE_REVIEW = "reconcile_manual_review";
 
 /** The statuses of an airline-card payment that a completion may send the card for. */
 const AIRLINE_CARD_PAYABLE: ReadonlySet<string> = new Set(["requires_payment_method", "failed"]);
@@ -1401,8 +1439,9 @@ export class BookingOrchestrator {
         input.airline?.card,
       );
     } catch (error) {
-      // Nothing answered for the order (a request that cannot be built, an unknown source, a defect): not sent, as a
-      // request that never left (OADR-0003 point 9).
+      // Only what fails before the send still throws (OBE-218): this file's query, an unknown source, an adapter
+      // without Create order, a card for an adapter without the extension. Not sent, as a request that never left
+      // (OADR-0003 point 9). After the engine's pre-action point a throw or a stray answer is the engine's `unknown`.
       throw await this.afterCreateFailure(tenant, ctx, prepared, claim, "not_sent", error, sent);
     }
     if (created.outcome === "unknown" && created.unreadable === true) {
@@ -2167,7 +2206,9 @@ export class BookingOrchestrator {
    * order sent holds (an accepted re-price moves it and the checkout to the new priced offer, `issue_requested` is the
    * flag sent), and the first `booking.reconcile` is queued after the commit, 30 seconds later (the scan of
    * reconcile.processor.ts queues it all the same when Redis does not answer); answers `504 SUPPLIER_TIMEOUT`. Nothing
-   * is voided. A T that fails here is logged and the `504` stays the answer, as the booking is pending either way.
+   * is voided. A T that fails here is logged and the `504` stays the answer, as the booking is pending either way. A
+   * source outside RECONCILE_SUPPLIERS gets no window and no job but the staff's review at once (OBE-218,
+   * `notSearchableReview`).
    */
   private async unknownOutcome(
     tenant: RequestTenant,
@@ -2177,6 +2218,21 @@ export class BookingOrchestrator {
     sent: { readonly repriced: Repriced | undefined; readonly issue: boolean },
     cause?: unknown,
   ): Promise<AppError> {
+    // A source the reconciliation does not look for goes to the staff's review at once (OBE-218): the alert's locator
+    // is read outside the transaction, as the record step reads it.
+    let velexisSource = true;
+    if (!RECONCILE_SUPPLIERS.includes(claim.booking.supplier)) {
+      try {
+        velexisSource = await this.velexisSource(claim.booking);
+      } catch (error) {
+        // The alert's locator stays the neutral one of a Velexis source (record-locators.ts); the booking has none yet.
+        // The error's name only, never its message (OBE-218: no thrown message reaches a log line).
+        this.logger.warn(
+          { bookingId: claim.booking.id, errorName: error instanceof Error ? error.name : typeof error },
+          "bookings.source_not_read",
+        );
+      }
+    }
     let pending: BookingRow | undefined;
     try {
       pending = await this.tx.run(async (trx): Promise<BookingRow | undefined> => {
@@ -2192,12 +2248,15 @@ export class BookingOrchestrator {
         }
         const started = booking.createOrderStartedAt ?? now;
         // Only a source the reconciliation looks for gets its window and job (OBE-128): the CHECK
-        // `bookings_supplier_fence_ck` refuses `reconcile_until` on any other source's booking, which stays pending.
+        // `bookings_supplier_fence_ck` refuses `reconcile_until` on any other source's booking, which stays pending and
+        // goes to the staff's review at once (OBE-218): both `manual_review` columns, no `ticketing_next_attempt_at`.
         const until = RECONCILE_SUPPLIERS.includes(booking.supplier)
           ? new Date(started.getTime() + RECONCILE_WINDOW_MS)
           : null;
         await this.repository.updateBooking(trx, booking.id, {
-          ...(until === null ? {} : { reconcile_until: until }),
+          ...(until === null
+            ? { reconcile_outcome: "manual_review", ticketing_status: "manual_review" }
+            : { reconcile_until: until }),
           issue_requested: sent.issue,
           updated_at: now,
         });
@@ -2218,6 +2277,8 @@ export class BookingOrchestrator {
         if (until !== null) {
           const job = reconcileJob(tenant.tenantId, booking.id, "first");
           afterCommit(trx, () => this.enqueue(tenant, this.bookingsQueue, job.name, job.data, job.opts));
+        } else {
+          await this.notSearchableReview(trx, tenant, prepared, booking, reason, velexisSource, now);
         }
         return booking;
       });
@@ -2226,6 +2287,41 @@ export class BookingOrchestrator {
     }
     // The guest follows the pending booking with its token (bookings.getTicketingStatus) until it is decided.
     return supplierTimeout(claim.booking.id, cause, await this.guestTokenOf(pending));
+  }
+
+  /**
+   * The staff's review of an unknown outcome of a source the reconciliation does not look for (OBE-218; the owner's pick
+   * 2B; the file header), in `unknownOutcome`'s transaction after its `booking.supplier_timeout` event: the staff-only
+   * event RECONCILE_MANUAL_REVIEW_EVENT (`pending` to `pending`, with the reason) and one neutral staff alert
+   * (`staff.manual_review`, the text `notSearchableReason`, which names no supplier) in the storefront's default
+   * locale. Staff settle the booking with the console's close-review (console/review-closure.service.ts).
+   */
+  private async notSearchableReview(
+    trx: TenantTransaction,
+    tenant: RequestTenant,
+    prepared: Prepared,
+    booking: BookingRow,
+    reason: string,
+    velexisSource: boolean,
+    now: Date,
+  ): Promise<void> {
+    await this.recorder.event(trx, booking.id, {
+      type: RECONCILE_MANUAL_REVIEW_EVENT,
+      actor: eventActorOf(tenant.actor),
+      statusFrom: "pending",
+      statusTo: "pending",
+      summary:
+        `The order of booking ${booking.reference} was not confirmed, and its supply source cannot look for it ` +
+        "automatically; the payment authorisation is kept for the staff to decide.",
+      data: { reconcileOutcome: "manual_review", reason },
+      visibleToCustomer: false,
+      requestId: this.requestId(tenant),
+      now,
+    });
+    await this.staffAlert(trx, booking, velexisSource, NOT_SEARCHABLE_REVIEW, {
+      reason: notSearchableReason(booking.reference),
+      locale: prepared.settings.defaultLocale,
+    });
   }
 
   /**

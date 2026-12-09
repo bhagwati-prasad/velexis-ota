@@ -545,7 +545,7 @@ describe("the offers of a booking's priced offer, for the e-mail's flights", () 
       Promise.resolve({ supplier, response: amadeusFixtureBody("flight-offers-price") }),
   });
 
-  it("reads an Amadeus priced offer only, and refuses the fake supplier's [OBE-118 AC1]", async () => {
+  it("reads a priced offer with its own supplier's readers only, and refuses the fake supplier's [OBE-118 AC1]", async () => {
     const offers = await offersOfPricedOffer(
       {} as never,
       repositoryOf("amadeus"),
@@ -554,18 +554,15 @@ describe("the offers of a booking's priced offer, for the e-mail's flights", () 
     expect(offers.map((offer) => offer.supplierOfferRef)).toEqual(["2"]);
     await expect(
       offersOfPricedOffer({} as never, repositoryOf(FAKE_SUPPLIER), "pro_01JA4CE5H8K1M4P7R0T3V6Y9B2"),
-    ).rejects.toThrow('the data of the supplier "fake" is not read as Amadeus data');
+    ).rejects.toThrow('no priced-offer reader reads the supplier "fake"');
     expect(await offersOfPricedOffer({} as never, repositoryOf(FAKE_SUPPLIER), null)).toEqual([]);
   });
 
-  it("reads the stored answer with the priced-offer reader of the priced offer's supplier [OBE-119 AC1]", async () => {
+  it("looks up the priced-offer reader of the priced offer's supplier, and refuses one without an offer reader [OBE-119 AC1]", async () => {
     lookUp.asked.length = 0;
-    const offers = await offersOfPricedOffer(
-      {} as never,
-      repositoryOf("other"),
-      "pro_01JA4CE5H8K1M4P7R0T3V6Y9B2",
-    );
-    expect(offers.map((offer) => offer.supplierOfferRef)).toEqual(["2"]);
+    await expect(
+      offersOfPricedOffer({} as never, repositoryOf("other"), "pro_01JA4CE5H8K1M4P7R0T3V6Y9B2"),
+    ).rejects.toThrow('no offer reader reads the supplier "other"');
     expect(lookUp.asked).toEqual(["other"]);
   });
 });

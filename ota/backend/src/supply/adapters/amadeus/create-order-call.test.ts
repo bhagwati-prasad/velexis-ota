@@ -2,10 +2,12 @@
 // placement of the claim (the tenant's connection and offices, as the orchestrator resolved them), the request of
 // before the engine (the builder's body, the call's ids and the booking's), each of the four outcomes (`created` with
 // the neutral order and the call record, `rejected`, `not_sent` and `unknown` of `createFailureKind`, an unreadable
-// answer `unknown`), a defect thrown, and the airline card: the Amadeus-only extension that alone reads the full card,
-// whose copy for `supplier_requests` keeps the brand and the last 4 digits. The tests of the two airline-card bodies
-// moved here unchanged from bookings/booking-orchestrator.service.test.ts with the functions they prove. Like every
-// adapter unit test it may read business modules (X-060 step 2): the payments' SensitiveCard is the card it is given.
+// answer `unknown`), a defect (`not_sent` with `INTERNAL_ERROR` since OBE-218, which changed the expected values of two
+// tests by the owner's decision of 2026-12-08: the call never throws after the engine's hook), and the airline card:
+// the Amadeus-only extension that alone reads the full card, whose copy for `supplier_requests` keeps the brand and the
+// last 4 digits. The tests of the two airline-card bodies moved here unchanged from
+// bookings/booking-orchestrator.service.test.ts with the functions they prove. Like every adapter unit test it may read
+// business modules (X-060 step 2): the payments' SensitiveCard is the card it is given.
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -239,16 +241,36 @@ describe("the Amadeus Create order call [OBE-128]", () => {
     const defect = new TypeError("not an AppError");
     const { call } = harness(() => Promise.reject(defect));
 
-    await expect(call.send(CONTEXT, query())).rejects.toBe(defect);
+    await expect(call.send(CONTEXT, query())).resolves.toEqual({
+      outcome: "not_sent",
+      error: expect.objectContaining({ code: "INTERNAL_ERROR" }),
+      call: null,
+    });
   });
 
   it("refuses, before any call, a booking without both offices or a reference that is not a booking reference", async () => {
     const { call, createFlightOrders } = harness(() => Promise.reject(new Error("unreached")));
 
-    await expect(call.send(CONTEXT, query({ ownerOfficeId: null }))).rejects.toBeInstanceOf(TypeError);
-    await expect(call.send(CONTEXT, query({ queuingOfficeId: null }))).rejects.toBeInstanceOf(TypeError);
-    await expect(call.send(CONTEXT, query({ reference: "ABC123" }))).rejects.toBeInstanceOf(TypeError);
-    await expect(call.send(CONTEXT, query({ offers: [] }))).rejects.toBeInstanceOf(TypeError);
+    await expect(call.send(CONTEXT, query({ ownerOfficeId: null }))).resolves.toEqual({
+      outcome: "not_sent",
+      error: expect.objectContaining({ code: "INTERNAL_ERROR" }),
+      call: null,
+    });
+    await expect(call.send(CONTEXT, query({ queuingOfficeId: null }))).resolves.toEqual({
+      outcome: "not_sent",
+      error: expect.objectContaining({ code: "INTERNAL_ERROR" }),
+      call: null,
+    });
+    await expect(call.send(CONTEXT, query({ reference: "ABC123" }))).resolves.toEqual({
+      outcome: "not_sent",
+      error: expect.objectContaining({ code: "INTERNAL_ERROR" }),
+      call: null,
+    });
+    await expect(call.send(CONTEXT, query({ offers: [] }))).resolves.toEqual({
+      outcome: "not_sent",
+      error: expect.objectContaining({ code: "INTERNAL_ERROR" }),
+      call: null,
+    });
     expect(createFlightOrders).not.toHaveBeenCalled();
   });
 });
@@ -302,6 +324,45 @@ describe("the airline card of the Amadeus Create order call [OBE-128 step 6]", (
       error: declined,
       call: null,
     });
+  });
+});
+
+describe("the Amadeus Create order call never throws after the engine's hook [OBE-218]", () => {
+  it("answers not_sent with INTERNAL_ERROR for a defect of the airline card's order, naming nothing of it [OBE-218 AC2]", async () => {
+    const defect = new TypeError(`card ${TEST_PAN} 123 2098`);
+    const { call, createFlightOrders } = harness(() => Promise.reject(defect));
+
+    const answer = await call.sendWithAirlineCard(CONTEXT, query({ issue: true }), card());
+
+    expect(answer).toEqual({
+      outcome: "not_sent",
+      error: expect.objectContaining({ code: "INTERNAL_ERROR" }),
+      call: null,
+    });
+    expect(answer.outcome === "not_sent" && answer.error.cause).toBeUndefined();
+    expect(createFlightOrders).toHaveBeenCalledOnce();
+    const answered = JSON.stringify(answer);
+    for (const value of [TEST_PAN, "2098", "card "]) {
+      expect(answered).not.toContain(value);
+    }
+  });
+
+  it("answers not_sent with INTERNAL_ERROR, before any call, for an airline-card booking without both offices or a card that cannot be read [OBE-218 AC2]", async () => {
+    const { call, createFlightOrders } = harness(() => Promise.reject(new Error("unreached")));
+    const discarded = card();
+    discarded.discard();
+
+    for (const [q, sensitive] of [
+      [query({ ownerOfficeId: null }), card()],
+      [query({ issue: true }), discarded],
+    ] as const) {
+      expect(await call.sendWithAirlineCard(CONTEXT, q, sensitive)).toEqual({
+        outcome: "not_sent",
+        error: expect.objectContaining({ code: "INTERNAL_ERROR" }),
+        call: null,
+      });
+    }
+    expect(createFlightOrders).not.toHaveBeenCalled();
   });
 });
 

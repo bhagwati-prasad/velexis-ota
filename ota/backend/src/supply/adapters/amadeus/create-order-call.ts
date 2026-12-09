@@ -15,8 +15,16 @@
 //     order office and no signal, as the orchestrator sent it.
 //   - A client error (an `AppError`: the connection, the token, the buckets, Amadeus's answer) is classified by
 //     `createFailureKind` (order-failures.ts), unchanged (OADR-0003 point 9): `rejected`, `not_sent` or `unknown`, each
-//     with that error as the public error and no call record. Any other error of the client is a defect and is thrown,
-//     as the other calls of the folder throw it.
+//     with that error as the public error and no call record. 2026-12-08 (OBE-218; the owner's pick 1B for OBE-128's
+//     open point (1)): `send` and `sendWithAirlineCard` wrap their whole body, the request's build, the offer ids, the
+//     redacted copy and the client's call, so the call never throws once the engine's pre-action point let it through
+//     (the engine reads such a throw as `unknown`). Any error that is not an `AppError` (the builder's `TypeError`, a
+//     card that cannot be read, the client's own checks) was raised before the request left: `not_sent`, as
+//     `createFailureKind` classes it, with the public error `500 INTERNAL_ERROR`, which neither carries nor names the
+//     error, so no card value or payload of its message reaches the outcome, a log line or a stored row. The booking's
+//     answer, failure code and kept authorisation are those of before, when the error was thrown. Proposed (lead),
+//     made after the owner's go for wave 82 and named in the wave's report, where the owner may change it: the public
+//     error `INTERNAL_ERROR` and no cause on it.
 //   - An answer is read with `readCreatedOrder` and redacted with `neutralOrderOf` (order-reader.ts): `created` with
 //     the neutral order and the call record of the request. An answer that cannot be read is `unknown` with
 //     `unreadable` (the order exists, but cannot be recorded: it is found again like a lost answer, OBE-043), and so is
@@ -135,13 +143,13 @@ export class AmadeusCreateOrderCall implements CreateOrderCall {
 
   /** Flight Create Orders of the claimed booking, its failure classified by `createFailureKind`. */
   async send(context: CreateOrderContext, query: CreateOrderQuery): Promise<CreateOrderCallResult> {
-    const request = createOrderRequestOf(query);
-    return await this.created(() =>
-      this.client.createFlightOrders(callContextOf(context), {
+    return await this.created(() => {
+      const request = createOrderRequestOf(query);
+      return this.client.createFlightOrders(callContextOf(context), {
         body: request.body as unknown as CreateOrdersInput["body"],
         query: request.query,
-      }),
-    );
+      });
+    });
   }
 
   /**
@@ -153,29 +161,34 @@ export class AmadeusCreateOrderCall implements CreateOrderCall {
     query: CreateOrderQuery,
     card: AirlineOrderCard,
   ): Promise<CreateOrderCallResult> {
-    const request = createOrderRequestOf(query);
-    const offerIds = amadeusOfferIdsOf(query.offers.map((offer) => offer.payload));
-    const redactedRequest = redactedAirlineCardOrderBody(request.body, card, offerIds);
-    return await this.created(() =>
-      this.client.createFlightOrders(
+    return await this.created(() => {
+      const request = createOrderRequestOf(query);
+      const offerIds = amadeusOfferIdsOf(query.offers.map((offer) => offer.payload));
+      const redactedRequest = redactedAirlineCardOrderBody(request.body, card, offerIds);
+      return this.client.createFlightOrders(
         callContextOf(context),
         {
           body: airlineCardOrderBody(request.body, card, offerIds) as unknown as CreateOrdersInput["body"],
           query: request.query,
         },
         { redactedRequest },
-      ),
-    );
+      );
+    });
   }
 
-  /** The outcome of one Flight Create Orders (see the file header). */
+  /**
+   * The outcome of one Flight Create Orders (see the file header). `send` is the whole of the call: the request's
+   * build and the client's call, so nothing it throws leaves this method (OBE-218).
+   */
   private async created(send: () => Promise<AmadeusResponse<unknown>>): Promise<CreateOrderCallResult> {
     let reply: AmadeusResponse<unknown>;
     try {
       reply = await send();
     } catch (error) {
       if (!isAppError(error)) {
-        throw error;
+        // A defect of this process, raised before the request left (`createFailureKind`: `not_sent`). Its message may
+        // hold a payload or a card value, so the outcome's error neither carries nor names it.
+        return { outcome: "not_sent", error: new AppError("INTERNAL_ERROR"), call: null };
       }
       return { outcome: createFailureKind(error), error, call: null };
     }

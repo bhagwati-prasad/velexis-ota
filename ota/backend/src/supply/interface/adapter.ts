@@ -159,6 +159,13 @@
 // `CheckPayableCallResult` with a call record that may be `null` on every outcome, and the member `checkPayable`,
 // required.
 //
+// 2026-12-08 (OBE-218; the owner's pick 1B for OBE-128's open point (1); OADR-0003 point 9): Create order's `send`,
+// and a source's airline-card extension, never throw once the engine's pre-action point let the order through, since
+// the order may have left. The engine reads a throw of the call, and an answer outside the four outcomes, as `unknown`
+// (`502 SUPPLIER_ERROR`, no call record), so the booking stays pending with its authorisation and no second order is
+// sent; an adapter that can prove its own error was raised before the request left answers `not_sent` itself (for
+// example with `500 INTERNAL_ERROR` for an error that is not an `AppError`).
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -662,7 +669,10 @@ export interface CreateOrderCall {
    * source that cannot serve the tenant (`424 SUPPLIER_NOT_CONFIGURED`, `503`), as its calls would.
    */
   placement(context: SupplyCallContext): Promise<OrderPlacement>;
-  /** Sends the order once; the caller never sends it again for the same booking. */
+  /**
+   * Sends the order once; the caller never sends it again for the same booking. It never throws: the engine reads a
+   * throw as `unknown` (OBE-218).
+   */
   send(context: CreateOrderContext, query: CreateOrderQuery): Promise<CreateOrderCallResult>;
 }
 

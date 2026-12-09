@@ -257,8 +257,9 @@
 //     closing's error and no call, so nothing is sent and the caller keeps today's `not_sent` path. The hook sees the
 //     offers by their supplier offer reference, the travellers by their ids, the booking reference and the issue flag:
 //     no payload, no personal data, no card. Then the adapter's `send` answers one of the row's outcomes (`created`,
-//     `rejected`, `not_sent`, `unknown`), as the adapter classifies its own failures; an answer outside them is a plain
-//     `Error`. An adapter that classifies nothing answers `unknown`, which keeps the booking pending.
+//     `rejected`, `not_sent`, `unknown`), as the adapter classifies its own failures; an answer outside them, and since
+//     OBE-218 a throw of the call, is `unknown` (see the note of 2026-12-08 below). An adapter that classifies nothing
+//     answers `unknown`, which keeps the booking pending.
 //   - The airline card stays outside the common interface: `createOrder` takes it, opaque (`OrderAirlineCard`), and
 //     hands it to the adapter's extension `sendWithAirlineCard` (`AirlineCardOrderExtension`), the only code that reads
 //     it; an adapter without the extension is refused with a plain `Error` before any hook or call.
@@ -268,6 +269,17 @@
 // the methods `orderPlacement` and `createOrder`, `OrderAirlineCard` and `AirlineCardOrderExtension`, the hook's view of
 // the request, no hook point for the placement, the plain `Error` for a card without the extension, and no deadline of
 // the engine's own.
+// 2026-12-08 (OBE-218; the owner's pick 1B for OBE-128's open point (1); OADR-0003 point 9 and its note of 2026-12-08):
+// once the pre-action point has let the order through, it may have left, and "only an answer that proves the order was
+// not created may fail the booking". So a throw of the adapter's `send` or `sendWithAirlineCard` (a plain `Error` or an
+// `AppError` alike) and an answer outside the four outcomes no longer throw: `createOrder` answers `unknown` with the
+// public error `502 SUPPLIER_ERROR` (no cause) and no call record, which keeps the booking pending with its
+// authorisation. It writes one error event CREATE_ORDER_UNKNOWN_EVENT with the source's supplier, whether the call threw
+// or answered outside the row, and the error's name, never its message, the answer or the query, which may hold a
+// payload or card data. What happens before the send still throws, so its caller still reads it as `not_sent`: an
+// unknown source or an adapter without Create order (`createOrderCallOf`), a card for an adapter without the extension,
+// and the guard of a closed outcome. Proposed (lead), made after the owner's go for wave 82 and named in the wave's
+// report, where the owner may change it: the event's name and its fields.
 //
 // Request ticketing through the engine (OBE-132; plan §4.1, the row "Request ticketing", and §4.9, steps 7 and 8, plan
 // key E3-09): Request ticketing joined the adapter interface (`requestTicketing`), and `requestTicketing` here runs it
@@ -426,6 +438,20 @@ export const HOOK_FAILED_EVENT = "supply.hook_failed";
 
 /** Why a hook failed: it threw, or it answered a result outside its row. */
 export type HookFailure = "threw" | "outside_row";
+
+/**
+ * The error log event of a Create order whose adapter call threw, or answered outside Create order's outcomes, after
+ * the pre-action point (OBE-218; see the file header): the engine answers `unknown`.
+ */
+export const CREATE_ORDER_UNKNOWN_EVENT = "supply.create_order_unknown";
+
+/** Why the engine read a Create order as `unknown`: the adapter's call threw, or answered outside the outcomes. */
+export type CreateOrderUnknownFailure = "threw" | "outside_row";
+
+/** The name of a thrown value, never its message: the class's name, or the value's type for a thrown non-error. */
+function errorNameOf(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
+}
 
 /** The warning log event of a dropped notification (OBE-139; see the file header). */
 export const NOTIFICATION_DROPPED_EVENT = "supply.notification_dropped";
@@ -1472,8 +1498,9 @@ export class SupplyEngine {
   /**
    * Create order (OBE-128): the source of the booking's row, the action's pre-action point, which may refuse it, and
    * the adapter's `send`, or its airline-card extension with `card` (see the file header). A refusal or a failing hook
-   * closes it `not_sent` with no call. A plain `Error` for an adapter without the call, a card for an adapter without
-   * the extension (both before any hook or call), or an answer outside Create order's outcomes.
+   * closes it `not_sent` with no call. A plain `Error` for an adapter without the call or a card for an adapter without
+   * the extension (both before any hook or call). After the pre-action point nothing throws (OBE-218): a throw of the
+   * call or an answer outside Create order's outcomes is `unknown` (`createOrderUnknown`).
    */
   async createOrder(
     context: CreateOrderContext,
@@ -1498,16 +1525,42 @@ export class SupplyEngine {
       }
       return { outcome, error: closing.error, call: null };
     }
-    const answer =
-      card === undefined || withCard === undefined
-        ? await createOrder.send(context, query)
-        : await withCard.call(createOrder, context, query, card);
-    if (!isOutcomeOf(action, answer?.outcome)) {
-      throw new Error(
-        `The create order call of ${JSON.stringify(source.supplier)} answered no createOrder outcome`,
-      );
+    // After the pre-action point the order may have left (OBE-218, the owner's pick 1B; OADR-0003 point 9): a throw of
+    // the adapter's call and an answer outside the four outcomes prove nothing, so they are `unknown`, never a throw.
+    let answer: CreateOrderCallResult;
+    try {
+      answer =
+        card === undefined || withCard === undefined
+          ? await createOrder.send(context, query)
+          : await withCard.call(createOrder, context, query, card);
+    } catch (error) {
+      return this.createOrderUnknown(source, "threw", error);
+    }
+    if (!isOutcomeOf(action, (answer as Partial<CreateOrderCallResult> | null | undefined)?.outcome)) {
+      return this.createOrderUnknown(source, "outside_row");
     }
     return answer;
+  }
+
+  /**
+   * The `unknown` answer of a Create order whose call threw or answered outside its outcomes (OBE-218; see the file
+   * header): `502 SUPPLIER_ERROR` with no cause and no call record, and one error event CREATE_ORDER_UNKNOWN_EVENT with
+   * the source's supplier and the error's name only, never its message, the answer or the query.
+   */
+  private createOrderUnknown(
+    source: HookSource,
+    failure: CreateOrderUnknownFailure,
+    error?: unknown,
+  ): CreateOrderCallResult {
+    this.logger.error(
+      {
+        source: source.supplier,
+        failure,
+        errorName: failure === "threw" ? errorNameOf(error) : null,
+      },
+      CREATE_ORDER_UNKNOWN_EVENT,
+    );
+    return { outcome: "unknown", error: new AppError("SUPPLIER_ERROR"), call: null };
   }
 
   /** The source of the row and its adapter's Create order call; a plain `Error` for an adapter without it. */

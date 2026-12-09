@@ -165,7 +165,7 @@ import { Money } from "../pricing/pricing.types";
 import type { ParsedOffer } from "../shopping/offers.mapper";
 import { SupplyEngine } from "../supply/engine";
 import type { FindOrderCallResult, FindOrderContext, FindOrderGap, NeutralOrder } from "../supply/interface";
-import { AMADEUS_SUPPLIER, amadeusOfferReader, pricedOfferReaderOf } from "../supply/readers";
+import { AMADEUS_SUPPLIER, offerReaderOf, pricedOfferReaderOf } from "../supply/readers";
 import { REGISTERED_SUPPLIERS } from "../supply/registry/supply-registry";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
 import { PlatformCache } from "../tenancy/platform-cache";
@@ -209,7 +209,9 @@ export const RECONCILE_ADOPTED_EVENT = "booking.reconcile_adopted";
 
 /**
  * The event of a booking whose search was still incomplete at `reconcile_until` (`booking_events.type`, staff only):
- * `reconcile_outcome = manual_review`, the staff decide.
+ * `reconcile_outcome = manual_review`, the staff decide. 2026-12-08 (OBE-218; the owner's pick 2B): it also marks an
+ * unknown outcome of Create order for a source the reconciliation cannot search (outside RECONCILE_SUPPLIERS), which
+ * checkout.complete hands to the staff's review at once (bookings/booking-orchestrator.service.ts, `unknownOutcome`).
  */
 export const RECONCILE_MANUAL_REVIEW_EVENT = "booking.reconcile_manual_review";
 
@@ -301,7 +303,8 @@ export const unknownSourceAlertReason = (reference: string): string =>
  * The text of the staff alert of a booking whose supply source cannot look for an order (`not_searchable`, plan
  * §4.10; OBE-135): neutral, it names no supplier, and says what staff can do. Proposed (lead), made after the owner's
  * go for wave 77 and named in the wave's report, where the owner may change it: this text. 2026-12-01: accepted with
- * the owner's go for wave 78.
+ * the owner's go for wave 78. 2026-12-08 (OBE-218; the owner's pick 2B): its second user is checkout.complete's unknown
+ * outcome of a source outside RECONCILE_SUPPLIERS, which goes to the staff's review at once with this text.
  */
 export const notSearchableReason = (reference: string): string =>
   `The order of booking ${reference} was not confirmed, and its supply source cannot look for it automatically. ` +
@@ -1198,10 +1201,12 @@ async function queueNotConfirmedEmail(
 }
 
 /**
- * The Amadeus offers of a priced offer, for the e-mail's flights; none when they cannot be read. The Amadeus reader
- * reads them behind its guard, which checks the priced offer's supplier: another supplier's priced offer is an
- * internal error, never read as Amadeus data (OBE-118). The stored answer is read by the priced-offer reader of the
- * priced offer's supplier (OBE-119).
+ * The offers of a priced offer, for the e-mail's flights; none when they cannot be read. The stored answer is read by
+ * the priced-offer reader of the priced offer's supplier (OBE-119), and its offers by the offer reader of the same
+ * supplier: a supplier without a reader is an internal error, never read with another reader (OBE-118). 2026-12-09
+ * (OBE-218, the owner's word "Extend Files, merge now"): the offers were read with the Amadeus reader alone, whose
+ * guard refused another supplier's priced offer, so the console's `not_booked` of a booking of another source
+ * answered `500`; they are now read with the booking supplier's own offer reader.
  */
 export async function offersOfPricedOffer(
   trx: TenantTransaction,
@@ -1215,8 +1220,9 @@ export async function offersOfPricedOffer(
   if (priced === undefined) {
     return [];
   }
-  const reader = amadeusOfferReader(priced.supplier);
-  return pricedOfferReaderOf(priced.supplier)
+  const pricedReader = pricedOfferReaderOf(priced.supplier);
+  const reader = offerReaderOf(priced.supplier);
+  return pricedReader
     .readPricingReply(priced.response)
     .flightOffers.flatMap((offer) => reader.readOffer(offer) ?? []);
 }

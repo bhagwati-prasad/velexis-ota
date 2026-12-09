@@ -34,6 +34,14 @@
 // before the claim, the placement and any supplier call, and the card reaches no log line; the Amadeus source and a fake
 // scripted to take the card go on. The replay of a booking whose supplier no adapter serves answers the stored `504`
 // and logs its id at error level, without reading the booking's children.
+// 2026-12-08 (OBE-218; the owner's picks 1B and 2B): the engine reads a throw of the source's Create order after its
+// hook as `unknown`, which takes the unknown path (`504`, pending, nothing voided); and an unknown outcome of a source
+// the reconciliation does not look for (the fake) goes to the staff's review at once: both `manual_review` columns, the
+// event `booking.reconcile_manual_review` after `booking.supplier_timeout`, and one neutral staff alert. By the owner's
+// decision (rulings T and G8) the case of `unknown` with the fake source changes its expected values (and is given the
+// staff recipients, a spy, to see the alert); the other unknown-path cases keep the harness's unreached recipients and
+// their assertions, so their alert is refused inside the transaction, which the orchestrator logs and the `504` answers
+// all the same. The unknown source's case (not sent) stays equal.
 import { redactPayload } from "@velexis/logger";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
@@ -57,6 +65,7 @@ import {
   CAPTURE_RETRY_DELAY_MS,
   NOT_PAYABLE,
   NOT_PAYABLE_EVENT,
+  NOT_SEARCHABLE_REVIEW,
   confirmedOffersOf,
   createFailureKind,
   isAirlineCard,
@@ -69,6 +78,7 @@ import {
   supplierWarnings,
 } from "./booking-orchestrator.service";
 import { buildIssueRequest } from "./order-request.builder";
+import { notSearchableReason, RECONCILE_MANUAL_REVIEW_EVENT } from "./reconcile.service";
 import { TICKETING_ACCEPTED_EVENT } from "./ticketing.service";
 import type { RequestTenant } from "../tenancy/tenant-context";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
@@ -1319,7 +1329,8 @@ describe("Create order through the engine, with the fake source (OBE-128)", () =
   });
 
   it("keeps the booking pending and voids nothing for unknown; a source the reconciliation does not look for gets no reconcile_until (bookings_supplier_fence_ck) [OBE-128 AC]", async () => {
-    const h = createOrderHarness([{ outcome: "unknown" }]);
+    const enqueue = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const h = createOrderHarness([{ outcome: "unknown" }], { staffRecipients: { enqueue } });
     const answer = await h.run();
 
     expect(answer).toMatchObject({
@@ -1333,13 +1344,32 @@ describe("Create order through the engine, with the fake source (OBE-128)", () =
     expect(h.updateBooking).toHaveBeenCalledOnce();
     const [, , values] = h.updateBooking.mock.calls[0] ?? [];
     expect(values).not.toHaveProperty("reconcile_until");
-    expect(values).toMatchObject({ issue_requested: false });
-    expect(h.event).toHaveBeenCalledOnce();
+    expect(values).toMatchObject({
+      issue_requested: false,
+      reconcile_outcome: "manual_review",
+      ticketing_status: "manual_review",
+    });
+    expect(h.event).toHaveBeenCalledTimes(2);
     expect(h.event.mock.calls[0]?.[2]).toMatchObject({
       type: "booking.supplier_timeout",
       statusTo: "pending",
       data: { reason: "SUPPLIER_TIMEOUT", reconcileUntil: null },
     });
+    expect(h.event.mock.calls[1]?.[2]).toMatchObject({
+      type: RECONCILE_MANUAL_REVIEW_EVENT,
+      statusFrom: "pending",
+      statusTo: "pending",
+      visibleToCustomer: false,
+      data: { reconcileOutcome: "manual_review", reason: "SUPPLIER_TIMEOUT" },
+    });
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({
+        templateKey: "staff.manual_review",
+        dedupeKey: `staff.manual_review:${h.booking.id}:${NOT_SEARCHABLE_REVIEW}`,
+        data: expect.objectContaining({ review: { reason: notSearchableReason("VXK7M2Q9") } }),
+      }),
+    );
     // No reconciliation job: the fake source is not one the reconciliation looks for.
     expect(h.bookingsQueue.add).not.toHaveBeenCalled();
     expect(h.logger.error).not.toHaveBeenCalledWith(expect.anything(), "bookings.reconcile_not_scheduled");
@@ -1370,6 +1400,85 @@ describe("Create order through the engine, with the fake source (OBE-128)", () =
     expect(h.gatewayVoid).not.toHaveBeenCalled();
     expect(h.failBooking).not.toHaveBeenCalled();
     expect(h.updateBooking.mock.calls[0]?.[2]).not.toHaveProperty("reconcile_until");
+  });
+
+  it("hands the booking to the staff's review when the source's call throws after the hook: the engine's unknown, 504, nothing voided [OBE-218 AC1 AC3]", async () => {
+    const enqueue = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const h = createOrderHarness([], { staffRecipients: { enqueue } });
+    const send = vi
+      .spyOn(h.fake.createOrder, "send")
+      .mockRejectedValueOnce(new TypeError("payload VXK7M2Q9 4111111111111111"));
+
+    const answer = await h.run();
+
+    expect(answer).toMatchObject({
+      code: "SUPPLIER_TIMEOUT",
+      status: 504,
+      details: { bookingId: h.booking.id },
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(h.failBooking).not.toHaveBeenCalled();
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.record).not.toHaveBeenCalled();
+    expect(h.bookingsQueue.add).not.toHaveBeenCalled();
+    expect(h.updateBooking).toHaveBeenCalledOnce();
+    const [, , values] = h.updateBooking.mock.calls[0] ?? [];
+    expect(values).toEqual({
+      reconcile_outcome: "manual_review",
+      ticketing_status: "manual_review",
+      issue_requested: false,
+      updated_at: expect.any(Date),
+    });
+    expect(h.event.mock.calls.map(([, , event]) => event?.["type"])).toEqual([
+      "booking.supplier_timeout",
+      RECONCILE_MANUAL_REVIEW_EVENT,
+    ]);
+    expect(h.event.mock.calls[1]?.[2]).toMatchObject({
+      data: { reconcileOutcome: "manual_review", reason: "SUPPLIER_ERROR" },
+    });
+    expect(enqueue).toHaveBeenCalledOnce();
+    const [, alert] = enqueue.mock.calls[0] ?? [];
+    expect(alert).toMatchObject({
+      templateKey: "staff.manual_review",
+      locale: "en",
+      bookingId: h.booking.id,
+      data: { review: { reason: notSearchableReason("VXK7M2Q9") } },
+    });
+    expect(JSON.stringify(alert)).not.toMatch(/fake/i);
+    expect(h.logger.warn).toHaveBeenCalledWith(
+      { bookingId: h.booking.id, code: "SUPPLIER_ERROR", outcome: "unknown" },
+      "bookings.create_order_timeout",
+    );
+    const logged = JSON.stringify([h.logger.warn.mock.calls, h.logger.error.mock.calls]);
+    for (const word of ["payload", "4111111111111111", "TypeError"]) {
+      expect(logged).not.toContain(word);
+    }
+  });
+
+  it("logs the error's name only when the review's alert cannot tell the booking's source [OBE-218 AC6]", async () => {
+    const enqueue = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const h = createOrderHarness([{ outcome: "unknown" }], { staffRecipients: { enqueue } });
+    vi.spyOn(h.internals, "velexisSource").mockRejectedValueOnce(
+      new RangeError("platform read payload 4111111111111111"),
+    );
+
+    const answer = await h.run();
+
+    // The 504 of a pending booking either way (the alert's locator is then read in the transaction, which this
+    // harness does not hold: unknownOutcome's own catch logs it, and the 504 stays the answer).
+    expect(answer).toMatchObject({
+      code: "SUPPLIER_TIMEOUT",
+      status: 504,
+      details: { bookingId: h.booking.id },
+    });
+    expect(h.logger.warn).toHaveBeenCalledWith(
+      { bookingId: h.booking.id, errorName: "RangeError" },
+      "bookings.source_not_read",
+    );
+    const logged = JSON.stringify([h.logger.warn.mock.calls, h.logger.error.mock.calls]);
+    for (const word of ["payload", "4111111111111111", "platform read"]) {
+      expect(logged).not.toContain(word);
+    }
   });
 
   it("fails the booking unsent when the engine throws: an unknown source never reaches a supplier", async () => {
