@@ -255,6 +255,19 @@ and the void of its hold are OBE-170's; until then the three refusals take the p
 stub's, `repo:ota/backend/test/integration/supply/check-payable.int.test.ts`. These readings and names are Proposed
 (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it.
 
+Since OBE-129 the other completion entries dispatch by the source too. A [[supply-source]]'s capability declaration has
+an eighth row, `paymentMethods` (`collected`, a payment the OTA collects through its provider, and `airlineCard`, the
+card paid to the airline), after the card-fee quote: the Amadeus adapter declares both, the fake source the collected
+payment only. checkout.completeWithAirlineCard reads the source of the checkout's priced offer and its declaration in
+step 0, before the claim and any supplier call, and a source without the [[airline-card]] answers `403
+FEATURE_DISABLED` with `details.feature = "airlineCard"`, the answer of the method switched off; the engine's own
+refusal of a card for an adapter without the airline-card extension stays behind it. The same-key replay of both
+completions reads the booking's `supplier` with its row: a booking whose supplier no adapter serves answers the stored
+`504` and logs its id at error level, never read as Amadeus; otherwise it answers as before, from the stored rows,
+calling no adapter. The proof is `repo:ota/backend/test/integration/supply/completion-entries.int.test.ts`. The row
+itself is accepted with the owner's go for wave 82; its name and values, the check's place and the replay's answer are
+Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it.
+
 Since OBE-143 the record step has an option for a source that tickets later and is paid from a supplier
 balance (its ticketing capability: `issuance` `later`, `payment` `supplier_balance`): it writes the booking as before
 but queues no `booking.confirmed` and writes no `booking.created` until ticketing is accepted, when
@@ -565,6 +578,7 @@ and named in the wave's report, where the owner may change it.
 | How a price reaches its source (the Price action, the price call, offers of two sources refused with `different_source`) | `repo:ota/backend/src/shopping/priced-offers.service.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts`, `repo:ota/backend/src/supply/adapters/amadeus/price-request.ts`, `repo:ota/backend/src/supply/adapters/amadeus/price-call.ts` |
 | How a cancellation reaches its source (the engine's Cancel or release, its six outcomes, the mode by the capability "Cancel, void, refund, change") | `repo:ota/backend/src/bookings/cancellation.service.ts`, `repo:ota/backend/src/bookings/cancellation-mode.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts`, `repo:ota/backend/src/supply/adapters/amadeus/cancel-order-call.ts`, `repo:ota/backend/src/supply/adapters/amadeus/order-failures.ts` |
 | How an upsell reaches its source (the capability `upsell`, the skip for a source without it, the engine's Upsell with the hooks of Price) | `repo:ota/backend/src/shopping/upsell.service.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts`, `repo:ota/backend/src/supply/adapters/amadeus/upsell-call.ts` |
+| Which source takes the airline card, and how a completion's same-key replay reads the booking's source (the capability `paymentMethods`, OBE-129) | `repo:ota/backend/src/supply/interface/capabilities.ts`, `repo:ota/backend/src/bookings/booking-orchestrator.service.ts`, `repo:ota/backend/src/payments/airline-card/airline-card-completion.service.ts` |
 | How a stored offer is read (the reader of its supplier, `parseOffer`) | `repo:ota/backend/src/supply/readers/index.ts`, `repo:ota/backend/src/supply/adapters/amadeus/offer-reader.ts` |
 | How a priced offer's answer and its pricing snapshot are read (the priced-offer reader of its supplier, snapshot versions 1 and 2) | `repo:ota/backend/src/supply/readers/index.ts`, `repo:ota/backend/src/supply/adapters/amadeus/priced-offer-reader.ts`, `repo:ota/backend/src/shopping/priced-offers.mapper.ts` |
 | How a booking's stored order snapshot is read (the snapshot reader of its supplier) | `repo:ota/backend/src/supply/readers/index.ts`, `repo:ota/backend/src/supply/adapters/amadeus/order-reader.ts` |

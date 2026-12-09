@@ -29,12 +29,19 @@
 // booking pending with a staff alert in neutral words and an error log line that names the outcome. Ruling T: the
 // harness of Create order gains options (the record step's answer, the staff recipients) and returns its spies of the
 // steps after the record; its cases pass none and keep their assertions.
+// 2026-12-08 (OBE-129): the other completion entries dispatch by the source. checkout.completeWithAirlineCard on a
+// checkout of the fake source (whose declaration leaves out the airline card) answers `403 FEATURE_DISABLED` in step 0,
+// before the claim, the placement and any supplier call, and the card reaches no log line; the Amadeus source and a fake
+// scripted to take the card go on. The replay of a booking whose supplier no adapter serves answers the stored `504`
+// and logs its id at error level, without reading the booking's children.
 import { redactPayload } from "@velexis/logger";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import { amadeusFixtureBody, buildCreatedOrderBody } from "../../test/builders/bookings";
 import { FAKE_SUPPLIER, FakeAdapter, fakeOffer, fakeOrder } from "../../test/supply/fake-adapter";
 import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
+import { SensitiveCard } from "../payments/airline-card/sensitive-card";
+import type { IdempotencyRecord } from "../common/http/idempotency.service";
 import { NO_HOOK_BINDINGS, SupplyEngine } from "../supply/engine";
 import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
 import { AmadeusCallError, mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
@@ -45,6 +52,7 @@ import type { CheckoutPricedOffer } from "../shopping/priced-offers.service";
 import { AMADEUS_SUPPLIER } from "../supply/readers";
 import {
   airlineCardDeclined,
+  airlineCardNotTaken,
   BookingOrchestrator,
   CAPTURE_RETRY_DELAY_MS,
   NOT_PAYABLE,
@@ -2050,6 +2058,286 @@ describe("Request ticketing through the engine, with the Amadeus adapter (OBE-13
       ]);
       expect(h.enqueue).not.toHaveBeenCalled();
       expect(h.logger.warn).toHaveBeenCalledWith(expect.objectContaining({ code }), "bookings.issue_failed");
+    }
+  });
+});
+
+// ---- The airline-card completion and the replay, by the source (OBE-129) -------------------------------------------
+
+/** The stop of the airline-card harness once step 0 is past the source's check (the checkout's children are read). */
+class PastTheSourceCheck extends Error {}
+
+/** Test data only: Visa's documented test PAN and a made-up security code, holder and expiry. */
+const CARD_PAN = "4111111111111111";
+const CARD_HOLDER = "Jorge Gonzales";
+
+/** A process-wide unreached stand-in: any member read fails the case. */
+const unreachedStandIn = (): never =>
+  new Proxy(
+    {},
+    {
+      get: (_target, name) => {
+        throw new Error(`not reached in this case: ${String(name)}`);
+      },
+    },
+  ) as never;
+
+const OBE129_TENANT = {
+  tenantId: "ten_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+  key: "alpha",
+  schemaName: "tenant_alpha",
+  environment: "test",
+  actor: { type: "guest", id: null },
+  requestId: "req_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+} as unknown as RequestTenant;
+
+/**
+ * checkout.completeWithAirlineCard (OBE-129) of an open guest checkout whose priced offer's row names `supplier`, with
+ * the engine over the fake source (its declaration's payment methods `paymentMethods` when given) and the Amadeus
+ * adapter: step 0 up to the checkout's children, which stop the case (`PastTheSourceCheck`); everything after them is
+ * unreached.
+ */
+function airlineCardHarness(supplier: string, paymentMethods?: SupplierCapabilities["paymentMethods"]) {
+  const NOW = new Date("2026-12-08T10:00:00.000Z");
+  const fake = new FakeAdapter(paymentMethods === undefined ? {} : { capabilities: { paymentMethods } });
+  const engine = engineOf({ [FAKE_SUPPLIER]: fake, [AMADEUS_SUPPLIER]: new AmadeusAdapter({} as never) });
+  const placement = vi.spyOn(engine, "orderPlacement");
+  const createOrder = vi.spyOn(engine, "createOrder");
+  const checkout = {
+    id: "chk_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    environment: "test",
+    status: "payment_pending",
+    expiresAt: new Date(NOW.getTime() + 15 * 60_000),
+    pricedOfferId: "prc_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    customerId: null,
+    isGuest: true,
+  };
+  const children = vi.fn(() => Promise.reject(new PastTheSourceCheck("past the source's check")));
+  const payment = vi.fn();
+  const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const orchestrator = new BookingOrchestrator(
+    { run: (work: (trx: unknown) => Promise<unknown>) => work({}) } as never, // tx
+    { require: () => OBE129_TENANT, requestId: () => undefined } as never, // tenants
+    unreachedStandIn(), // callers: a guest checkout is open to its caller
+    { isConsoleScope: () => false } as never, // requestContext
+    unreachedStandIn(), // customers
+    {
+      bookingOfCheckout: vi.fn(() => Promise.resolve(undefined)),
+      settings: vi.fn(() =>
+        Promise.resolve({
+          paymentTiming: "authorize_before_booking",
+          ticketingPolicy: "issue_after_payment",
+          defaultLocale: "en",
+        }),
+      ),
+    } as never,
+    { checkout: vi.fn(() => Promise.resolve(checkout)), children } as never,
+    { payment } as never,
+    unreachedStandIn(), // checkoutDocuments
+    unreachedStandIn(), // bookingDocuments
+    unreachedStandIn(), // recorder
+    {
+      forCheckout: vi.fn(() =>
+        Promise.resolve({ row: { id: checkout.pricedOfferId, supplier, supplyId: null }, pricedOffer: {} }),
+      ),
+    } as never,
+    unreachedStandIn(), // amadeus
+    engine,
+    unreachedStandIn(), // gateway
+    unreachedStandIn(), // staffRecipients
+    unreachedStandIn(), // paymentsQueue
+    unreachedStandIn(), // bookingsQueue
+    unreachedStandIn(), // reconcile
+    unreachedStandIn(), // guestAccess
+    { now: () => NOW } as never,
+    unreachedStandIn(), // ids
+    logger as never,
+    { get: () => "example.test" } as never,
+  );
+  const card = SensitiveCard.from({
+    brand: "VISA",
+    holderName: CARD_HOLDER,
+    number: CARD_PAN,
+    expiryMonth: 7,
+    expiryYear: 2030,
+    securityCode: "123",
+  });
+  const beforeSend = vi.fn(() => Promise.resolve());
+  const declined = vi.fn((_booking: unknown, error: AppError) => Promise.resolve(error));
+  const run = (): Promise<unknown> =>
+    orchestrator
+      .completeWithAirlineCard({
+        checkoutId: checkout.id,
+        paymentId: "pay_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+        expectedTotal: { amount: "98.47", currency: "EUR" },
+        card,
+        beforeSend,
+        declined,
+      })
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+  return { run, fake, placement, createOrder, children, payment, logger, beforeSend, declined };
+}
+
+describe("checkout.completeWithAirlineCard by the checkout's source (OBE-129)", () => {
+  it("[OBE-129 AC1] refuses a checkout of the fake source 403 FEATURE_DISABLED before the claim and any supplier call", async () => {
+    const h = airlineCardHarness(FAKE_SUPPLIER);
+
+    const error = await h.run();
+
+    expect(error).toBeInstanceOf(AppError);
+    expect(error).toMatchObject({
+      code: "FEATURE_DISABLED",
+      status: 403,
+      details: { feature: "airlineCard" },
+    });
+    expect((error as AppError).message).toBe(airlineCardNotTaken().message);
+    // The answer of the method switched off, in neutral words: no supplier's name.
+    expect((error as AppError).message).not.toMatch(/fake|amadeus/i);
+    // Nothing past the source's check: no traveller read, no payment read or changed, no placement, no order, no call.
+    expect(h.children).not.toHaveBeenCalled();
+    expect(h.payment).not.toHaveBeenCalled();
+    expect(h.placement).not.toHaveBeenCalled();
+    expect(h.createOrder).not.toHaveBeenCalled();
+    expect(h.fake.calls).toEqual([]);
+    expect(h.beforeSend).not.toHaveBeenCalled();
+    expect(h.declined).not.toHaveBeenCalled();
+    // One info line with the checkout and the source; the card reaches no log line.
+    expect(h.logger.info).toHaveBeenCalledExactlyOnceWith(
+      { checkoutId: "chk_01JA4H1A3C5E7G9J1L3N5Q7S9U", supplier: FAKE_SUPPLIER },
+      "bookings.airline_card_not_taken",
+    );
+    const logged = JSON.stringify([
+      h.logger.info.mock.calls,
+      h.logger.warn.mock.calls,
+      h.logger.error.mock.calls,
+      error,
+    ]);
+    for (const value of [CARD_PAN, CARD_PAN.slice(-12), CARD_HOLDER, CARD_HOLDER.toUpperCase(), "2030"]) {
+      expect(logged).not.toContain(value);
+    }
+  });
+
+  it("goes on for the Amadeus source, and for a fake source scripted to take the airline card", async () => {
+    for (const h of [
+      airlineCardHarness(AMADEUS_SUPPLIER),
+      airlineCardHarness(FAKE_SUPPLIER, { collected: true, airlineCard: true }),
+    ]) {
+      const error = await h.run();
+
+      expect(error).toBeInstanceOf(PastTheSourceCheck);
+      expect(h.children).toHaveBeenCalledOnce();
+      expect(h.logger.info).not.toHaveBeenCalled();
+      expect(h.fake.calls).toEqual([]);
+    }
+  });
+
+  it("refuses a checkout whose priced offer names no known source through the routing, as the placement did", async () => {
+    const h = airlineCardHarness("gone");
+
+    const error = await h.run();
+
+    expect((error as Error).name).toBe("UnknownSourceError");
+    expect(h.children).not.toHaveBeenCalled();
+    expect(h.placement).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The replay hook of the completions (OBE-129) over a booking row of `supplier` in `status`: the engine over the fake
+ * source and the Amadeus adapter; the booking's children are unreached, so only an answer that reads no row passes.
+ */
+function replayHarness(supplier: string, status: string) {
+  const engine = engineOf({
+    [FAKE_SUPPLIER]: new FakeAdapter(),
+    [AMADEUS_SUPPLIER]: new AmadeusAdapter({} as never),
+  });
+  const capabilitiesOf = vi.spyOn(engine, "capabilitiesOf");
+  const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const bookingId = "bkg_01JA4H1A3C5E7G9J1L3N5Q";
+  const booking = vi.fn(() =>
+    Promise.resolve({
+      id: bookingId,
+      environment: "test",
+      status,
+      supplier,
+      supplyId: null,
+      checkoutId: null,
+    }),
+  );
+  const orchestrator = new BookingOrchestrator(
+    { run: (work: (trx: unknown) => Promise<unknown>) => work({}) } as never, // tx
+    { require: () => OBE129_TENANT, requestId: () => undefined } as never, // tenants
+    unreachedStandIn(), // callers
+    { isConsoleScope: () => false } as never, // requestContext
+    unreachedStandIn(), // customers
+    { booking } as never,
+    unreachedStandIn(), // checkouts
+    unreachedStandIn(), // payments
+    unreachedStandIn(), // checkoutDocuments
+    unreachedStandIn(), // bookingDocuments
+    unreachedStandIn(), // recorder
+    unreachedStandIn(), // pricedOffers
+    unreachedStandIn(), // amadeus
+    engine,
+    unreachedStandIn(), // gateway
+    unreachedStandIn(), // staffRecipients
+    unreachedStandIn(), // paymentsQueue
+    unreachedStandIn(), // bookingsQueue
+    unreachedStandIn(), // reconcile
+    unreachedStandIn(), // guestAccess
+    { now: () => new Date() } as never,
+    unreachedStandIn(), // ids
+    logger as never,
+    { get: () => "example.test" } as never,
+  );
+  const stored = {
+    status: 504,
+    headers: { "cache-control": "no-store" },
+    setCookie: [],
+    body: { error: { code: "SUPPLIER_TIMEOUT", details: { bookingId } } },
+  };
+  const record = {
+    operationId: "completeCheckoutWithAirlineCard",
+    resource: { type: "booking", id: bookingId },
+    response: stored,
+  } as unknown as IdempotencyRecord;
+  return { replay: () => orchestrator.replay(record), capabilitiesOf, logger, bookingId, stored };
+}
+
+describe("the replay of a completion by the booking's source (OBE-129)", () => {
+  it("[OBE-129 AC2] answers the stored 504 for a supplier no adapter serves, whatever its status, and logs its id at error level", async () => {
+    for (const status of ["pending", "confirmed", "ticketed", "failed"]) {
+      const h = replayHarness("gone", status);
+
+      const answer = await h.replay();
+
+      expect(answer, status).toEqual({
+        ...h.stored,
+        body: { error: { code: "SUPPLIER_TIMEOUT", details: { bookingId: h.bookingId, replayed: true } } },
+      });
+      expect(h.logger.error, status).toHaveBeenCalledExactlyOnceWith(
+        { bookingId: h.bookingId },
+        "bookings.replay_source_unknown",
+      );
+      expect(h.capabilitiesOf, status).toHaveBeenCalledWith({ supplier: "gone", supplyId: null });
+    }
+  });
+
+  it("answers the same 504 for a pending booking of a served source, reading its row's supplier, and logs nothing", async () => {
+    for (const supplier of [FAKE_SUPPLIER, AMADEUS_SUPPLIER]) {
+      const h = replayHarness(supplier, "pending");
+
+      const answer = await h.replay();
+
+      expect(answer, supplier).toMatchObject({
+        status: 504,
+        body: { error: { code: "SUPPLIER_TIMEOUT", details: { bookingId: h.bookingId, replayed: true } } },
+      });
+      expect(h.capabilitiesOf, supplier).toHaveBeenCalledWith({ supplier, supplyId: null });
+      expect(h.logger.error, supplier).not.toHaveBeenCalled();
     }
   });
 });

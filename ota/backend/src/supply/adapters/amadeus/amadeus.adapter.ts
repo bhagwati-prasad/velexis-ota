@@ -51,6 +51,11 @@
 //                                               of a hint's brand with Flight Offers Price `include=credit-card-fees`
 //                                               (`quoteAirOffers`; payments/card-fees.ts, since OBE-131 through the
 //                                               engine)
+//   paymentMethods.collected  true              checkout.complete completes a card payment the OTA collected through
+//                                               Stripe (bookings/booking-orchestrator.service.ts)
+//   paymentMethods.airlineCard true             checkout.completeWithAirlineCard sends the card in Flight Create Orders
+//                                               (`sendWithAirlineCard`, create-order-call.ts; OBE-051, since OBE-128
+//                                               through the engine)
 //
 // Staff's console.bookings.patch passes Amadeus order elements, extras included, to Flight Order Management PATCH; it
 // is a console booking action, which the plan's E3-14 moves through the engine, not the extras step of the flow, so it
@@ -245,6 +250,12 @@
 // order and the record step, and it answers `payable` from the created order without a request, a token or a
 // `supplier_requests` row (Amadeus is paid by the agency, so nothing at Amadeus decides whether the order may be paid).
 // A completion sends Amadeus the requests of before. The declaration is unchanged.
+//
+// Payment methods (OBE-129; plan key E3-06). The declaration gains the row `paymentMethods` (the table above): Amadeus
+// takes a payment the OTA collected and the card paid to the airline, which only its airline-card extension
+// (`sendWithAirlineCard`) reads; the extension stays outside the common interface. checkout.completeWithAirlineCard asks
+// the row before the claim. Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where
+// the owner may change it: the values `collected: true` and `airlineCard: true` with the code behind them.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";
@@ -275,6 +286,7 @@ export const AMADEUS_CAPABILITIES: SupplierCapabilities = Object.freeze({
   servicing: Object.freeze({ cancel: "api", void: "api", refund: "request", change: "none" }),
   upsell: true,
   cardFeeQuote: true,
+  paymentMethods: Object.freeze({ collected: true, airlineCard: true }),
 });
 
 /**

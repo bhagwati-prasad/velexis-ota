@@ -37,8 +37,28 @@
 // 78 and named in the wave's report, where the owner may change it: the row's name `cardFeeQuote`, its values (a
 // boolean), its place after the upsell and the value `skip_step` of WHEN_CAPABILITY_MISSING for it. 2026-12-02:
 // accepted with the owner's go for wave 79.
+//
+// 2026-12-08 (OBE-129; plan key E3-06, "... the airline-card completion (refused for a source without that payment
+// method)"): an eighth row, after the card-fee quote, which the plan's table does not hold either:
+//
+//   paymentMethods collected, airline card                                   the method is refused for that checkout
+//
+// `collected` is a payment the OTA collects through its payment provider (checkout.createPayment's card, which
+// checkout.complete completes); `airlineCard` is the card paid to the airline with the order
+// (checkout.completeWithAirlineCard). A source that declares `airlineCard: false` gets no airline-card completion:
+// checkout.completeWithAirlineCard answers `403 FEATURE_DISABLED` (`details.feature: airlineCard`), the answer of the
+// method switched off, before the claim and before any supplier call (bookings/booking-orchestrator.service.ts, step 0).
+// The airline-card call itself stays outside the common interface (the engine's `AirlineCardOrderExtension`), and the
+// engine still refuses a card for an adapter without that extension, behind this row. The go for wave 82 (2026-12-08)
+// accepts the row itself (the block's note of 2026-11-25). Proposed (lead), made after the owner's go for wave 82 and
+// named in the wave's report, where the owner may change it: the row's name `paymentMethods`, its values (`collected`
+// and `airlineCard`, each a boolean), its place after the card-fee quote and the value `refuse_method` of
+// WHEN_CAPABILITY_MISSING for it.
 
-/** The rows of the declaration, in the order of the plan's table, then the upsell (OBE-121) and the card-fee quote. */
+/**
+ * The rows of the declaration, in the order of the plan's table, then the upsell (OBE-121), the card-fee quote (OBE-131)
+ * and the payment methods (OBE-129).
+ */
 export const CAPABILITY_ROWS = Object.freeze([
   "searchLimits",
   "extras",
@@ -47,6 +67,7 @@ export const CAPABILITY_ROWS = Object.freeze([
   "servicing",
   "upsell",
   "cardFeeQuote",
+  "paymentMethods",
 ] as const);
 export type CapabilityRow = (typeof CAPABILITY_ROWS)[number];
 
@@ -66,6 +87,8 @@ export const WHEN_CAPABILITY_MISSING = Object.freeze({
   upsell: "skip_step",
   /** The card-fee quote is skipped for that payment: no adapter call, a supplier fee of zero (OBE-131). */
   cardFeeQuote: "skip_step",
+  /** The payment method is refused for that checkout: `403 FEATURE_DISABLED`, nothing sent (OBE-129). */
+  paymentMethods: "refuse_method",
 } as const satisfies Readonly<Record<CapabilityRow, string>>);
 
 /** The queries a source can serve; a query beyond one of them skips the source. */
@@ -111,6 +134,14 @@ export const SERVICE_MODES = Object.freeze(["api", "request", "none"] as const);
 export type ServiceMode = (typeof SERVICE_MODES)[number];
 export type ServicingCapability = { readonly [O in ServiceOperation]: ServiceMode };
 
+/**
+ * The ways a source's orders may be paid at checkout (OBE-129): collected by the OTA through its payment provider, or
+ * the card paid to the airline with the order.
+ */
+export const PAYMENT_METHODS = Object.freeze(["collected", "airlineCard"] as const);
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+export type PaymentMethodsCapability = { readonly [M in PaymentMethod]: boolean };
+
 /** An adapter's capability declaration: one value per row of the plan's table. */
 export interface SupplierCapabilities {
   readonly searchLimits: SearchLimits;
@@ -122,4 +153,6 @@ export interface SupplierCapabilities {
   readonly upsell: boolean;
   /** True when the source quotes its fee for a card brand on a priced offer's offers (OBE-131). */
   readonly cardFeeQuote: boolean;
+  /** The payment methods the source takes, the card paid to the airline among them (OBE-129). */
+  readonly paymentMethods: PaymentMethodsCapability;
 }

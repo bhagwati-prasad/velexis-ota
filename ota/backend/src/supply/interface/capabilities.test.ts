@@ -11,6 +11,11 @@
 // 2026-12-01 (OBE-131): a seventh row, `cardFeeQuote`, after the upsell, from the plan's key E3-08 ("Card-fee quote as
 // a capability ...", Annex B), pinned against that line as the upsell's is. Ruling T: the expected value of
 // CAPABILITY_ROWS and WHEN_CAPABILITY_MISSING changes by design again (an added row).
+//
+// 2026-12-08 (OBE-129): an eighth row, `paymentMethods`, after the card-fee quote, from the plan's key E3-06 ("... the
+// airline-card completion (refused for a source without that payment method)", Annex B), pinned against that line as
+// the upsell's is. Ruling T: the expected value of CAPABILITY_ROWS and WHEN_CAPABILITY_MISSING changes by design again
+// (an added row), and the declaration below gains the row.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, expectTypeOf, it } from "vitest";
@@ -19,6 +24,7 @@ import {
   CAPABILITY_ROWS,
   EXTRAS,
   FIND_ORDER_MODES,
+  PAYMENT_METHODS,
   SERVICE_MODES,
   SERVICE_OPERATIONS,
   TICKET_ISSUANCE,
@@ -94,6 +100,13 @@ const ROWS_BEYOND_THE_TABLE: ReadonlyArray<{
     row: "cardFeeQuote",
     missing: "skip_step",
   },
+  {
+    planKey: "E3-06",
+    planLine:
+      "The other completion entries dispatch by source: the idempotency replay hook and the airline-card completion (refused for a source without that payment method)",
+    row: "paymentMethods",
+    missing: "refuse_method",
+  },
 ];
 
 /** The rows of the first table under `heading` in the plan, as trimmed cells (header and separator left out). */
@@ -123,6 +136,7 @@ const DECLARATION = {
   servicing: { cancel: "api", void: "request", refund: "request", change: "none" },
   upsell: false,
   cardFeeQuote: false,
+  paymentMethods: { collected: true, airlineCard: false },
 } as const satisfies SupplierCapabilities;
 
 describe("the capability declaration (plan §4.2)", () => {
@@ -166,6 +180,22 @@ describe("the capability declaration (plan §4.2)", () => {
     expect(WHEN_CAPABILITY_MISSING.cardFeeQuote).toBe(WHEN_CAPABILITY_MISSING.extras);
     expect(CAPABILITY_ROWS.indexOf("cardFeeQuote")).toBe(CAPABILITY_ROWS.indexOf("upsell") + 1);
     expectTypeOf<SupplierCapabilities["cardFeeQuote"]>().toEqualTypeOf<boolean>();
+  });
+
+  it("payment methods (OBE-129): the plan's line of E3-06, the method refused when missing, collected and airline card", () => {
+    const lines = readFileSync(PLAN, "utf8").split("\n");
+    const line = lines.find((candidate) => candidate.startsWith("| E3-06 |"));
+    expect(line?.split("|")[2]?.trim()).toContain(
+      "the airline-card completion (refused for a source without that payment method)",
+    );
+    expect(WHEN_CAPABILITY_MISSING.paymentMethods).toBe("refuse_method");
+    expect(CAPABILITY_ROWS.indexOf("paymentMethods")).toBe(CAPABILITY_ROWS.indexOf("cardFeeQuote") + 1);
+    expect(PAYMENT_METHODS).toEqual(["collected", "airlineCard"]);
+    expect(Object.keys(DECLARATION.paymentMethods)).toEqual([...PAYMENT_METHODS]);
+    expectTypeOf<SupplierCapabilities["paymentMethods"]>().toEqualTypeOf<{
+      readonly collected: boolean;
+      readonly airlineCard: boolean;
+    }>();
   });
 
   it("search limits: journeys, travellers, currencies", () => {
@@ -225,6 +255,7 @@ describe("the capability declaration (plan §4.2)", () => {
       TICKET_PAYMENT,
       SERVICE_OPERATIONS,
       SERVICE_MODES,
+      PAYMENT_METHODS,
     ]) {
       expect(Object.isFrozen(list)).toBe(true);
     }

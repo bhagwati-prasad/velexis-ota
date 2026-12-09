@@ -34,6 +34,13 @@
 //
 // Nothing here logs, stores, queues or throws a value of the card: log lines carry ids, codes and counts; the alerts
 // name the booking and the checkout.
+//
+// 2026-12-08 (OBE-129; plan key E3-06): the source of the checkout's priced offer must take the card paid to the airline
+// (its declaration's `paymentMethods.airlineCard`, supply/interface/capabilities.ts). The orchestrator reads it in its
+// step 0, after the checkout's access and before the claim and any supplier call, and refuses a source without it
+// with the answer of step 2, `403 FEATURE_DISABLED` with `details.feature = "airlineCard"` (`airlineCardNotTaken`):
+// no payment changes, no attempt is counted, and the answer reaches the traveller as it is. The order of this file's
+// checks is unchanged.
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { components } from "@velexis/api-types";

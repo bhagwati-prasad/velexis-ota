@@ -68,6 +68,11 @@
 // (`createOrder.send` stays the step's). The fake has no airline-card
 // extension: it shows an adapter that sells no order with the airline's card.
 //
+// Payment methods (OBE-129): the fake declares the payment the OTA collects and not the card paid to the airline
+// (`paymentMethods: { collected: true, airlineCard: false }`), as it has no airline-card extension; a test scripts the
+// declaration `airlineCard: true` to have a source that says it takes the card (the extension stays absent, so the
+// engine's own refusal behind the declaration shows).
+//
 // Request ticketing (OBE-132) has its member of the interface too: `requestTicketing.request` answers the outcomes
 // scripted with `scriptRequestTicketing`, used in order, else `issued` with a `fakeOrder` of the query's order
 // reference, its offers of the query's references and one e-ticket per traveller (`fakeTicket`); each failure carries
@@ -167,7 +172,10 @@ import type {
 /** The supplier the fake serves unless a test names another one (two fake sources need two names). */
 export const FAKE_SUPPLIER = "fake";
 
-/** The fake's default declaration: every capability present, so no step is skipped unless a test says so. */
+/**
+ * The fake's default declaration: every capability present, so no step is skipped unless a test says so; the one
+ * exception is the airline card, which the fake neither declares nor takes (OBE-129).
+ */
 export const FAKE_CAPABILITIES: SupplierCapabilities = Object.freeze({
   searchLimits: Object.freeze({ maxJourneys: 6, maxTravellers: 9, currencies: "any" as const }),
   extras: Object.freeze({ bags: true, seats: true, afterBooking: true }),
@@ -176,6 +184,7 @@ export const FAKE_CAPABILITIES: SupplierCapabilities = Object.freeze({
   servicing: Object.freeze({ cancel: "api", void: "api", refund: "api", change: "api" }),
   upsell: true,
   cardFeeQuote: true,
+  paymentMethods: Object.freeze({ collected: true, airlineCard: false }),
 });
 
 /** The fake's prepared request: the query it was prepared from. */

@@ -88,6 +88,8 @@ sequenceDiagram
 | Another completion's booking is `pending` | that booking | unchanged | `504 SUPPLIER_TIMEOUT` with its `bookingId` (OADR-0003 point 2); the card is never sent. The other checkout steps answer `409 CHECKOUT_BEING_COMPLETED` |
 | Repeated declines from one IP or tenant | — | — | Rate limits, staff alert `staff.airline_card_alert`, Velexis ops alert; 20 declines of the tenant within an hour suspend the method for an hour (`403 FEATURE_DISABLED`, `details.reason = "suspended"`): storefront.get no longer offers it and `checkout.createPayment` refuses it meanwhile |
 | The checkout's third decline (or a suspension) counted while another completion of it is under way | `failed` (console only) | unchanged, awaiting the card | The limits are checked again right before the card is sent: `403 PAYMENT_ATTEMPTS_EXCEEDED` (or `FEATURE_DISABLED`), the card is never sent |
+| The checkout's source takes no airline card (its capability declaration's `paymentMethods.airlineCard` is false; OBE-129, 2026-12-08) | none | unchanged | `403 FEATURE_DISABLED` with `details.feature = "airlineCard"`, the answer of the method switched off, read in step 0 before the claim and any supplier call; not counted as an attempt, the card is never sent |
+| Same-key retry of a `504` whose booking names a supplier that no adapter serves (OBE-129, 2026-12-08) | unchanged | unchanged | the stored `504` (`replayed: true`), never read as another source; the booking's id is logged at error level |
 
 ## 5. Tables
 

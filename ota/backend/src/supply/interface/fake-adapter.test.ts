@@ -812,3 +812,20 @@ describe("the build output", () => {
     expect(readdirSync(join(testFolder, "supply"))).toContain("fake-adapter.ts");
   });
 });
+
+describe("the fake's payment methods (OBE-129)", () => {
+  it("declares the collected payment and not the airline card by default, as it has no airline-card extension", () => {
+    expect(FAKE_CAPABILITIES.paymentMethods).toEqual({ collected: true, airlineCard: false });
+    const adapter = new FakeAdapter();
+    expect(adapter.capabilities.paymentMethods.airlineCard).toBe(false);
+    expect("sendWithAirlineCard" in adapter.createOrder).toBe(false);
+  });
+
+  it("declares the airline card when a test scripts it, without gaining the extension", () => {
+    const adapter = new FakeAdapter({
+      capabilities: { paymentMethods: { collected: true, airlineCard: true } },
+    });
+    expect(adapter.capabilities.paymentMethods).toEqual({ collected: true, airlineCard: true });
+    expect("sendWithAirlineCard" in adapter.createOrder).toBe(false);
+  });
+});

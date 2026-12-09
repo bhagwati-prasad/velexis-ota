@@ -1,11 +1,14 @@
 // What the idempotency record of checkout.completeWithAirlineCard is computed from (OBE-051 step 2; OADR-0004 point 3)
 // and how the controller lets go of the plain card (OADR-0004 point 2). The flow itself is
 // test/integration/payments/airline-card-completion.int.test.ts.
+// 2026-12-08 (OBE-129): the orchestrator refuses a checkout whose source takes no airline card `403 FEATURE_DISABLED`
+// (`airlineCardNotTaken`) before the claim; the service answers it as it is, counts no attempt and logs nothing of the
+// card.
 import { ConfigService } from "@nestjs/config";
 import { AppError, isAppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
-import type { BookingOrchestrator } from "../../bookings/booking-orchestrator.service";
+import { airlineCardNotTaken, type BookingOrchestrator } from "../../bookings/booking-orchestrator.service";
 import type { Clock } from "../../common/clock";
 import { requestHash } from "../../common/http/idempotency.service";
 import type { OutboxService } from "../../notifications/outbox.service";
@@ -23,7 +26,7 @@ import {
   type AirlineCardCompletionRequest,
 } from "./airline-card-completion.service";
 import type { AirlineCardGateway } from "./airline-card.gateway";
-import type { SensitiveCard } from "./sensitive-card";
+import { SensitiveCard } from "./sensitive-card";
 
 // Test data only: Visa's documented test PAN and a made-up security code, holder and expiry.
 const TEST_PAN = "4111111111111111";
@@ -227,5 +230,65 @@ describe("the Velexis ops copy of the abuse alerts (FIX-W29-OTA)", () => {
     ]);
     expect(withoutOps.code).toBe("PAYMENT_ATTEMPTS_EXCEEDED");
     expect(withoutOps.ops).toEqual([]);
+  });
+});
+
+describe("a checkout whose source takes no airline card (OBE-129)", () => {
+  it("[OBE-129 AC1] answers the orchestrator's 403 FEATURE_DISABLED as it is: no attempt counted, nothing of the card logged", async () => {
+    const card = SensitiveCard.from({
+      brand: "VISA",
+      holderName: "Anna Berg",
+      number: TEST_PAN,
+      expiryMonth: 12,
+      expiryYear: 2030,
+      securityCode: "123",
+    });
+    const countDecline = vi.fn();
+    const logger = { setContext: vi.fn(), warn: vi.fn(), error: vi.fn(), info: vi.fn() };
+    const completeWithAirlineCard = vi.fn(() => Promise.reject(airlineCardNotTaken()));
+    const service = new AirlineCardCompletionService(
+      { run: (work: (trx: unknown) => Promise<unknown>) => work({}) } as unknown as TenantTx,
+      {
+        require: () => ({ tenantId: "ten_1", key: "alpha", environment: "test", requestId: "req_1" }),
+      } as unknown as TenantContext,
+      { get: () => ({ type: "edge" }) } as unknown as CallerContext,
+      { assertGloballyEnabled: vi.fn(), assertEnabled: vi.fn() } as unknown as AirlineCardGateway,
+      { settings: () => Promise.resolve({ acceptedCardBrands: ["VISA"] }) } as unknown as PaymentsRepository,
+      { assertAvailable: () => Promise.resolve(), countDecline } as unknown as AirlineCardLimits,
+      { completeWithAirlineCard } as unknown as BookingOrchestrator,
+      { enqueue: vi.fn() } as unknown as StaffRecipients,
+      { enqueue: vi.fn() } as unknown as OutboxService,
+      { now: () => new Date() } as unknown as Clock,
+      new ConfigService({ STOREFRONT_BASE_DOMAIN: "ota.example.com" }) as never,
+      logger as unknown as PinoLogger,
+    );
+
+    const error: unknown = await service
+      .complete({
+        checkoutId: "chk_1",
+        paymentId: "pay_1",
+        expectedTotal: { amount: "120.50", currency: "EUR" },
+        card: { ok: true, card },
+      })
+      .then(
+        () => undefined,
+        (failure: unknown) => failure,
+      );
+
+    expect(error).toMatchObject({
+      code: "FEATURE_DISABLED",
+      status: 403,
+      details: { feature: "airlineCard" },
+    });
+    expect(completeWithAirlineCard).toHaveBeenCalledOnce();
+    expect(countDecline).not.toHaveBeenCalled();
+    const logged = JSON.stringify([
+      logger.info.mock.calls,
+      logger.warn.mock.calls,
+      logger.error.mock.calls,
+      error,
+    ]);
+    expect(logged).not.toContain(TEST_PAN);
+    expect(logged).not.toContain("Anna Berg");
   });
 });

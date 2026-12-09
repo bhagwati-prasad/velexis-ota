@@ -223,6 +223,26 @@
 // (`booking.order_not_payable`), summary and data (the checkout, never the outcome), the alert's kind
 // (`order_not_payable`) and words, the log line's name, no reconciliation window for the pending booking, and the `504`
 // as the answer.
+// 2026-12-08 (OBE-129; multi-supplier plan §4.2 and §4.9, plan key E3-06; OADR-0003 point 6): the other completion
+// entries dispatch by the source.
+//   - checkout.completeWithAirlineCard: step 0 reads the source of the checkout's priced offer and its declaration
+//     (`SupplyEngine.capabilitiesOf`, routed by the priced offer's row) right after the priced offer, so before the
+//     claim, the placement, the card's checks of `admit` and any supplier call. A source whose `paymentMethods`
+//     (supply/interface/capabilities.ts) leaves out `airlineCard` answers `403 FEATURE_DISABLED` with `details.feature
+//     = "airlineCard"` (`airlineCardNotTaken`), the answer of the method switched off: nothing claimed, nothing sent,
+//     no payment changed; the info line `bookings.airline_card_not_taken` names the checkout and the supplier, never
+//     the card. An unknown source is refused by the routing (`UnknownSourceError`), as the placement refused it before.
+//     The engine's throw for a card without the adapter's airline-card extension stays the guard behind this check.
+//   - The same-key replay (`replay`) reads the booking's `supplier` with its row and asks the engine whether an adapter
+//     serves it (`serves`: the declaration only, no call). One that none serves is never read as another source: the
+//     stored `504` (`replayed: true`), and the error line `bookings.replay_source_unknown` with the booking's id.
+//     Otherwise the replay answers as before: the same `504` while the booking is `pending`, else the final answer
+//     built from the stored rows; it never calls an adapter and reads no stored supplier payload.
+// Every other answer is unchanged, and no contract changes. Proposed (lead), made after the owner's go for wave 82 and
+// named in the wave's report, where the owner may change it: the check in step 0 after the checkout's access, its
+// existing booking and its priced offer (so a caller who may not see the checkout keeps its `404`), the refusal's
+// message, the info line's name and fields, the unknown source's replay as the stored `504` marked `replayed`, and the
+// error line's name.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -268,7 +288,11 @@ import { OTA_QUEUE } from "../common/queues/queue-names";
 import type { SharedConfig } from "../config";
 import { InvalidNotificationError } from "../notifications/outbox.service";
 import { StaffRecipients } from "../notifications/staff-recipients";
-import { AIRLINE_CARD_METHOD, AIRLINE_PROVIDER } from "../payments/airline-card/airline-card.gateway";
+import {
+  AIRLINE_CARD_FEATURE,
+  AIRLINE_CARD_METHOD,
+  AIRLINE_PROVIDER,
+} from "../payments/airline-card/airline-card.gateway";
 import type { SensitiveCard } from "../payments/airline-card/sensitive-card";
 import {
   PAYMENT_GATEWAY,
@@ -291,7 +315,7 @@ import {
   type CheckoutPricedOffer,
   type ServicesPricing,
 } from "../shopping/priced-offers.service";
-import { SupplyEngine, type ExtrasPriceAnswer } from "../supply/engine";
+import { SupplyEngine, UnknownSourceError, type ExtrasPriceAnswer, type RowSource } from "../supply/engine";
 import type {
   CheckPayableCallResult,
   CreateOrderCallResult,
@@ -733,6 +757,18 @@ export function airlineCardDeclined(error: AppError): AppError {
 }
 
 /**
+ * The answer to checkout.completeWithAirlineCard for a checkout whose source takes no airline card (OBE-129; its
+ * declaration's `paymentMethods.airlineCard` is false): the `403 FEATURE_DISABLED` of the method switched off
+ * (`details.feature: airlineCard`, AirlineCardGateway), in neutral words.
+ */
+export function airlineCardNotTaken(): AppError {
+  return new AppError("FEATURE_DISABLED", {
+    message: "The airline card cannot pay for this booking. Choose another payment method.",
+    details: { feature: AIRLINE_CARD_FEATURE },
+  });
+}
+
+/**
  * The OTA's share of a booking in its pricing mode: the priced offer's markup, rule and fees at the selling price, none
  * at the airline's price (`net`: the airline charges its fare, OADR-0004 point 4; `bookings_net_pricing_ck`).
  */
@@ -909,6 +945,15 @@ export class BookingOrchestrator {
     if (priced === undefined) {
       throw new Error("the priced offer of a checkout is missing");
     }
+    if (input.airline !== undefined && !this.takesAirlineCard(priced.row)) {
+      // OBE-129: the priced offer's source takes no airline card: refused as the method switched off, before the claim,
+      // the placement and any use of the card (see the file header).
+      this.logger.info(
+        { checkoutId: checkout.id, supplier: priced.row.supplier },
+        "bookings.airline_card_not_taken",
+      );
+      throw airlineCardNotTaken();
+    }
     const children = await this.checkouts.children(trx, checkout.id);
     const travelers: CheckoutTravelerView[] = [];
     for (const row of children.travelers) {
@@ -974,6 +1019,16 @@ export class BookingOrchestrator {
       createdByStaffId: extras?.createdByStaffId ?? null,
       locale: checkout.locale ?? settings.defaultLocale,
     };
+  }
+
+  /**
+   * Whether the source of a priced offer's row takes the card paid to the airline (OBE-129): its declaration's
+   * `paymentMethods.airlineCard`, read through the engine, routed by the row (an unknown source is refused there,
+   * `UnknownSourceError`, as the placement would refuse it).
+   */
+  private takesAirlineCard(row: RowSource): boolean {
+    return this.engine.capabilitiesOf({ supplier: row.supplier, supplyId: row.supplyId ?? null })
+      .paymentMethods.airlineCard;
   }
 
   /**
@@ -2895,6 +2950,11 @@ export class BookingOrchestrator {
         if (booking === undefined || booking.environment !== tenant.environment) {
           return undefined;
         }
+        if (!this.serves(booking)) {
+          // OBE-129: a supplier no adapter serves is never read as another one: the stored `504`, the defect logged.
+          this.logger.error({ bookingId }, "bookings.replay_source_unknown");
+          return replayedTimeout(record.response);
+        }
         if (booking.status === "pending") {
           return replayedTimeout(record.response);
         }
@@ -2936,6 +2996,22 @@ export class BookingOrchestrator {
     return outcome !== undefined && "finish" in outcome
       ? await finishDraft(this.platform, tenant, outcome)
       : outcome;
+  }
+
+  /**
+   * Whether an adapter serves the booking's source (OBE-129): its declaration read through the engine, routed by the
+   * row's `supplier`, without a call; false for `UnknownSourceError`, any other error thrown.
+   */
+  private serves(booking: Pick<BookingRow, "supplier" | "supplyId">): boolean {
+    try {
+      this.engine.capabilitiesOf({ supplier: booking.supplier, supplyId: booking.supplyId ?? null });
+      return true;
+    } catch (error) {
+      if (error instanceof UnknownSourceError) {
+        return false;
+      }
+      throw error;
+    }
   }
 
   // ---- Shared ------------------------------------------------------------------------------------------------------

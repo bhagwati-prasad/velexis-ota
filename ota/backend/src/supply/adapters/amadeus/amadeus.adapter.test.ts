@@ -26,6 +26,9 @@
 // The Check payable call that the adapter has since OBE-142 has its own tests (check-payable-call.test.ts). Ruling T:
 // with it the adapter's members gain `checkPayable` (an expected value that changes by design, an added member); the
 // declaration is unchanged.
+// The payment methods (OBE-129): the declaration gains the row `paymentMethods`, Amadeus taking both the collected
+// payment and the airline card. Ruling T: the declaration's expected value gains it (an added row); the members are
+// unchanged (the airline card stays the Create order call's extension).
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { PinoLogger } from "nestjs-pino";
@@ -38,6 +41,7 @@ import {
   CAPABILITY_ROWS,
   EXTRAS,
   FIND_ORDER_MODES,
+  PAYMENT_METHODS,
   SERVICE_MODES,
   SERVICE_OPERATIONS,
   TICKET_ISSUANCE,
@@ -336,7 +340,8 @@ describe("the Amadeus adapter", () => {
     const declaration: SupplierCapabilities = AMADEUS_CAPABILITIES;
 
     expect(Object.keys(declaration)).toEqual([...CAPABILITY_ROWS]);
-    const { searchLimits, extras, findOrder, ticketing, servicing, upsell, cardFeeQuote } = declaration;
+    const { searchLimits, extras, findOrder, ticketing, servicing, upsell, cardFeeQuote, paymentMethods } =
+      declaration;
     expect(Number.isInteger(searchLimits.maxJourneys) && searchLimits.maxJourneys >= 1).toBe(true);
     expect(Number.isInteger(searchLimits.maxTravellers) && searchLimits.maxTravellers >= 1).toBe(true);
     expect(Object.keys(extras).sort()).toEqual([...EXTRAS].sort());
@@ -351,6 +356,8 @@ describe("the Amadeus adapter", () => {
     ).toBe(true);
     expect(typeof upsell).toBe("boolean");
     expect(typeof cardFeeQuote).toBe("boolean");
+    expect(Object.keys(paymentMethods).sort()).toEqual([...PAYMENT_METHODS].sort());
+    expect(Object.values(paymentMethods).every((value) => typeof value === "boolean")).toBe(true);
     expect(deepFrozen(declaration)).toBe(true);
   });
 
@@ -363,6 +370,8 @@ describe("the Amadeus adapter", () => {
       servicing: { cancel: "api", void: "api", refund: "request", change: "none" },
       upsell: true,
       cardFeeQuote: true,
+      // Ruling T (OBE-129): the declaration gains the row `paymentMethods` by design (an added row).
+      paymentMethods: { collected: true, airlineCard: true },
     });
   });
 

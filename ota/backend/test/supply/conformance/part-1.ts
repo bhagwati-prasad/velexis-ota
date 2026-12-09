@@ -40,6 +40,11 @@
 // check, the same as the upsell's, and the capability case checks all seven rows; the case names do not change.
 // Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
 // the row's check (a boolean). 2026-12-02: accepted with the owner's go for wave 79.
+// 2026-12-08 (OBE-129): the declaration gains an eighth row, `paymentMethods` (`collected` and `airlineCard`, each a
+// boolean), so `ROW_CHECKS` gains its check, as the extras' is (exactly those members, each a boolean), and the
+// capability case checks all eight rows; no other check and no case name changes. `part-1.ts` joined OBE-129's Files by
+// the owner's yes of 2026-12-08. Proposed (lead), made after the owner's go for wave 82 and named in the wave's report,
+// where the owner may change it: the row's check.
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { AppError } from "@velexis/errors";
@@ -51,6 +56,7 @@ import {
   CAPABILITY_ROWS,
   EXTRAS,
   FIND_ORDER_MODES,
+  PAYMENT_METHODS,
   PRICE_OUTCOMES,
   SEARCH_OUTCOMES,
   SEARCH_SKIP_REASONS,
@@ -226,8 +232,8 @@ function exactMembers(
 
 /**
  * The check of each row's value, one per row of `CAPABILITY_ROWS`: the mapped type names every row, so a row added to
- * the declaration does not compile until its check is here (see the file header for the rows `upsell` and
- * `cardFeeQuote`).
+ * the declaration does not compile until its check is here (see the file header for the rows `upsell`,
+ * `cardFeeQuote` and `paymentMethods`).
  */
 export const ROW_CHECKS: { readonly [R in CapabilityRow]: (value: unknown, where: string) => void } = {
   searchLimits: (value, where) => {
@@ -271,6 +277,12 @@ export const ROW_CHECKS: { readonly [R in CapabilityRow]: (value: unknown, where
   },
   upsell: (value, where) => expect(typeof value, where).toBe("boolean"),
   cardFeeQuote: (value, where) => expect(typeof value, where).toBe("boolean"),
+  paymentMethods: (value, where) => {
+    exactMembers(value, PAYMENT_METHODS, where);
+    for (const method of PAYMENT_METHODS) {
+      expect(typeof value[method], `${where}.${method}`).toBe("boolean");
+    }
+  },
 };
 
 /**
