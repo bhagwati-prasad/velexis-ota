@@ -50,6 +50,8 @@
 // nine rows; no other check and no case name changes. `part-1.ts` joined OBE-137's Files by the lead's pre-approval of
 // 2026-12-09 for a new row. Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where
 // the owner may change it: the row's check.
+// 2026-12-09 (OBE-140): part 2 (part-2.ts) reuses four helpers of this file, now exported: `searchedOffers`, `price` with
+// its `PriceRun`, and `expectCallLogRow`; no case of part 1 changes.
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { AppError } from "@velexis/errors";
@@ -128,7 +130,7 @@ interface SearchRun {
   readonly elapsedMs: number;
 }
 
-interface PriceRun {
+export interface PriceRun {
   readonly query: PriceQuery;
   readonly requestId: string;
   readonly result: PriceCallResult;
@@ -156,7 +158,7 @@ async function search(harness: ConformanceHarness, scenario: SearchScenario): Pr
 }
 
 /** The offers of an `ok` Search (at least one). */
-async function searchedOffers(harness: ConformanceHarness): Promise<readonly SearchedOffer[]> {
+export async function searchedOffers(harness: ConformanceHarness): Promise<readonly SearchedOffer[]> {
   const { result } = await search(harness, "ok");
   expect(result.outcome, "the ok search").toBe("ok");
   return result.outcome === "ok" ? result.offers : [];
@@ -174,7 +176,7 @@ function priceOffer(searched: SearchedOffer): PriceOffer {
 }
 
 /** A Price of `scenario` for `offers`; the signal aborts at the deadline only where the harness says it does. */
-async function price(
+export async function price(
   harness: ConformanceHarness,
   scenario: PriceScenario,
   offers: readonly SearchedOffer[],
@@ -201,7 +203,7 @@ async function price(
 }
 
 /** For an adapter that writes the call log: the row of the answer's call is among the rows of its request id. */
-async function expectCallLogRow(
+export async function expectCallLogRow(
   harness: ConformanceHarness,
   run: {
     readonly requestId: string;

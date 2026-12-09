@@ -8,17 +8,35 @@
 // currency, so only this test reaches those two checks. Proposed (lead), made after the owner's go for wave 76 and named in the wave's report,
 // where the owner may change it: `NARROW_LIMITS` and these tests. 2026-11-30: accepted with the owner's go for wave 77
 // ("and then start wave 77").
+//
+// Part 2 (OBE-140): the file runs part 2 beside part 1, against the same fake and against a fake that tickets later
+// (fake-adapter.ts FAKE_BALANCE_TICKETING), so both answers of ticketing are proven (step 4); and the suite's own test of
+// part 2: each broken fake of `BROKEN_FAKES_PART_2` fails the case of part 2 it breaks with an assertion (step 7).
+// Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
+// the second fake's run of the whole of part 2 and these tests.
 import { describe, expect, it } from "vitest";
 import type { SearchSkipReason } from "../../../src/supply/interface";
 import { pricedFlightOffer } from "../../builders/bookings";
-import { BROKEN_FAKES } from "../../supply/conformance/broken-fakes";
+import { FAKE_BALANCE_TICKETING } from "../../supply/fake-adapter";
+import { BROKEN_FAKES, BROKEN_FAKES_PART_2 } from "../../supply/conformance/broken-fakes";
 import { fakeHarness } from "../../supply/conformance/fake-harness";
-import type { ConformanceHarness } from "../../supply/conformance/harness";
+import type { ConformanceHarness, ConformanceHarnessPart2 } from "../../supply/conformance/harness";
 import { caseNamed, conformancePart1, runCase } from "../../supply/conformance/part-1";
+import { conformancePart2, part2CaseNamed, runPart2Case } from "../../supply/conformance/part-2";
 
-const harness: ConformanceHarness = { ...fakeHarness(), foreignData: { offers: [pricedFlightOffer()] } };
+const harness: ConformanceHarnessPart2 = { ...fakeHarness(), foreignData: { offers: [pricedFlightOffer()] } };
+
+/** The fake that tickets later, from a supplier balance (FAKE_BALANCE_TICKETING). */
+const ticketsLater: ConformanceHarnessPart2 = {
+  ...fakeHarness({ capabilities: { ticketing: FAKE_BALANCE_TICKETING } }),
+  name: "the fake that tickets later",
+};
 
 conformancePart1(harness.name, () => harness);
+
+conformancePart2(harness.name, () => harness);
+
+conformancePart2(ticketsLater.name, () => ticketsLater);
 
 /** Search limits narrower than the contract's: two journeys, four travellers who take a seat, two currencies. */
 const NARROW_LIMITS = Object.freeze({
@@ -72,6 +90,16 @@ describe("the suite's own test: a broken fake fails the matching case [OBE-122 A
   for (const broken of BROKEN_FAKES) {
     it(`${broken.name} fails "${broken.fails}…"`, async () => {
       await expect(runCase(caseNamed(broken.fails), broken.build())).rejects.toMatchObject({
+        name: "AssertionError",
+      });
+    });
+  }
+});
+
+describe("the suite's own test of part 2: a broken fake fails the matching case [OBE-140 AC2]", () => {
+  for (const broken of BROKEN_FAKES_PART_2) {
+    it(`${broken.name} fails "${broken.fails}…"`, async () => {
+      await expect(runPart2Case(part2CaseNamed(broken.fails), broken.build())).rejects.toMatchObject({
         name: "AssertionError",
       });
     });

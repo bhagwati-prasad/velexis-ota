@@ -6,6 +6,8 @@
 // `publicError`, `neutralError`, `fullErrorText`, `textOf`, `Place`, `Hidden`, `expectNoneFound`, `expectNoCardNumber`,
 // `expectNoErrorCode`, `storedCopy`, `frozenCopy`). 2026-11-30: accepted with the owner's go for wave 77 ("and then
 // start wave 77").
+// 2026-12-09 (OBE-140): `madeUpCardNumber`, the card number a scenario of part 2 plants, joins the file.
+import { randomBytes } from "node:crypto";
 import { AppError, toErrorEnvelope } from "@velexis/errors";
 import { holdsCardNumber } from "@velexis/logger";
 import { expect } from "vitest";
@@ -307,4 +309,21 @@ export function frozenCopy<T>(value: T): T {
     return item;
   };
   return freeze(structuredClone(value)) as T;
+}
+
+/**
+ * A made-up card number for a scenario to plant (OBE-140): 16 digits, the first a 4, the next 14 random and the last the
+ * Luhn check digit, so `holdsCardNumber` takes it for a card number. It reaches no card network.
+ */
+export function madeUpCardNumber(): string {
+  const digits = [4, ...[...randomBytes(14)].map((byte) => byte % 10)];
+  // The Luhn sum of the 15 digits, every second one doubled from the right one, completed to a multiple of 10.
+  const sum = digits
+    .slice()
+    .reverse()
+    .reduce((total, digit, index) => {
+      const value = index % 2 === 0 ? digit * 2 : digit;
+      return total + (value > 9 ? value - 9 : value);
+    }, 0);
+  return [...digits, (10 - (sum % 10)) % 10].join("");
 }

@@ -7,9 +7,29 @@
 // wave's report, where the owner may change it: `BROKEN_FAKES`, `BrokenFake` and the name of each broken fake.
 // 2026-11-30: accepted with the owner's go for wave 77 ("and then start wave 77").
 import { AppError } from "@velexis/errors";
-import type { PriceCallResult, SearchCallResult } from "../../../src/supply/interface";
-import { FAKE_PLANTED, fakeHarness } from "./fake-harness";
-import type { ConformanceAdapter, ConformanceHarness } from "./harness";
+import type {
+  CreateOrderCallResult,
+  CreateOrderQuery,
+  FindOrderCallResult,
+  NeutralOrder,
+  PriceCallResult,
+  SearchCallResult,
+} from "../../../src/supply/interface";
+import { FAKE_BALANCE_TICKETING, fakeOrder } from "../fake-adapter";
+import { storedCopy } from "./checks";
+import {
+  FAKE_CARD,
+  FAKE_NOTIFICATION_CLAIMS,
+  FAKE_PLANTED,
+  fakeHarness,
+  type FakeHarnessOptions,
+} from "./fake-harness";
+import type {
+  ConformanceAdapter,
+  ConformanceHarness,
+  ConformanceHarnessPart2,
+  ConformanceOrderCalls,
+} from "./harness";
 
 /** A copy of the conforming fake that breaks one rule, and the case (the start of its name) it must fail. */
 export interface BrokenFake {
@@ -210,6 +230,322 @@ export const BROKEN_FAKES: readonly BrokenFake[] = Object.freeze([
                 ...searched,
                 offer: { ...searched.offer, validatingAirlineCodes: [adapter.supplier.toUpperCase()] },
               })),
+            }
+          : result,
+      ),
+    ),
+  },
+]);
+
+// ---- Part 2 (OBE-140, step 7) -----------------------------------------------------------------------------------------
+//
+// The broken fakes of part 2: copies of the conforming fake of part 2 (fake-harness.ts), each breaking one rule of its
+// order calls, so that conformance-fake.int.test.ts proves that the matching case of part-2.ts fails with an
+// assertion. Every case of part 2 has at least one, among them the four of step 7: `rejected` on a lost answer,
+// `absent` on an incomplete search, a second ticketing request and an unredacted snapshot. Proposed (lead), made after
+// the owner's go for wave 83 and named in the wave's report, where the owner may change it: `BROKEN_FAKES_PART_2`,
+// `BrokenFakePart2` and the name of each broken fake.
+
+/** A copy of the conforming fake of part 2 that breaks one rule, and the case of part 2 (its name's start) it fails. */
+export interface BrokenFakePart2 {
+  readonly name: string;
+  readonly fails: string;
+  build(): ConformanceHarnessPart2;
+}
+
+/** The conforming fake's harness of part 2 (with `options`) with `change` applied to its order calls. */
+function brokenOrders(
+  change: (orders: ConformanceOrderCalls, harness: ConformanceHarnessPart2) => Partial<ConformanceOrderCalls>,
+  options: FakeHarnessOptions = {},
+): () => ConformanceHarnessPart2 {
+  return () => {
+    const harness = fakeHarness(options);
+    return { ...harness, orders: { ...harness.orders, ...change(harness.orders, harness) } };
+  };
+}
+
+/** Create order with `map` applied to every answer. */
+const mapCreate =
+  (map: (result: CreateOrderCallResult, query: CreateOrderQuery) => CreateOrderCallResult) =>
+  (orders: ConformanceOrderCalls): Partial<ConformanceOrderCalls> => ({
+    createOrder: {
+      placement: (context) => orders.createOrder.placement(context),
+      send: async (context, query) => map(await orders.createOrder.send(context, query), query),
+    },
+  });
+
+/** Find order with `map` applied to every answer. */
+const mapFind =
+  (map: (result: FindOrderCallResult) => FindOrderCallResult) =>
+  (orders: ConformanceOrderCalls): Partial<ConformanceOrderCalls> => ({
+    findOrder: {
+      find: async (context, query) => {
+        const call = orders.findOrder;
+        if (call === undefined) {
+          throw new Error("the fake has a Find order call");
+        }
+        return map(await call.find(context, query));
+      },
+    },
+  });
+
+/** A copy of the order with `values` written into its snapshot, as a supplier's answer kept unredacted would be. */
+function withSnapshot(order: NeutralOrder, values: Readonly<Record<string, unknown>>): NeutralOrder {
+  return { ...order, snapshot: { ...order.snapshot, ...values } };
+}
+
+/** The ticketing declaration of a fake that tickets later (fake-adapter.ts FAKE_BALANCE_TICKETING). */
+const TICKETS_LATER: FakeHarnessOptions = { capabilities: { ticketing: FAKE_BALANCE_TICKETING } };
+
+export const BROKEN_FAKES_PART_2: readonly BrokenFakePart2[] = Object.freeze([
+  {
+    name: "a Create order outcome outside the set",
+    fails: "create order: a scenario gives each",
+    build: brokenOrders(
+      mapCreate((result) =>
+        result.outcome === "rejected" ? ({ ...result, outcome: "refused" } as never) : result,
+      ),
+    ),
+  },
+  {
+    name: "a Create order sent again after a refusal",
+    fails: "create order: a scenario gives each",
+    build: brokenOrders((orders) => ({
+      createOrder: {
+        placement: (context) => orders.createOrder.placement(context),
+        send: async (context, query) => {
+          const first = await orders.createOrder.send(context, query);
+          if (first.outcome === "rejected") {
+            await orders.createOrder.send(context, query);
+          }
+          return first;
+        },
+      },
+    })),
+  },
+  {
+    name: "rejected on a lost answer",
+    fails: "create order: create-order-lost-answer",
+    build: brokenOrders(
+      mapCreate((result) => (result.outcome === "unknown" ? { ...result, outcome: "rejected" } : result)),
+    ),
+  },
+  {
+    name: "not_sent on a lost answer",
+    fails: "create order: create-order-lost-answer",
+    build: brokenOrders(
+      mapCreate((result) => (result.outcome === "unknown" ? { ...result, outcome: "not_sent" } : result)),
+    ),
+  },
+  {
+    name: "a second Create order after a lost answer",
+    fails: "create order: create-order-lost-answer",
+    build: brokenOrders((orders) => ({
+      createOrder: {
+        placement: (context) => orders.createOrder.placement(context),
+        send: async (context, query) => {
+          const first = await orders.createOrder.send(context, query);
+          if (first.outcome === "unknown") {
+            await orders.createOrder.send(context, query);
+          }
+          return first;
+        },
+      },
+    })),
+  },
+  {
+    name: "found for another booking's order",
+    fails: "find order: found only",
+    build: brokenOrders(
+      mapFind((result) =>
+        result.outcome === "absent"
+          ? { outcome: "found", order: fakeOrder(), call: { supplierRequestId: null, durationMs: 0 } }
+          : result,
+      ),
+    ),
+  },
+  {
+    name: "absent on an incomplete search",
+    fails: "find order: find-order-incomplete-never-absent",
+    build: brokenOrders(
+      mapFind((result) =>
+        result.outcome === "incomplete" ? { outcome: "absent", reason: "no_remark", candidates: 0 } : result,
+      ),
+    ),
+  },
+  {
+    name: "a second ticketing request of a source that tickets later",
+    fails: "ticketing:",
+    build: brokenOrders(
+      (orders) => ({
+        requestTicketing: {
+          request: async (context, query) => {
+            const first = await orders.requestTicketing.request(context, query);
+            await orders.requestTicketing.request(context, query);
+            return first;
+          },
+        },
+      }),
+      TICKETS_LATER,
+    ),
+  },
+  {
+    name: "issued without ticket numbers by a source whose numbers are never absent",
+    fails: "ticketing:",
+    build: brokenOrders((orders) => ({
+      requestTicketing: {
+        request: async (context, query) => {
+          const result = await orders.requestTicketing.request(context, query);
+          return result.outcome === "issued"
+            ? { ...result, order: { ...result.order, tickets: [] } }
+            : result;
+        },
+      },
+    })),
+  },
+  {
+    name: "a Read order outcome outside the set",
+    fails: "read order:",
+    build: brokenOrders((orders) => ({
+      readOrder: {
+        read: async (context, query) => {
+          const result = await orders.readOrder.read(context, query);
+          return result.outcome === "unavailable" ? ({ ...result, outcome: "failed" } as never) : result;
+        },
+      },
+    })),
+  },
+  {
+    name: "a Cancel or release outcome outside the set",
+    fails: "cancel or release:",
+    build: brokenOrders((orders) => ({
+      cancelOrRelease: {
+        cancel: async (context, query) => {
+          const result = await orders.cancelOrRelease.cancel(context, query);
+          return result.outcome === "version_conflict"
+            ? ({ ...result, outcome: "conflict" } as never)
+            : result;
+        },
+      },
+    })),
+  },
+  {
+    name: "a quote that answers submitted",
+    fails: "service requests:",
+    build: brokenOrders((orders) => ({
+      serviceRequest: {
+        ask: async (context, query) => {
+          const call = orders.serviceRequest;
+          if (call === undefined) {
+            throw new Error("the fake has a service request call");
+          }
+          const result = await call.ask(context, query);
+          return result.outcome === "quoted" ? { outcome: "submitted", call: result.call } : result;
+        },
+      },
+    })),
+  },
+  {
+    name: "a notification reader that throws on a malformed message",
+    fails: "notifications:",
+    build: brokenOrders((orders) => ({
+      notification: {
+        read: (message) => {
+          if (typeof message !== "object" || message === null) {
+            throw new TypeError("not a message");
+          }
+          return orders.notification?.read(message);
+        },
+      },
+    })),
+  },
+  {
+    name: "a notification reader that reads another source's message",
+    fails: "notifications:",
+    build: brokenOrders((orders) => ({
+      notification: {
+        read: (message) => {
+          const reference = (message as { reference?: unknown } | null)?.reference;
+          return typeof reference === "string" ? { reference } : orders.notification?.read(message);
+        },
+      },
+    })),
+  },
+  {
+    name: "a notification reader that reads what the message claims",
+    fails: "notifications:",
+    build: brokenOrders((orders) => ({
+      notification: {
+        read: (message) => {
+          const trigger = orders.notification?.read(message);
+          return trigger === undefined ? undefined : ({ ...trigger, ...FAKE_NOTIFICATION_CLAIMS } as never);
+        },
+      },
+    })),
+  },
+  {
+    name: "a notification reader that reads the order itself",
+    fails: "notifications:",
+    build: brokenOrders((orders, harness) => ({
+      notification: {
+        read: (message) => {
+          const trigger = orders.notification?.read(message);
+          if (trigger !== undefined) {
+            void orders.readOrder.read(
+              {
+                ...harness.context("supply.notification", new AbortController().signal),
+                bookingId: "bkg_any",
+              },
+              {
+                supplierOrderRef: trigger.reference,
+                ownerOfficeId: null,
+                queuingOfficeId: null,
+                include: [],
+                fareRules: [],
+              },
+            );
+          }
+          return trigger;
+        },
+      },
+    })),
+  },
+  {
+    name: "an unredacted snapshot that keeps the traveller's document number",
+    fails: "redaction of the order snapshot",
+    build: brokenOrders(
+      mapCreate((result, query) =>
+        result.outcome === "created"
+          ? { ...result, order: withSnapshot(result.order, { travelers: storedCopy(query.travelers) }) }
+          : result,
+      ),
+    ),
+  },
+  {
+    name: "a snapshot that keeps the card of the supplier's answer",
+    fails: "redaction of the order snapshot",
+    build: brokenOrders(
+      mapCreate((result) =>
+        result.outcome === "created"
+          ? {
+              ...result,
+              order: withSnapshot(result.order, { formOfPayments: [{ creditCard: { number: FAKE_CARD } }] }),
+            }
+          : result,
+      ),
+    ),
+  },
+  {
+    name: "an error that quotes the contact's e-mail address",
+    fails: "redaction of the order snapshot",
+    build: brokenOrders(
+      mapCreate((result, query) =>
+        result.outcome === "rejected"
+          ? {
+              ...result,
+              error: new AppError(result.error.code, {
+                message: `The supplier refused the order of ${query.contacts[0]?.email ?? ""}.`,
+              }),
             }
           : result,
       ),

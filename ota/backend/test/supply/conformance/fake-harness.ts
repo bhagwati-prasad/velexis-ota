@@ -15,7 +15,23 @@
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // `fakeHarness`, `FakeHarnessOptions`, `FAKE_PLANTED` and the deadlines of 300 ms and the hold of 1.5 s. 2026-11-30:
 // accepted with the owner's go for wave 77 ("and then start wave 77").
+//
+// Part 2 (OBE-140): the harness is one of part 2 too (`ConformanceHarnessPart2`). Its order calls (`orders`) call the
+// fake of the current scenario as Search and Price do, and each order scenario gets a fake of its own, scripted as an
+// adapter that conforms would answer: Create order the scenario's outcome (`lost` as `unknown`, the order created at
+// the supplier all the same), Find order `found`, `absent` (`no_remark`, a complete search) or `incomplete` with the
+// gap of the scenario (`queue_truncated`, `read_failed`, `candidate_unreadable`), Request ticketing `issued` or
+// `accepted` as the declaration's `ticketing.issuance` says, Read order, Cancel or release and the service request the
+// outcome asked. The fake holds no orders: `supplierOrders` counts the Create order requests of the current scenario
+// when it is `created` or `lost`, the scenarios in which a supplier creates the order. Its supplier can produce every
+// outcome of Read order, Cancel or release and the service request; it places orders on no queue, writes no call log
+// and needs no booking row (`booking` answers a new id). Its answers carry no card: the planted card number
+// (`FAKE_CARD`) is a made-up one that only a broken fake would leak (broken-fakes.ts). Proposed (lead), made after the
+// owner's go for wave 83 and named in the wave's report, where the owner may change it: these scripts, `FAKE_CARD`
+// and the notification's claims (`FAKE_NOTIFICATION_CLAIMS`).
 import { randomBytes } from "node:crypto";
+import { newId } from "../../../src/common/ids";
+import { madeUpCardNumber } from "./checks";
 import type {
   NeutralOffer,
   SearchPreparation,
@@ -27,9 +43,50 @@ import {
   fakeCallContext,
   fakeOffer,
   type FakeAdapterOptions,
+  type FakeCall,
+  type FakeFindOrderStep,
   type FakePreparedSearch,
 } from "../fake-adapter";
-import type { ConformanceAdapter, ConformanceHarness, PlantedValues, SupplierCallSeen } from "./harness";
+import type {
+  ConformanceAdapter,
+  ConformanceHarnessPart2,
+  ConformanceOrderCalls,
+  CreateOrderScenario,
+  FindOrderScenario,
+  PlantedValues,
+  SupplierCallSeen,
+} from "./harness";
+
+/** The fake's made-up card number: no conforming fake ever shows it (see broken-fakes.ts). */
+export const FAKE_CARD: string = madeUpCardNumber();
+
+/** What the fake's message claims beside the order it names (part 2's notification case): none of it is read. */
+export const FAKE_NOTIFICATION_CLAIMS: Readonly<Record<string, unknown>> = Object.freeze({
+  ticket: "999-0000000042",
+  amount: "12.00",
+  status: "TICKETED",
+});
+
+/** The requests of the fake's calls that reach its supplier, Search and Price and the order calls. */
+const SUPPLIER_ACTIONS: ReadonlySet<FakeCall["action"]> = new Set([
+  "search.send",
+  "price.send",
+  "createOrder.create",
+  "requestTicketing.request",
+  "readOrder.read",
+  "cancelOrRelease.cancel",
+  "findOrder.find",
+  "serviceRequest.ask",
+]);
+
+/** The fake's Find order answer of each scenario (see the file header). */
+const FIND_STEPS: { readonly [S in FindOrderScenario]: FakeFindOrderStep } = {
+  found: { outcome: "found" },
+  absent: { outcome: "absent", reason: "no_remark", candidates: 2 },
+  cut_list: { outcome: "incomplete", gap: "queue_truncated", transient: false },
+  failed_read: { outcome: "incomplete", gap: "read_failed", transient: true },
+  unreadable_entry: { outcome: "incomplete", gap: "candidate_unreadable", transient: false },
+};
 
 /** The fake's made-up credential values: no conforming fake ever shows them (see broken-fakes.ts). */
 export const FAKE_PLANTED: PlantedValues = Object.freeze({
@@ -66,8 +123,8 @@ function needsOf(query: SearchQuery): { readonly seated: number; readonly journe
   };
 }
 
-/** The harness of a fake that conforms (see the file header). */
-export function fakeHarness(options: FakeHarnessOptions = {}): ConformanceHarness {
+/** The harness of a fake that conforms (see the file header), of part 1 and part 2. */
+export function fakeHarness(options: FakeHarnessOptions = {}): ConformanceHarnessPart2 {
   const deadlineMs = options.deadlineMs ?? 300;
   const heldMs = options.heldMs ?? 1_500;
   const newFake = (): FakeAdapter => {
@@ -101,6 +158,19 @@ export function fakeHarness(options: FakeHarnessOptions = {}): ConformanceHarnes
     },
     price: { send: (context, query) => current.price.send(context, query) },
   };
+  const orders: ConformanceOrderCalls = {
+    createOrder: {
+      placement: (context) => current.createOrder.placement(context),
+      send: (context, query) => current.createOrder.send(context, query),
+    },
+    requestTicketing: { request: (context, query) => current.requestTicketing.request(context, query) },
+    readOrder: { read: (context, query) => current.readOrder.read(context, query) },
+    cancelOrRelease: { cancel: (context, query) => current.cancelOrRelease.cancel(context, query) },
+    findOrder: { find: (context, query) => current.findOrder.find(context, query) },
+    serviceRequest: { ask: (context, query) => current.serviceRequest.ask(context, query) },
+    notification: { read: (message) => current.notification.read(message) },
+  };
+  let createScenario: CreateOrderScenario | undefined;
   return {
     name: `the fake (${current.supplier})`,
     adapter,
@@ -154,12 +224,61 @@ export function fakeHarness(options: FakeHarnessOptions = {}): ConformanceHarnes
     supplierCalls(): Promise<readonly SupplierCallSeen[]> {
       return Promise.resolve(
         current.calls
-          .filter((call) => call.action === "search.send" || call.action === "price.send")
-          .map((call) => ({ answered: !call.aborted })),
+          .filter((call) => SUPPLIER_ACTIONS.has(call.action))
+          .map((call) => ({ answered: !("aborted" in call && call.aborted) })),
       );
     },
     callLog: () => Promise.resolve([]),
     logLines: () => [],
     planted: () => Promise.resolve(FAKE_PLANTED),
+    orders,
+    queue: null,
+    outcomes: {
+      readOrder: ["order", "not_found", "unavailable"],
+      cancelOrRelease: ["cancelled", "order_not_found", "refused", "version_conflict", "not_sent", "unknown"],
+      serviceRequest: { quote: ["quoted", "refused"], submit: ["submitted", "completed", "refused"] },
+    },
+    booking: () => Promise.resolve(newId("bkg")),
+    createOrderScenario(scenario) {
+      current = newFake();
+      createScenario = scenario;
+      current.scriptCreateOrder(scenario === "lost" ? { outcome: "unknown" } : { outcome: scenario });
+      return Promise.resolve();
+    },
+    findOrderScenario(scenario) {
+      current = newFake();
+      current.scriptFindOrder(FIND_STEPS[scenario]);
+      return Promise.resolve();
+    },
+    ticketingScenario() {
+      current = newFake();
+      current.scriptRequestTicketing(
+        current.capabilities.ticketing.issuance === "now" ? { outcome: "issued" } : { outcome: "accepted" },
+      );
+      return Promise.resolve();
+    },
+    readOrderScenario(outcome, query) {
+      current = newFake();
+      current.scriptReadOrder({ outcome });
+      return Promise.resolve(query);
+    },
+    cancelScenario(outcome, query) {
+      current = newFake();
+      current.scriptCancelOrRelease({ outcome });
+      return Promise.resolve(query);
+    },
+    serviceRequestScenario(outcome, query) {
+      current = newFake();
+      current.scriptServiceRequest({ outcome });
+      return Promise.resolve(query);
+    },
+    notificationOf: (reference) => current.notificationOf(reference, FAKE_NOTIFICATION_CLAIMS),
+    supplierOrders: () =>
+      Promise.resolve(
+        createScenario === "created" || createScenario === "lost"
+          ? current.callsOf("createOrder.create").length
+          : 0,
+      ),
+    orderPlanted: () => Promise.resolve({ cards: [FAKE_CARD] }),
   };
 }

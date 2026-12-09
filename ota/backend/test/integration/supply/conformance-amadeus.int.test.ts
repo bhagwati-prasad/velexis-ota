@@ -22,6 +22,30 @@
 // Proposed (lead), made after the owner's go for wave 76 and named in the wave's report, where the owner may change it:
 // the one-second timeouts and the cut-down offer of `unreadable`. 2026-11-30: accepted with the owner's go for wave 77
 // ("and then start wave 77").
+//
+// Part 2 (OBE-140): the file runs part 2 beside part 1, against the same adapter and stub; its harness is one of part 2
+// (`ConformanceHarnessPart2`):
+//   - the order calls are the adapter's Create order, Request ticketing, Read order, Cancel or release and Find order;
+//     the adapter has no service request and no notification call (amadeus.adapter.ts), so those two cases are
+//     skipped. Its orders are placed on the booking queue 50, category 0, of the tenant's office;
+//   - each order call names a booking of tenant_alpha, whose row `booking` writes (`tenantTx`), so the client's
+//     `supplier_requests` row of the call, which refers to it, is written;
+//   - the stub answers the scenarios by its default scenario: Create order `success` (created), `sold-out` (rejected:
+//     34651, no order stored), `rate-limited` (not_sent: a `429` refuses the request before any processing),
+//     `server-error` (unknown) and `timeout` (lost: the stub stores the order, then holds the answer, and the client's
+//     timeout of Flight Create Orders, 1 s here as Search's and Price's, gives up); Read order and Cancel or release
+//     `success`, a flight order id the stub does not know (`not_found`, `order_not_found`), `server-error`
+//     (unavailable, unknown), `cancel-refused` (refused), `version-conflict` and `rate-limited` (not_sent); ticketing
+//     `success` (issued now, with tickets);
+//   - Find order's searches that cannot be complete come from the same `fetch` wrapper: `cut_list` answers Queue List
+//     without its entries while its `meta.count` still counts them, `failed_read` sends each Get Flight Order by Record
+//     Locator with `X-Stub-Scenario: server-error`, which the stub answers `500`, and `unreadable_entry` drops each
+//     Queue List entry's `id`, so its record locator cannot be read;
+//   - the planted card number is a made-up one that the wrapper adds to each Flight Create Orders answer as a
+//     `creditCard` form of payment, as an answer that echoes a card would; `supplierOrders` counts the orders the stub
+//     stored since the scenario was set (`stub.orders.list()`).
+// Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
+// these scenarios, the one-second timeout of Flight Create Orders, the booking rows and the card the wrapper plants.
 import { randomBytes } from "node:crypto";
 import { Global, Module, type DynamicModule } from "@nestjs/common";
 import { encryptValue, type KeyProvider } from "@velexis/crypto";
@@ -37,6 +61,7 @@ import {
 import { createTestDatabase, useRedis, type TestDatabase, type TestRedis } from "@velexis/testing";
 import {
   NO_OFFERS_DESTINATION,
+  SCENARIO_HEADER,
   TIMEOUT_HOLD_MS,
   TOKEN_OPERATION,
   startAmadeusStub,
@@ -52,7 +77,12 @@ import {
   DEFAULT_AMADEUS_LIMITS,
   type AmadeusLimits,
 } from "../../../src/supply/adapters/amadeus/limits";
-import type { SearchQuery } from "../../../src/supply/interface";
+import type {
+  CancelOrReleaseOutcome,
+  ReadOrderOutcome,
+  SearchQuery,
+  SupplierCalls,
+} from "../../../src/supply/interface";
 import { offerReaderOf, pricedOfferReaderOf } from "../../../src/supply/readers";
 import { PlatformCache } from "../../../src/tenancy/platform-cache";
 import { TenantContext } from "../../../src/tenancy/tenant-context";
@@ -62,8 +92,16 @@ import { setAmadeusConnection } from "../../helpers/amadeus-connection";
 import { testKeyProvider } from "../../helpers/api-env";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
-import type { ConformanceHarness, PriceScenario, SearchScenario } from "../../supply/conformance/harness";
+import { madeUpCardNumber } from "../../supply/conformance/checks";
+import type {
+  ConformanceHarnessPart2,
+  CreateOrderScenario,
+  FindOrderScenario,
+  PriceScenario,
+  SearchScenario,
+} from "../../supply/conformance/harness";
 import { BASE_QUERY, conformancePart1 } from "../../supply/conformance/part-1";
+import { conformancePart2 } from "../../supply/conformance/part-2";
 
 /** The client's timeout of Flight Offers Search and Price in this file: the deadlines of the source. */
 const TIMEOUT_MS = 1_000;
@@ -75,6 +113,7 @@ const LIMITS: AmadeusLimits = Object.freeze({
     getFlightOffers: TIMEOUT_MS,
     searchFlightOffers: TIMEOUT_MS,
     quoteAirOffers: TIMEOUT_MS,
+    createFlightOrders: TIMEOUT_MS,
   }),
   retryDelayMs: Object.freeze({ min: 1, max: 2 }),
   credentialBucket: Object.freeze({ ratePerSecond: 50, burst: 500 }),
@@ -109,6 +148,34 @@ const PRICE_STUB: Readonly<Record<PriceScenario, StubScenario>> = {
   held: "timeout",
 };
 
+/** The stub's scenario of each Create order scenario (see the file header). */
+const CREATE_STUB: Readonly<Record<CreateOrderScenario, StubScenario>> = {
+  created: "success",
+  rejected: "sold-out",
+  not_sent: "rate-limited",
+  unknown: "server-error",
+  lost: "timeout",
+};
+/** The stub's scenario of each Read order outcome; `not_found` is an order id the stub does not know. */
+const READ_STUB: Readonly<Record<ReadOrderOutcome, StubScenario>> = {
+  order: "success",
+  not_found: "success",
+  unavailable: "server-error",
+};
+/** The stub's scenario of each Cancel or release outcome; `order_not_found` is an order id the stub does not know. */
+const CANCEL_STUB: Readonly<Record<CancelOrReleaseOutcome, StubScenario>> = {
+  cancelled: "success",
+  order_not_found: "success",
+  refused: "cancel-refused",
+  version_conflict: "version-conflict",
+  not_sent: "rate-limited",
+  unknown: "server-error",
+};
+/** The booking queue of the file's orders, on the tenant's office. */
+const QUEUE = Object.freeze({ number: 50, category: 0 });
+/** The card number the wrapper adds to each Flight Create Orders answer (see the file header). */
+const PLANTED_CARD = madeUpCardNumber();
+
 let db: TestDatabase;
 let redis: TestRedis;
 let api: TestApp;
@@ -121,20 +188,76 @@ let tenantDb: TenantDb;
 let alphaId: string;
 let clientId: string;
 let clientSecret: string;
-let harness: ConformanceHarness;
+let harness: ConformanceHarnessPart2;
 
 /** The `fetch` the adapter's client calls (see the file header): it reads the bearer tokens, and cuts an offer down. */
 const realFetch = globalThis.fetch;
 const tokens = new Set<string>();
 let cutFirstOffer = false;
+/** Find order's search that cannot be complete, made by the wrapper (see the file header); none by default. */
+let findGap: Exclude<FindOrderScenario, "found" | "absent"> | undefined;
+
+/** A JSON answer of the wrapper's: `body` with the status and headers of `response`. */
+function answerWith(response: Response, body: unknown): Response {
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  return new Response(JSON.stringify(body), { status: response.status, headers });
+}
+
+/** The answer of part 2's requests, as the wrapper changes it (see the file header). */
+async function orderAnswer(path: string, method: string, response: Response): Promise<Response> {
+  if (!response.ok) {
+    return response;
+  }
+  if (method === "POST" && path === "/v1/booking/flight-orders") {
+    const body = (await response.json()) as { data?: Record<string, unknown> };
+    if (body.data !== undefined) {
+      const forms = Array.isArray(body.data["formOfPayments"]) ? body.data["formOfPayments"] : [];
+      body.data["formOfPayments"] = [
+        ...forms,
+        {
+          creditCard: { brand: "VISA", holder: "TESTA SAMPLE", number: PLANTED_CARD, expiryDate: "2030-12" },
+        },
+      ];
+    }
+    return answerWith(response, body);
+  }
+  if (path.startsWith("/v1/office/queues/") && (findGap === "cut_list" || findGap === "unreadable_entry")) {
+    const body = (await response.json()) as { data?: unknown[]; meta?: Record<string, unknown> };
+    const entries = body.data ?? [];
+    if (findGap === "cut_list") {
+      body.meta = { ...body.meta, count: Math.max(entries.length, 1) };
+      body.data = [];
+    } else {
+      body.data = entries.map((entry) => {
+        const { id: _id, ...rest } = entry as Record<string, unknown>;
+        return rest;
+      });
+    }
+    return answerWith(response, body);
+  }
+  return response;
+}
 
 async function conformanceFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const authorization = new Headers(init?.headers).get("authorization");
   if (authorization?.startsWith("Bearer ") === true) {
     tokens.add(authorization.slice("Bearer ".length));
   }
-  const response = await realFetch(input, init);
   const url = input instanceof Request ? input.url : String(input);
+  const { pathname } = new URL(url);
+  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  let sent = init;
+  if (findGap === "failed_read" && pathname === "/v1/booking/flight-orders/by-reference") {
+    const headers = new Headers(init?.headers);
+    headers.set(SCENARIO_HEADER, "server-error");
+    sent = { ...init, headers };
+  }
+  const response = await realFetch(input, sent);
+  if (pathname.startsWith("/v1/")) {
+    return await orderAnswer(pathname, method, response);
+  }
   if (!cutFirstOffer || !url.includes("/v2/shopping/flight-offers") || !response.ok) {
     return response;
   }
@@ -143,10 +266,7 @@ async function conformanceFetch(input: string | URL | Request, init?: RequestIni
   if (first !== undefined && body.data !== undefined) {
     body.data[0] = { type: "flight-offer", id: (first as { id?: unknown }).id };
   }
-  const headers = new Headers(response.headers);
-  headers.delete("content-length");
-  headers.delete("content-encoding");
-  return new Response(JSON.stringify(body), { status: response.status, headers });
+  return answerWith(response, body);
 }
 
 /**
@@ -185,8 +305,23 @@ async function writePlatformRows(): Promise<void> {
 const requestId = (): string => `conformance-${randomBytes(6).toString("hex")}`;
 
 /** The harness of the Amadeus adapter (see the file header). */
-async function amadeusHarness(): Promise<ConformanceHarness> {
+async function amadeusHarness(): Promise<ConformanceHarnessPart2> {
   const adapter = api.app.get(AmadeusAdapter, { strict: false });
+  // The optional members the adapter does not have (amadeus.adapter.ts, "Service request and notification").
+  const optional = adapter as unknown as Partial<
+    Pick<SupplierCalls<unknown>, "serviceRequest" | "notification">
+  >;
+  /** The orders the stub held when the last Create order scenario was set. */
+  let ordersBefore = stub.orders.list().length;
+  /** Sets the stub's default scenario for the order calls that follow, with an empty request log. */
+  const orderScenario = (scenario: StubScenario): void => {
+    stub.clearRequests();
+    stub.setDefaultScenario(scenario);
+    cutFirstOffer = false;
+    findGap = undefined;
+  };
+  /** A flight order id the stub does not know: it answers `404` (1797). */
+  const unknownOrderId = (): string => `eJzTd9f3NjIwMQEACWQB${randomBytes(4).toString("hex")}`;
   const row = await api.app.get(PlatformCache, { strict: false }).tenantById(alphaId);
   if (row === null) {
     throw new Error("the tenant alpha is not readable");
@@ -263,7 +398,89 @@ async function amadeusHarness(): Promise<ConformanceHarness> {
     logLines: () => api.sink.lines,
     planted: () =>
       Promise.resolve({ secrets: [clientSecret], tokens: [...tokens], keys: [clientId], signatures: [] }),
+    orders: {
+      createOrder: adapter.createOrder,
+      requestTicketing: adapter.requestTicketing,
+      readOrder: adapter.readOrder,
+      cancelOrRelease: adapter.cancelOrRelease,
+      findOrder: adapter.findOrder,
+      serviceRequest: optional.serviceRequest,
+      notification: optional.notification,
+    },
+    queue: QUEUE,
+    outcomes: {
+      readOrder: ["order", "not_found", "unavailable"],
+      cancelOrRelease: ["cancelled", "order_not_found", "refused", "version_conflict", "not_sent", "unknown"],
+      serviceRequest: { quote: [], submit: [] },
+    },
+    booking: (reference) => booking(reference),
+    createOrderScenario(scenario) {
+      orderScenario(CREATE_STUB[scenario]);
+      ordersBefore = stub.orders.list().length;
+      return Promise.resolve();
+    },
+    findOrderScenario(scenario) {
+      orderScenario("success");
+      findGap = scenario === "found" || scenario === "absent" ? undefined : scenario;
+      return Promise.resolve();
+    },
+    ticketingScenario() {
+      orderScenario("success");
+      return Promise.resolve();
+    },
+    readOrderScenario(outcome, query) {
+      orderScenario(READ_STUB[outcome]);
+      return Promise.resolve(
+        outcome === "not_found" ? { ...query, supplierOrderRef: unknownOrderId() } : query,
+      );
+    },
+    cancelScenario(outcome, query) {
+      orderScenario(CANCEL_STUB[outcome]);
+      return Promise.resolve(
+        outcome === "order_not_found" ? { ...query, supplierOrderRef: unknownOrderId() } : query,
+      );
+    },
+    serviceRequestScenario() {
+      throw new Error("the Amadeus adapter has no service request call");
+    },
+    notificationOf() {
+      throw new Error("the Amadeus adapter has no notification call");
+    },
+    supplierOrders: () => Promise.resolve(stub.orders.list().length - ordersBefore),
+    orderPlanted: () => Promise.resolve({ cards: [PLANTED_CARD] }),
   };
+}
+
+/**
+ * A booking of tenant_alpha with `reference`, pending, for the order calls of part 2 (`tenantTx`): the client's
+ * `supplier_requests` row of a call names it, so the row needs it.
+ */
+async function booking(reference: string): Promise<string> {
+  const id = newId("bkg");
+  const departure = new Date(Date.now() + 30 * 24 * 60 * 60_000);
+  await tenantTx(tenantDb, "tenant_alpha", (trx) =>
+    trx
+      .insertInto("bookings")
+      .values({
+        id,
+        environment: "test",
+        reference,
+        status: "pending",
+        ticketing_status: "pending",
+        supplier: "amadeus",
+        first_departure_at: departure,
+        last_arrival_at: new Date(departure.getTime() + 3 * 60 * 60_000),
+        currency: "EUR",
+        net_amount: "400.00",
+        total_amount: "440.00",
+        contact_email: "traveller@example.com",
+        lead_last_name: "SAMPLE",
+        customer_id: null,
+        create_order_started_at: new Date(),
+      })
+      .execute(),
+  );
+  return id;
 }
 
 beforeAll(async () => {
@@ -317,3 +534,5 @@ afterAll(async () => {
 });
 
 conformancePart1("the Amadeus adapter with its stub", () => harness);
+
+conformancePart2("the Amadeus adapter with its stub", () => harness);

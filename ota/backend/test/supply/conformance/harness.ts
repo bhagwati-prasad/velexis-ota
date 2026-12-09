@@ -17,11 +17,39 @@
 // the names of this file (`ConformanceHarness`, `ConformanceAdapter`, `SearchScenario`, `PriceScenario`,
 // `SupplierCallSeen`, `PlantedValues`, `ConformanceDeadline`) and their members. 2026-11-30: accepted with the owner's
 // go for wave 77 ("and then start wave 77").
+//
+// Part 2 (OBE-140; plan key E3-17): `ConformanceHarnessPart2` extends this harness with what the cases of part-2.ts
+// need: the adapter's order calls (`orders`), the booking queue its orders are placed on, the outcomes its supplier
+// can produce of Read order, Cancel or release and the service request, a booking the calls may name, and the
+// scenarios of the order calls, set the way `searchScenario` sets a Search's: the supplier's double answers each one
+// (`createOrderScenario`, `findOrderScenario`, `ticketingScenario`, `readOrderScenario`, `cancelScenario`,
+// `serviceRequestScenario`), and the harness reads back how many orders the supplier holds since
+// (`supplierOrders`), a message of the source that names an order (`notificationOf`) and the card numbers its
+// answers carried (`orderPlanted`). `supplierCalls` counts the order calls' requests too. The members of part 1 do not
+// change, so a harness of part 1 alone still runs part 1. Proposed (lead), made after the owner's go for wave 83 and
+// named in the wave's report, where the owner may change it: the names of part 2 below (`ConformanceHarnessPart2`,
+// `ConformanceOrderCalls`, `CreateOrderScenario`, `FindOrderScenario`, `SupplierOutcomes`, `OrderPlantedValues`) and
+// their members.
 import type {
+  CancelOrReleaseCall,
+  CancelOrReleaseOutcome,
+  CancelOrReleaseQuery,
+  CreateOrderCall,
+  FindOrderCall,
+  NotificationCall,
+  OrderQueue,
   PriceCall,
   PriceQuery,
+  ReadOrderCall,
+  ReadOrderOutcome,
+  ReadOrderQuery,
+  RequestTicketingCall,
   SearchCall,
   SearchQuery,
+  ServiceRequestCall,
+  ServiceRequestOutcome,
+  ServiceRequestQuery,
+  ServiceRequestStep,
   SupplierCapabilities,
   SupplierReaders,
   SupplyCallContext,
@@ -121,4 +149,81 @@ export interface ConformanceHarness {
   logLines(): readonly string[];
   /** The values the scenarios planted (see PlantedValues), read after the calls. */
   planted(): Promise<PlantedValues>;
+}
+
+// ---- Part 2 (OBE-140) ------------------------------------------------------------------------------------------------
+
+/**
+ * What the supplier answers to the Create order calls that follow: `created`, `rejected`, `not_sent` and `unknown` give
+ * the outcome of the same name (`not_sent`: the request is refused before it reaches the order; `unknown`: an answer
+ * that proves nothing, the order not created); `lost` is `create-order-lost-answer`: the supplier creates the order
+ * and its answer never comes back.
+ */
+export type CreateOrderScenario = "created" | "rejected" | "not_sent" | "unknown" | "lost";
+
+/**
+ * What the supplier answers to the Find order calls that follow: `found` and `absent` as its orders are (a complete
+ * search), and three searches that cannot be complete although the booking's order exists: `cut_list` (the list of
+ * orders the search reads is cut short), `failed_read` (a read of an order that may be the booking's fails) and
+ * `unreadable_entry` (an entry that may be the booking's order cannot be read).
+ */
+export type FindOrderScenario = "found" | "absent" | "cut_list" | "failed_read" | "unreadable_entry";
+
+/** The order calls of an adapter (part 2): the interface's members, the optional ones where the adapter has them. */
+export interface ConformanceOrderCalls {
+  readonly createOrder: CreateOrderCall;
+  readonly requestTicketing: RequestTicketingCall;
+  readonly readOrder: ReadOrderCall;
+  readonly cancelOrRelease: CancelOrReleaseCall;
+  readonly findOrder?: FindOrderCall | undefined;
+  readonly serviceRequest?: ServiceRequestCall | undefined;
+  readonly notification?: NotificationCall | undefined;
+}
+
+/** The outcomes the adapter's supplier can produce, one scenario each (step 5: every one, and none outside the set). */
+export interface SupplierOutcomes {
+  readonly readOrder: readonly ReadOrderOutcome[];
+  readonly cancelOrRelease: readonly CancelOrReleaseOutcome[];
+  /** Per step of a service request; none for an adapter without the member. */
+  readonly serviceRequest: { readonly [S in ServiceRequestStep]: readonly ServiceRequestOutcome[] };
+}
+
+/** The values of the order scenarios that nothing stored, logged or answered may hold, beside part 1's. */
+export interface OrderPlantedValues {
+  /** The card numbers the supplier's answers carried (Amadeus: a card the answer echoes; the fake: a made-up one). */
+  readonly cards: readonly string[];
+}
+
+/** Everything part 2 needs of one adapter, beside part 1's (see the file header). */
+export interface ConformanceHarnessPart2 extends ConformanceHarness {
+  readonly orders: ConformanceOrderCalls;
+  /** The booking queue the adapter's orders are placed on (a Find order by queue searches it); `null` for none. */
+  readonly queue: OrderQueue | null;
+  readonly outcomes: SupplierOutcomes;
+  /** A booking of `reference` that the order calls may name (`bkg_…`): its row, where the call log needs one. */
+  booking(reference: string): Promise<string>;
+  /** Makes the supplier answer `scenario` to the Create order calls that follow. */
+  createOrderScenario(scenario: CreateOrderScenario): Promise<void>;
+  /** Makes the supplier answer `scenario` to the Find order calls that follow. */
+  findOrderScenario(scenario: FindOrderScenario): Promise<void>;
+  /** Makes the supplier ticket the Request ticketing calls that follow, as its declaration says (now or later). */
+  ticketingScenario(): Promise<void>;
+  /** Makes the supplier answer `outcome` to the Read order calls that follow; the query to send for it. */
+  readOrderScenario(outcome: ReadOrderOutcome, query: ReadOrderQuery): Promise<ReadOrderQuery>;
+  /** Makes the supplier answer `outcome` to the Cancel or release calls that follow; the query to send for it. */
+  cancelScenario(outcome: CancelOrReleaseOutcome, query: CancelOrReleaseQuery): Promise<CancelOrReleaseQuery>;
+  /** Makes the supplier answer `outcome` to the service requests that follow; the query to send for it. */
+  serviceRequestScenario(
+    outcome: ServiceRequestOutcome,
+    query: ServiceRequestQuery,
+  ): Promise<ServiceRequestQuery>;
+  /**
+   * A message of the source that names our reference `reference` and claims more (a ticket, an amount, a status), for
+   * an adapter with the notification member.
+   */
+  notificationOf(reference: string): unknown;
+  /** How many orders the supplier holds that were created since the last Create order scenario was set. */
+  supplierOrders(): Promise<number>;
+  /** The values the order scenarios planted (see OrderPlantedValues), read after the calls. */
+  orderPlanted(): Promise<OrderPlantedValues>;
 }
