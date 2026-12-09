@@ -18,6 +18,13 @@
 //   refund is made from the payment once it answers (lead decision (2b) of 2026-10-31, FIX-W37-OTA). When the API still
 //   answers `refund_not_available` (the page showed a release or void, the API's refresh found a ticket of an earlier
 //   day), the dialog shows that message and switches to the request's form, so a second confirmation sends the request.
+// - for a booking a Velexis source supplies (`CancelPlan.velexisSupplied`, filled with the supply helper
+//   `isVelexisSupplied`, OAD-025), the request's two texts send the staff to Velexis support with the booking reference
+//   (`CANCEL_STRINGS.velexis`, OAD-026): its staff have no supplier terminal, and the refund follows Velexis support's
+//   answer. They name no terminal, no airline desk and no supplier, and build on the open-cases page's help text
+//   (OAD-027). After a stale page's `refund_not_available` the dialog shows its own message instead of the API's,
+//   which speaks of the airline. Interim: the cases of the reconciliation phase (OBE-198, OAD-028) replace them. An own
+//   source keeps the texts above.
 import { useCallback, useState } from "react";
 
 import {
@@ -65,6 +72,23 @@ export const CANCEL_STRINGS = Object.freeze({
   /** The money of a request to the airline (`request_only`): no refund choice (FIX-W37-OTA). */
   requestMoney:
     "No refund now: the airline is asked first. Once it answers, refund the traveller from the payment (its Refund action).",
+  /**
+   * The request's step and money for a booking a Velexis source supplies (OAD-026): staff write to Velexis support with
+   * the booking reference, and the refund follows its answer. Interim: the cases of the reconciliation phase (OBE-198,
+   * OAD-028) replace these texts.
+   */
+  velexis: {
+    request_only:
+      "This cancellation is a request: nothing is cancelled or voided now. The booking records the request and stays as it is, and no money moves now: write to Velexis support with the booking reference, then refund from the payment once Velexis support answers.",
+    requestMoney:
+      "No refund now: Velexis support is asked first. Once it answers, refund the traveller from the payment (its Refund action).",
+    /**
+     * The API's `refund_not_available` after a stale page (the action's own message speaks of the airline): the
+     * dialog shows this instead for a Velexis source.
+     */
+    refundNotAvailable:
+      "This cancellation is now a request: Velexis support is asked first, and the refund is made from the payment once it answers. The form now sends no refund: confirm again to send the request.",
+  },
   reasonCode: "Reason category",
   money: "The money",
   amount: (currency: string) => `Amount (${currency})`,
@@ -146,19 +170,26 @@ export function CancelDialog({
   const [requestFound, setRequestFound] = useState(false);
   const requestOnly = plan.supplier === "request_only" || requestFound;
   const supplier = requestFound ? "request_only" : plan.supplier;
+  // A Velexis source's request sends the staff to Velexis support (OAD-026, interim until OBE-198 and OAD-028).
+  const velexis = plan.velexisSupplied === true;
   const modes = requestOnly ? REQUEST_REFUND_MODES : plan.modes;
   const defaultMode = modes[0] ?? "none";
   const [mode, setMode] = useState<RefundMode>(defaultMode);
   const { choices, details } = modeChoices(plan.money);
   const offered = choices.filter((choice) => modes.includes(choice.value));
-  const action = useCallback<ConfirmAction>(async (previous, form) => {
-    const next = await cancelBooking(previous, form);
-    if (next.code === REFUND_NOT_AVAILABLE_CODE) {
-      setRequestFound(true);
-      setMode("none");
-    }
-    return next;
-  }, []);
+  const action = useCallback<ConfirmAction>(
+    async (previous, form) => {
+      const next = await cancelBooking(previous, form);
+      if (next.code === REFUND_NOT_AVAILABLE_CODE) {
+        setRequestFound(true);
+        setMode("none");
+        // A Velexis source's staff are sent to Velexis support, not to the airline (OAD-026, interim).
+        return velexis ? { ...next, message: CANCEL_STRINGS.velexis.refundNotAvailable } : next;
+      }
+      return next;
+    },
+    [velexis],
+  );
   return (
     <ConfirmDialog
       trigger={
@@ -170,10 +201,16 @@ export function CancelDialog({
       summary={
         <div className="grid gap-2">
           {supplier === null ? null : (
-            <p data-supplier-step={supplier}>{CANCEL_STRINGS.supplier[supplier]}</p>
+            <p data-supplier-step={supplier}>
+              {velexis && supplier === "request_only"
+                ? CANCEL_STRINGS.velexis.request_only
+                : CANCEL_STRINGS.supplier[supplier]}
+            </p>
           )}
           {requestOnly ? (
-            <p data-refund-mode="none">{CANCEL_STRINGS.requestMoney}</p>
+            <p data-refund-mode="none">
+              {velexis ? CANCEL_STRINGS.velexis.requestMoney : CANCEL_STRINGS.requestMoney}
+            </p>
           ) : (
             <p data-refund-mode={mode}>{details[mode]}</p>
           )}

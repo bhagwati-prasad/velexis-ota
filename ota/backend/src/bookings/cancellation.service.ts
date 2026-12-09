@@ -142,9 +142,10 @@
 // `booking.cancellation_requested` e-mail and a staff alert (`staff.manual_review` through StaffAlerts to
 // `ops_alert_email`, else the owners, else, in the worker, Velexis ops: notifications/staff-recipients.ts; flow §3 step
 // 6), but none for a staff member's own request (`requestAlertsStaff`, lead decision (2d) of 2026-10-31). The staff
-// finish it with the airline, a resync and a refund from the payment; while it waits, every further cancellation,
-// the customer's and the staff's, is refused with `pending` (lead decision (2c) of 2026-10-31). `refundStatus:
-// manual_review` (paid) or `not_applicable`.
+// finish it with the airline, a resync and a refund from the payment; for a booking a Velexis source supplies the alert
+// of a `request_only` request sends them to Velexis support instead (`requestAlertReasonOf`, OAD-026, interim until
+// OBE-198 and OAD-028); while it waits, every further cancellation, the customer's and the staff's, is refused with
+// `pending` (lead decision (2c) of 2026-10-31). `refundStatus: manual_review` (paid) or `not_applicable`.
 //
 // **The worker's check** (`booking.cancellation_check {tenantId, bookingId}` on `ota-bookings`, CancellationChecks,
 // handed over by the queue's consumer reconcile.processor.ts): the claim (`FOR NO KEY UPDATE SKIP LOCKED`, a booking
@@ -1233,6 +1234,42 @@ export function requestAlertsStaff(
   return ask.staff === undefined || cause !== "request_only";
 }
 
+/**
+ * The `reason` of the staff alert (`staff.manual_review`) of a cancellation handed to the staff (`recordRequest`): who
+ * asked, why it is a request and what the staff do. For a booking a Velexis source supplies (`velexisSource`, OBE-148's
+ * helper) a request to the airline (`request_only`) sends the staff to Velexis support with the booking reference, and
+ * the refund follows its answer (OAD-026): its staff have no supplier terminal, and the text names no terminal, no
+ * airline desk and no supplier; it builds on the OTA admin's open-cases help text (OAD-027) and says what the cancel
+ * dialog says. Interim: the cases of the reconciliation phase (OBE-198, OAD-028) replace it. The other causes, and every
+ * cause of the OTA's own source, keep their words (OBE-198 words the other alerts of a Velexis source: the lead's
+ * ruling of 2026-11-25). Only the reason changes; the template stays.
+ */
+export function requestAlertReasonOf(
+  ask: Pick<CancellationAsk, "staff" | "reasonCode">,
+  cause: "request_only" | "refused" | "order_not_found",
+  supplierCode: string | null,
+  velexisSource: boolean,
+): string {
+  const who = ask.staff === undefined ? "The customer" : "A staff member";
+  if (velexisSource && cause === "request_only") {
+    return (
+      `${who} asked to cancel this booking (${ask.reasonCode}), which is recorded as a request: nothing was ` +
+      "cancelled or voided. Write to Velexis support with the booking reference, then refund the selling amount less " +
+      "the penalties from the console once Velexis support answers."
+    );
+  }
+  const why =
+    cause === "request_only"
+      ? "it is ticketed outside the void window"
+      : cause === "refused"
+        ? `the airline refused the cancellation (${supplierCode ?? "SUPPLIER_REJECTED"})`
+        : "Amadeus no longer returns its order: check the office";
+  return (
+    `${who} asked to cancel this booking (${ask.reasonCode}) and ${why}. Cancel it at the airline and ` +
+    "refund the selling amount less the penalties from the console."
+  );
+}
+
 /** The message of `refund_not_available` (the console's dialog says what to do instead). */
 export const REFUND_NOT_AVAILABLE_MESSAGE =
   "This cancellation is a request to the airline (a ticket was issued before today, or at an unknown time): the " +
@@ -1619,17 +1656,9 @@ export class CancellationRecorder {
       });
     }
     if (requestAlertsStaff(ask, cause)) {
-      const why =
-        cause === "request_only"
-          ? "it is ticketed outside the void window"
-          : cause === "refused"
-            ? `the airline refused the cancellation (${supplierCode ?? "SUPPLIER_REJECTED"})`
-            : "Amadeus no longer returns its order: check the office";
-      const who = ask.staff === undefined ? "The customer" : "A staff member";
+      // OAD-026: a Velexis source's request sends the staff to Velexis support (interim, until OBE-198 and OAD-028).
       await this.staffAlert(trx, tenant, booking, `cancellation_requested_v${booking.version + 1}`, {
-        reason:
-          `${who} asked to cancel this booking (${ask.reasonCode}) and ${why}. Cancel it at the airline and ` +
-          "refund the selling amount less the penalties from the console.",
+        reason: requestAlertReasonOf(ask, cause, supplierCode, tenant.velexisSource === true),
       });
     }
     this.logger.info({ bookingId: booking.id, mode: ask.mode, cause }, "bookings.cancellation_requested");

@@ -37,6 +37,8 @@ For bookings that have an order but no tickets: the ticketing job that gave up, 
 
 ## 4. What to do
 
+**A booking a Velexis source supplies** (its Supply shows "Velexis"; interim, OAD-026, until the cases of the reconciliation phase, OBE-198 and OAD-028): the OTA's staff have no supplier terminal for it. Every step below that is taken at the supplier or with the airline (fixing what the airline refused, a question for the helpdesk, a charge or a ticket to confirm) is not theirs: they write to Velexis support with the booking reference ([runbooks README §3](README.md#3-escalation)), and they keep the steps of the OTA admin (Resync, Issue, Cancel, notes) and the contact with the traveller. A refund that depends on that step follows Velexis support's answer.
+
 ### 4.1 Ticketing given up (Stripe payment or no payment)
 
 On the booking's page, in this order:
@@ -80,6 +82,7 @@ The Deadline within 24 h view, every working day: a booking still `confirmed` th
 
 | When | Who acts | Escalates to |
 |---|---|---|
+| A booking a Velexis source supplies needs a step at the supplier or the airline (§4, interim until OBE-198 and OAD-028) | The OTA's staff, with what the OTA admin offers | Velexis support, with the booking reference |
 | One booking given up | The OTA's staff (§4.1) | The airline through the Amadeus helpdesk for a refusal they cannot fix; Velexis ops when the console answers an error its message does not explain (with the request id) |
 | An airline-card booking in manual review (§4.3) | The OTA's owner or admin (issue unpaid), with the airline | Velexis ops if the airline reports a charge that no booking holds |
 | Many bookings failing, one office or one code (§4.2) | Velexis ops (shared offices) or the OTA (own credentials) | Amadeus support with the office id and a failed call's `correlationId` |

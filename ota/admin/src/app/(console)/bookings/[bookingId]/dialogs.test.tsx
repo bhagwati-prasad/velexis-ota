@@ -436,6 +436,97 @@ describe("CancelDialog", () => {
     expect(sent.get("actionKey")).toBe(OTHER_KEY);
   });
 
+  // OAD-026: a Velexis source's staff have no supplier terminal; the request sends them to Velexis support (interim,
+  // until the cases of OBE-198 and OAD-028). The words of the texts a request shows, by what they must not name.
+  const NAMES_A_DESK = /terminal|desk|helpdesk|airline|supplier|amadeus|pkfare/i;
+  const requestTexts = (dialog: HTMLElement): string[] =>
+    [...dialog.querySelectorAll("[data-supplier-step], [data-refund-mode]")].map(
+      (node) => node.textContent ?? "",
+    );
+
+  it("[OAD-026 AC1] sends the staff to Velexis support for a Velexis-supplied booking's request, naming no terminal, airline desk or supplier", async () => {
+    render(
+      cancelDialog({
+        supplier: "request_only",
+        money: { kind: "captured", refundable: eur("1414.06") },
+        modes: ["none"],
+        currency: "EUR",
+        velexisSupplied: true,
+      }),
+    );
+    const { dialog, form } = await open(CANCEL_STRINGS.trigger);
+
+    expect(within(dialog).getByText(CANCEL_STRINGS.velexis.request_only)).toBeTruthy();
+    expect(within(dialog).getByText(CANCEL_STRINGS.velexis.requestMoney)).toBeTruthy();
+    expect(within(dialog).queryByText(CANCEL_STRINGS.supplier.request_only)).toBeNull();
+    expect(within(dialog).queryByText(CANCEL_STRINGS.requestMoney)).toBeNull();
+    const texts = requestTexts(dialog);
+    expect(texts).toEqual([CANCEL_STRINGS.velexis.request_only, CANCEL_STRINGS.velexis.requestMoney]);
+    expect(texts[0]).toContain("write to Velexis support with the booking reference");
+    expect(texts[0]).toMatch(/refund from the payment once Velexis support answers/);
+    expect(texts.filter((text) => NAMES_A_DESK.test(text))).toEqual([]);
+    // The request itself is the same: no refund choice, refund mode none.
+    expect(within(dialog).queryAllByRole("radio")).toEqual([]);
+    expect(hidden(form, "refundMode")).toBe("none");
+    confirm(dialog, form);
+    await waitFor(() => expect(actions.cancelBooking).toHaveBeenCalledTimes(1), UI_WAIT);
+    expect(lastForm(actions.cancelBooking).getAll("refundMode")).toEqual(["none"]);
+  });
+
+  it("[OAD-026 AC1] switches a Velexis-supplied booking's stale page to the request's Velexis support texts", async () => {
+    // The action's message of `refund_not_available` speaks of the airline (actions.ts): a Velexis source's dialog
+    // shows its own instead.
+    const message = "A ticket was issued before today: the airline is asked first.";
+    actions.cancelBooking.mockResolvedValueOnce({
+      ok: false,
+      code: REFUND_NOT_AVAILABLE_CODE,
+      message,
+      nextActionKey: OTHER_KEY,
+    } satisfies ActionState);
+    render(cancelDialog({ ...captured, velexisSupplied: true }));
+    const { dialog, form } = await open(CANCEL_STRINGS.trigger);
+    // A void of a Velexis source keeps the neutral words of every source.
+    expect(within(dialog).getByText(CANCEL_STRINGS.supplier.void)).toBeTruthy();
+    fireEvent.click(within(dialog).getByLabelText(/Refund everything still refundable/));
+    confirm(dialog, form);
+
+    // The dialog's own message (the action's state comes after the request's step), the Velexis support texts.
+    expect(
+      await within(dialog).findByText(CANCEL_STRINGS.velexis.refundNotAvailable, {}, UI_WAIT),
+    ).toBeTruthy();
+    expect(within(dialog).getByText(CANCEL_STRINGS.velexis.request_only)).toBeTruthy();
+    expect(within(dialog).getByText(CANCEL_STRINGS.velexis.requestMoney)).toBeTruthy();
+    expect(within(dialog).queryByText(CANCEL_STRINGS.supplier.request_only)).toBeNull();
+    expect(requestTexts(dialog).filter((text) => NAMES_A_DESK.test(text))).toEqual([]);
+    expect(within(dialog).queryByText(message)).toBeNull();
+    expect(CANCEL_STRINGS.velexis.refundNotAvailable).not.toMatch(NAMES_A_DESK);
+    // Confirming again sends the request as for every source: no refund, with the new key the refusal brought.
+    expect(within(dialog).queryAllByRole("radio")).toEqual([]);
+    confirm(dialog, form);
+    await waitFor(() => expect(actions.cancelBooking).toHaveBeenCalledTimes(2), UI_WAIT);
+    const sent = lastForm(actions.cancelBooking);
+    expect(sent.getAll("refundMode")).toEqual(["none"]);
+    expect(sent.get("actionKey")).toBe(OTHER_KEY);
+  });
+
+  it("[OAD-026 AC2] keeps the request's texts of the OTA's own source", async () => {
+    render(
+      cancelDialog({
+        supplier: "request_only",
+        money: { kind: "captured", refundable: eur("1414.06") },
+        modes: ["none"],
+        currency: "EUR",
+        velexisSupplied: false,
+      }),
+    );
+    const { dialog } = await open(CANCEL_STRINGS.trigger);
+    expect(requestTexts(dialog)).toEqual([CANCEL_STRINGS.supplier.request_only, CANCEL_STRINGS.requestMoney]);
+    for (const text of Object.values(CANCEL_STRINGS.velexis)) {
+      expect(within(dialog).queryByText(text)).toBeNull();
+    }
+    expect(dialog.textContent ?? "").not.toMatch(/Velexis support/);
+  });
+
   it("shows the action's field error on the amount", async () => {
     actions.cancelBooking.mockResolvedValueOnce({
       ok: false,

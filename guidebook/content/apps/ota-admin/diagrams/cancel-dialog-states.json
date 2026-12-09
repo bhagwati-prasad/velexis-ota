@@ -26,7 +26,7 @@
       "id": "request",
       "label": "Request to the airline",
       "kind": "normal",
-      "detail": "A ticket of an earlier day: no DELETE, no refund choice (`refund.mode = none`), no money moves."
+      "detail": "A ticket of an earlier day: no DELETE, no refund choice (`refund.mode = none`), no money moves. A booking a Velexis source supplies: the texts send staff to Velexis support with the booking reference (OAD-026, interim)."
     },
     {
       "id": "cancelled",
@@ -38,13 +38,13 @@
       "id": "requested",
       "label": "Cancellation requested",
       "kind": "final",
-      "detail": "Booking unchanged with a pending staff cancellation, `booking.cancellation_requested` e-mail; Cancel hidden afterwards (canCancel `pending`). Finish with the airline, then Resync, then Refund."
+      "detail": "Booking unchanged with a pending staff cancellation, `booking.cancellation_requested` e-mail; Cancel hidden afterwards (canCancel `pending`). Finish with the airline, then Resync, then Refund; a Velexis source: write to Velexis support, then Refund once it answers."
     },
     {
       "id": "stale",
       "label": "refund_not_available",
       "kind": "error",
-      "detail": "The page showed release/void but the API found an older ticket: the dialog switches to the request form with a new key."
+      "detail": "The page showed release/void but the API found an older ticket: the dialog switches to the request form with a new key. A booking a Velexis source supplies: the dialog shows its own message (Velexis support is asked first) instead of the API's (OAD-026, interim)."
     }
   ],
   "transitions": [

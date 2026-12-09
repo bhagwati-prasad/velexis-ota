@@ -3,6 +3,7 @@
 // events give, the worker's reading of an order, and the facts the fee engine prices a booking's cancellation with;
 // since OBE-063 the rules of a staff cancellation (console.bookings.cancel): the refund modes, the refunds reasons, the
 // stored reason, the flag's staff part and the airline's refusal. No service is called; the flows are proven in test/integration/bookings/cancel.int.test.ts.
+// Since OAD-026 the reason of a request's staff alert for each kind of source (`requestAlertReasonOf`).
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -38,6 +39,7 @@ import {
   REFUND_NOT_AVAILABLE_MESSAGE,
   refundReasonOf,
   REQUEST_ONLY_WARNING,
+  requestAlertReasonOf,
   requestAlertsStaff,
   retryAfterOf,
   selfServiceCancellationOf,
@@ -1105,5 +1107,104 @@ describe("[OBE-151] the texts of a cancellation that console scope shows name no
       CANCELLATION_EVENTS.manualReview,
     ]);
     expect(named(written.map((input) => input.summary))).toEqual([]);
+  });
+});
+
+describe("[OAD-026] the staff alert of a request sends a Velexis source's staff to Velexis support", () => {
+  // Interim, until the cases of the reconciliation phase (OBE-198, OAD-028). No supplier's name is tested: the words
+  // the alert must not use are those of a supplier's desk.
+  const NAMES_A_DESK = /terminal|desk|helpdesk|airline|supplier|amadeus|pkfare|office/i;
+  const customer = { staff: undefined, reasonCode: "change_of_plans" } as const;
+  const staff = {
+    staff: { reason: "Customer called", refundMode: "none" as const, notifyCustomer: true },
+    reasonCode: "customer_request",
+  } as const;
+
+  it("[OAD-026 AC1] a request of a Velexis source: write to Velexis support with the booking reference, refund on its answer", () => {
+    for (const ask of [customer, staff]) {
+      const reason = requestAlertReasonOf(ask, "request_only", null, true);
+      expect(reason).toContain(ask.reasonCode);
+      expect(reason).toContain("Write to Velexis support with the booking reference");
+      expect(reason).toMatch(
+        /refund the selling amount less the penalties from the console once Velexis support answers/,
+      );
+      expect(reason).not.toMatch(NAMES_A_DESK);
+    }
+  });
+
+  it("[OAD-026 AC2] the OTA's own source keeps today's words, and so do the other causes of a Velexis source", () => {
+    const today = (who: string, reasonCode: string, why: string): string =>
+      `${who} asked to cancel this booking (${reasonCode}) and ${why}. Cancel it at the airline and refund the ` +
+      "selling amount less the penalties from the console.";
+    expect(requestAlertReasonOf(customer, "request_only", null, false)).toBe(
+      today("The customer", "change_of_plans", "it is ticketed outside the void window"),
+    );
+    expect(requestAlertReasonOf(staff, "request_only", null, false)).toBe(
+      today("A staff member", "customer_request", "it is ticketed outside the void window"),
+    );
+    // The lead's ruling of 2026-11-25: OBE-198 words the other alerts of a Velexis source.
+    for (const velexisSource of [false, true]) {
+      expect(requestAlertReasonOf(customer, "refused", "SUPPLIER_REJECTED", velexisSource)).toBe(
+        today("The customer", "change_of_plans", "the airline refused the cancellation (SUPPLIER_REJECTED)"),
+      );
+      expect(requestAlertReasonOf(customer, "order_not_found", null, velexisSource)).toBe(
+        today("The customer", "change_of_plans", "Amadeus no longer returns its order: check the office"),
+      );
+    }
+  });
+
+  it("[OAD-026 AC1] recordRequest hands the alert the reason of the booking's source, with the template's kind unchanged", async () => {
+    const recorder = new CancellationRecorder(
+      {} as never,
+      { children: () => Promise.resolve({ contacts: [], travelers: [], segments: [] }) } as never,
+      { bumpVersion: () => Promise.resolve() } as never,
+      {} as never,
+      {} as never,
+      { event: () => Promise.resolve() } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { now: () => new Date("2026-12-08T10:00:00Z") } as never,
+      { get: () => "example.test" } as never,
+      { info: vi.fn(), warn: vi.fn() } as unknown as PinoLogger,
+    );
+    // The two private steps that read the booking's locators in the transaction: the alert's input is what is proven.
+    const internals = recorder as unknown as {
+      staffAlert: (...input: unknown[]) => Promise<void>;
+      travellerEmail: (...input: unknown[]) => Promise<void>;
+    };
+    const staffAlert = vi.spyOn(internals, "staffAlert").mockResolvedValue(undefined);
+    vi.spyOn(internals, "travellerEmail").mockResolvedValue(undefined);
+    const booking = { id: BOOKING_ID, reference: "VXK7M2Q9", status: "ticketed", version: 4 } as BookingRow;
+    const ask = {
+      mode: "request_only",
+      reasonCode: "change_of_plans",
+      comment: null,
+      estimate: { amountPaid: "0.00", estimatedRefund: "0.00" },
+      currency: "EUR",
+      actor: { type: "customer", id: "cus_1" },
+      requestedAt: new Date("2026-12-08T09:59:00Z"),
+    } as unknown as CancellationAsk;
+
+    for (const velexisSource of [true, false, undefined]) {
+      await recorder.recordRequest(
+        {} as never,
+        { requestId: "req-1", ...(velexisSource === undefined ? {} : { velexisSource }) } as never,
+        booking,
+        ask,
+        "request_only",
+        null,
+        null,
+      );
+    }
+    expect(staffAlert.mock.calls.map((call) => [call[3], call[4]])).toEqual([
+      ["cancellation_requested_v5", { reason: requestAlertReasonOf(ask, "request_only", null, true) }],
+      ["cancellation_requested_v5", { reason: requestAlertReasonOf(ask, "request_only", null, false) }],
+      ["cancellation_requested_v5", { reason: requestAlertReasonOf(ask, "request_only", null, false) }],
+    ]);
+    expect((staffAlert.mock.calls[0]?.[4] as { reason: string }).reason).toContain("Velexis support");
+    expect((staffAlert.mock.calls[1]?.[4] as { reason: string }).reason).not.toContain("Velexis support");
   });
 });

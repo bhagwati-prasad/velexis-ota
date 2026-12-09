@@ -24,7 +24,10 @@
 //   authorisation is released whole (`full`), in part (`amount`: the rest is captured) or captured whole (`none`); an
 //   airline card and a booking without payment take `none` only (`refund_via_airline`). A request to the airline
 //   (`request_only`) takes `none` only too, whatever the payment (lead decision (2b) of 2026-10-31, FIX-W37-OTA): the API
-//   refuses `full` and `amount` with `refund_not_available`, and the dialog offers no refund choice.
+//   refuses `full` and `amount` with `refund_not_available`, and the dialog offers no refund choice. For a booking a
+//   Velexis source supplies (`velexisSupplied`, the supply helper `isVelexisSupplied` of lib/supply.ts, OAD-025) the
+//   request's text sends the staff to Velexis support instead, interim until the cases of the reconciliation phase
+//   (OAD-026; OBE-198, OAD-028).
 // - Payments (`console.payments.capture`, `.refund`): capture for an `authorized` Stripe payment, up to the authorised
 //   amount; refund for a `captured` or `partially_refunded` Stripe payment, up to what is still refundable (captured
 //   less refunded less the refunds still `pending` or `processing`, as the API counts it). Airline-card payments are
@@ -44,6 +47,7 @@
 import type { ConsoleBooking, ConsolePayment, StaffPermission, StaffRole } from "@velexis/ota-sdk";
 
 import type { MoneyValue } from "@/components/money";
+import { isVelexisSupplied } from "@/lib/supply";
 
 // ---- Field names ------------------------------------------------------------------------------------------------------
 
@@ -509,6 +513,12 @@ export interface CancelPlan {
   readonly modes: readonly RefundMode[];
   /** The currency of an `amount` (the booking's). */
   readonly currency: string;
+  /**
+   * A Velexis source supplies the booking (lib/supply.ts `isVelexisSupplied`, OAD-025; OAD-026): the dialog's text of a
+   * request (`request_only`) sends the staff to Velexis support, interim until the cases of the reconciliation phase
+   * (OBE-198, OAD-028). `cancelPlanOf` always fills it; left out, the OTA's own source.
+   */
+  readonly velexisSupplied?: boolean;
 }
 
 /**
@@ -567,6 +577,7 @@ export function cancelPlanOf(booking: ConsoleBooking): CancelPlan {
     money,
     modes: supplier === "request_only" ? REQUEST_REFUND_MODES : refundModesOf(money),
     currency: booking.totals.currency,
+    velexisSupplied: isVelexisSupplied(booking),
   };
 }
 

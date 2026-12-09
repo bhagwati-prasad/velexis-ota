@@ -3,7 +3,8 @@
 // booking page and on the payment's own page alike.
 //
 // The cancel dialog's Amadeus step (`cancelPlanOf`, lead decision (2a) of 2026-10-30, FIX-W35-OTA): the API's own
-// `cancellationMode`, whatever the tickets' issue times look like in another zone, and no step without one.
+// `cancellationMode`, whatever the tickets' issue times look like in another zone, and no step without one. Since OAD-026
+// the plan also says whether a Velexis source supplies the booking (`velexisSupplied`, the supply helper of OAD-025).
 //
 // "Close the review" (OAD-022): offered only for a booking in Reconciliation review and to staff with `bookings:cancel`
 // (`closeReviewOffered`), and what follows each outcome by the payment the review held (`reviewClosurePlanOf`).
@@ -11,6 +12,7 @@ import type { ConsoleBooking, ConsolePayment, StaffRole } from "@velexis/ota-sdk
 import { describe, expect, it } from "vitest";
 
 import { ROLE_PERMISSIONS } from "@/lib/permissions";
+import { VELEXIS_SUPPLY_LABEL } from "@/lib/supply";
 
 import {
   CLOSE_REVIEW_PERMISSION,
@@ -166,6 +168,8 @@ describe("cancelPlanOf: the API's cancellation mode (FIX-W35-OTA)", () => {
       money: { kind: "none" },
       modes: ["none"],
       currency: "EUR",
+      // OAD-026: the plan's supply (ruling T: the whole plan gains the member); the OTA's own source.
+      velexisSupplied: false,
     });
     expect(cancelPlanOf(ticketedBooking(justNow, undefined)).supplier).toBeNull();
   });
@@ -191,6 +195,8 @@ describe("cancelPlanOf: the API's cancellation mode (FIX-W35-OTA)", () => {
       money: { kind: "captured", refundable: { amount: "125.47", currency: "EUR" } },
       modes: ["none"],
       currency: "EUR",
+      // OAD-026: the plan's supply (ruling T: the whole plan gains the member); the OTA's own source.
+      velexisSupplied: false,
     });
     const tonight = new Date(Date.now() + 60 * 60_000).toISOString();
     expect(cancelPlanOf(captured({ mode: "void", voidDeadlineAt: tonight })).modes).toEqual([
@@ -198,6 +204,36 @@ describe("cancelPlanOf: the API's cancellation mode (FIX-W35-OTA)", () => {
       "full",
       "amount",
     ]);
+  });
+});
+
+describe("cancelPlanOf: the booking's supply (OAD-026)", () => {
+  /** A booking in `request_only` without payment, with the console's supply members `supply` (OAD-025, OBE-148). */
+  const supplied = (supply: { readonly supplyId?: string; readonly supplyLabel?: string }): ConsoleBooking =>
+    ({
+      tickets: [{ status: "ISSUED", issuedAt: new Date().toISOString() }],
+      payments: [],
+      totals: { currency: "EUR" },
+      cancellationMode: { mode: "request_only", voidDeadlineAt: null },
+      ...supply,
+    }) as unknown as ConsoleBooking;
+
+  it("[OAD-026 AC1] marks a booking a Velexis source supplies, by the supply helper's label", () => {
+    const plan = cancelPlanOf(
+      supplied({ supplyId: "sup_0123456789abcdef", supplyLabel: VELEXIS_SUPPLY_LABEL }),
+    );
+    expect(plan.velexisSupplied).toBe(true);
+    // The rest of the plan is the request's, as for every source.
+    expect(plan.supplier).toBe("request_only");
+    expect(plan.modes).toEqual(["none"]);
+  });
+
+  it("[OAD-026 AC2] does not mark the OTA's own source, nor a booking whose supply the API did not tell", () => {
+    expect(
+      cancelPlanOf(supplied({ supplyId: "sup_0123456789abcdef", supplyLabel: "own_key" })).velexisSupplied,
+    ).toBe(false);
+    expect(cancelPlanOf(supplied({ supplyId: "sup_0123456789abcdef" })).velexisSupplied).toBe(false);
+    expect(cancelPlanOf(supplied({})).velexisSupplied).toBe(false);
   });
 });
 
