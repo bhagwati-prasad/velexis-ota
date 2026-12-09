@@ -4,6 +4,8 @@
 // module (X-060; supply-engine.module.test.ts). 2026-12-08 (OBE-193): and the optional settings resolver's interface and
 // token, with the shares rules set (merge.ts). 2026-12-09 (OBE-137, OBE-218's points): and Create order's unknown event
 // CREATE_ORDER_UNKNOWN_EVENT with its type `CreateOrderUnknownFailure`, which OBE-218 added to supply-engine.ts.
+// 2026-12-09 (OBE-144): and the ticketing policy by capability (ticketing-policy.ts), the one pure rule the search
+// and the booking flow apply.
 export {
   ACTION_POLICIES,
   BOOKING_ACTIONS,
@@ -91,6 +93,7 @@ export {
   type PriceSupplement,
   type RankedOffer,
   type SearchAnswer,
+  type SearchOptions,
   type SearchPlan,
   type SearchSettings,
   type SearchSettingsInput,
@@ -102,3 +105,12 @@ export {
   type UpsellAnswer,
   type UpsellSupplement,
 } from "./supply-engine";
+export {
+  paidFromSupplierBalance,
+  TICKETING_POLICIES,
+  TICKETING_POLICY_SKIP_REASON,
+  ticketingPolicyFrom,
+  ticketingPolicyOf,
+  type SourceTicketingPolicy,
+  type TicketingPolicy,
+} from "./ticketing-policy";

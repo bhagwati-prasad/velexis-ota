@@ -275,6 +275,25 @@
 // actor (the completion's caller, as its `booking.supplier_timeout`) and `data`, and the warning line
 // `bookings.source_not_read` when the booking's source cannot be told for the alert's locator (OBE-142's event, here
 // with the booking's id and the error's name only, never its message).
+// 2026-12-09 (OBE-144; multi-supplier plan §4.9, its last bullet, plan key BM3-03; OADR-0019 open question 2, confirmed
+// by the owner on 2026-12-09; OADR-0008 point 1 and its dated note of 2026-12-09): the OTA's ticketing policy applies by
+// the source's ticketing capability, through the engine's one rule (supply/engine/ticketing-policy.ts), never by a
+// supplier's name. Step 0 reads the declaration of the priced offer's source (`SupplyEngine.capabilitiesOf`, routed by
+// the priced offer's row, as OBE-129's check reads `paymentMethods`) right after the priced offer, so before the claim,
+// the placement and any supplier call:
+//   - checkout.complete of a source paid from a supplier balance (`ticketing.payment = supplier_balance`) for an OTA on
+//     `manual_review` answers `422 UNPROCESSABLE` with `details.reason = "offer_not_bookable"` (`offerNotBookable`, in
+//     neutral words that name no policy; the one reason of every completion refusal the traveller did not cause, the
+//     lead's ruling S16): nothing claimed, nothing sent, no payment changed; the info line `bookings.offer_not_bookable`
+//     names the checkout only.
+//   - `issue_at_booking` runs as `issue_after_payment` for such a source: `issueAtCreate` takes the capability, so the
+//     order is created without the issue flag, and step 5 requests ticketing after the capture (`runsUnder`). The
+//     answer's `policy` stays the OTA's own setting.
+// A source paid by the agency (Amadeus) keeps every policy as before.
+// Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
+// the check after OBE-129's (so a caller who may not see the checkout keeps its `404`), the message, the info line's name
+// and fields, the answer's `policy` as the OTA's setting, and checkout.completeWithAirlineCard left as it is (the card
+// paid to the airline pays the order, never a supplier balance, and that completion always issues at creation).
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -347,7 +366,15 @@ import {
   type CheckoutPricedOffer,
   type ServicesPricing,
 } from "../shopping/priced-offers.service";
-import { SupplyEngine, UnknownSourceError, type ExtrasPriceAnswer, type RowSource } from "../supply/engine";
+import {
+  SupplyEngine,
+  ticketingPolicyFrom,
+  ticketingPolicyOf,
+  UnknownSourceError,
+  type ExtrasPriceAnswer,
+  type RowSource,
+  type SourceTicketingPolicy,
+} from "../supply/engine";
 import type {
   CheckPayableCallResult,
   CreateOrderCallResult,
@@ -357,6 +384,7 @@ import type {
   OrderPlacement,
   RequestTicketingCallResult,
   SupplyCallContext,
+  TicketingCapability,
 } from "../supply/interface";
 import { CallerContext } from "../tenancy/caller-resolver";
 import { PlatformCache } from "../tenancy/platform-cache";
@@ -544,7 +572,13 @@ interface Prepared {
   readonly children: CheckoutChildren;
   readonly travelers: readonly CheckoutTravelerView[];
   readonly settings: BookingSettingsRow;
+  /** The OTA's ticketing policy, as its settings hold it. */
   readonly policy: TicketingPolicy;
+  /**
+   * The ticketing capability of the priced offer's source (OBE-144), by which the policy applies (`runsUnder`); absent
+   * where step 0 did not read it.
+   */
+  readonly ticketing?: TicketingCapability;
   readonly priced: CheckoutPricedOffer;
   readonly payment: PaymentRow;
   readonly minorUnits: number;
@@ -809,6 +843,31 @@ export function airlineCardNotTaken(): AppError {
   });
 }
 
+/** The neutral `details.reason` of a completion refused for a cause the traveller did not cause (OBE-144, ruling S16). */
+export const OFFER_NOT_BOOKABLE = "offer_not_bookable";
+
+/**
+ * The answer to checkout.complete for a checkout whose offer the OTA cannot book (OBE-144; for an OTA on `manual_review`,
+ * a source paid from a supplier balance): `422 UNPROCESSABLE` with `details.reason = "offer_not_bookable"`, in neutral
+ * words that name no policy, stop, cap or limit.
+ */
+export function offerNotBookable(): AppError {
+  return new AppError("UNPROCESSABLE", {
+    message: "This offer cannot be booked. Search again and choose another offer.",
+    details: { reason: OFFER_NOT_BOOKABLE },
+  });
+}
+
+/**
+ * The policy a completion runs under (OBE-144): the OTA's, applied by the ticketing capability of the priced offer's
+ * source when step 0 read it (supply/engine/ticketing-policy.ts), else the OTA's as it is.
+ */
+function runsUnder(prepared: Pick<Prepared, "policy" | "ticketing">): SourceTicketingPolicy {
+  return prepared.ticketing === undefined
+    ? prepared.policy
+    : ticketingPolicyOf(prepared.ticketing, prepared.policy);
+}
+
 /**
  * The OTA's share of a booking in its pricing mode: the priced offer's markup, rule and fees at the selling price, none
  * at the airline's price (`net`: the airline charges its fare, OADR-0004 point 4; `bookings_net_pricing_ck`).
@@ -995,6 +1054,18 @@ export class BookingOrchestrator {
       );
       throw airlineCardNotTaken();
     }
+    // OBE-144: the OTA's policy applies by the source's ticketing capability (see the file header). For an OTA on
+    // `manual_review` a source paid from a supplier balance is not offered: checkout.complete refuses it here, before the
+    // claim, the placement and any supplier call.
+    const policy = ticketingPolicyFrom(settings.ticketingPolicy) ?? "issue_after_payment";
+    const ticketing = this.engine.capabilitiesOf({
+      supplier: priced.row.supplier,
+      supplyId: priced.row.supplyId ?? null,
+    }).ticketing;
+    if (input.airline === undefined && ticketingPolicyOf(ticketing, policy) === "not_offered") {
+      this.logger.info({ checkoutId: checkout.id }, "bookings.offer_not_bookable");
+      throw offerNotBookable();
+    }
     const children = await this.checkouts.children(trx, checkout.id);
     const travelers: CheckoutTravelerView[] = [];
     for (const row of children.travelers) {
@@ -1046,13 +1117,13 @@ export class BookingOrchestrator {
     ) {
       throw new AppError("PAYMENT_REQUIRED", { message: "Pay for the checkout before completing it." });
     }
-    const policy = POLICIES.find((entry) => entry === settings.ticketingPolicy) ?? "issue_after_payment";
     return {
       checkout,
       children,
       travelers,
       settings,
       policy,
+      ticketing,
       priced,
       payment,
       minorUnits: (await this.payments.currencyMinorUnits(trx, checkout.currency)) ?? 2,
@@ -1316,7 +1387,11 @@ export class BookingOrchestrator {
       // The airline card is always sent with issue=true (the card is used once, OADR-0004).
       issue_requested:
         isAirlineCard(prepared.payment) ||
-        issueAtCreate(prepared.policy, requiresInstantTicketing(confirmedPayloadsOf(priced))),
+        issueAtCreate(
+          prepared.policy,
+          requiresInstantTicketing(confirmedPayloadsOf(priced)),
+          prepared.ticketing,
+        ),
       ticketing_status: "pending",
       trip_type: tripTypeOf(itineraries.length, summary?.tripType),
       origin_iata: itineraries[0]?.originCode ?? firstSegment.departure.iataCode,
@@ -1406,7 +1481,11 @@ export class BookingOrchestrator {
     // The airline card is used once: the order is issued at its creation (OADR-0004).
     const issue =
       input.airline !== undefined ||
-      issueAtCreate(prepared.policy, requiresInstantTicketing(confirmed.map((entry) => entry.payload)));
+      issueAtCreate(
+        prepared.policy,
+        requiresInstantTicketing(confirmed.map((entry) => entry.payload)),
+        prepared.ticketing,
+      );
     if (input.airline !== undefined) {
       // The limits once more, right before the card is sent (see the file header, step 2): a refusal sends nothing.
       try {
@@ -1595,7 +1674,7 @@ export class BookingOrchestrator {
       // Step 5: issue.
       if (
         captured &&
-        prepared.policy === "issue_after_payment" &&
+        runsUnder(prepared) === "issue_after_payment" &&
         recorded.result.coverage === "none" &&
         !issue
       ) {

@@ -355,6 +355,17 @@
 // per search before the fan-out, for the sources it will call; the event of a failing resolver at the pre-action point
 // with the resolver's name; and a rule's deadline in place of the declared one, not the shorter of the two.
 // 2026-12-08: accepted with the owner's go for wave 82.
+//
+// The ticketing policy by capability (OBE-144; plan §4.9, its last bullet, plan key BM3-03; OADR-0019 open question 2,
+// confirmed by the owner on 2026-12-09): `search` takes the OTA's ticketing policy (`SearchOptions.ticketingPolicy`,
+// which the search reads from `storefront_settings`), and its pre-action point first leaves out every source that the
+// rule of ticketing-policy.ts does not offer for it: for an OTA on `manual_review`, a source whose declaration says that
+// it pays its tickets from a supplier balance. That happens before any handler, so the handlers never see the source,
+// and no adapter call is made for it (its `prepare`, pure, may have run in the plan); it answers `skipped` with the
+// engine's own reason TICKETING_POLICY_SKIP_REASON (`ticketing_policy`), a `SourceSkipReason`, so the interface's
+// SEARCH_SKIP_REASONS do not change. A search without a policy leaves nothing out, as before. Proposed (lead), made
+// after the owner's go for wave 83 and named in the wave's report, where the owner may change it: `SearchOptions` as
+// `search`'s fifth parameter, and the leaving out before the handlers.
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -456,6 +467,7 @@ import {
   type SourceMerge,
 } from "./merge";
 import { routeByRow, type RowSource, type SourceDirectory } from "./routing";
+import { TICKETING_POLICY_SKIP_REASON, ticketingPolicyOf, type TicketingPolicy } from "./ticketing-policy";
 
 /** The error log event of a failing hook (the lead's ruling S12). */
 export const HOOK_FAILED_EVENT = "supply.hook_failed";
@@ -494,7 +506,17 @@ export type NotificationDropReason = (typeof NOTIFICATION_DROP_REASONS)[number];
  * (OBE-190): a pre-action handler that names its reason for a source it removes gives the rule's id and version
  * instead (`PreActionSkipReason`, `rule:<id>@<version>`).
  */
-export type SourceSkipReason = SearchSkipReason | "pre_action" | PreActionSkipReason;
+export type SourceSkipReason =
+  SearchSkipReason | "pre_action" | PreActionSkipReason | typeof TICKETING_POLICY_SKIP_REASON;
+
+/** What a search takes beside its query (OBE-144; see the file header). */
+export interface SearchOptions {
+  /**
+   * The OTA's ticketing policy (`storefront_settings.ticketing_policy`): a source the rule does not offer for it is
+   * left out at the pre-action point (`skipped`, `ticketing_policy`). Absent: nothing is left out.
+   */
+  readonly ticketingPolicy?: TicketingPolicy | undefined;
+}
 
 /** The deadline of a source's search that declares none (see the file header). */
 export const DEFAULT_SEARCH_DEADLINE_MS = 30_000;
@@ -962,13 +984,15 @@ export class SupplyEngine {
    * Search: every source of the registry that is on, each through its pre-action, step and post-action hooks, each
    * with its own deadline, then the merge under `limit` (merge.ts; every offer in the search's currency without one)
    * and the post-merge hooks. With a `plan` (`prepareSearch`) the plan's sources and preparations are used, and no
-   * `prepare` runs again.
+   * `prepare` runs again. The OTA's ticketing policy (`options`, OBE-144) leaves out at the pre-action point the
+   * sources the rule does not offer for it.
    */
   async search(
     context: SupplyCallContext,
     query: SearchQuery,
     plan?: Extract<SearchPlan, { kind: "planned" }>,
     limit: number = Number.POSITIVE_INFINITY,
+    options: SearchOptions = {},
   ): Promise<SearchAnswer> {
     const sources =
       plan === undefined
@@ -979,7 +1003,7 @@ export class SupplyEngine {
     const call = hookCall(context);
     const queryView = once(() => readOnlyCopy(query));
 
-    const pre = await this.searchPreAction(call, queryView, sources);
+    const pre = await this.searchPreAction(call, queryView, sources, options.ticketingPolicy);
     if (pre.kind === "closed") {
       return closedSearch(sources, pre.closing, new Map());
     }
@@ -1093,21 +1117,32 @@ export class SupplyEngine {
 
   /**
    * The pre-action point of Search: the sources to call, and the reason a handler named for each source it removed
-   * (2026-12-02, OBE-190; a removed source without one answers `pre_action`).
+   * (2026-12-02, OBE-190; a removed source without one answers `pre_action`). First, before any handler, the sources
+   * the OTA's ticketing policy leaves out (OBE-144, ticketing-policy.ts), each with the reason `ticketing_policy`; the
+   * handlers get the others.
    */
   private async searchPreAction(
     call: HookCall,
     query: () => DeepReadonly<SearchQuery>,
-    sources: readonly SupplySource[],
+    all: readonly SupplySource[],
+    policy: TicketingPolicy | undefined,
   ): Promise<
     Applied<{
       readonly kept: readonly SupplySource[];
-      readonly reasons: ReadonlyMap<SupplySource, PreActionSkipReason>;
+      readonly reasons: ReadonlyMap<SupplySource, SourceSkipReason>;
     }>
   > {
+    const reasonOf = new Map<SupplySource, SourceSkipReason>();
+    const sources = all.filter((source) => {
+      if (policy === undefined || this.offeredUnder(source, policy)) {
+        return true;
+      }
+      reasonOf.set(source, TICKETING_POLICY_SKIP_REASON);
+      return false;
+    });
     const bindings = this.handlersAt("search", "pre-action");
     if (bindings.length === 0) {
-      return { kind: "applied", value: { kept: sources, reasons: new Map() } };
+      return { kind: "applied", value: { kept: sources, reasons: reasonOf } };
     }
     const views = sources.map(sourceView);
     let current: readonly HookSource[] = Object.freeze(views);
@@ -1128,7 +1163,6 @@ export class SupplyEngine {
       }
     }
     const kept: SupplySource[] = [];
-    const reasonOf = new Map<SupplySource, PreActionSkipReason>();
     sources.forEach((source, index) => {
       const view = views[index] as HookSource;
       if (current.includes(view)) {
@@ -1140,6 +1174,12 @@ export class SupplyEngine {
       }
     });
     return { kind: "applied", value: { kept, reasons: reasonOf } };
+  }
+
+  /** Whether the ticketing policy offers a source's content (OBE-144): the rule of ticketing-policy.ts, by declaration. */
+  private offeredUnder(source: Pick<SupplySource, "supplier">, policy: TicketingPolicy): boolean {
+    const { capabilities } = this.directory.adapter(source.supplier);
+    return ticketingPolicyOf(capabilities.ticketing, policy) !== "not_offered";
   }
 
   /**

@@ -282,7 +282,9 @@ Payments, Legal and support, SEO and consent, Operations. Each section is its ow
 storefront shows the change within 5 minutes." Notable fields: the theme editor with live preview and WCAG contrast
 check ([[theme-editor]]), [[offers-per-search]] (1-250, empty = API default 150, **Use the default**; saved with "Saved.
 The storefront's next search asks the supplier for this number of offers.", the same value again "Nothing to save: the
-offers per search are as shown."), [[ticketing-policy]] (Manual review and the others), the airline card per
+offers per search are as shown."), [[ticketing-policy]] (Manual review and the others; since OBE-144 a static note
+under the field says that content ticketed from a supplier's balance is not offered under Manual review and is issued
+after the capture under Issue at booking), the airline card per
 environment ("Offer the airline card in the test environment"; live only while the platform switch is on).
 Agents, finance and viewers see every field disabled and no Save button.
 

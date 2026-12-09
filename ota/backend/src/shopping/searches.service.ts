@@ -39,6 +39,13 @@
 // Amadeus dictionaries (`dictionaries.amadeus`, console scope) are left out: the document's AmadeusDictionaries
 // requires a property literally named `key` in `locations` and `currencies` (a defect of the merged Amadeus
 // definition), which no Amadeus answer has, so no answer carrying them could match the document.
+//
+// 2026-12-09 (OBE-144; multi-supplier plan §4.9, its last bullet, plan key BM3-03; OADR-0019 open question 2, confirmed
+// by the owner on 2026-12-09): step 1 also reads the OTA's `ticketing_policy`, which the search hands to the engine
+// (`SearchOptions`): for an OTA on `manual_review` the engine leaves a source paid from a supplier balance out at its
+// pre-action point, with no adapter call, and the search stores its `flight_search_sources` row `skipped` with the
+// engine's reason `ticketing_policy` (supply/engine/ticketing-policy.ts). A search whose every source is left out answers
+// as a search without a source does (`SUPPLIER_NOT_CONFIGURED`, searchFailureOf).
 import { createHash } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
@@ -100,10 +107,12 @@ import {
   answered,
   searchFailureOf,
   SupplyEngine,
+  ticketingPolicyFrom,
   type PlannedPreparation,
   type SearchAnswer,
   type SearchPlan,
   type SearchSourceAnswer,
+  type TicketingPolicy,
 } from "../supply/engine";
 import type { SearchQuery, SearchRequestProblem, SupplyCallContext } from "../supply/interface";
 import { readStoredOffer } from "../supply/readers";
@@ -407,6 +416,7 @@ export class SearchesService {
       currency,
       minorUnits,
       offerTtlMinutes: settings.offerTtlMinutes,
+      ticketingPolicy: ticketingPolicyFrom(settings.ticketingPolicy),
       channel,
       customerId,
       criteriaHash: singleFlightHashOf(plan.preparations, channel, customerId),
@@ -521,7 +531,15 @@ export class SearchesService {
     const started = performance.now();
     let answer: SearchAnswer;
     try {
-      answer = await this.engine.search(context, prepared.query, prepared.plan, mergeLimitOf(prepared.query));
+      answer = await this.engine.search(
+        context,
+        prepared.query,
+        prepared.plan,
+        mergeLimitOf(prepared.query),
+        {
+          ticketingPolicy: prepared.ticketingPolicy,
+        },
+      );
     } catch (error) {
       await this.fail(searchId, error, Math.round(performance.now() - started), "search.failed", []);
       throw error;
@@ -1297,6 +1315,8 @@ interface PreparedSearch {
   readonly currency: string;
   readonly minorUnits: number;
   readonly offerTtlMinutes: number;
+  /** The OTA's ticketing policy (OBE-144), which the engine applies at Search's pre-action point. */
+  readonly ticketingPolicy: TicketingPolicy | undefined;
   readonly channel: "storefront" | "console";
   readonly customerId: string | null;
   readonly criteriaHash: string;

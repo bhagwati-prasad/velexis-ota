@@ -20,6 +20,9 @@
 // module's providers gain the resolver and its token, and a search with no rule reads the tenant's rules once more,
 // before the fan-out (the block's note of 2026-12-03 allows at most one more read per search); each changed test says
 // so. The worker twin provides no resolver and keeps the defaults.
+//
+// 2026-12-09 (OBE-144): the engine's folder gains ticketing-policy.ts, the ticketing policy by capability, so the list
+// of the engine's files gains it; it imports the interface's types only, and the boundary test holds for it too.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { Module, type Provider } from "@nestjs/common";
@@ -313,6 +316,8 @@ describe("the engine's imports (X-060)", () => {
       "routing.ts",
       "supply-engine.module.ts",
       "supply-engine.ts",
+      // OBE-144: the ticketing policy by capability, a pure rule that imports the interface's types only.
+      "ticketing-policy.ts",
     ]);
     expect(files.find(({ file }) => file === "supply-engine.ts")?.imports).toContain(
       "supply/registry/supply-registry",

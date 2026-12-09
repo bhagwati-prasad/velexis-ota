@@ -332,6 +332,27 @@ that is `pending`, `failed` or `cancelled`, and the sentence's wording with its 
 its ticketing status are Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the
 owner may change it. 2026-12-02: accepted with the owner's go for wave 79.
 
+Since OBE-144 the OTA's [[ticketing-policy]] applies by the source's ticketing capability, never by a supplier's name
+(OADR-0019 open question 2, confirmed by the owner on 2026-12-09; OADR-0008 point 1 and its dated note). One pure rule,
+`repo:ota/backend/src/supply/engine/ticketing-policy.ts` (`ticketingPolicyOf`), decides it for a source whose
+declaration says `payment` `supplier_balance`: for an OTA on `manual_review` such a source is not offered, and
+`issue_at_booking` runs as `issue_after_payment`; a source paid by the agency (Amadeus) keeps every policy. The search
+reads the OTA's policy with its settings and hands it to the engine, whose pre-action point of Search leaves such a
+source out first, before any handler and with no adapter call: its `flight_search_sources` row says `skipped` with the
+engine's own reason `ticketing_policy`. checkout.complete reads the declaration of the priced offer's source in step 0,
+right after OBE-129's check, and refuses such a checkout for an OTA on `manual_review` before the claim and any supplier
+or Stripe call: `422 UNPROCESSABLE` with the neutral `details.reason` `offer_not_bookable`, the one reason of every
+completion refusal the traveller did not cause (the lead's ruling S16; OBE-177's refusals before the capture will answer
+it too); nothing is claimed and the checkout and the payment stay as they were. Under `issue_at_booking`
+`issueAtCreate` takes the capability, so the order is created without the issue flag, and the issue step requests
+ticketing after the capture. The answer's ticketing `policy` stays the OTA's own setting, and
+checkout.completeWithAirlineCard is not changed (the card paid to the airline pays its order, never a supplier balance).
+The proof is the stub's, `repo:ota/backend/test/integration/supply/ticketing-policy.int.test.ts`, with a fake source
+paid from a supplier balance for the three policies. The rule, the refusal's code and reason and the admin's note are
+accepted with the owner's go for wave 83 on 2026-12-09; the names, the refusal's words, the leaving out before the
+handlers and the note's words are Proposed (lead), made after the owner's go for wave 83 and named in the wave's report,
+where the owner may change it.
+
 2026-12-03 (OBE-154): the record step reads the booking's source (OBE-148's helper) inside its `try`, after the
 supplier order exists. A platform that cannot be read there counts as a failed record step (`record_failed`):
 checkout completion answers `504 SUPPLIER_TIMEOUT` and the booking stays `pending` with its claim until the
@@ -672,6 +693,7 @@ answer `424 SUPPLIER_NOT_CONFIGURED` stays with OBE-137.
 | The orders of a source paid from a supplier balance: the write-aheads set once and the one writer of the open-case mark (`booking_supplier_orders`, OBE-168) | `repo:ota/backend/migrations/tenant/0011_add_booking_supplier_orders.sql`, `repo:ota/backend/src/bookings/supplier-orders.repository.ts` (`setOrderWriteAhead`, `setTicketingWriteAhead`, `markOpenCase`), `repo:ota/docs/data-model.md` §3.15 |
 | The watchdog of captured money without a ticket: open-case mark, daily alert, oldest open case in the readiness (`supply.paid_unticketed_watch`, OBE-175); since OBE-176 the report of a case it opens on a booking of a Velexis source (`supply.case_opened`) | `repo:ota/backend/src/bookings/paid-unticketed-watch.processor.ts`, `repo:ota/backend/src/bookings/supply-events.producer.ts`, `repo:ota/backend/src/health/queue-age.ts`, `repo:deploy/scripts/healthcheck.sh` (`OPEN_CASE_AGE_MAX`) |
 | The confirmation held back for a source that tickets later and is paid from a supplier balance: the record step's option, the second entry at "ticketing accepted", the stored fact and the "We are finalising your booking." sentence (OBE-143) | `repo:ota/backend/src/bookings/order-recorder.ts` (`holdsConfirmation`, `releaseConfirmation`, `ticketingMessageOf`), `repo:ota/backend/src/bookings/bookings.repository.ts` (`confirmationHeld`), `repo:ota/docs/flows/ticketing-and-documents.md` §3 step 7 |
+| The ticketing policy by capability: the rule, the search's leaving out at pre-action, the completion's `offer_not_bookable` and `issue_at_booking` run as `issue_after_payment` for a source paid from a supplier balance (OBE-144) | `repo:ota/backend/src/supply/engine/ticketing-policy.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts` (`searchPreAction`), `repo:ota/backend/src/bookings/booking-orchestrator.service.ts` (`offerNotBookable`, `runsUnder`), `repo:ota/backend/src/bookings/order-request.builder.ts` (`issueAtCreate`) |
 | A ticketless booking: its answer, its line and its e-mail `booking.confirmed_ticketless` (OBE-186) | `repo:ota/backend/src/bookings/order-recorder.ts` (`isTicketless`, `TICKETLESS_EMAIL`, `ticketingMessageOf`, `OrderRecorder.event`), `repo:ota/backend/src/bookings/bookings.mapper.ts` (`toTicketingStatus`), `repo:ota/backend/src/documents/renderers/itinerary.renderer.ts` (`isTicketlessDocument`) |
 | Ticketing retries and deadlines | `repo:ota/backend/src/bookings/ticketing.service.ts`, `repo:ota/backend/src/bookings/ticketing-schedule.ts` |
 | Reconciliation after a timeout | `repo:ota/backend/src/bookings/reconcile.service.ts`, `repo:ota/backend/src/console/review-closure.service.ts`, `repo:ota/backend/src/supply/adapters/amadeus/find-order-call.ts` |

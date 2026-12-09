@@ -27,6 +27,13 @@
 //   empties the field), with the hint that more offers make every search of the storefront slower for its visitors.
 //   The form posts the value it displayed too (`SHOWN_SEARCH_FIELD`), so its action sends the section only when it
 //   changed.
+// - The ticketing policy (OBE-144; OADR-0019 open question 2, confirmed by the owner on 2026-12-09; OADR-0008 point 1
+//   and its dated note of 2026-12-09): one static, neutral note under the field's legend, linked to the choices
+//   (`aria-describedby`), says what Manual review and Issue at booking mean for content ticketed from a supplier's
+//   balance, which the API applies by the source's capability: Manual review gets none of it (left out of searches,
+//   its checkouts not completed), and Issue at booking issues its tickets once the payment is captured. It names no
+//   supplier and reads no API member. Proposed (lead), made after the owner's go for wave 83 and named in the wave's
+//   report, where the owner may change it: the note's words and its place as the field's hint.
 //
 // Every input has `autoComplete="off"`; nothing here asks for a card.
 import type { StorefrontSettings } from "@velexis/ota-sdk";
@@ -202,6 +209,8 @@ export const SECTION_STRINGS = Object.freeze({
   } satisfies Record<keyof StorefrontSettings["features"], readonly [string, string]>,
   // Policies
   ticketingPolicy: "Ticketing",
+  ticketingPolicyBalanceNote:
+    "Some content is ticketed from a supplier's balance. For that content, Manual review is not offered: it is left out of searches and its checkouts cannot be completed. Issue at booking works as Issue after payment: its tickets are issued once the payment is captured.",
   paymentTiming:
     "Payment timing: the card is authorised before the booking is made, the only timing of the MVP.",
   require3ds: "Always ask for 3-D Secure on card payments",
@@ -721,6 +730,7 @@ function PoliciesFields({
       <RadioField
         name="policies.ticketingPolicy"
         label={SECTION_STRINGS.ticketingPolicy}
+        hint={SECTION_STRINGS.ticketingPolicyBalanceNote}
         state={state}
         choices={TICKETING_POLICIES}
         value={ticketing}

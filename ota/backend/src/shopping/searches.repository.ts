@@ -37,6 +37,8 @@ export interface SearchSettingsRow {
   readonly defaultCurrency: string;
   readonly offerTtlMinutes: number;
   readonly searchDefaults: unknown;
+  /** `ticketing_policy` (OBE-144): the engine leaves out at pre-action a source the policy does not offer. */
+  readonly ticketingPolicy: string;
 }
 
 /** A `flight_searches` row of kind `offers`. */
@@ -363,6 +365,7 @@ export class SearchesRepository {
         "default_currency as defaultCurrency",
         "offer_ttl_minutes as offerTtlMinutes",
         "search_defaults as searchDefaults",
+        "ticketing_policy as ticketingPolicy",
       ])
       .executeTakeFirst();
   }

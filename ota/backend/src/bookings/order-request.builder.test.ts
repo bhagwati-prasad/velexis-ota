@@ -4,6 +4,9 @@
 // the Amadeus adapter (supply/adapters/amadeus/create-order-request.test.ts), and OBE-132 (2026-12-08) the test of
 // Flight Order Issue with its builder (supply/adapters/amadeus/issue-request.test.ts); the re-export of the builder is
 // still the adapter's function.
+// 2026-12-09 (OBE-144): `issueAtCreate` with the source's ticketing capability: a source paid from a supplier balance
+// never runs `issue_at_booking` (supply/engine/ticketing-policy.ts), one paid by the agency keeps every policy, and the
+// call without a capability answers as before.
 import { describe, expect, it } from "vitest";
 import { buildOrderTraveler, buildStoredPassport } from "../../test/builders/bookings";
 import { amadeusOfferIdsOf as adapterOfferIdsOf } from "../supply/adapters/amadeus/create-order-request";
@@ -15,7 +18,14 @@ import {
   newBookingReference,
   velexisRemarkText,
 } from "./booking-reference";
-import { amadeusOfferIdsOf, buildIssueRequest, pricingTravelersOf } from "./order-request.builder";
+import { TICKETING_POLICIES } from "../supply/engine";
+import type { TicketingCapability } from "../supply/interface";
+import {
+  amadeusOfferIdsOf,
+  buildIssueRequest,
+  issueAtCreate,
+  pricingTravelersOf,
+} from "./order-request.builder";
 
 describe("the booking reference", () => {
   it("is VX and six characters of an alphabet without 0, O, 1 and I", () => {
@@ -70,5 +80,42 @@ describe("Flight Order Issue and the re-price", () => {
         ],
       },
     ]);
+  });
+});
+
+describe("the issue flag of Create order by the source's ticketing capability (OBE-144)", () => {
+  const balance: TicketingCapability = {
+    issuance: "later",
+    payment: "supplier_balance",
+    ticketNumbersMayBeAbsent: false,
+  };
+  const agency: TicketingCapability = { issuance: "now", payment: "agency", ticketNumbersMayBeAbsent: false };
+  const flags = (ticketing: TicketingCapability | undefined) =>
+    TICKETING_POLICIES.flatMap((policy) =>
+      [false, true].map((instant) => [policy, instant, issueAtCreate(policy, instant, ticketing)]),
+    );
+
+  it("creates the order of a source paid from a supplier balance without the issue flag under issue_at_booking [OBE-144 AC2]", () => {
+    expect(flags(balance)).toEqual([
+      ["issue_at_booking", false, false],
+      ["issue_at_booking", true, true],
+      ["issue_after_payment", false, false],
+      ["issue_after_payment", true, true],
+      ["manual_review", false, false],
+      ["manual_review", true, true],
+    ]);
+  });
+
+  it("keeps the flag of every policy for a source paid by the agency, and without a capability, as before [OBE-144 AC3]", () => {
+    const before = [
+      ["issue_at_booking", false, true],
+      ["issue_at_booking", true, true],
+      ["issue_after_payment", false, false],
+      ["issue_after_payment", true, true],
+      ["manual_review", false, false],
+      ["manual_review", true, true],
+    ];
+    expect(flags(agency)).toEqual(before);
+    expect(flags(undefined)).toEqual(before);
   });
 });

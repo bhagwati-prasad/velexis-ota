@@ -30,10 +30,9 @@ PKFare tickets after the booking and is paid from a prepaid balance, its wallet.
 
 ## Notes that wait for a decision
 
-Rows 5, 7 and 12 change no sentence of an older OTA record, so no OTA record has a dated note for them. The dated note of 2026-11-25 in [ADR-0011](../../../docs/mvp/adr/0011-payments-stripe-and-airline-card.md) (Settlements) names this record. The notes below would rest on proposals or open questions; nobody writes them yet.
+Rows 5, 7 and 12 change no sentence of an older OTA record, so no OTA record has a dated note for them. The dated note of 2026-11-25 in [ADR-0011](../../../docs/mvp/adr/0011-payments-stripe-and-airline-card.md) (Settlements) names this record. The notes below would rest on proposals or open questions; nobody writes them yet. 2026-12-09 (OBE-144): the line of [OADR-0008](0008-ticketing-policy.md) is gone: item 9's note (OBE-175, under its point 6) and the note of OADR-0019 question 2, confirmed by the owner on 2026-12-09 (OBE-144, under its point 1), are both written.
 
 - [OADR-0003](0003-booking-orchestration-and-supplier-timeout-recovery.md): items 4 to 6.
-- [OADR-0008](0008-ticketing-policy.md): OADR-0019, question 2. 2026-12-01 (OBE-175): item 9's note is written, as a dated note under OADR-0008 point 6 with its first **Revisions** line; this line goes once the note of OADR-0019 question 2 (OBE-144) is written too.
 - [OADR-0010](0010-stripe-gateway-and-payment-webhooks.md): items 4, 7 and 8.
 - [OADR-0013](0013-notifications-and-booking-documents.md): items 11 and 12. 2026-12-02 (wave-78 records): item 11 is accepted in part (OBE-143, the held-back confirmation), but nothing holds a confirmation before OBE-178 sets the record step's option, so this note is not written yet.
 

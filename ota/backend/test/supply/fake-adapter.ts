@@ -82,6 +82,7 @@
 // (`requestTicketing.send` stays the step's). The fake declares `ticketing` as the agency's, issued now, by default; a
 // test scripts the declaration (`issuance: later`, `payment: supplier_balance`) to have a source paid from a supplier
 // balance, and the member answers as scripted either way, so a test proves that the flow asks the declaration.
+// 2026-12-09 (OBE-144): FAKE_BALANCE_TICKETING is that declaration, for the tests of the ticketing policy by capability.
 //
 // Check payable (OBE-142) has its member of the interface too: `checkPayable.check` answers the outcomes scripted with
 // `scriptCheckPayable`, used in order, else `payable` with no call record (as an adapter that answers from the created
@@ -203,6 +204,17 @@ export const FAKE_CAPABILITIES: SupplierCapabilities = Object.freeze({
   cardFeeQuote: true,
   paymentMethods: Object.freeze({ collected: true, airlineCard: false }),
   updateOrder: true,
+});
+
+/**
+ * The ticketing declaration of a source paid from a supplier balance (OBE-144): it tickets later, from its balance. A
+ * test passes it as `capabilities: { ticketing: FAKE_BALANCE_TICKETING }`; the ticketing policy applies to such a source
+ * by this declaration (src/supply/engine/ticketing-policy.ts), and the fake's members answer as scripted either way.
+ */
+export const FAKE_BALANCE_TICKETING: SupplierCapabilities["ticketing"] = Object.freeze({
+  issuance: "later",
+  payment: "supplier_balance",
+  ticketNumbersMayBeAbsent: false,
 });
 
 /** The fake's prepared request: the query it was prepared from. */

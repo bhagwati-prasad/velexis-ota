@@ -19,8 +19,17 @@
 // requests ticketing through the ingestion engine. This file keeps a re-export of both until OBE-141, for the ticketing
 // job, the console's issue and the four integration tests that import the builder here (the block's note of
 // 2026-12-08), so it stays on X-060's list with OBE-141 as the task that removes the entry.
+//
+// 2026-12-09 (OBE-144; multi-supplier plan §4.9, its last bullet, plan key BM3-03; OADR-0019 open question 2, confirmed
+// by the owner on 2026-12-09; OADR-0008 point 1 and its dated note): `issueAtCreate` takes the ticketing capability of
+// the order's source and applies the engine's rule (supply/engine/ticketing-policy.ts): for a source paid from a
+// supplier balance `issue_at_booking` runs as `issue_after_payment`, so the order is created without the issue flag
+// (unless an offer must be ticketed at once, as under `issue_after_payment`) and ticketing is requested after the
+// capture. The orchestrator passes the declaration of the priced offer's source on every completion (an airline-card
+// completion issues at creation whatever the policy); without a capability the policy applies as before.
 import type { components } from "@velexis/api-types";
-import type { OrderQueue, OrderTraveler } from "../supply/interface";
+import { ticketingPolicyOf } from "../supply/engine";
+import type { OrderQueue, OrderTraveler, TicketingCapability } from "../supply/interface";
 
 export {
   amadeusOfferIdsOf,
@@ -55,9 +64,18 @@ const isRecord = (value: unknown): value is JsonObject =>
 /** The tenant's booking queue (`storefront_settings`), or none. */
 export type BookingQueue = OrderQueue;
 
-/** `issue` of Flight Create Orders: `issue_at_booking`, or an offer that must be ticketed at once (OADR-0008 point 1). */
-export function issueAtCreate(policy: TicketingPolicy, instantTicketingRequired: boolean): boolean {
-  return policy === "issue_at_booking" || instantTicketingRequired;
+/**
+ * `issue` of Create order: `issue_at_booking`, or an offer that must be ticketed at once (OADR-0008 point 1). With the
+ * source's ticketing capability (OBE-144) the policy is the one the source runs under (`ticketingPolicyOf`): a source
+ * paid from a supplier balance never runs `issue_at_booking`.
+ */
+export function issueAtCreate(
+  policy: TicketingPolicy,
+  instantTicketingRequired: boolean,
+  ticketing?: Pick<TicketingCapability, "payment">,
+): boolean {
+  const applied = ticketing === undefined ? policy : ticketingPolicyOf(ticketing, policy);
+  return applied === "issue_at_booking" || instantTicketingRequired;
 }
 
 /** Whether any offer must be ticketed at once (`instantTicketingRequired`). */
