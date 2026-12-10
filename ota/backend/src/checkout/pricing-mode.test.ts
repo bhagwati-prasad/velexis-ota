@@ -20,7 +20,7 @@ const SELECTIONS = [
   { priceAmount: "14.30", netAmount: "12.30" },
 ] as const;
 /** A card-fee quote: the Amadeus fee 1.20 plus the OTA's 0.50 surcharge. */
-const QUOTE = { amadeusFee: "1.20", total: "1.70" } as const;
+const QUOTE = { supplierFee: "1.20", total: "1.70" } as const;
 
 describe("the pricing mode of a payment method", () => {
   it("is net for the airline card and markup_rules for every other method [OBE-050 AC1]", () => {

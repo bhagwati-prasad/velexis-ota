@@ -13,6 +13,9 @@
 // answer is read by the adapter of the plan's supplier rather than through the readers' look-up, and a supplier
 // without an adapter is refused by the engine's routing (`unknown-source-refused`) rather than by the look-up: expected
 // values that change by design, each assertion kept with its new path.
+// 2026-12-10 (OBE-219): the neutral names (`supplierFee`, the quote's source `supplier_quote`; ruling T, class 2: only
+// the names and that value change, no assertion is removed), and the plan's read of the content type each offer's row
+// stores (`PaymentsRepository.offerSources`, stubbed with the stub offer's stored `GDS` where a test goes past it).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AppError } from "@velexis/errors";
@@ -181,6 +184,18 @@ describe("the OTA's payment_card fees", () => {
 
     expect(input).toMatchObject({ netTotal: "196.94", segmentCount: 2, tripType: "round_trip" });
   });
+
+  it("takes each offer's stored content type, the answer's value only where none is stored [OBE-219]", () => {
+    // The stub's offer reads as `GDS`; its row stores `LCC`, as a Velexis source's offer can.
+    expect(OFFER.source).toBe("GDS");
+    const stored = (ref: string) => (ref === OFFER.supplierOfferRef ? ("LCC" as const) : undefined);
+
+    expect(pricingInputOfOffers([OFFER], { ...CONTEXT, storedSourceOf: stored })?.source).toBe("LCC");
+    expect(pricingInputOfOffers([OFFER], { ...CONTEXT, storedSourceOf: () => undefined })?.source).toBe(
+      "GDS",
+    );
+    expect(pricingInputOfOffers([OFFER], CONTEXT)?.source).toBe("GDS");
+  });
 });
 
 describe("the card fee a cancellation keeps (FIX-W28-CANCEL)", () => {
@@ -192,7 +207,7 @@ describe("the card fee a cancellation keeps (FIX-W28-CANCEL)", () => {
         cardBrand: "VISA",
         baseAmount: "120.00",
       }).feeLines;
-      return { amadeusFee: "1.20", feeLines, total: cardFeeTotal("1.20", feeLines, 2) };
+      return { supplierFee: "1.20", feeLines, total: cardFeeTotal("1.20", feeLines, 2) };
     };
 
     // A refundable rule: its line goes back, the Amadeus fee (never refundable) is kept.
@@ -329,7 +344,7 @@ describe("the quote", () => {
     expect(quote).toEqual({
       brand: "VISA",
       bin: "424242",
-      amadeusFee: "1.20",
+      supplierFee: "1.20",
       feeLines: plan("1.20").feeLines,
       total: "2.90",
       source: "priced_offer",
@@ -347,7 +362,7 @@ describe("the quote", () => {
 
     const quote = await fees.quote(ctx, plan(undefined), "checkout.updatePayment");
 
-    expect([quote.amadeusFee, quote.total, quote.source]).toEqual(["1.20", "2.90", "amadeus"]);
+    expect([quote.supplierFee, quote.total, quote.source]).toEqual(["1.20", "2.90", "supplier_quote"]);
     // Today's request through the engine and the adapter, byte for byte (OBE-131 step 5): the confirmed offers
     // verbatim, the hint's brand and BIN as an integer, the offers' Amadeus ids, `include=credit-card-fees`.
     const sent = {
@@ -450,7 +465,7 @@ describe("the card-fee quote as a capability (OBE-131)", () => {
     expect(quote).toEqual({
       brand: "VISA",
       bin: "424242",
-      amadeusFee: "0.00",
+      supplierFee: "0.00",
       feeLines: [FEE_LINE],
       total: "1.70",
       source: "skipped",
@@ -460,14 +475,32 @@ describe("the card-fee quote as a capability (OBE-131)", () => {
     expect(fake.calls).toEqual([]);
     // In the currency's minor units, and whatever fee the priced offer holds.
     expect(await fees.quote(ctx, plan(fake, undefined, 0), "checkout.createPayment")).toMatchObject({
-      amadeusFee: "0",
+      supplierFee: "0",
       source: "skipped",
     });
     expect(await fees.quote(ctx, plan(fake, "1.20"), "checkout.createPayment")).toMatchObject({
-      amadeusFee: "0.00",
+      supplierFee: "0.00",
       total: "1.70",
       source: "skipped",
     });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("[OBE-219] still stores the supplier's line of a skipped quote as `amadeus` with a zero amount", async () => {
+    const fake = new FakeAdapter({ capabilities: { cardFeeQuote: false } });
+    const { fees } = feesOver(fake);
+
+    const quote = await fees.quote(ctx, plan(fake), "checkout.createPayment");
+
+    expect(quote.source).toBe("skipped");
+    // The stored value keeps its name (data-model.md §3.8): stored payments and the refund rule read as before.
+    expect(cardFeeLinesFor("markup_rules", quote, 2)).toEqual([
+      { source: "amadeus", ruleId: null, amount: "0.00", refundable: false },
+      { source: "fee_rule", ruleId: "fee_all", amount: "1.70", refundable: false },
+    ]);
+    expect(cardFeeLinesFor("net", quote, 2)).toEqual([
+      { source: "amadeus", ruleId: null, amount: "0.00", refundable: false },
+    ]);
     expect(fake.calls).toEqual([]);
   });
 
@@ -478,7 +511,7 @@ describe("the card-fee quote as a capability (OBE-131)", () => {
 
     const quote = await fees.quote(ctx, planned, "checkout.updatePayment");
 
-    expect([quote.amadeusFee, quote.total, quote.source]).toEqual(["2.25", "3.95", "amadeus"]);
+    expect([quote.supplierFee, quote.total, quote.source]).toEqual(["2.25", "3.95", "supplier_quote"]);
     const calls = fake.callsOf("cardFeeQuote.send");
     expect(calls).toHaveLength(1);
     expect(calls[0]?.query).toBe(planned.query);
@@ -496,7 +529,7 @@ describe("the card-fee quote as a capability (OBE-131)", () => {
     const { fees } = feesOver(fake);
 
     expect(await fees.quote(ctx, plan(fake, "1.20"), "checkout.updatePayment")).toMatchObject({
-      amadeusFee: "1.20",
+      supplierFee: "1.20",
       total: "2.90",
       source: "priced_offer",
     });
@@ -517,6 +550,8 @@ describe("the card-fee quote as a capability (OBE-131)", () => {
     }
   });
 });
+
+const OFFER_ID = "off_01JA4CE5H8K1M4P7R0T3V6Y9B2";
 
 describe("the plan's reading of the priced offer", () => {
   /** A stored priced offer of `supplier`: the recorded pricing answer with a pricing snapshot of its one offer. */
@@ -559,7 +594,10 @@ describe("the plan's reading of the priced offer", () => {
       {
         loadActiveRules: vi.fn(() => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] })),
       } as never,
-      { airportCountries: vi.fn(() => Promise.resolve(new Map(Object.entries(COUNTRIES)))) } as never,
+      {
+        airportCountries: vi.fn(() => Promise.resolve(new Map(Object.entries(COUNTRIES)))),
+        offerSources: vi.fn(() => Promise.resolve(new Map([[OFFER_ID, "GDS"]]))),
+      } as never,
     );
     const stored = pricedOf("other");
     const response = stored.row.response as Record<string, Record<string, unknown>>;
@@ -599,7 +637,10 @@ describe("the plan's reading of the priced offer", () => {
       {
         loadActiveRules: vi.fn(() => Promise.resolve({ markupRules: [], feeRules: [], invalidRules: [] })),
       } as never,
-      { airportCountries: vi.fn(() => Promise.resolve(new Map(Object.entries(COUNTRIES)))) } as never,
+      {
+        airportCountries: vi.fn(() => Promise.resolve(new Map(Object.entries(COUNTRIES)))),
+        offerSources: vi.fn(() => Promise.resolve(new Map([[OFFER_ID, "GDS"]]))),
+      } as never,
     );
     const stored = pricedOf("amadeus");
     const response = stored.row.response as Record<string, Record<string, unknown>>;
@@ -637,6 +678,113 @@ describe("the plan's reading of the priced offer", () => {
       currency: "EUR",
       minorUnits: 2,
       forceClass: true,
+    });
+  });
+
+  describe("the payment_card rules by the stored content type (OBE-219)", () => {
+    /** The rule of 1 % plus 0.50 EUR, for every brand, scoped to the content types `sources`. */
+    const scoped = (id: string, sources: string[]): FeeRule => ({
+      ...cardRule(id, "1.0000", "0.50"),
+      scope: { sources },
+    });
+
+    /**
+     * The plan of a stored priced offer whose one offer reads as `answered` in its answer and whose row stores
+     * `stored` (`undefined`: no row), with `rules`; the repository's read and its ids.
+     */
+    async function planOf(
+      rules: readonly FeeRule[],
+      stored: string | undefined,
+      answered = "GDS",
+      supplyId: string | null = "sup_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+    ): Promise<{ plan: CardFeePlan; offerSources: ReturnType<typeof vi.fn> }> {
+      const offerSources = vi.fn(() =>
+        Promise.resolve(new Map(stored === undefined ? [] : [[OFFER_ID, stored]])),
+      );
+      const fees = new CardFees(
+        {} as SupplyEngine,
+        {
+          loadActiveRules: vi.fn(() =>
+            Promise.resolve({ markupRules: [], feeRules: rules, invalidRules: [] }),
+          ),
+        } as never,
+        {
+          airportCountries: vi.fn(() => Promise.resolve(new Map(Object.entries(COUNTRIES)))),
+          offerSources,
+        } as never,
+      );
+      const stub = pricedOf("amadeus");
+      const response = stub.row.response as Record<string, Record<string, unknown>>;
+      const plan = await fees.prepare(
+        {} as never,
+        {
+          ...stub,
+          row: {
+            ...stub.row,
+            supplyId,
+            currency: "EUR",
+            response: {
+              ...response,
+              data: {
+                ...response["data"],
+                flightOffers: [{ ...(PAYLOAD as Record<string, unknown>), source: answered }],
+              },
+              velexis: { ...response["velexis"], channel: "storefront" },
+            },
+          },
+          pricedOffer: { creditCardFees: [], offerIds: [OFFER_ID] },
+        } as never,
+        { brand: "VISA" },
+        "120.00",
+        AT,
+      );
+      return { plan, offerSources };
+    }
+
+    it("matches a rule scoped to LCC for a Velexis source's offer whose row stores LCC", async () => {
+      const { plan, offerSources } = await planOf([scoped("fee_lcc", ["LCC"])], "LCC");
+
+      expect(plan.feeLines.map((line) => [line.ruleId, line.amount])).toEqual([["fee_lcc", "1.70"]]);
+      // One read, in the caller's transaction, of the snapshot's offer ids.
+      expect(offerSources.mock.calls).toEqual([[{}, [OFFER_ID]]]);
+    });
+
+    it("matches by the stored value, never by the answer's", async () => {
+      // The answer says NDC, the row stores GDS: the NDC rule does not match, the GDS rule does.
+      expect((await planOf([scoped("fee_ndc", ["NDC"])], "GDS", "NDC")).plan.feeLines).toEqual([]);
+      expect(
+        (await planOf([scoped("fee_gds", ["GDS"])], "GDS", "NDC")).plan.feeLines.map((line) => line.ruleId),
+      ).toEqual(["fee_gds"]);
+      // Without a stored value of the seven the answer's value is taken, as the priced offer's own pricing does.
+      expect(
+        (await planOf([scoped("fee_ndc", ["NDC"])], undefined, "NDC")).plan.feeLines.map(
+          (line) => line.ruleId,
+        ),
+      ).toEqual(["fee_ndc"]);
+      expect(
+        (await planOf([scoped("fee_ndc", ["NDC"])], "unknown", "NDC")).plan.feeLines.map(
+          (line) => line.ruleId,
+        ),
+      ).toEqual(["fee_ndc"]);
+    });
+
+    it("gives an Amadeus offer of an OTA's own source the same fee lines as before", async () => {
+      const rules = [
+        scoped("fee_gds", ["GDS"]),
+        scoped("fee_lcc", ["LCC"]),
+        cardRule("fee_amex", "3.0000", "0.00", ["AMERICAN_EXPRESS"], 10),
+      ];
+      // Before: the engine input of the answer's offers alone.
+      const before = priceOffer(pricingInputOfOffers([OFFER], CONTEXT)!, [], rules, {
+        kind: "payment_card",
+        cardBrand: "VISA",
+        baseAmount: "120.00",
+      }).feeLines;
+
+      const { plan } = await planOf(rules, "GDS", "GDS", null);
+
+      expect(plan.feeLines).toEqual(before);
+      expect(plan.feeLines.map((line) => line.ruleId)).toEqual(["fee_gds"]);
     });
   });
 });
@@ -686,7 +834,7 @@ describe("the quote's reading of its answer (OBE-119)", () => {
 
     const quote = await fees.quote(ctx, plan("other"), "checkout.updatePayment");
 
-    expect([quote.amadeusFee, quote.source]).toEqual(["1.20", "amadeus"]);
+    expect([quote.supplierFee, quote.source]).toEqual(["1.20", "supplier_quote"]);
     expect(quoteAirOffers).toHaveBeenCalledTimes(1);
     // The adapter reads its own answer: the readers' look-up is not asked any more (OBE-131).
     expect(lookUp.asked).toEqual([]);

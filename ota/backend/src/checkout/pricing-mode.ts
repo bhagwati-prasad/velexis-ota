@@ -18,6 +18,13 @@
 // stores the lines its card fee is made of (`payments.card_fee_lines`, tenant migration 0004), each with whether a
 // cancellation refunds it: the Amadeus credit-card fee never is, an OTA `payment_card` fee is when its rule is
 // `refundable` (at the time the fee was quoted). In `net` mode the Amadeus fee is the only line.
+//
+// 2026-12-10 (OBE-219; multi-supplier plan §4.7 to §4.9, plan key OS-10): the labels are neutral. `CardFeeParts`'s
+// `supplierFee` (was `amadeusFee`) is the supplier's credit-card fee of the priced offer's source, any source, zero for
+// a source that declares no card-fee quote (OBE-131); "the Amadeus fee" above reads as that fee. Its stored line keeps
+// `source: "amadeus"` (tenant migration 0004's column comment, `amadeus | fee_rule`), which means the supplier's card
+// fee of the payment's source, whatever the source (ota/docs/data-model.md §3.8): stored payments and the refund rule
+// (`fee_rule` lines only) read as before, and no migration renames it. Accepted with the owner's go for wave 84.
 import { Money } from "../pricing/pricing.types";
 
 /** `checkouts.pricing_mode`. */
@@ -76,29 +83,32 @@ export function baseAmountsFor(
 
 /** What a card-fee quote gives (card-fees.ts `CardFeeQuote`). */
 export interface CardFeeParts {
-  /** The Amadeus credit-card fee of the brand. */
-  readonly amadeusFee: string;
-  /** The Amadeus fee plus the OTA's `payment_card` fees. */
+  /** The supplier's credit-card fee of the brand, whatever the source; zero for a source without a card-fee quote. */
+  readonly supplierFee: string;
+  /** The supplier's fee plus the OTA's `payment_card` fees. */
   readonly total: string;
 }
 
-/** The card fee of a checkout in `mode`: the Amadeus fee alone in `net` mode (the engine is bypassed). */
+/** The card fee of a checkout in `mode`: the supplier's fee alone in `net` mode (the engine is bypassed). */
 export function cardFeeFor(mode: PricingMode, quote: CardFeeParts | undefined, minorUnits: number): string {
   if (quote === undefined) {
     return new Money(0).toFixed(minorUnits);
   }
-  return new Money(mode === "net" ? quote.amadeusFee : quote.total).toFixed(minorUnits);
+  return new Money(mode === "net" ? quote.supplierFee : quote.total).toFixed(minorUnits);
 }
 
 /** One line of a payment's card fee, as `payments.card_fee_lines` stores it (see the file header). */
 export interface CardFeeLine {
-  /** `amadeus`: the Amadeus credit-card fee of the brand; `fee_rule`: an OTA `payment_card` fee rule. */
+  /**
+   * `amadeus`: the supplier's credit-card fee of the brand, whatever the payment's source (the stored value keeps its
+   * first name, OBE-219; ota/docs/data-model.md §3.8); `fee_rule`: an OTA `payment_card` fee rule.
+   */
   readonly source: "amadeus" | "fee_rule";
   /** The fee rule (`fee_…`) of a `fee_rule` line, else `null`. */
   readonly ruleId: string | null;
   /** A decimal string with the currency's minor units. */
   readonly amount: string;
-  /** Whether a cancellation refunds it: never for the Amadeus fee, the rule's flag for an OTA fee. */
+  /** Whether a cancellation refunds it: never for the supplier's fee, the rule's flag for an OTA fee. */
   readonly refundable: boolean;
 }
 
@@ -113,7 +123,7 @@ export interface CardFeeLineParts extends CardFeeParts {
 }
 
 /**
- * The lines of the card fee `cardFeeFor` gives in `mode` (see the file header): the Amadeus fee, then in
+ * The lines of the card fee `cardFeeFor` gives in `mode` (see the file header): the supplier's fee, then in
  * `markup_rules` the OTA's `payment_card` lines; none without a quote. They sum to `cardFeeFor`'s amount.
  */
 export function cardFeeLinesFor(
@@ -124,17 +134,18 @@ export function cardFeeLinesFor(
   if (quote === undefined) {
     return [];
   }
-  const amadeus: CardFeeLine = {
+  // The stored value `amadeus` names the supplier's fee of any source (OBE-219; no migration renames it).
+  const supplier: CardFeeLine = {
     source: "amadeus",
     ruleId: null,
-    amount: new Money(quote.amadeusFee).toFixed(minorUnits),
+    amount: new Money(quote.supplierFee).toFixed(minorUnits),
     refundable: false,
   };
   if (mode === "net") {
-    return [amadeus];
+    return [supplier];
   }
   return [
-    amadeus,
+    supplier,
     ...quote.feeLines.map((line): CardFeeLine => ({
       source: "fee_rule",
       ruleId: line.ruleId,

@@ -967,7 +967,7 @@ export class PaymentsService {
     }
     const minorUnits = await this.minorUnitsOf(trx, checkout.currency);
     const { amounts, quote } = plan;
-    // The engine is bypassed: the Amadeus card fee alone, never the OTA's `payment_card` fees (OADR-0005 point 9).
+    // The engine is bypassed: the supplier's card fee alone, never the OTA's `payment_card` fees (OADR-0005 point 9).
     const fee = cardFeeFor("net", quote, minorUnits);
     const total = this.payableTotal(amounts, fee, minorUnits);
     const brand = quote?.brand ?? null;
@@ -987,7 +987,7 @@ export class PaymentsService {
       currency: checkout.currency,
       amount: total,
       card_fee_amount: fee,
-      // The Amadeus fee alone, never refundable (lead decision (2) of 2026-10-23, second batch).
+      // The supplier's fee alone, never refundable (lead decision (2) of 2026-10-23, second batch).
       card_fee_lines: JSON.stringify(cardFeeLinesFor("net", quote, minorUnits)),
       card_brand: brand,
       card_bin: bin,
@@ -1266,7 +1266,8 @@ export class PaymentsService {
             newAmount: total,
             cardBrand: quote.brand,
             cardFee: fee,
-            amadeusCardFee: quote.amadeusFee,
+            // The neutral member since OBE-219; events written before keep `amadeusCardFee` in their payload.
+            supplierCardFee: quote.supplierFee,
             cardFeeSource: quote.source,
           },
           now,

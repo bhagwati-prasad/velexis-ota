@@ -3,7 +3,8 @@
 // own: the checkout a payment is for (locked while a payment step changes its totals, status and expiry), the
 // storefront settings the payment follows (3-D Secure, accepted brands, the airline card of each environment), the
 // prices of the checkout's extras (its totals in the pricing mode of the method, OBE-050), the minor units of a
-// currency and the countries of airports (the card fee's rule facts). Like every tenant repository it takes the
+// currency, the countries of airports and the content types of the priced offer's offers (the card fee's rule facts;
+// `flight_offers.source` since OBE-219). Like every tenant repository it takes the
 // `tenantTx` transaction first, never opens one and never names a tenant schema. Amounts are read as text
 // (`numeric::text`), never as JavaScript numbers; jsonb is written as JSON text.
 //
@@ -878,5 +879,21 @@ export class PaymentsRepository {
       .where("iata_code", "in", wanted)
       .execute();
     return new Map(rows.map((row) => [row.iata_code, row.country_code]));
+  }
+
+  /**
+   * The content type that each of `offerIds` stores (`flight_offers.source`, OBE-153), by offer id: the card fee's
+   * `payment_card` rules match it, as the priced offer's own rules did (OBE-219). An id without a row is left out.
+   */
+  async offerSources(trx: TenantTransaction, offerIds: readonly string[]): Promise<Map<string, string>> {
+    if (offerIds.length === 0) {
+      return new Map();
+    }
+    const rows = await trx
+      .selectFrom("flight_offers")
+      .select(["id", "source"])
+      .where("id", "in", [...offerIds])
+      .execute();
+    return new Map(rows.map((row) => [row.id, row.source]));
   }
 }

@@ -1,5 +1,6 @@
 // The credit-card fee of a checkout payment (ota/docs/flows/checkout-stripe.md §2 step 4, OADR-0005 point 7; OBE-038):
-// the Amadeus credit-card fee of the card's brand for the offers being bought, plus the OTA's own `payment_card` fee
+// the supplier's credit-card fee of the card's brand for the offers being bought (the Amadeus fee when this file was
+// written; any source's since OBE-131, see the notes below), plus the OTA's own `payment_card` fee
 // rules on the amount charged before the fee (`offer + ancillaries`). The sum is the checkout's `fees_amount`
 // (`totals.cardFee`) and the payment's `card_fee_amount`, both in the checkout currency and its minor units.
 //
@@ -24,7 +25,7 @@
 //     priced offer's row: a row without a known source is refused there, `unknown-source-refused`). It never tests a
 //     supplier's name.
 //   - Without the capability the step is skipped: no adapter call, no `supplier_requests` row, and a supplier fee of
-//     zero (`amadeusFee` "0" in the currency's minor units, `source` `skipped`); the OTA's own `payment_card` fee lines
+//     zero (`supplierFee` "0" in the currency's minor units, `source` `skipped`); the OTA's own `payment_card` fee lines
 //     apply as before. A fee that the priced offer holds is not used for such a source either.
 //   - With it, a fee that the priced offer holds is taken as before (`pricedOfferCardFee` sums `creditCardFees`, which
 //     the priced offer's answer gives through the priced-offer reader of its source, OBE-119); otherwise the engine's
@@ -39,6 +40,21 @@
 // the capability asked before the fee that the priced offer holds, the value `skipped` of `CardFeeQuote.source`, the
 // plan's member `query` (in place of the Amadeus request and the Amadeus offer ids and grand totals), and the call's
 // context (the search's id, a signal that nothing aborts). 2026-12-02: accepted with the owner's go for wave 79.
+//
+// 2026-12-10 (OBE-219; multi-supplier plan §4.7 to §4.9, plan key OS-10; ADR-0030 items 4 and 6): the labels are
+// neutral. `CardFeeQuote.supplierFee` (was `amadeusFee`) is the supplier's card fee of the priced offer's source, any
+// source, zero for a source that declares no card-fee quote; `CardFeeQuote.source` `supplier_quote` (was `amadeus`) is a
+// fee that the source's quote answered through the engine. The stored line of that fee in `payments.card_fee_lines`
+// keeps `source: "amadeus"` (checkout/pricing-mode.ts `CardFeeLine`; ota/docs/data-model.md §3.8): no migration. The
+// `payment_card` rules are matched with the content type that each offer's `flight_offers` row stores (OBE-153), read in
+// the caller's transaction (`PaymentsRepository.offerSources`), as the priced offer's own pricing rules were
+// (`PricedOffersService.priceConfirmed`), never with the supplier's value of the pricing answer; for an Amadeus offer of
+// an OTA's own source the two are the same. Accepted with the owner's go for wave 84: the names `supplierFee` and
+// `supplier_quote`, the stored value kept, and the match by the stored content type.
+// Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change it:
+// the repository method `offerSources`, read by the snapshot's offer ids and matched to the answer's offers by their
+// supplier offer reference, the member `storedSourceOf` of `pricingInputOfOffers`'s context, and the answer's value
+// kept where no value of the seven is stored, as `priceConfirmed` keeps it.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { priceOffer } from "../pricing/pricing-engine";
@@ -53,8 +69,10 @@ import { RulesRepository } from "../pricing/rules.repository";
 import {
   netTotalOf,
   offerColumns,
+  offerSourceOf,
   pricingInputOf,
   tripTypeOf,
+  type OfferSource,
   type ParsedOffer,
 } from "../shopping/offers.mapper";
 import { snapshotOf } from "../shopping/priced-offers.mapper";
@@ -87,19 +105,20 @@ export interface CardFeeQuote {
   readonly brand: string;
   readonly bin: string | null;
   /**
-   * The Amadeus credit-card fee of the brand for the offers, in the checkout currency: the supplier's fee, zero when the
-   * source declares no card-fee quote (OBE-131).
+   * The supplier's credit-card fee of the brand for the offers, in the checkout currency, whatever the priced offer's
+   * source: zero when the source declares no card-fee quote (OBE-131; the neutral name since OBE-219).
    */
-  readonly amadeusFee: string;
+  readonly supplierFee: string;
   /** The OTA's `payment_card` fee lines. */
   readonly feeLines: readonly FeeLine[];
-  /** `amadeusFee + Σ feeLines`: `totals.cardFee`. */
+  /** `supplierFee + Σ feeLines`: `totals.cardFee`. */
   readonly total: string;
   /**
-   * Where the Amadeus fee came from: the priced offer, the source's quote through the engine, or nowhere, the step
-   * being skipped for a source that declares no card-fee quote (OBE-131).
+   * Where the supplier's fee came from: `priced_offer` the priced offer, `supplier_quote` the source's card-fee quote
+   * through the engine (OBE-219; `amadeus` before), or `skipped` nowhere, the step being skipped for a source that
+   * declares no card-fee quote (OBE-131).
    */
-  readonly source: "priced_offer" | "amadeus" | "skipped";
+  readonly source: "priced_offer" | "supplier_quote" | "skipped";
 }
 
 /** Everything a quote needs, prepared in a transaction (`CardFees.prepare`). */
@@ -116,7 +135,7 @@ export interface CardFeePlan {
   readonly minorUnits: number;
   /** The `payment_card` fees of the rules on `baseAmount`. */
   readonly feeLines: readonly FeeLine[];
-  /** The Amadeus fee from the priced offer, when it has one for every offer. */
+  /** The supplier's fee from the priced offer, when it has one for every offer. */
   readonly pricedOfferFee: string | undefined;
   /**
    * What the source's card-fee quote asks (OBE-131): the priced offer's confirmed offers as its stored answer holds
@@ -128,10 +147,10 @@ export interface CardFeePlan {
   readonly searchId: string;
 }
 
-// ---- The Amadeus fee ---------------------------------------------------------------------------------------------
+// ---- The supplier's fee ------------------------------------------------------------------------------------------
 
 /**
- * The Amadeus fee of `brand` from a priced offer's `creditCardFees`: the sum over `offerIds` when every one of them
+ * The supplier's fee of `brand` from a priced offer's `creditCardFees`: the sum over `offerIds` when every one of them
  * has an entry of the brand in `currency`, else `undefined` (the fee has to be quoted).
  */
 export function pricedOfferCardFee(
@@ -159,6 +178,11 @@ export function pricedOfferCardFee(
  * offer's own facts, or for several the net totals summed, the first offer's route, travellers and source, the
  * carriers, cabins and segments of all of them and the trip type of all their itineraries. `undefined` for an offer
  * the engine cannot price.
+ *
+ * An offer's `source` is the content type its row stores (OBE-153), which `storedSourceOf` answers by the offer's
+ * supplier offer reference (OBE-219), as `PricedOffersService.priceConfirmed` matches the priced offer's own rules; the
+ * reader's value of the answer only where it answers none (a row that stores no value of the seven, or a context
+ * without it).
  */
 export function pricingInputOfOffers(
   offers: readonly ParsedOffer[],
@@ -168,14 +192,16 @@ export function pricingInputOfOffers(
     readonly channel: PricingChannel;
     readonly countryOf: (code: string) => string | null;
     readonly cityOf: (code: string) => string | null;
+    readonly storedSourceOf?: ((supplierOfferRef: string) => OfferSource | undefined) | undefined;
   },
 ): PricingInput | undefined {
   const inputs: PricingInput[] = [];
-  for (const offer of offers) {
-    const netTotal = netTotalOf(offer, context.minorUnits);
+  for (const read of offers) {
+    const netTotal = netTotalOf(read, context.minorUnits);
     if (netTotal === undefined) {
       return undefined;
     }
+    const offer = { ...read, source: context.storedSourceOf?.(read.supplierOfferRef) ?? read.source };
     inputs.push(
       pricingInputOf(offer, offerColumns(offer, context.cityOf), {
         at: context.at,
@@ -209,9 +235,9 @@ export function pricingInputOfOffers(
   };
 }
 
-/** `amadeusFee + Σ lines`, with the currency's minor units. */
-export function cardFeeTotal(amadeusFee: string, lines: readonly FeeLine[], minorUnits: number): string {
-  return lines.reduce((total, line) => total.plus(line.amount), new Money(amadeusFee)).toFixed(minorUnits);
+/** `supplierFee + Σ lines`, with the currency's minor units. */
+export function cardFeeTotal(supplierFee: string, lines: readonly FeeLine[], minorUnits: number): string {
+  return lines.reduce((total, line) => total.plus(line.amount), new Money(supplierFee)).toFixed(minorUnits);
 }
 
 @Injectable()
@@ -224,11 +250,12 @@ export class CardFees {
 
   /**
    * Step 1, in the caller's transaction: the `payment_card` fee lines of the rules for the hint's brand on
-   * `baseAmount`, the Amadeus fee when the priced offer has it, and what quotes it otherwise (since OBE-131 the neutral
+   * `baseAmount`, the supplier's fee when the priced offer has it, and what quotes it otherwise (since OBE-131 the neutral
    * query of the source's card-fee quote, `query`, in place of the Amadeus request). The reader of the priced offer's
    * supplier reads its offers; a supplier without a reader is an internal error (OBE-118). Since OBE-119 its
    * priced-offer reader reads the stored answer too, and the plan names the supplier for the quote's answer (since
-   * OBE-131 the source that the engine routes the quote to, which reads its own answer).
+   * OBE-131 the source that the engine routes the quote to, which reads its own answer). Since OBE-219 the rules are
+   * matched with the content type that each offer's row stores, read here by the snapshot's offer ids.
    */
   async prepare(
     trx: TenantTransaction,
@@ -263,12 +290,22 @@ export class CardFees {
       ),
     );
     const countries = await this.repository.airportCountries(trx, codes);
+    // The content type each offer's row stores (OBE-153), by its supplier offer reference (OBE-219).
+    const storedSources = await this.repository.offerSources(
+      trx,
+      snapshot.offers.map((entry) => entry.offerId),
+    );
+    const offerIdOf = new Map(snapshot.offers.map((entry) => [entry.supplierOfferRef, entry.offerId]));
     const input = pricingInputOfOffers(parsed, {
       at: now,
       minorUnits,
       channel: snapshot.channel,
       countryOf: (code) => countries.get(code) ?? null,
       cityOf,
+      storedSourceOf: (supplierOfferRef) => {
+        const stored = storedSources.get(offerIdOf.get(supplierOfferRef) ?? "");
+        return stored === undefined ? undefined : offerSourceOf(stored);
+      },
     });
     if (input === undefined) {
       throw new Error("a stored priced offer cannot be priced again");
@@ -322,12 +359,12 @@ export class CardFees {
    * supplier fee of zero, with no call, for a source that declares no card-fee quote (see the file header).
    */
   async quote(ctx: GatewayContext, plan: CardFeePlan, operation: string): Promise<CardFeeQuote> {
-    const done = (amadeusFee: string, source: CardFeeQuote["source"]): CardFeeQuote => ({
+    const done = (supplierFee: string, source: CardFeeQuote["source"]): CardFeeQuote => ({
       brand: plan.hint.brand,
       bin: plan.hint.bin ?? null,
-      amadeusFee,
+      supplierFee,
       feeLines: plan.feeLines,
-      total: cardFeeTotal(amadeusFee, plan.feeLines, plan.minorUnits),
+      total: cardFeeTotal(supplierFee, plan.feeLines, plan.minorUnits),
       source,
     });
     // The capability of the priced offer's source, never its name (OBE-131): without it the step is skipped.
@@ -350,7 +387,7 @@ export class CardFees {
     if (answer.outcome !== "priced") {
       throw answer.error;
     }
-    return done(answer.fee, "amadeus");
+    return done(answer.fee, "supplier_quote");
   }
 }
 
@@ -359,8 +396,9 @@ export class CardFees {
 /**
  * The part of a payment's card fee a cancellation keeps (lead decision (2) of 2026-10-23, second batch;
  * FIX-W28-CANCEL): `card_fee_amount` less its refundable lines (`payments.card_fee_lines`, checkout/pricing-mode.ts
- * `CardFeeLine`: an OTA `payment_card` fee whose rule was `refundable` when it was quoted), never below 0. The Amadeus
- * credit-card fee is never refundable, whatever its line says; a line that cannot be read, and a payment without lines
+ * `CardFeeLine`: an OTA `payment_card` fee whose rule was `refundable` when it was quoted), never below 0. The supplier's
+ * credit-card fee (its stored line `source: "amadeus"`, whatever the source, OBE-219) is never refundable, whatever its
+ * line says; a line that cannot be read, and a payment without lines
  * (written before tenant migration 0004), count as not refundable: the whole fee is kept.
  */
 export function keptCardFeeOf(
