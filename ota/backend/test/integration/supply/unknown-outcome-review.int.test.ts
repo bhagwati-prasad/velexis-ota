@@ -28,6 +28,7 @@
 // Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it:
 // this file's name, its journeys and the copy of OBE-217's set-up of the stub source (test/helpers/ and
 // test/supply/fake-adapter.ts are not in OBE-218's Files).
+// 2026-12-09: accepted with the owner's go for wave 83.
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { getQueueToken } from "@nestjs/bullmq";
 import { encryptValue, hashApiKey, sha256Hex, type KeyProvider } from "@velexis/crypto";

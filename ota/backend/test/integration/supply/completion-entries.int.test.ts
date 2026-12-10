@@ -19,6 +19,7 @@
 // booking and the booking) are written as the shopping, checkout and claim steps leave them, with only the columns the
 // replay reads. Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner
 // may change it: this file's name, its two parts and the unknown supplier's name (`gone`).
+// 2026-12-09: accepted with the owner's go for wave 83.
 import { randomBytes } from "node:crypto";
 import { Module, type INestApplicationContext } from "@nestjs/common";
 import {

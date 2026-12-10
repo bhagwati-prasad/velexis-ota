@@ -12,6 +12,7 @@
 // comparison of OBE-124). It never answers `refused`, `higher_amount`, `balance_short` or `unknown`.
 // Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it:
 // the class `AmadeusCheckPayableCall`, this file's name, and `call: null` for an answer that sent nothing.
+// 2026-12-09: accepted with the owner's go for wave 83.
 import type {
   CheckPayableCall,
   CheckPayableCallResult,

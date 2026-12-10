@@ -10,6 +10,7 @@
 // order was created with. Like every file of the folder it imports no business module (X-060 step 2). Proposed (lead),
 // made after the owner's go for wave 82 and named in the wave's report, where the owner may change it: this file and
 // its name.
+// 2026-12-09: accepted with the owner's go for wave 83.
 import { formOfPaymentsOf, ORDER_FORM_OF_PAYMENT, type OtherPaymentMethod } from "./create-order-request";
 
 type JsonObject = Record<string, unknown>;

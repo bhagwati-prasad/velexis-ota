@@ -101,6 +101,7 @@
 // order answers `null`. An OTA's own source answers the stored id, as before. Console answers pass no `velexisSource`
 // and stay as they are (the console scope is the owner's question). Proposed (lead), made after the owner's go for wave
 // 82 and named in the wave's report, where the owner may change it: the names `OrderOfferIds` and `orderOfferIdsOf`.
+// 2026-12-09: accepted with the owner's go for wave 83.
 import { Inject, Injectable, type FactoryProvider } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { components } from "@velexis/api-types";

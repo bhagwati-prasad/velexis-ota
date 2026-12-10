@@ -146,6 +146,7 @@
 // `RequestTicketingQuery` with `supplierOrderRef`, `supplierOfferRefs`, `ownerOfficeId` and `queuingOfficeId`,
 // `RequestTicketingCallResult` with `unreadable` and `warnings`, the reading of `rejected` above, and the member
 // `requestTicketing`, required.
+// 2026-12-09: accepted with the owner's go for wave 83.
 //
 // 2026-12-08 (OBE-142; plan §4.1, the row "Check payable", and §4.9, step 4 of the flow, plan key BM3-01): Check
 // payable joins the calls, for checkout.complete and checkout.completeWithAirlineCard, between Create order and the
@@ -159,6 +160,7 @@
 // `CheckPayableCall` and its `check`, `CheckPayableContext` with `bookingId`, `CheckPayableQuery` with `order`,
 // `CheckPayableCallResult` with a call record that may be `null` on every outcome, and the member `checkPayable`,
 // required.
+// 2026-12-09: accepted with the owner's go for wave 83.
 //
 // 2026-12-08 (OBE-218; the owner's pick 1B for OBE-128's open point (1); OADR-0003 point 9): Create order's `send`,
 // and a source's airline-card extension, never throw once the engine's pre-action point let the order through, since

@@ -25,6 +25,7 @@
 //     answer, failure code and kept authorisation are those of before, when the error was thrown. Proposed (lead),
 //     made after the owner's go for wave 82 and named in the wave's report, where the owner may change it: the public
 //     error `INTERNAL_ERROR` and no cause on it.
+//     2026-12-09: accepted with the owner's go for wave 83.
 //   - An answer is read with `readCreatedOrder` and redacted with `neutralOrderOf` (order-reader.ts): `created` with
 //     the neutral order and the call record of the request. An answer that cannot be read is `unknown` with
 //     `unreadable` (the order exists, but cannot be recorded: it is found again like a lost answer, OBE-043), and so is

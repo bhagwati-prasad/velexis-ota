@@ -23,6 +23,7 @@
 // The platform rows are written through X-075's builders (test/builders/platform-rows.ts; the lead's ruling S18).
 // Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it:
 // this file's two parts, and the engine's answer as a spy for the outcomes the Amadeus adapter never answers.
+// 2026-12-09: accepted with the owner's go for wave 83.
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

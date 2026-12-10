@@ -259,6 +259,7 @@
 // (`sendWithAirlineCard`) reads; the extension stays outside the common interface. checkout.completeWithAirlineCard asks
 // the row before the claim. Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where
 // the owner may change it: the values `collected: true` and `airlineCard: true` with the code behind them.
+// 2026-12-09: accepted with the owner's go for wave 83.
 //
 // Update order (OBE-137; plan key E3-14, "Contact change and console booking actions through the engine"). The
 // declaration gains the row `updateOrder`, true: bookings.update changes the order's contacts and special requests and

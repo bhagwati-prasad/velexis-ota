@@ -25,6 +25,7 @@
 // the class `AmadeusRequestTicketingCall`, this file's name, `not_sent` read as `rejected`, the client error itself as
 // the outcome's public error, no call record (`null`) on a client error, and an answer without a ticket as `unknown`
 // with `502 TICKETING_FAILED`.
+// 2026-12-09: accepted with the owner's go for wave 83.
 //
 // The forms of payment staff give (OBE-137, its step 3; plan key E3-14): console.bookings.issue requests the tickets
 // through the engine, and a query with `formsOfPayment` (the console's request, validated and free of card data) sends

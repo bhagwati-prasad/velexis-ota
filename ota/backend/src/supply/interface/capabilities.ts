@@ -54,6 +54,7 @@
 // named in the wave's report, where the owner may change it: the row's name `paymentMethods`, its values (`collected`
 // and `airlineCard`, each a boolean), its place after the card-fee quote and the value `refuse_method` of
 // WHEN_CAPABILITY_MISSING for it.
+// 2026-12-09: accepted with the owner's go for wave 83.
 //
 // 2026-12-09 (OBE-137; plan key E3-14, "the console action list reads the capabilities"): a ninth row, after the
 // payment methods, which the plan's table does not hold either:

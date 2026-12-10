@@ -281,6 +281,7 @@
 // unknown source or an adapter without Create order (`createOrderCallOf`), a card for an adapter without the extension,
 // and the guard of a closed outcome. Proposed (lead), made after the owner's go for wave 82 and named in the wave's
 // report, where the owner may change it: the event's name and its fields.
+// 2026-12-09: accepted with the owner's go for wave 83.
 //
 // Request ticketing through the engine (OBE-132; plan §4.1, the row "Request ticketing", and §4.9, steps 7 and 8, plan
 // key E3-09): Request ticketing joined the adapter interface (`requestTicketing`), and `requestTicketing` here runs it
@@ -295,6 +296,7 @@
 // that gives one (`steps`; the fake's), for OBE-114's tests. Proposed (lead), made after the owner's go for wave 82 and
 // named in the wave's report, where the owner may change it: the method `requestTicketing`, the hooks' input of the
 // query as the booking action's `request`, and no deadline of the engine's own.
+// 2026-12-09: accepted with the owner's go for wave 83.
 //
 // Check payable through the engine (OBE-142; plan §4.1, the row "Check payable", and §4.9, step 4 of the flow, plan key
 // BM3-01): Check payable joined the adapter interface (`checkPayable`), and `checkPayable` here runs it for
@@ -310,6 +312,7 @@
 // step of an adapter that gives one (`steps`; the fake's), for OBE-114's tests. Proposed (lead), made after the owner's
 // go for wave 82 and named in the wave's report, where the owner may change it: the method `checkPayable`, the hooks'
 // view of the query, and no deadline of the engine's own.
+// 2026-12-09: accepted with the owner's go for wave 83.
 //
 // Update order through the engine (OBE-137; plan key E3-14; the block's steps 1 and 2): Update order joined the adapter
 // interface as an optional member (`updateOrder`), and `updateOrder` here runs it for bookings.update

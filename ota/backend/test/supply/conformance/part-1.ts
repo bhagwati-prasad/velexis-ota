@@ -45,6 +45,7 @@
 // capability case checks all eight rows; no other check and no case name changes. `part-1.ts` joined OBE-129's Files by
 // the owner's yes of 2026-12-08. Proposed (lead), made after the owner's go for wave 82 and named in the wave's report,
 // where the owner may change it: the row's check.
+// 2026-12-09: accepted with the owner's go for wave 83.
 // 2026-12-09 (OBE-137): the declaration gains a ninth row, `updateOrder` (a boolean: the source changes an order's contact
 // and traveller details), so `ROW_CHECKS` gains its check, the same as the upsell's, and the capability case checks all
 // nine rows; no other check and no case name changes. `part-1.ts` joined OBE-137's Files by the lead's pre-approval of

@@ -31,6 +31,7 @@
 //     an offer that no segment names is numbered after them, in the order of the stored rules. Proposed (lead), made
 //     after the owner's go for wave 82 and named in the wave's report, where the owner may change it: that numbering
 //     of an offer outside the segments (the member is required, so it cannot be `null` as a record's is).
+//     2026-12-09: accepted with the owner's go for wave 83.
 //
 // Lists use keyset cursors (`encodeListCursor`): the sort key of the last row in UTC with microseconds, its id, and a
 // fingerprint of the filters and sort, so a cursor of other filters is refused (`400 VALIDATION_FAILED`).

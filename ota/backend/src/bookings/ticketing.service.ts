@@ -70,6 +70,7 @@
 // `ticketingAcceptedOf`, `TicketingAcceptedEvent` and TICKETING_ACCEPTED_EVENT, the event's text
 // `booking.ticketing_accepted`, its summary and data, staff-only, and `pending` as the ticketing status of an accepted
 // request.
+// 2026-12-09: accepted with the owner's go for wave 83.
 //
 // OBE-137 (its step 3): `recordIssuedTickets` takes the neutral order (supply/interface NeutralOrder: its tickets with
 // the adapter's redacted details, through OrderRecorder.ticketRows unchanged, and its redacted `snapshot` as

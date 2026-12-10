@@ -204,6 +204,7 @@
 // change it: a source that is not sent again (outside TICKETING_SUPPLIERS or paid from a supplier balance), the code of
 // each failure, the event's summary and `retried: false`, the alert's kind and words, `ticketing_error` "The ticketing
 // request failed: <code>" for such a source, the acceptance read in the claim, and the kept constructor parameter.
+// 2026-12-09: accepted with the owner's go for wave 83.
 // 2026-12-08 (OBE-142; multi-supplier plan §4.1, the row "Check payable", and §4.9, step 4 of the flow, plan key BM3-01;
 // OADR-0020 items 4 and 6 in the part this builds): Check payable is a step of its own between Create order's `created`
 // and the record step, for every source and both completions (checkout.complete and checkout.completeWithAirlineCard):
@@ -228,6 +229,7 @@
 // (`booking.order_not_payable`), summary and data (the checkout, never the outcome), the alert's kind
 // (`order_not_payable`) and words, the log line's name, no reconciliation window for the pending booking, and the `504`
 // as the answer.
+// 2026-12-09: accepted with the owner's go for wave 83.
 // 2026-12-08 (OBE-129; multi-supplier plan §4.2 and §4.9, plan key E3-06; OADR-0003 point 6): the other completion
 // entries dispatch by the source.
 //   - checkout.completeWithAirlineCard: step 0 reads the source of the checkout's priced offer and its declaration
@@ -248,6 +250,7 @@
 // existing booking and its priced offer (so a caller who may not see the checkout keeps its `404`), the refusal's
 // message, the info line's name and fields, the unknown source's replay as the stored `504` marked `replayed`, and the
 // error line's name.
+// 2026-12-09: accepted with the owner's go for wave 83.
 // 2026-12-08 (OBE-218; the owner's picks 1B and 2B for OBE-128's two open points; OADR-0003 points 5 and 9 and their
 // notes of 2026-12-08): two changes to step 2's failures.
 //   - 1B: `SupplyEngine.createOrder` no longer throws after its pre-action point: a throw of the adapter's call and an
@@ -275,6 +278,7 @@
 // actor (the completion's caller, as its `booking.supplier_timeout`) and `data`, and the warning line
 // `bookings.source_not_read` when the booking's source cannot be told for the alert's locator (OBE-142's event, here
 // with the booking's id and the error's name only, never its message).
+// 2026-12-09: accepted with the owner's go for wave 83.
 // 2026-12-09 (OBE-144; multi-supplier plan §4.9, its last bullet, plan key BM3-03; OADR-0019 open question 2, confirmed
 // by the owner on 2026-12-09; OADR-0008 point 1 and its dated note of 2026-12-09): the OTA's ticketing policy applies by
 // the source's ticketing capability, through the engine's one rule (supply/engine/ticketing-policy.ts), never by a

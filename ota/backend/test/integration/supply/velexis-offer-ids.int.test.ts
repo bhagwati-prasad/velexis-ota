@@ -27,6 +27,7 @@
 // this file's journeys, the stub source's orders and fare rules, and the copy of OBE-157's set-up (OBE-157's
 // test/integration/supply/customer-leak-walk.int.test.ts is not on this task's base, and test/helpers/ and
 // test/supply/fake-adapter.ts are not in its Files).
+// 2026-12-09: accepted with the owner's go for wave 83.
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { Global, Module, type DynamicModule } from "@nestjs/common";
 import type { OtaOperationId } from "@velexis/api-types/operations";
