@@ -68,7 +68,7 @@ import { StatusBadge, toneClasses, type StatusTone } from "@/components/status-b
 import { Badge } from "@/components/ui/badge";
 import { errorMessage, type VelexisErrorLike } from "@/lib/errors";
 import type { StaffEnvironment } from "@/lib/permissions";
-import { SUPPLY_STRINGS, supplyOf, type Supply } from "@/lib/supply";
+import { isVelexisSupplied, SUPPLY_STRINGS, supplyOf, type Supply } from "@/lib/supply";
 import { cn } from "@/lib/utils";
 
 import { ORDER_STRINGS, ORDER_TAB, ORDER_UNAVAILABLE } from "./order-tab";
@@ -899,8 +899,11 @@ function EnvironmentPill({ environment }: { readonly environment: StaffEnvironme
 
 /** The booking's name, states and the way back to the list. */
 function Header({ booking, tab }: { readonly booking: ConsoleBooking; readonly tab: BookingTab }) {
-  const canSync =
-    booking.amadeusOrderId !== null && booking.status !== "cancelled" && booking.status !== "pending";
+  // A Velexis source's booking answers no supplier order id in console scope (OBE-152): its record locator tells that
+  // the order exists, and console.bookings.get still refreshes it.
+  const hasOrder =
+    booking.amadeusOrderId !== null || (isVelexisSupplied(booking) && booking.recordLocators.length > 0);
+  const canSync = hasOrder && booking.status !== "cancelled" && booking.status !== "pending";
   return (
     <div className="grid gap-3">
       <Link href={BOOKINGS_PATH} className={cn(LINK_CLASS, "w-fit")}>

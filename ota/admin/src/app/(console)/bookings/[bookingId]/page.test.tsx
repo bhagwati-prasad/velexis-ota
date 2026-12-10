@@ -2079,6 +2079,20 @@ describe("/bookings/[bookingId] in neutral words, with its supply (OAD-025)", ()
     const velexis = await renderTab(BOOKING_ID, "overview");
     expect(fact(region(velexis, "Booking"), "Supply")).toBe(`Velexis${SUPPLY_ID}`);
 
+    // A Velexis source answers no supplier order id in console scope (OBE-152): its record locator still offers the sync.
+    bookingAnswers(ticketedBooking({ supplyId: SUPPLY_ID, supplyLabel: "Velexis", amadeusOrderId: null }));
+    const withoutOrderId = await renderTab(BOOKING_ID, "overview");
+    expect(fact(region(withoutOrderId, "Booking"), "Supplier order id")).toBe("None");
+    expect(
+      within(withoutOrderId).getByRole("link", { name: "Sync from the supplier" }).getAttribute("href"),
+    ).toBe(`/bookings/${BOOKING_ID}?refresh=1`);
+    // An OTA's own source without an order id offers none, as before.
+    bookingAnswers(
+      ticketedBooking({ supplyId: SUPPLY_ID, supplyLabel: "own-supplier", amadeusOrderId: null }),
+    );
+    const ownWithoutOrderId = await renderTab(BOOKING_ID, "overview");
+    expect(within(ownWithoutOrderId).queryByRole("link", { name: "Sync from the supplier" })).toBeNull();
+
     // The OTA's own source: the label as answered (the source row's supplier key, OBE-148), beside its id.
     bookingAnswers(ticketedBooking({ supplyId: SUPPLY_ID, supplyLabel: "own-supplier" }));
     const own = await renderTab(BOOKING_ID, "overview");

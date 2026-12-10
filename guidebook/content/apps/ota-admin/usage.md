@@ -179,7 +179,10 @@ Velexis supplies, while the action list answers `not_supported` (an open point f
 id, raw order or supplier warning for a booking of a source Velexis supplies, in the booking page and the booking a
 resync answers (the supplier's events name the actor "Supplier", **Recent supplier calls** is empty), and
 `canRetrieve` is false with `not_supported`: the raw order cannot be read for such a booking. A customer's recent
-bookings still show the supplier order id (an open question, OBE-154's console files).
+bookings still show the supplier order id (an open question, OBE-154's console files). Without the order id, the page
+still offers **Sync from the supplier** for such a booking when it has a record locator (2026-12-10, OBE-152's
+follow-up after the wave's final local CI; the condition "the Velexis label plus a record locator" is Proposed (lead),
+made after the owner's go for wave 83 and named in the wave's report, where the owner may change it).
 
 **Neutral words** (OAD-025): every text of the page, its dialogs and its messages says "the supplier" ("Sync from the
 supplier", "Supplier order id", "Recent supplier calls", "The supplier did not answer. Resync before retrying."), for an
@@ -197,7 +200,7 @@ with the owner's go for wave 82.
 | Area | What to try | Should happen |
 |---|---|---|
 | Overview | Read pricing | Net base, taxes, supplier fees, net cost, markup with its rule, service and card fees, selling total, margin %, pricing mode; `cancellation` block; "What you can do now" with the API's reasons |
-| **Sync from the supplier** (`?refresh=1`, a GET link: a reload syncs again) | Click twice within 10 s | First: "Synchronised with the supplier just now."; second: "Synchronised with the supplier moments ago: this is the data of that sync." (the API's 10 s); a supplier error shows "The sync with the supplier failed, so this is the stored booking." with the request id |
+| **Sync from the supplier** (`?refresh=1`, a GET link: a reload syncs again) | Click twice within 10 s | First: "Synchronised with the supplier just now."; second: "Synchronised with the supplier moments ago: this is the data of that sync." (the API's 10 s); a supplier error shows "The sync with the supplier failed, so this is the stored booking." with the request id. The link is offered for a booking that is not cancelled or pending and has a supplier order id, or is Velexis-supplied (Supply "Velexis") and has a record locator, as a booking of a Velexis source answers no order id since OBE-152 (2026-12-10, OBE-152's follow-up; the condition is Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it) |
 | Overview, **Supply** | Open a booking of an OTA on Velexis supply | The row **Supply** shows "Velexis" and the booking's supply id; the bookings list shows the same in its column **Supply** |
 | Travellers and contacts | Edit a traveller's phone; add a remark; change the ticketing agreement | `console.bookings.patch` with `If-Match`; `version + 1`; `booking.patched` event; documents shown with last 4 only; since OBE-137 the change reaches the source through the engine's Update order, and a source that declares no change of an order gets no patch (`canPatch` false) |
 | Amadeus order (own Amadeus connection only) | Open the tab | One audited `order.retrieve` (Flight Order Management GET); verbatim order open in a JSON view; **Read again** reads anew; no other tab calls it |
