@@ -39814,6 +39814,10 @@ components:
             departure time: reason `flown`), not cancelled, more than 3 h before the first departure (reason
             `too_close_to_departure`), an Amadeus order, and no earlier cancellation undecided or waiting for the
             staff, nor another cancellation whose Flight Order Management DELETE is in flight: reason `pending`).
+            Since OBE-156 also false, with the reason `pending`, while the booking is being finalised: from the moment
+            a ticketing request of the booking's source is about to leave until that request has a final status. A
+            source that cancels only by request, or declares no cancel capability, does not make it false: the
+            cancellation is then a request for the staff (the request-only path).
             bookings.cancel refuses on the same rule.
         canModifyContacts:
           type: boolean
@@ -39832,14 +39836,17 @@ components:
           description: Documents are available.
         canRefresh:
           type: boolean
-          description: refresh=true allowed now (not throttled).
+          description: >-
+            refresh=true allowed now (not throttled). Since OBE-156 also false, with the reason `not_supported`, when
+            the booking's source cannot read its orders.
         canAddAncillaries:
           type: boolean
           description: >-
             Extra checked bags can be bought now with bookings.getAncillaries → bookings.createPayment →
             bookings.addAncillaries (storefront feature `ancillaries` and post-booking sales enabled, booking confirmed
             or ticketed, nothing flown, more than 24 h before the first remaining departure). Always returned by the
-            customer API.
+            customer API. Since OBE-156 also false, with the reason `not_supported`, when the booking's source does not
+            sell extras after booking (after the reasons above).
         reasons:
           type: object
           additionalProperties:
@@ -39855,7 +39862,10 @@ components:
               - not_ticketed
               - throttled
               - not_offered_by_airline
-          description: Why an action is false, keyed by action name.
+              - not_supported
+          description: >-
+            Why an action is false, keyed by action name. `not_supported` (since OBE-156): the booking's source cannot
+            do the action, by what it declares it can do; it names no supplier.
     BookingAncillary:
       type: object
       description: A booked additional service (booking_ancillaries).
@@ -43433,7 +43443,12 @@ components:
               - deadline_passed
               - throttled
               - not_in_review
-          description: Why an action is false, keyed by action name (`not_in_review` for canCloseReview only).
+              - not_supported
+          description: >-
+            Why an action is false, keyed by action name (`not_in_review` for canCloseReview only). `not_supported`
+            (since OBE-156): the booking's source cannot do the action, by what it declares it can do (canPatch,
+            canIssue, canResync, canRetrieve), where `no_amadeus_order` was answered before; for a booking of a source
+            Velexis supplies it also replaces `no_amadeus_order`, which is then never answered. It names no supplier.
     ConsoleCancellationMode:
       type: object
       required:

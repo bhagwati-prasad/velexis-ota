@@ -96,6 +96,7 @@ import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import { allowedActionsOf, type ActionReason, type BookingAction } from "./allowed-actions";
+import { sourceCapabilitiesOf } from "./source-capabilities";
 import { BookingUpdatedEmails } from "./booking-updated-emails";
 import { BookingsRepository, type BookingContactRow, type BookingRemarkRow } from "./bookings.repository";
 import { CustomerBookingsService } from "./customer-bookings.service";
@@ -697,6 +698,8 @@ export class BookingChangesService {
       documentsReady: false,
       features: { selfServiceCancellation: false, ancillaries: false },
       lastRefreshAt: null,
+      // OBE-156: the declaration of the booking's source (the contacts and remarks rules read none of it).
+      capabilities: sourceCapabilitiesOf(this.engine, booking),
       now: this.clock.now(),
     });
     const wanted: BookingAction[] = [

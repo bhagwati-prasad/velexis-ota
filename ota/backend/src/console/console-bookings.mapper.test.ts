@@ -22,7 +22,10 @@
 //
 // The capabilities of the booking's source (OBE-137, `consoleSourceRefusalOf`): canPatch needs `updateOrder`, canIssue,
 // canResync and canRetrieve a known source; a missing one is false with `no_amadeus_order`, after the booking's own
-// reasons, and the same rule refuses the operation itself.
+// reasons, and the same rule refuses the operation itself. Since OBE-156 the action list answers the neutral
+// `not_supported` there (the two expectations of OBE-137 changed, ruling T class 2), while `consoleSourceRefusalOf`
+// keeps `no_amadeus_order` for the operations; for a booking of a source Velexis supplies no reason is
+// `no_amadeus_order`.
 import { describe, expect, it } from "vitest";
 import { buildCreatedOrderBody } from "../../test/builders/bookings";
 import { FAKE_CAPABILITIES, FAKE_SUPPLIER, FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
@@ -38,6 +41,7 @@ import {
   consoleOrderOf,
   consoleSourceRefusalOf,
   reviewClosureRefusalOf,
+  staffCancelRefusalOf,
   toConsoleBooking,
   toConsoleBookingSummary,
   toConsoleStaffAction,
@@ -693,11 +697,12 @@ describe("toConsoleBooking supply members [OBE-148 AC1, AC2]", () => {
 });
 
 describe("consoleActionsOf: the capabilities of the booking's source (OBE-137)", () => {
-  it("offers a patch to a source that declares Update order only, and refuses it with no_amadeus_order otherwise", () => {
+  it("offers a patch to a source that declares Update order only, and refuses it with not_supported otherwise", () => {
     const without = consoleActionsOf(input({ capabilities: { ...FAKE_CAPABILITIES, updateOrder: false } }));
 
     expect(consoleActionsOf(input()).canPatch).toBe(true);
-    expect([without.canPatch, without.reasons["canPatch"]]).toEqual([false, "no_amadeus_order"]);
+    // OBE-156: the neutral reason where OBE-137 answered `no_amadeus_order` (ruling T, class 2).
+    expect([without.canPatch, without.reasons["canPatch"]]).toEqual([false, "not_supported"]);
     // The other operations need a known source only.
     expect([without.canIssue, without.canResync, without.canRetrieve]).toEqual([true, true, true]);
   });
@@ -706,7 +711,8 @@ describe("consoleActionsOf: the capabilities of the booking's source (OBE-137)",
     const actions = consoleActionsOf(input({ capabilities: null }));
 
     for (const action of ["canPatch", "canIssue", "canResync", "canRetrieve"] as const) {
-      expect([action, actions[action], actions.reasons[action]]).toEqual([action, false, "no_amadeus_order"]);
+      // OBE-156: the neutral reason where OBE-137 answered `no_amadeus_order` (ruling T, class 2).
+      expect([action, actions[action], actions.reasons[action]]).toEqual([action, false, "not_supported"]);
     }
     // A cancellation keeps its own rule (cancellationMode): a missing declaration never refuses it.
     expect(actions.canCancel).toBe(true);
@@ -717,6 +723,10 @@ describe("consoleActionsOf: the capabilities of the booking's source (OBE-137)",
 
     expect(cancelled.reasons["canPatch"]).not.toBe("no_amadeus_order");
     expect(cancelled.reasons["canIssue"]).not.toBe("no_amadeus_order");
+    expect([cancelled.reasons["canPatch"], cancelled.reasons["canIssue"]]).toEqual([
+      "cancelled",
+      "cancelled",
+    ]);
   });
 
   it("is the one rule the console operations ask before any call", () => {
@@ -730,5 +740,78 @@ describe("consoleActionsOf: the capabilities of the booking's source (OBE-137)",
     for (const operation of ["issue", "resync", "retrieve"] as const) {
       expect(consoleSourceRefusalOf(operation, { ...FAKE_CAPABILITIES, updateOrder: false })).toBeUndefined();
     }
+  });
+});
+
+describe("consoleActionsOf: the neutral reason not_supported (OBE-156)", () => {
+  const ACTIONS = ["canIssue", "canPatch", "canCancel", "canResync", "canRetrieve"] as const;
+
+  it("[OBE-156 AC2] answers not_supported for every missing capability, the booking's own reasons first", () => {
+    const actions = consoleActionsOf(input({ capabilities: null }));
+    for (const action of ["canPatch", "canIssue", "canResync", "canRetrieve"] as const) {
+      expect([action, actions.reasons[action]]).toEqual([action, "not_supported"]);
+    }
+    expect(Object.values(actions.reasons)).not.toContain("no_amadeus_order");
+    // The permission still comes first.
+    const denied = consoleActionsOf(input({ capabilities: null, can: () => false }));
+    expect(denied.reasons["canPatch"]).toBe("no_permission");
+  });
+
+  it("[OBE-156 AC2] never answers no_amadeus_order for a source Velexis supplies: not_supported in its place", () => {
+    const withoutOrder = consoleActionsOf(input({ velexisSource: true, amadeusOrderId: null }));
+    for (const action of ACTIONS) {
+      expect([action, withoutOrder[action], withoutOrder.reasons[action]]).toEqual([
+        action,
+        false,
+        "not_supported",
+      ]);
+    }
+    const missing = consoleActionsOf(input({ velexisSource: true, capabilities: null }));
+    expect(Object.values(missing.reasons)).not.toContain("no_amadeus_order");
+    // Its other reasons are as for any source, and a booking with an order and a declaration is offered everything.
+    expect(consoleActionsOf(input({ velexisSource: true, status: "cancelled" })).reasons["canPatch"]).toBe(
+      "cancelled",
+    );
+    expect(consoleActionsOf(input({ velexisSource: true }))).toMatchObject({
+      canIssue: true,
+      canPatch: true,
+      canCancel: true,
+      canResync: true,
+      canRetrieve: true,
+    });
+  });
+
+  it("[OBE-156 AC3] keeps no_amadeus_order for a booking of an own source without an order, as before", () => {
+    for (const velexisSource of [false, undefined]) {
+      const actions = consoleActionsOf(
+        input({ amadeusOrderId: null, ...(velexisSource === undefined ? {} : { velexisSource }) }),
+      );
+      for (const action of ACTIONS) {
+        expect([action, actions.reasons[action]]).toEqual([action, "no_amadeus_order"]);
+      }
+    }
+  });
+
+  it("refuses the cancellation of a Velexis booking without an order by the same neutral rule", () => {
+    const refusal = staffCancelRefusalOf({
+      status: "confirmed",
+      supplier: FAKE_SUPPLIER,
+      supplierOrderRef: null,
+      amadeusOrderId: null,
+      segments: [],
+      now: new Date(),
+      velexisSource: true,
+    });
+    expect(refusal).toBe("not_supported");
+    expect(
+      staffCancelRefusalOf({
+        status: "confirmed",
+        supplier: AMADEUS_SUPPLIER,
+        supplierOrderRef: null,
+        amadeusOrderId: null,
+        segments: [],
+        now: new Date(),
+      }),
+    ).toBe("no_amadeus_order");
   });
 });

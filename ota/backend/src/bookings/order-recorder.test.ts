@@ -723,13 +723,39 @@ describe("ticketingMessageOf with the held-back confirmation (OBE-143 step 5)", 
     const sentences = {
       pending: "Your booking is confirmed. E-tickets are being issued.",
       issued: "Your booking is confirmed and your e-tickets are issued.",
-      manual_review: "Your booking is confirmed. Our team will issue your e-tickets shortly.",
+      // OBE-156 drops "shortly" (no time is promised); the pinned words stay (ruling T, class 2).
+      manual_review: "Your booking is confirmed. Our team will issue your e-tickets.",
     };
     for (const [status, sentence] of Object.entries(sentences)) {
       expect(ticketingMessageOf("confirmed", status)).toBe(sentence);
       expect(ticketingMessageOf("confirmed", status, false)).toBe(sentence);
     }
     expect(ticketingMessageOf("confirmed", "manual_review")).toMatch(/Our team will issue your e-tickets/);
+  });
+
+  it("[OBE-156 AC2] pins the sentence of each state, the failed one without 'E-tickets are being issued'", () => {
+    const sentences: Record<string, string | null> = {
+      pending: "Your booking is confirmed. E-tickets are being issued.",
+      in_progress: "Your booking is confirmed. E-tickets are being issued.",
+      partially_issued: "Your booking is confirmed. E-tickets are being issued.",
+      issued: "Your booking is confirmed and your e-tickets are issued.",
+      failed: "Your e-tickets are not issued. The travel agency's team is working on your booking.",
+      manual_review: "Your booking is confirmed. Our team will issue your e-tickets.",
+    };
+    for (const [status, sentence] of Object.entries(sentences)) {
+      expect([status, ticketingMessageOf("confirmed", status)]).toEqual([status, sentence]);
+    }
+    expect(ticketingMessageOf("confirmed", "failed")).not.toMatch(/being issued/i);
+    expect(ticketingMessageOf("confirmed", "manual_review")).not.toMatch(/shortly/i);
+    // The booking's own states keep theirs, and the held-back confirmation (OBE-143) still comes first.
+    expect(ticketingMessageOf("pending", "pending")).toBe("We are confirming your booking with the airline.");
+    expect(ticketingMessageOf("failed", "not_applicable")).toBeNull();
+    expect(ticketingMessageOf("cancelled", "failed")).toBeNull();
+    expect(ticketingMessageOf("confirmed", "failed", true)).toBe("We are finalising your booking.");
+    // No sentence names a supplier.
+    for (const sentence of Object.values(sentences)) {
+      expect(sentence).not.toMatch(/amadeus|pkfare/i);
+    }
   });
 
   it("[OBE-143] reaches the ticketing status and the booking from the stored fact", () => {

@@ -33,7 +33,11 @@
 //      `bookings.cancellation_claimed_at` younger than 5 minutes, `refuseWhileClaimed`; FIX-W32-OTA, lead decision (1b)
 //      of 2026-10-28), and `409 BOOKING_NOT_MODIFIABLE` (`details.reason =
 //      "ticketing_in_progress"`, the staff cancellation's refusal: `ticketingInProgress`) while the ticketing job or a
-//      staff issuance holds a fresh ticketing claim (OADR-0014 point 6; FIX-W30-OTA, lead decision (1) of 2026-10-26).
+//      staff issuance holds a fresh ticketing claim (OADR-0014 point 6; FIX-W30-OTA, lead decision (1) of 2026-10-26),
+//      and (OBE-156) `409 BOOKING_NOT_MODIFIABLE` (`details.reason = "pending"`, canCancel's reason) while a ticketing
+//      request of the booking's source is between its write-ahead and its final status (`BookingRow.ticketingInFlight`;
+//      the part of OADR-0020 item 13 that OBE-156 builds), checked again in T1 under the lock; the quote answers it as
+//      `not_allowed` with `pending` (cancellation-mode.ts).
 //   2. The quote: the cached one when it was made for the booking's current `version` and is still valid (a void
 //      window that has closed is not, nor is a `not_allowed` quote: quoteValid), else a new one (the refresh above; a
 //      timeout of that read answers `503 SUPPLIER_UNAVAILABLE`, as nothing was sent that could cancel). `not_allowed`
@@ -2338,6 +2342,8 @@ export class CancellationService {
       now,
       // The source's capability (OBE-136): by request or missing, a cancellation that would send one is a request.
       servicing: this.servicingOf(booking),
+      // OBE-156: a ticketing request of the source in flight (canCancel's `pending`).
+      ticketingInFlight: booking.ticketingInFlight === true,
     });
     const state = cancellationStateOf(await this.repository.cancellationEvents(trx, bookingId));
     // A cancellation that is undecided, waits for the staff or has its DELETE in flight (another cancellation's fresh
@@ -2716,6 +2722,11 @@ export class CancellationService {
     // request refused anyway) and again under the claim's lock, which a ticketing claim also takes: the claim never
     // passes while an issuance holds a fresh claim, so no DELETE races it.
     await this.refuseWhileIssuing(trx, bookingId);
+    // A ticketing request of the source between its write-ahead and its final status (OBE-156, canCancel's `pending`):
+    // nobody cancels a booking that is being finalised. Before the quote and again under the claim's lock.
+    if (booking.ticketingInFlight === true) {
+      throw notCancellable("pending");
+    }
     if (quoteVersion !== undefined && quoteVersion !== booking.version) {
       // The booking changed after the quote (a refresh stored new tickets): its estimate may be another.
       throw new AppError("PRECONDITION_FAILED", { details: { currentVersion: booking.version } });

@@ -10296,7 +10296,7 @@ export interface components {
         };
         /** @description Self-service actions available to this caller now (status, flown segments, ticketing state, storefront settings). */
         BookingAllowedActions: {
-            /** @description bookings.cancel (self-service cancellation enabled, nothing departed (no segment flown or past its departure time: reason `flown`), not cancelled, more than 3 h before the first departure (reason `too_close_to_departure`), an Amadeus order, and no earlier cancellation undecided or waiting for the staff, nor another cancellation whose Flight Order Management DELETE is in flight: reason `pending`). bookings.cancel refuses on the same rule. */
+            /** @description bookings.cancel (self-service cancellation enabled, nothing departed (no segment flown or past its departure time: reason `flown`), not cancelled, more than 3 h before the first departure (reason `too_close_to_departure`), an Amadeus order, and no earlier cancellation undecided or waiting for the staff, nor another cancellation whose Flight Order Management DELETE is in flight: reason `pending`). Since OBE-156 also false, with the reason `pending`, while the booking is being finalised: from the moment a ticketing request of the booking's source is about to leave until that request has a final status. A source that cancels only by request, or declares no cancel capability, does not make it false: the cancellation is then a request for the staff (the request-only path). bookings.cancel refuses on the same rule. */
             canCancel: boolean;
             /** @description bookings.update contacts. */
             canModifyContacts: boolean;
@@ -10308,13 +10308,13 @@ export interface components {
             canAddRemarks: boolean;
             /** @description Documents are available. */
             canDownloadDocuments: boolean;
-            /** @description refresh=true allowed now (not throttled). */
+            /** @description refresh=true allowed now (not throttled). Since OBE-156 also false, with the reason `not_supported`, when the booking's source cannot read its orders. */
             canRefresh: boolean;
-            /** @description Extra checked bags can be bought now with bookings.getAncillaries → bookings.createPayment → bookings.addAncillaries (storefront feature `ancillaries` and post-booking sales enabled, booking confirmed or ticketed, nothing flown, more than 24 h before the first remaining departure). Always returned by the customer API. */
+            /** @description Extra checked bags can be bought now with bookings.getAncillaries → bookings.createPayment → bookings.addAncillaries (storefront feature `ancillaries` and post-booking sales enabled, booking confirmed or ticketed, nothing flown, more than 24 h before the first remaining departure). Always returned by the customer API. Since OBE-156 also false, with the reason `not_supported`, when the booking's source does not sell extras after booking (after the reasons above). */
             canAddAncillaries?: boolean;
-            /** @description Why an action is false, keyed by action name. */
+            /** @description Why an action is false, keyed by action name. `not_supported` (since OBE-156): the booking's source cannot do the action, by what it declares it can do; it names no supplier. */
             reasons: {
-                [key: string]: "cancelled" | "failed" | "pending" | "flown" | "too_close_to_departure" | "disabled_by_ota" | "ticketed_non_refundable" | "not_ticketed" | "throttled" | "not_offered_by_airline";
+                [key: string]: "cancelled" | "failed" | "pending" | "flown" | "too_close_to_departure" | "disabled_by_ota" | "ticketed_non_refundable" | "not_ticketed" | "throttled" | "not_offered_by_airline" | "not_supported";
             };
         };
         /** @description A booked additional service (booking_ancillaries). */
@@ -11911,9 +11911,9 @@ export interface components {
             canAddNote: boolean;
             /** @description console.bookings.closeReview (OBE-099; `bookings:cancel`, a booking in Reconciliation review: `pending` with `reconcile_outcome = manual_review`, else reason `not_in_review`). Always answered since OBE-099; not in `required`, so a reader written before it stays valid. */
             canCloseReview?: boolean;
-            /** @description Why an action is false, keyed by action name (`not_in_review` for canCloseReview only). */
+            /** @description Why an action is false, keyed by action name (`not_in_review` for canCloseReview only). `not_supported` (since OBE-156): the booking's source cannot do the action, by what it declares it can do (canPatch, canIssue, canResync, canRetrieve), where `no_amadeus_order` was answered before; for a booking of a source Velexis supplies it also replaces `no_amadeus_order`, which is then never answered. It names no supplier. */
             reasons: {
-                [key: string]: "no_permission" | "cancelled" | "failed" | "pending" | "no_amadeus_order" | "already_ticketed" | "flown" | "deadline_passed" | "throttled" | "not_in_review";
+                [key: string]: "no_permission" | "cancelled" | "failed" | "pending" | "no_amadeus_order" | "already_ticketed" | "flown" | "deadline_passed" | "throttled" | "not_in_review" | "not_supported";
             };
         };
         /** @description The cancellation mode of a booking in console scope (`ConsoleBookingDetails.cancellationMode`): what console.bookings.cancel does to the booking's tickets now, by the rule of bookings.quoteCancellation's `mode` without the customer's refusals (no self-service switch, no 3-hour window); console.bookings.cancel decides its step by the same rule (2026-10-30, lead decision (2c), third batch). The OTA admin's cancel dialog shows it instead of deciding the step itself. */

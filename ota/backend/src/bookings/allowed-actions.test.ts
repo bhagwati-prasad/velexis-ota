@@ -1,6 +1,12 @@
 // The self-service actions of a booking (OBE-046, allowed-actions.ts): each action and the reason of each refusal,
 // over bookings built relative to one `now` (no calendar date is fixed). Pure function; no service is called.
+//
+// Since OBE-156 the rules take the capabilities of the booking's source: the bookings of every case before it are
+// Amadeus bookings with the Amadeus adapter's declaration (`AMADEUS_CAPABILITIES`), so every case keeps its answer; the
+// cases of OBE-156 give the fake source (test/supply/fake-adapter.ts) other declarations, and none at all.
 import { describe, expect, it } from "vitest";
+import { FAKE_CAPABILITIES, FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
+import { AMADEUS_CAPABILITIES } from "../supply/adapters/amadeus/amadeus.adapter";
 import {
   allowedActionsOf,
   ANCILLARIES_CUTOFF_MS,
@@ -34,6 +40,7 @@ function input(overrides: Partial<AllowedActionsInput> = {}): AllowedActionsInpu
     documentsReady: false,
     features: { selfServiceCancellation: true, ancillaries: true },
     lastRefreshAt: null,
+    capabilities: AMADEUS_CAPABILITIES,
     now,
     ...overrides,
   };
@@ -285,5 +292,128 @@ describe("the one departure rule of a cancellation (FIX-W30-OTA)", () => {
       input({ segments: departedNotLanded(HOUR), lastArrivalAt: at(5 * DAY) }),
     );
     expect(departed).toMatchObject({ canCancel: false, canModifyContacts: true, canAddRemarks: true });
+  });
+});
+
+describe("the allowed actions by the capabilities of the booking's source (OBE-156)", () => {
+  /** A live booking of the fake source, its order named by `supplier_order_ref`, with the declaration `capabilities`. */
+  const fake = (overrides: Partial<AllowedActionsInput> = {}): AllowedActionsInput =>
+    input({
+      supplier: FAKE_SUPPLIER,
+      supplierOrderRef: "FAKE-ORDER-1",
+      amadeusOrderId: null,
+      capabilities: FAKE_CAPABILITIES,
+      ...overrides,
+    });
+  const without = { ...FAKE_CAPABILITIES, extras: { bags: true, seats: true, afterBooking: false } };
+
+  it("[OBE-156 AC3] answers an Amadeus booking with the Amadeus declaration as before, action by action", () => {
+    const actions = allowedActionsOf(input());
+    expect(actions.reasons).toEqual({
+      canModifyTravelerDocuments: "disabled_by_ota",
+      canModifyLoyaltyPrograms: "disabled_by_ota",
+      canDownloadDocuments: "not_ticketed",
+      canAddAncillaries: "disabled_by_ota",
+    });
+    expect(actions).toMatchObject({ canCancel: true, canRefresh: true, canAddAncillaries: false });
+  });
+
+  it("[OBE-156 AC1] refuses a refresh of a source that cannot read its orders with not_supported, never pending", () => {
+    const actions = allowedActionsOf(fake({ capabilities: null }));
+    expect([actions.canRefresh, actions.reasons["canRefresh"]]).toEqual([false, "not_supported"]);
+    // A known source refreshes; the throttle still comes after the capability.
+    expect(allowedActionsOf(fake()).canRefresh).toBe(true);
+    expect(
+      allowedActionsOf(fake({ capabilities: null, lastRefreshAt: at(-1000) })).reasons["canRefresh"],
+    ).toBe("not_supported");
+    expect(allowedActionsOf(fake({ lastRefreshAt: at(-1000) })).reasons["canRefresh"]).toBe("throttled");
+    // The booking's own state still comes first.
+    expect(allowedActionsOf(fake({ capabilities: null, status: "pending" })).reasons["canRefresh"]).toBe(
+      "pending",
+    );
+  });
+
+  it("[OBE-156 AC1] refuses extras after booking of a source that sells none, with a reason that is not pending", () => {
+    for (const capabilities of [without, null]) {
+      const actions = allowedActionsOf(fake({ capabilities }));
+      expect(actions.canAddAncillaries).toBe(false);
+      expect(actions.reasons["canAddAncillaries"]).not.toBe("pending");
+      // Post-booking sales are off in the MVP: that rule, true for every source, comes first.
+      expect(actions.reasons["canAddAncillaries"]).toBe("disabled_by_ota");
+    }
+    // The departure rules still answer first.
+    const soon = fake({
+      capabilities: without,
+      segments: [{ departureAt: at(HOUR * 5), arrivalAt: at(HOUR * 7), isFlown: false }],
+      lastArrivalAt: at(HOUR * 7),
+    });
+    expect(allowedActionsOf(soon).reasons["canAddAncillaries"]).toBe("too_close_to_departure");
+  });
+
+  it("[OBE-156 AC1] gives no reason pending to a live booking of a source without a declaration", () => {
+    const actions = allowedActionsOf(fake({ capabilities: null }));
+    for (const action of BOOKING_ACTIONS) {
+      expect([action, actions.reasons[action]]).not.toEqual([action, "pending"]);
+    }
+    // The contacts and remarks rules read no capability.
+    expect(actions).toMatchObject({ canModifyContacts: true, canAddRemarks: true });
+  });
+
+  it("[OBE-156] refuses cancelling while a ticketing request is in flight, with pending, and the quote by the same rule", () => {
+    const inFlight = allowedActionsOf(fake({ ticketingInFlight: true }));
+    expect([inFlight.canCancel, inFlight.reasons["canCancel"]]).toEqual([false, "pending"]);
+    // Nothing else depends on it.
+    expect(inFlight).toMatchObject({ canModifyContacts: true, canAddRemarks: true, canRefresh: true });
+    expect(allowedActionsOf(fake({ ticketingInFlight: false })).canCancel).toBe(true);
+    // The rules of before still come first.
+    expect(
+      allowedActionsOf(fake({ ticketingInFlight: true, status: "cancelled" })).reasons["canCancel"],
+    ).toBe("cancelled");
+    const quote = (ticketingInFlight: boolean) =>
+      cancellationModeOf({
+        status: "confirmed",
+        ticketingStatus: "pending",
+        supplier: FAKE_SUPPLIER,
+        supplierOrderRef: "FAKE-ORDER-1",
+        amadeusOrderId: null,
+        lastArrivalAt: at(37 * DAY + 3 * HOUR),
+        segments: input().segments,
+        tickets: [],
+        selfServiceCancellation: true,
+        timeZone: "UTC",
+        now,
+        servicing: FAKE_CAPABILITIES.servicing,
+        ticketingInFlight,
+      });
+    expect(quote(true)).toEqual({ mode: "not_allowed", notAllowedReason: "pending", voidDeadlineAt: null });
+    expect(quote(false).mode).toBe("release");
+  });
+
+  it("[OBE-156] keeps cancelling offered for a source that cancels by request or declares nothing: the request-only path", () => {
+    // The owner's answer of 2026-12-10: a request-only cancel still counts as cancellable (OBE-136's rule, plan §4.2,
+    // OADR-0019 item 9), so a missing cancel capability never makes canCancel false.
+    const byRequest = {
+      ...FAKE_CAPABILITIES,
+      servicing: { cancel: "request", void: "request", refund: "request", change: "request" },
+    } as const;
+    for (const capabilities of [byRequest, null]) {
+      const actions = allowedActionsOf(fake({ capabilities }));
+      expect([actions.canCancel, actions.reasons["canCancel"]]).toEqual([true, undefined]);
+      const quote = cancellationModeOf({
+        status: "confirmed",
+        ticketingStatus: "pending",
+        supplier: FAKE_SUPPLIER,
+        supplierOrderRef: "FAKE-ORDER-1",
+        amadeusOrderId: null,
+        lastArrivalAt: at(37 * DAY + 3 * HOUR),
+        segments: input().segments,
+        tickets: [],
+        selfServiceCancellation: true,
+        timeZone: "UTC",
+        now,
+        servicing: capabilities?.servicing ?? null,
+      });
+      expect(quote).toEqual({ mode: "request_only", notAllowedReason: null, voidDeadlineAt: null });
+    }
   });
 });

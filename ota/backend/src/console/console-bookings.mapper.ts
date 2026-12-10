@@ -49,6 +49,16 @@
 // go for wave 83 and named in the wave's report, where the owner may change it: the member `capabilities`, the name
 // `consoleSourceRefusalOf` and its operations, the reason `no_amadeus_order` for a missing capability, its place among
 // the reasons, and a known source as the capability of issue, resync and retrieve.
+//
+// Since OBE-156 (plan key OS-11) the action list answers the neutral reason `not_supported` where OBE-137 answered
+// `no_amadeus_order` for a missing capability (the go for wave 83 accepts it), and for a booking of a source Velexis
+// supplies (`velexisSource`, OBE-148's helper as console-bookings.service.ts asks it after the transaction) it never
+// answers `no_amadeus_order`, which names the supplier: a booking of such a source without a supplier order answers
+// `not_supported` there too, in each action and in canCancel (`staffCancelRefusalOf`). `consoleSourceRefusalOf` itself
+// still answers `no_amadeus_order`, the refusal of the console operations (console-booking-actions.service.ts, outside
+// OBE-156's Files); the list maps it (`listReasonOf`). Proposed (lead), made after the owner's go for wave 83 and named
+// in the wave's report, where the owner may change it: the member `velexisSource` (absent: an own source), the mapping
+// in the list only, and `not_supported` for a Velexis booking without a supplier order.
 import { supplyMembersOf } from "../supply/registry/supply-label";
 import type { components } from "@velexis/api-types";
 import { redactPayload } from "@velexis/logger";
@@ -677,6 +687,23 @@ export interface ConsoleActionsInput extends SupplierOrderColumns {
    * that reach the source follow them (`consoleSourceRefusalOf`).
    */
   readonly capabilities: SupplierCapabilities | null;
+  /**
+   * The booking's source is one Velexis supplies (OBE-156; OBE-148's helper, shopping/velexis-supply.ts): no reason
+   * names the supplier, so `no_amadeus_order` becomes `not_supported`. Absent: an own source (or one that cannot be told).
+   */
+  readonly velexisSource?: boolean;
+}
+
+/**
+ * A reason of the action list as the console answers it (OBE-156): `no_amadeus_order` becomes `not_supported` for a
+ * missing capability (`missingCapability`) and, for a source Velexis supplies, in every case; any other reason as it is.
+ */
+function listReasonOf(
+  reason: ActionReason | undefined,
+  velexisSource: boolean,
+  missingCapability = false,
+): ActionReason | undefined {
+  return reason === "no_amadeus_order" && (missingCapability || velexisSource) ? "not_supported" : reason;
 }
 
 /** The console operations that reach the booking's source, each refused by `consoleSourceRefusalOf` (OBE-137). */
@@ -720,7 +747,7 @@ function notLiveOf(
 /** What `staffCancelRefusalOf` weighs. */
 export type StaffCancelInput = Pick<
   ConsoleActionsInput,
-  "status" | keyof SupplierOrderColumns | "segments" | "cancellationPending" | "now"
+  "status" | keyof SupplierOrderColumns | "segments" | "cancellationPending" | "now" | "velexisSource"
 >;
 
 /**
@@ -732,7 +759,8 @@ export type StaffCancelInput = Pick<
  */
 export function staffCancelRefusalOf(input: StaffCancelInput): ActionReason | undefined {
   return (
-    notLiveOf(input) ??
+    // OBE-156: for a source Velexis supplies no reason names the supplier.
+    listReasonOf(notLiveOf(input), input.velexisSource === true) ??
     (input.cancellationPending === true ? "pending" : undefined) ??
     (cancelDepartureReasonOf(input.segments, input.now, STAFF_CANCEL_CUTOFF_MS) === undefined
       ? undefined
@@ -787,7 +815,9 @@ export function consoleActionsOf(input: ConsoleActionsInput): ConsoleBookingActi
   const flown =
     input.lastArrivalAt.getTime() <= now ||
     (input.segments.length > 0 && input.segments.every((segment) => segment.isFlown));
-  const withoutOrder = (): ActionReason | undefined => withoutOrderOf(input);
+  const velexis = input.velexisSource === true;
+  // OBE-156: for a source Velexis supplies no reason names the supplier (`listReasonOf`).
+  const withoutOrder = (): ActionReason | undefined => listReasonOf(withoutOrderOf(input), velexis);
   const decide = (action: string, permission: StaffPermission, reason: ActionReason | undefined): boolean => {
     const refused: ActionReason | undefined = input.can(permission) ? reason : "no_permission";
     if (refused !== undefined) {
@@ -795,7 +825,7 @@ export function consoleActionsOf(input: ConsoleActionsInput): ConsoleBookingActi
     }
     return refused === undefined;
   };
-  const live = (): ActionReason | undefined => notLiveOf(input);
+  const live = (): ActionReason | undefined => listReasonOf(notLiveOf(input), velexis);
   const issueReason = (): ActionReason | undefined => {
     const state = live();
     if (state !== undefined) {
@@ -811,9 +841,10 @@ export function consoleActionsOf(input: ConsoleActionsInput): ConsoleBookingActi
       ? "deadline_passed"
       : source("issue");
   };
-  // OBE-137: the capability of the booking's source the operation needs (consoleSourceRefusalOf).
+  // OBE-137: the capability of the booking's source the operation needs (consoleSourceRefusalOf), answered in the list
+  // with the neutral `not_supported` (OBE-156).
   const source = (operation: ConsoleSourceOperation): ActionReason | undefined =>
-    consoleSourceRefusalOf(operation, input.capabilities);
+    listReasonOf(consoleSourceRefusalOf(operation, input.capabilities), velexis, true);
   const throttled =
     input.lastRefreshAt !== null && now - input.lastRefreshAt.getTime() < CONSOLE_REFRESH_THROTTLE_MS;
   return {

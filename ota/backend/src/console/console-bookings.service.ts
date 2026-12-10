@@ -29,10 +29,18 @@
 //   it: the registry injected here and `null` for a supplier the registry does not know. 2026-12-01: accepted with the
 //   owner's go for wave 78.
 //
+// Since OBE-156 (the owner's answer of 2026-12-09 extends its Files to this file's two calls): the customer-shaped
+// base's allowed actions take the capabilities of the booking's source (`capabilitiesOf`) as the console's actions do,
+// and the console's actions know whether the source is one Velexis supplies, told by OBE-148's helper after the
+// transaction (`read` answers a `SupplyDraft`, shopping/velexis-supply.ts, finished in `get`), so no reason names the
+// supplier for such a source. The registry reads are a property (`platform`), so the constructor stays as it is.
+// Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
+// the draft of `read` and the property.
+//
 // Neither read is audited (the document: "Read-only; not audited per call", "Viewing is not audited"): their handlers
 // do not opt in with `@AuditedRead`, so the console audit interceptor writes a row only for a refused or failed call
 // (OADR-0011 point 8 as decided on 2026-10-21; console/staff-actions.writer.ts).
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import type { operations } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { allowedActionsOf } from "../bookings/allowed-actions";
@@ -62,7 +70,9 @@ import { PaymentsRepository } from "../payments/payments.repository";
 import { toPayment } from "../payments/payments.service";
 import type { ServicingCapability, SupplierCapabilities } from "../supply/interface";
 import { SupplyRegistry, UnknownSupplierError } from "../supply/registry/supply-registry";
+import { finishDraft, type SupplyDraft } from "../shopping/velexis-supply";
 import { CallerContext } from "../tenancy/caller-resolver";
+import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantContext } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import {
@@ -170,6 +180,12 @@ export class ConsoleBookingsService {
     private readonly registry: SupplyRegistry,
   ) {}
 
+  /**
+   * The registry reads of OBE-148's helper (OBE-156): whether the booking's source is one Velexis supplies. A property,
+   * not a constructor parameter, so the constructor and the tests that build the service argument by argument stay.
+   */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
   // ---- console.bookings.list ---------------------------------------------------------------------------------------
 
   /** One page of the OTA's bookings in the request's environment (see the file header). */
@@ -241,7 +257,9 @@ export class ConsoleBookingsService {
         warnings = [ORDER_NOT_FOUND_WARNING];
       }
     }
-    return await this.tx.run((trx) => this.read(trx, bookingId, options, refreshed, warnings));
+    const draft = await this.tx.run((trx) => this.read(trx, bookingId, options, refreshed, warnings));
+    // OBE-156: the booking's source, told by OBE-148's helper after the transaction.
+    return await finishDraft(this.platform, tenant, draft);
   }
 
   /** The console view of the booking, read in one transaction. */
@@ -251,7 +269,7 @@ export class ConsoleBookingsService {
     options: ConsoleGetBookingOptions,
     refreshed: ConsoleBookingSyncStatus | undefined,
     warnings: readonly Warning[],
-  ): Promise<ConsoleBooking> {
+  ): Promise<SupplyDraft<ConsoleBooking>> {
     const tenant = this.tenants.require();
     const now = this.clock.now();
     const booking = await this.bookings.booking(trx, bookingId);
@@ -314,6 +332,9 @@ export class ConsoleBookingsService {
         features: featuresOf(settingsRow?.features),
         lastRefreshAt: stored.lastRefreshAt,
         cancellationPending: cancellationPendingOf(cancellationFacts),
+        // OBE-156: a ticketing request in flight, and the declaration of the booking's source.
+        ticketingInFlight: booking.ticketingInFlight === true,
+        capabilities: this.capabilitiesOf(booking.supplier),
         now,
       }),
       ancillaries: await this.bookings.ancillaries(trx, bookingId),
@@ -334,73 +355,85 @@ export class ConsoleBookingsService {
       syncStatus: bookingSyncStatusOf(syncStatus),
       warnings,
     });
-    return toConsoleBooking(
-      // Every remark, the staff and system ones included.
-      { ...base, remarks: consoleRemarksOf(children.remarks) },
-      {
-        booking,
-        details,
-        minorUnits,
-        supplierSync: toSupplierSync({
-          status: syncStatus,
-          lastSyncedAt: booking.lastSyncedAt,
-          lastAttemptAt: stored.lastRefreshAt,
-          syncError: stored.syncError,
-          lastSupplierRequestId: await this.repository.lastOrderRead(trx, bookingId),
-          nextScheduledSyncAt: nextScheduledSyncOf(
-            {
-              status: booking.status,
-              ...supplierOrderColumnsOf(booking),
-              lastArrivalAt: booking.lastArrivalAt,
-              ticketingDeadlineAt: booking.ticketingDeadlineAt,
-              lastSyncedAt: booking.lastSyncedAt,
-              syncClaimedAt: stored.syncClaimedAt,
-            },
-            now,
-          ),
-          differences: stored.syncChanges,
-        }),
-        events: await this.repository.events(trx, bookingId, { limit: DETAIL_LIMITS.events }),
-        notes: await this.repository.events(trx, bookingId, {
-          limit: DETAIL_LIMITS.notes,
-          types: [STAFF_NOTE_EVENT],
-        }),
-        supplierRequests: await this.repository.supplierRequests(
-          trx,
-          bookingId,
-          DETAIL_LIMITS.supplierRequests,
-        ),
-        staffActions: await this.repository.staffActions(trx, bookingId, DETAIL_LIMITS.staffActions),
-        consoleActions: consoleActionsOf({
-          status: booking.status,
-          ticketingStatus: booking.ticketingStatus,
-          ...supplierOrderColumnsOf(booking),
-          ticketingDeadlineAt: booking.ticketingDeadlineAt,
-          lastArrivalAt: booking.lastArrivalAt,
-          segments: children.segments,
-          lastRefreshAt: stored.lastRefreshAt,
-          cancellationPending: staffCancellationPending,
-          // console.bookings.closeReview's state (OBE-099).
-          reconcileOutcome: details.reconcileOutcome,
-          now,
-          can: (permission) => this.can(permission),
-          // OBE-137: the capabilities of the booking's source, which the actions that reach it follow.
-          capabilities: this.capabilitiesOf(booking.supplier),
-        }),
-        // The API's own clock for a same-day void (lead decision (2a) of 2026-10-30): the OTA admin shows this.
-        cancellationMode: consoleCancellationModeOf({
-          status: booking.status,
-          ...supplierOrderColumnsOf(booking),
-          segments: children.segments,
-          cancellationPending: staffCancellationPending,
-          ticketingStatus: booking.ticketingStatus,
-          tickets: children.tickets,
-          timeZone: settingsRow?.timeZone ?? FALLBACK_TIME_ZONE,
-          servicing: this.servicingOf(booking.supplier),
-          now,
-        }),
-      },
+    const lastSupplierRequestId = await this.repository.lastOrderRead(trx, bookingId);
+    const events = await this.repository.events(trx, bookingId, { limit: DETAIL_LIMITS.events });
+    const notes = await this.repository.events(trx, bookingId, {
+      limit: DETAIL_LIMITS.notes,
+      types: [STAFF_NOTE_EVENT],
+    });
+    const supplierRequests = await this.repository.supplierRequests(
+      trx,
+      bookingId,
+      DETAIL_LIMITS.supplierRequests,
     );
+    const staffActions = await this.repository.staffActions(trx, bookingId, DETAIL_LIMITS.staffActions);
+    const actions = {
+      status: booking.status,
+      ticketingStatus: booking.ticketingStatus,
+      ...supplierOrderColumnsOf(booking),
+      ticketingDeadlineAt: booking.ticketingDeadlineAt,
+      lastArrivalAt: booking.lastArrivalAt,
+      segments: children.segments,
+      lastRefreshAt: stored.lastRefreshAt,
+      cancellationPending: staffCancellationPending,
+      // console.bookings.closeReview's state (OBE-099).
+      reconcileOutcome: details.reconcileOutcome,
+      now,
+      can: (permission: StaffPermission) => this.can(permission),
+      // OBE-137: the capabilities of the booking's source, which the actions that reach it follow.
+      capabilities: this.capabilitiesOf(booking.supplier),
+    };
+    // The API's own clock for a same-day void (lead decision (2a) of 2026-10-30): the OTA admin shows this.
+    const cancellationMode = consoleCancellationModeOf({
+      status: booking.status,
+      ...supplierOrderColumnsOf(booking),
+      segments: children.segments,
+      cancellationPending: staffCancellationPending,
+      ticketingStatus: booking.ticketingStatus,
+      tickets: children.tickets,
+      timeZone: settingsRow?.timeZone ?? FALLBACK_TIME_ZONE,
+      servicing: this.servicingOf(booking.supplier),
+      now,
+    });
+    return {
+      rows: [booking],
+      finish: (supply) =>
+        toConsoleBooking(
+          // Every remark, the staff and system ones included.
+          { ...base, remarks: consoleRemarksOf(children.remarks) },
+          {
+            booking,
+            details,
+            minorUnits,
+            supplierSync: toSupplierSync({
+              status: syncStatus,
+              lastSyncedAt: booking.lastSyncedAt,
+              lastAttemptAt: stored.lastRefreshAt,
+              syncError: stored.syncError,
+              lastSupplierRequestId,
+              nextScheduledSyncAt: nextScheduledSyncOf(
+                {
+                  status: booking.status,
+                  ...supplierOrderColumnsOf(booking),
+                  lastArrivalAt: booking.lastArrivalAt,
+                  ticketingDeadlineAt: booking.ticketingDeadlineAt,
+                  lastSyncedAt: booking.lastSyncedAt,
+                  syncClaimedAt: stored.syncClaimedAt,
+                },
+                now,
+              ),
+              differences: stored.syncChanges,
+            }),
+            events,
+            notes,
+            supplierRequests,
+            staffActions,
+            // OBE-156: for a source Velexis supplies no reason names the supplier.
+            consoleActions: consoleActionsOf({ ...actions, velexisSource: supply.isVelexis(booking) }),
+            cancellationMode,
+          },
+        ),
+    };
   }
 
   /**

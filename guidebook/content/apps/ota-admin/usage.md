@@ -169,7 +169,10 @@ connection has no such tab, no link to it and no raw view of the order, the page
 `?tab=amadeus-order` shows the overview. Above the tabs: the alerts that need staff (most urgent first, e.g. "Reconciliation needs
 staff review", "Ticketing needs staff review", "Cancellation requested, not completed", "Schedule changed by the
 airline") and the **Booking actions** bar (Issue tickets, Cancel the booking, Resync from the supplier, Close the review),
-each shown only with the permission and when `consoleActions` allow it.
+each shown only with the permission and when `consoleActions` allow it. Since OBE-156 an action the booking's source
+cannot do is refused with the neutral reason `not_supported` (where `no_amadeus_order` was answered before), and a
+booking of a source Velexis supplies never shows `no_amadeus_order`; the page has no text of its own for
+`not_supported` yet (a follow-up, outside OBE-156).
 
 **Neutral words** (OAD-025): every text of the page, its dialogs and its messages says "the supplier" ("Sync from the
 supplier", "Supplier order id", "Recent supplier calls", "The supplier did not answer. Resync before retrying."), for an

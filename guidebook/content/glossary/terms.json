@@ -269,7 +269,7 @@
     "term": "Allowed actions",
     "aliases": ["allowedActions", "canCancel", "canModifyContacts"],
     "category": "api",
-    "definition": "The flags `bookings.get` returns (`allowedActions`: `canCancel`, `canModifyContacts`, …) that decide which self-service controls the storefront's booking page shows (change contacts, cancel, refresh, download documents) and why an action is refused: `flown`, `too_close_to_departure` (3 hours or less before the first departure), `disabled_by_ota` or `pending`. [[cancellation-mode]] uses the same rule.",
+    "definition": "The flags `bookings.get` returns (`allowedActions`: `canCancel`, `canModifyContacts`, …) that decide which self-service controls the storefront's booking page shows (change contacts, cancel, refresh, download documents) and why an action is refused: `flown`, `too_close_to_departure` (3 hours or less before the first departure), `disabled_by_ota`, `pending` (a booking that is pending or being finalised, as from a ticketing request until its final status) or, since OBE-156, `not_supported`: the booking's source cannot do the action by what it declares it can do (a refresh, extras after booking), a reason that names no supplier; the console's actions answer it too, and never `no_amadeus_order` for a source Velexis supplies. [[cancellation-mode]] uses the same rule.",
     "apps": ["ota-api", "storefront", "sdk"],
     "related": ["cancellation-mode", "booking", "booking-document", "storefront-settings"],
     "see": ["ota/backend/src/bookings/allowed-actions.ts"],

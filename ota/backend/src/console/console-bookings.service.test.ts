@@ -2,7 +2,8 @@
 // supply registry holds for the booking's own `supplier`, never the Amadeus adapter's. The source here is the fake
 // (test/supply/fake-adapter.ts) registered under the booking's supplier with a declaration Amadeus does not make: it
 // cancels by request, so console.bookings.cancel's expected mode is `request_only` (Amadeus releases such an order by
-// API), and it does not change an order (Update order missing), so the console offers no patch (`no_amadeus_order`).
+// API), and it does not change an order (Update order missing), so the console offers no patch (`no_amadeus_order`
+// until OBE-156, the neutral `not_supported` since: two expectations changed, ruling T class 2).
 // A `servicingOf` or a `capabilitiesOf` that read the Amadeus declaration instead would fail here. The rows are made up
 // on the spot; the database is a fake that answers every query with nothing.
 //
@@ -253,7 +254,7 @@ describe("ConsoleBookingsService.get: the declaration of the booking's own sourc
     expect(booking.cancellationMode).toEqual({ mode: "request_only", voidDeadlineAt: null });
     expect([booking.consoleActions.canPatch, booking.consoleActions.reasons["canPatch"]]).toEqual([
       false,
-      "no_amadeus_order",
+      "not_supported",
     ]);
     // The source is known: the operations that need a declaration only are offered.
     expect(booking.consoleActions.canRetrieve).toBe(true);
@@ -289,7 +290,7 @@ describe("ConsoleBookingsService.get: the declaration of the booking's own sourc
     expect(booking.cancellationMode).toEqual({ mode: "request_only", voidDeadlineAt: null });
     expect([booking.consoleActions.canPatch, booking.consoleActions.reasons["canPatch"]]).toEqual([
       false,
-      "no_amadeus_order",
+      "not_supported",
     ]);
   });
 });

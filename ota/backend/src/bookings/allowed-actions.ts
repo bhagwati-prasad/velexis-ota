@@ -9,18 +9,22 @@
 //                                cancellation on (`disabled_by_ota`), a supplier order (supplier-order.ts
 //                                `hasSupplierOrder`, OBE-125) and no cancellation undecided
 //                                or waiting for the staff, nor another one's DELETE in flight (`pending`; the fresh
-//                                claim since FIX-W33-OTA: cancellation-state.ts `cancellationPendingOf`): the rules of
-//                                the cancellation quote and of bookings.cancel (cancellation-mode.ts, FIX-W28-CANCEL)
+//                                claim since FIX-W33-OTA: cancellation-state.ts `cancellationPendingOf`), nor a
+//                                ticketing request of the source between its write-ahead and its final status
+//                                (`pending`: the booking is being finalised, OBE-156): the rules of the cancellation
+//                                quote and of bookings.cancel (cancellation-mode.ts, FIX-W28-CANCEL)
 //   canModifyContacts            live¹, the last flight has not landed (`flown`)
 //   canAddRemarks                as canModifyContacts
 //   canModifyTravelerDocuments   never in the MVP (`disabled_by_ota`: bookings.update answers travellers' changes
 //                                with 403 FEATURE_DISABLED, OBE-048); the state reasons come first
 //   canModifyLoyaltyPrograms     as canModifyTravelerDocuments
 //   canDownloadDocuments         a ready document exists; else `not_ticketed` before any ticket, `pending` after
-//   canRefresh                   a supplier order, live¹ (or flown), no refresh in the last 60 s (`throttled`)
+//   canRefresh                   a supplier order, live¹ (or flown), a source that can read its orders now
+//                                (`not_supported`, OBE-156), no refresh in the last 60 s (`throttled`)
 //   canAddAncillaries            never in the MVP: post-booking sales are deferred (scope.md §3), `disabled_by_ota`
 //                                after the state, `flown`, `too_close_to_departure` (24 h) and the `ancillaries`
-//                                switch rules
+//                                switch rules; then a source that sells extras after booking (`not_supported`,
+//                                OBE-156)
 //
 //   ¹ live: `confirmed`, `ticketed` or `partially_ticketed`; otherwise every action is false with the state as the reason
 //     (`pending`, `failed`, `cancelled`).
@@ -36,7 +40,27 @@
 // window (CANCEL_CUTOFF_MS); the console's canCancel (console-bookings.mapper.ts `consoleActionsOf`) and
 // console.bookings.cancel (cancellation.service.ts `staffCheck`) use it without a window (OBE-063: staff have no
 // self-service window), so they refuse once anything departed, never on the landing of the last flight.
+//
+// The source's capabilities (OBE-156; multi-supplier plan §4.2 and §4.12, plan key OS-11; OADR-0019 item 9): the
+// rules take the declaration of the booking's source (`capabilities`, read by the caller from the supply registry or
+// the engine by the booking's supplier; `null` for a supplier without one), as the console's `consoleActionsOf` does
+// since OBE-137, and every false action answers a reason that is true for every source: `pending` only for a booking
+// that is pending or being finalised (or that has no supplier order yet, as before), `not_supported` for an action that
+// the source cannot do. A source can read its orders now when it has a declaration (every adapter has Read order,
+// OBE-134), and it sells extras after booking when its declaration says so (`extras.afterBooking`). The capability
+// rules come after the rules of before, so for an Amadeus booking every action and reason is as before (the Amadeus
+// adapter declares no extras after booking, which post-booking sales, off in the MVP, already refuse with
+// `disabled_by_ota`). canCancel is also false, with `pending`, from a ticketing request's write-ahead until its final
+// status (`ticketingInFlight`, bookings.repository.ts; the part of OADR-0020 item 13 that OBE-156 builds, named in the
+// wave-83 report). canCancel weighs the source's cancel capability through the cancellation's mode only
+// (cancellation-mode.ts, OBE-136): by request or missing, the cancellation is a request for the staff, never a refusal.
+// So canCancel is never false just for a missing cancel capability: the owner's answer of 2026-12-10 keeps the
+// request-only path (plan §4.2, OADR-0019 item 9) and supersedes OBE-156 step 3's "false without a cancel capability".
+// Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the
+// owner may change it: the member names `capabilities` and `ticketingInFlight`, a declaration as the capability of a
+// refresh, and the place of each capability rule last among its action's rules (before `throttled` for canRefresh).
 import type { components } from "@velexis/api-types";
+import type { SupplierCapabilities } from "../supply/interface";
 import { hasSupplierOrder, type SupplierOrderColumns } from "./supplier-order";
 
 type AllowedActions = components["schemas"]["BookingAllowedActions"];
@@ -101,6 +125,17 @@ export interface AllowedActionsInput extends SupplierOrderColumns {
    * `cancellationPendingOf`. Absent: none.
    */
   readonly cancellationPending?: boolean;
+  /**
+   * A ticketing request of the booking's source is between its write-ahead and its final status (OBE-156;
+   * bookings.repository.ts `BookingRow.ticketingInFlight`): the booking is being finalised and nobody cancels it.
+   * Absent: none.
+   */
+  readonly ticketingInFlight?: boolean;
+  /**
+   * The capabilities of the booking's source (OBE-156): its declaration, `null` for a supplier without one (see the file
+   * header).
+   */
+  readonly capabilities: SupplierCapabilities | null;
   readonly now: Date;
 }
 
@@ -193,6 +228,8 @@ export function allowedActionsOf(input: AllowedActionsInput): AllowedActions {
       [input.features.selfServiceCancellation, "disabled_by_ota"],
       [hasSupplierOrder(input), "pending"],
       [input.cancellationPending !== true, "pending"],
+      // OBE-156: from a ticketing request's write-ahead until its final status the booking is being finalised.
+      [input.ticketingInFlight !== true, "pending"],
     ]),
     canModifyContacts: firstFailing([live(), [!landed, "flown"]]),
     canModifyTravelerDocuments: firstFailing([
@@ -214,6 +251,8 @@ export function allowedActionsOf(input: AllowedActionsInput): AllowedActions {
     canRefresh: firstFailing([
       [state === undefined, state ?? "pending"],
       [hasSupplierOrder(input), "pending"],
+      // OBE-156: a source that can read its orders now (a declaration).
+      [input.capabilities !== null, "not_supported"],
       [!throttled, "throttled"],
     ]),
     canAddAncillaries: firstFailing([
@@ -221,6 +260,8 @@ export function allowedActionsOf(input: AllowedActionsInput): AllowedActions {
       [!departed, "flown"],
       [before(ANCILLARIES_CUTOFF_MS), "too_close_to_departure"],
       [input.features.ancillaries && POST_BOOKING_ANCILLARIES, "disabled_by_ota"],
+      // OBE-156: a source that sells extras after booking.
+      [input.capabilities?.extras.afterBooking === true, "not_supported"],
     ]),
   };
   const reasons: Record<string, ActionReason> = {};

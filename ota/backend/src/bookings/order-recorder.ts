@@ -1276,7 +1276,12 @@ export interface TicketlessMessage {
  * OBE-143 (BookingRow.confirmationHeld): while the confirmation of a source that tickets later is held back, a
  * recorded booking reads "We are finalising your booking." (multi-supplier plan §4.10) whatever its ticketing status.
  * `ticketless` is given for a ticketless booking (`isTicketless`, OBE-186): a `ticketed` one then reads that the
- * airline issues no e-ticket and that the traveller uses the airline's reference, named when it is known.
+ * airline issues no e-ticket and that the traveller uses the airline's reference, named when it is known. Since OBE-156
+ * the sentences are true for every source: a ticketing that `failed` reads that the e-tickets are not issued and that
+ * the travel agency's team is working on the booking (never "E-tickets are being issued"), and `manual_review` reads
+ * "Our team will issue your e-tickets." with no time (the words are Proposed (lead), accepted with the owner's go for
+ * wave 83; their exact wording is Proposed (lead), made after the owner's go for wave 83 and named in the wave's
+ * report, where the owner may change it).
  */
 export function ticketingMessageOf(
   bookingStatus: string,
@@ -1301,8 +1306,12 @@ export function ticketingMessageOf(
   switch (ticketingStatus) {
     case "issued":
       return "Your booking is confirmed and your e-tickets are issued.";
+    case "failed":
+      // OBE-156: a ticketing that failed never reads that e-tickets are being issued.
+      return "Your e-tickets are not issued. The travel agency's team is working on your booking.";
     case "manual_review":
-      return "Your booking is confirmed. Our team will issue your e-tickets shortly.";
+      // OBE-156: no time is promised.
+      return "Your booking is confirmed. Our team will issue your e-tickets.";
     default:
       return "Your booking is confirmed. E-tickets are being issued.";
   }

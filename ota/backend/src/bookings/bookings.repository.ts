@@ -35,6 +35,15 @@
 // `toTicketingStatus`). Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where
 // the owner may change it: this reading of the fact (the block's note of 2026-12-01), the member's name and the
 // constant BOOKING_CREATED_EVENT. 2026-12-02: accepted with the owner's go for wave 79.
+//
+// Since OBE-156 `booking` also derives whether a ticketing request of the booking's source is in flight (multi-supplier
+// plan §4.12, "From the Ticketing write-ahead until a final status nobody can cancel the booking"; the part of
+// OADR-0020 item 13 that OBE-156 builds, named in the wave-83 report): one of its `booking_supplier_orders` rows has
+// the ticketing write-ahead (`ticketing_write_ahead_at`) and no final supplier status yet (`supplier_status` NULL or
+// `in_progress`; `issued`, `rejected` and `cancelled` are final). An Amadeus booking has no such row, so it is never in
+// flight. It is the optional member `ticketingInFlight` of BookingRow, which allowed-actions.ts reads (canCancel
+// `pending`). Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may
+// change it: this reading of the fact and the member's name.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase, type Updateable } from "@velexis/db";
 import type { SupplySourceRef } from "../shopping/offers.repository";
@@ -128,7 +137,15 @@ export interface BookingRow {
    * out, which reads as not held.
    */
   readonly confirmationHeld?: boolean;
+  /**
+   * A ticketing request of the booking's source is between its write-ahead and its final status (OBE-156; see the file
+   * header). Derived by `booking`, never stored; a row built elsewhere may leave it out, which reads as none.
+   */
+  readonly ticketingInFlight?: boolean;
 }
+
+/** The supplier statuses of an order that end its ticketing request (`booking_supplier_orders.supplier_status`). */
+export const FINAL_SUPPLIER_STATUSES = ["issued", "rejected", "cancelled"] as const;
 
 /** The booking event of the confirmation, visible to the customer (order-recorder.ts writes it; OBE-143 reads it). */
 export const BOOKING_CREATED_EVENT = "booking.created";
@@ -645,6 +662,12 @@ export class BookingsRepository {
             WHERE e.booking_id = bookings.id AND e.type = ${BOOKING_CREATED_EVENT} AND e.visible_to_customer
           )
         )`.as("confirmationHeld"),
+        sql<boolean>`EXISTS (
+          SELECT 1 FROM booking_supplier_orders t
+          WHERE t.booking_id = bookings.id
+            AND t.ticketing_write_ahead_at IS NOT NULL
+            AND (t.supplier_status IS NULL OR t.supplier_status NOT IN (${sql.join([...FINAL_SUPPLIER_STATUSES])}))
+        )`.as("ticketingInFlight"),
       ])
       .where("id", "=", id);
     if (lock) {

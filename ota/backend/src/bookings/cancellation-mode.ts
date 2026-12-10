@@ -9,7 +9,8 @@
 //                  `too_close_to_departure` (3 hours or less before the first departure), both from the one departure
 //                  rule `cancelDepartureReasonOf` (FIX-W30-OTA), `disabled_by_ota` (self-service cancellation off in the
 //                  storefront settings), and `pending` for a booking that is not live (`pending`, `failed`) or has no
-//                  Amadeus order yet
+//                  Amadeus order yet, or (OBE-156) while a ticketing request of its source is between its write-ahead
+//                  and its final status (`ticketingInFlight`: the booking is being finalised)
 //   release        nothing is ticketed: no ticket that still holds a seat (every stored ticket `VOID` or `REFUNDED`,
 //                  or none) and a ticketing state that does not say otherwise; Flight Order Management DELETE cancels
 //                  the order
@@ -123,6 +124,11 @@ export interface CancellationModeInput extends SupplierOrderColumns {
    * missing capability. bookings.quoteCancellation always passes it.
    */
   readonly servicing?: ServicingCapability | null;
+  /**
+   * A ticketing request of the booking's source is between its write-ahead and its final status (OBE-156,
+   * `BookingRow.ticketingInFlight`): canCancel's `pending`. Absent: none.
+   */
+  readonly ticketingInFlight?: boolean;
 }
 
 /** The mode, why cancellation is not allowed, and the end of the void window. */
@@ -144,6 +150,10 @@ export function cancellationModeOf(input: CancellationModeInput): CancellationMo
     documentsReady: false,
     features: { selfServiceCancellation: input.selfServiceCancellation, ancillaries: false },
     lastRefreshAt: null,
+    ticketingInFlight: input.ticketingInFlight === true,
+    // canCancel weighs the source's capability through the mode below (`supplierModeOf`, OBE-136), not here; the other
+    // actions, which read the declaration (OBE-156), are not used.
+    capabilities: null,
     now: input.now,
   });
   if (!allowed.canCancel) {

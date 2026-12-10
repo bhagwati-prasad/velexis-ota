@@ -47,6 +47,9 @@
 // 2026-12-08 (OBE-217): for such a source the offer ids of bookings.get and bookings.getFareRules are the offers'
 // positions in the order, the fare rules numbered by the booking's segments as its itineraries are
 // (bookings.mapper.ts `toBookingFareRules` with `segments`).
+// 2026-12-09 (OBE-156): bookings.get's allowed actions take the capabilities of the booking's source, read through the
+// engine by the booking's row (source-capabilities.ts), and whether a ticketing request of the source is in flight
+// (`BookingRow.ticketingInFlight`), so each false action answers a reason that is true for every source.
 import { Inject, Injectable } from "@nestjs/common";
 import type { operations } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -56,6 +59,7 @@ import { CustomerContext } from "../common/auth/customer.guard";
 import { Clock } from "../common/clock";
 import { PaymentsRepository } from "../payments/payments.repository";
 import { toPayment } from "../payments/payments.service";
+import { SupplyEngine } from "../supply/engine";
 import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
@@ -99,6 +103,7 @@ import type { TicketingPolicy } from "./order-request.builder";
 import { supplierOrderColumnsOf } from "./supplier-order";
 import { finishDraft, type SupplyDraft } from "../shopping/velexis-supply";
 import { storedLocatorsOf } from "./record-locators";
+import { sourceCapabilitiesOf } from "./source-capabilities";
 
 // The refresh's outcomes, its query and the `ORDER_NOT_FOUND` code moved to booking-sync.service.ts with the refresh
 // (FIX-W27-SYNC); they are still read from here.
@@ -167,6 +172,12 @@ export class CustomerBookingsService {
    * the tests that build the service argument by argument stay as they are.
    */
   @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
+  /**
+   * The engine, for the declaration of a booking's source (OBE-156, `sourceCapabilitiesOf`). A property for the same
+   * reason as `platform`.
+   */
+  @Inject(SupplyEngine) private readonly engine!: SupplyEngine;
 
   /** The answer of a draft, the booking's source told by OBE-148's helper after the transaction (OBE-150). */
   private async finish<T>(draft: SupplyDraft<T>): Promise<T> {
@@ -316,6 +327,9 @@ export class CustomerBookingsService {
           features: settings.features,
           lastRefreshAt: details.lastRefreshAt,
           cancellationPending: cancellationPendingOf(cancellationFacts),
+          // OBE-156: a ticketing request in flight, and the declaration of the booking's source.
+          ticketingInFlight: booking.ticketingInFlight === true,
+          capabilities: sourceCapabilitiesOf(this.engine, booking),
           now,
         }),
         ancillaries: await this.repository.ancillaries(trx, bookingId),
