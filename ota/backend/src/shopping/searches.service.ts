@@ -34,6 +34,9 @@
 // Velexis supplies (velexis-supply.ts). When such a source took part in the search (`flight_search_sources`, any outcome
 // but `skipped`) the criteria echo names no supplier request, in both scopes, and customer scope gets none of the
 // suppliers' `warnings`; an offer of such a source has no `amadeus` member in customer scope (offers.mapper.ts).
+// 2026-12-10 (OBE-152; ADR-0030 Annex A rule 1.1, plan key OS-07): console scope gets none of the suppliers' `warnings`
+// and no `diagnostics` (the supplier call's details) either when such a source took part, and its offers have no
+// `amadeus` member there too. A search of an OTA's own sources only answers as before.
 //
 // Dictionaries come from the reference schema, completed by the Amadeus dictionaries of the search. The verbatim
 // Amadeus dictionaries (`dictionaries.amadeus`, console scope) are left out: the document's AmadeusDictionaries
@@ -1110,8 +1113,9 @@ export class SearchesService {
     return {
       rows: [...sources, ...(page?.rows ?? [])],
       finish: (supply) => {
-        // OBE-150: a source Velexis supplies took part, so the echo names no supplier request (both scopes) and customer
-        // scope gets none of the suppliers' warnings, which the search stored mixed.
+        // OBE-150: a source Velexis supplies took part, so the echo names no supplier request (both scopes) and no scope
+        // gets the suppliers' warnings, which the search stored mixed (console scope since OBE-152), nor console scope
+        // the diagnostics of the supplier's call (OBE-152).
         const velexis = sources.some((source) => supply.isVelexis(source));
         const search: FlightSearch = {
           id: row.id,
@@ -1128,13 +1132,13 @@ export class SearchesService {
             : [],
           facets,
           dictionaries: nameSet.dictionaries,
-          warnings: scope === "customer" && velexis ? [] : warningsOf(row.warnings),
+          warnings: velexis ? [] : warningsOf(row.warnings),
           retryAfterSeconds: row.status === "pending" ? PENDING_RETRY_SECONDS : null,
           error: row.status === "failed" ? this.publicError(row.errorCode) : null,
           createdAt: row.createdAt.toISOString(),
           completedAt: completed ? row.updatedAt.toISOString() : null,
           expiresAt: row.expiresAt.toISOString(),
-          ...(diagnostics === undefined ? {} : { diagnostics }),
+          ...(diagnostics === undefined || velexis ? {} : { diagnostics }),
         };
         if (firstPage !== undefined) {
           search.offers = page?.map(nameSet.names, supply) ?? [];

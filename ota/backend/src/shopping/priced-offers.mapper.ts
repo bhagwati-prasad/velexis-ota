@@ -33,7 +33,11 @@
 // (OBE-150): for a priced offer of a source Velexis supplies (`velexisSource`, told by OBE-148's helper after the
 // tenant transaction) customer scope answers no `amadeus` member and none of the supplier's warnings, in the priced
 // offer, its catalogue and its fare rules; the options keep their required `amadeus` mapping until OBE-185 (the lead's
-// ruling S16; accepted with the owner's go for wave 80 on 2026-12-02 (ADR-0030 item 26)).
+// ruling S16; accepted with the owner's go for wave 80 on 2026-12-02 (ADR-0030 item 26)). 2026-12-10 (OBE-152; ADR-0030
+// item 17 and Annex A rules 1.1 and 3.2, plan key OS-07): console scope answers neither for such a priced offer, so no
+// scope answers its supplier's payload or warnings. `netPrice` and the options' `netPrice` are the OTA's cost price:
+// until Velexis's price rules exist (OBE-192) the price Velexis sets equals the supplier's net, so the stored net
+// amounts are that cost price. A priced offer of an OTA's own source answers as before.
 //
 // 2026-11-29 (OBE-119; multi-supplier plan §4.1 and §4.2, plan key E2-12): the answer is read by the priced-offer
 // reader of the priced offer's supplier (src/supply/readers/), and the offers of a priced offer are matched by their
@@ -1464,7 +1468,7 @@ export interface PricedOfferContext {
   readonly scope: OfferScope;
   /**
    * Whether the priced offer's source is one Velexis supplies (OBE-150), as OBE-148's helper told it after the tenant
-   * transaction: customer scope then answers no `amadeus` member and none of the supplier's warnings.
+   * transaction: no scope then answers an `amadeus` member or the supplier's warnings (console scope since OBE-152).
    */
   readonly velexisSource: boolean;
   readonly now: Date;
@@ -1483,9 +1487,9 @@ export interface PricedOfferContext {
 export function toPricedOffer(stored: StoredPricedOffer, context: PricedOfferContext): PricedOffer {
   const { snapshot, reply, currency } = stored;
   const minorUnits = snapshot.minorUnits;
-  // OBE-150: for a source Velexis supplies, customer scope gets no `amadeus` member and none of the supplier's warnings,
-  // in the priced offer, its catalogue or its fare rules; the extras options keep their `amadeus` mapping until OBE-185.
-  const hidden = context.scope === "customer" && context.velexisSource;
+  // OBE-150 and OBE-152: for a source Velexis supplies, no scope gets an `amadeus` member or the supplier's warnings, in
+  // the priced offer, its catalogue or its fare rules; the extras options keep their `amadeus` mapping until OBE-185.
+  const hidden = context.velexisSource;
   const supplierWarnings = hidden ? [] : reply.warnings;
   const offerIdOf = (supplierOfferRef: string): string | undefined =>
     context.parts.find((part) => part.supplierOfferRef === supplierOfferRef)?.offerId;
@@ -1577,6 +1581,7 @@ export function toPricedOffer(stored: StoredPricedOffer, context: PricedOfferCon
   };
   if (context.scope === "console") {
     const first = snapshot.offers[0];
+    // OBE-152: the OTA's cost price (ADR-0030 Annex A rule 3.2), the stored net total (see the file header).
     result.netPrice = money(stored.netTotal, currency, minorUnits);
     result.markup = {
       amount: money(stored.markupAmount, currency, minorUnits),

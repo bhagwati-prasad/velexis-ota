@@ -686,9 +686,17 @@ describe("the warnings of an upsell answer (OBE-150)", () => {
     expect(asked).toContainEqual(expect.objectContaining({ id: BASE_ID, supplyId: SUPPLY_ID }));
   });
 
-  it("answers the supplier's warnings as before for an own source, and in console scope (OBE-152's) [OBE-150 AC3]", async () => {
+  // OBE-152 (ruling T, class 2): the second expectation was the console scope's `[warning]` for a Velexis base offer
+  // ("and in console scope (OBE-152's)"); since OBE-152 console scope answers none either.
+  it("answers the supplier's warnings as before for an own source, and none in console scope either since OBE-152 [OBE-150 AC3] [OBE-152 AC1]", async () => {
     expect((await upsellWithWarning({ velexis: false })).result.warnings).toEqual([warning]);
-    expect((await upsellWithWarning({ scope: "console", velexis: true })).result.warnings).toEqual([warning]);
+    expect((await upsellWithWarning({ scope: "console", velexis: true })).result.warnings).toEqual([]);
+  });
+
+  it("[OBE-152 AC3] answers an own source's warnings in console scope as before", async () => {
+    expect((await upsellWithWarning({ scope: "console", velexis: false })).result.warnings).toEqual([
+      warning,
+    ]);
   });
 });
 

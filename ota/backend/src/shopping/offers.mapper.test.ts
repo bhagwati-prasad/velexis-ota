@@ -767,9 +767,12 @@ describe("toFlightOffer for a source Velexis supplies [OBE-150]", () => {
     expect(offer?.amadeus?.price).toBeDefined();
   });
 
-  it("keeps the verbatim offer in console scope, which is OBE-152's", () => {
+  // OBE-152 (ruling T, class 2): this expectation was "keeps the verbatim offer in console scope, which is OBE-152's";
+  // since OBE-152 console scope leaves it out too (the describe below).
+  it("leaves the verbatim offer out in console scope too, since OBE-152 [OBE-152 AC1]", () => {
     const offer = toFlightOffer(row, context({ scope: "console", supply: VELEXIS }));
-    expect(offer?.amadeus).toEqual(ROUND_TRIP);
+    expect(offer).toBeDefined();
+    expect(offer).not.toHaveProperty("amadeus");
   });
 
   it("asks nothing in the summary view, which has no amadeus member", () => {
@@ -777,6 +780,36 @@ describe("toFlightOffer for a source Velexis supplies [OBE-150]", () => {
     const offer = toFlightOffer(row, context({ view: "summary", supply: { isVelexis } }));
     expect(offer).not.toHaveProperty("amadeus");
     expect(isVelexis).not.toHaveBeenCalled();
+  });
+});
+
+describe("toFlightOffer in console scope, for both kinds of source [OBE-152]", () => {
+  const SUPPLY_ID = "sup_0123456789ABCDEF";
+  const VELEXIS: VelexisSupply = Object.freeze({ isVelexis: (row: SupplyRow) => row.supplyId === SUPPLY_ID });
+  const velexisRow: StoredOffer = { ...STORED, supplyId: SUPPLY_ID };
+  const ownRow: StoredOffer = { ...STORED, supplyId: "sup_FEDCBA9876543210" };
+
+  it("[OBE-152 AC1] a Velexis source's offer has no verbatim offer, and otherwise the own source's console answer", () => {
+    const velexis = toFlightOffer(velexisRow, context({ scope: "console", supply: VELEXIS }));
+    const own = toFlightOffer(velexisRow, context({ scope: "console" }));
+
+    expect(velexis).not.toHaveProperty("amadeus");
+    const { amadeus: _amadeus, ...rest } = own ?? {};
+    expect(velexis).toEqual(rest);
+  });
+
+  it("[OBE-152 AC2] netPrice is the row's net total, the OTA's cost price, with the markup as before", () => {
+    const velexis = toFlightOffer(velexisRow, context({ scope: "console", supply: VELEXIS }));
+
+    expect(velexis?.netPrice).toEqual({ amount: STORED.netTotal, currency: STORED.currency });
+    expect(velexis?.markup?.amount).toEqual({ amount: STORED.markupAmount, currency: STORED.currency });
+  });
+
+  it("[OBE-152 AC3] an own source's offer keeps the verbatim offer and netPrice, as before", () => {
+    const own = toFlightOffer(ownRow, context({ scope: "console", supply: VELEXIS }));
+
+    expect(own?.amadeus).toEqual(ROUND_TRIP);
+    expect(own?.netPrice).toEqual({ amount: STORED.netTotal, currency: STORED.currency });
   });
 });
 

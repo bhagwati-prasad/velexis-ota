@@ -9,7 +9,10 @@
 // issue-cancel.int.test.ts. Every number here is made up on the spot. Since OBE-137 the service reaches the source
 // through the engine: over the Amadeus adapter around the fake client (the assertions as before), and over the fake
 // source (test/supply/fake-adapter.ts) for the outcomes of Update order, Read order and Request ticketing and for the
-// refusal of an operation whose capability the source lacks, before any call.
+// refusal of an operation whose capability the source lacks, before any call. Since OBE-152 a retrieve of a booking of a
+// source Velexis supplies (OBE-148's helper over fake registry reads) is refused with `409 BOOKING_NOT_MODIFIABLE` and
+// `not_supported` before any call, and a booking of the OTA's own source is read as before; a resync of such a booking
+// passes none of the supplier's warnings on (OBE-152's review).
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -510,6 +513,7 @@ function engineOf(adapter: RegisteredAdapter): SupplyEngine {
 function setup(
   patch: () => Promise<unknown> = () => Promise.resolve({ body: {}, call: {} }),
   adapter?: RegisteredAdapter,
+  booking: BookingRow = BOOKING,
 ) {
   const transactions: string[] = [];
   const amadeus = { patchFlightOrder: vi.fn(patch), getFlightOrder: vi.fn(), issueFlightOrder: vi.fn() };
@@ -526,7 +530,7 @@ function setup(
       },
     } as unknown as TenantTx,
     {
-      booking: () => Promise.resolve(BOOKING),
+      booking: () => Promise.resolve(booking),
       bookingDetails: () => Promise.resolve({ orderSnapshot: { flightOffers: [{ id: "2" }] } }),
       children: () =>
         Promise.resolve({
@@ -575,6 +579,88 @@ describe("ConsoleBookingActionsService.retrieve", () => {
 
     expect([office.code, office.cause]).toEqual(["SUPPLIER_ERROR", expect.any(AppError)]);
     expect(timeout.code).toBe("SUPPLIER_TIMEOUT");
+  });
+});
+
+describe("ConsoleBookingActionsService.retrieve and resync of a source Velexis supplies [OBE-152]", () => {
+  const SUPPLY_ID = "sup_0123456789ABCDEF";
+  const booking = { ...BOOKING, supplyId: SUPPLY_ID } as unknown as BookingRow;
+
+  /** The service over a booking with a supply id, the registry reads telling its source as `credentialSource`'s. */
+  function sourced(credentialSource: "velexis" | "tenant") {
+    const fixture = setup(undefined, undefined, booking);
+    const reads = {
+      supplySourceOfId: vi.fn(() => Promise.resolve({ supplySourceId: "src_1" })),
+      supplySource: vi.fn(() =>
+        Promise.resolve({
+          environment: "test",
+          supplier: "amadeus",
+          credentialSource,
+          tenantId: credentialSource === "velexis" ? null : TENANT.tenantId,
+        }),
+      ),
+    };
+    Object.assign(fixture.service, { platform: reads });
+    return { ...fixture, reads };
+  }
+
+  it("[OBE-152 AC2] refuses the booking with 409 BOOKING_NOT_MODIFIABLE and not_supported, before any call", async () => {
+    const { service, amadeus, reads } = sourced("velexis");
+
+    const error = await rejectionOf(service.retrieve(BOOKING.id, {}));
+
+    expect([error.code, error.details]).toEqual(["BOOKING_NOT_MODIFIABLE", { reason: "not_supported" }]);
+    expect(error.message).not.toMatch(/amadeus/i);
+    expect(reads.supplySourceOfId).toHaveBeenCalledWith(SUPPLY_ID);
+    expect(amadeus.getFlightOrder).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-152 AC3] reads an own source's order as before", async () => {
+    const { service, amadeus } = sourced("tenant");
+    amadeus.getFlightOrder.mockRejectedValueOnce(new AppError("SUPPLIER_TIMEOUT"));
+
+    const error = await rejectionOf(service.retrieve(BOOKING.id, {}));
+
+    expect(error.code).toBe("SUPPLIER_TIMEOUT");
+    expect(amadeus.getFlightOrder).toHaveBeenCalledOnce();
+  });
+
+  /** A resync whose refresh answers the supplier's warning, its record step left out (OBE-152's review). */
+  async function resynced(credentialSource: "velexis" | "tenant") {
+    const { service, reads } = sourced(credentialSource);
+    const warning = { code: 4242, title: "SUPPLIER NOTICE", detail: "Made up on the spot." };
+    const refresh = vi.fn(() => Promise.resolve({ kind: "refreshed" as const, warnings: [warning] }));
+    // The console view before and after: as little as the resync's comparison reads.
+    const view = {
+      id: BOOKING.id,
+      status: "confirmed",
+      ticketing: { status: "pending" },
+      tickets: [],
+      itineraries: [],
+      recordLocators: [],
+      contacts: [],
+      remarks: [],
+      warnings: [],
+      supplierSync: { status: "synced" },
+    } as unknown as ConsoleBooking;
+    Object.assign(service, {
+      sync: { refresh },
+      recordResync: vi.fn(() => Promise.resolve()),
+      consoleBookings: { get: vi.fn(() => Promise.resolve(view)) },
+    });
+    const result = await service.resync(BOOKING.id, {});
+    return { result, refresh, reads, warning };
+  }
+
+  it("[OBE-152 AC1] a resync passes none of the supplier's warnings on; an own source's are passed on as before", async () => {
+    const velexis = await resynced("velexis");
+    const own = await resynced("tenant");
+
+    expect(velexis.refresh).toHaveBeenCalledOnce();
+    expect(velexis.reads.supplySourceOfId).toHaveBeenCalledWith(SUPPLY_ID);
+    expect(velexis.result.booking.warnings).toEqual([]);
+    expect(velexis.result.booking.syncStatus).toBe("refreshed");
+    expect(own.result.booking.warnings).toEqual([own.warning]);
   });
 });
 

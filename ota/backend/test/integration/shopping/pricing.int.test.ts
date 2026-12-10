@@ -101,6 +101,8 @@ let migrator: Kysely<PlatformDatabase>;
 let otaPool: OtaPool;
 let tenantDb: TenantDb;
 let accountId: string;
+/** The stub's credentials, which alpha's own connection uses too (OBE-152). */
+let stubCredentials: { readonly clientId: string; readonly clientSecret: string };
 let alphaId: string;
 let alphaSk: string;
 let alphaConsole: string;
@@ -128,6 +130,9 @@ async function insertAccount(clientId: string, secret: string): Promise<string> 
 }
 
 /**
+ * Also (OBE-152) the console-scope pricing whose subject is the verbatim Amadeus answer: console scope answers it for
+ * an own source only (ruling T, class 1, every assertion kept).
+ *
  * Runs `run` while alpha's Amadeus test connection is its own (OBE-149: raw Amadeus offers are an Amadeus tool,
  * refused with `403 FEATURE_DISABLED` to an OTA without its own active source), then puts it back on the Velexis
  * account. Setup only (ruling T, class 1): the request and its expected answer are as before. The rows go through
@@ -147,11 +152,8 @@ async function withOwnConnection<T>(run: () => Promise<T>): Promise<T> {
     tenantId: alphaId,
     source: "tenant",
     officeIds,
-    own: {
-      baseUrl: stub.url,
-      clientId: "own-client-obe149",
-      clientSecret: randomBytes(24).toString("base64url"),
-    },
+    // The stub's credentials (OBE-152): the console pricing calls the stub on this connection, the raw offers' none.
+    own: { baseUrl: stub.url, ...stubCredentials },
   });
   await redis.client.flushdb();
   try {
@@ -537,7 +539,8 @@ beforeAll(async () => {
     { get: () => testApiCredentials().jwtKeyFile } as unknown as ConfigService<ApiConfig, true>,
     new Clock(),
   );
-  stub = await startAmadeusStub({ credentials: { clientId, clientSecret: secret } });
+  stubCredentials = { clientId, clientSecret: secret };
+  stub = await startAmadeusStub({ credentials: stubCredentials });
   api = await createTestApp({ database: db, redis, env: { AMADEUS_BASE_URL_TEST: stub.url } });
 }, OPENAPI_SETUP_TIMEOUT_MS);
 
@@ -760,23 +763,24 @@ describe("flights.price", () => {
     expect(same.status).toBe(201);
   });
 
-  it("gives console scope the net price, the markup and the verbatim Amadeus answer", async () => {
-    const { offerId } = await offerToPrice();
+  it("gives console scope the net price, the markup and the verbatim Amadeus answer", () =>
+    withOwnConnection(async () => {
+      const { offerId } = await offerToPrice();
 
-    const res = await price(alphaConsole, { offerIds: [offerId] }, CONSOLE);
+      const res = await price(alphaConsole, { offerIds: [offerId] }, CONSOLE);
 
-    expect(res.status).toBe(201);
-    expectResponseToMatch("priceFlightOffers", res);
-    const body = res.body as PricedOfferBody;
-    expect(body.netPrice).toEqual({ amount: NET, currency: "EUR" });
-    expect(body.markup).toMatchObject({
-      amount: { amount: markupOf(NET), currency: "EUR" },
-      serviceFee: { amount: feesOf(sellingOf(NET)), currency: "EUR" },
-    });
-    expect(body.markup?.ruleId).toMatch(/^mkr_/);
-    expect(body.amadeus.data.flightOffers[0]?.price.grandTotal).toBe(NET);
-    expect(body.ancillaryCatalogue?.checkedBags[0]?.netPrice).toEqual({ amount: "30.00", currency: "EUR" });
-  });
+      expect(res.status).toBe(201);
+      expectResponseToMatch("priceFlightOffers", res);
+      const body = res.body as PricedOfferBody;
+      expect(body.netPrice).toEqual({ amount: NET, currency: "EUR" });
+      expect(body.markup).toMatchObject({
+        amount: { amount: markupOf(NET), currency: "EUR" },
+        serviceFee: { amount: feesOf(sellingOf(NET)), currency: "EUR" },
+      });
+      expect(body.markup?.ruleId).toMatch(/^mkr_/);
+      expect(body.amadeus.data.flightOffers[0]?.price.grandTotal).toBe(NET);
+      expect(body.ancillaryCatalogue?.checkedBags[0]?.netPrice).toEqual({ amount: "30.00", currency: "EUR" });
+    }));
 
   it("prices two offers of one search together, with the booking fees once", async () => {
     const { offerId, others } = await offerToPrice();

@@ -9,7 +9,9 @@
 // fare families of its offer 2 (Iberia IB3436, net 98.47 EUR): BASIC 98.47, CLASSIC 126.47 and FLEXIBLE 189.47 EUR.
 // 2026-12-02 (OBE-150): flights.getOffer's full view, whose subject is the embedded Amadeus offer at selling amounts,
 // runs on the tenant's own connection (`onOwnConnection`, X-055) with every assertion: a customer answer of a source
-// Velexis supplies carries no `amadeus` member (ruling T, class 1).
+// Velexis supplies carries no `amadeus` member (ruling T, class 1). 2026-12-10 (OBE-152): console scope's verbatim offer
+// and the search's console diagnostics are answered for an own source only, so the console read of an offer and the
+// upsell test that reads the search's diagnostics run there too, with every assertion (ruling T, class 1).
 // Every answer is checked against the OTA document (`expectResponseToMatch`).
 import { randomBytes } from "node:crypto";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
@@ -426,19 +428,20 @@ describe("flights.getOffer", () => {
       expect(german.body).toHaveProperty("dictionaries.locations.ORY.countryName", "Frankreich");
     }));
 
-  it("gives console scope the verbatim Amadeus offer, the net price and the markup", async () => {
-    const { offerId } = await baseOffer();
+  it("gives console scope the verbatim Amadeus offer, the net price and the markup", () =>
+    onOwnConnection(alphaId, async () => {
+      const { offerId } = await baseOffer();
 
-    const res = await getOffer(alphaConsole, offerId, { "X-Velexis-Scope": "console" });
+      const res = await getOffer(alphaConsole, offerId, { "X-Velexis-Scope": "console" });
 
-    expect(res.status).toBe(200);
-    expectResponseToMatch("getFlightOffer", res);
-    const offer = res.body as OfferBody;
-    expect(offer.netPrice).toEqual({ amount: BASE_NET, currency: "EUR" });
-    expect(offer.markup?.amount).toEqual({ amount: "9.85", currency: "EUR" });
-    expect(offer.amadeus?.price.grandTotal).toBe(BASE_NET);
-    expect(offer.price.total.amount).toBe(sellingOf(BASE_NET));
-  });
+      expect(res.status).toBe(200);
+      expectResponseToMatch("getFlightOffer", res);
+      const offer = res.body as OfferBody;
+      expect(offer.netPrice).toEqual({ amount: BASE_NET, currency: "EUR" });
+      expect(offer.markup?.amount).toEqual({ amount: "9.85", currency: "EUR" });
+      expect(offer.amadeus?.price.grandTotal).toBe(BASE_NET);
+      expect(offer.price.total.amount).toBe(sellingOf(BASE_NET));
+    }));
 
   it("answers 410 OFFER_EXPIRED after expires_at", async () => {
     const { offerId } = await baseOffer();
@@ -503,142 +506,143 @@ describe("flights.getOffer", () => {
 });
 
 describe("flights.upsell", () => {
-  it("returns the brand alternatives as new off_ ids with selling prices, and stores them [OBE-022 AC1]", async () => {
-    const { searchId, offerId, others } = await baseOffer();
-    stub.clearRequests();
+  it("returns the brand alternatives as new off_ ids with selling prices, and stores them [OBE-022 AC1]", () =>
+    onOwnConnection(alphaId, async () => {
+      const { searchId, offerId, others } = await baseOffer();
+      stub.clearRequests();
 
-    const res = await upsell(alphaSk, offerId);
+      const res = await upsell(alphaSk, offerId);
 
-    expect(res.status).toBe(200);
-    expectResponseToMatch("upsellFlightOffer", res);
-    expect(res.headers["cache-control"]).toBe("no-store");
-    const body = res.body as UpsellBody;
-    expect(body).toMatchObject({ baseOfferId: offerId, offerIds: [offerId], cached: false });
-    expect(body.id).toMatch(/^ups_/);
-    // Three new offers, none of them an offer of the search, in the order of the Amadeus answer.
-    const ids = body.offers.map((offer) => offer.id);
-    expect(new Set(ids).size).toBe(3);
-    for (const id of ids) {
-      expect(id).toMatch(/^off_/);
-      expect([...others.values()]).not.toContain(id);
-    }
-    expect(body.offers.map((offer) => offer.summary.brandedFares[0]?.code)).toEqual([
-      "BASIC",
-      "CLASSIC",
-      "FLEXIBLE",
-    ]);
-    expect(body.offers.map((offer) => offer.price.total.amount)).toEqual(
-      Object.values(UPSELL_NET).map(sellingOf),
-    );
-    for (const offer of body.offers) {
-      expect(offer).toMatchObject({ searchId, origin: "upsell", baseOfferId: offerId, upsellId: body.id });
-      // The summary view plus the traveller pricings.
-      expect(offer).not.toHaveProperty("amadeus");
-      expect(offer.travelerPricings).toHaveLength(1);
-    }
-    // Selling prices only: no net field and no net total anywhere in the answer.
-    expect(netKeys(res.body)).toEqual([]);
-    const values = strings(res.body);
-    for (const net of Object.values(UPSELL_NET)) {
-      expect(values).not.toContain(net);
-    }
-    // The comparison: the base offer first, then the upsell offers by ascending price, differences to the base.
-    const columns = body.comparison.columns;
-    expect(columns.map((column) => [column.offerId, column.isBaseOffer, column.brandedFare])).toEqual([
-      [offerId, true, "BASIC"],
-      [ids[0], false, "BASIC"],
-      [ids[1], false, "CLASSIC"],
-      [ids[2], false, "FLEXIBLE"],
-    ]);
-    expect(columns.map((column) => column.priceDifference.amount)).toEqual([
-      "0.00",
-      "0.00",
-      new Money(sellingOf(UPSELL_NET.CLASSIC)).minus(sellingOf(BASE_NET)).toFixed(2),
-      new Money(sellingOf(UPSELL_NET.FLEXIBLE)).minus(sellingOf(BASE_NET)).toFixed(2),
-    ]);
-    const row = (key: string) =>
-      body.comparison.rows.find((entry) => entry.key === key)?.values.map((cell) => cell.status);
-    expect(row("checked_bags")).toEqual(["not_offered", "chargeable", "included", "included"]);
-    expect(row("refund")).toEqual(["unknown", "not_offered", "not_offered", "included"]);
-    expect(row("change")).toEqual(["unknown", "chargeable", "chargeable", "included"]);
-    expect(row("seat_selection")).toEqual(["unknown", "chargeable", "included", "included"]);
+      expect(res.status).toBe(200);
+      expectResponseToMatch("upsellFlightOffer", res);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      const body = res.body as UpsellBody;
+      expect(body).toMatchObject({ baseOfferId: offerId, offerIds: [offerId], cached: false });
+      expect(body.id).toMatch(/^ups_/);
+      // Three new offers, none of them an offer of the search, in the order of the Amadeus answer.
+      const ids = body.offers.map((offer) => offer.id);
+      expect(new Set(ids).size).toBe(3);
+      for (const id of ids) {
+        expect(id).toMatch(/^off_/);
+        expect([...others.values()]).not.toContain(id);
+      }
+      expect(body.offers.map((offer) => offer.summary.brandedFares[0]?.code)).toEqual([
+        "BASIC",
+        "CLASSIC",
+        "FLEXIBLE",
+      ]);
+      expect(body.offers.map((offer) => offer.price.total.amount)).toEqual(
+        Object.values(UPSELL_NET).map(sellingOf),
+      );
+      for (const offer of body.offers) {
+        expect(offer).toMatchObject({ searchId, origin: "upsell", baseOfferId: offerId, upsellId: body.id });
+        // The summary view plus the traveller pricings.
+        expect(offer).not.toHaveProperty("amadeus");
+        expect(offer.travelerPricings).toHaveLength(1);
+      }
+      // Selling prices only: no net field and no net total anywhere in the answer.
+      expect(netKeys(res.body)).toEqual([]);
+      const values = strings(res.body);
+      for (const net of Object.values(UPSELL_NET)) {
+        expect(values).not.toContain(net);
+      }
+      // The comparison: the base offer first, then the upsell offers by ascending price, differences to the base.
+      const columns = body.comparison.columns;
+      expect(columns.map((column) => [column.offerId, column.isBaseOffer, column.brandedFare])).toEqual([
+        [offerId, true, "BASIC"],
+        [ids[0], false, "BASIC"],
+        [ids[1], false, "CLASSIC"],
+        [ids[2], false, "FLEXIBLE"],
+      ]);
+      expect(columns.map((column) => column.priceDifference.amount)).toEqual([
+        "0.00",
+        "0.00",
+        new Money(sellingOf(UPSELL_NET.CLASSIC)).minus(sellingOf(BASE_NET)).toFixed(2),
+        new Money(sellingOf(UPSELL_NET.FLEXIBLE)).minus(sellingOf(BASE_NET)).toFixed(2),
+      ]);
+      const row = (key: string) =>
+        body.comparison.rows.find((entry) => entry.key === key)?.values.map((cell) => cell.status);
+      expect(row("checked_bags")).toEqual(["not_offered", "chargeable", "included", "included"]);
+      expect(row("refund")).toEqual(["unknown", "not_offered", "not_offered", "included"]);
+      expect(row("change")).toEqual(["unknown", "chargeable", "chargeable", "included"]);
+      expect(row("seat_selection")).toEqual(["unknown", "chargeable", "included", "included"]);
 
-    // One Amadeus call; the upsell, its offers (selling = net + markup) and the supplier call are stored.
-    expect(upsellCalls()).toHaveLength(1);
-    const stored = await tenantTx(tenantDb, "tenant_alpha", async (trx) => ({
-      search: await trx
-        .selectFrom("flight_searches")
-        .select("expires_at")
-        .where("id", "=", searchId)
-        .executeTakeFirstOrThrow(),
-      upsell: await trx
-        .selectFrom("offer_upsells")
-        .selectAll()
-        .where("id", "=", body.id)
-        .executeTakeFirstOrThrow(),
-      offers: await trx
-        .selectFrom("flight_offers")
-        .select([
-          "id",
-          "origin",
-          "search_id",
-          "upsell_id",
-          "amadeus_offer_id",
-          "net_total",
-          "markup_amount",
-          "selling_total",
-          "expires_at",
-        ])
-        .where("upsell_id", "=", body.id)
-        .orderBy("amadeus_offer_id")
-        .execute(),
-      calls: await trx
-        .selectFrom("supplier_requests")
-        .select(["search_id", "amadeus_operation_id"])
-        .where("amadeus_operation_id", "=", "upsellAirOffers")
-        .execute(),
+      // One Amadeus call; the upsell, its offers (selling = net + markup) and the supplier call are stored.
+      expect(upsellCalls()).toHaveLength(1);
+      const stored = await tenantTx(tenantDb, "tenant_alpha", async (trx) => ({
+        search: await trx
+          .selectFrom("flight_searches")
+          .select("expires_at")
+          .where("id", "=", searchId)
+          .executeTakeFirstOrThrow(),
+        upsell: await trx
+          .selectFrom("offer_upsells")
+          .selectAll()
+          .where("id", "=", body.id)
+          .executeTakeFirstOrThrow(),
+        offers: await trx
+          .selectFrom("flight_offers")
+          .select([
+            "id",
+            "origin",
+            "search_id",
+            "upsell_id",
+            "amadeus_offer_id",
+            "net_total",
+            "markup_amount",
+            "selling_total",
+            "expires_at",
+          ])
+          .where("upsell_id", "=", body.id)
+          .orderBy("amadeus_offer_id")
+          .execute(),
+        calls: await trx
+          .selectFrom("supplier_requests")
+          .select(["search_id", "amadeus_operation_id"])
+          .where("amadeus_operation_id", "=", "upsellAirOffers")
+          .execute(),
+      }));
+      expect(stored.upsell).toMatchObject({ base_offer_id: offerId, status: "completed", result_count: 3 });
+      expect(stored.upsell.expires_at).toEqual(stored.search.expires_at);
+      expect(stored.offers.map((offer) => [offer.id, offer.net_total, offer.selling_total])).toEqual(
+        ids.map((id, index) => {
+          const net = Object.values(UPSELL_NET)[index] ?? "";
+          return [id, net, sellingOf(net)];
+        }),
+      );
+      for (const offer of stored.offers) {
+        expect(offer).toMatchObject({ origin: "upsell", search_id: searchId, upsell_id: body.id });
+        expect(new Money(offer.net_total).plus(offer.markup_amount).toFixed(2)).toBe(offer.selling_total);
+        // OADR-0002 point 3: the upsell offers expire with the parent search.
+        expect(offer.expires_at).toEqual(stored.search.expires_at);
+      }
+      expect(stored.calls).toEqual([{ search_id: searchId, amadeus_operation_id: "upsellAirOffers" }]);
+      expect(body.expiresAt).toBe(stored.search.expires_at.toISOString());
+      // The upsell call, linked to the search, does not replace the search's own call in its console diagnostics.
+      const diagnosed = await request(api.server)
+        .get(`/v1/flight-searches/${searchId}`)
+        .set({ "X-Api-Key": alphaConsole, "X-Velexis-Scope": "console" });
+      expect(diagnosed.status).toBe(200);
+      expect(diagnosed.body).toHaveProperty("diagnostics.amadeusOperationId", "getFlightOffers");
+
+      // An upsell offer reads like any offer, with its upsell fields; the search's listing never shows it.
+      const read = await getOffer(alphaSk, ids[2] ?? "");
+      expect(read.status).toBe(200);
+      expectResponseToMatch("getFlightOffer", read);
+      expect(read.body).toMatchObject({
+        id: ids[2],
+        origin: "upsell",
+        baseOfferId: offerId,
+        upsellId: body.id,
+        price: { total: { amount: sellingOf(UPSELL_NET.FLEXIBLE) } },
+      });
+      expect(netKeys(read.body)).toEqual([]);
+      const list = await request(api.server)
+        .get(`/v1/flight-searches/${searchId}/offers?limit=50`)
+        .set({ "X-Api-Key": alphaSk });
+      expect(list.status).toBe(200);
+      expect((list.body as { total: number }).total).toBe(5);
     }));
-    expect(stored.upsell).toMatchObject({ base_offer_id: offerId, status: "completed", result_count: 3 });
-    expect(stored.upsell.expires_at).toEqual(stored.search.expires_at);
-    expect(stored.offers.map((offer) => [offer.id, offer.net_total, offer.selling_total])).toEqual(
-      ids.map((id, index) => {
-        const net = Object.values(UPSELL_NET)[index] ?? "";
-        return [id, net, sellingOf(net)];
-      }),
-    );
-    for (const offer of stored.offers) {
-      expect(offer).toMatchObject({ origin: "upsell", search_id: searchId, upsell_id: body.id });
-      expect(new Money(offer.net_total).plus(offer.markup_amount).toFixed(2)).toBe(offer.selling_total);
-      // OADR-0002 point 3: the upsell offers expire with the parent search.
-      expect(offer.expires_at).toEqual(stored.search.expires_at);
-    }
-    expect(stored.calls).toEqual([{ search_id: searchId, amadeus_operation_id: "upsellAirOffers" }]);
-    expect(body.expiresAt).toBe(stored.search.expires_at.toISOString());
-    // The upsell call, linked to the search, does not replace the search's own call in its console diagnostics.
-    const diagnosed = await request(api.server)
-      .get(`/v1/flight-searches/${searchId}`)
-      .set({ "X-Api-Key": alphaConsole, "X-Velexis-Scope": "console" });
-    expect(diagnosed.status).toBe(200);
-    expect(diagnosed.body).toHaveProperty("diagnostics.amadeusOperationId", "getFlightOffers");
-
-    // An upsell offer reads like any offer, with its upsell fields; the search's listing never shows it.
-    const read = await getOffer(alphaSk, ids[2] ?? "");
-    expect(read.status).toBe(200);
-    expectResponseToMatch("getFlightOffer", read);
-    expect(read.body).toMatchObject({
-      id: ids[2],
-      origin: "upsell",
-      baseOfferId: offerId,
-      upsellId: body.id,
-      price: { total: { amount: sellingOf(UPSELL_NET.FLEXIBLE) } },
-    });
-    expect(netKeys(read.body)).toEqual([]);
-    const list = await request(api.server)
-      .get(`/v1/flight-searches/${searchId}/offers?limit=50`)
-      .set({ "X-Api-Key": alphaSk });
-    expect(list.status).toBe(200);
-    expect((list.body as { total: number }).total).toBe(5);
-  });
 
   it("answers 409 SOLD_OUT when Amadeus cannot sell the segments, and stores nothing [OBE-022 AC1]", async () => {
     const { offerId } = await baseOffer();

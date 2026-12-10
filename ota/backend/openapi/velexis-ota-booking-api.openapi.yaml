@@ -14301,7 +14301,9 @@ paths:
         By default (`updateSnapshot=true`) the response also refreshes `bookings.order_snapshot`, `order_included`,
         `order_dictionaries` and `last_synced_at` (without rewriting the child tables — use console.bookings.resync for
         that). Card numbers in `formOfPayments` are masked by Amadeus; Velexis never stores them. Booking without
-        Amadeus order → `409 BOOKING_NOT_MODIFIABLE`; Amadeus 404 → `404 NOT_FOUND` with `error.supplier`.
+        Amadeus order → `409 BOOKING_NOT_MODIFIABLE`; Amadeus 404 → `404 NOT_FOUND` with `error.supplier`. A booking
+        of a source Velexis supplies → `409 BOOKING_NOT_MODIFIABLE` with `details.reason` `not_supported`, before any
+        supplier call (OBE-152): its verbatim order is never answered.
 
 
         Audited (`staff_actions` `order.retrieve`) and logged (`supplier_requests`). Permission `bookings:read` for
@@ -34470,13 +34472,14 @@ components:
           items:
             $ref: '#/components/schemas/Warning'
           description: >-
-            Amadeus warnings of the search call. Customer scope gets none when a source Velexis supplies took part
-            in the search.
+            Amadeus warnings of the search call. There are none when a source Velexis supplies took part in the
+            search, in customer and console scope (console scope since OBE-152).
         diagnostics:
           $ref: '#/components/schemas/FlightSearchDiagnostics'
           description: >-
             Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): supplier call details.
-            Never returned to publishable or plain secret-key calls.
+            Never returned to publishable or plain secret-key calls, and absent when a source Velexis supplies took
+            part in the search (OBE-152).
         retryAfterSeconds:
           type:
             - integer
@@ -34981,7 +34984,7 @@ components:
           $ref: '#/components/schemas/AmadeusDictionaries'
           description: >-
             Verbatim Amadeus dictionaries — console scope only (staff token, or secret key with `X-Velexis-Scope:
-            console`).
+            console`). Never answered for a source Velexis supplies (OBE-152).
     DictionaryLocation:
       type: object
       description: Airport or city.
@@ -35039,7 +35042,8 @@ components:
         + markup + service fees). In customer scope — publishable keys and secret keys, with or without a customer token
         — `amadeus.price` / `amadeus.travelerPricings[].price` carry selling amounts and netPrice / markup are absent,
         so the object is safe to hand to client components; console scope (staff token, or secret key with
-        `X-Velexis-Scope: console`) receives the verbatim supplier offer plus netPrice and markup.
+        `X-Velexis-Scope: console`) receives the verbatim supplier offer plus netPrice and markup. An offer of a source
+        Velexis supplies has no verbatim supplier offer in either scope (OBE-152).
       required:
         - id
         - searchId
@@ -35158,8 +35162,9 @@ components:
         netPrice:
           $ref: '#/components/schemas/Money'
           description: >-
-            Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): Amadeus grand total before
-            markup and Velexis fees. Never returned to publishable or plain secret-key calls.
+            Console scope only (staff token, or secret key with `X-Velexis-Scope: console`). The OTA's cost price,
+            before its own markup and fees; for a Velexis source it is the price that Velexis sets for the OTA and does
+            not report the supplier's net price. Never returned to publishable or plain secret-key calls.
         markup:
           $ref: '#/components/schemas/OfferMarkup'
           description: >-
@@ -35173,8 +35178,9 @@ components:
           description: >-
             The Amadeus flight offer (full view). Selling amounts in customer scope (publishable and plain secret-key
             calls), verbatim in console scope (staff token, or secret key with `X-Velexis-Scope: console`). Optional:
-            an offer can come without it, so do not rely on it. In customer scope an offer of a source Velexis supplies
-            has none; an offer of the OTA's own supplier account has it as before.
+            an offer can come without it, so do not rely on it. An offer of a source Velexis supplies has none, in
+            customer and console scope (console scope since OBE-152); an offer of the OTA's own supplier account has it
+            as before.
         createdAt:
           type: string
           format: date-time
@@ -36048,7 +36054,8 @@ components:
           items:
             $ref: '#/components/schemas/Warning'
           description: >-
-            Amadeus warnings. Customer scope gets none when the base offer is of a source Velexis supplies.
+            Amadeus warnings. There are none when the base offer is of a source Velexis supplies, in customer and
+            console scope (console scope since OBE-152).
         createdAt:
           type: string
           format: date-time
@@ -36824,8 +36831,9 @@ components:
         netPrice:
           $ref: '#/components/schemas/Money'
           description: >-
-            Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): Amadeus grand total. Never
-            returned to publishable or plain secret-key calls.
+            Console scope only (staff token, or secret key with `X-Velexis-Scope: console`). The OTA's cost price,
+            before its own markup and fees; for a Velexis source it is the price that Velexis sets for the OTA and does
+            not report the supplier's net price. Never returned to publishable or plain secret-key calls.
         markup:
           $ref: '#/components/schemas/OfferMarkup'
           description: >-
@@ -36839,15 +36847,16 @@ components:
           items:
             $ref: '#/components/schemas/Warning'
           description: >-
-            Amadeus warnings (e.g. price changed, fare rules unavailable). Customer scope gets none for a priced offer
-            of a source Velexis supplies, here and in its `fareRules` and `ancillaryCatalogue`.
+            Amadeus warnings (e.g. price changed, fare rules unavailable). A priced offer of a source Velexis supplies
+            has none of the supplier's warnings, here and in its `fareRules` and `ancillaryCatalogue`, in customer and
+            console scope (console scope since OBE-152).
         amadeus:
           $ref: '#/components/schemas/PricedOfferAmadeus'
           description: >-
             Amadeus pricing request query, response data and included maps (selling amounts in customer scope, verbatim
             in console scope: staff token, or secret key with `X-Velexis-Scope: console`). Optional: a priced offer can
-            come without it, so do not rely on it. In customer scope a priced offer of a source Velexis supplies has
-            none; one of the OTA's own supplier account has it as before.
+            come without it, so do not rely on it. A priced offer of a source Velexis supplies has none, in customer
+            and console scope (console scope since OBE-152); one of the OTA's own supplier account has it as before.
         createdAt:
           type: string
           format: date-time
@@ -37215,7 +37224,8 @@ components:
           items:
             $ref: '#/components/schemas/Warning'
           description: >-
-            Amadeus warnings. Customer scope gets none for a priced offer of a source Velexis supplies.
+            Amadeus warnings. A priced offer of a source Velexis supplies has none, in customer and console scope
+            (console scope since OBE-152).
     AncillaryTraveler:
       type: object
       description: Traveller of the priced offer.
@@ -37357,7 +37367,10 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Money'
             - type: 'null'
-          description: 'Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): Amadeus price.'
+          description: >-
+            Console scope only (staff token, or secret key with `X-Velexis-Scope: console`). The OTA's cost price,
+            before its own markup and fees; for a Velexis source it is the price that Velexis sets for the OTA and does
+            not report the supplier's net price.
         amadeus:
           $ref: '#/components/schemas/AncillaryAmadeusMapping'
           description: Exact Amadeus additionalServices item and included entry this option maps to.
@@ -37463,7 +37476,8 @@ components:
           items:
             $ref: '#/components/schemas/Warning'
           description: >-
-            Amadeus warnings. Customer scope gets none for a priced offer of a source Velexis supplies.
+            Amadeus warnings. A priced offer of a source Velexis supplies has none, in customer and console scope
+            (console scope since OBE-152).
     FareRuleSummary:
       type: object
       description: Refund/change conditions at a glance (most restrictive over all offers and travellers).
@@ -39467,8 +39481,8 @@ components:
             `travelers[].discountEligibility[].cardNumber` / `certificateNumber` masked to the last 4 characters;
             redacted form of payment; office/queue/commission data and staff remarks removed). Null while the booking is
             pending without an Amadeus order. It can also be missing, or stay null after pending, so do not rely on it.
-            In customer scope it is null for a booking of a source Velexis supplies; a booking of the OTA's own supplier
-            account has it as before.
+            It is null for a booking of a source Velexis supplies, in customer and console scope (console scope since
+            OBE-152); a booking of the OTA's own supplier account has it as before.
         metadata:
           type: object
           additionalProperties:
@@ -39479,8 +39493,9 @@ components:
           items:
             $ref: '#/components/schemas/Warning'
           description: >-
-            Amadeus warnings of the last call. In customer scope a booking of a source Velexis supplies has none of the
-            supplier's warnings; Velexis's own (such as an order the airline no longer returns) stay.
+            Amadeus warnings of the last call. A booking of a source Velexis supplies has none of the supplier's
+            warnings, in customer and console scope (console scope since OBE-152); Velexis's own (such as an order the
+            airline no longer returns) stay.
         version:
           type: integer
           minimum: 1
@@ -41957,7 +41972,9 @@ components:
           type:
             - string
             - 'null'
-          description: Amadeus flight-order id.
+          description: >-
+            Amadeus flight-order id. In console.bookings.list it is null for a booking of a source Velexis supplies
+            (OBE-152); a booking of the OTA's own supplier account has it as before.
         customer:
           anyOf:
             - $ref: '#/components/schemas/ConsoleCustomerRef'
@@ -42020,7 +42037,9 @@ components:
           description: Selling total.
         net:
           $ref: '#/components/schemas/Money'
-          description: Net cost (Amadeus grandTotal incl. booked services).
+          description: >-
+            Net cost, booked services included. The OTA's cost price, before its own markup and fees; for a Velexis
+            source it is the price that Velexis sets for the OTA and does not report the supplier's net price.
         markup:
           $ref: '#/components/schemas/Money'
           description: Markup included in the selling total.
@@ -42097,7 +42116,8 @@ components:
       description: >-
         A booking in console scope: every field of the customer `Booking` (amounts are selling amounts; `remarks`
         contains every remark incl. staff CONFIDENTIAL/BACKOFFICE ones; `amadeus.order` is the verbatim supplier order
-        with net amounts and card data redacted) plus the console-only `ConsoleBookingDetails`. The inherited
+        with net amounts and card data redacted, and `amadeus` is null for a booking of a source Velexis supplies)
+        plus the console-only `ConsoleBookingDetails`. The inherited
         `syncStatus` and `supplierSync.status` describe the same state in the ConsoleBookingSyncStatus vocabulary (see
         there for the two values `Booking.syncStatus` maps).
       allOf:
@@ -42141,17 +42161,19 @@ components:
           type:
             - string
             - 'null'
-          description: Amadeus flight-order id (bookings.amadeus_order_id); null for failed bookings.
+          description: >-
+            Amadeus flight-order id (bookings.amadeus_order_id); null for failed bookings, and for a booking of a
+            source Velexis supplies (OBE-152).
         queuingOfficeId:
           type:
             - string
             - 'null'
-          description: queuingOfficeId of the order.
+          description: queuingOfficeId of the order; null for a booking of a source Velexis supplies (OBE-152).
         ownerOfficeId:
           type:
             - string
             - 'null'
-          description: ownerOfficeId of the order.
+          description: ownerOfficeId of the order; null for a booking of a source Velexis supplies (OBE-152).
         createdByStaffId:
           type:
             - string
@@ -42198,7 +42220,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AmadeusAutomatedProcess'
-          description: Amadeus automatedProcess entries (queue placement).
+          description: >-
+            Amadeus automatedProcess entries (queue placement). Empty for a booking of a source Velexis supplies
+            (OBE-152): an entry names an office.
         formOfPayments:
           type: array
           items:
@@ -42231,7 +42255,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ConsoleSupplierRequest'
-          description: Last 20 Amadeus calls for this booking (no bodies; use console.supplierRequests.list with includeBodies).
+          description: >-
+            Last 20 Amadeus calls for this booking (no bodies; use console.supplierRequests.list with includeBodies).
+            Empty for a booking of a source Velexis supplies (OBE-152).
         recentStaffActions:
           type: array
           items:
@@ -42315,19 +42341,22 @@ components:
           description: Currency of every amount.
         net:
           $ref: '#/components/schemas/Money'
-          description: 'Net cost: Amadeus price.grandTotal incl. booked services.'
+          description: >-
+            Net cost, booked services included. The OTA's cost price, before its own markup and fees; for a Velexis
+            source it is the price that Velexis sets for the OTA and does not report the supplier's net price.
+            `netBase`, `netTaxes`, `netFees` and `netServices` are the parts of that cost price.
         netBase:
           $ref: '#/components/schemas/Money'
-          description: Amadeus base fares.
+          description: Base fares, a part of the cost price `net`.
         netTaxes:
           $ref: '#/components/schemas/Money'
-          description: Amadeus taxes.
+          description: Taxes, a part of the cost price `net`.
         netFees:
           $ref: '#/components/schemas/Money'
-          description: Amadeus fees (SUPPLIER, TICKETING, FORM_OF_PAYMENT).
+          description: Fees (for Amadeus SUPPLIER, TICKETING, FORM_OF_PAYMENT), a part of the cost price `net`.
         netServices:
           $ref: '#/components/schemas/Money'
-          description: Amadeus additionalServices (bags, seats, services).
+          description: Booked services (bags, seats, services), a part of the cost price `net`.
         markup:
           $ref: '#/components/schemas/Money'
           description: Markup folded into the selling base fares.
@@ -42427,7 +42456,7 @@ components:
             - string
             - 'null'
           pattern: ^sreq_[0-9A-Za-z]{16,40}$
-          description: Amadeus call of the last attempt.
+          description: Amadeus call of the last attempt; null for a booking of a source Velexis supplies (OBE-152).
         nextScheduledSyncAt:
           type:
             - string
@@ -42543,7 +42572,9 @@ components:
           type:
             - string
             - 'null'
-          description: Display name.
+          description: >-
+            Display name. For the actor type `supplier` it is `Supplier` for a booking of a source Velexis supplies
+            (OBE-152), and `Amadeus` for one of the OTA's own supplier account.
         email:
           type:
             - string
@@ -43172,7 +43203,7 @@ components:
           type:
             - string
             - 'null'
-          description: Amadeus call behind it.
+          description: Amadeus call behind it; null for a booking of a source Velexis supplies (OBE-152).
         data:
           type: object
           additionalProperties: true
@@ -43418,7 +43449,9 @@ components:
           description: console.bookings.resync.
         canRetrieve:
           type: boolean
-          description: console.bookings.retrieve.
+          description: >-
+            console.bookings.retrieve. False with the reason `not_supported` for a booking of a source Velexis supplies,
+            whose verbatim order is never answered (OBE-152).
         canAddNote:
           type: boolean
           description: console.bookings.addNote.

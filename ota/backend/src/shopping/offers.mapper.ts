@@ -25,6 +25,10 @@
 //   helper tells it through the context's `supply` (velexis-supply.ts, asked after the tenant transaction); console
 //   scope keeps it (OBE-152's). A search's criteria echo names no supplier request when such a source took part
 //   (`searchCriteriaOf` without the request), in both scopes.
+//   2026-12-10 (OBE-152; ADR-0030 item 17 and Annex A rules 1.1 and 3.2, multi-supplier plan §4.7, plan key OS-07):
+//   console scope leaves `amadeus` out for such an offer too, so no scope answers its verbatim payload. `netPrice` is
+//   the row's net total, the OTA's cost price: until Velexis's price rules exist (OBE-192) the price Velexis sets equals
+//   the supplier's net, so the stored net total is that cost price. An offer of an OTA's own source answers as before.
 import type { components } from "@velexis/api-types";
 import {
   Money,
@@ -925,7 +929,7 @@ export interface OfferMappingContext {
   readonly names: DisplayNames;
   /** Airport → city (Amadeus dictionaries), for the trip type. */
   readonly cityOf: (code: string) => string | null;
-  /** Whether a row's source is one Velexis supplies (OBE-150): its customer answer has no `amadeus` member. */
+  /** Whether a row's source is one Velexis supplies (OBE-150): no answer of it has an `amadeus` member (OBE-152). */
   readonly supply: VelexisSupply;
 }
 
@@ -970,14 +974,16 @@ export function toFlightOffer(row: StoredOffer, context: OfferMappingContext): F
   };
   if (full) {
     result.travelerPricings = offer.travelerPricings.flatMap(travelerPricingOf);
-    // OBE-150: customer scope leaves the member out for a source Velexis supplies; console scope keeps it (OBE-152).
-    if (context.scope === "console") {
-      result.amadeus = row.payload as AmadeusFlightOffer;
-    } else if (!context.supply.isVelexis(row)) {
-      result.amadeus = sellingAmadeusOffer(row.payload, offer, row.markupAmount, context.minorUnits);
+    // OBE-150 and OBE-152: no scope answers the supplier's payload for a source Velexis supplies.
+    if (!context.supply.isVelexis(row)) {
+      result.amadeus =
+        context.scope === "console"
+          ? (row.payload as AmadeusFlightOffer)
+          : sellingAmadeusOffer(row.payload, offer, row.markupAmount, context.minorUnits);
     }
   }
   if (context.scope === "console") {
+    // OBE-152: the OTA's cost price (ADR-0030 Annex A rule 3.2), the stored net total (see the file header).
     result.netPrice = money(row.netTotal, row.currency, context.minorUnits);
     result.markup = {
       amount: money(row.markupAmount, row.currency, context.minorUnits),

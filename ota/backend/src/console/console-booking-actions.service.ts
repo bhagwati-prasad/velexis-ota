@@ -175,7 +175,18 @@
 // answer told from the other unknown outcomes by its call record and its `TICKETING_FAILED` (OBE-137's review: an
 // unknown outcome with a call record and any other error is read back), the accepted request's record and answer, the
 // refusal of an accepted booking with `ticketing_in_progress`, and `issueResyncAnswerOf` with the read's `not_found`.
-import { Injectable } from "@nestjs/common";
+//
+// Console scope for a source Velexis supplies (2026-12-10, OBE-152; plan key OS-07, ADR-0030 item 18 and Annex A rule
+// 1.3): `retrieve` answers the supplier's verbatim order, which such a booking never shows, so it refuses the booking
+// with `409 BOOKING_NOT_MODIFIABLE` and `details.reason not_supported` (the neutral reason of canRetrieve, OBE-156),
+// after the refusals of before (`requireOrder` for a booking without an order, `requireSource` for a missing
+// capability) and before any supplier call. OBE-148's helper tells the source after the tenant transaction (record-
+// locators.ts `velexisSourceOf`, through the platform cache, a property so the constructor stays as it is); nothing is
+// read at the source, logged or audited as a retrieve. `resync` passes none of the refresh's warnings (the supplier's)
+// on for such a booking, as console.bookings.get drops them (rule 1.1; OBE-152's review). Proposed (lead), made after
+// the owner's go for wave 83 and named in the wave's report, where the owner may change it: the reason `not_supported`,
+// the message, the order of the refusals, and the property.
+import { Inject, Injectable } from "@nestjs/common";
 import type { components, operations } from "@velexis/api-types";
 import type { Insertable, TenantDatabase, Updateable } from "@velexis/db";
 import { AppError, isAppError, type FieldError, type OtaErrorCode } from "@velexis/errors";
@@ -192,6 +203,7 @@ import type {
 } from "../supply/interface";
 import { pendingBookingOf, replayedTimeout } from "../bookings/booking-orchestrator.service";
 import { VELEXIS_REMARK_PREFIX, velexisRemarkText } from "../bookings/booking-reference";
+import { velexisSourceOf } from "../bookings/record-locators";
 import {
   bookingEtagOf,
   consoleDictionariesOf,
@@ -253,6 +265,7 @@ import { ifMatchSatisfied } from "../checkout/checkout.mapper";
 import { StaffContext } from "../common/auth/staff.guard";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";
+import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import {
@@ -1230,6 +1243,12 @@ export class ConsoleBookingActionsService {
     private readonly cancellations: CancellationService,
   ) {}
 
+  /**
+   * The registry reads of OBE-148's helper (OBE-152): whether the booking's source is one Velexis supplies. A property,
+   * not a constructor parameter, so the constructor and the tests that build the service argument by argument stay.
+   */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
   // ---- console.bookings.retrieve -----------------------------------------------------------------------------------
 
   /** The verbatim Amadeus order of a booking (see the file header). */
@@ -1242,8 +1261,10 @@ export class ConsoleBookingActionsService {
       const booking = await this.bookingOfEnvironment(trx, tenant, bookingId);
       const orderId = this.requireOrder(booking);
       this.requireSource("retrieve", booking);
-      return { orderId, source: orderSourceOf(booking), version: booking.version };
+      return { orderId, booking, source: orderSourceOf(booking), version: booking.version };
     });
+    // OBE-152: a source Velexis supplies never shows its verbatim order (see the file header), told after the transaction.
+    await this.requireOwnSource(tenant, claim.booking);
     // Read order through the engine with the source's answer as it came (OBE-137), no transaction open.
     const answer = await this.readOrder(
       tenant,
@@ -1878,7 +1899,7 @@ export class ConsoleBookingActionsService {
   /** The booking synchronised with its Amadeus order (see the file header). */
   async resync(bookingId: string, body: ConsoleResyncRequest): Promise<ConsoleBookingResyncResult> {
     const tenant = this.tenants.require();
-    await this.tx.run(async (trx) => {
+    const claimed = await this.tx.run(async (trx) => {
       const booking = await this.bookingOfEnvironment(trx, tenant, bookingId);
       this.requireOrder(booking);
       if (booking.status === "cancelled") {
@@ -1888,6 +1909,7 @@ export class ConsoleBookingActionsService {
         });
       }
       this.requireSource("resync", booking);
+      return booking;
     });
     const before = await this.consoleBookings.get(bookingId, { refresh: false });
     const outcome = await this.sync.refresh({ id: tenant.tenantId, key: tenant.key }, bookingId, {
@@ -1923,7 +1945,12 @@ export class ConsoleBookingActionsService {
       ),
     );
     const synced = await this.consoleBookings.get(bookingId, { refresh: false });
-    const warnings = outcome.kind === "refreshed" ? outcome.warnings : [];
+    // OBE-152: the refresh's warnings are the supplier's, never passed on for a source Velexis supplies (told after the
+    // transactions, as console.bookings.get drops them).
+    const warnings =
+      outcome.kind === "refreshed" && !(await velexisSourceOf(this.platform, tenant.tenantId, claimed))
+        ? outcome.warnings
+        : [];
     const after: ConsoleBooking =
       outcome.kind === "refreshed"
         ? {
@@ -2798,6 +2825,19 @@ export class ConsoleBookingActionsService {
       });
     }
     return orderId;
+  }
+
+  /**
+   * `409 BOOKING_NOT_MODIFIABLE` (`details.reason not_supported`) for a booking of a source Velexis supplies (OBE-152),
+   * whose verbatim order console scope never shows; OBE-148's helper, asked outside any transaction.
+   */
+  private async requireOwnSource(tenant: RequestTenant, booking: BookingRow): Promise<void> {
+    if (await velexisSourceOf(this.platform, tenant.tenantId, booking)) {
+      throw new AppError("BOOKING_NOT_MODIFIABLE", {
+        message: "The booking's supplier does not offer this operation.",
+        details: { reason: "not_supported" },
+      });
+    }
   }
 
   /** `412 PRECONDITION_FAILED` unless `ifMatch` names the booking's version. */

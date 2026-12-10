@@ -888,8 +888,34 @@ describe("the priced offer answer", () => {
       expect(answer.ancillaryCatalogue?.warnings).toEqual([warning]);
     });
 
-    it("keeps the member and the warnings in console scope, which is OBE-152's [OBE-150]", () => {
+    // OBE-152 (ruling T, class 2): this case was "keeps the member and the warnings in console scope, which is
+    // OBE-152's"; since OBE-152 console scope answers neither for a source Velexis supplies.
+    it("answers no amadeus member and no supplier warning in console scope either, since OBE-152 [OBE-152 AC1]", () => {
       const answer = toPricedOffer(priced, { ...context, scope: "console", velexisSource: true });
+
+      expect(answer).not.toHaveProperty("amadeus");
+      expect(answer.warnings).toEqual([]);
+      expect(answer.fareRules?.warnings).toEqual([]);
+      expect(answer.ancillaryCatalogue?.warnings).toEqual([]);
+    });
+
+    it("[OBE-152 AC2] answers netPrice and the options' netPrice in console scope, the stored net amounts", () => {
+      const velexis = toPricedOffer(priced, { ...context, scope: "console", velexisSource: true });
+      const own = toPricedOffer(priced, { ...context, scope: "console", velexisSource: false });
+
+      expect(velexis.netPrice).toEqual({ amount: priced.netTotal, currency: priced.currency });
+      expect(velexis.netPrice).toEqual(own.netPrice);
+      expect(velexis.markup).toEqual(own.markup);
+      const options = velexis.ancillaryCatalogue?.checkedBags ?? [];
+      expect(options.length).toBeGreaterThan(0);
+      expect(options.map((option) => option.netPrice)).toEqual(
+        (own.ancillaryCatalogue?.checkedBags ?? []).map((option) => option.netPrice),
+      );
+      expect(options.every((option) => option.netPrice !== undefined && option.netPrice !== null)).toBe(true);
+    });
+
+    it("[OBE-152 AC3] answers an own source in console scope as before: the verbatim member and the warnings", () => {
+      const answer = toPricedOffer(priced, { ...context, scope: "console", velexisSource: false });
 
       expect(answer.amadeus?.data.flightOffers).toEqual([payload]);
       expect(answer.warnings).toHaveLength(1);

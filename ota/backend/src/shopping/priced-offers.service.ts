@@ -734,19 +734,19 @@ export class PricedOffersService {
       { scope, view: scope, operation: "flights.getAncillaries" },
       (trx) => this.readable(trx, pricedOfferId, scope, this.clock.now()),
     );
-    return await this.withoutSupplierWarnings(scope, row, catalogue);
+    return await this.withoutSupplierWarnings(row, catalogue);
   }
 
   /**
-   * OBE-150: the answer without the supplier's warnings in customer scope when the priced offer's source is one Velexis
-   * supplies, as OBE-148's helper tells it after the tenant transaction (no look-up when there is no warning).
+   * OBE-150 and OBE-152: the answer without the supplier's warnings, in customer and console scope, when the priced
+   * offer's source is one Velexis supplies, as OBE-148's helper tells it after the tenant transaction (no look-up when
+   * there is no warning).
    */
   private async withoutSupplierWarnings<T extends { readonly warnings?: readonly unknown[] | undefined }>(
-    scope: OfferScope,
     row: PricedOfferRow,
     answer: T,
   ): Promise<T> {
-    if (scope !== "customer" || (answer.warnings ?? []).length === 0) {
+    if ((answer.warnings ?? []).length === 0) {
       return answer;
     }
     const supply = await this.searches.supplyOf([row]);
@@ -840,7 +840,7 @@ export class PricedOffersService {
         : { kind: "ready" as const, row, rules: fareRuleSetOf(row.id, row.currency, source) };
     });
     if (first.kind === "ready") {
-      return await this.withoutSupplierWarnings(scope, first.row, first.rules);
+      return await this.withoutSupplierWarnings(first.row, first.rules);
     }
     // The answer as the priced offer's source read it (OBE-120: through the engine).
     const answer = await this.reload(first.row, first.priced.offerRows, "flights.getFareRules", {
@@ -865,7 +865,7 @@ export class PricedOffersService {
       const stored = await this.storedLoad(trx, first.row, "fareRules", load, now);
       return fareRuleSetOf(first.row.id, first.row.currency, fareRulesFromLoad(first.priced.parts, stored));
     });
-    return await this.withoutSupplierWarnings(scope, first.row, rules);
+    return await this.withoutSupplierWarnings(first.row, rules);
   }
 
   // ---- For checkout.setAncillaries (OBE-037) -------------------------------------------------------------------------

@@ -172,7 +172,11 @@ airline") and the **Booking actions** bar (Issue tickets, Cancel the booking, Re
 each shown only with the permission and when `consoleActions` allow it. Since OBE-156 an action the booking's source
 cannot do is refused with the neutral reason `not_supported` (where `no_amadeus_order` was answered before), and a
 booking of a source Velexis supplies never shows `no_amadeus_order`; the page has no text of its own for
-`not_supported` yet (a follow-up, outside OBE-156).
+`not_supported` yet (a follow-up, outside OBE-156). Since OBE-152 the backend answers no order id, office, call-log
+id, raw order or supplier warning for a booking of a source Velexis supplies, in the booking page and the booking a
+resync answers (the supplier's events name the actor "Supplier", **Recent supplier calls** is empty), and
+`canRetrieve` is false with `not_supported`: the raw order cannot be read for such a booking. A customer's recent
+bookings still show the supplier order id (an open question, OBE-154's console files).
 
 **Neutral words** (OAD-025): every text of the page, its dialogs and its messages says "the supplier" ("Sync from the
 supplier", "Supplier order id", "Recent supplier calls", "The supplier did not answer. Resync before retrying."), for an

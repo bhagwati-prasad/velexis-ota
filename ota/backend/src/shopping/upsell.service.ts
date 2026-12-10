@@ -893,9 +893,9 @@ export class UpsellService {
           ),
           cached: options.cached,
           dictionaries: nameSet.dictionaries,
-          // OBE-150: the supplier's warnings are not passed on in customer scope for a base offer of a source Velexis
-          // supplies (the upsell goes to the base offer's source, OBE-121).
-          warnings: options.scope === "customer" && supply.isVelexis(base) ? [] : warningsOf(upsell.warnings),
+          // OBE-150 and OBE-152: the supplier's warnings are not passed on, in customer and console scope, for a base
+          // offer of a source Velexis supplies (the upsell goes to the base offer's source, OBE-121).
+          warnings: supply.isVelexis(base) ? [] : warningsOf(upsell.warnings),
           createdAt: upsell.createdAt.toISOString(),
           expiresAt: upsell.expiresAt.toISOString(),
         };

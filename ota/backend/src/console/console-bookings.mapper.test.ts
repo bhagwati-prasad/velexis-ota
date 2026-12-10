@@ -26,6 +26,14 @@
 // `not_supported` there (the two expectations of OBE-137 changed, ruling T class 2), while `consoleSourceRefusalOf`
 // keeps `no_amadeus_order` for the operations; for a booking of a source Velexis supplies no reason is
 // `no_amadeus_order`.
+//
+// Console scope for both kinds of source (OBE-152; ADR-0030 Annex A rules 1.1, 1.3 and 3.2): for a booking of a source
+// Velexis supplies the list's and the detail's order id, the offices, the sync block's and the events' call-log ids are
+// `null`, the supplier's calls and the queue placements empty, the wrapped order `null` and the fare rules without the
+// supplier's verbatim rules, the supplier actor is "Supplier", and canRetrieve is false with `not_supported`; the net
+// amounts (the OTA's cost price) and the record locator are as for an own source, whose answers are as before. One
+// expectation of OBE-156 changed (ruling T, class 2): a Velexis booking with an order and a declaration is offered
+// everything but canRetrieve.
 import { describe, expect, it } from "vitest";
 import { buildCreatedOrderBody } from "../../test/builders/bookings";
 import { FAKE_CAPABILITIES, FAKE_SUPPLIER, FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
@@ -44,13 +52,22 @@ import {
   staffCancelRefusalOf,
   toConsoleBooking,
   toConsoleBookingSummary,
+  toConsoleEvent,
   toConsoleStaffAction,
+  toSupplierSync,
+  eventActorOf,
+  NEUTRAL_SUPPLIER_NAME,
   VELEXIS_SUPPORT_NAME,
   type ConsoleActionsInput,
   type ConsoleCancellationModeInput,
   type ConsoleDetailsInput,
 } from "./console-bookings.mapper";
-import type { ConsoleBookingDetailsRow, ConsoleBookingListRow } from "./console-bookings.repository";
+import type {
+  ConsoleBookingDetailsRow,
+  ConsoleBookingListRow,
+  ConsoleEventRow,
+  ConsoleSupplierRequestRow,
+} from "./console-bookings.repository";
 
 /** A source that serves every after-sales operation by API (OBE-136), as Amadeus does `cancel` and `void`. */
 const BY_API: ServicingCapability = Object.freeze({
@@ -768,7 +785,8 @@ describe("consoleActionsOf: the neutral reason not_supported (OBE-156)", () => {
     }
     const missing = consoleActionsOf(input({ velexisSource: true, capabilities: null }));
     expect(Object.values(missing.reasons)).not.toContain("no_amadeus_order");
-    // Its other reasons are as for any source, and a booking with an order and a declaration is offered everything.
+    // Its other reasons are as for any source, and a booking with an order and a declaration is offered everything
+    // but the verbatim order's retrieve (OBE-152, ruling T class 2: this expectation was `canRetrieve: true`).
     expect(consoleActionsOf(input({ velexisSource: true, status: "cancelled" })).reasons["canPatch"]).toBe(
       "cancelled",
     );
@@ -777,7 +795,8 @@ describe("consoleActionsOf: the neutral reason not_supported (OBE-156)", () => {
       canPatch: true,
       canCancel: true,
       canResync: true,
-      canRetrieve: true,
+      canRetrieve: false,
+      reasons: { canRetrieve: "not_supported" },
     });
   });
 
@@ -813,5 +832,276 @@ describe("consoleActionsOf: the neutral reason not_supported (OBE-156)", () => {
         now: new Date(),
       }),
     ).toBe("no_amadeus_order");
+  });
+});
+
+describe("console scope of a booking for both kinds of source [OBE-152]", () => {
+  const SUPPLY_ID = "sup_0123456789ABCDEF";
+  const ORDER_ID = "eJzTd9f3NjIJdgMADeQCtg";
+  const OFFICE = "NCE1A0950";
+  const CALL = "sreq_01JTEST00000000000000001";
+  const listRow: ConsoleBookingListRow = {
+    id: "bkg_01JTEST000000000000000152",
+    reference: "VX1K5Q2R",
+    status: "confirmed",
+    channel: "storefront",
+    environment: "test",
+    recordLocator: "QX8P4R",
+    supplier: AMADEUS_SUPPLIER,
+    supplierOrderRef: null,
+    amadeusOrderId: ORDER_ID,
+    customerId: null,
+    customerEmail: null,
+    customerFirstName: null,
+    customerLastName: null,
+    customerStatus: null,
+    leadTravelerName: "TESTA SAMPLE",
+    leadLastName: "SAMPLE",
+    travelersCount: 1,
+    tripType: "one_way",
+    originIata: "MAD",
+    destinationIata: "ORY",
+    firstDepartureLocal: "2030-01-10T07:15:00",
+    returnLocal: null,
+    validatingCarrier: "IB",
+    ticketingStatus: "pending",
+    ticketingDeadlineAt: null,
+    paymentStatus: "paid",
+    currency: "EUR",
+    totalAmount: "220.90",
+    netAmount: "200.00",
+    markupAmount: "20.90",
+    lastSyncedAt: null,
+    syncError: null,
+    hasScheduleChange: false,
+    tags: [],
+    createdByStaffId: null,
+    createdAt: new Date("2029-12-01T10:00:00Z"),
+    cancelledAt: null,
+    sortKey: null,
+    supplyId: SUPPLY_ID,
+  };
+  const supplierEvent: ConsoleEventRow = {
+    id: "evt_01JTEST00000000000000001",
+    type: "booking.synced",
+    actorType: "supplier",
+    actorId: null,
+    actorName: null,
+    statusFrom: "confirmed",
+    statusTo: "confirmed",
+    summary: "The order was read again.",
+    data: {},
+    visibleToCustomer: false,
+    supplierRequestId: CALL,
+    createdAt: new Date("2029-12-01T10:05:00Z"),
+  };
+  const call: ConsoleSupplierRequestRow = {
+    id: CALL,
+    environment: "test",
+    operation: "bookings.sync",
+    amadeusApi: "FlightOrderManagement",
+    amadeusOperationId: "getFlightOrder",
+    httpMethod: "GET",
+    path: `/v1/booking/flight-orders/${ORDER_ID}`,
+    officeId: OFFICE,
+    httpStatus: 200,
+    outcome: "succeeded",
+    errorCodes: [],
+    durationMs: 120,
+    correlationId: null,
+    requestId: "req_1",
+    bookingId: listRow.id,
+    searchId: null,
+    staffId: null,
+    redacted: true,
+    truncated: false,
+    createdAt: new Date("2029-12-01T10:05:00Z"),
+  };
+  const booking = {
+    id: listRow.id,
+    environment: "test",
+    status: "confirmed",
+    amadeusOrderId: ORDER_ID,
+    queuingOfficeId: OFFICE,
+    ownerOfficeId: OFFICE,
+    checkoutId: null,
+    pricedOfferId: null,
+    customerId: null,
+    contactEmail: "traveller@example.com",
+    issueRequested: false,
+    currency: "EUR",
+    pricingMode: "markup",
+    netAmount: "200.00",
+    netBaseAmount: "180.00",
+    netFeesAmount: "0.00",
+    taxesAmount: "20.00",
+    markupAmount: "20.90",
+    feesAmount: "0.00",
+    cardFeeAmount: "0.00",
+    totalAmount: "220.90",
+  } as unknown as BookingRow;
+  const details: ConsoleBookingDetailsRow = {
+    environment: "test",
+    createdByStaffId: null,
+    netServicesAmount: null,
+    markupRuleId: null,
+    markupRuleName: null,
+    ticketingAgreement: null,
+    automatedProcess: [{ code: "IMMEDIATE", queue: { number: "8", category: "0" }, officeId: OFFICE }],
+    formOfPayments: null,
+    commissions: null,
+    formOfIdentifications: null,
+    failureCode: null,
+    failureMessage: null,
+    tags: [],
+    paymentStatus: "paid",
+    customerEmail: null,
+    customerFirstName: null,
+    customerLastName: null,
+    customerStatus: null,
+    reconcileOutcome: null,
+  };
+  const snapshot = buildCreatedOrderBody()["data"] as { id: string };
+  const syncInput = {
+    status: "fresh" as const,
+    lastSyncedAt: null,
+    lastAttemptAt: null,
+    syncError: null,
+    lastSupplierRequestId: CALL,
+    nextScheduledSyncAt: null,
+    differences: [],
+  };
+  /** The detail's input for a source of the kind `velexisSource` tells (absent: an own source, as before). */
+  const detailsInput = (velexisSource?: boolean): ConsoleDetailsInput => ({
+    booking,
+    details,
+    minorUnits: 2,
+    supplierSync: toSupplierSync({ ...syncInput, ...(velexisSource === undefined ? {} : { velexisSource }) }),
+    events: [supplierEvent],
+    notes: [],
+    supplierRequests: [call],
+    staffActions: [],
+    consoleActions: {} as ConsoleDetailsInput["consoleActions"],
+    cancellationMode: null,
+    ...(velexisSource === undefined ? {} : { velexisSource }),
+  });
+  /** The customer-shaped base with the wrapped order and fare rules that carry the supplier's verbatim rules. */
+  const base = (): Booking =>
+    ({
+      id: booking.id,
+      amadeus: consoleOrderOf(snapshot, null, AMADEUS_SUPPLIER),
+      fareRules: {
+        bookingId: booking.id,
+        currency: "EUR",
+        available: true,
+        types: ["refunds"],
+        rules: [],
+        amadeus: [{ flightOfferId: "1", fareRules: { currency: "EUR", rules: [] } }],
+        loadedAt: "2029-12-01T10:00:00.000Z",
+      },
+      recordLocator: "QX8P4R",
+    }) as unknown as Booking;
+
+  it("[OBE-152 AC1] the list row of a Velexis source answers no order id; its locator and net amounts are as before", () => {
+    const velexis = toConsoleBookingSummary(listRow, 2, now, undefined, true);
+    const own = toConsoleBookingSummary(listRow, 2, now);
+
+    expect(velexis.amadeusOrderId).toBeNull();
+    expect({ ...velexis, amadeusOrderId: ORDER_ID }).toEqual(own);
+    expect(velexis.net).toEqual({ amount: "200.00", currency: "EUR" });
+    expect(velexis.recordLocator).toBe(listRow.recordLocator);
+  });
+
+  it("[OBE-152 AC3] the list row of an own source answers its order id as before", () => {
+    expect(toConsoleBookingSummary(listRow, 2, now, undefined, false).amadeusOrderId).toBe(ORDER_ID);
+  });
+
+  it("[OBE-152 AC1] the detail of a Velexis source has no order, office, call-log id, queue placement or verbatim rules", () => {
+    const answer = toConsoleBooking(base(), detailsInput(true));
+
+    expect(answer).toMatchObject({
+      amadeus: null,
+      amadeusOrderId: null,
+      queuingOfficeId: null,
+      ownerOfficeId: null,
+      automatedProcess: [],
+      recentSupplierRequests: [],
+      supplierSync: { lastSupplierRequestId: null },
+    });
+    expect(answer.fareRules).not.toHaveProperty("amadeus");
+    expect(answer.fareRules).toMatchObject({ bookingId: booking.id, available: true });
+    expect(answer.events).toEqual([
+      expect.objectContaining({
+        actor: { type: "supplier", id: null, name: NEUTRAL_SUPPLIER_NAME, email: null, role: null },
+        supplierRequestId: null,
+      }),
+    ]);
+    const text = JSON.stringify(answer);
+    for (const word of ["Amadeus", OFFICE, ORDER_ID, CALL]) {
+      expect([word, text.includes(word)]).toEqual([word, false]);
+    }
+    // The net amounts are the OTA's cost price, the stored amounts, as for an own source.
+    expect(answer.pricing).toEqual(toConsoleBooking(base(), detailsInput()).pricing);
+    expect(answer.recordLocator).toBe("QX8P4R");
+  });
+
+  it("[OBE-152 AC3] the detail of an own source keeps the order, the offices, the calls and the supplier's name", () => {
+    for (const answer of [
+      toConsoleBooking(base(), detailsInput()),
+      toConsoleBooking(base(), detailsInput(false)),
+    ]) {
+      expect(answer).toMatchObject({
+        amadeus: { flightOrderId: snapshot.id },
+        amadeusOrderId: ORDER_ID,
+        queuingOfficeId: OFFICE,
+        ownerOfficeId: OFFICE,
+        automatedProcess: [expect.objectContaining({ officeId: OFFICE })],
+        recentSupplierRequests: [expect.objectContaining({ id: CALL, officeId: OFFICE })],
+        supplierSync: { lastSupplierRequestId: CALL },
+        events: [
+          expect.objectContaining({
+            actor: expect.objectContaining({ name: "Amadeus" }),
+            supplierRequestId: CALL,
+          }),
+        ],
+      });
+      expect(answer.fareRules?.amadeus).toHaveLength(1);
+    }
+  });
+
+  it("[OBE-152 AC1] names the supplier actor neutrally and drops the call-log id for a Velexis source only", () => {
+    expect(eventActorOf(supplierEvent, true).name).toBe("Supplier");
+    expect(eventActorOf(supplierEvent).name).toBe("Amadeus");
+    expect(eventActorOf({ ...supplierEvent, actorType: "system" }, true).name).toBe("Velexis");
+    expect(toConsoleEvent(supplierEvent, true).supplierRequestId).toBeNull();
+    expect(toConsoleEvent(supplierEvent).supplierRequestId).toBe(CALL);
+    expect(toSupplierSync({ ...syncInput, velexisSource: true }).lastSupplierRequestId).toBeNull();
+    expect(toSupplierSync(syncInput).lastSupplierRequestId).toBe(CALL);
+  });
+
+  it("[OBE-152 AC1] shows no wrapped order for a Velexis source, and the order for an own source", () => {
+    expect(consoleOrderOf(snapshot, null, AMADEUS_SUPPLIER, true)).toBeNull();
+    expect(consoleOrderOf(snapshot, null, AMADEUS_SUPPLIER, false)).toMatchObject({
+      flightOrderId: snapshot.id,
+    });
+  });
+
+  it("[OBE-152 AC2] refuses canRetrieve with not_supported for a Velexis source, after the booking's own reasons", () => {
+    const velexis = consoleActionsOf(input({ velexisSource: true }));
+    expect([velexis.canRetrieve, velexis.reasons["canRetrieve"]]).toEqual([false, "not_supported"]);
+    // The other actions are as for an own source.
+    expect(velexis).toMatchObject({ canIssue: true, canPatch: true, canResync: true, canAddNote: true });
+    expect(consoleActionsOf(input({ velexisSource: true, status: "pending" })).reasons["canRetrieve"]).toBe(
+      "pending",
+    );
+    expect(consoleActionsOf(input({ velexisSource: true, can: () => false })).reasons["canRetrieve"]).toBe(
+      "no_permission",
+    );
+  });
+
+  it("[OBE-152 AC3] offers canRetrieve for an own source as before", () => {
+    for (const actions of [consoleActionsOf(input()), consoleActionsOf(input({ velexisSource: false }))]) {
+      expect([actions.canRetrieve, actions.reasons["canRetrieve"]]).toEqual([true, undefined]);
+    }
   });
 });

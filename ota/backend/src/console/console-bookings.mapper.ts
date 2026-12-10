@@ -59,6 +59,25 @@
 // OBE-156's Files); the list maps it (`listReasonOf`). Proposed (lead), made after the owner's go for wave 83 and named
 // in the wave's report, where the owner may change it: the member `velexisSource` (absent: an own source), the mapping
 // in the list only, and `not_supported` for a Velexis booking without a supplier order.
+//
+// Since OBE-152 (plan key OS-07; ADR-0030 items 17 and 18, Annex A rules 1.1, 1.3 and 3.2) console scope answers no
+// verbatim order and no supplier call detail for a booking of a source Velexis supplies (`velexisSource`, OBE-148's
+// helper as console-bookings.service.ts asks it after the transaction); an OTA's own source answers as before:
+//   - the list's and the detail's `amadeusOrderId`, the detail's `queuingOfficeId` and `ownerOfficeId`, the sync
+//     block's `lastSupplierRequestId` and each event's `supplierRequestId` are `null`; `recentSupplierRequests` and
+//     `automatedProcess` (whose entries name an office) are empty; the inherited `amadeus` (the wrapped order,
+//     `consoleOrderOf`) is `null` and the fare rules have no `amadeus` member;
+//   - an event whose actor is the supplier names it "Supplier", not "Amadeus" (`eventActorOf`);
+//   - `canRetrieve` is false with `not_supported`: console.bookings.retrieve answers the verbatim order, which such a
+//     booking never shows (console-booking-actions.service.ts refuses it with `409 BOOKING_NOT_MODIFIABLE`).
+//   The net amounts (`net`, `ConsoleBookingPricing`) are the OTA's cost price (rule 3.2): until Velexis's price rules
+//   exist (OBE-192) the price Velexis sets equals the supplier's net, so the stored amounts are answered as they are.
+//   The record locators and the offer ids of the inherited booking stay as they are (OBE-154's console files and
+//   OBE-217's neutral offer id in console scope are the owner's open question). The actor name "Supplier" is the
+//   block's proposal, accepted with the owner's go for wave 83. Proposed (lead), made after the owner's go for wave 83
+//   and named in the wave's report, where the owner may change it: the member and parameter `velexisSource` of each
+//   function, the events' call-log id, the empty `automatedProcess`, and the place of `not_supported` among
+//   canRetrieve's reasons (after the booking's own reasons and the capability).
 import { supplyMembersOf } from "../supply/registry/supply-label";
 import type { components } from "@velexis/api-types";
 import { redactPayload } from "@velexis/logger";
@@ -283,13 +302,16 @@ export interface ConsoleSummarySource {
 
 /**
  * A row of console.bookings.list. Without `source` the row's own main locator is answered, as before OBE-154; with it,
- * a Velexis source answers the airline's reference or `null` (record-locators.ts `summaryLocatorOf`).
+ * a Velexis source answers the airline's reference or `null` (record-locators.ts `summaryLocatorOf`). `velexisSource`
+ * (OBE-152): the booking's source is one Velexis supplies, so `amadeusOrderId` is `null`; it leaves the main locator as
+ * `source` decides it.
  */
 export function toConsoleBookingSummary(
   row: ConsoleBookingListRow,
   minorUnits: number,
   now: Date,
   source?: ConsoleSummarySource,
+  velexisSource = false,
 ): ConsoleBookingSummary {
   const customer = customerRefOf(row);
   return {
@@ -299,7 +321,7 @@ export function toConsoleBookingSummary(
     channel: row.channel as ConsoleBookingSummary["channel"],
     environment: row.environment as ConsoleBookingSummary["environment"],
     recordLocator: summaryLocatorOf(row, source?.velexisSource === true, source?.locators),
-    amadeusOrderId: row.amadeusOrderId,
+    amadeusOrderId: velexisSource ? null : row.amadeusOrderId,
     customer,
     isGuest: row.customerId === null,
     leadTravelerName: row.leadTravelerName ?? row.leadLastName,
@@ -397,13 +419,15 @@ export function toSupplierSync(input: {
   readonly nextScheduledSyncAt: Date | null;
   /** `bookings.sync_changes`. */
   readonly differences: unknown;
+  /** The booking's source is one Velexis supplies (OBE-152): no call-log id. Absent: an own source. */
+  readonly velexisSource?: boolean;
 }): ConsoleSupplierSync {
   return {
     status: input.status,
     lastSyncedAt: input.lastSyncedAt?.toISOString() ?? null,
     lastAttemptAt: input.lastAttemptAt?.toISOString() ?? null,
     lastError: input.syncError,
-    lastSupplierRequestId: input.lastSupplierRequestId,
+    lastSupplierRequestId: input.velexisSource === true ? null : input.lastSupplierRequestId,
     nextScheduledSyncAt: input.nextScheduledSyncAt?.toISOString() ?? null,
     differences: syncDifferencesOf(input.differences),
   };
@@ -476,15 +500,17 @@ export { maskedIdentifications };
  * every element kept, form of identification numbers cut; `null` without a snapshot that names an order. `supplier`
  * is the booking's (`bookings.supplier`): the snapshot reader of that supplier names the order (supply/readers
  * `orderSnapshotReaderOf`; OBE-134). A supplier without a reader is an internal error, never read with another reader,
- * and a snapshot that reader cannot read (another supplier's) shows no order.
+ * and a snapshot that reader cannot read (another supplier's) shows no order. A booking of a source Velexis supplies
+ * (`velexisSource`, OBE-152) shows none either: the order is the supplier's verbatim payload.
  */
 export function consoleOrderOf(
   snapshot: unknown,
   dictionaries: unknown,
   supplier: string,
+  velexisSource = false,
 ): BookingAmadeus | null {
   const reader = orderSnapshotReaderOf(supplier);
-  if (!isRecord(snapshot)) {
+  if (velexisSource || !isRecord(snapshot)) {
     return null;
   }
   const data = structuredClone(redactPayload(snapshot));
@@ -530,12 +556,22 @@ const EVENT_ACTORS: ReadonlySet<string> = new Set([
   "supplier",
 ]);
 
-/** Who caused an event, as far as the tenant tables tell. */
+/** The name of the actor `supplier` for a booking of a source Velexis supplies (OBE-152): it names no supplier. */
+export const NEUTRAL_SUPPLIER_NAME = "Supplier";
+
+/**
+ * Who caused an event, as far as the tenant tables tell. The supplier is "Amadeus" for an own source and "Supplier" for
+ * a booking of a source Velexis supplies (`velexisSource`, OBE-152).
+ */
 export function eventActorOf(
   row: Pick<ConsoleEventRow, "actorType" | "actorId" | "actorName">,
+  velexisSource = false,
 ): ConsoleActor {
   const type = (EVENT_ACTORS.has(row.actorType) ? row.actorType : "system") as ConsoleActor["type"];
-  const names: Partial<Record<ConsoleActor["type"], string>> = { system: "Velexis", supplier: "Amadeus" };
+  const names: Partial<Record<ConsoleActor["type"], string>> = {
+    system: "Velexis",
+    supplier: velexisSource ? NEUTRAL_SUPPLIER_NAME : "Amadeus",
+  };
   return {
     type,
     id: type === "guest" || type === "system" || type === "supplier" ? null : row.actorId,
@@ -545,17 +581,20 @@ export function eventActorOf(
   };
 }
 
-/** A booking event in console scope (its data through the shared redactor). */
-export function toConsoleEvent(row: ConsoleEventRow): ConsoleBookingEvent {
+/**
+ * A booking event in console scope (its data through the shared redactor). For a booking of a source Velexis supplies
+ * (`velexisSource`, OBE-152) the supplier is named "Supplier" and the call-log id is `null`.
+ */
+export function toConsoleEvent(row: ConsoleEventRow, velexisSource = false): ConsoleBookingEvent {
   return {
     id: row.id,
     type: row.type,
-    actor: eventActorOf(row),
+    actor: eventActorOf(row, velexisSource),
     summary: row.summary ?? row.type,
     statusFrom: row.statusFrom,
     statusTo: row.statusTo,
     visibleToCustomer: row.visibleToCustomer,
-    supplierRequestId: row.supplierRequestId,
+    supplierRequestId: velexisSource ? null : row.supplierRequestId,
     data: isRecord(row.data) ? (redactPayload(row.data) as JsonObject) : {},
     createdAt: row.createdAt.toISOString(),
   };
@@ -690,6 +729,7 @@ export interface ConsoleActionsInput extends SupplierOrderColumns {
   /**
    * The booking's source is one Velexis supplies (OBE-156; OBE-148's helper, shopping/velexis-supply.ts): no reason
    * names the supplier, so `no_amadeus_order` becomes `not_supported`. Absent: an own source (or one that cannot be told).
+   * Since OBE-152 canRetrieve is false with `not_supported` for it.
    */
   readonly velexisSource?: boolean;
 }
@@ -857,7 +897,12 @@ export function consoleActionsOf(input: ConsoleActionsInput): ConsoleBookingActi
       "bookings:write",
       withoutOrder() ?? source("resync") ?? (throttled ? "throttled" : undefined),
     ),
-    canRetrieve: decide("canRetrieve", "bookings:read", withoutOrder() ?? source("retrieve")),
+    // OBE-152: a source Velexis supplies never shows its verbatim order (console.bookings.retrieve refuses it).
+    canRetrieve: decide(
+      "canRetrieve",
+      "bookings:read",
+      withoutOrder() ?? source("retrieve") ?? (velexis ? "not_supported" : undefined),
+    ),
     canAddNote: decide("canAddNote", "bookings:write", undefined),
     // OBE-099: the staff who cancel bookings and release their payments close a review.
     canCloseReview: decide("canCloseReview", "bookings:cancel", reviewClosureRefusalOf(input)),
@@ -893,17 +938,37 @@ export interface ConsoleDetailsInput {
   readonly consoleActions: ConsoleBookingActions;
   /** What a cancellation would ask Amadeus for now (`consoleCancellationModeOf`). */
   readonly cancellationMode: ConsoleCancellationMode | null;
+  /**
+   * The booking's source is one Velexis supplies (OBE-152; OBE-148's helper, told after the transaction): no verbatim
+   * order, office id, order id or call detail (see the file header). Absent: an own source.
+   */
+  readonly velexisSource?: boolean;
+}
+
+/**
+ * What a booking of a source Velexis supplies shows in place of `base`'s supplier payloads (OBE-152): no wrapped order,
+ * and fare rules without the supplier's verbatim rules (`amadeus`).
+ */
+function withoutVerbatimOrderOf(base: Booking): Pick<Booking, "amadeus" | "fareRules"> {
+  if (base.fareRules === null || base.fareRules === undefined) {
+    return { amadeus: null };
+  }
+  const { amadeus: _amadeus, ...fareRules } = base.fareRules;
+  return { amadeus: null, fareRules };
 }
 
 /** The booking in console scope: the customer-shaped `base` (see the file header) and the console-only details. */
 export function toConsoleBooking(base: Booking, input: ConsoleDetailsInput): ConsoleBooking {
   const { booking, details } = input;
+  // OBE-152: a source Velexis supplies shows no verbatim order, office id, order id or call detail.
+  const velexis = input.velexisSource === true;
   return {
     ...base,
+    ...(velexis ? withoutVerbatimOrderOf(base) : {}),
     environment: booking.environment as ConsoleBooking["environment"],
-    amadeusOrderId: booking.amadeusOrderId,
-    queuingOfficeId: booking.queuingOfficeId,
-    ownerOfficeId: booking.ownerOfficeId,
+    amadeusOrderId: velexis ? null : booking.amadeusOrderId,
+    queuingOfficeId: velexis ? null : booking.queuingOfficeId,
+    ownerOfficeId: velexis ? null : booking.ownerOfficeId,
     createdByStaffId: details.createdByStaffId,
     checkoutId: booking.checkoutId,
     pricedOfferId: booking.pricedOfferId,
@@ -915,7 +980,9 @@ export function toConsoleBooking(base: Booking, input: ConsoleDetailsInput): Con
     ticketingAgreement: isRecord(details.ticketingAgreement)
       ? (details.ticketingAgreement as ConsoleBooking["ticketingAgreement"])
       : null,
-    automatedProcess: records(details.automatedProcess) as ConsoleBooking["automatedProcess"],
+    automatedProcess: velexis
+      ? []
+      : (records(details.automatedProcess) as ConsoleBooking["automatedProcess"]),
     formOfPayments: records(details.formOfPayments).flatMap((entry) => toConsoleFormOfPayment(entry) ?? []),
     commissions: records(details.commissions) as ConsoleBooking["commissions"],
     formOfIdentifications: maskedIdentifications(
@@ -923,8 +990,8 @@ export function toConsoleBooking(base: Booking, input: ConsoleDetailsInput): Con
     ) as ConsoleBooking["formOfIdentifications"],
     issueRequested: booking.issueRequested,
     notes: input.notes.map((row) => toConsoleNote(row, booking.id)),
-    events: input.events.map(toConsoleEvent),
-    recentSupplierRequests: input.supplierRequests.map(toConsoleSupplierRequest),
+    events: input.events.map((row) => toConsoleEvent(row, velexis)),
+    recentSupplierRequests: velexis ? [] : input.supplierRequests.map(toConsoleSupplierRequest),
     recentStaffActions: input.staffActions.map(toConsoleStaffAction),
     consoleActions: input.consoleActions,
     cancellationMode: input.cancellationMode,

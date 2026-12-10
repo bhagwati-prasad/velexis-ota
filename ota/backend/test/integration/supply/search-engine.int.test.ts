@@ -11,6 +11,9 @@
 // 2026-12-02 (OBE-191; ruling T): the API's engine also binds the carrier rules after the selection, at the post-action
 // points of Search and of Price; this file writes no rule, so every carrier is on and every assertion holds as before.
 // Only the first test's expected bindings change by design again.
+// 2026-12-10 (OBE-152; ruling T, class 1): console scope answers no verbatim offer for a source Velexis supplies, so
+// the test of the stored price, which reads the console answer's `amadeus` member to tie each offer to the supplier's
+// answer, runs on alpha's own connection (`withOwnConnection`), every assertion kept.
 //
 // The platform rows (the Velexis test Amadeus account, two tenants, alpha's connection, the API keys) are written in
 // one setup function, `writePlatformRows`: the account with X-075's builder (`insertAmadeusAccountRow` of
@@ -109,6 +112,11 @@ let alphaConsole: string;
 let betaSk: string;
 /** The current supply id of alpha's source, which the search stores on its rows since OBE-146. */
 let alphaSupplyId: string;
+/** Alpha's tenant id, its office, the Velexis account and the stub's credentials, for `withOwnConnection` (OBE-152). */
+let alphaId: string;
+let alphaOffice: string;
+let velexisAccountId: string;
+let stubCredentials: { readonly clientId: string; readonly clientSecret: string };
 
 /** Issues a secret test key of a tenant as the platform does. */
 async function issueKey(tenantId: string, scopes: readonly string[] = []): Promise<string> {
@@ -159,6 +167,10 @@ async function writePlatformRows(clientId: string, secret: string): Promise<void
       .execute();
   }
   const office = `NCE1A${randomBytes(2).toString("hex").toUpperCase()}`;
+  alphaId = tenantIds.alpha;
+  alphaOffice = office;
+  velexisAccountId = accountId;
+  stubCredentials = { clientId, clientSecret: secret };
   await setAmadeusConnection(
     { migrator, publisher: redis.client },
     { tenantId: tenantIds.alpha, source: "velexis", amadeusAccountId: accountId, officeIds: [office] },
@@ -240,6 +252,33 @@ async function latestSearchId(schema: "tenant_alpha" | "tenant_beta"): Promise<s
       .executeTakeFirstOrThrow(),
   );
   return row.id;
+}
+
+/**
+ * Runs `run` while alpha's Amadeus test connection is its own, on the stub's credentials, then puts it back on the
+ * Velexis account (OBE-152; ruling T, class 1: setup only, the request and its expected answer are as before). The rows
+ * go through X-075's helper, and the cache is emptied after each switch, as each test starts.
+ */
+async function withOwnConnection<T>(run: () => Promise<T>): Promise<T> {
+  const writer = { migrator, publisher: redis.client, keys };
+  await setAmadeusConnection(writer, {
+    tenantId: alphaId,
+    source: "tenant",
+    officeIds: [alphaOffice],
+    own: { baseUrl: stub.url, ...stubCredentials },
+  });
+  await redis.client.flushdb();
+  try {
+    return await run();
+  } finally {
+    await setAmadeusConnection(writer, {
+      tenantId: alphaId,
+      source: "velexis",
+      amadeusAccountId: velexisAccountId,
+      officeIds: [alphaOffice],
+    });
+    await redis.client.flushdb();
+  }
 }
 
 const flightOfferCalls = () =>
@@ -370,32 +409,34 @@ describe("flights.search through the engine [OBE-115]", () => {
     expect(rows.offers.map((offer) => offer.position)).toEqual([0, 1, 2, 3, 4]);
   });
 
-  it("stores the price the supplier answered: with no handler bound, the stored offer's net total and payload are the answer's", async () => {
-    const res = await search(
-      alphaConsole,
-      { ...SIMPLE, resultOptions: { view: "full", sort: "price", limit: 5 } },
-      { "X-Velexis-Scope": "console" },
-    );
-    expect(res.status).toBe(201);
-    const id = (res.body as { id: string }).id;
-    const rows = await stored("tenant_alpha", id);
-    const [call] = rows.calls;
-    const answered = (call?.response_body as { data: Array<{ id: string; price: { grandTotal: string } }> })
-      .data;
-    expect(rows.offers.map((offer) => [offer.amadeus_offer_id, offer.net_total])).toEqual(
-      answered.map((offer) => [offer.id, offer.price.grandTotal]),
-    );
-    expect(rows.offers.map((offer) => offer.payload)).toEqual(answered);
-    // Alpha's markup applies to that net price: the selling price is not the stored net price.
-    expect(rows.offers.every((offer) => offer.selling_total !== offer.net_total)).toBe(true);
-    // The console answer's net price of each offer is the stored one.
-    const offers = (res.body as { offers: Array<{ amadeus: { id: string }; netPrice: { amount: string } }> })
-      .offers;
-    const answeredPrice = new Map(answered.map((offer) => [offer.id, offer.price.grandTotal]));
-    for (const offer of offers) {
-      expect(offer.netPrice.amount).toBe(answeredPrice.get(offer.amadeus.id));
-    }
-  });
+  it("stores the price the supplier answered: with no handler bound, the stored offer's net total and payload are the answer's", () =>
+    withOwnConnection(async () => {
+      const res = await search(
+        alphaConsole,
+        { ...SIMPLE, resultOptions: { view: "full", sort: "price", limit: 5 } },
+        { "X-Velexis-Scope": "console" },
+      );
+      expect(res.status).toBe(201);
+      const id = (res.body as { id: string }).id;
+      const rows = await stored("tenant_alpha", id);
+      const [call] = rows.calls;
+      const answered = (call?.response_body as { data: Array<{ id: string; price: { grandTotal: string } }> })
+        .data;
+      expect(rows.offers.map((offer) => [offer.amadeus_offer_id, offer.net_total])).toEqual(
+        answered.map((offer) => [offer.id, offer.price.grandTotal]),
+      );
+      expect(rows.offers.map((offer) => offer.payload)).toEqual(answered);
+      // Alpha's markup applies to that net price: the selling price is not the stored net price.
+      expect(rows.offers.every((offer) => offer.selling_total !== offer.net_total)).toBe(true);
+      // The console answer's net price of each offer is the stored one.
+      const offers = (
+        res.body as { offers: Array<{ amadeus: { id: string }; netPrice: { amount: string } }> }
+      ).offers;
+      const answeredPrice = new Map(answered.map((offer) => [offer.id, offer.price.grandTotal]));
+      for (const offer of offers) {
+        expect(offer.netPrice.amount).toBe(answeredPrice.get(offer.amadeus.id));
+      }
+    }));
 
   it("empty: the source answered no offer, the search completes with none", async () => {
     const res = await search(alphaSk, { ...SIMPLE, destinationLocationCode: "ZZZ" });

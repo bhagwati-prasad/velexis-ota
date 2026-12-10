@@ -37,6 +37,16 @@
 // Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
 // the draft of `read` and the property.
 //
+// Since OBE-152 (plan key OS-07; the owner's answer of 2026-12-09 extends its Files to this file's list row, the
+// customer-shaped base, its allowed actions, its fare rules and the console's actions): console scope drops the
+// supplier's details of a booking of a source Velexis supplies, as console-bookings.mapper.ts says (its file header).
+// `list` answers a draft too, finished after the transaction, so each row knows its source (`amadeusOrderId` `null`);
+// `get` passes the source to the detail: no wrapped order, no verbatim fare rules, no office id, order id or call-log
+// id, no supplier warning of a refresh (Velexis's own, the order not found, stays, as in customer scope), and
+// canRetrieve false. The record locators are left as they are (OBE-154's console wiring is the owner's open question),
+// and so are the base's offer ids (OBE-217's neutral offer id in console scope, open too). Proposed (lead), made after
+// the owner's go for wave 83 and named in the wave's report, where the owner may change it: the draft of `list`.
+//
 // Neither read is audited (the document: "Read-only; not audited per call", "Viewing is not audited"): their handlers
 // do not opt in with `@AuditedRead`, so the console audit interceptor writes a row only for a refused or failed call
 // (OADR-0011 point 8 as decided on 2026-10-21; console/staff-actions.writer.ts).
@@ -198,7 +208,7 @@ export class ConsoleBookingsService {
     const after =
       query.cursor === undefined ? undefined : decodeConsoleCursor(query.cursor, fingerprint, sort);
     const now = this.clock.now();
-    return await this.tx.run(async (trx) => {
+    const draft = await this.tx.run(async (trx): Promise<SupplyDraft<ConsoleBookingPage>> => {
       const rows = await this.repository.list(trx, {
         ...filters,
         environment: tenant.environment,
@@ -214,17 +224,25 @@ export class ConsoleBookingsService {
         page.map((row) => row.currency),
       );
       return {
-        data: page.map((row) => toConsoleBookingSummary(row, units.get(row.currency) ?? 2, now)),
-        page: {
-          nextCursor:
-            rows.length > limit && last !== undefined
-              ? encodeConsoleCursor(fingerprint, last.sortKey, last.id)
-              : null,
-          limit,
-        },
-        totalCount: count > TOTAL_COUNT_LIMIT ? null : count,
+        rows: page,
+        finish: (supply) => ({
+          // OBE-152: a row of a source Velexis supplies answers no order id; its main locator is as before.
+          data: page.map((row) =>
+            toConsoleBookingSummary(row, units.get(row.currency) ?? 2, now, undefined, supply.isVelexis(row)),
+          ),
+          page: {
+            nextCursor:
+              rows.length > limit && last !== undefined
+                ? encodeConsoleCursor(fingerprint, last.sortKey, last.id)
+                : null,
+            limit,
+          },
+          totalCount: count > TOTAL_COUNT_LIMIT ? null : count,
+        }),
       };
     });
+    // OBE-152: the rows' sources, told by OBE-148's helper after the transaction.
+    return await finishDraft(this.platform, tenant, draft);
   }
 
   // ---- console.bookings.get ----------------------------------------------------------------------------------------
@@ -238,7 +256,9 @@ export class ConsoleBookingsService {
       throw new AppError("NOT_FOUND");
     }
     let refreshed: ConsoleBookingSyncStatus | undefined;
-    let warnings: readonly Warning[] = [];
+    // OBE-152: the refresh's warnings are the supplier's; ours (the order not found) stay for every source.
+    let supplierWarnings: readonly Warning[] = [];
+    let ownWarnings: readonly Warning[] = [];
     if (options.refresh) {
       const outcome = await this.customerBookings.refresh(
         tenant,
@@ -249,15 +269,17 @@ export class ConsoleBookingsService {
       );
       if (outcome.kind === "refreshed") {
         refreshed = "refreshed";
-        warnings = outcome.warnings;
+        supplierWarnings = outcome.warnings;
       } else if (outcome.kind === "throttled") {
         refreshed = "throttled";
       } else if (outcome.kind === "not_found") {
         refreshed = "order_not_found";
-        warnings = [ORDER_NOT_FOUND_WARNING];
+        ownWarnings = [ORDER_NOT_FOUND_WARNING];
       }
     }
-    const draft = await this.tx.run((trx) => this.read(trx, bookingId, options, refreshed, warnings));
+    const draft = await this.tx.run((trx) =>
+      this.read(trx, bookingId, options, refreshed, { supplier: supplierWarnings, own: ownWarnings }),
+    );
     // OBE-156: the booking's source, told by OBE-148's helper after the transaction.
     return await finishDraft(this.platform, tenant, draft);
   }
@@ -268,7 +290,7 @@ export class ConsoleBookingsService {
     bookingId: string,
     options: ConsoleGetBookingOptions,
     refreshed: ConsoleBookingSyncStatus | undefined,
-    warnings: readonly Warning[],
+    warnings: { readonly supplier: readonly Warning[]; readonly own: readonly Warning[] },
   ): Promise<SupplyDraft<ConsoleBooking>> {
     const tenant = this.tenants.require();
     const now = this.clock.now();
@@ -353,7 +375,7 @@ export class ConsoleBookingsService {
           ? toBookingFareRules({ booking, stored: storedRules, offers, minorUnits })
           : null,
       syncStatus: bookingSyncStatusOf(syncStatus),
-      warnings,
+      warnings: [...warnings.supplier, ...warnings.own],
     });
     const lastSupplierRequestId = await this.repository.lastOrderRead(trx, bookingId);
     const events = await this.repository.events(trx, bookingId, { limit: DETAIL_LIMITS.events });
@@ -397,10 +419,18 @@ export class ConsoleBookingsService {
     });
     return {
       rows: [booking],
-      finish: (supply) =>
-        toConsoleBooking(
+      finish: (supply) => {
+        // OBE-152: a source Velexis supplies shows none of the supplier's details (console-bookings.mapper.ts).
+        const velexisSource = supply.isVelexis(booking);
+        const { warnings: _warnings, ...rest } = base;
+        const shown = velexisSource ? warnings.own : [...warnings.supplier, ...warnings.own];
+        return toConsoleBooking(
           // Every remark, the staff and system ones included.
-          { ...base, remarks: consoleRemarksOf(children.remarks) },
+          {
+            ...rest,
+            ...(shown.length > 0 ? { warnings: [...shown] } : {}),
+            remarks: consoleRemarksOf(children.remarks),
+          },
           {
             booking,
             details,
@@ -423,16 +453,19 @@ export class ConsoleBookingsService {
                 now,
               ),
               differences: stored.syncChanges,
+              velexisSource,
             }),
             events,
             notes,
             supplierRequests,
             staffActions,
             // OBE-156: for a source Velexis supplies no reason names the supplier.
-            consoleActions: consoleActionsOf({ ...actions, velexisSource: supply.isVelexis(booking) }),
+            consoleActions: consoleActionsOf({ ...actions, velexisSource }),
             cancellationMode,
+            velexisSource,
           },
-        ),
+        );
+      },
     };
   }
 

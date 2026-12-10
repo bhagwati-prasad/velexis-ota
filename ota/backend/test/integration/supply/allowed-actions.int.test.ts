@@ -426,10 +426,18 @@ describe("console.bookings.get of a booking of the fake source (OBE-156)", () =>
     );
     expect(own.reasons["canRetrieve"]).toBe("no_amadeus_order");
 
-    // A Velexis booking with its order and the fake's full declaration is offered what it can do.
+    // A Velexis booking with its order and the fake's full declaration is offered what it can do. Since OBE-152 (ruling
+    // T, class 2: only the expectation changes) the verbatim order is not among them: canRetrieve is false with
+    // not_supported, as console scope never answers a Velexis source's order.
     const live = await consoleActions(
       await insertBooking({ status: "confirmed", ticketingStatus: "pending", supplyId: VELEXIS_SUPPLY_ID }),
     );
-    expect(live).toMatchObject({ canIssue: true, canPatch: true, canCancel: true, canRetrieve: true });
+    expect(live).toMatchObject({
+      canIssue: true,
+      canPatch: true,
+      canCancel: true,
+      canRetrieve: false,
+      reasons: { canRetrieve: "not_supported" },
+    });
   });
 });
