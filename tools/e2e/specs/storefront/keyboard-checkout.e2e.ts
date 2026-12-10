@@ -400,13 +400,17 @@ test.describe("the keyboard-only checkout journey", () => {
   test("chooses the airline card, accepts the terms and opens the card page with the keyboard [OFE-019 AC1] [OFE-019 AC2]", async () => {
     const { page, guards } = journey;
     const payment = page.getByRole("region", { name: "Payment", exact: true });
-    const airlineCard = payment.getByRole("radio", { name: /^Card, charged by the airline/ });
-    const checkedMethod = payment.getByRole("radio", { checked: true });
-    await chooseRadio(
-      page,
-      (await checkedMethod.count()) > 0 ? checkedMethod : payment.getByRole("radio").first(),
-      airlineCard,
-    );
+    // OBE-155: this stack has no Stripe account, so the checkout lists the airline card alone and the page offers no
+    // choice: its radio stays checked but hidden, out of the tab order, its label shown (the owner's answer 4 of
+    // 2026-12-09). The keyboard goes straight to the terms.
+    const methods = payment.getByRole("group", { name: "How do you want to pay?" });
+    await expect(methods.getByRole("listitem")).toHaveCount(1);
+    await expect(methods.getByRole("listitem")).toContainText("Card, charged by the airline");
+    await expect(methods.getByRole("radio")).toHaveCount(0);
+    const airlineCard = methods.locator("input[data-payment-method]");
+    await expect(airlineCard).toHaveValue("airline_card");
+    await expect(airlineCard).toBeHidden();
+    await expect(airlineCard).toBeChecked();
     await guards.checkA11y(page);
     const terms = payment.getByRole("checkbox", { name: /^I accept the terms and conditions/ });
     await tabTo(page, terms);

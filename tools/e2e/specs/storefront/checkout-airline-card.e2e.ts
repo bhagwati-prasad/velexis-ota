@@ -34,7 +34,7 @@
 // be), so its completions count against a per-IP limit of their own (5 a minute, architecture §8) whatever other
 // journeys run meanwhile.
 import { randomUUID } from "node:crypto";
-import { type Browser, type BrowserContext, type Page, type Response } from "@playwright/test";
+import { type Browser, type BrowserContext, type Locator, type Page, type Response } from "@playwright/test";
 import { sql } from "@velexis/db";
 import {
   CardLeakGuards,
@@ -205,9 +205,7 @@ async function checkOutWithAirlineCard({ page, guards }: Journey, email: string)
   // The payment step offers the card the airline charges, with the airline's notice (storefront.get, edge only).
   const payment = page.getByRole("region", { name: "Payment", exact: true });
   await expect(payment.getByRole("heading", { level: 2, name: "Payment" })).toBeVisible();
-  const airlineCard = payment.getByRole("radio", { name: /^Card, charged by the airline/ });
-  await expect(airlineCard).toBeVisible();
-  await airlineCard.check();
+  await expectAirlineCardAlone(payment);
   await expect(
     payment.getByText("The airline charges your card at its own price, shown on the next page."),
   ).toBeVisible();
@@ -221,6 +219,26 @@ async function checkOutWithAirlineCard({ page, guards }: Journey, email: string)
   const paymentId = new URL(page.url()).searchParams.get("payment") ?? "";
   expect(paymentId).toMatch(PAYMENT_ID);
   return paymentId;
+}
+
+/**
+ * The payment step offers the airline card with no choice (OBE-155): this stack has no Stripe account, so the checkout's
+ * `paymentMethods` lists the airline card alone, and one listed method keeps its radio checked but hidden, its label
+ * and the airline's notice shown (the owner's answer 4 of 2026-12-09).
+ */
+async function expectAirlineCardAlone(payment: Locator): Promise<void> {
+  const methods = payment.getByRole("group", { name: "How do you want to pay?" });
+  await expect(methods.getByRole("listitem")).toHaveCount(1);
+  await expect(methods.getByRole("listitem")).toContainText("Card, charged by the airline");
+  await expect(methods.getByRole("listitem")).toContainText(
+    "The airline charges your card. The price is the airline's price.",
+  );
+  await expect(methods.getByRole("radio")).toHaveCount(0);
+  const airlineCard = methods.locator("input[data-payment-method]");
+  await expect(airlineCard).toHaveCount(1);
+  await expect(airlineCard).toHaveValue("airline_card");
+  await expect(airlineCard).toBeHidden();
+  await expect(airlineCard).toBeChecked();
 }
 
 /** The airline-card page shows its form: the airline's notice, the empty card inputs and the airline's total. */

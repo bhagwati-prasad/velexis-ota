@@ -705,7 +705,11 @@ test.describe("the checkout and payment pages in their states", () => {
 
     await page().goto(`/checkout.html?id=${checkoutId}&step=payment`);
     await expect(page()).toHaveTitle("Payment – Checkout");
-    await expect(page().getByRole("main").getByRole("radio").first()).toBeVisible();
+    // OBE-155: one method the checkout lists (the airline card, no Stripe account here) is offered with no choice: its
+    // label shown, its radio checked but hidden (the owner's answer 4 of 2026-12-09).
+    const methods = page().getByRole("main").getByRole("group", { name: "How do you want to pay?" });
+    await expect(methods.getByRole("listitem").first()).toBeVisible();
+    await expect(methods.locator("input[data-payment-method]").first()).toBeChecked();
     await browsing.guards.checkA11y(page());
 
     await answerError(page(), apiCall("GET", /^\/v1\/checkouts\/chk_[^/]+$/), 410, "CHECKOUT_EXPIRED");
