@@ -40,6 +40,18 @@
       "detail": "OBE-186: a `ticketed` booking whose `ticketing.ticketless` is true. \"The airline issues no e-ticket for this booking: you check in with the airline's booking reference.\", no ticket numbers, links to the booking page and documents (the itinerary, no receipt). No booking is ticketless before OBE-181."
     },
     {
+      "id": "problem",
+      "label": "There is a problem with your tickets",
+      "kind": "error",
+      "detail": "OFE-033: a recorded booking whose ticketing `failed` (a ticketless one included). A warning with the API's ticketing line and \"If you have questions, please contact us at <support address>.\" (a `mailto:` link); no ticket numbers, no documents link, nothing that says the tickets are issued or on their way."
+    },
+    {
+      "id": "review",
+      "label": "Booking confirmed (our team is looking after it)",
+      "kind": "normal",
+      "detail": "OFE-033: ticketing `manual_review` on a booking that is not ticketed. The API's ticketing line alone: nothing is claimed about tickets."
+    },
+    {
       "id": "failed",
       "label": "Did not go through; not charged",
       "kind": "error"
@@ -132,6 +144,26 @@
       "from": "finalising",
       "to": "ticketless",
       "label": "ticketed without an e-ticket"
+    },
+    {
+      "from": "loading",
+      "to": "problem",
+      "label": "ticketing failed"
+    },
+    {
+      "from": "issuing",
+      "to": "problem",
+      "label": "ticketing failed"
+    },
+    {
+      "from": "loading",
+      "to": "review",
+      "label": "ticketing manual_review"
+    },
+    {
+      "from": "issuing",
+      "to": "review",
+      "label": "ticketing manual_review"
     }
   ]
 }

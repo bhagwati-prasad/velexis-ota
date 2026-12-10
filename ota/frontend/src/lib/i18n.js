@@ -111,6 +111,9 @@ export const STRINGS = Object.freeze({
   "offer.nonRefundable": "Non-refundable",
   "offer.changeable": "Changes allowed",
   "offer.notChangeable": "No changes allowed",
+  // The price page's total box and the checkout's payment step, before payment, when the fare's conditions say both
+  // `refundable: false` and `changeable: false` (OFE-033).
+  "fare.noChangesNoRefunds": "This fare cannot be changed or refunded.",
   "offer.seatsLeft": { one: "{count} seat left at this price", other: "{count} seats left at this price" },
   "offer.tag.cheapest": "Cheapest",
   "offer.tag.fastest": "Fastest",
@@ -506,6 +509,10 @@ export const STRINGS = Object.freeze({
   "confirmation.pending": "We are confirming your booking with the airline",
   "confirmation.failed": "Your booking did not go through",
   "confirmation.cancelled": "This booking is cancelled",
+  // A confirmed booking whose ticketing failed, and one whose tickets wait for the staff (OFE-033): the API's
+  // ticketing line (`ticketing.message`) is shown, and these texts only when the API gives none.
+  "confirmation.problem": "There is a problem with your tickets",
+  "confirmation.review": "Booking confirmed",
   "confirmation.ticketedText": "Your e-tickets are ready.",
   "confirmation.ticketedEmail": "Your e-tickets are ready. We have sent them to {email}.",
   "confirmation.ticketlessText":
@@ -524,6 +531,9 @@ export const STRINGS = Object.freeze({
   "confirmation.stillPending":
     "We are still confirming your booking. We will e-mail you as soon as it is decided, or check again now.",
   "confirmation.failedText": "You have not been charged.",
+  "confirmation.problemText": "Your e-tickets are not issued yet. Our team is working on your booking.",
+  "confirmation.reviewText": "Our team is looking after your booking. We will e-mail you.",
+  "confirmation.reviewEmail": "Our team is looking after your booking. We will e-mail {email}.",
   "confirmation.cancelledText": "The details of the cancellation are on your booking page.",
   "confirmation.ticket": "{number}: {name}",
   "confirmation.traveller": "{firstName} {lastName}",
@@ -554,6 +564,11 @@ export const STRINGS = Object.freeze({
   },
   "bookings.scheduleChanged": "The airline changed the flight times",
   "bookings.ticketsPending": "Tickets are being issued",
+  // A card whose ticketing failed (OFE-033): the API's line once the booking is read, else this; then the support.
+  "bookings.ticketingProblem": "There is a problem with your tickets.",
+  "bookings.problemNotice": "{message} {support}",
+  "bookings.support": "Please contact us at {email}.",
+  "bookings.supportNone": "Please contact us.",
   // The status of a booking (My bookings and the booking page): a word as well as a colour.
   "bookingStatus.pending": "Being confirmed",
   "bookingStatus.confirmed": "Confirmed",
@@ -588,6 +603,13 @@ export const STRINGS = Object.freeze({
   "booking.pendingBooking":
     "We are confirming your booking with the airline. This page updates by itself, and we will e-mail you.",
   "booking.failedBooking": "This booking did not go through. You have not been charged.",
+  // A confirmed booking whose ticketing failed, and one whose tickets wait for the staff (OFE-033): the API's
+  // ticketing line (`ticketing.message`) is shown, and these texts only when the API gives none.
+  "booking.ticketingProblem": "Your e-tickets are not issued yet. Our team is working on your booking.",
+  "booking.ticketingReview": "Our team is looking after your booking. We will e-mail you.",
+  // The support contact under a ticketing problem (the confirmation page and the booking page, OFE-033).
+  "ticketingProblem.support": "If you have questions, please contact us at {email}.",
+  "ticketingProblem.supportNone": "If you have questions, please contact us.",
   "booking.traveller": "{name}, {type}",
   "booking.tickets": { one: "E-ticket {numbers}", other: "E-tickets {numbers}" },
   "booking.segmentStatus.WAITLISTED": "Waitlisted",
@@ -622,6 +644,20 @@ export const STRINGS = Object.freeze({
   "booking.cancellationRequested":
     "We received your cancellation request on {time}. We will e-mail you when it is done.",
   "booking.estimatedRefund": "Estimated refund: {amount}.",
+  // Why a live booking cannot be cancelled now: one sentence for every value of `allowedActions.reasons` (OFE-033).
+  "booking.cancelReason.cancelled": "This booking is cancelled.",
+  "booking.cancelReason.failed": "This booking did not go through.",
+  "booking.cancelReason.pending":
+    "Something about this booking is still being processed. You can cancel it online once that is done.",
+  "booking.cancelReason.flown": "Part of the trip has already been flown.",
+  "booking.cancelReason.too_close_to_departure": "The first flight leaves in less than 3 hours.",
+  "booking.cancelReason.disabled_by_ota": "Online cancellation is not offered for this booking.",
+  "booking.cancelReason.ticketed_non_refundable": "Your tickets are issued and the fare cannot be refunded.",
+  "booking.cancelReason.not_ticketed": "You can cancel this booking online once your tickets are issued.",
+  "booking.cancelReason.throttled": "Please try again in a minute.",
+  "booking.cancelReason.not_offered_by_airline":
+    "The airline does not offer online cancellation for this booking.",
+  "booking.cancelReason.not_supported": "This booking cannot be cancelled online.",
   "document.kind.e_ticket_receipt": "E-ticket receipt",
   "document.kind.emd_receipt": "Receipt for extras",
   "document.kind.itinerary": "Itinerary",
@@ -647,6 +683,9 @@ export const STRINGS = Object.freeze({
   "cancel.mode.void": "Your tickets can still be voided until {time}.",
   "cancel.mode.refund": "Your tickets are refunded under the fare rules.",
   "cancel.mode.request_only": "We will send your request to the airline; refunds follow the fare rules",
+  // Before a request-only cancellation is sent (OFE-033).
+  "cancel.requestOnlyNote":
+    "Our travel agency handles this cancellation with the airline. Sending the request does not cancel or refund anything yet: we will e-mail you when it is done.",
   "cancel.refund": "If you cancel now, you get back {refund} of the {paid} you paid.",
   "cancel.refundNone": "If you cancel now, nothing is refunded.",
   "cancel.penalty": "Airline penalty: {amount}",
@@ -876,16 +915,63 @@ export function t(key, params = {}) {
   if (!hasString(key)) {
     return key;
   }
-  const entry = /** @type {Entry} */ (STRINGS[key]);
-  const template =
-    typeof entry === "string"
-      ? entry
-      : plurals.select(Number(params["count"])) === "one"
-        ? entry.one
-        : entry.other;
-  return template.replace(/\{(\w+)\}/g, (placeholder, /** @type {string} */ name) =>
+  return templateOf(key, params).replace(/\{(\w+)\}/g, (placeholder, /** @type {string} */ name) =>
     Object.hasOwn(params, name) ? asText(params[name]) : placeholder,
   );
+}
+
+/**
+ * Whether a parameter is a DOM node (of any document: a page may run in another window than the module).
+ * @param {unknown} value
+ * @returns {value is Node}
+ */
+const isNode = (value) =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (/** @type {{ nodeType?: unknown }} */ (value).nodeType) === "number";
+
+/**
+ * The template of an existing key: its text, or the plural form `params.count` picks.
+ * @param {string} key
+ * @param {Record<string, unknown>} params
+ */
+function templateOf(key, params) {
+  const entry = /** @type {Entry} */ (STRINGS[key]);
+  return typeof entry === "string"
+    ? entry
+    : plurals.select(Number(params["count"])) === "one"
+      ? entry.one
+      : entry.other;
+}
+
+/**
+ * The UI string `key` as parts to append to an element (`element.replaceChildren(...tParts(key, params))`): like `t`,
+ * but a parameter that is a DOM node (a link) is put in its place as that node, never as text or HTML (OFE-033: the
+ * support address as a `mailto:` link inside a sentence). Every other parameter is text, as with `t`.
+ * @param {string} key
+ * @param {Record<string, unknown>} [params]
+ * @returns {Array<string | Node>}
+ */
+export function tParts(key, params = {}) {
+  if (!hasString(key)) {
+    return [key];
+  }
+  /** @type {Array<string | Node>} */
+  const parts = [];
+  const template = templateOf(key, params);
+  let from = 0;
+  for (const match of template.matchAll(/\{(\w+)\}/g)) {
+    const name = /** @type {string} */ (match[1]);
+    if (!Object.hasOwn(params, name)) {
+      continue;
+    }
+    const value = params[name];
+    parts.push(template.slice(from, match.index));
+    parts.push(isNode(value) ? value : asText(value));
+    from = match.index + match[0].length;
+  }
+  parts.push(template.slice(from));
+  return parts.filter((part) => part !== "");
 }
 
 /**

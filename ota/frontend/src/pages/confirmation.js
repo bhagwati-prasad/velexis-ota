@@ -12,9 +12,9 @@
 //    and status) and drops `pending=1` from the address, so a reload shows the final state.
 //
 // States (pages.md §11): `ticketed` ("Your tickets are issued", ticket numbers, the booking page and its documents);
-// `confirmed` (also partly ticketed, ticketing failed or under manual review: "Booking confirmed; tickets are being
-// issued, we will e-mail you"); `pending` ("We are confirming your booking with the airline", polled); `failed` ("Your
-// booking did not go through. You have not been charged."); a guest booking adds "Save your reference" with the lookup
+// `confirmed` (also partly ticketed: "Booking confirmed; tickets are being issued, we will e-mail you"; a ticketing that
+// failed or waits for the staff has its own state since OFE-033, below); `pending` ("We are confirming your booking
+// with the airline", polled); `failed` ("Your booking did not go through. You have not been charged."); a guest booking adds "Save your reference" with the lookup
 // link and, when the OTA has customer accounts and nobody is signed in, "Create an account"; `401` (neither a session
 // nor the booking's guest cookie) links to `/lookup.html`. A failed poll keeps the state on the screen and tries again;
 // polling stops after 30 minutes of a pending booking (the page says so and offers "Check again") and after 10 minutes
@@ -30,14 +30,26 @@
 // change it: the finalising state told by the line's text (the API's English sentence, compared as it is), the states'
 // names and words, and the documents link of a ticketless booking.
 // 2026-12-08: accepted with the owner's go for wave 82.
+//
+// OFE-033 (multi-supplier plan §4.10, OADR-0020 item 11), from the API's statuses and line only (no supplier, no
+// `supplyId`): two more states of a recorded booking. `problem` ("There is a problem with your tickets"): its
+// ticketing status is `failed`; the panel is a warning with the API's line (`message` of the latest ticketing answer,
+// else `ticketing.message` of the booking; a general sentence when it gives none) and the OTA's support contact, and
+// no text says the tickets are issued or on their way. `review` ("Booking confirmed"): a booking that is not ticketed
+// and whose tickets wait for the staff (`manual_review`); the panel shows the API's line and claims nothing about
+// tickets. Neither shows ticket numbers or the documents link (the booking page has both). "failed" as the problem
+// state is the lead's proposal (note of 2026-11-25), accepted with the owner's go for wave 84. Proposed (lead), made
+// after the owner's go for wave 84 and named in the wave's report, where the owner may change it: the states' names,
+// their words and the support line.
 
 import { boot, renderState } from "../boot.js";
+import { supportEmail } from "../components/footer.js";
 import { airlineLabel, renderItinerary } from "../components/itinerary.js";
 import { mount as mountLiveRegion } from "../components/live-region.js";
 import { clone, fill } from "../lib/dom.js";
 import { isAborted, pageStateFor } from "../lib/errors.js";
 import { formatMoney } from "../lib/format.js";
-import { t } from "../lib/i18n.js";
+import { t, tParts } from "../lib/i18n.js";
 import { signInHref } from "../lib/session.js";
 import { replaceQuery, withQuery } from "../lib/url.js";
 
@@ -51,7 +63,7 @@ import { replaceQuery, withQuery } from "../lib/url.js";
 /** @typedef {import("../lib/config.js").StorefrontConfig} StorefrontConfig */
 /** @typedef {import("../lib/session.js").SessionInfo} SessionInfo */
 /** @typedef {Pick<VelexisClient, "bookings">} PageClient */
-/** @typedef {"ticketed" | "ticketless" | "confirmed" | "finalising" | "pending" | "failed" | "cancelled"} ConfirmationState */
+/** @typedef {"ticketed" | "ticketless" | "confirmed" | "problem" | "review" | "finalising" | "pending" | "failed" | "cancelled"} ConfirmationState */
 
 /** A booking id as the API writes it. */
 export const BOOKING_ID = /^bkg_[0-9A-Za-z]{16,40}$/;
@@ -93,6 +105,8 @@ const PANEL_BORDER = Object.freeze({
   ticketed: "border-success",
   ticketless: "border-success",
   confirmed: "border-success",
+  problem: "border-warning",
+  review: "border-success",
   finalising: "border-warning",
   pending: "border-warning",
   failed: "border-error",
@@ -127,7 +141,9 @@ export const isAirlineRecord = (locator) =>
 
 /**
  * The state the page shows for a booking status and its ticketing status, and the API's ticketing facts (OBE-186):
- * its line (`message`: `finalising` while it is FINALISING_MESSAGE) and whether a ticketed booking is ticketless.
+ * its line (`message`: `finalising` while it is FINALISING_MESSAGE) and whether a ticketed booking is ticketless. A
+ * recorded booking is `problem` while its ticketing status is `failed`, and one that is not ticketed is `review` while
+ * its tickets wait for the staff (`manual_review`) (OFE-033).
  * @param {string | null | undefined} bookingStatus `BookingTicketingStatus.bookingStatus` / `Booking.status`
  * @param {string | null | undefined} ticketingStatus `BookingTicketingStatus.status` / `Booking.ticketing.status`
  * @param {{ message?: string | null, ticketless?: boolean }} [facts] `message` of the ticketing status or
@@ -141,10 +157,17 @@ export function confirmationState(bookingStatus, ticketingStatus, facts = {}) {
   if (facts.message === FINALISING_MESSAGE) {
     return "finalising";
   }
+  // OFE-033: a failed ticketing is never shown as a success, a ticketless booking included (as on the booking page).
+  if (ticketingStatus === "failed") {
+    return "problem";
+  }
   if (bookingStatus === "ticketed" && facts.ticketless === true) {
     return "ticketless";
   }
-  return bookingStatus === "ticketed" || ticketingStatus === "issued" ? "ticketed" : "confirmed";
+  if (bookingStatus === "ticketed" || ticketingStatus === "issued") {
+    return "ticketed";
+  }
+  return ticketingStatus === "manual_review" ? "review" : "confirmed";
 }
 
 /**
@@ -191,6 +214,8 @@ export function start(context, env = {}) {
   const { config, client, session = null } = context;
   const locale = config?.defaultLocale;
   const support = config?.support ?? null;
+  /** The OTA's support address, when it has a real one (never the `.invalid` placeholder). */
+  const email = supportEmail(support);
   const live = mountLiveRegion(doc.body);
 
   const find = (/** @type {string} */ selector) => /** @type {HTMLElement} */ (main.querySelector(selector));
@@ -201,6 +226,7 @@ export function start(context, env = {}) {
     content: find("[data-confirmation-content]"),
     panel: find("[data-status-panel]"),
     text: find("[data-status-text]"),
+    support: find("[data-status-support]"),
     progress: find("[data-status-progress]"),
     stillPending: find("[data-status-still-pending]"),
     stillPendingText: find("[data-status-still-pending-text]"),
@@ -364,13 +390,26 @@ export function start(context, env = {}) {
     return typeof email === "string" && email.trim() !== "" ? email.trim() : null;
   };
 
+  /** The API's ticketing line: the latest ticketing answer's, else the booking's; `null` when it gives none. */
+  const ticketingLine = () => {
+    const line = ticketingFacts().message;
+    return typeof line === "string" && line.trim() !== "" ? line.trim() : null;
+  };
+
   /**
-   * The text of a state, with the contact e-mail when there is one.
+   * The text of a state, with the contact e-mail when there is one; for `problem` and `review` the API's ticketing line
+   * when it gives one (OFE-033).
    * @param {ConfirmationState} state
    */
   const stateText = (state) => {
     const email = contactEmail();
     switch (state) {
+      case "problem":
+        return ticketingLine() ?? t("confirmation.problemText");
+      case "review":
+        return (
+          ticketingLine() ?? (email ? t("confirmation.reviewEmail", { email }) : t("confirmation.reviewText"))
+        );
       case "ticketed":
         return email ? t("confirmation.ticketedEmail", { email }) : t("confirmation.ticketedText");
       case "ticketless":
@@ -430,6 +469,28 @@ export function start(context, env = {}) {
     el.airlineReferences.hidden = airlineReferences.length === 0;
   };
 
+  /**
+   * The support line of a ticketing problem (OFE-033): the OTA's support address as a `mailto:` link, else the sentence
+   * without one; emptied and hidden in every other state.
+   * @param {boolean} shownNow
+   */
+  const renderSupport = (shownNow) => {
+    el.support.hidden = !shownNow;
+    if (!shownNow) {
+      el.support.replaceChildren();
+      return;
+    }
+    if (email === null) {
+      el.support.replaceChildren(t("ticketingProblem.supportNone"));
+      return;
+    }
+    const link = doc.createElement("a");
+    link.className = "font-medium underline";
+    link.href = `mailto:${email}`;
+    link.textContent = email;
+    el.support.replaceChildren(...tParts("ticketingProblem.support", { email: link }));
+  };
+
   /** Shows the booking in its current state; the live region announces a new state. */
   const render = () => {
     if (!booking || bookingId === null) {
@@ -446,6 +507,7 @@ export function start(context, env = {}) {
     el.panel.classList.remove(...Object.values(PANEL_BORDER));
     el.panel.classList.add(PANEL_BORDER[state]);
     el.text.textContent = text;
+    renderSupport(state === "problem");
     el.progress.hidden = !(state === "pending" && polling);
     el.stillPending.hidden = !(state === "pending" && stoppedPending);
     el.stillPendingText.textContent = t("confirmation.stillPending");
@@ -481,7 +543,9 @@ export function start(context, env = {}) {
 
     if (state !== shown) {
       shown = state;
-      live.announce(`${title}. ${text}`);
+      live.announce(
+        state === "problem" ? `${title}. ${text} ${el.support.textContent}` : `${title}. ${text}`,
+      );
     }
   };
 

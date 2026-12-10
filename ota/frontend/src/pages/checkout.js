@@ -21,7 +21,8 @@
 // 5. Payment: the methods of `checkout.paymentMethods` (OBE-155: the storefront's methods cut by what the source of the
 //    offer can take; one listed method is offered with no choice), or of `config.payment.supportedMethods` when the
 //    checkout has no such member (card, and the airline card only when listed, with its notice), the total, the fare's
-//    conditions at a glance (`checkout.conditions`), the terms, privacy and fare-rules links and "I accept"; then
+//    conditions at a glance (`checkout.conditions`; "This fare cannot be changed or refunded." exactly when both
+//    `refundable` and `changeable` are `false`, OFE-033), the terms, privacy and fare-rules links and "I accept"; then
 //    `checkout.createPayment({ checkoutId, method, termsAccepted: true, returnUrl })` (only with the box ticked) and the
 //    card or airline-card page with `payment=pay_…`.
 //
@@ -84,6 +85,13 @@ export const CHECKOUT_ID = /^chk_[0-9A-Za-z]{16,40}$/;
 const PAYMENT_ID = /^pay_[0-9A-Za-z]{16,40}$/;
 const BOOKING_ID = /^bkg_[0-9A-Za-z]{16,40}$/;
 const PRICED_OFFER_ID = /^prc_[0-9A-Za-z]{16,40}$/;
+/**
+ * Whether a fare can neither be changed nor refunded: both `refundable` and `changeable` of its `conditions` are
+ * `false` (OFE-033, as on the price page). A condition that is `true` or not known does not count.
+ * @param {{ refundable?: boolean | null, changeable?: boolean | null } | null | undefined} conditions
+ */
+export const isFinalFare = (conditions) =>
+  conditions?.refundable === false && conditions?.changeable === false;
 /** At most this many special requests (RemarkInput, `checkout.setRemarks`). */
 export const MAX_REMARKS = 5;
 /** The payment page of each method this storefront can start. */
@@ -286,6 +294,7 @@ export function start(context, env = {}) {
     paymentTotal: find("[data-payment-total]"),
     paymentTotalNote: find("[data-payment-total-note]"),
     paymentConditions: find("[data-payment-conditions]"),
+    paymentFinal: find("[data-payment-final]"),
     paymentLinks: find("[data-payment-links]"),
     paymentState: find("[data-payment-state]"),
     terms: /** @type {HTMLInputElement} */ (main.querySelector("input[data-terms]")),
@@ -693,6 +702,10 @@ export function start(context, env = {}) {
     el.paymentConditions.textContent =
       facts.length > 0 ? t("checkout.conditions", { conditions: facts.join(" · ") }) : "";
     el.paymentConditions.hidden = facts.length === 0;
+    // OFE-033: said before payment, exactly when the fare can neither be changed nor refunded.
+    const final = isFinalFare(conditions);
+    el.paymentFinal.textContent = final ? t("fare.noChangesNoRefunds") : "";
+    el.paymentFinal.hidden = !final;
   };
 
   /** The line under the total: the card fee that may follow, or the airline card's price notice. */

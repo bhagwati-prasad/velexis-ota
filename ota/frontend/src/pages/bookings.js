@@ -28,10 +28,22 @@
 //    the bound of 4 and the cards' notices. 2026-12-08: accepted with the owner's go for wave 82; the open point of a
 //    held booking whose summary `ticketingStatus` is `in_progress`, which is not fetched, stays deferred by the owner.
 //
+// 5. A ticketing problem (OFE-033; multi-supplier plan §4.10), from the API's statuses and line only (no supplier, no
+//    `supplyId`): a live card whose ticketing status is `failed` carries a warning, the summary's general sentence
+//    ("There is a problem with your tickets.") with the OTA's support address as text (a card is one link, so the
+//    address is not a link of its own; the footer has it as one), and never "Tickets are being issued". Its full
+//    booking is asked as in step 4 (`needsDetail`), and its `ticketing.message` then replaces the general sentence; a
+//    card whose tickets wait for the staff (`manual_review`) is asked too and shows that line alone, which claims
+//    nothing about tickets. The warning goes before a schedule change; a manual review's line after one. Proposed
+//    (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change it: the
+//    extra calls for these cards, the order of the notices and the words. "failed" as the problem state is the lead's
+//    proposal (note of 2026-11-25), accepted with the owner's go for wave 84.
+//
 // States (pages-account.md §2): empty upcoming ("No upcoming trips", the search and the guest lookup), empty past or
 // cancelled (a short message), and the shared states of a failed call with Retry.
 
 import { boot, renderState } from "../boot.js";
+import { supportEmail } from "../components/footer.js";
 import { mount as mountLiveRegion } from "../components/live-region.js";
 import { clone, fill } from "../lib/dom.js";
 import { isAborted, pageStateFor } from "../lib/errors.js";
@@ -45,6 +57,7 @@ import { withQuery } from "../lib/url.js";
 /** @typedef {import("@velexis/ota-sdk").Schemas["Booking"]} Booking */
 /** @typedef {import("@velexis/ota-sdk").Page<BookingSummary>} BookingsPage */
 /** @typedef {import("../lib/config.js").StorefrontConfig} StorefrontConfig */
+/** @typedef {import("@velexis/ota-sdk").Schemas["StorefrontSupport"]} StorefrontSupport */
 /** @typedef {import("../lib/session.js").SessionInfo} SessionInfo */
 /** @typedef {Pick<VelexisClient, "bookings">} PageClient */
 /** @typedef {"upcoming" | "past" | "cancelled"} BookingsTab */
@@ -59,6 +72,8 @@ export const TAB_SORT = Object.freeze({ upcoming: "departure", past: "-departure
 export const LOOKUP_PATH = "/lookup.html";
 /** Ticketing states of a booking whose tickets are still to come. */
 const TICKETS_OPEN = new Set(["pending", "in_progress"]);
+/** Ticketing states whose card shows the API's line, read from the full booking (OFE-033, step 5). */
+const TICKETS_LINE = new Set(["failed", "manual_review"]);
 /** Booking states in which the traveller can act (booking.js `LIVE`). */
 const LIVE = new Set(["confirmed", "ticketed", "partially_ticketed"]);
 /**
@@ -122,11 +137,27 @@ export function statusCode(status, cancellation = null) {
 }
 
 /**
+ * The warning of a card whose ticketing failed (OFE-033): the API's line (`message`), else the general sentence, then
+ * the OTA's support address as text, else "Please contact us."
+ * @param {string | null | undefined} message
+ * @param {Partial<StorefrontSupport> | null | undefined} support
+ */
+export function problemNotice(message, support) {
+  const email = supportEmail(support);
+  return t("bookings.problemNotice", {
+    message:
+      typeof message === "string" && message.trim() !== "" ? message.trim() : t("bookings.ticketingProblem"),
+    support: email === null ? t("bookings.supportNone") : t("bookings.support", { email }),
+  });
+}
+
+/**
  * The fields of one booking card (`tpl-booking-row`).
  * @param {BookingSummary} booking
  * @param {string | undefined} locale
+ * @param {Partial<StorefrontSupport> | null} [support] the OTA's support contact, for a ticketing problem (OFE-033)
  */
-export function bookingRow(booking, locale) {
+export function bookingRow(booking, locale, support = null) {
   const destination =
     typeof booking.destinationCityName === "string" && booking.destinationCityName.trim() !== ""
       ? t("bookings.place", { name: booking.destinationCityName.trim(), code: booking.destinationCode })
@@ -134,11 +165,14 @@ export function bookingRow(booking, locale) {
   const depart = formatLocalDate(booking.departureAt, locale, CARD_DATE);
   const returnAt = typeof booking.returnAt === "string" ? booking.returnAt : null;
   const status = statusCode(booking.status);
-  const notice = booking.hasScheduleChange
-    ? t("bookings.scheduleChanged")
-    : booking.status !== "cancelled" && TICKETS_OPEN.has(String(booking.ticketingStatus))
-      ? t("bookings.ticketsPending")
-      : null;
+  const notice =
+    LIVE.has(booking.status) && booking.ticketingStatus === "failed"
+      ? problemNotice(null, support)
+      : booking.hasScheduleChange
+        ? t("bookings.scheduleChanged")
+        : booking.status !== "cancelled" && TICKETS_OPEN.has(String(booking.ticketingStatus))
+          ? t("bookings.ticketsPending")
+          : null;
   return {
     id: booking.id,
     href: bookingPageHref(booking.id),
@@ -161,12 +195,18 @@ export function bookingRow(booking, locale) {
 
 /**
  * Whether a card's state needs the full booking (OBE-186, step 4 at the top of this file): a live booking whose tickets
- * are `pending` (it may be finalising) or that is `ticketed` (it may be ticketless). A cancelled, failed or pending
- * booking and any other ticketing state are told by the summary.
+ * are `pending` (it may be finalising) or that is `ticketed` (it may be ticketless), and (OFE-033, step 5) one whose
+ * ticketing `failed` or waits for the staff (its line). A cancelled, failed or pending booking and any other ticketing
+ * state are told by the summary.
  * @param {BookingSummary} booking
  */
 export function needsDetail(booking) {
-  return LIVE.has(booking.status) && (booking.ticketingStatus === "pending" || booking.status === "ticketed");
+  return (
+    LIVE.has(booking.status) &&
+    (booking.ticketingStatus === "pending" ||
+      booking.status === "ticketed" ||
+      TICKETS_LINE.has(String(booking.ticketingStatus)))
+  );
 }
 
 /**
@@ -189,13 +229,38 @@ export function detailCode(booking) {
 
 /**
  * The fields of a card that change once the full booking is known (OBE-186), or `null` when they stay the summary's:
- * the booking page's status word and a notice (a schedule change still goes first).
+ * the booking page's status word and a notice (a schedule change still goes first). OFE-033: a live booking whose
+ * ticketing `failed` gets the warning with the API's line and the support address (before a schedule change), and one
+ * whose tickets wait for the staff the API's line (after one); the status word stays the summary's.
  * @param {BookingSummary} summary
  * @param {Booking} booking
+ * @param {Partial<StorefrontSupport> | null} [support] the OTA's support contact
  */
-export function detailRow(summary, booking) {
+export function detailRow(summary, booking, support = null) {
   const code = detailCode(booking);
+  const ticketing = booking.ticketing?.status;
+  const line = typeof booking.ticketing?.message === "string" ? booking.ticketing.message.trim() : "";
+  // A ticketing that failed is never shown as a success, a ticketless booking included (as on the booking page).
+  if (code !== "finalising" && LIVE.has(booking.status) && ticketing === "failed") {
+    return { notice: problemNotice(line, support), noNotice: false };
+  }
   if (code === null) {
+    if (
+      LIVE.has(booking.status) &&
+      ticketing === "manual_review" &&
+      line !== "" &&
+      !summary.hasScheduleChange
+    ) {
+      return { notice: line, noNotice: false };
+    }
+    if (summary.ticketingStatus === "failed" && ticketing !== "failed") {
+      // The summary's warning is no longer true: the card's notice as the summary's other fields give it.
+      const notice = bookingRow(
+        { ...summary, ticketingStatus: ticketing ?? summary.ticketingStatus },
+        undefined,
+      ).notice;
+      return { notice, noNotice: notice === null };
+    }
     return null;
   }
   const notice = summary.hasScheduleChange
@@ -289,7 +354,9 @@ export function start(context, env = {}) {
    * @param {ReadonlyArray<BookingSummary>} bookings
    */
   const append = (bookings) => {
-    const rows = bookings.map((booking) => fill(clone("tpl-booking-row", doc), bookingRow(booking, locale)));
+    const rows = bookings.map((booking) =>
+      fill(clone("tpl-booking-row", doc), bookingRow(booking, locale, support)),
+    );
     el.list.append(...rows);
     shown += rows.length;
     return {
@@ -304,7 +371,7 @@ export function start(context, env = {}) {
       const call = track();
       try {
         const booking = await client.bookings.get({ bookingId: card.summary.id }, { signal: call.signal });
-        const fields = destroyed ? null : detailRow(card.summary, booking);
+        const fields = destroyed ? null : detailRow(card.summary, booking, support);
         if (fields !== null) {
           fill(card.row, fields);
         }

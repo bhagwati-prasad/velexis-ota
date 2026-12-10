@@ -4,7 +4,8 @@
 //
 // 1. Opening it asks `bookings.quoteCancellation({ bookingId })` and shows the refund preview: the mode (`release`,
 //    `void` with its deadline, `refund`, `request_only`: "We will send your request to the airline; refunds follow the
-//    fare rules"), the estimated refund of what was paid, what is kept (airline penalty, fees), one line per traveller
+//    fare rules", and before the request is sent the note that the travel agency handles the cancellation with the
+//    airline and that nothing is cancelled or refunded yet, OFE-033), the estimated refund of what was paid, what is kept (airline penalty, fees), one line per traveller
 //    when there are several, and how long the quote holds. `not_allowed` replaces the form with "This booking can no
 //    longer be cancelled online", its reason and the support contact.
 // 2. Confirming calls `bookings.cancel({ bookingId, ifMatch: version, reasonCode, comment, expectedRefund })` with 90 s
@@ -148,6 +149,7 @@ export function mount(dialog, props) {
     loading: find("[data-cancel-loading]"),
     quote: find("[data-cancel-quote]"),
     mode: find("[data-cancel-mode]"),
+    requestNote: find("[data-cancel-request-note]"),
     refund: find("[data-cancel-refund]"),
     kept: find("[data-cancel-kept]"),
     lines: find("[data-cancel-lines]"),
@@ -285,6 +287,9 @@ export function mount(dialog, props) {
         : hasString(`cancel.mode.${mode}`)
           ? t(`cancel.mode.${mode}`)
           : "";
+    // A request-only cancellation (OFE-033): who handles it, and that sending it cancels and refunds nothing yet.
+    el.requestNote.textContent = mode === "request_only" ? t("cancel.requestOnlyNote") : "";
+    el.requestNote.hidden = mode !== "request_only";
     const refunds = REFUND_MODES.has(mode);
     el.refund.hidden = !refunds;
     el.refund.textContent = !refunds

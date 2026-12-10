@@ -420,8 +420,8 @@ describe("confirmation page: states of a booking", () => {
     expect(client.bookings.getTicketingStatus).toHaveBeenCalledTimes(2);
   });
 
-  it("[OFE-013] ticketing that failed or waits for staff still reads 'Booking confirmed; tickets are being issued'", async () => {
-    for (const status of ["failed", "manual_review", "partially_issued"]) {
+  it("[OFE-013] partly issued tickets still read 'Booking confirmed; tickets are being issued' (OFE-033: a ticketing that failed or waits for staff no longer does)", async () => {
+    for (const status of ["partially_issued"]) {
       const { view } = await openConfirmation({
         fake: fakeApi({
           bookings: [booking({ status: "confirmed", tickets: [] })],
@@ -430,6 +430,18 @@ describe("confirmation page: states of a booking", () => {
       });
       expect(title(), status).toBe("Booking confirmed");
       expect(text($("[data-status-text]")), status).toContain("Your tickets are being issued");
+      view.destroy();
+    }
+    // OFE-033 step 1: "failed" is a problem state and "manual_review" claims nothing about tickets (their own tests
+    // below, "confirmation page: ticketing problems").
+    for (const status of ["failed", "manual_review"]) {
+      const { view } = await openConfirmation({
+        fake: fakeApi({
+          bookings: [booking({ status: "confirmed", tickets: [] })],
+          statuses: [ticketing({ bookingStatus: "confirmed", status, tickets: [], pollAfterSeconds: null })],
+        }),
+      });
+      expect(text($("[data-status-text]")), status).not.toContain("Your tickets are being issued");
       view.destroy();
     }
     expect(confirmationState("partially_ticketed", "partially_issued")).toBe("confirmed");
@@ -683,6 +695,194 @@ describe("confirmation page: ticketless and finalising bookings (OBE-186)", () =
       );
     }
     expect(FINALISING_MESSAGE).toBe("We are finalising your booking.");
+  });
+});
+
+// OFE-033: a confirmed booking whose ticketing failed is a problem (a warning with the API's line and the support
+// contact, no success text about tickets); one whose tickets wait for the staff shows the API's line and claims nothing
+// about tickets. Both from the API's statuses and line only.
+describe("confirmation page: ticketing problems (OFE-033)", () => {
+  const FAILED_LINE = "Your e-tickets are not issued. The travel agency's team is working on your booking.";
+  const REVIEW_LINE = "Your booking is confirmed. Our team will issue your e-tickets.";
+  /** Texts that would say the tickets are issued or on their way. */
+  const SUCCESS = /tickets are (issued|being issued)|e-tickets are ready|ticket numbers/i;
+  const supportLink = () =>
+    /** @type {HTMLAnchorElement | null} */ (document.querySelector("[data-status-support] a"));
+
+  it("[OFE-033 AC1] a confirmed booking whose ticketing failed: a warning with the API's line and the support contact, no success text", async () => {
+    const { client } = await openConfirmation({
+      fake: fakeApi({
+        bookings: [
+          booking({
+            status: "confirmed",
+            tickets: [],
+            ticketing: {
+              status: "failed",
+              policy: "issue_at_booking",
+              deadlineAt: null,
+              message: FAILED_LINE,
+            },
+          }),
+        ],
+        statuses: [
+          ticketing({
+            bookingStatus: "confirmed",
+            status: "failed",
+            tickets: [],
+            failureCode: "TICKETING_FAILED",
+            message: FAILED_LINE,
+          }),
+        ],
+      }),
+    });
+
+    expect(title()).toBe("There is a problem with your tickets");
+    expect(document.title).toBe("There is a problem with your tickets");
+    expect(text($("[data-status-text]"))).toBe(FAILED_LINE);
+    const panel = $("[data-status-panel]");
+    expect(panel.dataset["status"]).toBe("problem");
+    expect(panel.classList.contains("border-warning")).toBe(true);
+    expect(panel.classList.contains("border-success")).toBe(false);
+    expect($("[data-status-support]").hidden).toBe(false);
+    expect(text($("[data-status-support]"))).toBe(
+      "If you have questions, please contact us at help@demo-travel.example.",
+    );
+    expect(supportLink()?.getAttribute("href")).toBe("mailto:help@demo-travel.example");
+    expect(text(supportLink())).toBe("help@demo-travel.example");
+    // The support line sits in the status panel, under the page's heading, like the panel's other texts.
+    expect(panel.contains($("[data-status-support]"))).toBe(true);
+    expect($("[data-tickets-block]").hidden).toBe(true);
+    expect($("a[data-documents-link]").hidden).toBe(true);
+    expect($("[data-booking-links]").hidden).toBe(false);
+    expect($("[data-reference-block]").hidden).toBe(false);
+    const visible = [title(), text($("[data-status-text]")), text($("[data-status-support]"))].join(" ");
+    expect(visible).not.toMatch(SUCCESS);
+    expect(visible).not.toContain("Booking confirmed");
+    expect(text($("[data-confirmation-page]"))).not.toMatch(/amadeus|pkfare|supplier/i);
+
+    // No poll is asked for: the page waits. The live region has said the state with the support contact.
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(text($("[data-live-region]"))).toBe(
+      `There is a problem with your tickets. ${FAILED_LINE} If you have questions, please contact us at help@demo-travel.example.`,
+    );
+    expect(client.bookings.getTicketingStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("[OFE-033 AC1] without the API's line the warning has a general sentence; without a real support address it says 'contact us'", async () => {
+    await openConfirmation({
+      config: { ...CONFIG, support: { ...CONFIG.support, email: "support@demo.invalid" } },
+      fake: fakeApi({
+        bookings: [booking({ status: "partially_ticketed", tickets: [] })],
+        statuses: [
+          ticketing({ bookingStatus: "partially_ticketed", status: "failed", tickets: [], message: null }),
+        ],
+      }),
+    });
+    expect(title()).toBe("There is a problem with your tickets");
+    expect(text($("[data-status-text]"))).toBe(
+      "Your e-tickets are not issued yet. Our team is working on your booking.",
+    );
+    expect(text($("[data-status-support]"))).toBe("If you have questions, please contact us.");
+    expect(supportLink()).toBeNull();
+    expect(text($("[data-confirmation-page]"))).not.toContain("demo.invalid");
+  });
+
+  it("[OFE-033 AC1] tickets that wait for the staff: the API's line, nothing claimed about tickets, no support line", async () => {
+    const { view } = await openConfirmation({
+      fake: fakeApi({
+        bookings: [booking({ status: "confirmed", tickets: [] })],
+        statuses: [
+          ticketing({
+            bookingStatus: "confirmed",
+            status: "manual_review",
+            tickets: [],
+            message: REVIEW_LINE,
+          }),
+        ],
+      }),
+    });
+    expect(title()).toBe("Booking confirmed");
+    expect(text($("[data-status-text]"))).toBe(REVIEW_LINE);
+    expect($("[data-status-panel]").dataset["status"]).toBe("review");
+    expect($("[data-status-support]").hidden).toBe(true);
+    expect(text($("[data-status-support]"))).toBe("");
+    expect($("[data-tickets-block]").hidden).toBe(true);
+    expect($("a[data-documents-link]").hidden).toBe(true);
+    expect(text($("[data-status-text]"))).not.toContain("being issued");
+    view.destroy();
+
+    // Without the API's line: a sentence that names no ticket.
+    await openConfirmation({
+      fake: fakeApi({
+        bookings: [booking({ status: "confirmed", tickets: [] })],
+        statuses: [
+          ticketing({ bookingStatus: "confirmed", status: "manual_review", tickets: [], message: null }),
+        ],
+      }),
+    });
+    expect(text($("[data-status-text]"))).toBe(
+      `Our team is looking after your booking. We will e-mail ${EMAIL}.`,
+    );
+    expect(text($("[data-status-text]"))).not.toMatch(/ticket/i);
+  });
+
+  it("[OFE-033] the booking's own line counts while the ticketing status cannot be read; a later poll that is issued ends the problem", async () => {
+    const failed = booking({
+      status: "confirmed",
+      tickets: [],
+      ticketing: { status: "failed", policy: "issue_at_booking", deadlineAt: null, message: FAILED_LINE },
+    });
+    const { client } = await openConfirmation({
+      fake: fakeApi({
+        bookings: [failed],
+        statuses: [apiError(ServerError, "SERVICE_UNAVAILABLE", 503)],
+      }),
+    });
+    expect(title()).toBe("There is a problem with your tickets");
+    expect(text($("[data-status-text]"))).toBe(FAILED_LINE);
+    expect(client.bookings.getTicketingStatus).toHaveBeenCalledTimes(1);
+
+    // A poll that answers issued: the success state, and the support line goes.
+    await openConfirmation({
+      fake: fakeApi({
+        bookings: [failed],
+        statuses: [
+          ticketing({
+            bookingStatus: "confirmed",
+            status: "failed",
+            tickets: [],
+            message: FAILED_LINE,
+            pollAfterSeconds: 5,
+          }),
+          ticketing(),
+        ],
+      }),
+    });
+    expect($("[data-status-support]").hidden).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(title()).toBe("Your tickets are issued");
+    expect($("[data-status-support]").hidden).toBe(true);
+    expect(text($("[data-status-support]"))).toBe("");
+  });
+
+  it("[OFE-033 step 2] tells the states from the API's statuses only", () => {
+    for (const bookingStatus of ["confirmed", "partially_ticketed", "ticketed"]) {
+      expect(confirmationState(bookingStatus, "failed"), bookingStatus).toBe("problem");
+    }
+    expect(confirmationState("confirmed", "manual_review")).toBe("review");
+    expect(confirmationState("partially_ticketed", "manual_review")).toBe("review");
+    // A ticketed booking stays ticketed; the held and ticketless states keep their rules.
+    expect(confirmationState("ticketed", "manual_review")).toBe("ticketed");
+    // A failed ticketing is never a success, a ticketless booking included (as on the booking page).
+    expect(confirmationState("ticketed", "failed", { ticketless: true })).toBe("problem");
+    expect(confirmationState("ticketed", "issued", { ticketless: true })).toBe("ticketless");
+    expect(confirmationState("confirmed", "failed", { message: FINALISING_MESSAGE })).toBe("finalising");
+    for (const status of ["pending", "failed", "cancelled"]) {
+      expect(confirmationState(status, "failed"), status).toBe(status);
+    }
+    // Anything else of the answer (a source, a supply id) does not count.
+    const facts = /** @type {never} */ ({ supplyId: "sup_01JSUPPLY", supplierName: "PKFare" });
+    expect(confirmationState("confirmed", "pending", facts)).toBe("confirmed");
   });
 });
 

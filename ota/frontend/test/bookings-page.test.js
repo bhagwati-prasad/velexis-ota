@@ -22,6 +22,7 @@ import {
   detailCode,
   detailRow,
   needsDetail,
+  problemNotice,
   start,
   tabOf,
 } from "../src/pages/bookings.js";
@@ -668,5 +669,167 @@ describe("my bookings: a card's state from the API's own fields (OBE-186)", () =
     await view.details();
     expect(cards().map((card) => text(badgeOf(card)))).toEqual(["Ticketed", "Ticketed"]);
     expect(cards().every((card) => badgeOf(card).dataset["status"] === "ticketed")).toBe(true);
+  });
+});
+
+// OFE-033: a card whose ticketing failed carries the warning with the support address (the summary's general sentence,
+// then the API's line from the full booking), never "Tickets are being issued"; a card whose tickets wait for the staff
+// shows the API's line. From the API's statuses and line only.
+describe("my bookings: ticketing problems (OFE-033)", () => {
+  const FAILED_LINE = "Your e-tickets are not issued. The travel agency's team is working on your booking.";
+  const REVIEW_LINE = "Your booking is confirmed. Our team will issue your e-tickets.";
+  const SUPPORT = "Please contact us at help@demo-travel.example.";
+  const badgeOf = (/** @type {Element | undefined} */ card) =>
+    /** @type {HTMLElement} */ (card?.querySelector("[data-booking-status]"));
+  const noticeOf = (/** @type {Element | undefined} */ card) =>
+    /** @type {HTMLElement} */ (card?.querySelector('[data-field="notice"]'));
+
+  it("[OFE-033 AC1] a card whose ticketing failed: the summary's warning first, then the API's line, with the support address", async () => {
+    /** @type {(value: unknown) => void} */
+    let answer = () => {};
+    const get = vi.fn(
+      (/** @type {{ bookingId: string }} */ params) =>
+        new Promise((resolve) => {
+          answer = () =>
+            resolve(
+              fullBooking(params, {
+                status: "confirmed",
+                ticketing: { status: "failed", message: FAILED_LINE },
+              }),
+            );
+        }),
+    );
+    const { view, client } = await openBookings({
+      fake: fakeApi([pageOf([[summary(1, { status: "confirmed", ticketingStatus: "failed" })]])], { get }),
+    });
+    const [card] = cards();
+    expect(text(badgeOf(card))).toBe("Confirmed");
+    expect(noticeOf(card).hidden).toBe(false);
+    expect(text(noticeOf(card))).toBe(`There is a problem with your tickets. ${SUPPORT}`);
+    expect(client.bookings.get).toHaveBeenCalledTimes(1);
+
+    answer(undefined);
+    await view.details();
+    expect(text(badgeOf(card))).toBe("Confirmed");
+    expect(text(noticeOf(card))).toBe(`${FAILED_LINE} ${SUPPORT}`);
+    expect(text(card)).not.toMatch(/tickets are (issued|being issued)/i);
+    expect(text(card)).not.toMatch(/PKFare|Amadeus|supplier/i);
+  });
+
+  it("[OFE-033 AC1] a card whose tickets wait for the staff shows the API's line, which claims nothing about tickets", async () => {
+    const get = async (/** @type {{ bookingId: string }} */ params) =>
+      fullBooking(params, {
+        status: "confirmed",
+        ticketing: { status: "manual_review", message: REVIEW_LINE },
+      });
+    const { view } = await openBookings({
+      fake: fakeApi([pageOf([[summary(1, { status: "confirmed", ticketingStatus: "manual_review" })]])], {
+        get,
+      }),
+    });
+    const [card] = cards();
+    // The summary alone says nothing about the tickets (bookingRow, next test); the full booking gives the line.
+    await view.details();
+    expect(noticeOf(card).hidden).toBe(false);
+    expect(text(noticeOf(card))).toBe(REVIEW_LINE);
+  });
+
+  it("[OFE-033] the warning goes before a schedule change; a manual review's line after one; a card whose full booking fails keeps the warning", async () => {
+    const row = (
+      /** @type {Record<string, unknown>} */ overrides,
+      /** @type {object | null} */ support = CONFIG.support,
+    ) => bookingRow(/** @type {never} */ (summary(1, overrides)), "en-GB", /** @type {never} */ (support));
+    expect(row({ status: "confirmed", ticketingStatus: "failed", hasScheduleChange: true })).toMatchObject({
+      notice: `There is a problem with your tickets. ${SUPPORT}`,
+      noNotice: false,
+    });
+    expect(row({ status: "partially_ticketed", ticketingStatus: "failed" }).notice).toBe(
+      `There is a problem with your tickets. ${SUPPORT}`,
+    );
+    // Without a real support address: "Please contact us."
+    expect(
+      row({ status: "confirmed", ticketingStatus: "failed" }, { email: "support@demo.invalid" }).notice,
+    ).toBe("There is a problem with your tickets. Please contact us.");
+    // A cancelled or failed booking is not a ticketing problem.
+    expect(row({ status: "cancelled", ticketingStatus: "failed" }).notice).toBeNull();
+    expect(row({ status: "failed", ticketingStatus: "failed" }).notice).toBeNull();
+    expect(row({ status: "confirmed", ticketingStatus: "manual_review" }).notice).toBeNull();
+
+    const params = { bookingId: "bkg_01JBOOKINGSLIST00001" };
+    const review = fullBooking(params, {
+      status: "confirmed",
+      ticketing: { status: "manual_review", message: REVIEW_LINE },
+    });
+    expect(
+      detailRow(
+        /** @type {never} */ (
+          summary(1, { status: "confirmed", ticketingStatus: "manual_review", hasScheduleChange: true })
+        ),
+        /** @type {never} */ (review),
+      ),
+    ).toBeNull();
+    const failed = fullBooking(params, {
+      status: "confirmed",
+      ticketing: { status: "failed", message: FAILED_LINE },
+    });
+    expect(
+      detailRow(
+        /** @type {never} */ (
+          summary(1, { status: "confirmed", ticketingStatus: "failed", hasScheduleChange: true })
+        ),
+        /** @type {never} */ (failed),
+        /** @type {never} */ (CONFIG.support),
+      ),
+    ).toEqual({ notice: `${FAILED_LINE} ${SUPPORT}`, noNotice: false });
+    expect(problemNotice("  ", CONFIG.support)).toBe(`There is a problem with your tickets. ${SUPPORT}`);
+    // A failed ticketing is never a success, a ticketless booking included (as on the booking page).
+    const ticketlessFailed = fullBooking(params, {
+      status: "ticketed",
+      ticketing: { status: "failed", ticketless: true, message: FAILED_LINE },
+    });
+    expect(detailCode(/** @type {never} */ (ticketlessFailed))).toBe("ticketless");
+    expect(
+      detailRow(
+        /** @type {never} */ (summary(1, { status: "ticketed", ticketingStatus: "failed" })),
+        /** @type {never} */ (ticketlessFailed),
+        /** @type {never} */ (CONFIG.support),
+      ),
+    ).toEqual({ notice: `${FAILED_LINE} ${SUPPORT}`, noNotice: false });
+
+    const get = async () => {
+      throw apiError(ServerError, "SERVICE_UNAVAILABLE", 503);
+    };
+    const { view } = await openBookings({
+      fake: fakeApi([pageOf([[summary(1, { status: "confirmed", ticketingStatus: "failed" })]])], { get }),
+    });
+    await view.details();
+    expect(text(noticeOf(cards()[0]))).toBe(`There is a problem with your tickets. ${SUPPORT}`);
+  });
+
+  it("[OFE-033] a card whose full booking is no longer failed drops the warning", async () => {
+    const get = async (/** @type {{ bookingId: string }} */ params) =>
+      fullBooking(params, { status: "confirmed", ticketing: { status: "in_progress", message: null } });
+    const { view } = await openBookings({
+      fake: fakeApi([pageOf([[summary(1, { status: "confirmed", ticketingStatus: "failed" })]])], { get }),
+    });
+    await view.details();
+    expect(text(noticeOf(cards()[0]))).toBe("Tickets are being issued");
+  });
+
+  it("[OFE-033] live cards whose ticketing failed or waits for the staff are fetched; others as before", () => {
+    for (const ticketingStatus of ["failed", "manual_review"]) {
+      for (const status of ["confirmed", "partially_ticketed"]) {
+        expect(
+          needsDetail(/** @type {never} */ (summary(1, { status, ticketingStatus }))),
+          `${status} ${ticketingStatus}`,
+        ).toBe(true);
+      }
+      for (const status of ["cancelled", "failed", "pending"]) {
+        expect(
+          needsDetail(/** @type {never} */ (summary(1, { status, ticketingStatus }))),
+          `${status} ${ticketingStatus}`,
+        ).toBe(false);
+      }
+    }
   });
 });

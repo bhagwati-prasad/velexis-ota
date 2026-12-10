@@ -29,6 +29,7 @@ import { client as storefrontClient } from "../src/lib/client.js";
 import { formatMoney } from "../src/lib/format.js";
 import {
   ACTION_CONTROLS,
+  CANCEL_REASONS,
   FINALISING_MESSAGE,
   contactsUpdate,
   downloadTarget,
@@ -1222,8 +1223,12 @@ describe("booking page: allowed actions", () => {
       "This booking can no longer be cancelled online. If you need to cancel it, please contact us at help@demo-travel.example.",
     );
     expect($("a[data-support-link]").getAttribute("href")).toBe("mailto:help@demo-travel.example");
-    // Ticketing failed and is retried: the banner says the tickets follow.
-    expect(text($("[data-booking-banner]"))).toBe("Tickets are being issued; we will e-mail you");
+    // OFE-033 step 1: a ticketing that failed is a problem, never "Tickets are being issued": the banner is a warning
+    // with the API's line (a general sentence when it gives none, as here) and the support contact.
+    expect(text($("[data-booking-banner]"))).toBe(
+      "Your e-tickets are not issued yet. Our team is working on your booking. If you have questions, please contact us at help@demo-travel.example.",
+    );
+    expect(text($("[data-booking-banner]"))).not.toContain("Tickets are being issued");
   });
 });
 
@@ -1953,6 +1958,212 @@ describe("booking page: ticketless and finalising bookings (OBE-186)", () => {
         ),
       ),
     ).toBe("cancellation_requested");
+  });
+});
+
+// OFE-033: a ticketing that failed is a warning with the API's line and the support contact (never "Tickets are being
+// issued"); tickets that wait for the staff show the API's line alone; a sentence for every reason of `canCancel`; the
+// cancel dialog explains a request-only cancellation before it is sent. From the API's statuses, reasons and line only.
+describe("booking page: ticketing problems and cancel reasons (OFE-033)", () => {
+  const FAILED_LINE = "Your e-tickets are not issued. The travel agency's team is working on your booking.";
+  const REVIEW_LINE = "Your booking is confirmed. Our team will issue your e-tickets.";
+  const bannerSupport = () => $("[data-booking-banner-support]");
+  /** A confirmed booking whose ticketing has `status` and the API's `message`. */
+  const confirmedWith = (/** @type {string} */ status, /** @type {string | null} */ message) =>
+    booking({
+      status: "confirmed",
+      tickets: [],
+      ticketing: { status, policy: "issue_at_booking", deadlineAt: null, message },
+      allowedActions: actions({
+        canDownloadDocuments: false,
+        reasons: { canDownloadDocuments: "not_ticketed" },
+      }),
+    });
+
+  it("[OFE-033 AC1] a confirmed booking whose ticketing failed: the warning with the API's line and the support contact", async () => {
+    const { client } = await openBooking({ fake: fakeApi({ get: [confirmedWith("failed", FAILED_LINE)] }) });
+
+    const banner = $("[data-booking-banner]");
+    expect(banner.hidden).toBe(false);
+    expect(banner.classList.contains("border-warning")).toBe(true);
+    expect(text($("[data-booking-banner-text]"))).toBe(FAILED_LINE);
+    expect(bannerSupport().hidden).toBe(false);
+    expect(text(bannerSupport())).toBe(
+      "If you have questions, please contact us at help@demo-travel.example.",
+    );
+    expect(bannerSupport().querySelector("a")?.getAttribute("href")).toBe("mailto:help@demo-travel.example");
+    expect(text(banner)).not.toMatch(/tickets are (issued|being issued)|e-mail you/i);
+    expect(text($("[data-booking-status]"))).toBe("Confirmed");
+    // No polling of a failed ticketing.
+    expect(client.bookings.getTicketingStatus).not.toHaveBeenCalled();
+    expect(text($("[data-booking-page]"))).not.toMatch(/amadeus|pkfare|supplier/i);
+  });
+
+  it("[OFE-033 AC1] a partly ticketed booking whose ticketing failed, without a real support address: 'contact us' without a link", async () => {
+    await openBooking({
+      config: { ...CONFIG, support: { ...CONFIG.support, email: "support@demo.invalid" } },
+      fake: fakeApi({ get: [booking({ ...confirmedWith("failed", null), status: "partially_ticketed" })] }),
+    });
+    expect(text($("[data-booking-banner-text]"))).toBe(
+      "Your e-tickets are not issued yet. Our team is working on your booking.",
+    );
+    expect(text(bannerSupport())).toBe("If you have questions, please contact us.");
+    expect(bannerSupport().querySelector("a")).toBeNull();
+  });
+
+  it("[OFE-033 AC1] tickets that wait for the staff: the API's line, nothing claimed about tickets, no support line", async () => {
+    const { view } = await openBooking({
+      fake: fakeApi({ get: [confirmedWith("manual_review", REVIEW_LINE)] }),
+    });
+    expect(text($("[data-booking-banner]"))).toBe(REVIEW_LINE);
+    expect(bannerSupport().hidden).toBe(true);
+    expect(text(bannerSupport())).toBe("");
+    view.destroy();
+
+    await openBooking({ fake: fakeApi({ get: [confirmedWith("manual_review", null)] }) });
+    expect(text($("[data-booking-banner]"))).toBe(
+      "Our team is looking after your booking. We will e-mail you.",
+    );
+    expect(text($("[data-booking-banner]"))).not.toMatch(/ticket/i);
+  });
+
+  it("[OFE-033] a poll's line counts: tickets being issued that fail show the warning, and the support line goes once they are issued", async () => {
+    vi.useFakeTimers();
+    await openBooking({
+      fake: fakeApi({
+        get: [
+          confirmedWith("in_progress", "Your booking is confirmed. E-tickets are being issued."),
+          booking(),
+        ],
+        getTicketingStatus: [
+          ticketing({ bookingStatus: "confirmed", status: "in_progress", pollAfterSeconds: 5 }),
+          ticketing({
+            bookingStatus: "confirmed",
+            status: "failed",
+            message: FAILED_LINE,
+            pollAfterSeconds: 5,
+          }),
+          ticketing(),
+        ],
+      }),
+    });
+    expect(text($("[data-booking-banner]"))).toBe("Tickets are being issued; we will e-mail you");
+    expect(bannerSupport().hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(text($("[data-booking-banner-text]"))).toBe(FAILED_LINE);
+    expect(bannerSupport().hidden).toBe(false);
+  });
+
+  it("[OFE-033 AC2] every value of reasons.canCancel has a sentence; those that close it add the support contact", async () => {
+    // The contract's eleven values (BookingAllowedActions.reasons), each with its own sentence.
+    expect([...CANCEL_REASONS].sort()).toEqual(
+      [
+        "cancelled",
+        "failed",
+        "pending",
+        "flown",
+        "too_close_to_departure",
+        "disabled_by_ota",
+        "ticketed_non_refundable",
+        "not_ticketed",
+        "throttled",
+        "not_offered_by_airline",
+        "not_supported",
+      ].sort(),
+    );
+    const closed = new Set([
+      "flown",
+      "too_close_to_departure",
+      "disabled_by_ota",
+      "ticketed_non_refundable",
+      "not_offered_by_airline",
+      "not_supported",
+    ]);
+    /** @type {Set<string>} */
+    const sentences = new Set();
+    for (const reason of CANCEL_REASONS) {
+      const { view } = await openBooking({
+        fake: fakeApi({
+          get: [booking({ allowedActions: actions({ canCancel: false, reasons: { canCancel: reason } }) })],
+        }),
+      });
+      expect(action("cancel").hidden, reason).toBe(true);
+      expect($("[data-actions]").hidden, reason).toBe(false);
+      expect($("[data-cancel-reason]").hidden, reason).toBe(false);
+      const sentence = text($("[data-cancel-reason]"));
+      expect(sentence, reason).not.toBe("");
+      expect(sentence, reason).not.toContain("booking.cancelReason");
+      sentences.add(sentence);
+      expect($("[data-cancel-unavailable]").hidden, reason).toBe(!closed.has(reason));
+      view.destroy();
+    }
+    expect(sentences.size).toBe(CANCEL_REASONS.length);
+  });
+
+  it("[OFE-033 AC2] not_supported, pending and an unknown value", async () => {
+    const withReason = (/** @type {string} */ reason) =>
+      fakeApi({
+        get: [booking({ allowedActions: actions({ canCancel: false, reasons: { canCancel: reason } }) })],
+      });
+
+    const unsupported = await openBooking({ fake: withReason("not_supported") });
+    expect(text($("[data-cancel-reason]"))).toBe("This booking cannot be cancelled online.");
+    expect(text($("[data-cancel-unavailable]"))).toBe(
+      "This booking can no longer be cancelled online. If you need to cancel it, please contact us at help@demo-travel.example.",
+    );
+    expect(text($("[data-actions]"))).not.toMatch(/amadeus|pkfare|supplier/i);
+    unsupported.view.destroy();
+
+    // `pending` (a ticketing request in flight since OBE-156, or an earlier cancellation): it passes, no support block.
+    const pending = await openBooking({ fake: withReason("pending") });
+    expect(text($("[data-cancel-reason]"))).toBe(
+      "Something about this booking is still being processed. You can cancel it online once that is done.",
+    );
+    expect($("[data-cancel-unavailable]").hidden).toBe(true);
+    pending.view.destroy();
+
+    // A value the page does not know: the general sentence with the support contact.
+    await openBooking({ fake: withReason("something_new") });
+    expect($("[data-cancel-reason]").hidden).toBe(true);
+    expect(text($("[data-cancel-reason]"))).toBe("");
+    expect($("[data-cancel-unavailable]").hidden).toBe(false);
+    expect(text($("[data-cancel-unavailable]"))).toBe(
+      "This booking can no longer be cancelled online. If you need to cancel it, please contact us at help@demo-travel.example.",
+    );
+    expect($("a[data-support-link]").getAttribute("href")).toBe("mailto:help@demo-travel.example");
+  });
+
+  it("[OFE-033 AC2] a booking that can be cancelled has no reason line", async () => {
+    await openBooking();
+    expect(action("cancel").hidden).toBe(false);
+    expect($("[data-cancel-reason]").hidden).toBe(true);
+    expect($("[data-cancel-unavailable]").hidden).toBe(true);
+  });
+
+  it("[OFE-033 AC2] a request-only cancellation is explained before the request is sent; other modes have no such note", async () => {
+    const { client, view } = await openBooking({
+      fake: fakeApi({
+        quoteCancellation: [quote({ mode: "request_only", estimatedRefund: eur("0.00"), lines: [] })],
+      }),
+    });
+    await openCancel();
+    expect(/** @type {HTMLFormElement} */ ($("form[data-cancel-form]")).hidden).toBe(false);
+    const note = $("[data-cancel-request-note]");
+    expect(note.hidden).toBe(false);
+    expect(text(note)).toBe(
+      "Our travel agency handles this cancellation with the airline. Sending the request does not cancel or refund anything yet: we will e-mail you when it is done.",
+    );
+    // The note stands in the quote, before the form's button, and nothing is sent yet.
+    expect(
+      note.compareDocumentPosition($("button[data-cancel-confirm]")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(client.bookings.cancel).not.toHaveBeenCalled();
+    view.destroy();
+
+    await openBooking();
+    await openCancel();
+    expect($("[data-cancel-request-note]").hidden).toBe(true);
+    expect(text($("[data-cancel-request-note]"))).toBe("");
   });
 });
 

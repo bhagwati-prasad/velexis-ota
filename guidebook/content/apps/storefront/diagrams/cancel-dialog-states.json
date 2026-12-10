@@ -18,7 +18,7 @@
       "id": "quoted",
       "label": "Refund preview",
       "kind": "normal",
-      "detail": "Mode sentence (release, void + deadline, refund, request_only), refund, kept amounts, per-traveller lines, quote validity; reason required."
+      "detail": "Mode sentence (release, void + deadline, refund, request_only; for request_only also the note that the travel agency handles it with the airline and nothing is cancelled or refunded yet, OFE-033), refund, kept amounts, per-traveller lines, quote validity; reason required."
     },
     {
       "id": "notallowed",

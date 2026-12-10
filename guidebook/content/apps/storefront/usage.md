@@ -167,6 +167,7 @@ checkout", fare rules under **Changes and refunds**, and the [[price-hold]] coun
 | Wait for the countdown (or set `priced_offers.expires_at` in the past) | Live region announces 5 minutes left once; at zero "Price expired", Continue disabled, **Re-price** to the offer page |
 | Continue with guest checkout off and no session | Sign-in first (`next` back to this page) |
 | Continue when the OTA requires verification and the customer is unverified | "Verify your e-mail address to book" with "Send the link again" |
+| A fare whose `conditions` say both `refundable: false` and `changeable: false` (a low-cost fare of OBE-164 does) | The total box says "This fare cannot be changed or refunded." before Continue; a condition that is `true` or not known leaves the line out (OFE-033) |
 
 Code: `repo:ota/frontend/src/pages/price.js`, `repo:ota/frontend/src/components/price-breakdown.js`.
 
@@ -188,6 +189,7 @@ checkout-steps
 | Add a bag | The airline's new total is shown; **Confirm the new total** sends it (`409 PRICE_CHANGED` is the normal path) |
 | Address `step=payment` before travellers are complete | The first incomplete step instead |
 | Payment step without ticking the terms | Nothing sent |
+| Payment step of a fare that cannot be changed or refunded (both conditions `false`) | "This fare cannot be changed or refunded." with the conditions, before payment (OFE-033, as on the price page) |
 | Payment step of a checkout whose source takes no [[airline-card]] (the storefront offers both) | Only **Card**, with no choice to make (its radio checked but hidden): the page offers exactly the checkout's `paymentMethods` (OBE-155); a checkout answered without the member shows the methods of `storefront.get` as before (the owner confirmed this reading on 2026-12-09: the view without a choice only when the checkout carries the member) |
 | Wait past `checkout_ttl_minutes` (default 30) | "Your session expired", back to the price page |
 
@@ -275,11 +277,12 @@ confirmation-states
 | Try | What should happen |
 |---|---|
 | A normal booking | "Your tickets are issued" with ticket numbers `000-…` and links to the booking page and documents |
-| Stub `ticketing-failed` | "Booking confirmed" and "Your tickets are being issued. We will e-mail you when they are ready." (polled 10 minutes) |
+| Stub `ticketing-failed` | While the tickets are pending, "Booking confirmed" and "Your tickets are being issued. We will e-mail you when they are ready." (polled 10 minutes); once they wait for the staff (`manual_review`), "Booking confirmed" with the API's line alone ("Your booking is confirmed. Our team will issue your e-tickets."), since OFE-033 |
 | `pending=1` | "We are confirming your booking with the airline", polled every 10 s up to 30 minutes, then "Check again"; `pending=1` leaves the address once decided |
 | Open the link in another browser | "Find your booking" link to `/lookup.html` (`401`) |
 | A [[ticketless-booking]] (`ticketing.ticketless: true`) | "Your booking is confirmed" and "The airline issues no e-ticket for this booking: you check in with the airline's booking reference.", no ticket numbers, links to the booking page and documents |
 | A held confirmation (the API's message "We are finalising your booking.") | "We are finalising your booking" and "We will e-mail you as soon as your booking is confirmed.", no documents link |
+| A recorded booking whose ticketing `failed` | "There is a problem with your tickets": a warning with the API's line ("Your e-tickets are not issued. The travel agency's team is working on your booking.") and "If you have questions, please contact us at <support address>." as a `mailto:` link; no ticket numbers, no documents link, nothing that says the tickets are issued or on their way (OFE-033, also for a ticketless booking) |
 
 2026-12-03 (OBE-186): both rows read the API's fields only (`ticketing.ticketless`, and the ticketing message, which
 the held state carries with no structured member). Neither can be produced from the stub today: every ticketed path
@@ -288,6 +291,14 @@ The two states are OADR-0020 items 11 and 12 in the parts OBE-186 builds, accept
 2026-12-03; the "finalising" state told by the API's sentence (`FINALISING_MESSAGE`), the states' names and words and
 the documents link of a ticketless booking are Proposed (lead), made after the owner's go for wave 81 and named in the
 wave's report, where the owner may change it. 2026-12-08: accepted with the owner's go for wave 82.
+
+2026-12-10 (OFE-033): a ticketing that `failed` is a problem state, never a success, on the confirmation page, the
+booking page and the my-bookings card ("failed" as the problem state is the lead's proposal of the note of 2026-11-25,
+accepted with the owner's go for wave 84). The pages read the API's statuses and its ticketing line only, never a
+supplier's name or a `supplyId`; tickets waiting for the staff (`manual_review`) show the API's line alone and claim
+nothing about tickets. The states' names (`problem`, `review`), their order, the words and the support line (e-mail
+only, on a failure only) are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report,
+where the owner may change it.
 
 Code: `repo:ota/frontend/src/pages/confirmation.js`.
 
@@ -304,6 +315,8 @@ newest first.
 | A cancellation waiting for staff | Card shows the booking's status; the booking page says "Cancellation requested" |
 | A [[ticketless-booking]] | The card first shows the summary's "Ticketed", then "Confirmed, no e-ticket" and "No e-ticket: check in with the airline's booking reference" |
 | A held confirmation | The card first shows "Confirmed" and "Tickets are being issued", then "Being finalised" and "We are finalising your booking. We will e-mail you as soon as it is confirmed." |
+| A live booking whose ticketing `failed` | The card never says "Tickets are being issued": a warning "There is a problem with your tickets. Please contact us at <support address>." (the address as text: the card is one link), then the API's line with the support address once the booking is read (OFE-033) |
+| Tickets waiting for the staff (`manual_review`) | The card is read too and shows the API's line alone, after a schedule change if there is one (OFE-033) |
 | The booking call fails for a card | The card keeps the summary's words; no error is shown |
 
 2026-12-03 (OBE-186, the lead's ruling on step 5): the booking summary the list reads has only `status` and
@@ -323,6 +336,12 @@ finalised" (OBE-178); and the chips of the states `ticketless` and `finalising` 
 `data-[status=…]` classes live in `repo:ota/frontend/partials/templates/booking-row.html` and `repo:ota/frontend/booking.html`, so they
 show the muted default.
 
+2026-12-10 (OFE-033): the page also asks `bookings.get` for each live card whose ticketing is `failed` or
+`manual_review`, within the same bound of 4 in flight; the warning goes before a schedule change and a manual review's
+line after one, and a booking read again that is no longer `failed` drops the warning. The extra calls, the order of
+the notices and the words are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report,
+where the owner may change it.
+
 Code: `repo:ota/frontend/src/pages/bookings.js`, `repo:ota/frontend/partials/templates/booking-row.html`. Index:
 `bookings_customer_upcoming_idx` / `bookings_customer_past_idx`.
 
@@ -335,10 +354,23 @@ and fare rules. Buttons follow [[allowed-actions]] exactly: **Change contact det
 follows the confirmation's rule. Since OBE-156 (2026-12-10) a refresh or an extra the booking's source cannot do is
 refused with the neutral reason `not_supported`, and **Cancel booking** is hidden with `pending` while a ticketing
 request is in flight; a source that cancels only by request keeps the button (the owner's answer of 2026-12-10). The
-page has no text of its own for `not_supported` yet (`CANCEL_CLOSED` in `booking.js` has no entry for it; OFE-033's
-note). The ticketing
-line of a ticketing that `failed` reads "Your e-tickets are not issued. The travel agency's team is working on your
-booking.", and of `manual_review` "Your booking is confirmed. Our team will issue your e-tickets."
+API's ticketing line of a ticketing that `failed` reads "Your e-tickets are not issued. The travel agency's team is
+working on your booking.", and of `manual_review` "Your booking is confirmed. Our team will issue your e-tickets."
+
+2026-12-10 (OFE-033): a ticketing that `failed` turns the banner into a warning with the API's line and "If you have
+questions, please contact us at <support address>." (a `mailto:` link), never "Tickets are being issued";
+`manual_review` shows the API's line alone. When `canCancel` is false on a live booking with no cancellation under
+way, "Manage your booking" has a sentence for every value of the contract's `BookingAllowedActions.reasons`
+(`booking.cancelReason.<value>` in `lib/i18n.js`, the list `CANCEL_REASONS` of `booking.js`), `not_supported`
+included ("This booking cannot be cancelled online.", the text of OFE-033's note of 2026-12-10, accepted with the
+owner's go for wave 84). The reasons that close online cancellation for good (`flown`, `too_close_to_departure`,
+`disabled_by_ota`, `ticketed_non_refundable`, `not_offered_by_airline`, `not_supported`) add "This booking can no longer
+be cancelled online" with the support address; `pending`, `throttled` and `not_ticketed` show their sentence only; a
+value the page does not know gets the general block alone. Before a request-only cancellation is sent, the cancel
+dialog says "Our travel agency handles this cancellation with the airline. Sending the request does not cancel or
+refund anything yet: we will e-mail you when it is done." The sentences, which reasons close cancellation for good and
+the dialog's note are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the
+owner may change it.
 
 ```diagram
 cancel-dialog-states
@@ -348,7 +380,7 @@ cancel-dialog-states
 |---|---|
 | Change the e-mail and mobile | Dialog closes, says where the confirmation went; e-mails to the new and the old address |
 | Change contacts while staff edit the booking | `409 VERSION_CONFLICT` reloads with `refresh: true`, typed values kept |
-| Cancel | Refund preview by [[cancellation-mode]], reason required, then "This booking is cancelled" (or "Request sent" for `request_only`) |
+| Cancel | Refund preview by [[cancellation-mode]], reason required, then "This booking is cancelled" (or "Request sent" for `request_only`, whose dialog says before sending that the travel agency handles it with the airline and nothing is cancelled or refunded yet, OFE-033) |
 | Double-click Confirm, reload, Retry | Same key `cancel-<bookingId>-<version>-<hash>` → one cancellation |
 | Type `4111 1111 1111 1111` into **Message to us (optional)** and confirm | "Remove the card number: card details never go in this field" at that field; nothing is cancelled (`400 card_data`). A special request at checkout ("Request 1 (optional)") that holds one gets the same field error and is not saved |
 | Download a document twice | A new signed URL each click (5-minute [[signed-url]]); "being prepared" for a pending document |

@@ -30,6 +30,7 @@ import {
   countdownText,
   extrasLines,
   flightLink,
+  isFinalFare,
   requirementTexts,
   secondsLeft,
   start,
@@ -772,6 +773,46 @@ describe("price page: the confirmed price", () => {
     expect(client.flights.getFareRules).toHaveBeenCalledTimes(1);
     // The price itself stays: its own countdown says when it expires.
     expect($("[data-price-content]").hidden).toBe(false);
+  });
+});
+
+// OFE-033 step 4: "This fare cannot be changed or refunded." in the total box, before checkout, exactly when the priced
+// offer's conditions say both refundable: false and changeable: false (a low-cost fare of OBE-164 answers both).
+describe("price page: a fare that cannot be changed or refunded (OFE-033)", () => {
+  it("[OFE-033 AC3] the total box says it exactly when both conditions are false", async () => {
+    const cases = /** @type {Array<[object | null, boolean]>} */ ([
+      [{ refundable: false, changeable: false, source: "fare_rules" }, true],
+      [{ refundable: false, changeable: true, source: "fare_rules" }, false],
+      [{ refundable: true, changeable: false, source: "fare_rules" }, false],
+      [{ refundable: true, changeable: true, source: "fare_rules" }, false],
+      [{ refundable: false, changeable: null, source: "unknown" }, false],
+      [{ refundable: null, changeable: false, source: "unknown" }, false],
+      [null, false],
+    ]);
+    for (const [conditions, shown] of cases) {
+      const { view } = open({
+        client: fakeClient({ getPricedOffer: async () => pricedOffer({ conditions }) }),
+      });
+      await view.done;
+      await settle();
+      const line = $("[data-price-final]");
+      expect(line.hidden, JSON.stringify(conditions)).toBe(!shown);
+      expect(text(line), JSON.stringify(conditions)).toBe(
+        shown ? "This fare cannot be changed or refunded." : "",
+      );
+      if (shown) {
+        // In the total box, with the conditions at a glance, before Continue.
+        expect(texts("[data-price-conditions] > li")).toEqual(["Non-refundable", "No changes allowed"]);
+        expect(line.closest("aside")?.getAttribute("aria-labelledby")).toBe("total-title");
+        expect(
+          line.compareDocumentPosition($("button[data-continue]")) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
+      view.destroy();
+    }
+    expect(isFinalFare({ refundable: false, changeable: false })).toBe(true);
+    expect(isFinalFare({ refundable: false })).toBe(false);
+    expect(isFinalFare(undefined)).toBe(false);
   });
 });
 

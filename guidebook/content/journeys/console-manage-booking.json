@@ -16,7 +16,7 @@
       "app": "storefront",
       "title": "Make a booking that waits for staff",
       "actions": "Book with the airline card again, adding `X-Stub-Scenario: ticketing-failed` to the `…/airline-card-completion` request only.",
-      "expect": "The airline creates the order without tickets: the confirmation says tickets are being issued; the booking waits in manual review.",
+      "expect": "The airline creates the order without tickets: the confirmation says tickets are being issued, then, once the booking waits in manual review, \"Booking confirmed\" with the API's line alone (OFE-033).",
       "data": "`SELECT reference, status, ticketing_status FROM tenant_<key>.bookings ORDER BY created_at DESC LIMIT 1;` → `confirmed`, `manual_review`; the payment `processing` (the airline charged nothing).",
       "code": [
         "ota/backend/src/bookings/ticketing.service.ts",

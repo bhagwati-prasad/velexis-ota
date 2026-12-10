@@ -32,6 +32,7 @@ import { formatMoney } from "../src/lib/format.js";
 import {
   CHECKOUT_ID as CHECKOUT_ID_PATTERN,
   checkoutPaymentMethods,
+  isFinalFare,
   loadCountries,
   paymentMethods,
   readRemarks,
@@ -1375,6 +1376,42 @@ describe("checkout page: steps and data", () => {
     expect(client.checkout.createPayment).toHaveBeenCalledTimes(1);
     expect(terms.hasAttribute("aria-invalid")).toBe(false);
     expect(navigate).toHaveBeenCalledWith(`/checkout/pay-card.html?id=${CHECKOUT_ID}&payment=${PAYMENT_ID}`);
+  });
+
+  it("[OFE-033 AC3] before payment, the payment step says the fare cannot be changed or refunded exactly when both conditions are false", async () => {
+    const cases = /** @type {Array<[object | null, boolean]>} */ ([
+      [{ refundable: false, changeable: false }, true],
+      [{ refundable: false, changeable: true }, false],
+      [{ refundable: true, changeable: false }, false],
+      [{ refundable: true, changeable: true }, false],
+      [{ refundable: null, changeable: false }, false],
+      [null, false],
+    ]);
+    for (const [conditions, shown] of cases) {
+      const { view, client } = await openCheckout({
+        fake: fakeApi({ checkout: checkout({ progress: COMPLETE, conditions }) }),
+        query: `id=${CHECKOUT_ID}&step=payment`,
+      });
+      const line = $("[data-payment-final]");
+      expect(line.hidden, JSON.stringify(conditions)).toBe(!shown);
+      expect(text(line), JSON.stringify(conditions)).toBe(
+        shown ? "This fare cannot be changed or refunded." : "",
+      );
+      if (shown) {
+        expect(text($("[data-payment-conditions]"))).toBe("This fare: Non-refundable · No changes allowed.");
+        // On the payment step, before the button that starts the payment, and nothing is paid yet.
+        expect(stepForm("payment").contains(line)).toBe(true);
+        expect(
+          line.compareDocumentPosition(
+            /** @type {Element} */ (stepForm("payment").querySelector('button[type="submit"]')),
+          ) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(client.checkout.createPayment).not.toHaveBeenCalled();
+      }
+      view.destroy();
+    }
+    expect(isFinalFare({ refundable: false, changeable: false })).toBe(true);
+    expect(isFinalFare({ refundable: false, changeable: true })).toBe(false);
   });
 
   it("[OFE-011] CHECKOUT_ALREADY_COMPLETED without a booking id loads the checkout, which opens its confirmation", async () => {

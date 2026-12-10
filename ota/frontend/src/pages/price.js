@@ -23,6 +23,9 @@
 // Continue: `403 EMAIL_NOT_VERIFIED` asks to verify the e-mail address, with "Send the link again"
 // (`auth.resendVerification`), and other failures show their state next to the button, with Retry where it may help.
 // The address `#fare-rules` (the checkout's payment step links to it) opens the "Changes and refunds" disclosure.
+// The total box says "This fare cannot be changed or refunded." exactly when the priced offer's `conditions` say both
+// `refundable: false` and `changeable: false` (OFE-033; a low-cost fare of OBE-164 answers both, OADR-0020 item 12);
+// a condition that is `true` or not known (`null`, absent) leaves the line out.
 // Every amount is the API's own: the page never adds, subtracts or multiplies prices.
 
 import { boot, renderState } from "../boot.js";
@@ -67,6 +70,13 @@ const OFFER_ID = /^off_[0-9A-Za-z]{16,40}$/;
 const CHECKOUT_ID = /^chk_[0-9A-Za-z]{16,40}$/;
 /** The address of the "Changes and refunds" disclosure. */
 export const FARE_RULES_HASH = "#fare-rules";
+/**
+ * Whether a fare can neither be changed nor refunded: both `refundable` and `changeable` of its `conditions` are
+ * `false` (OFE-033). A condition that is `true` or not known does not count.
+ * @param {{ refundable?: boolean | null, changeable?: boolean | null } | null | undefined} conditions
+ */
+export const isFinalFare = (conditions) =>
+  conditions?.refundable === false && conditions?.changeable === false;
 /** From how many seconds before `expiresAt` the countdown warns (announced once). */
 export const EXPIRY_WARNING_SECONDS = 300;
 /** States after which the same call cannot do better: no Retry. */
@@ -374,6 +384,7 @@ export function start(context, env = {}) {
     total: find("[data-price-total]"),
     totalNote: find("[data-price-total-note]"),
     conditions: find("[data-price-conditions]"),
+    final: find("[data-price-final]"),
     countdown: find("[data-price-countdown]"),
     expired: find("[data-price-expired]"),
     continue: /** @type {HTMLButtonElement} */ (main.querySelector("button[data-continue]")),
@@ -606,6 +617,9 @@ export function start(context, env = {}) {
           : null,
     ].filter((fact) => fact !== null);
     el.conditions.replaceChildren(...facts.map((text) => fill(clone("tpl-text-item", doc), { text })));
+    const final = isFinalFare(conditions);
+    el.final.textContent = final ? t("fare.noChangesNoRefunds") : "";
+    el.final.hidden = !final;
   };
 
   const renderRequirements = (/** @type {PricedOffer} */ priced) => {

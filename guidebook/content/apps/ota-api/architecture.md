@@ -446,10 +446,11 @@ among its action's rules, the members `capabilities`, `ticketingInFlight` and `v
 flight", the file `source-capabilities.ts`, the console mapping the reason in its list only and `not_supported` for a
 Velexis booking without a supplier order are Proposed (lead), made after the owner's go for wave 83 and named in the
 wave's report, where the owner may change it. Open points, named in the wave's report: a staff cancellation while
-ticketing is in flight is not refused by this rule (OBE-179); the OTA admin and the storefront have no text of their own
-for `not_supported` (OAD-028, OFE-033); a refresh of a source without an adapter is refused by the engine's routing,
-not by `canRefresh`; `order-recorder.ts`'s private `allowedActionsOf` (the answer of `checkout.complete`) is unchanged;
-the `canAddAncillaries` rule needs a test once post-booking sales can be switched on.
+ticketing is in flight is not refused by this rule (OBE-179); the OTA admin has no text of its own for `not_supported`
+(OAD-028), while the storefront has one since OFE-033 ("This booking cannot be cancelled online."); a refresh of a
+source without an adapter is refused by the engine's routing, not by `canRefresh`; `order-recorder.ts`'s private
+`allowedActionsOf` (the answer of `checkout.complete`) is unchanged; the `canAddAncillaries` rule needs a test once
+post-booking sales can be switched on.
 
 Since OBE-152 console scope answers no verbatim supplier answer and no detail of the supplier's calls for an offer, a
 priced offer, a search or a booking of a source Velexis supplies (ADR-0030 item 17, Annex A rule 3.2; the code map

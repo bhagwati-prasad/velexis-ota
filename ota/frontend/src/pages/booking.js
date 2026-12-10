@@ -43,10 +43,24 @@
 // made after the owner's go for wave 81 and named in the wave's report, where the owner may change it: the state told
 // by the line's text, the status codes `ticketless` and `finalising` and the words.
 // 2026-12-08: accepted with the owner's go for wave 82.
+//
+// OFE-033 (multi-supplier plan §4.10 to §4.12, OADR-0020 item 11), from the API's statuses, reasons and line only (no
+// supplier, no `supplyId`): a live booking whose ticketing status is `failed` shows the banner as a warning with the
+// API's line (`message` of the latest poll, else `ticketing.message`; a general sentence when it gives none) and the
+// OTA's support contact, never "Tickets are being issued"; one whose tickets wait for the staff (`manual_review`) shows
+// the API's line and claims nothing about tickets. When `canCancel` is false, "Manage your booking" has a sentence for
+// every value of `reasons.canCancel` (CANCEL_REASONS, `not_supported` of OBE-156 and `pending`, which OBE-156 also
+// answers while a ticketing request is in flight, included); a reason that closes online cancellation for good
+// (CANCEL_CLOSED) adds "This booking can no longer be cancelled online" with the support contact, and a value the page
+// does not know gets that general block alone. "failed" as the problem state is the lead's proposal (note of
+// 2026-11-25), and the text for `not_supported` the note of 2026-12-10, both accepted with the owner's go for wave 84.
+// Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change
+// it: the words, which reasons close cancellation for good, and the support line.
 
 import { boot, renderState } from "../boot.js";
 import { mount as mountTimeline } from "../components/booking-timeline.js";
 import { mount as mountCancelDialog, isZeroMoney, refundText } from "../components/cancel-dialog.js";
+import { supportEmail } from "../components/footer.js";
 import { airlineLabel, itineraryTitle, renderItinerary } from "../components/itinerary.js";
 import { mount as mountLiveRegion } from "../components/live-region.js";
 import { clone, fill, on } from "../lib/dom.js";
@@ -59,7 +73,7 @@ import {
   formatTimestamp,
 } from "../lib/format.js";
 import { clearFieldErrors, showFieldErrors, withSubmitState } from "../lib/forms.js";
-import { hasString, t } from "../lib/i18n.js";
+import { hasString, t, tParts } from "../lib/i18n.js";
 import { signInHref } from "../lib/session.js";
 import { safeUrl } from "../lib/url.js";
 
@@ -121,13 +135,35 @@ const LIVE = new Set(["confirmed", "ticketed", "partially_ticketed"]);
 const TICKETING_OPEN = new Set(["pending", "in_progress"]);
 /** Ticketing states that are not final for the traveller (the banner). */
 const TICKETING_DONE = new Set(["issued", "not_applicable"]);
-/** Reasons of `allowedActions.reasons.canCancel` the page explains with the support contact. */
+/**
+ * The values of `allowedActions.reasons` (the contract's `BookingAllowedActions.reasons`): each has a sentence of the
+ * booking page (`booking.cancelReason.<value>` of lib/i18n.js) when it is why `canCancel` is false (OFE-033).
+ */
+export const CANCEL_REASONS = Object.freeze([
+  "cancelled",
+  "failed",
+  "pending",
+  "flown",
+  "too_close_to_departure",
+  "disabled_by_ota",
+  "ticketed_non_refundable",
+  "not_ticketed",
+  "throttled",
+  "not_offered_by_airline",
+  "not_supported",
+]);
+/**
+ * Reasons of `allowedActions.reasons.canCancel` that close online cancellation for good: the page adds "This booking
+ * can no longer be cancelled online" with the support contact. The other reasons pass (`pending`, `throttled`,
+ * `not_ticketed`) or are told by the status (`cancelled`, `failed`).
+ */
 const CANCEL_CLOSED = new Set([
   "flown",
   "too_close_to_departure",
   "disabled_by_ota",
   "ticketed_non_refundable",
   "not_offered_by_airline",
+  "not_supported",
 ]);
 /** Ticket types of the flights themselves (EMDs are extras). */
 const FLIGHT_TICKETS = new Set(["ETICKET", "PTICKET"]);
@@ -494,6 +530,8 @@ export function start(context, env = {}) {
     refresh: button("refresh"),
     notice: find("[data-booking-notice]"),
     banner: find("[data-booking-banner]"),
+    bannerText: find("[data-booking-banner-text]"),
+    bannerSupport: find("[data-booking-banner-support]"),
     cancellation: find("[data-cancellation-block]"),
     cancellationTitle: find("[data-cancellation-title]"),
     cancellationText: find("[data-cancellation-text]"),
@@ -501,6 +539,7 @@ export function start(context, env = {}) {
     actions: find("[data-actions]"),
     changeContacts: button("change-contacts"),
     cancel: button("cancel"),
+    cancelReason: find("[data-cancel-reason]"),
     cancelUnavailable: find("[data-cancel-unavailable]"),
     supportContact: find("[data-support-contact]"),
     supportLink: /** @type {HTMLAnchorElement} */ (main.querySelector("a[data-support-link]")),
@@ -840,12 +879,16 @@ export function start(context, env = {}) {
     el.cancel.hidden = actions?.canCancel !== true;
     el.refresh.hidden = actions?.canRefresh !== true;
     const reason = actions?.reasons?.["canCancel"];
+    // Why a live booking without a cancellation under way cannot be cancelled now (OFE-033): the reason's sentence,
+    // then, for a reason that closes it for good or a value the page does not know, the block with the support contact.
+    const explained =
+      actions?.canCancel !== true && active && booking?.cancellation === null && typeof reason === "string";
+    const known = explained && CANCEL_REASONS.includes(/** @type {string} */ (reason));
+    el.cancelReason.textContent = known ? t(`booking.cancelReason.${reason}`) : "";
+    el.cancelReason.hidden = !known;
     el.cancelUnavailable.hidden = !(
-      actions?.canCancel !== true &&
-      active &&
-      booking?.cancellation === null &&
-      typeof reason === "string" &&
-      CANCEL_CLOSED.has(reason)
+      explained &&
+      (!known || CANCEL_CLOSED.has(/** @type {string} */ (reason)))
     );
     const email =
       typeof support?.email === "string" && !support.email.endsWith(".invalid") ? support.email : null;
@@ -856,7 +899,8 @@ export function start(context, env = {}) {
     } else {
       el.supportLink.removeAttribute("href");
     }
-    el.actions.hidden = el.changeContacts.hidden && el.cancel.hidden && el.cancelUnavailable.hidden;
+    el.actions.hidden =
+      el.changeContacts.hidden && el.cancel.hidden && el.cancelReason.hidden && el.cancelUnavailable.hidden;
   };
 
   /**
@@ -872,7 +916,31 @@ export function start(context, env = {}) {
     el.status.textContent = hasString(`bookingStatus.${code}`) ? t(`bookingStatus.${code}`) : code;
   };
 
-  /** The banner of a booking that is being confirmed, has failed, or waits for its tickets. */
+  /**
+   * The support line under a ticketing problem (OFE-033): the OTA's support address as a `mailto:` link, else the
+   * sentence without one; emptied and hidden otherwise.
+   * @param {boolean} shown
+   */
+  const renderBannerSupport = (shown) => {
+    el.bannerSupport.hidden = !shown;
+    const email = shown ? supportEmail(support) : null;
+    if (!shown) {
+      el.bannerSupport.replaceChildren();
+    } else if (email === null) {
+      el.bannerSupport.replaceChildren(t("ticketingProblem.supportNone"));
+    } else {
+      const link = doc.createElement("a");
+      link.className = "font-medium underline";
+      link.href = `mailto:${email}`;
+      link.textContent = email;
+      el.bannerSupport.replaceChildren(...tParts("ticketingProblem.support", { email: link }));
+    }
+  };
+
+  /**
+   * The banner of a booking that is being confirmed, has failed, waits for its tickets, or whose ticketing failed or
+   * waits for the staff (OFE-033: the API's line, and the support contact for a failure).
+   */
   const renderBanner = () => {
     if (!booking) {
       return;
@@ -880,19 +948,27 @@ export function start(context, env = {}) {
     const bookingStatus = status?.bookingStatus ?? booking.status;
     const ticketing = status?.status ?? booking.ticketing?.status;
     const line = status ? (status.message ?? null) : (booking.ticketing?.message ?? null);
+    const apiLine = typeof line === "string" && line.trim() !== "" ? line.trim() : null;
+    const live = LIVE.has(bookingStatus);
+    const problem = live && line !== FINALISING_MESSAGE && ticketing === "failed";
     const message =
       bookingStatus === "pending"
         ? t("booking.pendingBooking")
         : bookingStatus === "failed"
           ? t("booking.failedBooking")
-          : LIVE.has(bookingStatus) && line === FINALISING_MESSAGE
+          : live && line === FINALISING_MESSAGE
             ? t("booking.finalising")
-            : bookingStatus === "ticketed" && booking.ticketing?.ticketless === true
-              ? t("booking.ticketless")
-              : LIVE.has(bookingStatus) && !TICKETING_DONE.has(String(ticketing))
-                ? t("booking.ticketing")
-                : null;
-    el.banner.textContent = message ?? "";
+            : problem
+              ? (apiLine ?? t("booking.ticketingProblem"))
+              : bookingStatus === "ticketed" && booking.ticketing?.ticketless === true
+                ? t("booking.ticketless")
+                : live && ticketing === "manual_review"
+                  ? (apiLine ?? t("booking.ticketingReview"))
+                  : live && !TICKETING_DONE.has(String(ticketing))
+                    ? t("booking.ticketing")
+                    : null;
+    el.bannerText.textContent = message ?? "";
+    renderBannerSupport(problem);
     el.banner.hidden = message === null;
   };
 
