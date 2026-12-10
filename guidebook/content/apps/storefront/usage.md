@@ -188,7 +188,7 @@ checkout-steps
 | Add a bag | The airline's new total is shown; **Confirm the new total** sends it (`409 PRICE_CHANGED` is the normal path) |
 | Address `step=payment` before travellers are complete | The first incomplete step instead |
 | Payment step without ticking the terms | Nothing sent |
-| Payment step of a checkout whose source takes no [[airline-card]] (the storefront offers both) | Only **Card**, with no choice to make (its radio checked but hidden): the page offers exactly the checkout's `paymentMethods` (OBE-155); a checkout answered without the member shows the methods of `storefront.get` as before |
+| Payment step of a checkout whose source takes no [[airline-card]] (the storefront offers both) | Only **Card**, with no choice to make (its radio checked but hidden): the page offers exactly the checkout's `paymentMethods` (OBE-155); a checkout answered without the member shows the methods of `storefront.get` as before (the owner confirmed this reading on 2026-12-09: the view without a choice only when the checkout carries the member) |
 | Wait past `checkout_ttl_minutes` (default 30) | "Your session expired", back to the price page |
 
 Code: `repo:ota/frontend/src/pages/checkout.js`, `repo:ota/frontend/src/components/traveller-form.js`,
@@ -332,7 +332,13 @@ Trip with each flight's status, travellers and tickets, contact, payment, the ca
 and fare rules. Buttons follow [[allowed-actions]] exactly: **Change contact details** (`canModifyContacts`),
 **Cancel booking** (`canCancel`), **Refresh from airline** (`canRefresh`), **Download** per ready document
 (`canDownloadDocuments`). 2026-12-03 (OBE-154): the "Airline reference for online check-in" line under the reference
-follows the confirmation's rule.
+follows the confirmation's rule. Since OBE-156 (2026-12-10) a refresh or an extra the booking's source cannot do is
+refused with the neutral reason `not_supported`, and **Cancel booking** is hidden with `pending` while a ticketing
+request is in flight; a source that cancels only by request keeps the button (the owner's answer of 2026-12-10). The
+page has no text of its own for `not_supported` yet (`CANCEL_CLOSED` in `booking.js` has no entry for it; OFE-033's
+note). The ticketing
+line of a ticketing that `failed` reads "Your e-tickets are not issued. The travel agency's team is working on your
+booking.", and of `manual_review` "Your booking is confirmed. Our team will issue your e-tickets."
 
 ```diagram
 cancel-dialog-states

@@ -41,8 +41,18 @@
       "note": "412 stale version, 409 ALREADY_ISSUED / BOOKING_NOT_MODIFIABLE (ticketing_in_progress, cancellation_pending), 402 PAYMENT_REQUIRED"
     },
     { "from": "api", "to": "stripe", "label": "capture the authorised payment", "kind": "call" },
-    { "from": "api", "to": "ama", "label": "Flight Order Management GET (resync first)", "kind": "call" },
-    { "from": "api", "to": "ama", "label": "Flight Order Issue (once)", "kind": "call" },
+    {
+      "from": "api",
+      "to": "ama",
+      "label": "Read order through the engine (resync first; Amadeus: Flight Order Management GET)",
+      "kind": "call"
+    },
+    {
+      "from": "api",
+      "to": "ama",
+      "label": "Request ticketing through the engine (once; Amadeus: Flight Order Issue; since OBE-137)",
+      "kind": "call"
+    },
     {
       "from": "api",
       "to": "pg",

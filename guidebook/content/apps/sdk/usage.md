@@ -33,7 +33,11 @@ the multi-supplier work: since the wave-80 records `FlightOffer.source` as the c
 `BookingRecordLocator.kind` (OBE-154), and since the wave-81 records the optional `BookingTicketing.ticketless` and the
 template key `booking.confirmed_ticketless` of a [[ticketless-booking]] (OBE-186), and since the wave-82 records the
 changed meaning of the three `flightOfferId` members of a booking a Velexis source supplies (the offer's position in the
-order, OBE-217; the types do not change); the SDK's methods do not change
+order, OBE-217; the types do not change), and since the wave-83 records the optional `Checkout.paymentMethods` and
+`checkout.createPayment`'s `403 FEATURE_DISABLED` for a method outside it (OBE-155), `checkout.complete`'s `422`
+reason `offer_not_bookable` (OBE-144; the `@throws` of `complete` does not name it yet, SDK-021), the reason value
+`not_supported` of both allowed-actions lists (OBE-156) and the console scope of a Velexis source (OBE-152); the SDK's
+methods do not change
 (`repo:ota/sdk/CHANGELOG.md`).
 
 ```note

@@ -83,7 +83,7 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "Flight Order Management GET (resync), then Flight Order Issue",
+      "label": "through the ingestion engine since OBE-137: Read order (resync), then Request ticketing (for Amadeus the Flight Order Management GET, then Flight Order Issue)",
       "kind": "call"
     },
     {

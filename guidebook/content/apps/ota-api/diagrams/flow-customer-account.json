@@ -38,7 +38,7 @@
       "actor": "Traveller",
       "screen": "/booking.html?id=bkg_…",
       "body": "Change the contact e-mail and phone.",
-      "expect": "`PATCH /v1/bookings/{id}` (If-Match) → Amadeus PATCH, `booking_contacts` and `bookings.contact_email` updated, `booking.updated` e-mail to the new address with the itinerary, a short notice to the old one. Traveller changes → `403 FEATURE_DISABLED` (travelerChanges)."
+      "expect": "`PATCH /v1/bookings/{id}` (If-Match) → the engine's Update order (since OBE-137; for Amadeus the same PATCH), `booking_contacts` and `bookings.contact_email` updated, `booking.updated` e-mail to the new address with the itinerary, a short notice to the old one. Traveller changes → `403 FEATURE_DISABLED` (travelerChanges)."
     },
     {
       "title": "Cancel",
