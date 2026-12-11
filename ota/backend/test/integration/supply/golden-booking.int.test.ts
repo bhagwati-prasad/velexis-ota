@@ -179,7 +179,7 @@ import { bookingSyncJob } from "../../../src/bookings/booking-sync.processor";
 import { CANCELLATION_CHECK_JOB } from "../../../src/bookings/cancellation.service";
 import { RECONCILE_SCAN_JOB } from "../../../src/bookings/reconcile.processor";
 import { reconcileJobId } from "../../../src/bookings/reconcile.service";
-import { buildIssueRequest } from "../../../src/bookings/order-request.builder";
+import { buildIssueRequest } from "../../../src/supply/adapters/amadeus/issue-request";
 import { ticketingJob } from "../../../src/bookings/ticketing.processor";
 import { Clock } from "../../../src/common/clock";
 import { newId } from "../../../src/common/ids";

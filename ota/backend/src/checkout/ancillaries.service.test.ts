@@ -13,6 +13,9 @@
 // the extras through the engine (ruling T: its constructor takes the engine, not the client), and the tests of "the
 // extras step through the engine" run it on the Amadeus adapter with a stub client and on the fake adapter, whose
 // priced-offer reader the look-up answers for its own supplier.
+// 2026-12-10 (OBE-141): `extraNets`, `extrasMissingFrom`, `flightNetOf` and `additionalServiceAmounts` read the
+// confirmed offer's extras through a priced-offer reader (`extraChargesOf`, `carriesExtra`), which their cases here pass:
+// the Amadeus reader, with the assertions unchanged, and a reader without the two members.
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
@@ -28,6 +31,7 @@ import {
   type CheckoutPricedOffer,
 } from "../shopping/priced-offers.service";
 import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
+import { AMADEUS_PRICED_OFFER_READER } from "../supply/adapters/amadeus/priced-offer-reader";
 import { buildServicesRequest } from "../supply/adapters/amadeus/services-request";
 import { NO_HOOK_BINDINGS, SupplyEngine } from "../supply/engine";
 import type { StoredPricedOfferReader, SupplierCapabilities } from "../supply/interface";
@@ -376,6 +380,12 @@ function confirmedWith(services: Array<{ type: string; amount: string }>, grandT
   return { supplierOfferRef: "2", payload };
 }
 
+/**
+ * The reader the helpers below read a confirmed offer's extras with (OBE-141): the Amadeus priced-offer reader, which
+ * the look-up answers for the priced offer's supplier in the service.
+ */
+const READER = AMADEUS_PRICED_OFFER_READER;
+
 describe("extraNets", () => {
   const extras = plan([
     { optionId: BAG.id, travelerId: "1", segmentIds: ["3"] },
@@ -385,7 +395,12 @@ describe("extraNets", () => {
   ]);
 
   it("takes the catalogue prices where Amadeus states no amount (a seat has none: 0)", () => {
-    expect(extraNets(extras, [confirmedWith([], "98.47")], 2)).toEqual(["30.00", "65.00", "9.00", "0.00"]);
+    expect(extraNets(extras, [confirmedWith([], "98.47")], 2, READER)).toEqual([
+      "30.00",
+      "65.00",
+      "9.00",
+      "0.00",
+    ]);
   });
 
   it("shares Amadeus's amount of a kind over its extras by their catalogue prices, to the cent", () => {
@@ -396,7 +411,7 @@ describe("extraNets", () => {
       ],
       "213.47",
     );
-    const nets = extraNets(extras, [confirmed], 2);
+    const nets = extraNets(extras, [confirmed], 2, READER);
     expect(nets).toEqual(["31.58", "68.42", "9.00", "15.00"]);
     expect(Number(nets[0]) * 100 + Number(nets[1]) * 100).toBe(10_000);
   });
@@ -404,7 +419,7 @@ describe("extraNets", () => {
   it("answers 502 when Amadeus charges a kind no extra of the offer has", () => {
     const [bag] = extras;
     const confirmed = confirmedWith([{ type: "MEALS", amount: "7.00" }], "105.47");
-    const error = thrown(() => extraNets(bag === undefined ? [] : [bag], [confirmed], 2));
+    const error = thrown(() => extraNets(bag === undefined ? [] : [bag], [confirmed], 2, READER));
     expect([error.code, error.status]).toEqual(["SUPPLIER_ERROR", 502]);
     // A kind it states at zero is no charge.
     expect(
@@ -412,8 +427,14 @@ describe("extraNets", () => {
         bag === undefined ? [] : [bag],
         [confirmedWith([{ type: "MEALS", amount: "0.00" }], "98.47")],
         2,
+        READER,
       ),
     ).toEqual(["30.00"]);
+  });
+
+  it("[OBE-141] takes the catalogue prices with a reader that reads no charges", () => {
+    const confirmed = confirmedWith([{ type: "CHECKED_BAGS", amount: "100.00" }], "198.47");
+    expect(extraNets(extras, [confirmed], 2, {})).toEqual(["30.00", "65.00", "9.00", "0.00"]);
   });
 });
 
@@ -432,9 +453,11 @@ describe("flightNetOf and additionalServiceAmounts", () => {
       throw new Error("the test offer cannot be parsed");
     }
     expect(
-      Object.fromEntries([...additionalServiceAmounts(confirmed.payload)].map(([k, v]) => [k, v.toFixed(2)])),
+      Object.fromEntries(
+        [...additionalServiceAmounts(confirmed.payload, READER)].map(([k, v]) => [k, v.toFixed(2)]),
+      ),
     ).toEqual({ CHECKED_BAGS: "95.00", OTHER_SERVICES: "9.00" });
-    expect(flightNetOf({ payload: confirmed.payload, parsed }, 2)).toBe("98.47");
+    expect(flightNetOf({ payload: confirmed.payload, parsed }, 2, READER)).toBe("98.47");
     // An answer whose extras exceed its grandTotal cannot be priced.
     expect(
       flightNetOf(
@@ -443,8 +466,34 @@ describe("flightNetOf and additionalServiceAmounts", () => {
           parsed: { ...parsed, price: { ...parsed.price, grandTotal: "50.00" } },
         },
         2,
+        READER,
       ),
     ).toBeUndefined();
+    // [OBE-141] A reader that reads no charges gives none: the flights' net is the whole grandTotal.
+    expect(additionalServiceAmounts(confirmed.payload, {}).size).toBe(0);
+    expect(flightNetOf({ payload: confirmed.payload, parsed }, 2, {})).toBe("202.47");
+  });
+
+  it("[OBE-141] leaves out an entry without a type or a plain decimal amount, as the Amadeus reader reads them", () => {
+    const { payload } = confirmedWith(
+      [
+        { type: "CHECKED_BAGS", amount: "30.00" },
+        { type: "CHECKED_BAGS", amount: "-5.00" },
+        { type: "CHECKED_BAGS", amount: "1e2" },
+        { type: "SEATS", amount: "" },
+        { amount: "7.00" } as never,
+        { type: "OTHER_SERVICES", amount: 9 } as never,
+        { type: "OTHER_SERVICES", amount: "12" },
+      ],
+      "140.47",
+    );
+    expect(READER.extraChargesOf?.(payload)).toEqual([
+      { type: "CHECKED_BAGS", amount: "30.00" },
+      { type: "OTHER_SERVICES", amount: "12" },
+    ]);
+    expect(
+      Object.fromEntries([...additionalServiceAmounts(payload, READER)].map(([k, v]) => [k, v.toFixed(2)])),
+    ).toEqual({ CHECKED_BAGS: "30.00", OTHER_SERVICES: "12.00" });
   });
 });
 
@@ -652,7 +701,9 @@ describe("the extras of a checkout at checkout.complete's re-pricing (FIX-W22)",
   it("[FIX-W22 AC1] finds the extras an answer no longer carries on one of their segments", () => {
     const { request } = buildServicesRequest([storedOffer()], extras, [], true);
     const echoed = { supplierOfferRef: "2", payload: request.data.flightOffers[0] };
-    expect(extrasMissingFrom(extras, [echoed])).toEqual([]);
+    expect(extrasMissingFrom(extras, [echoed], READER)).toEqual([]);
+    // [OBE-141] A reader that cannot tell carries none.
+    expect(extrasMissingFrom(extras, [echoed], {})).toHaveLength(3);
 
     const answered = structuredClone(echoed);
     const details = (
@@ -666,7 +717,7 @@ describe("the extras of a checkout at checkout.complete's re-pricing (FIX-W22)",
     }
     details[0]["additionalServices"] = { chargeableCheckedBags: { quantity: 1 }, otherServices: [] };
     details[1]["additionalServices"] = { otherServices: ["PRIORITY_BOARDING"] };
-    expect(extrasMissingFrom(extras, [answered]).map((extra) => extra.ref)).toEqual([
+    expect(extrasMissingFrom(extras, [answered], READER).map((extra) => extra.ref)).toEqual([
       "selection:0",
       "selection:1",
       "selection:2",
@@ -676,8 +727,8 @@ describe("the extras of a checkout at checkout.complete's re-pricing (FIX-W22)",
       chargeableCheckedBags: { quantity: 1 },
       chargeableSeatNumber: "12C",
     };
-    expect(extrasMissingFrom(extras, [answered]).map((extra) => extra.ref)).toEqual(["selection:1"]);
-    expect(extrasMissingFrom(extras, [])).toHaveLength(3);
+    expect(extrasMissingFrom(extras, [answered], READER).map((extra) => extra.ref)).toEqual(["selection:1"]);
+    expect(extrasMissingFrom(extras, [], READER)).toHaveLength(3);
   });
 });
 

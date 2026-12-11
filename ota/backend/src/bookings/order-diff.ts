@@ -35,13 +35,8 @@
 // ConsoleSupplierSync.differences): JSON pointers into the booking as the API answers it, with a label, the value before
 // and the value after (the booking's and ticketing status, tickets, segments).
 import type { BookingSegmentRow, BookingTicketRow } from "./bookings.repository";
-import {
-  segmentPlansOf,
-  ticketCoverage,
-  type CreatedOrder,
-  type OrderTicket,
-  type SegmentPlan,
-} from "./order-recorder";
+import { segmentPlansOf, ticketCoverage, type SegmentPlan } from "./order-recorder";
+import type { CreatedOrder, OrderTicket } from "../supply/readers/amadeus";
 
 type JsonObject = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonObject =>

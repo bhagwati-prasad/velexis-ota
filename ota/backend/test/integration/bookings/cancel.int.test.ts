@@ -70,7 +70,7 @@ import {
 } from "../../../src/bookings/cancellation.service";
 import { CustomerBookingsService } from "../../../src/bookings/customer-bookings.service";
 import { newBookingToken } from "../../../src/bookings/guest-access.service";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
 import { bookingTokenHash } from "../../../src/common/auth/booking-access.guard";
 import { Clock } from "../../../src/common/clock";
 import { newId } from "../../../src/common/ids";

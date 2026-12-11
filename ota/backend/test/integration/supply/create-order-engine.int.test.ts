@@ -48,7 +48,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { BookingOrchestrator } from "../../../src/bookings/booking-orchestrator.service";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { BookingsRepository } from "../../../src/bookings/bookings.repository";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
 import {
   notSearchableReason,
   RECONCILE_MANUAL_REVIEW_EVENT,
@@ -462,7 +462,6 @@ function unknownOutcomeHarness() {
     unreached, // bookingDocuments
     { event } as never,
     unreached, // pricedOffers
-    unreached, // amadeus
     unreached, // engine
     unreached, // gateway
     { enqueue } as never, // staffRecipients: the review of a source the reconciliation does not look for (OBE-218)

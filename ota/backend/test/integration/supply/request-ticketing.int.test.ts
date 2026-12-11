@@ -50,7 +50,7 @@ import {
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { BookingsRepository } from "../../../src/bookings/bookings.repository";
 import { OrderRecorder } from "../../../src/bookings/order-recorder";
-import { buildIssueRequest } from "../../../src/bookings/order-request.builder";
+import { buildIssueRequest } from "../../../src/supply/adapters/amadeus/issue-request";
 import { TICKETING_ACCEPTED_EVENT } from "../../../src/bookings/ticketing.service";
 import { newId } from "../../../src/common/ids";
 import { loadWorkerConfig } from "../../../src/config";
@@ -458,7 +458,6 @@ function issueHarness(
     unreached, // bookingDocuments
     app.get(OrderRecorder, { strict: false }),
     unreached, // pricedOffers
-    unreached, // amadeus: the issue goes through the engine
     engine,
     unreached, // gateway
     app.get(StaffRecipients, { strict: false }),

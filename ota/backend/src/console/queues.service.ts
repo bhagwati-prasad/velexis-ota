@@ -36,7 +36,7 @@ import { AppError } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
 import { listFingerprint } from "../bookings/bookings.mapper";
-import { queueRecordLocatorOf } from "../bookings/reconcile.service";
+import { queueRecordLocatorOf } from "../supply/readers/amadeus";
 import { StaffContext } from "../common/auth/staff.guard";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";

@@ -44,7 +44,8 @@ import {
   SupplierRequestsRepository,
   type SupplierRequestRecord,
 } from "../../../src/supply/supplier-requests.repository";
-import { buildCreateOrderRequest, buildIssueRequest } from "../../../src/bookings/order-request.builder";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
+import { buildIssueRequest } from "../../../src/supply/adapters/amadeus/issue-request";
 import { newId } from "../../../src/common/ids";
 import { OTA_QUEUE } from "../../../src/common/queues/queue-names";
 import { redisKeys } from "../../../src/common/redis/redis.keys";

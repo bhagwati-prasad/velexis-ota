@@ -23,8 +23,8 @@ import { createTestDatabase, useRedis, type TestDatabase, type TestRedis } from 
 import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
-import { readCreatedOrder } from "../../../src/bookings/order-recorder";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
+import { readCreatedOrder } from "../../../src/supply/adapters/amadeus/order-reader";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
 import { newId } from "../../../src/common/ids";
 import { loadWorkerConfig } from "../../../src/config";
 import { jobTenant } from "../../../src/jobs/fan-out";

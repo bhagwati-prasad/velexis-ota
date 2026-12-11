@@ -298,6 +298,13 @@
 // the check after OBE-129's (so a caller who may not see the checkout keeps its `404`), the message, the info line's name
 // and fields, the answer's `policy` as the OTA's setting, and checkout.completeWithAirlineCard left as it is (the card
 // paid to the airline pays the order, never a supplier balance, and that completion always issues at creation).
+// 2026-12-10 (OBE-141, its steps 2 and 3; OBE-137's note of 2026-12-09, point (2)): the last adapter imports of this
+// file are gone, and with them its entry in X-060's list. The constructor no longer takes the `AmadeusClient` it kept
+// unused since OBE-132 (the owner's answer 2 of 2026-12-10 lets the four tests that build the orchestrator drop that
+// one argument), and the re-export of `createFailureKind` and its type is gone with its import: its two tests import
+// it from the adapter's order-failures.ts. This file imports nothing from src/supply/adapters/. And the price with
+// extras' confirmation reads the answer's extras through the priced-offer reader of the base priced offer's supplier
+// (`extrasMissingFrom` and `extraNets` take it; its block's note of 2026-12-02), as it reads the confirmed offers.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -306,8 +313,6 @@ import type { TenantDatabase, Updateable } from "@velexis/db";
 import { AppError, toErrorEnvelope } from "@velexis/errors";
 import type { JobsOptions, Queue } from "bullmq";
 import { PinoLogger } from "nestjs-pino";
-import { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
-import { createFailureKind, type CreateFailureKind } from "../supply/adapters/amadeus/order-failures";
 import {
   extraNets,
   extrasMissingFrom,
@@ -806,15 +811,8 @@ export function notSentAnswer(error: unknown): unknown {
 
 // `createFailureKind` and its type moved, unchanged, into the Amadeus adapter's folder with the two sets it reads
 // (src/supply/adapters/amadeus/order-failures.ts; OBE-136 and its note of 2026-11-30: an adapter classifies its own
-// failures, plan §4.1). This file imports it for its own call (a failed Flight Create Orders, step 2) and re-exports it
-// with its type for the business files that read them (booking-changes.service.ts,
-// console/console-booking-actions.service.ts) and this file's tests. The re-export is removed with this file's last
-// adapter import, by whichever of OBE-128, OBE-130 and OBE-132 takes it away (X-060's list in eslint.config.mjs).
-// Proposed (lead), made after the owner's go for wave 77 and named in the wave's report, where the owner may change
-// it. 2026-12-01: accepted with the owner's go for wave 78. 2026-12-07 (OBE-128): this file no longer calls it (the
-// adapter's Create order call classifies its own failures, create-order-call.ts); the import stays for this re-export
-// until OBE-130 or OBE-132 takes this file's last adapter import away.
-export { createFailureKind, type CreateFailureKind };
+// failures, plan §4.1). This file re-exported them, with their import, until OBE-141 removed both (X-060's list in
+// eslint.config.mjs is gone with it); the tests that read them import them from the adapter.
 
 /** True for an airline-card payment (`payments.method = airline_card`): the airline charges it (OADR-0004). */
 export function isAirlineCard(payment: Pick<PaymentRow, "method">): boolean {
@@ -906,8 +904,6 @@ export class BookingOrchestrator {
     private readonly bookingDocuments: BookingTravelerDocuments,
     private readonly recorder: OrderRecorder,
     private readonly pricedOffers: PricedOffersService,
-    // Unused since OBE-132 (the file header): kept for a test outside the task's Files that builds the orchestrator.
-    private readonly amadeus: AmadeusClient,
     private readonly engine: SupplyEngine,
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
     private readonly staffRecipients: StaffRecipients,
@@ -1982,12 +1978,12 @@ export class BookingOrchestrator {
       if (confirmed === undefined) {
         throw new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." });
       }
-      const missing = new Set(extrasMissingFrom(extras, confirmed).map((extra) => extra.index));
+      const missing = new Set(extrasMissingFrom(extras, confirmed, reader).map((extra) => extra.index));
       // `extraNets` places each net at its extra's index: the confirmed extras, numbered again.
       kept = extras
         .filter((extra) => !missing.has(extra.index))
         .map((extra, position) => ({ ...extra, index: position }));
-      nets = extraNets(kept, confirmed, units);
+      nets = extraNets(kept, confirmed, units, reader);
       const extrasToPrice = pricingExtrasOf(kept, nets);
       child = await this.tx.run((trx) =>
         this.pricedOffers.storeServicesPricing(trx, {

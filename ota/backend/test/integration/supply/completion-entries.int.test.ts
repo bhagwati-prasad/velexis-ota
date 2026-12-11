@@ -291,7 +291,6 @@ function replayHarness() {
     unreached, // bookingDocuments: the bookings have no traveller row
     unreached, // recorder
     unreached, // pricedOffers
-    unreached, // amadeus: the replay calls no supplier
     engine,
     unreached, // gateway
     unreached, // staffRecipients

@@ -27,23 +27,15 @@
 // (unless an offer must be ticketed at once, as under `issue_after_payment`) and ticketing is requested after the
 // capture. The orchestrator passes the declaration of the priced offer's source on every completion (an airline-card
 // completion issues at creation whatever the policy); without a capability the policy applies as before.
+//
+// 2026-12-10 (OBE-141, its step 3): both re-exports are gone, and with them this file's entry in X-060's list. The
+// tests import the builders and their names from the adapter's create-order-request.ts and issue-request.ts (X-060
+// step 1); the console's booking actions read `amadeusTravelerOf` and `amadeusOrderContactOf` through
+// src/supply/readers/amadeus.ts. This file imports nothing from src/supply/adapters/.
 import type { components } from "@velexis/api-types";
 import { ticketingPolicyOf } from "../supply/engine";
 import type { OrderQueue, OrderTraveler, TicketingCapability } from "../supply/interface";
 
-export {
-  amadeusOfferIdsOf,
-  amadeusOrderContactOf,
-  amadeusTravelerOf,
-  buildCreateOrderRequest,
-  formOfPaymentsOf,
-  generalRemarksOf,
-  ORDER_FORM_OF_PAYMENT,
-  type CreateOrderRequest,
-  type OrderRequestInput,
-  type OtherPaymentMethod,
-} from "../supply/adapters/amadeus/create-order-request";
-export { buildIssueRequest, type IssueOrderRequest } from "../supply/adapters/amadeus/issue-request";
 export type { OrderContact, OrderRemark, OrderTraveler } from "../supply/interface";
 
 type Schemas = components["schemas"];

@@ -50,8 +50,8 @@ import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.clie
 import { BookingChangesRepository } from "../../../src/bookings/booking-changes.service";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { orderSegmentsOf } from "../../../src/bookings/order-diff";
-import { readCreatedOrder } from "../../../src/bookings/order-recorder";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
+import { readCreatedOrder } from "../../../src/supply/adapters/amadeus/order-reader";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
 import { newBookingToken } from "../../../src/bookings/guest-access.service";
 import { bookingTokenHash } from "../../../src/common/auth/booking-access.guard";
 import { Clock } from "../../../src/common/clock";

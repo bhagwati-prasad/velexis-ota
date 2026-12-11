@@ -49,13 +49,17 @@ import type { PinoLogger } from "nestjs-pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
 import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
-import { neutralOrderOf } from "../../../src/supply/adapters/amadeus/order-reader";
+import {
+  type CreatedOrder,
+  neutralOrderOf,
+  readCreatedOrder,
+} from "../../../src/supply/adapters/amadeus/order-reader";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { BookingUpdatedEmails } from "../../../src/bookings/booking-updated-emails";
 import { BookingsRepository } from "../../../src/bookings/bookings.repository";
-import { OrderRecorder, readCreatedOrder, type CreatedOrder } from "../../../src/bookings/order-recorder";
+import { OrderRecorder } from "../../../src/bookings/order-recorder";
 import { velexisSourceOf } from "../../../src/bookings/record-locators";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
 import {
   ticketingJob,
   ticketingJobId,

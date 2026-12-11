@@ -62,6 +62,13 @@
 // answers every selection the same way before any price call. Proposed (lead), made after the owner's go for wave 78
 // and named in the wave's report, where the owner may change it: the revert without a call for such a source, and
 // `selectedExtrasOf` and `extrasPriceQueryOf`. 2026-12-02: accepted with the owner's go for wave 79.
+//
+// 2026-12-10 (OBE-141; its block's note of 2026-12-02): this file reads no supplier's payload for the extras any more.
+// What a confirmed offer charges for its extras and whether it carries each extra are read by the priced-offer reader
+// of the base priced offer's supplier (`extraChargesOf`, `carriesExtra`; for Amadeus its priced-offer-reader.ts, where
+// the reading of `price.additionalServices` and of the fare details' `additionalServices` moved unchanged), which
+// `extraNets`, `extrasMissingFrom` and priced-offers.service.ts `flightNetOf` now take; their sharing, matching and
+// checks stay here. A reader that reads neither states no charge and carries no extra.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import type { Insertable, TenantDatabase } from "@velexis/db";
@@ -79,7 +86,7 @@ import {
   type CheckoutPricedOffer,
 } from "../shopping/priced-offers.service";
 import { sellsExtras, SupplyEngine, type PriceCallContext } from "../supply/engine";
-import type { ExtrasPriceQuery, SelectedExtra } from "../supply/interface";
+import type { ExtrasPriceQuery, SelectedExtra, StoredPricedOfferReader } from "../supply/interface";
 import { pricedOfferReaderOf } from "../supply/readers";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
@@ -387,7 +394,6 @@ export function planExtras(
 type JsonObject = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-const records = (value: unknown): JsonObject[] => (Array.isArray(value) ? value.filter(isRecord) : []);
 
 /** The travellers entered so far as Amadeus travellers (name, date of birth, gender), those with anything entered. */
 export function travelersOf(travelers: Checkout["travelers"]): AmadeusTraveler[] {
@@ -461,10 +467,11 @@ export function extraNets(
   extras: readonly ServiceExtra[],
   confirmed: ReadonlyArray<{ readonly supplierOfferRef: string; readonly payload: unknown }>,
   minorUnits: number,
+  reader: Pick<StoredPricedOfferReader, "extraChargesOf">,
 ): string[] {
   const nets: string[] = extras.map(() => "");
   for (const offer of confirmed) {
-    const reported = additionalServiceAmounts(offer.payload);
+    const reported = additionalServiceAmounts(offer.payload, reader);
     const ofOffer = extras.filter((extra) => extra.amadeusOfferId === offer.supplierOfferRef);
     for (const [type, amount] of reported) {
       if (amount.gt(0) && !ofOffer.some((extra) => extra.type === type)) {
@@ -504,49 +511,41 @@ export function pricingExtrasOf(extras: readonly ServiceExtra[], nets: readonly 
 
 // ---- What an answer carries -----------------------------------------------------------------------------------------
 
-/** The `additionalServices` members of a fare detail that hold an extra of each kind (`buildServicesRequest`). */
-const MEMBERS_OF: Readonly<Record<AncillaryType, readonly string[]>> = Object.freeze({
-  CHECKED_BAGS: ["chargeableCheckedBags"],
-  CABIN_BAGS: ["chargeableCabinBags"],
-  SEATS: ["chargeableSeat", "chargeableSeatNumber"],
-  OTHER_SERVICES: ["otherServices"],
-});
-
 /**
- * The extras a Flight Offers Price answer does not carry: an extra whose fare detail, in its confirmed offer for its
- * traveller, lacks its `additionalServices` member (a service: its name) on one of its segments. The order is created
- * from the confirmed offers verbatim, so an extra the answer lacks would not be booked.
+ * The extras a pricing answer does not carry: an extra whose confirmed offer, as `reader` (the priced-offer reader of
+ * the answer's supplier) reads it, does not carry it for its traveller on each of its segments (`carriesExtra`; for
+ * Amadeus the fare detail's `additionalServices` member, a service by its name). The order is created from the
+ * confirmed offers verbatim, so an extra the answer lacks would not be booked. A reader that cannot tell carries none.
+ * Since OBE-141 the reader reads the payload (its block's note of 2026-12-02); this function matches each extra with
+ * its confirmed offer.
  */
 export function extrasMissingFrom(
   extras: readonly ServiceExtra[],
   confirmed: ReadonlyArray<{ readonly supplierOfferRef: string; readonly payload: unknown }>,
+  reader: Pick<StoredPricedOfferReader, "carriesExtra">,
 ): ServiceExtra[] {
   return extras.filter((extra) => {
     const payload = confirmed.find((offer) => offer.supplierOfferRef === extra.amadeusOfferId)?.payload;
-    const pricing = records(isRecord(payload) ? payload["travelerPricings"] : undefined).find(
-      (entry) => entry["travelerId"] === extra.travelerId,
-    );
-    const details = records(pricing?.["fareDetailsBySegment"]);
-    const carried = extra.segmentIds.every((segmentId) => {
-      const services = details.find((detail) => detail["segmentId"] === segmentId)?.["additionalServices"];
-      if (!isRecord(services)) {
-        return false;
-      }
-      if (extra.type === "OTHER_SERVICES") {
-        const names = services["otherServices"];
-        return Array.isArray(names) && names.includes(extra.serviceName);
-      }
-      return MEMBERS_OF[extra.type].some(
-        (member) => isRecord(services[member]) || typeof services[member] === "string",
-      );
-    });
+    const carried =
+      reader.carriesExtra?.(payload, {
+        type: extra.type,
+        travelerId: extra.travelerId,
+        segmentIds: extra.segmentIds,
+        serviceName: extra.serviceName,
+      }) ?? false;
     return !carried;
   });
 }
 
 // ---- The extras of a checkout, read back ----------------------------------------------------------------------------
 
-const ANCILLARY_TYPES: ReadonlySet<string> = new Set(Object.keys(MEMBERS_OF));
+/** The kinds of extras (`AncillaryOption.type`). */
+const ANCILLARY_TYPES: ReadonlySet<string> = new Set<AncillaryType>([
+  "CHECKED_BAGS",
+  "CABIN_BAGS",
+  "SEATS",
+  "OTHER_SERVICES",
+]);
 
 const strings = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((item) => typeof item === "string") ? (value as string[]) : undefined;
@@ -865,7 +864,7 @@ export class AncillariesService {
       throw new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." });
     }
     // An extra the answer does not carry would be paid for and never booked (the order is created from these offers).
-    const missing = extrasMissingFrom(extras, confirmed)[0];
+    const missing = extrasMissingFrom(extras, confirmed, reader)[0];
     if (missing !== undefined) {
       throw missing.type === "SEATS"
         ? unavailable(missing.index, "seat_unavailable", "This seat cannot be booked.", {
@@ -874,7 +873,7 @@ export class AncillariesService {
           })
         : unavailable(missing.index, "rejected_by_airline", "The airline rejected this extra.");
     }
-    const nets = extraNets(extras, confirmed, base.minorUnits);
+    const nets = extraNets(extras, confirmed, base.minorUnits, reader);
     return {
       storedRequest: answer.storedRequest,
       response: answer.response,

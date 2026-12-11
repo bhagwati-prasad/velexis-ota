@@ -1,10 +1,11 @@
 // How an Amadeus order call failed (order-failures.ts; OBE-136, its step 2): `deleteFailureOf`, moved here from
 // bookings/cancellation.service.ts with its test below, unchanged (the test of "how a DELETE ended"). `createFailureKind`
 // keeps its tests in bookings/booking-orchestrator.service.test.ts, which reads it through the orchestrator's re-export;
-// the last case here proves that the re-export is this function.
+// the last case here proves that the re-export is this function. 2026-12-10 (OBE-141, its step 3): the re-export is
+// gone (the orchestrator's test imports the function from here), and the last case proves that it is.
 import { AppError } from "@velexis/errors";
 import { describe, expect, it } from "vitest";
-import { createFailureKind as reexported } from "../../../bookings/booking-orchestrator.service";
+import * as orchestrator from "../../../bookings/booking-orchestrator.service";
 import { AmadeusCallError } from "./error-mapper";
 import { createFailureKind, deleteFailureOf } from "./order-failures";
 
@@ -36,9 +37,9 @@ describe("how a DELETE ended", () => {
   });
 });
 
-describe("createFailureKind's place [OBE-136]", () => {
-  it("lives in the adapter, and the orchestrator re-exports this very function", () => {
-    expect(reexported).toBe(createFailureKind);
+describe("createFailureKind's place [OBE-136, OBE-141]", () => {
+  it("lives in the adapter, and the orchestrator no longer re-exports it", () => {
+    expect(orchestrator).not.toHaveProperty("createFailureKind");
     expect(createFailureKind(amadeusError("SOLD_OUT", 400))).toBe("rejected");
   });
 });

@@ -19,11 +19,15 @@
 // 2026-11-30 (OBE-138): the queue poller reads Amadeus through the worker's Amadeus tools class
 // (src/supply/tools/amadeus-tool-calls.ts), which `SupplyWorkerModule` provides and exports, so this module imports it.
 // It keeps AmadeusWorkerModule, and with it its entry in X-060's list, until OBE-141.
+//
+// 2026-12-10 (OBE-141, its step 2): this module no longer imports `AmadeusWorkerModule`: the worker's supply module
+// (`SupplyWorkerModule`, src/supply/supply.module.ts), which it already imports, is its one way to a supplier, so it
+// imports nothing from src/supply/adapters/ and its entry in X-060's list is gone with the list. No provider of this
+// module injects the Amadeus client: the queue poller reads through the worker's Amadeus tools class.
 import { Module } from "@nestjs/common";
 import { DiscoveryModule } from "@nestjs/core";
 import { CustomerErasureProcessor } from "../account/erasure.processor";
 import { CustomerErasureRepository, CustomerErasureService } from "../account/erasure.service";
-import { AmadeusWorkerModule } from "../supply/adapters/amadeus/amadeus.module";
 import { CheckoutExpiryProcessor } from "../checkout/checkout-expiry.processor";
 import { QueuesModule } from "../common/queues/queues.module";
 import { QueuePollerProcessor } from "../console/queue-poller.processor";
@@ -37,13 +41,7 @@ import { RetentionRepository } from "./retention.repository";
 import { JobSchedulerRegistry } from "./schedulers";
 
 @Module({
-  imports: [
-    DiscoveryModule,
-    TenancyModule.forWorker(),
-    QueuesModule,
-    AmadeusWorkerModule,
-    SupplyWorkerModule,
-  ],
+  imports: [DiscoveryModule, TenancyModule.forWorker(), QueuesModule, SupplyWorkerModule],
   providers: [
     JobSchedulerRegistry,
     FanOutService,

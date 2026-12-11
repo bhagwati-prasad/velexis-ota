@@ -46,8 +46,8 @@ import { TokenProvider } from "../../../src/supply/adapters/amadeus/token-provid
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { BookingSyncService } from "../../../src/bookings/booking-sync.service";
 import { orderSegmentsOf } from "../../../src/bookings/order-diff";
-import { readCreatedOrder } from "../../../src/bookings/order-recorder";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
+import { readCreatedOrder } from "../../../src/supply/adapters/amadeus/order-reader";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
 import { RawAmadeusService } from "../../../src/console/raw-amadeus.service";
 import { newId } from "../../../src/common/ids";
 import { redisKeys } from "../../../src/common/redis/redis.keys";

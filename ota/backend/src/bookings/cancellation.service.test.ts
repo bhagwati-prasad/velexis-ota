@@ -32,7 +32,6 @@ import {
   flagOf,
   moneyOf,
   ORDER_GONE_WARNING,
-  orderCancelled,
   parseCancellationCheckJobData,
   pricingInputOfBooking,
   quoteValid,
@@ -240,19 +239,6 @@ describe("the state of a booking's cancellation", () => {
     expect(cancellationStateOf([request])).toEqual({ kind: "requested", event: request });
     // A flag whose data cannot be read decides nothing.
     expect(cancellationStateOf([row(CANCELLATION_EVENTS.timeout, {})])).toEqual({ kind: "none" });
-  });
-});
-
-describe("the worker's reading of an order", () => {
-  const order = (...statuses: string[]) => ({
-    flightOffers: [{ itineraries: [{ segments: statuses.map((bookingStatus) => ({ bookingStatus })) }] }],
-  });
-
-  it("counts an order cancelled only when every segment is", () => {
-    expect(orderCancelled(order("CANCELLED", "CANCELLED"))).toBe(true);
-    expect(orderCancelled(order("CANCELLED", "CONFIRMED"))).toBe(false);
-    expect(orderCancelled(order())).toBe(false);
-    expect(orderCancelled({})).toBe(false);
   });
 });
 

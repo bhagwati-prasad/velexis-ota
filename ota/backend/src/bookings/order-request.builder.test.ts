@@ -3,7 +3,7 @@
 // no service is called. OBE-128 (2026-12-07) moved the tests of Flight Create Orders, unchanged, with their builder to
 // the Amadeus adapter (supply/adapters/amadeus/create-order-request.test.ts), and OBE-132 (2026-12-08) the test of
 // Flight Order Issue with its builder (supply/adapters/amadeus/issue-request.test.ts); the re-export of the builder is
-// still the adapter's function.
+// still the adapter's function. 2026-12-10 (OBE-141, its step 3): the re-export is gone; the case below proves it.
 // 2026-12-09 (OBE-144): `issueAtCreate` with the source's ticketing capability: a source paid from a supplier balance
 // never runs `issue_at_booking` (supply/engine/ticketing-policy.ts), one paid by the agency keeps every policy, and the
 // call without a capability answers as before.
@@ -20,12 +20,8 @@ import {
 } from "./booking-reference";
 import { TICKETING_POLICIES } from "../supply/engine";
 import type { TicketingCapability } from "../supply/interface";
-import {
-  amadeusOfferIdsOf,
-  buildIssueRequest,
-  issueAtCreate,
-  pricingTravelersOf,
-} from "./order-request.builder";
+import * as builder from "./order-request.builder";
+import { issueAtCreate, pricingTravelersOf } from "./order-request.builder";
 
 describe("the booking reference", () => {
   it("is VX and six characters of an alphabet without 0, O, 1 and I", () => {
@@ -57,10 +53,13 @@ describe("the booking reference", () => {
 });
 
 describe("Flight Order Issue and the re-price", () => {
-  it("re-exports the adapter's Flight Order Issue builder until OBE-141 [OBE-132]", () => {
-    expect(buildIssueRequest).toBe(adapterIssueRequest);
-    // The offer ids of the moved test came through this file's re-export too (OBE-128): still the adapter's function.
-    expect(amadeusOfferIdsOf).toBe(adapterOfferIdsOf);
+  it("no longer re-exports the adapter's Flight Order Issue builder [OBE-132, OBE-141]", () => {
+    // OBE-141 step 3 removed the re-export: the adapter's builder is the only one.
+    expect(builder).not.toHaveProperty("buildIssueRequest");
+    expect(adapterIssueRequest).toBeTypeOf("function");
+    // The offer ids of the moved test came through this file's re-export too (OBE-128), removed with it.
+    expect(builder).not.toHaveProperty("amadeusOfferIdsOf");
+    expect(adapterOfferIdsOf).toBeTypeOf("function");
   });
 
   it("prices again with each traveller's id, date of birth and discounts only", () => {

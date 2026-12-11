@@ -44,7 +44,6 @@ import {
   RECONCILE_FIRST_DELAY_MS,
   RECONCILE_JOB,
   RECONCILE_OPERATION,
-  RECONCILE_QUEUE_LIST_MAX,
   RECONCILE_WINDOW_MS,
   reconcileClaimSkip,
   reconcileDecision,
@@ -55,6 +54,7 @@ import {
   type BookingOrderSearch,
   type ReconcileBookingRow,
 } from "./reconcile.service";
+import { RECONCILE_QUEUE_LIST_MAX } from "../supply/adapters/amadeus/find-order-call";
 import type * as Readers from "../supply/readers";
 
 /** The look-up's record: the supplier of every priced-offer reader asked for, in order (OBE-119). */

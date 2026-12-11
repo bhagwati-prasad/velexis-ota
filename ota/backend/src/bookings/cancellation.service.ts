@@ -233,6 +233,10 @@
 // a throw of the engine handled as a DELETE that raised a defect (the claim released, the error answered), `null` for a
 // supplier without an adapter, the names `cancelOrRelease`, `servicingOf`, `unreadable` and NO_DEADLINE, and
 // `orderCancelled` kept with its test though no longer called. 2026-12-01: accepted with the owner's go for wave 78.
+// 2026-12-10 (OBE-141; this task's block, its note of 2026-12-01): `orderCancelled`, which no production code called
+// since OBE-136, moved unchanged with its unit test into the Amadeus adapter's Read order call
+// (src/supply/adapters/amadeus/read-order-call.ts, beside `cancelledOf`, the rule the worker's check decides by), so
+// this file holds no reader of an Amadeus order's segments any more.
 //
 // 2026-12-03 (OBE-150; ADR-0030 item 18): the refresh's warnings in the quote are the supplier's. For a booking of a
 // source Velexis supplies, as OBE-148's helper tells it after the quote's transaction (`finishDraft`,
@@ -3405,16 +3409,6 @@ type OrderState =
   | { readonly kind: "cancelled"; readonly supplierRequestId: string | null }
   | { readonly kind: "active"; readonly supplierRequestId: string | null }
   | { readonly kind: "unreadable"; readonly code: string };
-
-/** Whether every segment of every offer of an order's `data` is `CANCELLED` (and there is at least one). */
-export function orderCancelled(data: unknown): boolean {
-  const statuses = (isRecord(data) ? records(data["flightOffers"]) : []).flatMap((offer) =>
-    records(offer["itineraries"]).flatMap((itinerary) =>
-      records(itinerary["segments"]).map((segment) => segment["bookingStatus"]),
-    ),
-  );
-  return statuses.length > 0 && statuses.every((status) => status === "CANCELLED");
-}
 
 /**
  * `booking.cancellation_check` (worker only; reconcile.processor.ts hands the jobs of `ota-bookings` over): decides a

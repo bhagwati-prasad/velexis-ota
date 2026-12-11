@@ -67,7 +67,6 @@ import {
   NOT_PAYABLE_EVENT,
   NOT_SEARCHABLE_REVIEW,
   confirmedOffersOf,
-  createFailureKind,
   isAirlineCard,
   notSentAnswer,
   PAYMENT_JOBS,
@@ -77,7 +76,8 @@ import {
   sellingPartsOf,
   supplierWarnings,
 } from "./booking-orchestrator.service";
-import { buildIssueRequest } from "./order-request.builder";
+import { createFailureKind } from "../supply/adapters/amadeus/order-failures";
+import { buildIssueRequest } from "../supply/adapters/amadeus/issue-request";
 import { notSearchableReason, RECONCILE_MANUAL_REVIEW_EVENT } from "./reconcile.service";
 import { TICKETING_ACCEPTED_EVENT } from "./ticketing.service";
 import type { RequestTenant } from "../tenancy/tenant-context";
@@ -85,17 +85,15 @@ import type { TenantTransaction } from "../tenancy/tenant-tx";
 import type * as Readers from "../supply/readers";
 import { SNAPSHOT_KEY } from "../shopping/priced-offers.mapper";
 import {
-  deadlineLocalOf,
   FIRST_TICKETING_RETRY_MS,
   lastTicketingDateOf,
-  readCreatedOrder,
   segmentPlansOf,
   ticketCoverage,
   ticketingMessageOf,
   ticketingStateOf,
-  ticketsOf,
   type Warning,
 } from "./order-recorder";
+import { deadlineLocalOf, readCreatedOrder, ticketsOf } from "../supply/adapters/amadeus/order-reader";
 
 /** The look-up's record: the supplier of every priced-offer reader asked for, in order (OBE-119). */
 const lookUp = vi.hoisted(() => ({ asked: [] as string[] }));
@@ -432,7 +430,6 @@ describe("the re-price with the checkout's extras (OBE-119)", () => {
       unreached, // bookingDocuments
       unreached, // recorder
       { forCheckout: vi.fn(() => Promise.resolve(base)), storeServicesPricing } as never,
-      unreached, // amadeus: since OBE-130 the price with extras goes through the engine
       // Ruling T (OBE-128): the connection resolver leaves the constructor (the placement comes from the engine).
       // Ruling T (OBE-130): the engine joins the constructor; here over the Amadeus adapter with the stub client.
       engineOf({ other: new AmadeusAdapter({ quoteAirOffers } as never) }),
@@ -551,7 +548,6 @@ describe("the re-price with the checkout's extras through the engine (OBE-130)",
       unreached, // bookingDocuments
       unreached, // recorder
       { forCheckout: vi.fn(() => Promise.resolve(base)), repriceForCheckout } as never,
-      unreached, // amadeus
       // Ruling T (OBE-128): the connection resolver leaves the constructor (the placement comes from the engine).
       engineOf({ other: fake }),
       unreached, // gateway
@@ -903,7 +899,6 @@ function claimHarness(supplier: string, supplyId: string | null = null) {
     unreached, // bookingDocuments
     unreached, // recorder: after the insert
     unreached, // pricedOffers
-    unreached, // amadeus
     // Ruling T (OBE-128): the connection resolver leaves the constructor (the placement comes from the engine).
     unreached, // engine (OBE-130; ruling T)
     unreached, // gateway
@@ -1063,7 +1058,6 @@ describe("the warnings a completion answers (OBE-150)", () => {
     unreached,
     unreached,
     unreached,
-    unreached,
     { now: () => new Date("2027-01-01T10:00:00Z") } as never,
     { newId: (prefix: string) => `${prefix}_1` } as never,
     { setContext: vi.fn() } as never,
@@ -1201,7 +1195,6 @@ function createOrderHarness(
     unreached, // bookingDocuments
     { event, record } as never,
     unreached, // pricedOffers
-    unreached, // amadeus: Create order goes through the engine
     engineOf({ [FAKE_SUPPLIER]: fake }),
     unreached, // gateway: the void is the spy below
     (options.staffRecipients ?? unreached) as never,
@@ -1812,7 +1805,6 @@ function issueHarness(
     unreached, // bookingDocuments
     { event, ticketRows } as never,
     unreached, // pricedOffers
-    unreached, // amadeus: since OBE-132 the issue goes through the engine, never the client
     engineOf({
       [FAKE_SUPPLIER]: fake,
       [AMADEUS_SUPPLIER]:
@@ -2250,7 +2242,6 @@ function airlineCardHarness(supplier: string, paymentMethods?: SupplierCapabilit
         Promise.resolve({ row: { id: checkout.pricedOfferId, supplier, supplyId: null }, pricedOffer: {} }),
       ),
     } as never,
-    unreachedStandIn(), // amadeus
     engine,
     unreachedStandIn(), // gateway
     unreachedStandIn(), // staffRecipients
@@ -2389,7 +2380,6 @@ function replayHarness(supplier: string, status: string) {
     unreachedStandIn(), // bookingDocuments
     unreachedStandIn(), // recorder
     unreachedStandIn(), // pricedOffers
-    unreachedStandIn(), // amadeus
     engine,
     unreachedStandIn(), // gateway
     unreachedStandIn(), // staffRecipients

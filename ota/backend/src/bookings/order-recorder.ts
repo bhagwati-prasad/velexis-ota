@@ -8,7 +8,10 @@
 // Amadeus order the adapter's step `neutralOrderOf` (supply/adapters/amadeus/order-reader.ts) reads the Flight Create
 // Orders answer that `readCreatedOrder` read and redacts it as this step did before OBE-127, so an Amadeus booking's
 // rows, events and e-mail stay as they were (test/integration/supply/order-recorder.int.test.ts). `readCreatedOrder`,
-// `ticketsOf`, `deadlineLocalOf` and their types moved into that file; this file re-exports them until OBE-141.
+// `ticketsOf`, `deadlineLocalOf` and their types moved into that file; this file re-exported them until OBE-141, which
+// removed the re-export (its step 3): this file reads the types `CreatedOrder` and `OrderTicket` through
+// src/supply/readers/amadeus.ts, and every other reader of the six names imports them there (business code) or from the
+// adapter (tests).
 //
 // The record step, inside the caller's T2 transaction (the booking locked, still `pending`):
 //   - `booking_associated_records` (the order's associated records, when its supplier gives them), `booking_segments`
@@ -127,8 +130,8 @@ import { storefrontUrl } from "../notifications/renderer";
 import { InvalidNotificationError, OutboxService } from "../notifications/outbox.service";
 import { Money } from "../pricing/pricing.types";
 import type { ParsedOffer } from "../shopping/offers.mapper";
-import type { CreatedOrder, OrderTicket } from "../supply/adapters/amadeus/order-reader";
 import type { NeutralOrder, NeutralOrderTicket, TicketingCapability } from "../supply/interface";
+import type { CreatedOrder, OrderTicket } from "../supply/readers/amadeus";
 import { TenantContext, type ContextActor } from "../tenancy/tenant-context";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
 import { velexisRemarkText } from "./booking-reference";
@@ -209,17 +212,9 @@ const PAY_BY_LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
 // ---- The created order ---------------------------------------------------------------------------------------------
 
 // `readCreatedOrder`, `ticketsOf`, `deadlineLocalOf` and the types `CreatedOrder`, `OrderTicket` and `OrderRecord` live
-// in the Amadeus adapter since OBE-127 (supply/adapters/amadeus/order-reader.ts). This file re-exports them for their
-// callers (test files and the business files that read an Amadeus answer) until OBE-141 removes the re-export: an
-// adapter import, so this file is on X-060's list (eslint.config.mjs `ADAPTER_IMPORT_LIST`; the lead's ruling S16).
-export {
-  deadlineLocalOf,
-  readCreatedOrder,
-  ticketsOf,
-  type CreatedOrder,
-  type OrderRecord,
-  type OrderTicket,
-} from "../supply/adapters/amadeus/order-reader";
+// in the Amadeus adapter since OBE-127 (supply/adapters/amadeus/order-reader.ts). This file re-exported them until
+// OBE-141 removed the re-export and with it this file's entry in X-060's list (the lead's ruling S16): business code
+// reads them through src/supply/readers/amadeus.ts, tests from the adapter.
 
 // ---- Ticketing -----------------------------------------------------------------------------------------------------
 

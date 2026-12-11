@@ -42,8 +42,10 @@ import { ConnectionResolver } from "../../../src/supply/adapters/amadeus/connect
 import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { orderSegmentsOf } from "../../../src/bookings/order-diff";
-import { buildCreateOrderRequest, buildIssueRequest } from "../../../src/bookings/order-request.builder";
-import { BookingTravelerDocuments, readCreatedOrder } from "../../../src/bookings/order-recorder";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
+import { buildIssueRequest } from "../../../src/supply/adapters/amadeus/issue-request";
+import { BookingTravelerDocuments } from "../../../src/bookings/order-recorder";
+import { readCreatedOrder } from "../../../src/supply/adapters/amadeus/order-reader";
 import type { StoredDocument } from "../../../src/checkout/traveler-documents";
 import { Clock } from "../../../src/common/clock";
 import { newId } from "../../../src/common/ids";

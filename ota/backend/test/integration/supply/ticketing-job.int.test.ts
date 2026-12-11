@@ -45,7 +45,7 @@ import { TICKETING_NOT_RESENT } from "../../../src/bookings/booking-orchestrator
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { BookingsRepository } from "../../../src/bookings/bookings.repository";
 import { OrderRecorder } from "../../../src/bookings/order-recorder";
-import { buildIssueRequest } from "../../../src/bookings/order-request.builder";
+import { buildIssueRequest } from "../../../src/supply/adapters/amadeus/issue-request";
 import {
   TICKETING_ACCEPTED_EVENT,
   TICKETING_OPERATION,

@@ -37,12 +37,13 @@
 //
 // `BookingsWorkerModule` (worker only, OBE-044): the `ota-ticketing` consumer and the `ticketing.scan` handler
 // (ticketing.processor.ts, `@TenantJob`, found by the jobs module's runner) with the issuance retries of
-// ticketing.service.ts. It builds on the worker's tenancy module and the worker's Amadeus client
-// (`AmadeusWorkerModule`), records tickets and events with the same OrderRecorder, and queues its e-mails through the
-// worker's global OutboxService. Since OBE-043 also the `ota-bookings` consumer and the `bookings.reconcile_scan`
-// handler (reconcile.processor.ts) with the timeout reconciliation of reconcile.service.ts, which reads the checkout
-// (CheckoutRepository, TravelerDocuments) and captures through the PaymentGateway; like PaymentsWorkerModule it
-// provides the gateway itself on the worker's platform caches, never PaymentGatewayModule (the API's tenancy module).
+// ticketing.service.ts. It builds on the worker's tenancy module and the worker's supply module (`SupplyWorkerModule`;
+// the ticketing service reads and requests through the engine since OBE-133), records tickets and events with the same
+// OrderRecorder, and queues its e-mails through the worker's global OutboxService. Since OBE-043 also the
+// `ota-bookings` consumer and the `bookings.reconcile_scan` handler (reconcile.processor.ts) with the timeout
+// reconciliation of reconcile.service.ts, which reads the checkout (CheckoutRepository, TravelerDocuments) and captures
+// through the PaymentGateway; like PaymentsWorkerModule it provides the gateway itself on the worker's platform
+// caches, never PaymentGatewayModule (the API's tenancy module).
 // Since OBE-045 also the `bookings.sync_scan` handler and the `booking.sync` jobs (booking-sync.processor.ts, which the
 // `ota-bookings` consumer hands them to) with the background sync of booking-sync.service.ts. Since OBE-049 also the
 // `booking.cancellation_check` jobs (CancellationChecks of cancellation.service.ts, which the same consumer hands them
@@ -60,7 +61,8 @@
 //
 // Since OBE-128 the orchestrator of checkout.complete sends Create order through the ingestion engine too (the
 // Amadeus adapter's placement and Flight Create Orders, on the API's Amadeus client), so it no longer takes the
-// connection resolver; it keeps the Amadeus client for Flight Order Issue. The module's imports do not change.
+// connection resolver; since OBE-132 its issue step requests ticketing through the engine too, and since OBE-141 it no
+// longer takes the Amadeus client. The module's imports do not change with OBE-128.
 //
 // Since OBE-168 (tenant migration 0011) both modules provide SupplierOrdersRepository (supplier-orders.repository.ts),
 // the orders of a source paid from a supplier balance with their write-aheads and the one writer of the open-case mark:
@@ -78,9 +80,15 @@
 // Proposed (lead), made after the owner's go for wave 80 and named in the wave's report, where the owner may change it:
 // the producer in the worker's module only (OBE-173 and OBE-178 add it where they open cases).
 // 2026-12-03: accepted with the owner's go for wave 81.
+//
+// 2026-12-10 (OBE-141, its step 2): both modules import the supply module of their process (`SupplyModule`,
+// `SupplyWorkerModule`; src/supply/supply.module.ts) instead of the Amadeus adapter's `AmadeusModule` and
+// `AmadeusWorkerModule`, so this file imports nothing from src/supply/adapters/ and its entry in X-060's list is gone
+// with the list. No provider of either module injects the Amadeus client: the orchestrator's unused parameter is gone
+// (booking-orchestrator.service.ts), and every other provider reaches the supplier through the engine.
 import { Module } from "@nestjs/common";
-import { AmadeusModule, AmadeusWorkerModule } from "../supply/adapters/amadeus/amadeus.module";
 import { SupplyEngineModule, SupplyEngineWorkerModule } from "../supply/engine/supply-engine.module";
+import { SupplyModule, SupplyWorkerModule } from "../supply/supply.module";
 import { CheckoutRepository } from "../checkout/checkout.repository";
 import { checkoutKeyProvider, TravelerDocuments } from "../checkout/traveler-documents";
 import { BookingAccessContext, BookingAccessGuard } from "../common/auth/booking-access.guard";
@@ -129,7 +137,7 @@ import { TicketingRepository, TicketingService } from "./ticketing.service";
   imports: [
     TenancyModule.forApi(),
     PaymentGatewayModule,
-    AmadeusModule,
+    SupplyModule,
     SupplyEngineModule,
     ShoppingModule,
     IdentityModule,
@@ -193,7 +201,7 @@ import { TicketingRepository, TicketingService } from "./ticketing.service";
 export class BookingsModule {}
 
 @Module({
-  imports: [TenancyModule.forWorker(), AmadeusWorkerModule, SupplyEngineWorkerModule, QueuesModule],
+  imports: [TenancyModule.forWorker(), SupplyWorkerModule, SupplyEngineWorkerModule, QueuesModule],
   providers: [
     BookingsRepository,
     // The orders of a source paid from a supplier balance (OBE-168).

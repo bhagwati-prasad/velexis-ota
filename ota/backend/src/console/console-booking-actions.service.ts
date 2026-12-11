@@ -231,17 +231,13 @@ import {
 import { CustomerBookingsService } from "../bookings/customer-bookings.service";
 import {
   BookingTravelerDocuments,
-  deadlineLocalOf,
   eventActorOf,
   OrderRecorder,
   ticketCoverage,
   type TicketCoverage,
 } from "../bookings/order-recorder";
-import {
-  amadeusOrderContactOf,
-  amadeusTravelerOf,
-  VELEXIS_REMARK_SUBTYPE,
-} from "../bookings/order-request.builder";
+import { amadeusOrderContactOf, amadeusTravelerOf, deadlineLocalOf } from "../supply/readers/amadeus";
+import { VELEXIS_REMARK_SUBTYPE } from "../bookings/order-request.builder";
 import {
   recordIssuedTickets,
   recordTicketingAccepted,

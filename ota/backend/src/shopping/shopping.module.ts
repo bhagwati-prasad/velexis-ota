@@ -18,9 +18,13 @@
 // 2026-11-30 (wave-76 records, after the merge of OBE-121): the upsell runs through the engine too (upsell.service.ts
 // imports nothing from src/supply/adapters/), so no provider of this module calls `AmadeusClient` any more; the
 // `AmadeusModule` import stays, and with it this file's entry in X-060's list, until OBE-141 removes it.
+//
+// 2026-12-10 (OBE-141, its step 2): this module imports the supply module (`SupplyModule`, src/supply/supply.module.ts)
+// instead of the Amadeus adapter's `AmadeusModule`, and so imports nothing from src/supply/adapters/; its entry in
+// X-060's list is gone with the list. No provider of this module injects the Amadeus client.
 import { Module } from "@nestjs/common";
-import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { SupplyEngineModule } from "../supply/engine/supply-engine.module";
+import { SupplyModule } from "../supply/supply.module";
 import { RequestContext } from "../common/http/request-context";
 import { PricingModule } from "../pricing/pricing.module";
 import { TenancyModule } from "../tenancy/tenancy.module";
@@ -36,7 +40,7 @@ import { SearchesService } from "./searches.service";
 import { UpsellService } from "./upsell.service";
 
 @Module({
-  imports: [TenancyModule.forApi(), AmadeusModule, SupplyEngineModule, PricingModule],
+  imports: [TenancyModule.forApi(), SupplyModule, SupplyEngineModule, PricingModule],
   controllers: [SearchesController, OffersController, PricedOffersController],
   // RequestContext only reads the request context (nestjs-cls): this module's instance sees the scope the guards set.
   providers: [

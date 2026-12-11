@@ -55,7 +55,8 @@ Rules: a controller calls one service method; services own transactions; only `s
 `notifications` and `documents` talk to the outside; `storefront` never depends on `settings` (a source scan,
 `repo:ota/backend/src/storefront/module-direction.test.ts`, guards it). Since X-060 three ESLint rules of
 `repo:eslint.config.mjs` hold the supplier boundary for the production code of `src/`: business code imports nothing
-from `src/supply/adapters/`, except the files of `ADAPTER_IMPORT_LIST`, a list that only shrinks until phase E ends; an
+from `src/supply/adapters/` (until OBE-141 except the files of `ADAPTER_IMPORT_LIST`, a list that only shrank until phase
+E ended; since OBE-141 without exception, below); an
 adapter imports no business module (`shopping`, `checkout`, `bookings`, `payments`, `console`, `pricing`); and only
 the adapters call `fetch` or an HTTP client. `repo:ota/backend/src/lint-rules.test.ts` proves each rule. The list's
 name and form, the three tasks that remove the orchestrator's entry, the rules' messages and the exception of an
@@ -88,6 +89,16 @@ has an entry too, for its re-export of `buildCreateOrderRequest` and the names t
 its entry until OBE-141.
 `bookings/reconcile.service.ts` keeps its entry until OBE-141, for its re-export of `RECONCILE_QUEUE_LIST_MAX` and of
 `queueRecordLocatorOf`, which `console/queues.service.ts` reads from it.
+Since OBE-141 (the proof of phase E) the list is deleted and rule 1 has no exception: the six Nest modules (`bookings`,
+`checkout`, `console`, `jobs`, `payments`, `shopping`) import `SupplyModule` or `SupplyWorkerModule` instead of the
+Amadeus modules, `cli.ts` loads `amadeus:ping` through `amadeusPingCommand()` of `supply/supply.module.ts`, the
+orchestrator lost its unused `AmadeusClient` parameter and its re-export of `createFailureKind`, and the three
+re-exports are gone: business code reads the Amadeus order names it still needs through `supply/readers/amadeus.ts`
+(tests import the adapter files), and the extras' payload reading moved into the Amadeus priced-offer reader
+(`extraChargesOf`, `carriesExtra`). `repo:ota/backend/src/lint-rules.test.ts` proves that the config exports no list
+and that no file of `src/` outside `src/supply/` imports an adapter. The reader file, its names, the loader and the
+reader's two members are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where
+the owner may change it.
 
 ## Data
 
@@ -270,7 +281,7 @@ a source other than Amadeus (OBE-178 changes it); the ticketing job and the cons
 called the Amadeus client's Flight Order Issue directly until OBE-133 and OBE-137 (both in wave 83: the ticketing job
 below; since OBE-137 a staff issue of a booking whose request was `accepted` is refused with `409
 BOOKING_NOT_MODIFIABLE`, `ticketing_in_progress`, before any call); the orchestrator's unused `AmadeusClient`
-constructor parameter and its X-060 entry stay, for OBE-141 since OBE-137 (above).
+constructor parameter and its X-060 entry stay, for OBE-141 since OBE-137 (above); since OBE-141 both are gone.
 
 Since OBE-133 the ticketing job goes through the ingestion engine too (`repo:ota/backend/src/bookings/ticketing.service.ts`,
 which imports nothing from `supply/adapters/` any more and left X-060's list): each attempt reads the order with the
@@ -820,7 +831,7 @@ off while two builds ran beside it, and passed alone and in every later run (no 
 | The supplier selection at Search's pre-action: which Velexis rule removes which source, the skip reason `rule:<id>@<version>`, the API-only binding (OBE-190) | `repo:ota/backend/src/supply/rules/supplier-selection.ts`, `repo:ota/backend/src/supply/engine/supply-engine.module.ts` (`apiHookBindings`), `repo:ota/backend/src/supply/engine/checks.ts`, `repo:ota/backend/test/integration/supply/rules-selection.int.test.ts` |
 | The carrier rules at the post-action points of Search and Price: which Velexis rule blocks which offer, the facts read from an offer, the `409 SOLD_OUT` at Price and the loads it leaves alone, the shared owner rule (OBE-191) | `repo:ota/backend/src/supply/rules/carrier-rules.ts`, `repo:ota/backend/src/supply/rules/shared-facts.ts`, `repo:ota/backend/src/supply/engine/supply-engine.module.ts` (`apiHookBindings`), `repo:ota/backend/test/integration/supply/rules-carriers.int.test.ts` |
 | Supply rules as data: the effects and the hook each fits, what the parser refuses, how a rule matches | `repo:ota/backend/src/supply/rules/supply-rules.types.ts`, `repo:ota/backend/src/supply/rules/supply-rule-parser.ts`, `repo:ota/backend/src/supply/rules/supply-rule-matcher.ts` |
-| Which files may import an adapter, where HTTP calls may be made | `repo:eslint.config.mjs` (`ADAPTER_IMPORT_LIST`), `repo:ota/backend/src/lint-rules.test.ts` |
+| Which files may import an adapter, where HTTP calls may be made | `repo:eslint.config.mjs` (rule 1, without exception since OBE-141), `repo:ota/backend/src/lint-rules.test.ts` |
 | How the extras reach their source (the capability "Extras", the catalogue and the price with extras through the engine, the skip for a source that sells none; OBE-130) | `repo:ota/backend/src/checkout/ancillaries.service.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts` (`extrasCatalogue`, `priceWithExtras`), `repo:ota/backend/src/supply/adapters/amadeus/extras-call.ts`, `repo:ota/backend/src/supply/adapters/amadeus/services-request.ts` |
 | How the card fee reaches its source (the capability `cardFeeQuote`, the quote through the engine, a source without it adding no supplier fee; OBE-131) | `repo:ota/backend/src/payments/card-fees.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts` (`quoteCardFee`), `repo:ota/backend/src/supply/interface/capabilities.ts`, `repo:ota/backend/src/supply/adapters/amadeus/card-fee-call.ts`, `repo:ota/backend/src/supply/adapters/amadeus/card-fee-request.ts` |
 | A source's service request and notification (the optional members, the kind served by the capability, the steps `quote` and `submit`, a dropped notification; OBE-139; no caller yet) | `repo:ota/backend/src/supply/interface/adapter.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts` (`serviceRequest`, `notification`) |

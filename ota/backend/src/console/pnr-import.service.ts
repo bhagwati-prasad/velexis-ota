@@ -109,15 +109,13 @@ import {
 } from "../bookings/supplier-order";
 import {
   BookingTravelerDocuments,
-  deadlineLocalOf,
   eventActorOf,
   lastTicketingDateOf,
   OrderRecorder,
-  readCreatedOrder,
   ticketCoverage,
   ticketingStateOf,
-  type CreatedOrder,
 } from "../bookings/order-recorder";
+import { deadlineLocalOf, readCreatedOrder, type CreatedOrder } from "../supply/readers/amadeus";
 import type { AmadeusDiscount, StoredDocument } from "../checkout/traveler-documents";
 import { Clock } from "../common/clock";
 import { IdGenerator } from "../common/ids";

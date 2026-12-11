@@ -139,7 +139,8 @@ import {
   type OrderSegment,
   type SegmentDiff,
 } from "./order-diff";
-import { OrderRecorder, type OrderTicket, type Warning } from "./order-recorder";
+import { OrderRecorder, type Warning } from "./order-recorder";
+import type { OrderTicket } from "../supply/readers/amadeus";
 import { StaffAlerts } from "./staff-alerts";
 import {
   AWAITING_TICKETS_STATUSES,

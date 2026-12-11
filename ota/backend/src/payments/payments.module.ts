@@ -39,8 +39,11 @@
 // module calls the Amadeus client any more. `PaymentsWorkerModule` provides no `CardFees` and imports no engine module.
 // Proposed (lead), made after the owner's go for wave 78 and named in the wave's report, where the owner may change it:
 // the import of `SupplyEngineModule` here. 2026-12-02: accepted with the owner's go for wave 79.
+//
+// 2026-12-10 (OBE-141, its step 2): this module imports the supply module (`SupplyModule`, src/supply/supply.module.ts)
+// instead of the Amadeus adapter's `AmadeusModule`, and so imports nothing from src/supply/adapters/; its entry in
+// X-060's list is gone with the list. No provider of this module injects the Amadeus client.
 import { Module } from "@nestjs/common";
-import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { CheckoutModule } from "../checkout/checkout.module";
 import { RequestContext } from "../common/http/request-context";
 import { QueuesModule } from "../common/queues/queues.module";
@@ -48,6 +51,7 @@ import { IdentityModule } from "../identity/identity.module";
 import { PricingModule } from "../pricing/pricing.module";
 import { ShoppingModule } from "../shopping/shopping.module";
 import { SupplyEngineModule } from "../supply/engine/supply-engine.module";
+import { SupplyModule } from "../supply/supply.module";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { BookingsModule } from "../bookings/bookings.module";
 import { AirlineCardCompletionController } from "./airline-card/airline-card-completion.controller";
@@ -85,7 +89,7 @@ export { PaymentGatewayModule };
     CheckoutModule,
     ShoppingModule,
     PricingModule,
-    AmadeusModule,
+    SupplyModule,
     // The card-fee quote through the engine (OBE-131).
     SupplyEngineModule,
     IdentityModule,

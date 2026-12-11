@@ -11,7 +11,9 @@
 // 2026-11-29), as OBE-127 did for `warningsOf`: price-request.test.ts compares each copy with the mapper's original.
 // 2026-12-02 (wave-78 records): since OBE-130 neither checkout/ancillaries.service.ts nor
 // bookings/booking-orchestrator.service.ts imports them; the adapter's extras call (extras-call.ts) uses this file's
-// `pricingQuery`, and only unit tests use the mapper's (OBE-141's note of 2026-12-02).
+// `pricingQuery`, and only unit tests use the mapper's (OBE-141's note of 2026-12-02). 2026-12-10 (OBE-141): the
+// mapper's `pricingQuery` and `AmadeusPricingRequest` are removed, so this file's are the only ones; the mapper keeps
+// `PricingInputOffer`, which price-request.test.ts still compares with this file's copy.
 //
 // Pure: no I/O, no clock, no injection. It imports the contract's types and nothing else of the app: no business module
 // (X-060 step 2). Proposed (lead), made after the owner's go for wave 75 and named in the wave's report, where the

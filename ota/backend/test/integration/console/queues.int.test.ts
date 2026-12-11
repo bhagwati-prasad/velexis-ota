@@ -47,7 +47,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { insertAmadeusAccountRow } from "../../builders/platform-rows";
 import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
 import { newId } from "../../../src/common/ids";
 import { OTA_QUEUE } from "../../../src/common/queues/queue-names";
 import { redisKeys } from "../../../src/common/redis/redis.keys";

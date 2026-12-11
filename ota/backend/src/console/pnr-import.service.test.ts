@@ -15,11 +15,8 @@ import type { ConnectionResolver } from "../supply/adapters/amadeus/connection-r
 import { mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
 import { orderSegmentsOf } from "../bookings/order-diff";
 import type { BookingsRepository } from "../bookings/bookings.repository";
-import {
-  readCreatedOrder,
-  type BookingTravelerDocuments,
-  type CreatedOrder,
-} from "../bookings/order-recorder";
+import type { BookingTravelerDocuments } from "../bookings/order-recorder";
+import { readCreatedOrder, type CreatedOrder } from "../supply/adapters/amadeus/order-reader";
 import { hasSupplierOrder } from "../bookings/supplier-order";
 import type { SharedConfig } from "../config";
 import type { FeeRule, MarkupRule } from "../pricing/pricing.types";

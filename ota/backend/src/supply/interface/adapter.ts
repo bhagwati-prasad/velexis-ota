@@ -196,6 +196,15 @@
 // optional; `ReadOrderQuery.verbatim` with `VerbatimOrderReply` and the `order` answer's `verbatim`; and
 // `RequestTicketingQuery.formsOfPayment`.
 //
+// 2026-12-10 (OBE-141; its block's note of 2026-12-02): the priced-offer reader may read what a confirmed offer of a
+// pricing answer says of the request's extras, two optional members, so that business code reads no supplier's payload
+// for the extras: `extraChargesOf`, the charges the payload states for them (a kind and a plain decimal amount each,
+// which the caller sums and shares over the extras of that kind), and `carriesExtra`, whether the payload carries an
+// extra for its traveller on each of its segments. A reader without them states no charge and carries no extra, so
+// such an extra is never booked without the source's word. Proposed (lead), made after the owner's go for wave 84 and
+// named in the wave's report, where the owner may change it: the members, their optionality, `ExtraCharge` and
+// `CarriedExtra`, and what a reader without them answers.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -246,6 +255,23 @@ export interface RequestedOffer {
   readonly currency: string;
 }
 
+/** A charge a confirmed offer states for the extras of the request (OBE-141): their kind and a plain decimal amount. */
+export interface ExtraCharge {
+  /** The extras' kind, as the contract's `AncillaryOption.type` names it (`CHECKED_BAGS`, `SEATS`, …). */
+  readonly type: string;
+  /** A plain decimal (`30.00`), in the offer's currency. */
+  readonly amount: string;
+}
+
+/** An extra a confirmed offer must carry (OBE-141): its kind, its traveller, its segments and, for a service, its name. */
+export interface CarriedExtra {
+  readonly type: Schemas["AncillaryOption"]["type"];
+  readonly travelerId: string;
+  readonly segmentIds: readonly string[];
+  /** The service of `OTHER_SERVICES`, as the contract names it. */
+  readonly serviceName: string | null;
+}
+
 /** Reads a stored or fresh pricing answer (`priced_offers.response`) back into the neutral priced offer. */
 export interface StoredPricedOfferReader {
   /** The answer, read leniently: never throws, and an unreadable answer gives empty members. */
@@ -258,6 +284,16 @@ export interface StoredPricedOfferReader {
     requested: readonly RequestedOffer[],
     reply: NeutralPricingReply,
   ): NeutralConfirmedOffer[] | undefined;
+  /**
+   * The charges a confirmed offer's payload states for the extras of the request, in the answer's order: only those
+   * with a kind and a plain decimal amount (OBE-141). A reader without this member states none.
+   */
+  extraChargesOf?(payload: unknown): readonly ExtraCharge[];
+  /**
+   * Whether a confirmed offer's payload (`undefined` when the answer lacks the extra's offer) carries `extra` for its
+   * traveller on each of its segments (OBE-141). A reader without this member carries none.
+   */
+  carriesExtra?(payload: unknown, extra: CarriedExtra): boolean;
 }
 
 /** One offer of a stored order snapshot: the snapshot's own entry, and its reading. */

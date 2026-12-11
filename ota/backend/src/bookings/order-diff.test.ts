@@ -15,7 +15,11 @@ import {
   ticketUpgradeOf,
   type OrderSegment,
 } from "./order-diff";
-import { readCreatedOrder, type CreatedOrder, type OrderTicket } from "./order-recorder";
+import {
+  readCreatedOrder,
+  type CreatedOrder,
+  type OrderTicket,
+} from "../supply/adapters/amadeus/order-reader";
 
 type JsonObject = Record<string, unknown>;
 

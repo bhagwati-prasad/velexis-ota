@@ -84,8 +84,14 @@
 // provides and does not export, so this module provides it again, as it does TicketingRepository. Proposed (lead), made
 // after the owner's go for wave 80 and named in the wave's report, where the owner may change it: the second provision
 // of the repository here. 2026-12-03: accepted with the owner's go for wave 81.
+//
+// 2026-12-10 (OBE-141, its step 2): this module no longer imports the Amadeus adapter's `AmadeusModule`: the supply
+// module (`SupplyModule`, src/supply/supply.module.ts), which it already imports and re-exports, is its one way to a
+// supplier beside the engine's module, so it imports nothing from src/supply/adapters/ and its entry in X-060's list is
+// gone with the list. No provider of this module injects the Amadeus client or its connection resolver any more (the
+// booking actions since OBE-137, the PNR import, the queues and the raw reads since OBE-138, the review closure since
+// OBE-135).
 import { Global, Module } from "@nestjs/common";
-import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";
 import { StaffContext, StaffRefusalAudit } from "../common/auth/staff.guard";
 import { loadOpenApiDocument, OpenApiDocument } from "../common/http/openapi-validation.interceptor";
@@ -133,7 +139,6 @@ import { SupplierLogRepository } from "./supplier-log.repository";
 @Module({
   imports: [
     TenancyModule.forApi(),
-    AmadeusModule,
     BookingsModule,
     PaymentGatewayModule,
     QueuesModule,

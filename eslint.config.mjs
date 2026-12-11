@@ -54,8 +54,9 @@ const otaNeverImportsPlatform = {
  * "Proof"). Three rules hold for its production code; unit tests are excepted, as in OBE-018's rule:
  * 1. Business code, every file of ota/backend/src outside src/supply/, imports nothing from src/supply/adapters/: no
  *    static, type-only or re-exported import, no lazy `import()` and no `import("…")` type. Business code reaches a
- *    supplier through the ingestion engine's module. The files that still import the Amadeus adapter until phase E
- *    ends are the entries of ADAPTER_IMPORT_LIST below.
+ *    supplier through the ingestion engine's module. The files that still imported the Amadeus adapter until phase E
+ *    ended were the entries of X-060's list (ADAPTER_IMPORT_LIST); OBE-141 took their last adapter imports away and
+ *    deleted the list, so since 2026-12-10 the rule has no exception.
  * 2. An adapter, a file under src/supply/adapters/, imports its own folder, src/supply/interface/, the common call log
  *    (src/supply/supplier-requests.repository.ts) and the infrastructure that the Amadeus files import (common,
  *    config, tenancy, cli), never a business module (BUSINESS_MODULES).
@@ -71,7 +72,7 @@ const otaNeverImportsPlatform = {
 const ADAPTERS_ONLY =
   "Only the supplier adapters in src/supply/adapters/ make HTTP calls (OADR-0001 point 1, X-060): no fetch and no HTTP client elsewhere in the OTA backend's code.";
 const NO_ADAPTER_IMPORT =
-  "Business code imports nothing from src/supply/adapters/ (X-060, OADR-0019 item 7): it reaches a supplier through the ingestion engine. ADAPTER_IMPORT_LIST in eslint.config.mjs names the files that still do until phase E ends; it only shrinks.";
+  "Business code imports nothing from src/supply/adapters/ (X-060, OADR-0019 item 7): it reaches a supplier through the ingestion engine. The rule has no exception since OBE-141 ended phase E.";
 const NO_BUSINESS_IMPORT =
   "An adapter imports its own folder, src/supply/interface/, the common call log and common, config, tenancy and cli, never a business module (X-060).";
 // `default` too: `import https from "node:https"` would otherwise reach `https.request` past the named imports.
@@ -129,41 +130,11 @@ const importExpressionsOf = (/** @type {string} */ specifier, /** @type {string}
   ];
 };
 
-/**
- * X-060 step 4 (the lead's ruling S4): the business files that import the Amadeus adapter at this task's merge base,
- * each with the task whose block takes that import away. Rule 1 leaves them out until then. The list only shrinks: the
- * task that takes a file's last adapter import away removes its entry, and OBE-141 removes the last entries and the
- * list. lint-rules.test.ts compares the list with a scan of src/ and with its copy of the list as X-060 merged it,
- * beyond which it accepts two entries only: `src/bookings/order-recorder.ts` from OBE-127 and
- * `src/bookings/order-request.builder.ts` from OBE-128, each removed by OBE-141 (the lead's ruling S16).
- * `file` is relative to ota/backend; `removedBy` names the task of phase D or E that removes the import. Proposed
- * (lead), made after the owner's go for wave 73 and named in the wave's report, where the owner may change it: the
- * list's name and form, and the three tasks of `src/bookings/booking-orchestrator.service.ts` (no block says which of
- * them takes its last adapter import away, so the import goes once all three have merged). 2026-11-29: accepted with
- * the owner's go for wave 74 ("keep the proposals").
- * @type {ReadonlyArray<{readonly file: string, readonly removedBy: readonly string[]}>}
- */
-export const ADAPTER_IMPORT_LIST = Object.freeze([
-  // Create order (OBE-128), the price with extras (OBE-130) and the issue step (OBE-132) each take some of the
-  // orchestrator's call lines away; no block names the task that takes the last import away.
-  { file: "src/bookings/booking-orchestrator.service.ts", removedBy: ["OBE-128", "OBE-130", "OBE-132"] },
-  // The Nest modules and cli.ts: ruling S4 and OBE-141 step 2.
-  { file: "src/bookings/bookings.module.ts", removedBy: ["OBE-141"] },
-  // OBE-127 keeps a re-export of readCreatedOrder and the names that moved with it until OBE-141 (ruling S16).
-  { file: "src/bookings/order-recorder.ts", removedBy: ["OBE-141"] },
-  // OBE-128 keeps a re-export of buildCreateOrderRequest and the names that moved with it until OBE-141 (ruling S16).
-  { file: "src/bookings/order-request.builder.ts", removedBy: ["OBE-141"] },
-  // OBE-135 keeps a re-export of RECONCILE_QUEUE_LIST_MAX until OBE-141 (ruling S4; OBE-141 step 3), and with it
-  // queueRecordLocatorOf, which console/queues.service.ts reads from it.
-  { file: "src/bookings/reconcile.service.ts", removedBy: ["OBE-141"] },
-  { file: "src/checkout/checkout.module.ts", removedBy: ["OBE-141"] },
-  // The `amadeus:ping` command, a type import and a lazy import.
-  { file: "src/cli.ts", removedBy: ["OBE-141"] },
-  { file: "src/console/console.module.ts", removedBy: ["OBE-141"] },
-  { file: "src/jobs/jobs.module.ts", removedBy: ["OBE-141"] },
-  { file: "src/payments/payments.module.ts", removedBy: ["OBE-141"] },
-  { file: "src/shopping/shopping.module.ts", removedBy: ["OBE-141"] },
-]);
+// X-060 step 4 (the lead's ruling S4) kept a list, ADAPTER_IMPORT_LIST, of the business files that imported the Amadeus
+// adapter at X-060's merge base, each with the task of phase D or E that took its import away; rule 1 left them out
+// until then, and the list only shrank. OBE-141 (2026-12-10, its steps 2 and 3) took the last entries' imports away
+// (the orchestrator's, the six Nest modules', cli.ts's and the three re-exports') and deleted the list: rule 1 below has
+// no exception. lint-rules.test.ts proves it by a scan of src/ and a probe in each file the list held.
 
 /**
  * HTML sinks of browser code (the storefront, the SDK and the guidebook; see "Browser code" below): the plugin's
@@ -305,13 +276,9 @@ export default tseslint.config(
     },
   },
   {
-    // Rule 1: business code imports nothing from src/supply/adapters/, except the files of ADAPTER_IMPORT_LIST.
+    // Rule 1: business code imports nothing from src/supply/adapters/, with no exception since OBE-141.
     files: ["ota/backend/src/**/*.ts"],
-    ignores: [
-      "ota/backend/src/supply/**",
-      "**/*.test.ts",
-      ...ADAPTER_IMPORT_LIST.map((entry) => `ota/backend/${entry.file}`),
-    ],
+    ignores: ["ota/backend/src/supply/**", "**/*.test.ts"],
     rules: {
       ...outsideTheAdapters([{ regex: ADAPTER_SPECIFIER, message: NO_ADAPTER_IMPORT }]),
       "no-restricted-syntax": ["error", ...importExpressionsOf(ADAPTER_SPECIFIER, NO_ADAPTER_IMPORT)],

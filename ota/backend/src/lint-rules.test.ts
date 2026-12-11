@@ -242,11 +242,15 @@ describe("the Amadeus-only HTTP rules of the OTA backend [OBE-018]", () => {
 
 // The boundary between business code and the supplier adapters (X-060; OADR-0019 item 7; multi-supplier plan §4.2,
 // "Proof"). The root config holds three rules for the OTA backend's production code: (1) business code, every file of
-// src/ outside src/supply/, imports nothing from src/supply/adapters/, except the files of ADAPTER_IMPORT_LIST; (2) an
-// adapter imports no business module; (3) only the adapters have `fetch` and the HTTP clients. A later block of the
-// flat config replaces a rule's options for its files, so each block keeps the patterns that the earlier ones set
-// (ADR-0002's, and outside the adapters the HTTP clients): the cases below prove it for each. The list's own tests
-// compare it with a scan of src/ and with its copy as X-060 merged it (X-060 steps 4 and 5).
+// src/ outside src/supply/, imports nothing from src/supply/adapters/ (until OBE-141, except the files of
+// ADAPTER_IMPORT_LIST); (2) an adapter imports no business module; (3) only the adapters have `fetch` and the HTTP
+// clients. A later block of the flat config replaces a rule's options for its files, so each block keeps the patterns
+// that the earlier ones set (ADR-0002's, and outside the adapters the HTTP clients): the cases below prove it for
+// each. The list's own tests compare it with a scan of src/ and with its copy as X-060 merged it (X-060 steps 4 and
+// 5). 2026-12-10 (OBE-141, its step 3): the list is gone, so rule 1 has no exception. The scan finds no business file
+// that imports an adapter, the root config exports no list, and each file the list ever held gets every form of an
+// adapter import refused; the copies of the list stay as the record of what it held and as the inputs of
+// `listProblems`' own case.
 
 /** An entry of ADAPTER_IMPORT_LIST in eslint.config.mjs: a file (relative to ota/backend) and its removers. */
 interface AdapterImportEntry {
@@ -549,7 +553,9 @@ describe("the boundary between business code and the supplier adapters [X-060]",
     );
     for (const message of messages) {
       expect(message.message).toContain("imports nothing from src/supply/adapters/");
-      expect(message.message).toContain("ADAPTER_IMPORT_LIST");
+      // Since OBE-141 the message names no list: the rule has no exception.
+      expect(message.message).toContain("no exception");
+      expect(message.message).not.toContain("ADAPTER_IMPORT_LIST");
     }
   });
 
@@ -564,9 +570,11 @@ describe("the boundary between business code and the supplier adapters [X-060]",
     }
   });
 
-  it("allows it in each file of the list, and in no other business file (rule 1, step 4)", async () => {
-    for (const entry of list) {
-      expect(await problems(adapterImportProbe(entry.file), entry.file)).toEqual([]);
+  it("refuses it in each file the list held: the rule has no exception (rule 1, step 4; OBE-141 step 3)", async () => {
+    // The list is gone (OBE-141): each file it held at X-060's merge or gained later gets every form refused.
+    expect(list).toEqual([]);
+    for (const entry of [...LIST_AT_MERGE, ...LATER_ENTRIES]) {
+      expect(await problems(adapterImportProbe(entry.file), entry.file)).toEqual(ADAPTER_IMPORT_PROBLEMS);
     }
     // A neighbour of a listed file is refused: the list names files, not folders.
     expect(
@@ -637,7 +645,8 @@ describe("the boundary between business code and the supplier adapters [X-060]",
       "4 no-restricted-imports",
     ];
 
-    // Rule 1's block (business code), rule 3's alone (a listed file, src/supply/ outside the adapters), rule 2's.
+    // Rule 1's block (business code, the file the list once held included), rule 3's alone (src/supply/ outside the
+    // adapters), rule 2's.
     expect(await problems(KEPT_PATTERNS_PROBE, "src/bookings/lint-probe.ts")).toEqual(everything);
     expect(await problems(KEPT_PATTERNS_PROBE, "src/bookings/reconcile.service.ts")).toEqual(everything);
     expect(await problems(KEPT_PATTERNS_PROBE, "src/supply/engine/lint-probe.ts")).toEqual(everything);
@@ -674,8 +683,15 @@ describe("the boundary between business code and the supplier adapters [X-060]",
     ]);
   });
 
-  it("holds exactly the business files that import an adapter, by a fresh scan of src/ (step 4)", () => {
+  it("holds exactly the business files that import an adapter, by a fresh scan of src/: none (step 4; OBE-141)", async () => {
     expect([...list.map((entry) => entry.file)].sort()).toEqual(importers);
+    // OBE-141 step 3: the root config no longer exports the list, and no business file imports an adapter.
+    const config = (await import(pathToFileURL(join(REPO_ROOT, "eslint.config.mjs")).href)) as Record<
+      string,
+      unknown
+    >;
+    expect(config).not.toHaveProperty("ADAPTER_IMPORT_LIST");
+    expect(importers).toEqual([]);
   });
 
   it("names the task that removes each entry (ruling S4)", () => {

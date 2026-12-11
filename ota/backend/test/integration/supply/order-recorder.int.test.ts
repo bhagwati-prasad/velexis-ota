@@ -25,11 +25,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { BookingsRepository } from "../../../src/bookings/bookings.repository";
 import { maskedIdentifications } from "../../../src/bookings/identifications";
-import { OrderRecorder, readCreatedOrder, type CreatedOrder } from "../../../src/bookings/order-recorder";
+import { OrderRecorder } from "../../../src/bookings/order-recorder";
+import {
+  type CreatedOrder,
+  neutralOrderOf,
+  readCreatedOrder,
+} from "../../../src/supply/adapters/amadeus/order-reader";
 import type { CheckoutContactRow, CheckoutTravelerRow } from "../../../src/checkout/checkout.repository";
 import { newId } from "../../../src/common/ids";
 import { seedStorefrontSettings } from "../../../src/provisioning/seeds/storefront-settings.seed";
-import { neutralOrderOf } from "../../../src/supply/adapters/amadeus/order-reader";
 import type { NeutralOrder } from "../../../src/supply/interface";
 import { TenantContext, type RequestTenant } from "../../../src/tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../../../src/tenancy/tenant-tx";

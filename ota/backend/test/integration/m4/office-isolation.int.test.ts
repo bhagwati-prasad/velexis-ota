@@ -40,7 +40,7 @@ import { startAmadeusStub, type AmadeusStub } from "@velexis/testing/amadeus";
 import request, { type Response } from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { insertAmadeusAccountRow } from "../../builders/platform-rows";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
 import { newId } from "../../../src/common/ids";
 import { redisKeys } from "../../../src/common/redis/redis.keys";
 import { seedDefaultMarkupRule } from "../../../src/provisioning/seeds/markup-rules.seed";

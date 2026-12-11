@@ -35,7 +35,7 @@ import type { DocumentRequests } from "../documents/documents.processor";
 import type { OutboxService } from "../notifications/outbox.service";
 import { AMADEUS_CAPABILITIES } from "../supply/adapters/amadeus/amadeus.adapter";
 import * as orderReader from "../supply/adapters/amadeus/order-reader";
-import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
+import { neutralOrderOf, readCreatedOrder } from "../supply/adapters/amadeus/order-reader";
 import type { TicketingCapability } from "../supply/interface";
 import { FAKE_CAPABILITIES, FAKE_SUPPLIER, fakeOrder } from "../../test/supply/fake-adapter";
 import type { TenantContext } from "../tenancy/tenant-context";
@@ -53,7 +53,6 @@ import {
   holdsConfirmation,
   OrderRecorder,
   orderOfferIdsOf,
-  readCreatedOrder,
   segmentPlansOf,
   ticketingMessageOf,
   toBooking,
@@ -379,11 +378,12 @@ describe("the record step of a neutral order (OBE-127 step 3)", () => {
   });
 });
 
-describe("order-recorder.ts's re-export of the Amadeus order reader (OBE-127 step 4)", () => {
-  it("[OBE-127] exports readCreatedOrder and the names that moved with it, the adapter's own until OBE-141", () => {
-    expect(orderRecorder.readCreatedOrder).toBe(orderReader.readCreatedOrder);
-    expect(orderRecorder.ticketsOf).toBe(orderReader.ticketsOf);
-    expect(orderRecorder.deadlineLocalOf).toBe(orderReader.deadlineLocalOf);
+describe("order-recorder.ts's re-export of the Amadeus order reader (OBE-127 step 4, removed by OBE-141 step 3)", () => {
+  it("[OBE-141] no longer exports readCreatedOrder and the names that moved with it: the adapter's own are the only ones", () => {
+    for (const name of ["readCreatedOrder", "ticketsOf", "deadlineLocalOf"] as const) {
+      expect(orderRecorder).not.toHaveProperty(name);
+      expect(orderReader[name]).toBeTypeOf("function");
+    }
   });
 });
 

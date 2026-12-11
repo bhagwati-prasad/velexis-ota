@@ -98,7 +98,9 @@
 // `carriesVelexisRemark`, `orderOfBooking`, `transientFailure` and their limits), and the attempt reaches it through
 // the ingestion engine (`findBookingOrder`, `SupplyEngine.findOrder`) with the booking row's `supplier`, so this file
 // imports nothing from src/supply/adapters/ but the re-export of RECONCILE_QUEUE_LIST_MAX (and of
-// `queueRecordLocatorOf`, which console/queues.service.ts reads from here) until OBE-141. The decisions stay here
+// `queueRecordLocatorOf`, which console/queues.service.ts reads from here) until OBE-141 (2026-12-10: gone; this file
+// reads RECONCILE_QUEUE_LIST_MAX, and console/queues.service.ts `queueRecordLocatorOf`, through
+// src/supply/readers/amadeus.ts, and re-exports neither). The decisions stay here
 // (`reconcileDecision`): Find order's `found` records the order (its neutral order, `recordFoundOrder`), only `absent`
 // (a complete search) fails the booking at `reconcile_until`, and `incomplete` never fails or voids: the booking stays
 // `pending`, is searched again and goes to the staff's review at the deadline (after the grace when only transient
@@ -127,10 +129,6 @@ import { sql, type TenantSchema } from "@velexis/db";
 import { AppError } from "@velexis/errors";
 import type { Queue } from "bullmq";
 import { InjectPinoLogger, PinoLogger } from "nestjs-pino";
-// The Queue List's `max`, which the alert of a nearly full booking queue names, and the record locator of a Queue
-// List entry, which console/queues.service.ts reads from this file: re-exported from the Amadeus adapter's Find order
-// call until OBE-141 (X-060's list; OBE-135).
-import { queueRecordLocatorOf, RECONCILE_QUEUE_LIST_MAX } from "../supply/adapters/amadeus/find-order-call";
 import {
   CheckoutRepository,
   type CheckoutContactRow,
@@ -166,6 +164,7 @@ import type { ParsedOffer } from "../shopping/offers.mapper";
 import { SupplyEngine } from "../supply/engine";
 import type { FindOrderCallResult, FindOrderContext, FindOrderGap, NeutralOrder } from "../supply/interface";
 import { AMADEUS_SUPPLIER, offerReaderOf, pricedOfferReaderOf } from "../supply/readers";
+import { RECONCILE_QUEUE_LIST_MAX } from "../supply/readers/amadeus";
 import { REGISTERED_SUPPLIERS } from "../supply/registry/supply-registry";
 import type { PlatformTenant } from "../tenancy/platform-read.types";
 import { PlatformCache } from "../tenancy/platform-cache";
@@ -235,11 +234,9 @@ export const RECONCILE_DEADLINE_RETRIES = 3;
  */
 export const RECONCILE_DEADLINE_RETRY_EVENT = "booking.reconcile_deadline_retry";
 
-/**
- * The limits of the search (the window around the order's send, RECONCILE_MAX_READS and RECONCILE_QUEUE_LIST_MAX)
- * moved with it into the Amadeus adapter's Find order call (src/supply/adapters/amadeus/find-order-call.ts; OBE-135).
- */
-export { queueRecordLocatorOf, RECONCILE_QUEUE_LIST_MAX };
+// The limits of the search (the window around the order's send, RECONCILE_MAX_READS and RECONCILE_QUEUE_LIST_MAX)
+// moved with it into the Amadeus adapter's Find order call (src/supply/adapters/amadeus/find-order-call.ts; OBE-135).
+// This file re-exported RECONCILE_QUEUE_LIST_MAX and `queueRecordLocatorOf` until OBE-141.
 
 /**
  * A Queue List answer of the booking queue that holds this many entries or more (or whose `meta.count` says the queue

@@ -60,8 +60,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { insertAmadeusAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
 import { AmadeusClient } from "../../../src/supply/adapters/amadeus/amadeus.client";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
-import { OrderRecorder, readCreatedOrder } from "../../../src/bookings/order-recorder";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
+import { OrderRecorder } from "../../../src/bookings/order-recorder";
+import { readCreatedOrder } from "../../../src/supply/adapters/amadeus/order-reader";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
 import { BookingOrchestrator } from "../../../src/bookings/booking-orchestrator.service";
 import {
   RECONCILE_SCAN_JOB,
@@ -77,12 +78,12 @@ import {
   RECONCILE_DEADLINE_RETRY_EVENT,
   RECONCILE_JOB,
   RECONCILE_MANUAL_REVIEW_EVENT,
-  RECONCILE_QUEUE_LIST_MAX,
   reconcileJob,
   reconcileJobId,
   ReconcileRepository,
   type AdoptedClaim,
 } from "../../../src/bookings/reconcile.service";
+import { RECONCILE_QUEUE_LIST_MAX } from "../../../src/supply/adapters/amadeus/find-order-call";
 import { BOOKING_TOKEN_PATTERN } from "../../../src/common/auth/booking-access.guard";
 import { Clock } from "../../../src/common/clock";
 import { newId } from "../../../src/common/ids";

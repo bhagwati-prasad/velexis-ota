@@ -112,6 +112,21 @@ export function cancelledOf(order: Pick<CreatedOrder, "offers" | "data">): boole
   return segments.length > 0 && segments.every((status) => status === "CANCELLED");
 }
 
+/**
+ * Whether every segment of every offer of an order's `data` is `CANCELLED` (and there is at least one): the rule the
+ * worker's check of a flagged cancellation read an Amadeus answer by before OBE-136 (bookings/cancellation.service.ts).
+ * Since OBE-136 no production code calls it, as the check decides by Read order's `cancelled` (`cancelledOf` above);
+ * OBE-141 moved it here unchanged, with its unit test, out of the business module (the note of 2026-12-01 of its block).
+ */
+export function orderCancelled(data: unknown): boolean {
+  const statuses = (isRecord(data) ? records(data["flightOffers"]) : []).flatMap((offer) =>
+    records(offer["itineraries"]).flatMap((itinerary) =>
+      records(itinerary["segments"]).map((segment) => segment["bookingStatus"]),
+    ),
+  );
+  return statuses.length > 0 && statuses.every((status) => status === "CANCELLED");
+}
+
 /** The fare rules of the offers of an order's `data` (Flight Order Management GET with `fareRules`), redacted. */
 function fareRulesOf(data: JsonObject): OrderOfferFareRules[] {
   return records(data["flightOffers"]).flatMap((offer) => {

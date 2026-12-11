@@ -12,6 +12,7 @@ This page records measured figures of the OTA backend and the decisions taken fr
 - OBE-103 measured the API and the worker on Node.js 22 and 24 with the units' flags, for the move to Node.js 24 ([ADR-0029](../../docs/mvp/adr/0029-nodejs-24-runtime.md)), and added the time spent in garbage collection to the load tests' reports (§10).
 - OBE-104 ran the API and the worker for three hours on Node.js 24, with every heap figure, a table per 30 minutes, least-squares slopes and a rule for whether their memory settles, compared heap snapshots of both, and found that every checkout keeps its search's offers for good (§11).
 - OBE-123 proved phase D of the multi-supplier work: the golden comparison of search, price and upsell is byte-equal with its first recording, and the search load test ran three times before phase D and three times after it, through the ingestion engine (§12).
+- OBE-141 proved phase E: the golden booking files are byte-equal with OBE-124's first recording, no business file imports a supplier adapter any more, and the booking load test ran before phase E and after it, through the ingestion engine, within every budget of §6 on both sides (§13).
 
 Related:
 
@@ -704,6 +705,7 @@ The task's review (12 November 2026) made the 10 s of waits a budget per job, al
 | OBE-104 (M6) | Added by the lead on 2026-11-18 (decision (29c)), from §10: run the API and the worker for three hours on Node.js 24 and show whether their memory settles (an RSS slope below 0.02 MiB a minute over minutes 90–180, the heap used's not above it); for a process that does not, compare two heap snapshots 30 minutes apart. **Done (§11):** by the rule neither settles. The API's RSS does (+0.017 MiB a minute) but its heap-used slope (+0.025, r² 0.00) is above the bound; the worker's RSS rises +0.024 MiB a minute (r² 0.94), down from +0.111 in minutes 30–90. Heap snapshots of both at minutes 30 and 60 of a second run show no growing object but V8's compiled code (worker +1.06 of +1.36 MiB, API +0.43 of +0.61 MiB); the rest of the worker's growth is outside its JS heap. **Decided by the lead on 2026-11-19** (§11, decisions (30a) to (30d), approved by the owner): the memory is accepted as measured with no new task now, and the throwaway VM's checks gain a run of the units of at least 8 hours, up to 24 ([`node-upgrade.md`](../../docs/mvp/runbooks/node-upgrade.md) §5 step 9; a process still rising after 8 hours becomes a follow-up task then); a later re-check judges the JS heap by its floor after the collections, the least heap used of each 5 minutes, whose slope over minutes 90–180 must not be above 0.02 MiB a minute (re-judged so, R180's API fails on its floor, +0.035 with r² 0.08, and the worker on its RSS; by lead decision (31a) of the same day the API's verdict is recorded as inconclusive by measurement noise, a standard error of 0.029 against the bound of 0.02, and the VM's run of step 9 decides); OBE-104's second criterion is met by its alternative; and the offers every checkout keeps for good in `flight_offers` (about 0.34 to 0.48 MiB per checkout) get a bound in **OBE-105**. The units' flags did not change. |
 | OBE-105 (M6, after the launch) | Added by the lead on 2026-11-19 (decision (30d)), from §11's offers finding: every checkout keeps its search's 150 to 250 offers in `flight_offers` for good, about 0.34 to 0.48 MiB per checkout, 12 to 17 GiB a year at 100 checkouts a day. It lets `offers.purge` delete the offers no checkout references, per [OADR-0002](adr/0002-offer-and-priced-offer-caching.md) point 6's revision of 2026-11-19. A launch exception under [ADR-0025](../../docs/mvp/adr/0025-roadmap-scheduling-and-tracking.md) item 4; until it runs, [deployment §14](../../docs/mvp/deployment-single-vm.md#14-capacity-limits-of-one-vm)'s capacity watch includes the size of `flight_offers`. |
 | OBE-123 (M7) | From the [multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) (plan key E2-16, the exit of P2, phase D of the task files): the golden comparison of OBE-109 stays byte-equal, and the search load test is repeated through the ingestion engine, before and after phase D, against the 500 ms budget; a budget met before and missed after stops for the lead. **Done (§12):** the 40 golden files are byte-equal with OBE-109's first recording. In three runs each of `9fb19a9a` (before) and `764873f9` (after), the `flights.search` p95 without the stub delay was 272–345 ms before and 364–400 ms after (medians 308 and 375 ms, +21.7 %); the review's six re-runs gave 286–340 and 378–411 ms (+30.9 %). The API's CPU per journey did not change beyond the spread between runs (+12.4 % in the medians of the first series, −1.6 % in the review's). The budget holds on both sides, with at least 89 ms to spare after in the twelve runs (56 ms in the review's Verify run on a busier machine), so no decision is needed. |
+| OBE-141 (M7) | From the [multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) (plan key E3-18, the exit of P3, phase E of the task files): the golden booking comparison of OBE-124 stays byte-equal, no file of `ota/backend/src` outside `src/supply/` imports an adapter (X-060's list deleted), and `booking-load.mjs` is repeated before and after phase E against the budgets of §6; a budget met before and missed after stops for the lead. **Done (§13):** the booking golden files are byte-equal with OBE-124's recording (`b45d01fd`). One 30-minute run each of `04f59f12` (before) and the task's head (after: the wave-84 base `a6fde4c9` with the task's code) met every budget on both sides: API RSS peak 371 and 380 MiB of 768, worker 208 and 210 MiB of 512 (at least 302 MiB of headroom), longest `ota-ticketing` wait 1.6 and 1.5 s and `ota-bookings` 15.9 and 15.7 s against 60 s, garbage collection at most 0.75 %, 17 connections, Redis 6.1 MiB, and `flights.search` p95 without the stub delay 106 and 109 ms. No decision is needed. |
 
 ## 10. Node.js 24 (OBE-103, 18 November 2026)
 
@@ -1083,3 +1085,75 @@ The task's review ran the six runs again, the same way, at 17:42–17:47 UTC: `9
 3. **The API's CPU per journey did not change beyond the spread between runs.** It was 12.4 % higher after in the medians of the first series (78 against 69 ms), with ranges that overlap (68–79 and 74–81 ms), and 1.6 % lower after in the review's (82 against 83 ms), with ranges that overlap too. So the runs show the search taking longer, not a measured rise of the API's CPU.
 4. **The runs do not say which change costs what.** The after code holds every task merged since `9fb19a9a` (Set-up), not phase D alone, and the script does not split the API's CPU between them. The after code also writes one `flight_search_sources` row per search, which the script's statement timer does not list (`MEASURED_TABLES` of `search-load.mjs`).
 5. **Memory, garbage collection and storage barely changed.** RSS after start was 304–306 MiB on both sides and its peak 343–352 MiB before against 349–353 MiB after, 414.6 MiB or more under the unit's `MemoryMax`; in the review's re-runs the peak was 347–377 MiB before and 347–348 MiB after. Garbage collection took 1.43–1.61 % of a phase before and 1.68–2.17 % after. A completed search stored 352 KiB of `flight_offers` on both sides, and the Amadeus buckets refused about the same share of the searches (35 to 40 %).
+
+## 13. Booking through the ingestion engine: before and after phase E (OBE-141, 10 December 2026)
+
+Phase E of the multi-supplier work moved the booking flow behind the ingestion engine and the Amadeus adapter: Create order, Check payable, Request ticketing, Read order, Update order, Cancel or release and Find order ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) items 13 and 19; [OADR-0019](adr/0019-supplier-ingestion-engine-and-adapters.md) items 1 and 2). The exit of that phase is a golden booking comparison that stays byte-equal, the end of the business modules' adapter imports, and the booking load test of §6 repeated through the engine ([multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) §4.2 and §6, plan key E3-18). OBE-141 took the last adapter imports out of `ota/backend/src` outside `src/supply/` and deleted X-060's exception list (`eslint.config.mjs`; [backend README](../backend/README.md), the supplier boundary).
+
+### Set-up
+
+| Item | Value |
+|---|---|
+| Code | **Before:** `04f59f12`, the merge base of OBE-124's commit `b45d01fd`: the code whose requests and rows the golden booking files recorded. It already holds the phase-E tasks that merged before OBE-124 (OBE-130, OBE-131, OBE-135, OBE-136, OBE-138 and OBE-139: the extras, the card-fee quote, Find order, Cancel or release, the Amadeus tools class and the optional members), but not the order steps: OBE-124 to OBE-128, OBE-132 to OBE-134, OBE-137, OBE-140, OBE-142 and OBE-144 merged between the two. **After:** the task's head, its steps 2 and 3 on top of the wave-84 base `a6fde4c9`, with every task of phase E merged: built from the task branch's first commit (`fb6c2968`, local, folded into OBE-141's one commit by its review, which changed only comments, unit tests and type-only imports after the run). The after code holds more than phase E: 31 of the 145 commits between `04f59f12` and the wave-84 base touch `ota/backend/src` (OBE-141's own beside them), among them phase G's console and customer answers for a Velexis source (OBE-150 to OBE-156), the supply rules bound to the engine (OBE-190, OBE-191, OBE-193) and the PKFare client (OBE-159). `booking-load.mjs`, `tools/perf` and the two systemd units are the same in both commits, so each side ran its own copy of one script. |
+| Builds | Each side in a worktree of its own, with its own install (`pnpm install --frozen-lockfile`, the same third-party versions) and build (`pnpm build --filter=@velexis/ota-backend... --force`: 11 tasks, none from the cache), on Node v24.23.0. The API and the worker ran with their units' flags and `MemoryMax`, which the script reads from `deploy/systemd/`. |
+| Machine | 4 vCPUs (`nproc` 4; Intel Xeon @ 2.30 GHz), 15.7 GiB RAM, Linux 6.18.44 x64, PostgreSQL 16.16 with the development defaults (`max_connections` 400 here, 100 on the VM), Redis 7.0.15: an instance of the runs' own on port 6391, started as the VM's (`maxmemory 512mb`, `noeviction`) before each run and shut down after it. The machine is shared with other agents' builds and tests. |
+| The lock and the load | Both runs held the machine-wide end-to-end lock, back to back (before, then after), and each started once the 1-minute load average was below 2.0: 1.83 at 22:01:21 UTC (before) and 0.35 at 22:32:44 UTC (after), `nproc` 4. The lock of the root test suites was not held: other agents' tests could run beside them. During the before run's 18th to 24th minute another agent's work raised the 1-minute load average to 16.7 (the timeline below); the after run's highest was 5.6. Each run's report, JSON and `uptime` before and after were saved outside the repository as it ended. |
+
+### The golden comparison (step 1)
+
+`golden-booking.int.test.ts` passes on the task's head, and the golden booking files under `ota/backend/test/supply/golden/booking/` (cancel, complete, reconcile, refresh, sync, ticketing, update) are byte-equal with their first recording in OBE-124's commit `b45d01fd`: `git diff b45d01fd HEAD -- ota/backend/test/supply/golden/booking/` prints nothing, and the run leaves them unchanged. So the Amadeus request bodies and the `supplier_requests` rows of the booking flow are those of before phase E. The nine booking integration files pass too; phase E changed them in import paths only (OBE-141's commit body names the hunks of OBE-150 and OBE-154 in three of them, which are not phase E's).
+
+### The runs: `booking-load.mjs --tenants 5 --minutes 30`, one per side
+
+The task's Verify run, with the defaults of §6 (120 shopper, 4 booker and 30 staff journeys a minute; the stub holding every answer 300 ms; 1 booking in 4 issued by the worker, 1 in 25 with a lost answer for the reconciliation). Both exited 0: every answer was an expected one (no `429` on either side), no journey was skipped or still running at the end, and 4 620 of 4 620 journeys completed (3 600 shoppers, 120 bookers, 900 staff) with 87 bookings issued at once, 29 deferred to the worker and 4 reconciled.
+
+| Run | Code | Started (UTC) | Load avg 1 min: start → end (mean / max over the phase), `nproc` 4 | Journeys | Exit |
+|---|---|---|---|---|---|
+| B | `04f59f12` | 22:01:21 | 1.83 → 0.29 (3.5 / 16.7) | 4 620 / 4 620 | 0 |
+| A | OBE-141's head | 22:32:44 | 0.35 → 1.34 (1.7 / 5.6) | 4 620 / 4 620 | 0 |
+
+**The figures of §6 against their budgets.** RSS at the start of the phase (after the warm-up) → peak → end.
+
+| Figure | Before (B) | After (A) | Budget |
+|---|---|---|---|
+| API RSS (MiB) | 346 → **371** → 215 | 357 → **380** → 218 | `MemoryMax` 768: peak 48.4 % and 49.5 % |
+| API headroom under `MemoryMax` at the peak (MiB) | 396.7 | 387.9 | at least 64 (ADR-0029) |
+| API heap used, peak (MiB) | 159 | 161 | V8 limit 736 |
+| API CPU, share of one core | 18.4 % (331 s) | 18.2 % (329 s) | — |
+| API garbage collection, share of the phase | 0.75 % | 0.68 % | at most 5 % (ADR-0029) |
+| API event-loop delay p99 / max (ms) | 16 / 100 | 15.5 / 57 | — |
+| Worker RSS (MiB) | 168 → **208** → 180 | 190 → **210** → 172 | `MemoryMax` 512: peak 40.6 % and 40.9 % |
+| Worker headroom under `MemoryMax` at the peak (MiB) | 304.1 | 302.4 | at least 64 (ADR-0029) |
+| Worker heap used, peak (MiB) | 84 | 85 | V8 limit 400 + young generation |
+| Worker CPU, share of one core | 3.4 % (61 s) | 3.2 % (59 s) | — |
+| Worker garbage collection, share of the phase | 0.35 % | 0.31 % | at most 5 % (ADR-0029) |
+| Client connections to the run's database, most at once | 17 (API 10, worker 7, worker health 1, fixture 1) | 17 (API 10, worker 8, worker health 1, fixture 1) | pools API 20, worker 10; `max_connections` 100 on the VM |
+| Pool waits p95 / max (ms) | API 0.1 / 55; worker 13 / 121 (at most 4 waiting) | API 0.1 / 34; worker 11 / 47 (4) | — |
+| Redis used memory (MiB) | 2.2 → **6.1** → 6.0; RSS peak 12.2 | 2.3 → **6.1** → 5.9; RSS peak 12.6 | `maxmemory` 512 |
+| `ota-ticketing` (`ticketing.issue`): jobs, wait p95 / **max** (ms) | 27, 1 565 / **1 579** | 25, 1 525 / **1 549** | 60 s (`--queue-budget-s`) |
+| `ota-bookings` (`booking.sync`, `booking.reconcile`): jobs, wait p95 / **max** (ms) | 220, 13 882 / **15 949** | 204, 13 682 / **15 687** | 60 s |
+| `flights.search` p95 without the stub delay (ms) | **106** | **109** | 500 (§2) |
+
+**Latency of the expected answers (ms, p95; B and A).** Client-side, from sending to the last byte; the stub holds every Amadeus answer 300 ms.
+
+| Operation | Count | B p50 / p95 | A p50 / p95 |
+|---|---|---|---|
+| `flights.search` | 3 720 | 375 / 406 | 373 / 409 |
+| `flights.listResults` | 3 720 | 17 / 32 | 16 / 30 |
+| `flights.price` | 3 720 | 341 / 363 | 339 / 360 |
+| `checkout.create` | 120 | 27 / 40 | 30 / 48 |
+| `checkout.updatePayment` (card fee: Flight Offers Price) | 120 | 343 / 357 | 337 / 359 |
+| `checkout.completeWithAirlineCard` | 116 | 449 / 502 | 429 / 479 |
+| `checkout.completeWithAirlineCard`, lost answer (`504` as asked) | 4 | 30 422 / 30 428 | 30 369 / 30 403 |
+| `bookings.get` (the guest's cookie) | 116 | 25 / 39 | 25 / 44 |
+| `console.bookings.list` | 900 | 12 / 19 | 12 / 21 |
+| `console.bookings.get` | 900 | 31 / 45 | 30 / 46 |
+| `console.payments.list` | 900 | 14 / 35 | 14 / 36 |
+| `console.supplierRequests.list` | 900 | 11 / 32 | 11 / 29 |
+
+### What the runs show
+
+1. **Every budget of §6 is met before and after.** Both processes stayed under half of their `MemoryMax` (API peak 371 and 380 MiB of 768, worker 208 and 210 MiB of 512), more than 300 MiB above ADR-0029's 64 MiB of headroom; no booking-critical job waited longer than 16 s against the 60 s of OADR-0014's follow-up; garbage collection took at most 0.75 % of a phase; 17 connections at most, within both pools; Redis used 6.1 MiB of its 512; and the search's p95 without the stub delay was 106 and 109 ms against 500 ms. So step 5's stop (met before, missed after) does not apply, and no decision is needed.
+2. **The booking flow through the engine costs nothing the runs can see.** The completion's p95 was 502 ms before and 479 ms after, the API's CPU 331 and 329 s, the worker's 61 and 59 s, and the queue waits within 0.3 s of each other. The API's RSS was about 9 MiB higher after from the start of the phase to its end, and the worker's at the start (190 against 168 MiB) with the same peak; one run per side cannot tell that from the spread between runs (§6's V1 and V2 differed by 6 MiB).
+3. **The sync's longest wait is twice §6's, on both sides.** `ota-bookings` waited at most 15.9 s before and 15.7 s after, against §6's 6.8 s, with about as many `booking.sync` jobs (214 and 198 against §6's 221). Each sync job ran longer: its run p95 was 1.6 s before and 1.4 s after, against §6's 0.5 s, so the queue's 4 workers took longer to work through a scan's burst. The runs do not show why a sync job runs longer than on 11 November; it is the same before and after phase E, and the longest wait is a quarter of the budget.
+4. **The runs do not say which change costs what.** The after code holds every task merged since `04f59f12`, not phase E alone (Set-up). The before run met a burst of another agent's work (1-minute load average up to 16.7 in its 18th to 24th minute); its completion p95 of that window (744 ms) is the one figure it moved.

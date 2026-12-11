@@ -6,6 +6,7 @@ Two load tests of the OTA backend. The figures of each recorded run and what was
 - `booking-load.mjs` is the M6 mixed-traffic test of the API **and the worker** against the VM's memory budget (OBE-088; [architecture §3](../../../../docs/mvp/architecture.md#3-hosts-ports-and-the-vm), the follow-up of [OADR-0014](../../../docs/adr/0014-per-tenant-workers-and-schedulers.md)). It reuses the helpers of `search-load.mjs` and is described in [its own section](#booking-loadmjs-mixed-traffic-with-the-worker-obe-088). OBE-101 measured Redis's completed jobs with it, and OBE-102 the shoppers' share of the Amadeus buckets while the booking sync runs ([`performance.md`](../../../docs/performance.md) §7 and §8).
 - OBE-103 measured both on Node.js 22 and 24 with the units' flags ([ADR-0029](../../../../docs/mvp/adr/0029-nodejs-24-runtime.md) items 3 and 5; [`performance.md`](../../../docs/performance.md) §10), and added the time each process spends in garbage collection and the headroom under its unit's `MemoryMax` to their reports ([below](#nodejs-22-and-24-obe-103)).
 - OBE-104 ran `booking-load.mjs` for three hours on Node.js 24 and added the memory over time to its report: every heap figure of `process.memoryUsage()` in the samples, a table per 30 minutes, the least-squares slopes and whether each process's memory settles ([`performance.md`](../../../docs/performance.md) §11; [below](#three-hours-on-nodejs-24-obe-104)). Since lead decision (30b) of 2026-11-19 the verdict judges the JS heap by its floor after the collections, the least heap used of each 5 minutes (FIX-W61-MEMORY).
+- OBE-141 ran `booking-load.mjs` before and after phase E of the multi-supplier work, one build each, to show that the booking flow through the ingestion engine keeps every budget of the 30-minute run ([`performance.md`](../../../docs/performance.md) §13; [below](#before-and-after-phase-e-obe-141)).
 
 Both:
 
@@ -193,6 +194,25 @@ OBE-103's 30-minute run on Node 24 showed the worker's RSS rising in steps after
 - **A process that does not settle** gets a second run of at least 60 minutes with two heap snapshots of it 30 minutes apart (`--heap-snapshots`, above), compared by constructor: the number of objects and their retained size in each snapshot, and what grew between them (the DevTools Memory panel's Comparison view, or a script; OBE-104 kept its script beside the run's outputs, [`performance.md`](../../../docs/performance.md) §11). A heap snapshot shows only V8's heap: growth outside it shows up in `/proc/<pid>/status` (`RssAnon`) and `smaps`, not in the comparison. A unit's flags never change for it: that is a lead decision and a task of its own.
 - **What OBE-104 found** ([`performance.md`](../../../docs/performance.md) §11): by the rule of step 4 neither process settled. The API's RSS did (+0.017 MiB a minute over minutes 90–180) but its heap-used slope, +0.025 with r² 0.00, was the collections' saw-tooth; the worker's RSS rose +0.024 MiB a minute, slowing. Heap snapshots 30 minutes apart showed no growing object but V8's compiled code. Read each slope with its r²: a heap that swings with every collection gives a slope near the bound with r² near 0.
 - **R180 re-judged by the heap floor** (FIX-W61-MEMORY, from R180's raw samples with this script's functions; [`performance.md`](../../../docs/performance.md) §11): over minutes 90–180 the API's heap floor per 5 minutes rose +0.0351 MiB a minute (r² 0.08, 18 floors from 90.2 to 102.6 MiB) and the worker's +0.0112 (r² 0.61, 66.7 to 68.2 MiB). So by (30b)'s rule neither process settles either: the API on its heap floor (its RSS slope, +0.0166, is below the bound), the worker on its RSS (+0.0241). The lead accepted the memory as measured (decisions (30a) and (30c) of 2026-11-19); the next measurement is a run of 8 to 24 hours of the units on the throwaway VM ([`node-upgrade.md`](../../../../docs/mvp/runbooks/node-upgrade.md) §5 step 9), which reads RSS only: a unit's JS heap cannot be read without changing the unit. *Note (2026-11-19, lead decision (31a), approved by the owner, FIX-W62-DOCS):* the API's verdict by (30b) is recorded as inconclusive by measurement noise (its floor slope's standard error, 0.029, is larger than the bound, and floor windows of 1 to 15 minutes give +0.009 to +0.068); the rule and its 5-minute window stay, and that VM run decides the API's memory as well as the worker's.
+
+## Before and after phase E (OBE-141)
+
+Phase E's proof repeats the run of the plan on two builds: before, the merge base of OBE-124 (`04f59f12`, the code the golden booking files recorded), and after, the head with every task of phase E. Each side has a worktree of its own with its own install and build (`pnpm build --filter=@velexis/ota-backend... --force`), and runs its own `booking-load.mjs` (the script, `tools/perf` and the units did not change between the two). Both runs go back to back under the machine-wide end-to-end lock, each on a Redis of its own started as above and shut down after it, with `nproc` and `uptime` written down before and after:
+
+```bash
+flock /path/to/e2e.lock bash -c '
+  for side in /path/to/before-worktree /path/to/after-worktree; do
+    redis-server --port 6391 --bind 127.0.0.1 --requirepass dev_redis --save "" --appendonly no \
+      --maxmemory 512mb --maxmemory-policy noeviction --daemonize yes
+    export REDIS_URL=redis://:dev_redis@127.0.0.1:6391/0
+    nproc; uptime
+    (cd "$side" && node ota/backend/test/load/booking-load.mjs --tenants 5 --minutes 30 --json /path/to/$(basename "$side").json)
+    uptime
+    redis-cli -p 6391 -a dev_redis shutdown nosave
+  done'
+```
+
+A figure of §6 that met its budget before and misses it after stops the task for the lead. OBE-141's two runs met every budget on both sides: the API's and the worker's RSS under half of their `MemoryMax`, no `ota-ticketing` or `ota-bookings` job waiting longer than 16 s, garbage collection under 1 %, 17 connections, 6 MiB of Redis and a search p95 without the stub delay of 106 and 109 ms ([`performance.md`](../../../docs/performance.md) §13).
 
 ## Extending them
 

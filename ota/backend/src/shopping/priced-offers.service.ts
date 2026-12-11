@@ -180,7 +180,13 @@ import {
   type AmadeusDictionaries,
 } from "./searches.service";
 import { sellsExtras, SupplyEngine, type PriceAnswer, type PriceCallContext } from "../supply/engine";
-import type { NeutralPricedOffer, NeutralPricingReply, PriceOffer, PriceQuery } from "../supply/interface";
+import type {
+  NeutralPricedOffer,
+  NeutralPricingReply,
+  PriceOffer,
+  PriceQuery,
+  StoredPricedOfferReader,
+} from "../supply/interface";
 import { pricedOfferReaderOf } from "../supply/readers";
 
 /** The input of flights.price. */
@@ -943,7 +949,7 @@ export class PricedOffersService {
     }
     // The flights as the engine prices them: the net without the extras.
     const flights = confirmed.map((offer): ConfirmedOffer => {
-      const net = flightNetOf(offer, units);
+      const net = flightNetOf(offer, units, reader);
       if (net === undefined) {
         throw unreadable();
       }
@@ -1546,33 +1552,33 @@ function fareRulesFromLoad(parts: readonly PricedOfferPart[], load: FareRulesLoa
 const MAX_NET = new Money("1e10");
 
 /**
- * Amadeus `price.additionalServices` of a confirmed offer, summed by type (`CHECKED_BAGS`, `SEATS`, …): what the
- * airline charges for the extras of the request. Entries without a type or a plain decimal amount are left out.
+ * What a confirmed offer charges for the extras of the request, summed by type (`CHECKED_BAGS`, `SEATS`, …), as the
+ * priced-offer reader of its supplier reads them (`extraChargesOf`; for Amadeus its `price.additionalServices`). Since
+ * OBE-141 the reader reads the payload (its block's note of 2026-12-02): this function sums. A reader that reads no
+ * charges gives none.
  */
-export function additionalServiceAmounts(payload: unknown): Map<string, MoneyValue> {
-  const price = isRecord(payload) ? payload["price"] : undefined;
-  const services =
-    isRecord(price) && Array.isArray(price["additionalServices"]) ? price["additionalServices"] : [];
+export function additionalServiceAmounts(
+  payload: unknown,
+  reader: Pick<StoredPricedOfferReader, "extraChargesOf">,
+): Map<string, MoneyValue> {
   const amounts = new Map<string, MoneyValue>();
-  for (const service of services) {
-    const type = isRecord(service) ? service["type"] : undefined;
-    const amount = isRecord(service) ? service["amount"] : undefined;
-    if (typeof type === "string" && typeof amount === "string" && /^\d+(?:\.\d+)?$/.test(amount)) {
-      amounts.set(type, (amounts.get(type) ?? new Money(0)).plus(amount));
-    }
+  for (const { type, amount } of reader.extraChargesOf?.(payload) ?? []) {
+    amounts.set(type, (amounts.get(type) ?? new Money(0)).plus(amount));
   }
   return amounts;
 }
 
 /**
- * The net total of a confirmed offer's flights: `grandTotal` (which includes the extras of the request) minus its
- * `price.additionalServices`, in the currency's minor units; `undefined` when negative, finer or too large to store.
+ * The net total of a confirmed offer's flights: `grandTotal` (which includes the extras of the request) minus what it
+ * charges for them (`additionalServiceAmounts`, read by `reader`, the priced-offer reader of the offer's supplier), in
+ * the currency's minor units; `undefined` when negative, finer or too large to store.
  */
 export function flightNetOf(
   offer: { readonly payload: unknown; readonly parsed: ParsedOffer },
   minorUnits: number,
+  reader: Pick<StoredPricedOfferReader, "extraChargesOf">,
 ): string | undefined {
-  const extras = [...additionalServiceAmounts(offer.payload).values()].reduce(
+  const extras = [...additionalServiceAmounts(offer.payload, reader).values()].reduce(
     (sum, amount) => sum.plus(amount),
     new Money(0),
   );

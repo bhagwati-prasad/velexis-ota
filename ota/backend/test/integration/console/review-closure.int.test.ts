@@ -68,8 +68,8 @@ import {
   type AmadeusLimits,
 } from "../../../src/supply/adapters/amadeus/limits";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
-import { readCreatedOrder } from "../../../src/bookings/order-recorder";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
+import { readCreatedOrder } from "../../../src/supply/adapters/amadeus/order-reader";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
 import { RECONCILE_SCAN_JOB, type ReconcileJobResult } from "../../../src/bookings/reconcile.processor";
 import { RECONCILE_JOB, reconcileJobId } from "../../../src/bookings/reconcile.service";
 import { Clock } from "../../../src/common/clock";

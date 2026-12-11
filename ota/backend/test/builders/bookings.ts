@@ -12,12 +12,8 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineBuilder, type Builder } from "@velexis/testing";
-import type {
-  OrderContact,
-  OrderRemark,
-  OrderRequestInput,
-  OrderTraveler,
-} from "../../src/bookings/order-request.builder";
+import type { OrderContact, OrderRemark, OrderTraveler } from "../../src/bookings/order-request.builder";
+import type { OrderRequestInput } from "../../src/supply/adapters/amadeus/create-order-request";
 import type { StoredDocument } from "../../src/checkout/traveler-documents";
 import { APP_DIR } from "../../src/config";
 import { dateFromToday, lettersOf, newDocumentNumber } from "./checkouts";

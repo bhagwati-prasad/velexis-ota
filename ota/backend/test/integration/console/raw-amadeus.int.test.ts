@@ -49,7 +49,7 @@ import {
   type SupplierRequestRecord,
 } from "../../../src/supply/supplier-requests.repository";
 import { newBookingReference } from "../../../src/bookings/booking-reference";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
 import { newId } from "../../../src/common/ids";
 import { redisKeys } from "../../../src/common/redis/redis.keys";
 import { APP_DIR } from "../../../src/config";

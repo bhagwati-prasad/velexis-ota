@@ -26,7 +26,6 @@ import {
   pricedOfferExpiry,
   pricedSellingPrice,
   pricingIncludeOf,
-  pricingQuery,
   snapshotOf,
   SNAPSHOT_KEY,
   storedSnapshotOf,
@@ -146,8 +145,7 @@ describe("the pricing request", () => {
       "credit-card-fees",
       "detailed-fare-rules",
     ]);
-    expect(pricingQuery(["bags"], true)).toEqual({ include: ["bags"], forceClass: true });
-    expect(pricingQuery([], false)).toEqual({ forceClass: false });
+    // The two assertions of `pricingQuery` moved with it to the adapter's price-request.test.ts (OBE-141).
   });
 });
 

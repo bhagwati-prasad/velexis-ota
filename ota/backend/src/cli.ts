@@ -10,16 +10,18 @@
 // written before OBE-147 their supply id and the old Amadeus bookings their `supplier_order_ref`; its name, shorter
 // than the block note's example so that `help`'s column keeps its width, is Proposed (lead), made after the owner's go
 // for wave 77 and named in the wave's report, where the owner may change it). 2026-12-01: accepted with the owner's go
-// for wave 78. A command's module is loaded only when it runs, so `help` needs neither a configuration nor a
-// connection. Exit codes: 0 success, 1 error or unknown command; `secrets:rewrap` also exits 1 while a value remains
-// under an old master key and 2 on invalid arguments.
+// for wave 78. 2026-12-10 (OBE-141, its step 2): `amadeus:ping` is loaded through the supply module
+// (supply/supply.module.ts `amadeusPingCommand`), so this file imports nothing from src/supply/adapters/. A command's
+// module is loaded only when it runs, so `help` needs neither a configuration nor a connection. Exit codes: 0 success,
+// 1 error or unknown command; `secrets:rewrap` also exits 1 while a value remains under an old master key and 2 on
+// invalid arguments.
 import type { EnvSource } from "@velexis/config";
-import type * as AmadeusPingCommand from "./supply/adapters/amadeus/amadeus-ping.command";
 import type * as DevSeedCommand from "./dev/dev-seed.command";
 import type * as ScrubCardCopiesCommand from "./payments/airline-card/scrub-card-copies.command";
 import type * as ReportMigrationsCommand from "./provisioning/report-migrations.command";
 import type * as SecretsRewrapCommand from "./secrets/rewrap.command";
 import type * as SupplyIdBackfillCommand from "./supply/backfill/supply-id-backfill.command";
+import type * as SupplyModuleFile from "./supply/supply.module";
 
 /** Where the CLI writes: `process.stdout` and `process.stderr`, or a test's buffers. */
 export interface TextSink {
@@ -73,11 +75,11 @@ function scrubCardCopiesCommand(): Promise<typeof ScrubCardCopiesCommand> {
 }
 
 /**
- * The support check of an OTA's Amadeus connection, loaded when it runs
- * (supply/adapters/amadeus/amadeus-ping.command.ts).
+ * The support check of an OTA's Amadeus connection, loaded when it runs through the supply module
+ * (supply/supply.module.ts `amadeusPingCommand`, which loads supply/adapters/amadeus/amadeus-ping.command.ts).
  */
-function amadeusPingCommand(): Promise<typeof AmadeusPingCommand> {
-  return import("./supply/adapters/amadeus/amadeus-ping.command.js");
+async function amadeusPingCommand(): ReturnType<typeof SupplyModuleFile.amadeusPingCommand> {
+  return (await import("./supply/supply.module.js")).amadeusPingCommand();
 }
 
 /** The re-wrap of the tenant ciphertexts under the current master key, loaded when it runs (secrets/rewrap.command.ts). */

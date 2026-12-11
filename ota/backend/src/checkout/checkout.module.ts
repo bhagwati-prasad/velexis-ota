@@ -17,14 +17,18 @@
 // them (the payment account through the payment gateway, the airline card's suspension through its abuse limits), so
 // this module imports PaymentGatewayModule (its own file: payments.module.ts imports this module). The owner's answer
 // of 2026-12-09 pre-approved this import.
+//
+// 2026-12-10 (OBE-141, its step 2): this module imports the supply module (`SupplyModule`, src/supply/supply.module.ts)
+// instead of the Amadeus adapter's `AmadeusModule`, and so imports nothing from src/supply/adapters/; its entry in
+// X-060's list is gone with the list. No provider of this module injects the Amadeus client.
 import { Module } from "@nestjs/common";
-import { AmadeusModule } from "../supply/adapters/amadeus/amadeus.module";
 import { BookingsModule } from "../bookings/bookings.module";
 import { RequestContext } from "../common/http/request-context";
 import { IdentityModule } from "../identity/identity.module";
 import { PaymentGatewayModule } from "../payments/payment-gateway.module";
 import { ShoppingModule } from "../shopping/shopping.module";
 import { SupplyEngineModule } from "../supply/engine/supply-engine.module";
+import { SupplyModule } from "../supply/supply.module";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AncillariesService } from "./ancillaries.service";
 import { CheckoutController } from "./checkout.controller";
@@ -37,7 +41,7 @@ import { checkoutKeyProvider, TravelerDocuments } from "./traveler-documents";
     TenancyModule.forApi(),
     IdentityModule,
     ShoppingModule,
-    AmadeusModule,
+    SupplyModule,
     SupplyEngineModule,
     BookingsModule,
     PaymentGatewayModule,

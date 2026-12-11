@@ -16,11 +16,10 @@ import { AppError, isAppError, toErrorEnvelope } from "@velexis/errors";
 import { holdsCardNumber } from "@velexis/logger";
 import { describe, expect, it, vi } from "vitest";
 import { buildCreatedOrderBody } from "../../test/builders/bookings";
-import { readCreatedOrder } from "../bookings/order-recorder";
+import { neutralOrderOf, readCreatedOrder } from "../supply/adapters/amadeus/order-reader";
 import type { AmadeusClient } from "../supply/adapters/amadeus/amadeus.client";
 import { AmadeusCallError, mapAmadeusError } from "../supply/adapters/amadeus/error-mapper";
 import { AmadeusFindOrderCall } from "../supply/adapters/amadeus/find-order-call";
-import { neutralOrderOf } from "../supply/adapters/amadeus/order-reader";
 import type { FindOrderCallResult } from "../supply/interface";
 import {
   AIRLINE_CARD_CHARGE_NOTE,

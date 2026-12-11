@@ -43,8 +43,9 @@ import { DELETED_ADDRESS_KEY_BYTES, deletedAddress } from "../../../src/account/
 import { newBookingReference } from "../../../src/bookings/booking-reference";
 import { localDayOf } from "../../../src/bookings/cancellation-mode";
 import { orderSegmentsOf } from "../../../src/bookings/order-diff";
-import { buildCreateOrderRequest } from "../../../src/bookings/order-request.builder";
-import { BookingTravelerDocuments, readCreatedOrder } from "../../../src/bookings/order-recorder";
+import { buildCreateOrderRequest } from "../../../src/supply/adapters/amadeus/create-order-request";
+import { BookingTravelerDocuments } from "../../../src/bookings/order-recorder";
+import { readCreatedOrder } from "../../../src/supply/adapters/amadeus/order-reader";
 import { Clock } from "../../../src/common/clock";
 import { newId } from "../../../src/common/ids";
 import { redisKeys } from "../../../src/common/redis/redis.keys";

@@ -2,9 +2,13 @@
 // moved here from shopping/priced-offers.mapper.test.ts with the function, their assertions unchanged (the lead's
 // ruling G8). The file's copies of the mapper's `pricingQuery`, `AmadeusPricingRequest` and `PricingInputOffer` are
 // compared with the originals: the same answers, the same types. Like every adapter test it may import the business
-// module it compares with (X-060 step 1 excepts tests).
+// module it compares with (X-060 step 1 excepts tests). 2026-12-10 (OBE-141; its block's note of 2026-12-02): the
+// mapper's `pricingQuery` and `AmadeusPricingRequest` are removed, so this file's are the only ones: the query is
+// compared with what the mapper's answered, written out, with the mapper test's two assertions of it, and the request's
+// type with the mapper's, written out; `PricingInputOffer` is still compared with the mapper's.
+import type { components } from "@velexis/api-types";
 import { describe, expect, expectTypeOf, it } from "vitest";
-import * as mapper from "../../../shopping/priced-offers.mapper";
+import type * as mapper from "../../../shopping/priced-offers.mapper";
 import {
   buildPricingRequest,
   pricingQuery,
@@ -91,21 +95,41 @@ describe("the pricing request", () => {
 });
 
 describe("the copies of the mapper's request members", () => {
-  it("asks for the query as shopping/priced-offers.mapper.ts pricingQuery asks for it", () => {
+  it("asks for the query as shopping/priced-offers.mapper.ts pricingQuery asked for it until OBE-141", () => {
     for (const include of [
       [],
       ["bags"],
       ["credit-card-fees", "bags", "other-services", "detailed-fare-rules"],
     ] as const) {
       for (const forceClass of [true, false]) {
-        expect(pricingQuery(include, forceClass)).toEqual(mapper.pricingQuery(include, forceClass));
+        // The mapper's body, written out: `include` only when it has a member, and `forceClass` always.
+        expect(pricingQuery(include, forceClass)).toEqual({
+          ...(include.length === 0 ? {} : { include: [...include] }),
+          forceClass,
+        });
       }
     }
     expect(pricingQuery([], false)).not.toHaveProperty("include");
+    // Moved from shopping/priced-offers.mapper.test.ts with the mapper's copy (OBE-141).
+    expect(pricingQuery(["bags"], true)).toEqual({ include: ["bags"], forceClass: true });
+    expect(pricingQuery([], false)).toEqual({ forceClass: false });
   });
 
-  it("types the request and its offers as the mapper's AmadeusPricingRequest and PricingInputOffer", () => {
-    expectTypeOf<AmadeusPricingRequest>().toEqualTypeOf<mapper.AmadeusPricingRequest>();
+  it("types the request with the mapper's AmadeusPricingRequest members, and its offers as the mapper's PricingInputOffer", () => {
+    // The mapper's `AmadeusPricingRequest` as it was until OBE-141, written out member by member.
+    expectTypeOf<AmadeusPricingRequest>().toEqualTypeOf<{
+      readonly data: {
+        readonly type: "flight-offers-pricing";
+        readonly flightOffers: readonly unknown[];
+        readonly payments?: ReadonlyArray<{
+          readonly brand: string;
+          readonly binNumber?: number;
+          readonly flightOfferIds: readonly string[];
+        }>;
+        readonly travelers?: readonly components["schemas"]["AmadeusTraveler"][];
+        readonly additionalInformation: { readonly fareRules: boolean };
+      };
+    }>();
     expectTypeOf<PricingInputOffer>().toEqualTypeOf<mapper.PricingInputOffer>();
   });
 });

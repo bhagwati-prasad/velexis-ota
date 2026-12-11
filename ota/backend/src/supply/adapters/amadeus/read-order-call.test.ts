@@ -12,7 +12,7 @@ import type { AmadeusClient } from "./amadeus.client";
 import { AmadeusCallError } from "./error-mapper";
 import { neutralOrderOf, readCreatedOrder } from "./order-reader";
 import { AmadeusRateLimitedError } from "./rate-limiter";
-import { AmadeusReadOrderCall, cancelledOf, rateLimitWaitMs } from "./read-order-call";
+import { AmadeusReadOrderCall, cancelledOf, orderCancelled, rateLimitWaitMs } from "./read-order-call";
 
 type JsonObject = Record<string, unknown>;
 
@@ -326,3 +326,18 @@ describe("rateLimitWaitMs", () => {
 function fail(): never {
   throw new Error("the stub's order cannot be read");
 }
+
+// Moved unchanged from bookings/cancellation.service.test.ts with `orderCancelled` (OBE-141; its block's note of
+// 2026-12-01).
+describe("the worker's reading of an order", () => {
+  const order = (...statuses: string[]) => ({
+    flightOffers: [{ itineraries: [{ segments: statuses.map((bookingStatus) => ({ bookingStatus })) }] }],
+  });
+
+  it("counts an order cancelled only when every segment is", () => {
+    expect(orderCancelled(order("CANCELLED", "CANCELLED"))).toBe(true);
+    expect(orderCancelled(order("CANCELLED", "CONFIRMED"))).toBe(false);
+    expect(orderCancelled(order())).toBe(false);
+    expect(orderCancelled({})).toBe(false);
+  });
+});

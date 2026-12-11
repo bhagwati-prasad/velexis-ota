@@ -65,9 +65,9 @@ import {
   toBooking,
   type Booking,
   type BookingViewInput,
-  type OrderRecord,
   type Warning,
 } from "./order-recorder";
+import type { OrderRecord } from "../supply/readers/amadeus";
 
 type Schemas = components["schemas"];
 export type BookingSummary = Schemas["BookingSummary"];

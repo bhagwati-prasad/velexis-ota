@@ -13,7 +13,9 @@
 // the adapter keeps its own copies. 2026-12-02 (wave-78 records): since OBE-130 neither file uses them (the adapter's
 // extras call builds its own request in supply/adapters/amadeus/services-request.ts); only unit tests still do, this
 // file's and supply/adapters/amadeus/price-request.test.ts, which compares the adapter's copies with them, and
-// OBE-141's note of 2026-12-02 names their move or removal.
+// OBE-141's note of 2026-12-02 names their move or removal. 2026-12-10 (OBE-141): both are removed here; the adapter's
+// copies in price-request.ts are the only ones, and their tests (this file's two `pricingQuery` assertions among them)
+// are the adapter's (price-request.test.ts).
 //
 // Storage side: `priced_offers.response` holds the Amadeus answer verbatim (data, included, dictionaries, warnings)
 // plus `velexis`, the pricing snapshot of OADR-0005 point 8 (`PricingSnapshot`): the owner, the include flags, the
@@ -97,7 +99,6 @@ type PricedOfferAmadeus = Schemas["PricedOfferAmadeus"];
 type MoneyAmount = Schemas["Money"];
 type PaymentBrand = Schemas["AmadeusPaymentBrand"];
 type ServiceName = Schemas["AmadeusServiceName"];
-type AmadeusTraveler = Schemas["AmadeusTraveler"];
 type Warning = Schemas["Warning"];
 type Dictionaries = Schemas["Dictionaries"];
 type TravelerType = Schemas["AmadeusTravelerType"];
@@ -226,29 +227,6 @@ export interface PricingInputOffer {
   readonly amadeusOfferId: string;
   readonly payload: unknown;
   readonly travelerIds: readonly string[];
-}
-
-/** The Amadeus Flight Offers Price request body (`FlightOfferPricingIn`), as sent. */
-export interface AmadeusPricingRequest {
-  readonly data: {
-    readonly type: "flight-offers-pricing";
-    readonly flightOffers: readonly unknown[];
-    readonly payments?: ReadonlyArray<{
-      readonly brand: string;
-      readonly binNumber?: number;
-      readonly flightOfferIds: readonly string[];
-    }>;
-    readonly travelers?: readonly AmadeusTraveler[];
-    readonly additionalInformation: { readonly fareRules: boolean };
-  };
-}
-
-/** The Flight Offers Price query: `include` (comma-separated by the client) and `forceClass`. */
-export function pricingQuery(
-  include: readonly PricingInclude[],
-  forceClass: boolean,
-): { include?: PricingInclude[]; forceClass: boolean } {
-  return { ...(include.length === 0 ? {} : { include: [...include] }), forceClass };
 }
 
 // ---- The answer ----------------------------------------------------------------------------------------------------

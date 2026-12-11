@@ -75,6 +75,17 @@
 // 2026-12-02 (OBE-190): this module's providers and exports stay as they are. PBE-088's `VelexisSupplyRulesReader` and
 // the supplier selection that reads it are provided by `SupplyEngineModule` (src/supply/engine/supply-engine.module.ts),
 // which imports `TenancyModule.forApi()` for their `PlatformCache`; the worker twin of this module provides neither.
+//
+// 2026-12-10 (OBE-141, its step 2; multi-supplier plan §4.2, "Proof", and the exit of P3): the business modules reach a
+// supplier through this file, never through the adapters' modules. `BookingsModule`, `CheckoutModule`,
+// `ConsoleModule`, `PaymentsModule` and `ShoppingModule` import `SupplyModule` (the console already did), and
+// `BookingsWorkerModule` and `JobsModule` `SupplyWorkerModule` (the jobs module already did), in place of
+// `AmadeusModule` and `AmadeusWorkerModule`, which only this module imports now. Neither module's providers or exports
+// change: the Amadeus client stays one per process, inside the supply module's graph. The command line reaches the
+// adapter's `amadeus:ping` (supply/adapters/amadeus/amadeus-ping.command.ts) through this file too:
+// `amadeusPingCommand` below loads it when it runs, as cli.ts loaded it before, so cli.ts imports nothing from
+// src/supply/adapters/. Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the
+// owner may change it: the loader `amadeusPingCommand` in this file.
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";
@@ -83,6 +94,7 @@ import { ConnectionResolver } from "./adapters/amadeus/connection-resolver";
 import { SUPPLIER_ADAPTERS, SupplyRegistry, type RegisteredAdapter } from "./registry/supply-registry";
 import { SupplySourceResolver } from "./registry/supply-source-resolver";
 import { AmadeusToolCalls } from "./tools/amadeus-tool-calls";
+import type * as AmadeusPingCommand from "./adapters/amadeus/amadeus-ping.command";
 
 /** The registered adapters, one per supplier. */
 export const supplierAdapters: FactoryProvider<readonly RegisteredAdapter[]> = {
@@ -125,3 +137,11 @@ export class AmadeusToolsResolverWorkerModule {}
   exports: EXPORTS,
 })
 export class SupplyWorkerModule {}
+
+/**
+ * The support check of an OTA's Amadeus connection (`amadeus:ping` of dist/cli.js; OBE-025), loaded when it runs: the
+ * command line's way to the adapter's command (OBE-141; see the file header).
+ */
+export function amadeusPingCommand(): Promise<typeof AmadeusPingCommand> {
+  return import("./adapters/amadeus/amadeus-ping.command.js");
+}
