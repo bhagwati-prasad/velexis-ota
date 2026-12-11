@@ -47879,6 +47879,7 @@ components:
         - booking.not_confirmed
         - booking.updated
         - booking.confirmed_ticketless
+        - booking.ticketing_problem
         - staff.ticketing_failed
         - staff.manual_review
         - staff.airline_card_alert
@@ -47897,7 +47898,10 @@ components:
         booking is complete without e-ticket numbers (`BookingTicketing.ticketless`): the step that makes the booking
         `ticketed` without writing an e-ticket queues it once, in place of `booking.ticketed`; it names the airline's
         reference (`booking.recordLocator`) as what the traveller uses with the airline, lists no ticket number and
-        attaches nothing.
+        attaches nothing. `booking.ticketing_problem` (OADR-0013 point 4 as noted on 2026-12-10, OBE-187) is sent to
+        the traveller when a paid booking has no ticket yet and the travel agency's team is working on it: the payment
+        was taken, the tickets are not issued yet, and the traveller gets the tickets or a full refund by the deadline
+        of the case (`case.deadlineAt`); it names no supplier and attaches nothing.
     NotificationChannel:
       type: string
       enum:

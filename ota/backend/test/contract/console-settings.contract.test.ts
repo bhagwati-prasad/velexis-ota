@@ -278,8 +278,9 @@ const ORIGINAL_CONSOLE_PERMISSIONS: Readonly<Record<string, string>> = {
 
 /**
  * The MVP template keys of api-changes part 2 §2.6, with `booking.updated` of OADR-0013 item 4 as revised on 2026-10-23,
- * `account.email_changed` and `account.deleted` as revised on 2026-10-24 (FIX-W29-OTA) and
- * `booking.confirmed_ticketless` of its note of 2026-12-03 (OBE-186).
+ * `account.email_changed` and `account.deleted` as revised on 2026-10-24 (FIX-W29-OTA),
+ * `booking.confirmed_ticketless` of its note of 2026-12-03 (OBE-186) and `booking.ticketing_problem` of its note of
+ * 2026-12-10 (OBE-187).
  */
 const SPEC_TEMPLATE_KEYS = [
   "auth.verify_email",
@@ -294,6 +295,7 @@ const SPEC_TEMPLATE_KEYS = [
   "booking.not_confirmed",
   "booking.updated",
   "booking.confirmed_ticketless",
+  "booking.ticketing_problem",
   "staff.ticketing_failed",
   "staff.manual_review",
   "staff.airline_card_alert",

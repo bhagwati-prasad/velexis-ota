@@ -2616,7 +2616,7 @@
     "term": "Notification template",
     "aliases": ["notification_templates", "e-mail template", "booking.confirmed"],
     "category": "product",
-    "definition": "The subject, HTML and text of one OTA e-mail key, channel and locale (`notification_templates` in the tenant schema), written in a safe Handlebars subset with an allow-list of variables and edited in the OTA admin. A tenant row overrides the code default; a missing locale falls back to the language's row and finally to the English code default, and Reset deletes the row.",
+    "definition": "The subject, HTML and text of one OTA e-mail key, channel and locale (`notification_templates` in the tenant schema), written in a safe Handlebars subset with an allow-list of variables and edited in the OTA admin. A tenant row overrides the code default; a missing locale falls back to the language's row and finally to the English code default, and Reset deletes the row. Since OBE-187 (2026-12-10) the traveller key `booking.ticketing_problem` (after OBE-186's `booking.confirmed_ticketless`) tells the traveller of a paid booking without a ticket yet that the payment was taken and that the e-tickets or a full refund come by the case's deadline (`case.deadlineAt`); it names no supplier and nothing sends it before OBE-178.",
     "apps": ["ota-api", "ota-admin"],
     "related": ["outbox", "content-page", "booking-document", "staff-alert", "mailpit"],
     "see": [

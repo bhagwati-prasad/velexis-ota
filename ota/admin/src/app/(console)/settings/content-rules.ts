@@ -563,6 +563,13 @@ export const TEMPLATE_KEYS: readonly (Choice<TemplateKey> & {
       "Sent when the booking is complete without e-tickets, with the airline reference to check in with.",
   },
   {
+    value: "booking.ticketing_problem",
+    label: "Tickets not issued yet",
+    audience: "travellers",
+    detail:
+      "Sent when a paid booking has no ticket yet and the OTA's team is working on it: tickets or a full refund by the deadline.",
+  },
+  {
     value: "staff.ticketing_failed",
     label: "Ticketing failed",
     audience: "staff",

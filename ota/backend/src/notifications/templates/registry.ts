@@ -3,8 +3,9 @@
 // `<key>.{subject,html,txt}.hbs` in this folder. OBE-030 wrote the defaults of the account e-mails, OBE-055 those of the
 // nine booking and staff keys, FIX-W28-NOTIFY the one of `booking.updated` (OADR-0013 item 4 as revised on
 // 2026-10-23) and FIX-W29-OTA those of `account.email_changed` and `account.deleted` (OADR-0013 item 4 as revised on
-// 2026-10-24), and OBE-186 the one of `booking.confirmed_ticketless` (OADR-0013 item 4, its note of 2026-12-03), so
-// every key has one; the provisioning seed (provisioning/seeds/templates.seed.ts)
+// 2026-10-24), OBE-186 the one of `booking.confirmed_ticketless` (OADR-0013 item 4, its note of 2026-12-03) and OBE-187
+// the one of `booking.ticketing_problem` (OADR-0013 item 4, its note of 2026-12-10), so every key has one; the
+// provisioning seed (provisioning/seeds/templates.seed.ts)
 // copies the defaults into a new tenant's `notification_templates`, and every key without a row uses the code default
 // at send time. templates.test.ts compiles each default in strict mode against its allow-list and renders it with its
 // sample data.
@@ -27,8 +28,9 @@ import { join } from "node:path";
 /**
  * The MVP template keys of OADR-0013 item 4, in the order of the decision, with `booking.updated` of its revision of
  * 2026-10-23 after the other traveller keys and `account.email_changed` and `account.deleted` of its revision of
- * 2026-10-24 after the other customer keys, and `booking.confirmed_ticketless` of its note of 2026-12-03 (OBE-186)
- * after `booking.updated`. E-mail only.
+ * 2026-10-24 after the other customer keys, `booking.confirmed_ticketless` of its note of 2026-12-03 (OBE-186) after
+ * `booking.updated`, and `booking.ticketing_problem` of its note of 2026-12-10 (OBE-187) after it, the last traveller
+ * key. E-mail only.
  */
 export const TEMPLATE_KEYS = Object.freeze([
   "auth.verify_email",
@@ -43,6 +45,7 @@ export const TEMPLATE_KEYS = Object.freeze([
   "booking.not_confirmed",
   "booking.updated",
   "booking.confirmed_ticketless",
+  "booking.ticketing_problem",
   "staff.ticketing_failed",
   "staff.manual_review",
   "staff.airline_card_alert",
@@ -377,6 +380,23 @@ export const TEMPLATE_REGISTRY: Readonly<Record<TemplateKey, TemplateDefinition>
   "booking.confirmed_ticketless": define("booking.confirmed_ticketless", "traveller", BOOKING_VARIABLES, {
     booking: SAMPLE_BOOKING,
   }),
+  // OBE-187: the traveller's e-mail of a case of captured money without a ticket (OADR-0020 item 11; plan key OS-21):
+  // the payment was taken, the tickets are not issued yet, the travel agency's team is working on it, and the traveller
+  // gets the tickets or a full refund by the case's deadline. Its allow-list is the booking variables and that deadline,
+  // no supplier variable; it attaches nothing. This task sends nothing: OBE-178 queues it when a case opens, with the
+  // deadline (H hours after the capture, ConsoleOpenCase.deadlineAt).
+  "booking.ticketing_problem": define(
+    "booking.ticketing_problem",
+    "traveller",
+    [
+      ...BOOKING_VARIABLES,
+      variable(
+        "case.deadlineAt",
+        "By when the traveller gets the tickets or a full refund at the latest (ISO 8601 UTC).",
+      ),
+    ],
+    { booking: SAMPLE_BOOKING, case: { deadlineAt: "2026-10-30T10:00:00Z" } },
+  ),
   "staff.ticketing_failed": define(
     "staff.ticketing_failed",
     "staff",

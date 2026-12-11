@@ -325,6 +325,11 @@ iframe), **Save** and **Reset to default** (owner/admin).
 2026-12-03 (OBE-186): the list has `booking.confirmed_ticketless` ("Booking confirmed without e-tickets", to the
 traveller), sent in place of `booking.ticketed` for a [[ticketless-booking]]; it attaches no document.
 
+2026-12-10 (OBE-187): the list has `booking.ticketing_problem` ("Tickets not issued yet", to the traveller): a paid
+booking has no ticket yet and the OTA's team is working on it; its default says the payment was taken and the traveller
+gets the e-tickets or a full refund by the deadline (`case.deadlineAt`), never "not charged" and no supplier. It can be
+previewed, edited and reset like the other keys; nothing sends it before OBE-178.
+
 ### Supplier log `/supplier-log`
 
 Only with the OTA's own Amadeus account (OAD-024, 2026-11-28): for an OTA on the Velexis account the menu has no

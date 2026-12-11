@@ -461,7 +461,9 @@ answer `404` through the other's key, cookie or staff token; console lists must 
 `auth.password_reset`, `account.email_changed`, `account.deleted`, `booking.confirmed`, `booking.ticketed`,
 `booking.ticketing_delayed`, `booking.cancelled`, `booking.cancellation_requested`, `booking.not_confirmed`,
 `booking.updated`, `booking.confirmed_ticketless` (OBE-186: a [[ticketless-booking]], queued once in place of
-`booking.ticketed`, with the airline's reference and no ticket or attachment), and staff alerts
+`booking.ticketed`, with the airline's reference and no ticket or attachment), `booking.ticketing_problem` (OBE-187: a
+paid booking without a ticket yet; tickets or a full refund by `case.deadlineAt`; nothing queues it before OBE-178), and
+staff alerts
 `staff.ticketing_failed`, `staff.manual_review`, `staff.airline_card_alert` (to `ops_alert_email`, else the owners,
 else `OPS_ALERT_EMAIL`). Check brand name in From, Reply-To = support e-mail,
 links pointing to the OTA's storefront host, attachments, and that `secret_payload_ciphertext` is NULL once `sent`.

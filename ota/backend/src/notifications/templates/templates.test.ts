@@ -80,7 +80,7 @@ function unescapeAttribute(value: string): string {
 const hrefsOf = (html: string): string[] =>
   [...html.matchAll(/href="([^"]*)"/g)].map((match) => unescapeAttribute(match[1] ?? ""));
 
-// Reading the 45 files and checking and compiling them takes a few milliseconds; once, here, with the default budget.
+// Reading the 48 files and checking and compiling them takes a few milliseconds; once, here, with the default budget.
 beforeAll(async () => {
   for (const key of TEMPLATE_KEYS) {
     const source = await loadTemplateDefault(key);
@@ -333,6 +333,49 @@ describe("the booking e-mails", () => {
       callerVariables("booking.ticketing_delayed"),
     );
     expect(attachesDocuments("booking.confirmed_ticketless")).toBe(false);
+  });
+
+  it("[OBE-187 step 3] booking.ticketing_problem says the payment was taken, the tickets are not issued yet, the team is working on it, and tickets or a full refund by the deadline", () => {
+    const rendered = compiledOf("booking.ticketing_problem").render(sample("booking.ticketing_problem"));
+
+    expect(rendered.subject).toBe("Your e-tickets for booking VX7K2M9Q with Demo Travel are not issued yet");
+    for (const part of [rendered.html ?? "", rendered.text.replace(/\s+/g, " ")]) {
+      expect(part).toContain("Your payment for booking VX7K2M9Q with Demo Travel was taken");
+      expect(part).toContain("your e-tickets are not issued yet");
+      expect(part).toContain("The Demo Travel team is working on your booking.");
+      expect(part).toContain("2026-10-30T10:00:00Z (UTC)");
+      expect(part).toContain("at the latest, you will get your e-tickets or a full refund of your payment.");
+    }
+    expect(rendered.text.replace(/\s+/g, " ")).toContain(
+      "By 2026-10-30T10:00:00Z (UTC) at the latest, you will get your e-tickets or a full refund of your payment.",
+    );
+  });
+
+  it('[OBE-187 AC3] booking.ticketing_problem never says "not charged" and names no supplier', () => {
+    const rendered = compiledOf("booking.ticketing_problem").render(sample("booking.ticketing_problem"));
+    const source = sourceOf("booking.ticketing_problem");
+
+    for (const part of [
+      rendered.subject,
+      rendered.html ?? "",
+      rendered.text,
+      source.subject,
+      source.html,
+      source.text,
+    ]) {
+      expect(part).not.toMatch(/not\s+(been\s+)?charged|no\s+charge|not\s+be\s+charged/i);
+      // It names no supplier: neither Amadeus, PKFare nor Velexis, nor a supplier or booking system.
+      expect(part).not.toMatch(/amadeus|pkfare|velexis|supplier|booking system|consolidator/i);
+    }
+  });
+
+  it("[OBE-187 step 2] booking.ticketing_problem takes the booking variables and the case's deadline only, and attaches nothing", () => {
+    expect(TEMPLATE_REGISTRY["booking.ticketing_problem"].audience).toBe("traveller");
+    expect(callerVariables("booking.ticketing_problem").map((entry) => entry.name)).toEqual([
+      ...callerVariables("booking.ticketing_delayed").map((entry) => entry.name),
+      "case.deadlineAt",
+    ]);
+    expect(attachesDocuments("booking.ticketing_problem")).toBe(false);
   });
 
   it("[OBE-055 step 1] the e-ticket e-mail lists each ticket with its traveller", () => {

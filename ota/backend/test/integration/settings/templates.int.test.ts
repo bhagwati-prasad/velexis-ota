@@ -590,6 +590,92 @@ describe("console.settings.templates.preview", () => {
   });
 });
 
+describe("[OBE-187 AC2] booking.ticketing_problem in the console", () => {
+  const key: TemplateKey = "booking.ticketing_problem";
+  const EDITED = {
+    subject: "About your booking {{booking.reference}}",
+    bodyHtml:
+      "<p>Your e-tickets for {{booking.reference}} are not issued yet.</p><p>Tickets or a full refund by {{case.deadlineAt}}.</p>",
+    bodyText:
+      "Your e-tickets for {{booking.reference}} are not issued yet.\nTickets or a full refund by {{case.deadlineAt}}.",
+  };
+
+  it("[OBE-187 AC2] is seeded, previews with its sample data, saves an edited template of it and refuses a variable outside its allow-list", async () => {
+    const owner = await signIn(alpha, "owner");
+    const seeded = await templateRow("tenant_alpha", key, "en");
+
+    const got = await owner.get(templatePath(key, "en"));
+    const stored = await owner.post(templatePath(key, "en", "preview"));
+    const draft = await owner.post(templatePath(key, "en", "preview"), {
+      bodyText: EDITED.bodyText,
+      variables: { booking: { reference: "VX7K2Q" }, case: { deadlineAt: "2026-11-03T09:00:00Z" } },
+    });
+    const outsideDraft = await owner.post(templatePath(key, "en", "preview"), {
+      variables: { supplier: { name: "Any" } },
+    });
+    const refused = await owner.put(
+      templatePath(key, "en"),
+      { ...EDITED, bodyText: `${EDITED.bodyText}\n{{supplier.name}}` },
+      '"1"',
+    );
+    const afterRefusal = await templateRow("tenant_alpha", key, "en");
+    const saved = await owner.put(templatePath(key, "en"), EDITED, '"1"');
+
+    // Provisioning seeded the code default as the en row; its allow-list is the booking variables and the deadline.
+    expect(seeded).toMatchObject({ is_system: true, version: 1 });
+    expect(answer(got)).toEqual([200, undefined]);
+    expectResponseToMatch("consoleGetNotificationTemplate", got);
+    expect(got.body).toMatchObject({ key, customised: false, version: 1 });
+    const names = (got.body.variables as Json[]).map((entry) => entry["name"]);
+    expect(names).toContain("case.deadlineAt");
+    expect(names).toContain("booking.reference");
+    expect(names.filter((name) => /supplier|amadeus|pkfare/i.test(String(name)))).toEqual([]);
+
+    expect(answer(stored)).toEqual([200, undefined]);
+    expectResponseToMatch("consolePreviewNotificationTemplate", stored);
+    expect(stored.body.subject).toBe(
+      "Your e-tickets for booking VX7K2M9Q with Demo Travel are not issued yet",
+    );
+    expect(stored.body.text).toContain("2026-10-30T10:00:00Z (UTC)");
+    expect(stored.body.text).not.toMatch(/not\s+charged/i);
+    expect(answer(draft)).toEqual([200, undefined]);
+    expect(draft.body.text).toBe(
+      "Your e-tickets for VX7K2Q are not issued yet.\nTickets or a full refund by 2026-11-03T09:00:00Z.",
+    );
+    expect(answer(outsideDraft)).toEqual([400, "VALIDATION_FAILED"]);
+    expect(outsideDraft.body.error.fieldErrors).toEqual([
+      { path: "/variables/supplier", code: "additionalProperties", message: `is not a variable of ${key}` },
+    ]);
+
+    expect(answer(refused)).toEqual([422, "TEMPLATE_INVALID"]);
+    expectResponseToMatch("consolePutNotificationTemplate", refused);
+    expect(refused.body.error.details.errors).toEqual([
+      { part: "bodyText", line: 3, message: `"supplier.name" is not a variable of ${key}` },
+    ]);
+    expect(afterRefusal).toEqual(seeded);
+
+    expect(answer(saved)).toEqual([200, undefined]);
+    expectResponseToMatch("consolePutNotificationTemplate", saved);
+    expect(saved.body).toMatchObject({ ...EDITED, key, customised: true, version: 2 });
+    expect(await templateRow("tenant_alpha", key, "en")).toMatchObject({
+      id: seeded?.["id"],
+      subject: EDITED.subject,
+      is_system: false,
+      version: 2,
+    });
+    expect(
+      (await staffActions("tenant_alpha", owner.member.staffId)).map((row) => [
+        row["action"],
+        row["outcome"],
+      ]),
+    ).toEqual([
+      ["settings.templates.preview", "failed"],
+      ["settings.templates.put", "failed"],
+      ["settings.templates.put", "succeeded"],
+    ]);
+  });
+});
+
 describe("[OBE-073 AC2] reset", () => {
   const customisedTo = uniqueEmail("obe073-customised");
   const defaultTo = uniqueEmail("obe073-default");

@@ -86,7 +86,7 @@ function leafPaths(data: SampleValue, prefix = ""): string[] {
 }
 
 describe("template keys", () => {
-  it("[FIX-W29-OTA AC2] [OBE-186 step 4] are the MVP keys of OADR-0013 with booking.updated of its revision of 2026-10-23, the account keys of 2026-10-24 and booking.confirmed_ticketless of its note of 2026-12-03, each allowed by the notification_templates key CHECK", () => {
+  it("[FIX-W29-OTA AC2] [OBE-186 step 4] [OBE-187 step 4] are the MVP keys of OADR-0013 with booking.updated of its revision of 2026-10-23, the account keys of 2026-10-24, booking.confirmed_ticketless of its note of 2026-12-03 and booking.ticketing_problem of its note of 2026-12-10, each allowed by the notification_templates key CHECK", () => {
     expect(TEMPLATE_KEYS).toEqual([
       "auth.verify_email",
       "auth.password_reset",
@@ -100,6 +100,7 @@ describe("template keys", () => {
       "booking.not_confirmed",
       "booking.updated",
       "booking.confirmed_ticketless",
+      "booking.ticketing_problem",
       "staff.ticketing_failed",
       "staff.manual_review",
       "staff.airline_card_alert",

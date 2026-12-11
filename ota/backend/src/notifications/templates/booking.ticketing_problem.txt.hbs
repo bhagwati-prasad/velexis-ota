@@ -1,0 +1,37 @@
+{{#if booking.contact.firstName}}Hello {{booking.contact.firstName}},{{else}}Hello,{{/if}}
+
+Your payment for booking {{booking.reference}} with {{brand.name}} was taken, but your e-tickets are not issued yet.
+
+The {{brand.name}} team is working on your booking. By {{case.deadlineAt}} (UTC) at the latest, you will get your
+e-tickets or a full refund of your payment. You do not need to do anything now.
+
+Booking reference: {{booking.reference}}
+{{#if booking.recordLocator}}
+Airline reference: {{booking.recordLocator}}
+{{/if}}
+Total paid: {{booking.total.amount}} {{booking.total.currency}}
+
+Flights (local times):
+{{#each booking.segments}}
+- {{carrierCode}} {{flightNumber}}, {{origin}} to {{destination}}: departs {{departureAt}}, arrives {{arrivalAt}}
+{{/each}}
+
+Travellers:
+{{#each booking.travellers}}
+- {{firstName}} {{lastName}}
+{{/each}}
+
+View your booking:
+{{booking.url}}
+{{#if brand.supportEmail}}
+
+Questions? Write to {{brand.supportEmail}}{{#if brand.supportPhone}} or call {{brand.supportPhone}}{{/if}}.
+{{else}}
+{{#if brand.supportPhone}}
+
+Questions? Call {{brand.supportPhone}}.
+{{/if}}
+{{/if}}
+
+{{brand.name}}
+{{brand.storefrontUrl}}

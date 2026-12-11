@@ -36,8 +36,9 @@ changed meaning of the three `flightOfferId` members of a booking a Velexis sour
 order, OBE-217; the types do not change), and since the wave-83 records the optional `Checkout.paymentMethods` and
 `checkout.createPayment`'s `403 FEATURE_DISABLED` for a method outside it (OBE-155), `checkout.complete`'s `422`
 reason `offer_not_bookable` (OBE-144; the `@throws` of `complete` does not name it yet, SDK-021), the reason value
-`not_supported` of both allowed-actions lists (OBE-156) and the console scope of a Velexis source (OBE-152); the SDK's
-methods do not change
+`not_supported` of both allowed-actions lists (OBE-156) and the console scope of a Velexis source (OBE-152), and since OBE-187 (wave 84) the template key
+`booking.ticketing_problem` (the traveller's e-mail of a paid booking without a ticket yet); the SDK's methods do not
+change
 (`repo:ota/sdk/CHANGELOG.md`).
 
 ```note
