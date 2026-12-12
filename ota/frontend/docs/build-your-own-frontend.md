@@ -1,6 +1,6 @@
 # Build your own frontend
 
-This guide is for OTAs that want a storefront of their own instead of, or next to, the hosted one: built in any framework (Next.js, React, Angular, Vue or plain HTML), hosted on their own domain, and calling the Velexis OTA API at `https://api.ota.example.com` through the JS SDK `@velexis/ota-sdk` ([`decisions.md`](../../../docs/mvp/decisions.md) §2). It explains the keys and origins, where tokens may live, what the hosted storefront has that your frontend does not, the shopping, checkout and account flows with Stripe, errors, retries, pagination and idempotency keys, and what to check before going live. The hosted storefront in this folder is the reference implementation (§13.1).
+This guide is for OTAs that want a storefront of their own instead of, or next to, the hosted one: built in any framework (Next.js, React, Angular, Vue or plain HTML), hosted on their own domain, and calling the Velexis OTA API at `https://api.ota.example.com` through the JS SDK `@velexis/ota-sdk` ([`decisions.md`](../../../docs/mvp/decisions.md) §2). It explains the keys and origins, where tokens may live, what the hosted storefront has that your frontend does not, the shopping, checkout and account flows with Stripe, errors, retries, pagination and idempotency keys, supply ids and what a supply source leaves out of the answers (§14), and what to check before going live. The hosted storefront in this folder is the reference implementation (§13.1).
 
 Related: [storefront README](../README.md), [SDK README](../../sdk/README.md), [`../../sdk/docs/extensions.md`](../../sdk/docs/extensions.md), SDK guides [B1–B3](../../../docs/velexis-sdk/sdk/docs/) (Next.js code, the same method calls), [OpenAPI contract](../../../docs/velexis-sdk/openapi/velexis-ota-booking-api.openapi.yaml), [checkout with Stripe](../../docs/flows/checkout-stripe.md), [platform: API keys](../../../platform/docs/flows/api-keys.md), [scope §1.2](../../docs/scope.md#12-programs).
 
@@ -100,7 +100,7 @@ A suspended OTA answers every call with `403 TENANT_SUSPENDED`: show a maintenan
 
 ## 6. Search, results and pagination
 
-`flights.search` asks Amadeus and waits for the answer (allow up to 60 s; the SDK's timeout for it is 60 s), stores the offers and returns a `FlightSearch` (`srch_…`). `flights.listResults` then pages, filters and sorts the stored offers without calling Amadeus again ([B2 §2–§3](../../../docs/velexis-sdk/sdk/docs/B2.md)). Prices are live: results expire about 30 minutes after the search (`410 SEARCH_EXPIRED`), offers with them (`410 OFFER_EXPIRED`); search again with the same criteria.
+`flights.search` asks the OTA's supply sources (§14) and waits for the answer (allow up to 60 s; the SDK's timeout for it is 60 s), stores the offers and returns a `FlightSearch` (`srch_…`). `flights.listResults` then pages, filters and sorts the stored offers without asking the sources again ([B2 §2–§3](../../../docs/velexis-sdk/sdk/docs/B2.md)). Prices are live: results expire about 30 minutes after the search (`410 SEARCH_EXPIRED`), offers with them (`410 OFFER_EXPIRED`); search again with the same criteria.
 
 The sample is a plain HTML page with the IIFE: the storefront's name and test banner, a search, the first page of results by price and a "More offers" button. It writes data with `textContent` only.
 
@@ -209,7 +209,7 @@ $("#more").addEventListener("click", async () => {
 
 **After the results** ([B2 §3–§6](../../../docs/velexis-sdk/sdk/docs/B2.md)): `listResults` takes the filters of the facets (stops, carriers, price, time bands, cabins, bags, refundability, fare families); `flights.getOffer` gives one offer in full; `flights.upsell` the fare families of an offer (when `features.brandedFareUpsell`); `flights.price` confirms the price with the airline (§7.1); `flights.getAncillaries` and `flights.getFareRules` the extras and conditions of a priced offer. `reference.locations.search` feeds an airport and city field: prefix matching on English names and exact IATA codes, so debounce it and abort stale calls with `options.signal`.
 
-**Values that may change** ([ADR-0030](../../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) item 24). A response enumeration, such as an offer's `source`, may gain values in a later release, and the API can answer a new value before your version of the SDK declares it: treat a value you do not know as opaque (keep it, show a neutral text, do not fail), and in TypeScript give every `switch` over a response enumeration a default branch. Request enumerations stay closed: send only the values the types list. Build on the normalised members of an offer or a booking: an `amadeus` member that the types mark optional can be missing (a booking's `amadeus` can also be null), and a booking's `recordLocator` can stay null after pending, while its `reference` is always set.
+**Values that may change** ([ADR-0030](../../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) item 24). A response enumeration, such as an offer's `source`, may gain values in a later release, and the API can answer a new value before your version of the SDK declares it: treat a value you do not know as opaque (keep it, show a neutral text, do not fail), and in TypeScript give every `switch` over a response enumeration a default branch. Request enumerations stay closed: send only the values the types list. Build on the normalised members of an offer or a booking: an `amadeus` member that the types mark optional can be missing (a booking's `amadeus` can also be null), and a booking's `recordLocator` can stay null after pending, while its `reference` is always set. §14 lists what changes for an offer or a booking of a source Velexis supplies.
 
 ## 7. Checkout with Stripe
 
@@ -255,7 +255,7 @@ export async function fillCheckout(pricedOfferId, traveller, contact) {
 }
 ```
 
-`travelerId` is the Amadeus traveller id (`"1"`, `"2"`, …), never the `ctr_…` row id. Responses never contain a document number (`numberMasked` only); a document sent back without `number` keeps the stored one. A field the airline refuses comes back as `422 TRAVELER_DATA_INVALID` or `CONTACT_DATA_INVALID` with `fieldErrors[].path` (`/travelers/0/documents/0/expiryDate`), which you show next to the field.
+`travelerId` is the traveller id of pricing and the checkout (`"1"`, `"2"`, …), never the `ctr_…` row id. Responses never contain a document number (`numberMasked` only); a document sent back without `number` keeps the stored one. A field the airline refuses comes back as `422 TRAVELER_DATA_INVALID` or `CONTACT_DATA_INVALID` with `fieldErrors[].path` (`/travelers/0/documents/0/expiryDate`), which you show next to the field.
 
 ### 7.2 Pay with Stripe.js
 
@@ -316,7 +316,7 @@ export async function payAndComplete({ payment, stripe }, confirmationToken, amo
 
 ### 7.3 Complete with a stable idempotency key
 
-`checkout.complete` creates the Amadeus order, captures the payment and issues the tickets per the OTA's policy; the SDK allows it 90 s. Pass an idempotency key derived from the checkout and the payment: a repeated call with the same key, including the SDK's own retries after a network error, replays the stored outcome and never books twice ([OADR-0003](../../docs/adr/0003-booking-orchestration-and-supplier-timeout-recovery.md)).
+`checkout.complete` creates the order with the offer's supply source, captures the payment and issues the tickets per the OTA's policy; the SDK allows it 90 s. Pass an idempotency key derived from the checkout and the payment: a repeated call with the same key, including the SDK's own retries after a network error, replays the stored outcome and never books twice ([OADR-0003](../../docs/adr/0003-booking-orchestration-and-supplier-timeout-recovery.md)).
 
 ```js
 // src/checkout.js (continued)
@@ -695,7 +695,7 @@ The SDK has no framework dependency; the calls of §6 to §9 are the same everyw
 
 ## 13. Testing and going live
 
-- **Test first.** Test keys reach the OTA's test environment: the Amadeus test system and Stripe's test mode (card `4242 4242 4242 4242`; with 3-D Secure `4000 0027 6000 3184`). Nothing is charged or ticketed for real, and `storefront.get().environment` is `test`.
+- **Test first.** Test keys reach the OTA's test environment: its supply sources' test systems and Stripe's test mode (card `4242 4242 4242 4242`; with 3-D Secure `4000 0027 6000 3184`). Nothing is charged or ticketed for real, and `storefront.get().environment` is `test`.
 - **Going live.** Live keys exist once the OTA is live in the portal. Create a live publishable key with your production origins and a live secret key, deploy them as secrets, and check that `storefront.get().environment` is `live`.
 - **Go-live checklist.**
   - Keys: live keys deployed, test keys gone from production, allowed origins exact, secret key only on the server.
@@ -717,3 +717,45 @@ The hosted storefront (this folder) uses the same calls in cookie mode; read its
 | Checkout, Stripe, completion | [`src/pages/checkout.js`](../src/pages/checkout.js), [`src/pages/checkout-pay-card.js`](../src/pages/checkout-pay-card.js), [`src/pages/checkout-complete.js`](../src/pages/checkout-complete.js), [`src/pages/confirmation.js`](../src/pages/confirmation.js) |
 | Accounts | `src/pages/account-*.js` |
 | My bookings, a booking, guest lookup | [`src/pages/bookings.js`](../src/pages/bookings.js), [`src/pages/booking.js`](../src/pages/booking.js), [`src/components/cancel-dialog.js`](../src/components/cancel-dialog.js), [`src/pages/lookup.js`](../src/pages/lookup.js) |
+
+## 14. Supply ids and hidden suppliers
+
+Your OTA sells flights from one or more supply sources. A supply source is one supplier used through one account: an account of Velexis's (a source Velexis supplies) or, when your OTA has one, an account of its own ([ADR-0030](../../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) items 3 and 14). Both answer through the same members and the same SDK methods. This chapter says what an answer carries about its source, what an answer leaves out for a source Velexis supplies, and the limits of that. The API answers all of it today, but for the extras list of §14.2, whatever version of the SDK you use; the SDK records it in its version 1.1.0 ([SDK changelog](../../sdk/CHANGELOG.md), [`extensions.md`](../../sdk/docs/extensions.md) §4, [SDK README §9](../../sdk/README.md#9-versioning-publishing-and-what-is-deferred)).
+
+### 14.1 The supply id
+
+`supplyId` is on `FlightOffer`, `PricedOffer`, `Booking` and `BookingSummary`: the id of the source the offer or the booking comes from, `sup_` and 16 characters (`^sup_[0-9A-HJKMNP-TV-Z]{16}$`; ADR-0030 items 11 and 15).
+
+- **It is opaque.** It holds no name and no time. Never parse it, never derive anything from its characters and never keep a table that maps it to a supplier; compare ids for equality only.
+- **It can change.** A Velexis platform admin can rotate a source's id; offers and bookings written after the rotation carry the new id.
+- **An old id stays valid.** An offer or a booking keeps the id it was written with, and an id from before a rotation still names its source. Store the id as the answer gives it, next to your own record of the booking, and never replace it with a newer one.
+- **It can be missing.** A booking stored before supply ids existed, whose source could not be told, answers without `supplyId`; nothing is guessed for it.
+- **Nothing else names the source.** The source's label (`supplyLabel`) is answered in console scope only, never to a key of your frontend.
+
+### 14.2 What an answer for a source Velexis supplies leaves out
+
+For an offer, a priced offer or a booking of a source Velexis supplies, no customer answer names the supplier, shows its payload or passes on its warnings ([ADR-0030](../../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) Annex A rule 1.1). An OTA's own source answers as before. Build on the normalised members, which every source answers.
+
+| Member | For a source Velexis supplies |
+|---|---|
+| `FlightOffer.amadeus`, `PricedOffer.amadeus`, `BookingFareRules.amadeus` | left out |
+| `Booking.amadeus` | `null` |
+| `Ticket.amadeus` | never answered in customer scope, whatever the source |
+| The search echo `FlightSearchCriteria.amadeusQuery` and `amadeusBody` | `null` when such a source took part in the search; `amadeusOperationId` then mirrors `mode` (`getFlightOffers` for `simple`, `searchFlightOffers` for `advanced`) |
+| `warnings` of `FlightSearch`, `UpsellResult`, `PricedOffer`, `AncillaryCatalogue` and `FareRuleSet` | none of the supplier's |
+| `warnings` of `CheckoutCompletion`, `Booking` and `CancellationQuote` | none of the supplier's; Velexis's own warnings stay |
+| `flightOfferId` of `BookingSegment`, `BookingFareRule` and `BookingRecordLocator` | the offer's position in the order (`"1"`, `"2"`, … in the order of the booking's segments), never the supplier's own offer reference; `BookingRecordLocator.flightOfferId` is `null` for a record that names no offer of the order |
+
+- **The content type in `source`.** `FlightOffer.source` is "the offer's content type, whatever the supplier: `GDS`, `NDC`, `LCC` for low-cost content or `OTHER` for any other content; `EAC`, `LTC` and `PYTON` come only from an Amadeus connection of the OTA's own." (Annex A rule 3.1). `LCC` and `OTHER` are new values, and a source Velexis supplies answers `GDS`, `NDC`, `LCC` or `OTHER` only. Give a filter or a label over `source` a default branch (§6). The `sources` of an `advanced` search body keep the five values of `AmadeusFlightOfferSource`: a request enumeration stays closed.
+- **Record locators.** Each record of `Booking.recordLocators` has a `kind`: `airline` for an airline's own reference, `supplier` for the booking system's record. For a source Velexis supplies the list holds the airline's references only, the first of them `primary`, and `recordLocator` of `Booking` and `BookingSummary` is "the main record locator; for a Velexis source it is the airline's own reference, or `null` while the airline has given none." (Annex A rule 3.3). Show the records of `kind` `airline` as the airline's reference, and the booking's `reference` while there is none.
+- **Payment methods.** `Checkout.paymentMethods` lists the methods this checkout can be paid with: those `storefront.get` answers you, cut by what the source of the checkout's priced offer can take. Offer exactly those; an empty list means no method is left, and a checkout answer without the member means fall back to `storefront.get`'s `payment.supportedMethods`. `checkout.createPayment` with a method outside the list answers `403 FEATURE_DISABLED` (a `PermissionError`, `details.feature` the method) and creates no payment.
+- **The reasons of the allowed actions.** `allowedActions.reasons` can answer `not_supported`: the booking's source cannot do the action, by what it declares it can do. `canRefresh` answers it for a source that cannot read its orders, `canAddAncillaries` for one that sells no extras after booking. `canCancel` is also false with `pending` while a ticketing request of the booking's source is in flight. Explain a false action with a neutral text of your own, and keep a default text for a reason you do not know.
+- **Neutral error texts.** No error code's description or default `message` names a supplier (the supplier codes, such as `SUPPLIER_UNAVAILABLE` and `SUPPLIER_TIMEOUT`, say "the supplier"), and no customer answer holds `error.supplier`; codes and statuses are as before. `checkout.complete` answers `422 UNPROCESSABLE` with `details.reason` `offer_not_bookable` for an offer your OTA cannot book, before anything is booked or charged: send the traveller back to the search. Your own texts per code (§10.1) should not name a supplier either.
+- **Extras.** Today the extras options of every source are in today's lists (`AncillaryCatalogue.checkedBags`, `cabinBags`, `otherServices`, `seats`; `BookingAncillaryOptions.options`). A later change of the 1.1.0 release (Annex A rule 3.4) moves them, for a source Velexis supplies, into a new neutral list `extras` of the same object, without an `amadeus` mapping, and leaves today's lists empty; the API does not answer `extras` yet. Read `extras` when the answer has it, and today's lists otherwise.
+
+### 14.3 The limits
+
+These are the limits of [the multi-supplier plan §9.3](../../../docs/mvp/plans/multi-supplier-plan.md#93-the-limits-of-hiding-the-supplier):
+
+- **The contract keeps its Amadeus-named members.** The published contract keeps `console.amadeus`, the schemas whose names start with `Amadeus`, and the member names `amadeus`, `amadeusOrderId` and `amadeusOperationId`. An OTA's own Amadeus connection answers them, so they stay in the types and in the SDK, and anyone who reads the contract sees them. What a source Velexis supplies leaves out (§14.2) is which supplier served an offer or a booking, not the names in the contract.
+- **A `supplyId` is visible to every browser.** It is in every customer answer of an offer and a booking, so anyone who sees your pages' traffic can count the sources and group offers by source. Do not add to that: show it to no traveller, and never put it next to a supplier's name in your pages, your logs or your analytics.

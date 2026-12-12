@@ -37,9 +37,13 @@ order, OBE-217; the types do not change), and since the wave-83 records the opti
 `checkout.createPayment`'s `403 FEATURE_DISABLED` for a method outside it (OBE-155), `checkout.complete`'s `422`
 reason `offer_not_bookable` (OBE-144; the `@throws` of `complete` does not name it yet, SDK-021), the reason value
 `not_supported` of both allowed-actions lists (OBE-156) and the console scope of a Velexis source (OBE-152), and since OBE-187 (wave 84) the template key
-`booking.ticketing_problem` (the traveller's e-mail of a paid booking without a ticket yet); the SDK's methods do not
-change
-(`repo:ota/sdk/CHANGELOG.md`).
+`booking.ticketing_problem` (the traveller's e-mail of a paid booking without a ticket yet), and since SDK-021 (wave 84,
+2026-12-12) the rest of phase G's changes: the optional `supplyId` and the console's `supplyLabel` (OBE-148), customer
+answers of a Velexis source that name no supplier (OBE-150), error texts that say "the supplier" (OBE-151), the console's
+refusals for an OTA without an Amadeus connection of its own (OBE-149), the console booking answers of a Velexis source
+(FIX-W84-CONSOLE) and the changed meanings of Annex A rule 4.2; the SDK's methods do not change
+(`repo:ota/sdk/CHANGELOG.md`). The build-your-own-frontend guide's §14 explains these changes to integrators
+(`repo:ota/frontend/docs/build-your-own-frontend.md`).
 
 ```note
 The repository's `docs/velexis-sdk/` folder is the original **reference design** (contract `.d.ts`, guides B1–B4 and a
