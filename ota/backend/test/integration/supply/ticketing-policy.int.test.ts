@@ -29,6 +29,7 @@
 // Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
 // this file's journeys and the copy of unknown-outcome-review's set-up of the stub source (test/helpers/ is not in
 // OBE-144's Files).
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { randomBytes, randomUUID } from "node:crypto";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
 import {

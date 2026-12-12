@@ -5,6 +5,7 @@
 // actions (customer-bookings.service.ts, booking-changes.service.ts), so they never read another declaration than the
 // booking's own and never test a supplier's name. Proposed (lead), made after the owner's go for wave 83 and named in the
 // wave's report, where the owner may change it: the file and its name.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { UnknownSourceError, type RowSource, type SupplyEngine } from "../supply/engine";
 import type { SupplierCapabilities } from "../supply/interface";
 

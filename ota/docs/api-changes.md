@@ -256,7 +256,7 @@ The words of this section are Proposed (lead), made after the owner's go for wav
 
 - `BookingSegment.flightOfferId`, `BookingFareRule.flightOfferId` and `BookingRecordLocator.flightOfferId` (types unchanged) quote rule 3.5: the flight offer's id inside the order; for a Velexis source, the position of the offer in the order (`"1"`, `"2"`, … in the order of the booking's segments), never the supplier's own offer reference. An OTA's own source answers the stored id, as before.
 - `BookingRecordLocator.flightOfferId` is `null` when the record names no offer, and for a Velexis source also when it names an offer that is not in the order. `BookingFareRule.flightOfferId` numbers an offer that no segment of the booking names after those that one names (the member is required).
-- Where: every customer answer that carries a `Booking` (`completeCheckout`'s `CheckoutCompletion`, bookings.get, `cancelBooking`'s `CancellationResult`), `BookingFareRules` (bookings.getFareRules and `Booking.fareRules`) and `CancellationQuote.conditions`. Console answers are unchanged: whether the console answers the neutral value too is the owner's question.
+- Where: every customer answer that carries a `Booking` (`completeCheckout`'s `CheckoutCompletion`, bookings.get, `cancelBooking`'s `CancellationResult`), `BookingFareRules` (bookings.getFareRules and `Booking.fareRules`) and `CancellationQuote.conditions`. Console answers are unchanged: whether the console answers the neutral value too is the owner's question. 2026-12-12: the owner's answer 7 of 2026-12-11 settled it (yes); since FIX-W84-CONSOLE console answers carry the neutral value too, an OTA's own source the stored id (no contract change; [part 2](api-changes-console-and-internal.md) §11).
 - Not changed: `BookingFareRules.amadeus[].flightOfferId` (left out for a Velexis source since OBE-150) and `BookingAncillaryOption.amadeus.flightOfferId` (inside the `amadeus` mapping that OBE-185 empties); `BookingSegment.id` and the segment ids other members name (OBE-217's check: the Amadeus adapter and the test fake number the segments inside the order, and no other adapter reads orders yet).
 - Tables: none changed; `booking_segments.amadeus_flight_offer_id` keeps the supplier's value. Errors: none added.
 - SDK: types and methods unchanged; SDK-021 carries the change-log line.
@@ -274,7 +274,7 @@ The words of this section are Proposed (lead), made after the owner's go for wav
 - Tables: none changed (no migration). Errors: none added (`FEATURE_DISABLED`, `UNPROCESSABLE` and `BOOKING_NOT_MODIFIABLE` are in the catalogue).
 - SDK: [`extensions.md`](../sdk/docs/extensions.md) §4 (`paymentMethods`, `not_supported`); types and methods unchanged, a minor version (Annex A rule 4.1); SDK-021 keeps the change-log lines.
 
-The words of this section are Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change them.
+The words of this section are Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change them. 2026-12-10: accepted with the owner's go for wave 84.
 
 ## 10. (M7) Supply ids and what a source Velexis supplies leaves out: the customer API (OBE-148 to OBE-156)
 

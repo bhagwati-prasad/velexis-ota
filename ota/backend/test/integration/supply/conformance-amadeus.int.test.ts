@@ -46,6 +46,7 @@
 //     stored since the scenario was set (`stub.orders.list()`).
 // Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
 // these scenarios, the one-second timeout of Flight Create Orders, the booking rows and the card the wrapper plants.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { randomBytes } from "node:crypto";
 import { Global, Module, type DynamicModule } from "@nestjs/common";
 import { encryptValue, type KeyProvider } from "@velexis/crypto";

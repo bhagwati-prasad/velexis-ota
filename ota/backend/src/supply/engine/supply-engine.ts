@@ -331,6 +331,7 @@
 // (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it: the
 // method `updateOrder`, the plain `Error` for a source that declares no update, the hooks' view of the query, and no
 // deadline of the engine's own.
+// 2026-12-10: accepted with the owner's go for wave 84.
 //
 // Stored rules for the deadlines, the shares, the preferred source and the minimum saving (OBE-193; plan §4.3, plan key
 // E8-07; ADR-0030 items 13 and 20): the engine takes an optional settings resolver (`SearchSettingsResolver`, the
@@ -369,6 +370,7 @@
 // SEARCH_SKIP_REASONS do not change. A search without a policy leaves nothing out, as before. Proposed (lead), made
 // after the owner's go for wave 83 and named in the wave's report, where the owner may change it: `SearchOptions` as
 // `search`'s fifth parameter, and the leaving out before the handlers.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";

@@ -44,6 +44,7 @@
 // flight. It is the optional member `ticketingInFlight` of BookingRow, which allowed-actions.ts reads (canCancel
 // `pending`). Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may
 // change it: this reading of the fact and the member's name.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase, type Updateable } from "@velexis/db";
 import type { SupplySourceRef } from "../shopping/offers.repository";

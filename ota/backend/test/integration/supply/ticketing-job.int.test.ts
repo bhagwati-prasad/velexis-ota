@@ -26,6 +26,7 @@
 // (test/builders/platform-rows.ts; the lead's ruling S18). Proposed (lead), made after the owner's go for wave 83 and
 // named in the wave's report, where the owner may change it: this file's two parts, and the fake registered as
 // `amadeus` to stand for a source the job serves.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { randomBytes } from "node:crypto";
 import { Module, type INestApplicationContext } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";

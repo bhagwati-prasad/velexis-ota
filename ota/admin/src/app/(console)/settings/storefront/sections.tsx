@@ -34,6 +34,7 @@
 //   its checkouts not completed), and Issue at booking issues its tickets once the payment is captured. It names no
 //   supplier and reads no API member. Proposed (lead), made after the owner's go for wave 83 and named in the wave's
 //   report, where the owner may change it: the note's words and its place as the field's hint.
+//   2026-12-10: accepted with the owner's go for wave 84.
 //
 // Every input has `autoComplete="off"`; nothing here asks for a card.
 import type { StorefrontSettings } from "@velexis/ota-sdk";

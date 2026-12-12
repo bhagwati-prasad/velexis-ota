@@ -20,6 +20,7 @@
 // a second application on the same database with AIRLINE_CARD_ENABLED=true (as airline-card-payment.int.test.ts starts
 // one), alpha turning it on for its test environment in those tests only. Proposed (lead), made after the owner's go
 // for wave 83 and named in the wave's report, where the owner may change it: this set-up of a fake-source checkout.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { randomBytes } from "node:crypto";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
 import {

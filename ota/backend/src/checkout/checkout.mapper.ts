@@ -20,6 +20,7 @@
 // the owner may change it: the method-to-row table, the empty list for a source that is not known, and the OTA's
 // methods composed here rather than read from storefront.get's cache entry (checkout.mapper.test.ts pins them against
 // storefront.mapper.ts's `paymentConfigFor` and `airlineCardFor`).
+// 2026-12-10: accepted with the owner's go for wave 84.
 //
 // `ETag` is `"<version>"`; `If-Match` takes it quoted, weak (`W/"3"`), bare (`3`), as a list, or `*`.
 import type { components } from "@velexis/api-types";

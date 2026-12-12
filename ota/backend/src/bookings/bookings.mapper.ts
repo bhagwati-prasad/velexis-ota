@@ -581,8 +581,8 @@ export interface FareRulesInput {
   readonly minorUnits: number;
   /**
    * The booking's source is one Velexis supplies (OBE-150): the answer has no `amadeus` member. Absent for the answers
-   * that keep it (console scope, OBE-152's) or read only the rules. Since OBE-217 its rules' `flightOfferId` is the
-   * offer's position in the order (see the file header).
+   * that read only the rules. Since OBE-217 its rules' `flightOfferId` is the offer's position in the order (see the
+   * file header); console scope passes it too since FIX-W84-CONSOLE (console-bookings.mapper.ts `toConsoleBase`).
    */
   readonly velexisSource?: boolean | undefined;
   /**

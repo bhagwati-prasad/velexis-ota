@@ -43,6 +43,7 @@
 // errors, as part 1 looks for it, while the order snapshot keeps the order's contacts, which db README §8 does not
 // redact; the document number, the card number and the credentials are looked for everywhere); a case that does not
 // apply reported as skipped; the suite playing the engine's one reaction to a notification.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { randomBytes } from "node:crypto";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it } from "vitest";

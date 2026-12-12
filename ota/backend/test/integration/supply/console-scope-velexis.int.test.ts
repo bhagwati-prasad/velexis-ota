@@ -20,6 +20,7 @@
 // offer ids of the console's booking are not asserted: OBE-154's console files and OBE-217's neutral offer id in
 // console scope are the owner's open question. Proposed (lead), made after the owner's go for wave 83 and named in the
 // wave's report, where the owner may change it: this file's scenarios, its inline rows and its JSON walk.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { randomBytes, randomUUID } from "node:crypto";
 import type { OtaOperationId } from "@velexis/api-types/operations";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";

@@ -245,6 +245,7 @@ export const BROKEN_FAKES: readonly BrokenFake[] = Object.freeze([
 // `absent` on an incomplete search, a second ticketing request and an unredacted snapshot. Proposed (lead), made after
 // the owner's go for wave 83 and named in the wave's report, where the owner may change it: `BROKEN_FAKES_PART_2`,
 // `BrokenFakePart2` and the name of each broken fake.
+// 2026-12-10: accepted with the owner's go for wave 84.
 
 /** A copy of the conforming fake of part 2 that breaks one rule, and the case of part 2 (its name's start) it fails. */
 export interface BrokenFakePart2 {

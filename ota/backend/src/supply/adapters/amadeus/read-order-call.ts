@@ -33,6 +33,7 @@
 // engine. An answer the order reader cannot read is `unavailable` with `502 SUPPLIER_ERROR`, as for every read.
 // Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
 // `verbatimOf`, the verbatim answer on `order` only, and the path built from the query as the retrieve built it.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { AppError, isAppError } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import type {

@@ -59,6 +59,7 @@
 // Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the
 // owner may change it: the member names `capabilities` and `ticketingInFlight`, a declaration as the capability of a
 // refresh, and the place of each capability rule last among its action's rules (before `throttled` for canRefresh).
+// 2026-12-10: accepted with the owner's go for wave 84.
 import type { components } from "@velexis/api-types";
 import type { SupplierCapabilities } from "../supply/interface";
 import { hasSupplierOrder, type SupplierOrderColumns } from "./supplier-order";

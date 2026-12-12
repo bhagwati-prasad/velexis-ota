@@ -73,6 +73,7 @@
 // the refusal's reason `not_offered_by_airline` for a source without the capability (and for a row without a known
 // source), its place in T1 after the allowed actions, the request's contacts kept in the contract's shape to compare and
 // project after a resync, and `updateErrorOf` with the answer's field errors.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import type { Insertable, TenantDatabase } from "@velexis/db";

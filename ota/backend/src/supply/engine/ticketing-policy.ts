@@ -20,6 +20,7 @@
 // Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
 // the names of this file, `ticketingPolicyOf`, `SourceTicketingPolicy`, the value `not_offered` and the skip reason's
 // text `ticketing_policy`.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import type { TicketingCapability } from "../interface";
 
 /** The OTA's ticketing policies (`storefront_settings.ticketing_policy`, the contract's IssuancePolicy). */

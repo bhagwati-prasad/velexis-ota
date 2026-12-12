@@ -51,6 +51,7 @@
 // nine rows; no other check and no case name changes. `part-1.ts` joined OBE-137's Files by the lead's pre-approval of
 // 2026-12-09 for a new row. Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where
 // the owner may change it: the row's check.
+// 2026-12-10: accepted with the owner's go for wave 84.
 // 2026-12-09 (OBE-140): part 2 (part-2.ts) reuses four helpers of this file, now exported: `searchedOffers`, `price` with
 // its `PriceRun`, and `expectCallLogRow`; no case of part 1 changes.
 import { randomBytes } from "node:crypto";

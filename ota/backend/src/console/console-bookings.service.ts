@@ -36,6 +36,7 @@
 // supplier for such a source. The registry reads are a property (`platform`), so the constructor stays as it is.
 // Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
 // the draft of `read` and the property.
+// 2026-12-10: accepted with the owner's go for wave 84.
 //
 // Since OBE-152 (plan key OS-07; the owner's answer of 2026-12-09 extends its Files to this file's list row, the
 // customer-shaped base, its allowed actions, its fare rules and the console's actions): console scope drops the
@@ -45,6 +46,7 @@
 // id, no supplier warning of a refresh (Velexis's own, the order not found, stays, as in customer scope), and
 // canRetrieve false. Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the
 // owner may change it: the draft of `list`.
+// 2026-12-10: accepted with the owner's go for wave 84.
 //
 // Since FIX-W84-CONSOLE (the owner's answer 7 of 2026-12-11): every console answer of a booking of a source Velexis
 // supplies passes the source on, so it answers the airline records only, the airline's main locator or `null`

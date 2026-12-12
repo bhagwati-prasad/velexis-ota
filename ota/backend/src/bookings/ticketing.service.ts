@@ -106,6 +106,7 @@
 // failures of a source that is not sent again taking the path of OBE-132, the alert's kind, dedupe key and words reused
 // from OBE-132 with the job's console link and locale, and an error the engine throws read as a failed attempt with
 // the error's code (`INTERNAL_ERROR` for anything but an AppError), as a call error was before.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AppError } from "@velexis/errors";

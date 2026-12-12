@@ -41,8 +41,9 @@
 // Every answer matches the OTA document (`expectResponseToMatch`; the file of downloadFile by its content type) and has
 // no leak in the Velexis mode. The supplier words of a tenant are the supplier names, its office ids, the hosts of its
 // sources and the supplier record locators and order references of its bookings (`supplierWordsOf`, read after the
-// journeys from the platform rows and the tenant's tables). The one allowance is json-walk.ts's by schema path, the
-// `amadeus` mapping of today's extras options until OBE-185.
+// journeys from the platform rows and the tenant's tables). json-walk.ts had one allowance by schema path, the `amadeus`
+// mapping of today's extras options, until OBE-185 removed it (2026-12-12): a Velexis source answers its extras in the
+// neutral list `extras` only.
 //
 // Positive control: the same journey on alpha with its own Amadeus connection (X-055's helper `setAmadeusConnection`),
 // after the walk, trips each kind of leak the mode knows; and a made-up answer shows every kind at its pointer.

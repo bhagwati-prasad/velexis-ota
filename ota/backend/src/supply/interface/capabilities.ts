@@ -69,6 +69,7 @@
 // made after the owner's go for wave 83 and named in the wave's report, where the owner may change it: the row's name
 // `updateOrder`, its values (a boolean), its place after the payment methods and the value `refuse_change` of
 // WHEN_CAPABILITY_MISSING for it.
+// 2026-12-10: accepted with the owner's go for wave 84.
 
 /**
  * The rows of the declaration, in the order of the plan's table, then the upsell (OBE-121), the card-fee quote (OBE-131),

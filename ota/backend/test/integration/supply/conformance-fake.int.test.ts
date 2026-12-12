@@ -14,6 +14,7 @@
 // part 2: each broken fake of `BROKEN_FAKES_PART_2` fails the case of part 2 it breaks with an assertion (step 7).
 // Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
 // the second fake's run of the whole of part 2 and these tests.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { describe, expect, it } from "vitest";
 import type { SearchSkipReason } from "../../../src/supply/interface";
 import { pricedFlightOffer } from "../../builders/bookings";

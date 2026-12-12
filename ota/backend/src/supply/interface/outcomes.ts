@@ -27,6 +27,7 @@
 // (2026-12-09) accepts the action itself, its outcome set and the hook policy "observe only" (the block's note of
 // 2026-11-25). Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner
 // may change it: the action's name `updateOrder`, the outcome names and its place after the plan's rows.
+// 2026-12-10: accepted with the owner's go for wave 84.
 
 /** The search outcomes, one per called or skipped source. */
 export const SEARCH_OUTCOMES = Object.freeze(["ok", "empty", "failed", "timed_out", "skipped"] as const);

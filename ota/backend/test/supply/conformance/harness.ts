@@ -30,6 +30,7 @@
 // named in the wave's report, where the owner may change it: the names of part 2 below (`ConformanceHarnessPart2`,
 // `ConformanceOrderCalls`, `CreateOrderScenario`, `FindOrderScenario`, `SupplierOutcomes`, `OrderPlantedValues`) and
 // their members.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import type {
   CancelOrReleaseCall,
   CancelOrReleaseOutcome,

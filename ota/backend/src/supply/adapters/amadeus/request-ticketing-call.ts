@@ -32,6 +32,7 @@
 // them as Flight Order Issue's `data.formOfPayments` instead of the OTA-merchant default, byte for byte the body the
 // console sent before the engine; a query without them sends the default, as before. Proposed (lead), made after the
 // owner's go for wave 83 and named in the wave's report, where the owner may change it: `issueBodyOf`.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { AppError, isAppError } from "@velexis/errors";
 import type {
   NeutralOrder,

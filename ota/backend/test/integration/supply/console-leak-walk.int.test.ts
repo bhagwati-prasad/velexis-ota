@@ -33,8 +33,8 @@
 // offers, priced offers and bookings; the payment events' card fee is not one of them (OBE-219's neutral labels).
 // While no Velexis price rule applies to the source (OBE-192), the OTA's cost price equals the supplier's net, so a net
 // amount is allowed in the cost-price members only (`COST_PRICE_MEMBERS`; OBE-192's supply-net-leak.int.test.ts proves
-// the case with a rule). The `amadeus` mapping of today's extras options is json-walk.ts's one allowance by schema
-// path, shared with OBE-157's walk, until OBE-185.
+// the case with a rule). The `amadeus` mapping of today's extras options was json-walk.ts's one allowance by schema
+// path, shared with OBE-157's walk, until OBE-185 removed it (2026-12-12).
 //
 // Positive control: the same reads on alpha with its own Amadeus connection (X-055's helper `setAmadeusConnection`),
 // after the walk, trip each kind of leak the check knows; and a made-up answer shows every kind at its pointer.

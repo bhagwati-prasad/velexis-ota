@@ -195,6 +195,7 @@
 // `snapshot` and `dictionaries`, `UpdateOrderCallResult` with `fieldErrors` and `unreadable`, the member `updateOrder`,
 // optional; `ReadOrderQuery.verbatim` with `VerbatimOrderReply` and the `order` answer's `verbatim`; and
 // `RequestTicketingQuery.formsOfPayment`.
+// 2026-12-10: accepted with the owner's go for wave 84.
 //
 // 2026-12-10 (OBE-141; its block's note of 2026-12-02): the priced-offer reader may read what a confirmed offer of a
 // pricing answer says of the request's extras, two optional members, so that business code reads no supplier's payload

@@ -298,6 +298,7 @@
 // the check after OBE-129's (so a caller who may not see the checkout keeps its `404`), the message, the info line's name
 // and fields, the answer's `policy` as the OTA's setting, and checkout.completeWithAirlineCard left as it is (the card
 // paid to the airline pays the order, never a supplier balance, and that completion always issues at creation).
+// 2026-12-10: accepted with the owner's go for wave 84.
 // 2026-12-10 (OBE-141, its steps 2 and 3; OBE-137's note of 2026-12-09, point (2)): the last adapter imports of this
 // file are gone, and with them its entry in X-060's list. The constructor no longer takes the `AmadeusClient` it kept
 // unused since OBE-132 (the owner's answer 2 of 2026-12-10 lets the four tests that build the orchestrator drop that

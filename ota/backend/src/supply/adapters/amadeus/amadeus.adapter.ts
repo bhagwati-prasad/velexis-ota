@@ -273,6 +273,7 @@
 // order (the retrieve with `verbatim`, read-order-call.ts), its issue through Request ticketing with the forms of payment
 // staff give (request-ticketing-call.ts). Proposed (lead), made after the owner's go for wave 83 and named in the wave's
 // report, where the owner may change it: `updateOrder: true` with the code behind it, and the member `updateOrder`.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { AmadeusClient } from "./amadeus.client";

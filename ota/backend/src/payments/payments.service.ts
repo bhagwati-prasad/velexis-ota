@@ -47,6 +47,7 @@
 // report, where the owner may change it: this place of the refusal (the block's note put it before the dispatch by
 // method, where it would answer the refusals of the airline card's edge-only rule and suspension and of a missing
 // provider connection with `403 FEATURE_DISABLED` instead of their own answers) and its message.
+// 2026-12-10: accepted with the owner's go for wave 84.
 //
 // createPayment {method: "airline_card", termsAccepted: true, card?} (OBE-050; OADR-0004 points 1, 4 and 5,
 // ota/docs/flows/checkout-airline-card.md §3 steps 1–2): the airline charges the card through Amadeus, so no payment

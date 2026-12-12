@@ -49,6 +49,7 @@
 // go for wave 83 and named in the wave's report, where the owner may change it: the member `capabilities`, the name
 // `consoleSourceRefusalOf` and its operations, the reason `no_amadeus_order` for a missing capability, its place among
 // the reasons, and a known source as the capability of issue, resync and retrieve.
+// 2026-12-10: accepted with the owner's go for wave 84.
 //
 // Since OBE-156 (plan key OS-11) the action list answers the neutral reason `not_supported` where OBE-137 answered
 // `no_amadeus_order` for a missing capability (the go for wave 83 accepts it), and for a booking of a source Velexis
@@ -59,6 +60,7 @@
 // OBE-156's Files); the list maps it (`listReasonOf`). Proposed (lead), made after the owner's go for wave 83 and named
 // in the wave's report, where the owner may change it: the member `velexisSource` (absent: an own source), the mapping
 // in the list only, and `not_supported` for a Velexis booking without a supplier order.
+// 2026-12-10: accepted with the owner's go for wave 84.
 //
 // Since OBE-152 (plan key OS-07; ADR-0030 items 17 and 18, Annex A rules 1.1, 1.3 and 3.2) console scope answers no
 // verbatim order and no supplier call detail for a booking of a source Velexis supplies (`velexisSource`, OBE-148's
@@ -76,6 +78,7 @@
 //   after the owner's go for wave 83 and named in the wave's report, where the owner may change it: the member and
 //   parameter `velexisSource` of each function, the events' call-log id, the empty `automatedProcess`, and the place of
 //   `not_supported` among canRetrieve's reasons (after the booking's own reasons and the capability).
+//   2026-12-10: accepted with the owner's go for wave 84.
 //
 // Since FIX-W84-CONSOLE (the owner's answer 7 of 2026-12-11, which settles "whether the console answers OBE-217's
 // neutral offer id": yes) the record locators and the offer ids of a booking of a source Velexis supplies are as

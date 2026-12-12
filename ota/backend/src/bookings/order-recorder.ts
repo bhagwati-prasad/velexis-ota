@@ -101,9 +101,10 @@
 // `BookingRecordLocator.flightOfferId` (record-locators.ts) and `BookingFareRule.flightOfferId` (bookings.mapper.ts
 // `toBookingFareRules`) answer the 1-based position of the offer in the order, as text, the offers numbered in the
 // order their ids first appear in the booking's segments (`orderOfferIdsOf`); a record that names an offer outside the
-// order answers `null`. An OTA's own source answers the stored id, as before. Console answers pass no `velexisSource`
-// and stay as they are (the console scope is the owner's question). Proposed (lead), made after the owner's go for wave
-// 82 and named in the wave's report, where the owner may change it: the names `OrderOfferIds` and `orderOfferIdsOf`.
+// order answers `null`. An OTA's own source answers the stored id, as before. Console answers pass `velexisSource` too
+// since FIX-W84-CONSOLE (the owner's answer 7 of 2026-12-11; console-bookings.mapper.ts `toConsoleBase`). Proposed
+// (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it: the
+// names `OrderOfferIds` and `orderOfferIdsOf`.
 // 2026-12-09: accepted with the owner's go for wave 83.
 import { Inject, Injectable, type FactoryProvider } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -1278,6 +1279,7 @@ export interface TicketlessMessage {
  * "Our team will issue your e-tickets." with no time (the words are Proposed (lead), accepted with the owner's go for
  * wave 83; their exact wording is Proposed (lead), made after the owner's go for wave 83 and named in the wave's
  * report, where the owner may change it).
+ * 2026-12-10: accepted with the owner's go for wave 84.
  */
 export function ticketingMessageOf(
   bookingStatus: string,

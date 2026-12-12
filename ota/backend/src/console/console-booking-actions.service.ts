@@ -175,6 +175,7 @@
 // answer told from the other unknown outcomes by its call record and its `TICKETING_FAILED` (OBE-137's review: an
 // unknown outcome with a call record and any other error is read back), the accepted request's record and answer, the
 // refusal of an accepted booking with `ticketing_in_progress`, and `issueResyncAnswerOf` with the read's `not_found`.
+// 2026-12-10: accepted with the owner's go for wave 84.
 //
 // Console scope for a source Velexis supplies (2026-12-10, OBE-152; plan key OS-07, ADR-0030 item 18 and Annex A rule
 // 1.3): `retrieve` answers the supplier's verbatim order, which such a booking never shows, so it refuses the booking
@@ -186,6 +187,7 @@
 // on for such a booking, as console.bookings.get drops them (rule 1.1; OBE-152's review). Proposed (lead), made after
 // the owner's go for wave 83 and named in the wave's report, where the owner may change it: the reason `not_supported`,
 // the message, the order of the refusals, and the property.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { Inject, Injectable } from "@nestjs/common";
 import type { components, operations } from "@velexis/api-types";
 import type { Insertable, TenantDatabase, Updateable } from "@velexis/db";

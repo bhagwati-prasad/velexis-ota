@@ -19,6 +19,7 @@
 //     (`elements`): each element as staff's merge built it, in the order given.
 // Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change
 // it: this file and its name, `updateOrderBodyOf`, and `flightOfferRefsOf` with the segment offer references.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import type { components } from "@velexis/api-types";
 import type { UpdateOrderQuery, UpdateOrderRemark } from "../../interface";
 import { orderRemarkText, SPECIAL_REQUEST_SUBTYPE } from "./create-order-request";

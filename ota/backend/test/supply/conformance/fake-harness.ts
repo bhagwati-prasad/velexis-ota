@@ -29,6 +29,7 @@
 // (`FAKE_CARD`) is a made-up one that only a broken fake would leak (broken-fakes.ts). Proposed (lead), made after the
 // owner's go for wave 83 and named in the wave's report, where the owner may change it: these scripts, `FAKE_CARD`
 // and the notification's claims (`FAKE_NOTIFICATION_CLAIMS`).
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { randomBytes } from "node:crypto";
 import { newId } from "../../../src/common/ids";
 import { madeUpCardNumber } from "./checks";

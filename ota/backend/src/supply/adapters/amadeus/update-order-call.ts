@@ -27,6 +27,7 @@
 // the class `AmadeusUpdateOrderCall`, this file's name, `updateFailureOf`, `updateFieldErrorsOf` and `keptOrderCopyOf`,
 // a timeout as `unknown` whatever its cause, the client error itself as the outcome's public error, and no call record
 // (`null`) on a failure.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { AppError, isAppError, type FieldError } from "@velexis/errors";
 import { redactPayload } from "@velexis/logger";
 import type {

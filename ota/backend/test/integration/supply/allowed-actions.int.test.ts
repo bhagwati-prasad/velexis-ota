@@ -19,6 +19,7 @@
 // reads of `PlatformCache` (the id's source, then the source), which answer a Velexis source for this file's id only.
 // Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it:
 // this file's name, its cases and the spies.
+// 2026-12-10: accepted with the owner's go for wave 84.
 import { randomBytes } from "node:crypto";
 import { createPool, createTenantDb, sql, tenantTx, type TenantDb, type TenantSchema } from "@velexis/db";
 import {
