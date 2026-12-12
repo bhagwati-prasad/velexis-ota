@@ -230,8 +230,8 @@ stay unknown (PKF-007 of `repo:ota/docs/suppliers/pkfare-facts.md`). Sandbox cre
 |---|---|---|---|
 | `portal` | `specs/portal-*.e2e.ts`, `specs/console-*.e2e.ts`, smoke | http://127.0.0.1:3000 | built platform apps; `E2E_WITH_OTA=1` for journeys that provision an OTA |
 | `platform-admin` | `specs/admin-*.e2e.ts`, smoke | http://127.0.0.1:3001 | built platform apps |
-| `storefront` | `specs/storefront/**` (search, checkout with airline card, account and bookings, two tabs refreshing one session, content pages, a11y, live and domains) | http://127.0.0.1:4173 | `E2E_WITH_OTA=1` |
-| `ota-admin` | `specs/ota-admin/**` (SSO and bookings, PNR import, roles, settings effects, live environment, session expiry, reconciliation review, payments, a11y and headers) | http://127.0.0.1:3002 | `E2E_WITH_OTA=1` |
+| `storefront` | `specs/storefront/**` (search, checkout with airline card, account and bookings, two tabs refreshing one session, content pages, a11y, live and domains, the no-supplier journey) | http://127.0.0.1:4173 | `E2E_WITH_OTA=1` |
+| `ota-admin` | `specs/ota-admin/**` (SSO and bookings, PNR import, roles, settings effects, live environment, session expiry, reconciliation review, payments, a11y and headers, the no-supplier crawl) | http://127.0.0.1:3002 | `E2E_WITH_OTA=1` |
 | `portal-stripe`, `storefront-stripe` | journeys tagged `@stripe` (`storefront-stripe` also runs `specs/ota-admin/payments.e2e.ts`) | 3000 / 4173 | `E2E_STRIPE=1` + test-mode Stripe keys + Stripe CLI; `storefront-stripe` also needs `E2E_WITH_OTA=1` (nightly and on demand) |
 
 The 44 spec files are the best step-by-step description of what each UI should do: read the spec before you test a

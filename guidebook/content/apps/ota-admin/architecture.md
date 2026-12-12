@@ -253,7 +253,7 @@ static security headers.
 | Console texts name no supplier (OAD-025) | `repo:ota/admin/src/test/neutral-wording.test.ts`: every text a page, dialog, hint or error of every OTA can show, outside the tool screens and the order tab | `… vitest run src/test/neutral-wording.test.ts` |
 | Dialogs / forms (happy-dom) | `dialogs.test.tsx`, `import-dialog.test.tsx`, `theme-editor.test.tsx`, … | — |
 | Built pages (no card field in the build) | `repo:ota/admin/src/app/built-pages.test.ts` | slow: runs `next build` |
-| End to end | `repo:tools/e2e/specs/ota-admin/sso-bookings.e2e.ts`, `pnr-import`, `settings-effects`, `roles`, `live-environment`, `a11y-headers`, `session-expiry`, `reconciliation-review`, nightly `payments` | `E2E_WITH_OTA=1 pnpm test:e2e -- --project=ota-admin specs/ota-admin/roles.e2e.ts` |
+| End to end | `repo:tools/e2e/specs/ota-admin/sso-bookings.e2e.ts`, `pnr-import`, `settings-effects`, `roles`, `live-environment`, `a11y-headers`, `session-expiry`, `reconciliation-review`, `no-supplier-crawl` (X-063: every page and dialog of an OTA on Velexis supply shows no supplier word), nightly `payments` | `E2E_WITH_OTA=1 pnpm test:e2e -- --project=ota-admin specs/ota-admin/roles.e2e.ts` |
 
 ## Where to change things
 

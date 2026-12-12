@@ -834,6 +834,19 @@ those places (`ALLOWED_IDENTIFIERS`: the session's `permissions`, the refusal's 
 supplier word still fails. The set-up, the callers and the lists are Proposed (lead), made after the owner's go for wave
 84 and named in the wave's report, where the owner may change it.
 
+Since X-063 two end-to-end specs check the same promise from the browser. `repo:tools/e2e/specs/ota-admin/no-supplier-crawl.e2e.ts`
+crawls the OTA admin of an OTA on Velexis supply (every menu entry and link, each page once, up to 150 pages), opens
+each dialog of three bookings' pages (ticketed, ticketing failed, lost) and fails on a supplier word in a title, a
+page's text or a dialog, or on an error page. `repo:tools/e2e/specs/storefront/no-supplier-journey.e2e.ts` walks the
+storefront from search to cancellation with an airline-card payment and checks every page text, every `/api/` answer
+body (string values only), each e-mail of the traveller in Mailpit (subject, text, HTML) and the text of each PDF,
+downloaded or attached. The words live in `repo:tools/e2e/support/supplier-words.ts`: the supplier names, the stack's
+office ids, the supplier hosts and the run's own supplier references (record locators, Amadeus order ids, supplier
+order references read from the tenant's bookings). A positive control crawls an OTA with its own Amadeus connection
+(X-055) and must find a word. The page limit, the step budget, what counts as an error page, the word list and turning
+self-service cancellation on through the OTA admin are Proposed (lead), made after the owner's go for wave 84 and named
+in the wave's report, where the owner may change it.
+
 ## Where to change things
 
 | To change … | Look at |

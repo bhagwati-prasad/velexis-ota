@@ -275,6 +275,7 @@ kill switch), `storefront_settings.airline_card_enabled_test` / `_live`, `guest_
 | Boot and pages with partials | `repo:ota/frontend/test/boot.test.js`, `repo:ota/frontend/test/primary-host.test.js` | `pnpm --filter @velexis/ota-frontend exec vitest run test/boot.test.js` |
 | Headers, lint, inventory, budgets | `test/csp.test.js`, `test/lint.test.js`, `test/payment-page-inventory.test.js`, `test/budgets.test.js` | `pnpm --filter @velexis/ota-frontend test` |
 | End to end (Playwright + axe, production build in preview) | `repo:tools/e2e/specs/storefront` | `pnpm build && E2E_WITH_OTA=1 pnpm test:e2e -- --project=storefront specs/storefront/search.e2e.ts` |
+| No supplier word (X-063: search to cancellation, API answers, e-mails and PDFs) | `repo:tools/e2e/specs/storefront/no-supplier-journey.e2e.ts`, words in `repo:tools/e2e/support/supplier-words.ts` | `E2E_WITH_OTA=1 pnpm test:e2e -- --project=storefront specs/storefront/no-supplier-journey.e2e.ts` |
 | Stripe journeys (nightly) | `repo:tools/e2e/specs/storefront/checkout-stripe.e2e.ts` | project `storefront-stripe` (Stripe test keys and CLI) |
 | Accessibility and performance | `repo:tools/e2e/specs/storefront/a11y-pages.e2e.ts`, `repo:tools/e2e/specs/storefront/a11y-phone.e2e.ts`, `repo:ota/frontend/scripts/lighthouse.mjs` | `pnpm --filter @velexis/ota-frontend lighthouse -- --page results --runs 3` against a running preview |
 
