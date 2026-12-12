@@ -46,8 +46,8 @@ refusals for an OTA without an Amadeus connection of its own (OBE-149), the cons
 extras list `extras` of the new `ExtraOption` on `AncillaryCatalogue` (answered by `flights.getAncillaries` and a
 priced offer's `ancillaryCatalogue`) and on `BookingAncillaryOptions` (which no handler answers before OBE-213, M8) with
 the changed meaning of today's four extras lists, empty for a source Velexis supplies (Annex A rule 3.4); the SDK's
-methods do not change (`repo:ota/sdk/CHANGELOG.md`; `repo:ota/docs/api-changes.md` §10 for SDK-021's rows and §11 for
-OBE-185's, by the owner's answer 14 of 2026-12-12, since SDK-021 merged before OBE-185 by a slip in the run order). The
+methods do not change (`repo:ota/sdk/CHANGELOG.md`; `repo:ota/docs/api-changes.md` §10 for SDK-021's rows of the customer API (its console rows are §11 of
+`repo:ota/docs/api-changes-console-and-internal.md`) and §11 for OBE-185's, by the owner's answer 14 of 2026-12-12, since SDK-021 merged before OBE-185 by a slip in the run order). The
 build-your-own-frontend guide's §14 explains these changes to integrators
 (`repo:ota/frontend/docs/build-your-own-frontend.md`; its extras bullet has a dated update of 2026-12-12 for OBE-185).
 SDK-021 landed its steps 2 to 6 only, by the owner's answer 4 of 2026-12-10: the sentences about suppliers that wait

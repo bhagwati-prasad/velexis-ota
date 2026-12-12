@@ -163,7 +163,8 @@ checkout", fare rules under **Changes and refunds**, and the [[price-hold]] coun
 2026-12-12 (OBE-185, the owner's answer 12 of 2026-12-12): "Available in checkout" reads the catalogue's neutral list
 `extras` whenever the catalogue has the member, even empty, and today's four lists only when it has none: one line per
 kind with its lowest price, checked and cabin bags told apart by `bagType` (a bag that is not `cabin` counts as checked),
-each other service by its label (cut at " – ", so the flights it names are left out) and the seats. For a source
+each other service by its label (cut at " – ", so the flights it names are left out) and the seats (only where the
+storefront sells them, `features.seatSelection`). For a source
 Velexis supplies today's lists are empty, so without this the section would be missing. The bag rule, the label cut
 and the neutral list winning whenever it is present are Proposed (lead), made after the owner's go for wave 84 and named
 in the wave's report, where the owner may change it.
@@ -175,7 +176,7 @@ in the wave's report, where the owner may change it.
 | Wait for the countdown (or set `priced_offers.expires_at` in the past) | Live region announces 5 minutes left once; at zero "Price expired", Continue disabled, **Re-price** to the offer page |
 | Continue with guest checkout off and no session | Sign-in first (`next` back to this page) |
 | Continue when the OTA requires verification and the customer is unverified | "Verify your e-mail address to book" with "Send the link again" |
-| A priced offer of an OTA on Velexis supply with `features.ancillaries` on | "Available in checkout" lists the bags, the other services and the seats from `extras` (OBE-185); a catalogue whose `extras` is empty shows no section |
+| A priced offer of an OTA on Velexis supply with `features.ancillaries` on | "Available in checkout" lists the bags, the other services and (with `features.seatSelection`) the seats from `extras` (OBE-185); a catalogue whose `extras` is empty shows no section |
 | A fare whose `conditions` say both `refundable: false` and `changeable: false` (a low-cost fare of OBE-164 does) | The total box says "This fare cannot be changed or refunded." before Continue; a condition that is `true` or not known leaves the line out (OFE-033) |
 
 Code: `repo:ota/frontend/src/pages/price.js`, `repo:ota/frontend/src/components/price-breakdown.js`.
