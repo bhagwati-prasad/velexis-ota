@@ -383,7 +383,11 @@ test("closes the second booking with its order found: a record locator without i
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(badge(page, "booking")).toHaveText("Confirmed");
   await expect(page.locator('[data-attention="reconcile-review"]')).toHaveCount(0);
-  await expect(page.getByRole("main")).toContainText(foundOrder.recordLocator);
+  // FIX-W84-CONSOLE (the owner's answer 7 of 2026-12-11): the booking is Velexis-supplied, so the console shows the
+  // airline's records only; the stub's order holds the supplier's record alone, so the page shows none yet and never
+  // the supplier's record. The recorded order is checked in the database below.
+  await expect(page.getByRole("main")).toContainText("Record locator None yet");
+  await expect(page.getByRole("main")).not.toContainText(foundOrder.recordLocator);
   await expect(page.getByRole("button", { name: "Close the review" })).toHaveCount(0);
   await expectAdminPage(page, "Booking");
 

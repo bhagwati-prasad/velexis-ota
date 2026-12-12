@@ -43,9 +43,17 @@
 // `list` answers a draft too, finished after the transaction, so each row knows its source (`amadeusOrderId` `null`);
 // `get` passes the source to the detail: no wrapped order, no verbatim fare rules, no office id, order id or call-log
 // id, no supplier warning of a refresh (Velexis's own, the order not found, stays, as in customer scope), and
-// canRetrieve false. The record locators are left as they are (OBE-154's console wiring is the owner's open question),
-// and so are the base's offer ids (OBE-217's neutral offer id in console scope, open too). Proposed (lead), made after
-// the owner's go for wave 83 and named in the wave's report, where the owner may change it: the draft of `list`.
+// canRetrieve false. Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the
+// owner may change it: the draft of `list`.
+//
+// Since FIX-W84-CONSOLE (the owner's answer 7 of 2026-12-11): every console answer of a booking of a source Velexis
+// supplies passes the source on, so it answers the airline records only, the airline's main locator or `null`
+// (record-locators.ts, OBE-154's rule) and OBE-217's neutral offer ids, as customer scope does; an OTA's own source
+// answers as before. `list` reads each row's stored locators in its transaction (`storedLocatorsOf`) and its draft
+// passes them with the row's source (`toConsoleBookingSummary`'s `source`); `get` builds the customer-shaped base in
+// its draft's `finish`, once the source is known (console-bookings.mapper.ts `toConsoleBase`: the base and its fare
+// rules with the source and the booking's segments). The booking that console.bookings.patch, issue, cancel, resync and
+// closeReview answer is `get`'s (console-booking-actions.service.ts, review-closure.service.ts), so it follows too.
 //
 // Neither read is audited (the document: "Read-only; not audited per call", "Viewing is not audited"): their handlers
 // do not opt in with `@AuditedRead`, so the console audit interceptor writes a row only for a refused or failed call
@@ -63,8 +71,6 @@ import {
   fareConditionsOf,
   snapshotOffersOf,
   storedFareRulesOf,
-  toBookingFareRules,
-  toCustomerBooking,
   type FareRuleType,
 } from "../bookings/bookings.mapper";
 import { BookingsRepository } from "../bookings/bookings.repository";
@@ -96,9 +102,11 @@ import {
   decodeConsoleCursor,
   encodeConsoleCursor,
   storedConsoleSyncStatusOf,
+  toConsoleBase,
   toConsoleBooking,
   toConsoleBookingSummary,
   toSupplierSync,
+  type ConsoleBaseInput,
   type ConsoleBooking,
   type ConsoleBookingPage,
   type ConsoleBookingSyncStatus,
@@ -113,6 +121,7 @@ import {
   type ConsoleBookingSort,
 } from "./console-bookings.repository";
 import { supplierOrderColumnsOf } from "../bookings/supplier-order";
+import { storedLocatorsOf } from "../bookings/record-locators";
 
 export type ConsoleListBookingsQuery = NonNullable<operations["consoleListBookings"]["parameters"]["query"]>;
 
@@ -223,13 +232,26 @@ export class ConsoleBookingsService {
         trx,
         page.map((row) => row.currency),
       );
+      // FIX-W84-CONSOLE: each booking's records, so the main locator follows its source once the helper told it.
+      const locators = await storedLocatorsOf(
+        trx,
+        page.map((row) => row.id),
+      );
       return {
         rows: page,
         finish: (supply) => ({
-          // OBE-152: a row of a source Velexis supplies answers no order id; its main locator is as before.
-          data: page.map((row) =>
-            toConsoleBookingSummary(row, units.get(row.currency) ?? 2, now, undefined, supply.isVelexis(row)),
-          ),
+          // OBE-152: a row of a source Velexis supplies answers no order id. FIX-W84-CONSOLE: its main locator is the
+          // airline's or `null` (record-locators.ts `summaryLocatorOf`); an own source's is the row's, as before.
+          data: page.map((row) => {
+            const velexisSource = supply.isVelexis(row);
+            return toConsoleBookingSummary(
+              row,
+              units.get(row.currency) ?? 2,
+              now,
+              { velexisSource, locators: locators.get(row.id) },
+              velexisSource,
+            );
+          }),
           page: {
             nextCursor:
               rows.length > limit && last !== undefined
@@ -336,7 +358,8 @@ export class ConsoleBookingsService {
         syncError: stored.syncError,
         now,
       });
-    const base = toCustomerBooking({
+    // FIX-W84-CONSOLE: the customer-shaped base is built in `finish`, once the booking's source is known.
+    const baseInput: ConsoleBaseInput = {
       booking,
       children,
       travelers,
@@ -365,18 +388,17 @@ export class ConsoleBookingsService {
       cancelledBy: stored.cancelledBy,
       cancelReason: stored.cancelReason,
       cancellationFacts,
-      // Console scope: a staff member's cancellation reason is shown too.
-      scope: "console",
+      // Console scope (`toConsoleBase`): a staff member's cancellation reason is shown too.
       amadeus: consoleOrderOf(stored.orderSnapshot, stored.orderDictionaries, booking.supplier),
       fareConditions:
         offers.length === 0 ? null : fareConditionsOf(storedRules?.offers ?? [], offers, booking.currency),
       fareRules:
         wantsFareRules && storedRules !== undefined
-          ? toBookingFareRules({ booking, stored: storedRules, offers, minorUnits })
+          ? { booking, stored: storedRules, offers, minorUnits }
           : null,
       syncStatus: bookingSyncStatusOf(syncStatus),
       warnings: [...warnings.supplier, ...warnings.own],
-    });
+    };
     const lastSupplierRequestId = await this.repository.lastOrderRead(trx, bookingId);
     const events = await this.repository.events(trx, bookingId, { limit: DETAIL_LIMITS.events });
     const notes = await this.repository.events(trx, bookingId, {
@@ -422,7 +444,9 @@ export class ConsoleBookingsService {
       finish: (supply) => {
         // OBE-152: a source Velexis supplies shows none of the supplier's details (console-bookings.mapper.ts).
         const velexisSource = supply.isVelexis(booking);
-        const { warnings: _warnings, ...rest } = base;
+        // FIX-W84-CONSOLE: the airline records only, the airline's main locator or `null`, and OBE-217's neutral offer
+        // ids for a source Velexis supplies; an own source's stored records and offer ids, as before.
+        const { warnings: _warnings, ...rest } = toConsoleBase(baseInput, velexisSource);
         const shown = velexisSource ? warnings.own : [...warnings.supplier, ...warnings.own];
         return toConsoleBooking(
           // Every remark, the staff and system ones included.
@@ -463,6 +487,8 @@ export class ConsoleBookingsService {
             consoleActions: consoleActionsOf({ ...actions, velexisSource }),
             cancellationMode,
             velexisSource,
+            // FIX-W84-CONSOLE: the offer ids of the forms of payment and of identification, numbered as the base's.
+            segments: children.segments,
           },
         );
       },

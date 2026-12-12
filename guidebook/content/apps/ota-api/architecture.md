@@ -476,11 +476,28 @@ only; the golden test itself is unchanged). The actor "Supplier" and the warning
 go for wave 83; the mappers' `velexisSource` members, the events' call-log id `null`, the empty `automatedProcess`, the
 retrieve's reason, message and place, resync leaving out the warnings and the integration test's scenarios are Proposed
 (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it. Open
-points, named in the wave's report: the console's record locators and offer ids are unchanged, so whether the console
-answers OBE-217's neutral offer id stays the owner's open question with OBE-154's three other console files;
+points, named in the wave's report: the console's record locators and offer ids were unchanged (FIX-W84-CONSOLE below
+settles them; OBE-154's three other console files stay open);
 `console.customers.get` (`recentBookings`, one of those files) still answers a Velexis booking's `amadeusOrderId`;
 `FareRuleSet.raw` (the verbatim fare rules text) is still answered in both scopes; dropping a refresh's warnings in
 `console.bookings.get` has no test that reaches it.
+
+2026-12-11 (FIX-W84-CONSOLE, the owner's answer 7 of 2026-12-11, after OBE-158's console leak walk found the
+supplier's record and offer id in the console's booking answers): every console answer of a booking of a source
+Velexis supplies passes the source on. `console.bookings.get` builds its customer-shaped base after the transaction,
+once OBE-148's helper told the source (`toConsoleBase` in `repo:ota/backend/src/console/console-bookings.mapper.ts`:
+`toCustomerBooking` in console scope with `velexisSource`, and the fare rules with the source and the booking's
+segments), so `recordLocators` holds the airline records only, `recordLocator` is the first of them or `null`
+(`repo:ota/backend/src/bookings/record-locators.ts`), and every offer id is OBE-217's neutral one, as customer scope
+answers them; the console-only `formOfPayments[].flightOfferIds` and `formOfIdentifications[].flightOfferIds` are
+numbered the same way (`toConsoleBooking` with the booking's segments; an id outside the order is left out). `console.bookings.list` reads each row's stored records (`storedLocatorsOf`) and answers the airline's
+main locator or `null` (`summaryLocatorOf`). The booking that patch, issue, cancel, resync and the review closure answer
+is `console.bookings.get`'s, so it follows with no change in their files. This settles "whether the console answers
+OBE-217's neutral offer id": yes. An OTA's own source answers as before. `console.customers.get`'s recent bookings and
+OBE-154's three other console files stay open. The names `ConsoleBaseInput` and `toConsoleBase`, the member
+`segments` of `ConsoleDetailsInput`, the neutral ids of the forms of payment and of identification, and leaving out an
+id outside the order are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where
+the owner may change it.
 
 2026-12-03 (OBE-154): the record step reads the booking's source (OBE-148's helper) inside its `try`, after the
 supplier order exists. A platform that cannot be read there counts as a failed record step (`record_failed`):

@@ -72,12 +72,30 @@
 //     booking never shows (console-booking-actions.service.ts refuses it with `409 BOOKING_NOT_MODIFIABLE`).
 //   The net amounts (`net`, `ConsoleBookingPricing`) are the OTA's cost price (rule 3.2): until Velexis's price rules
 //   exist (OBE-192) the price Velexis sets equals the supplier's net, so the stored amounts are answered as they are.
-//   The record locators and the offer ids of the inherited booking stay as they are (OBE-154's console files and
-//   OBE-217's neutral offer id in console scope are the owner's open question). The actor name "Supplier" is the
-//   block's proposal, accepted with the owner's go for wave 83. Proposed (lead), made after the owner's go for wave 83
-//   and named in the wave's report, where the owner may change it: the member and parameter `velexisSource` of each
-//   function, the events' call-log id, the empty `automatedProcess`, and the place of `not_supported` among
-//   canRetrieve's reasons (after the booking's own reasons and the capability).
+//   The actor name "Supplier" is the block's proposal, accepted with the owner's go for wave 83. Proposed (lead), made
+//   after the owner's go for wave 83 and named in the wave's report, where the owner may change it: the member and
+//   parameter `velexisSource` of each function, the events' call-log id, the empty `automatedProcess`, and the place of
+//   `not_supported` among canRetrieve's reasons (after the booking's own reasons and the capability).
+//
+// Since FIX-W84-CONSOLE (the owner's answer 7 of 2026-12-11, which settles "whether the console answers OBE-217's
+// neutral offer id": yes) the record locators and the offer ids of a booking of a source Velexis supplies are as
+// customer scope answers them; an OTA's own source answers as before:
+//   - the detail's customer-shaped base (`toConsoleBase`) is toCustomerBooking in console scope with the booking's
+//     source: the airline records only, the airline's main locator or `null` while the airline has given none
+//     (bookings/record-locators.ts `visibleRecordsOf`, OBE-154's rule), the ticketless line naming that locator, and
+//     OBE-217's neutral offer ids (order-recorder.ts `orderOfferIdsOf`, ADR-0030 Annex A rule 3.5) in the segments,
+//     the records and the fare rules (bookings.mapper.ts `toBookingFareRules` with the booking's segments);
+//   - the list row's main locator is the airline's or `null` (`toConsoleBookingSummary` with its `source`,
+//     record-locators.ts `summaryLocatorOf` over the stored locators the list reads);
+//   - the console-only `formOfPayments[].flightOfferIds` and `formOfIdentifications[].flightOfferIds` answer the same
+//     neutral ids (`toConsoleBooking` with the booking's `segments`); an id of an offer outside the order is left out,
+//     and a form of identification left with none answers no `flightOfferIds` (the member is optional, at least one
+//     item when present).
+// Every console answer of a booking goes through console.bookings.get (console-bookings.service.ts), so the booking
+// that patch, issue, cancel, resync and the review closure answer follows it too. Proposed (lead), made after the
+// owner's go for wave 84 and named in the wave's report, where the owner may change it: the names `ConsoleBaseInput`
+// and `toConsoleBase`, the member `segments` of `ConsoleDetailsInput`, the neutral ids of the forms of payment and of
+// identification, and leaving out an id outside the order.
 import { supplyMembersOf } from "../supply/registry/supply-label";
 import type { components } from "@velexis/api-types";
 import { redactPayload } from "@velexis/logger";
@@ -88,12 +106,16 @@ import {
   dictionariesOf,
   FRESH_SYNC_MS,
   listFingerprint,
+  toBookingFareRules,
+  toCustomerBooking,
   type BookingAmadeus,
+  type CustomerBookingInput,
+  type FareRulesInput,
 } from "../bookings/bookings.mapper";
-import type { BookingRemarkRow, BookingRow } from "../bookings/bookings.repository";
+import type { BookingRemarkRow, BookingRow, BookingSegmentRow } from "../bookings/bookings.repository";
 import { ORDER_NOT_FOUND } from "../bookings/customer-bookings.service";
 import { maskedIdentifications } from "../bookings/identifications";
-import type { Booking } from "../bookings/order-recorder";
+import { orderOfferIdsOf, type Booking, type OrderOfferIds } from "../bookings/order-recorder";
 import type { StaffPermission } from "../common/auth/roles";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import { invalidCursor } from "../reference/reference.mapper";
@@ -304,7 +326,7 @@ export interface ConsoleSummarySource {
  * A row of console.bookings.list. Without `source` the row's own main locator is answered, as before OBE-154; with it,
  * a Velexis source answers the airline's reference or `null` (record-locators.ts `summaryLocatorOf`). `velexisSource`
  * (OBE-152): the booking's source is one Velexis supplies, so `amadeusOrderId` is `null`; it leaves the main locator as
- * `source` decides it.
+ * `source` decides it. console.bookings.list passes both since FIX-W84-CONSOLE (see the file header).
  */
 export function toConsoleBookingSummary(
   row: ConsoleBookingListRow,
@@ -925,6 +947,36 @@ export function failureOf(
   };
 }
 
+/**
+ * What the customer-shaped base of the detail is built from (FIX-W84-CONSOLE): toCustomerBooking's input without its
+ * scope and the booking's source, and the fare rules' input when they are asked for and stored (`null`: none answered).
+ */
+export interface ConsoleBaseInput extends Omit<
+  CustomerBookingInput,
+  "scope" | "velexisSource" | "fareRules"
+> {
+  readonly fareRules: Omit<FareRulesInput, "velexisSource" | "segments"> | null;
+}
+
+/**
+ * The customer-shaped base of console.bookings.get (see the file header): toCustomerBooking in console scope with the
+ * booking's source, so a source Velexis supplies answers the airline records only, the airline's main locator or
+ * `null`, and OBE-217's neutral offer ids, its fare rules' too (numbered with the booking's segments, as customer scope
+ * numbers them). An OTA's own source (`velexisSource` false) answers the stored records and offer ids, as before.
+ */
+export function toConsoleBase(input: ConsoleBaseInput, velexisSource: boolean): Booking {
+  const { fareRules, ...rest } = input;
+  return toCustomerBooking({
+    ...rest,
+    scope: "console",
+    velexisSource,
+    fareRules:
+      fareRules === null
+        ? null
+        : toBookingFareRules({ ...fareRules, velexisSource, segments: input.children.segments }),
+  });
+}
+
 /** Everything the console detail adds to the customer-shaped booking. */
 export interface ConsoleDetailsInput {
   readonly booking: BookingRow;
@@ -943,6 +995,30 @@ export interface ConsoleDetailsInput {
    * order, office id, order id or call detail (see the file header). Absent: an own source.
    */
   readonly velexisSource?: boolean;
+  /**
+   * The booking's segments in their order (BookingsRepository.children), which number a Velexis source's offers in the
+   * forms of payment and of identification as in the base (FIX-W84-CONSOLE; order-recorder.ts `orderOfferIdsOf`).
+   * Absent for a Velexis source: no offer id of those members is answered.
+   */
+  readonly segments?: readonly Pick<BookingSegmentRow, "amadeusFlightOfferId">[] | undefined;
+}
+
+/** The ids of `ids` as `offerIds` answers them, an id of an offer outside the order left out (FIX-W84-CONSOLE). */
+function neutralOfferIdsOf(ids: readonly string[], offerIds: OrderOfferIds): string[] {
+  return ids.flatMap((id) => {
+    const neutral = offerIds.of(id);
+    return neutral === null ? [] : [neutral];
+  });
+}
+
+/** A form of identification with its offer ids as `offerIds` answers them, none left: no `flightOfferIds`. */
+function withNeutralOfferIds(entry: JsonObject, offerIds: OrderOfferIds): JsonObject {
+  if (!Array.isArray(entry["flightOfferIds"])) {
+    return entry;
+  }
+  const { flightOfferIds, ...rest } = entry;
+  const neutral = neutralOfferIdsOf(strings(flightOfferIds), offerIds);
+  return neutral.length === 0 ? rest : { ...rest, flightOfferIds: neutral };
 }
 
 /**
@@ -962,6 +1038,12 @@ export function toConsoleBooking(base: Booking, input: ConsoleDetailsInput): Con
   const { booking, details } = input;
   // OBE-152: a source Velexis supplies shows no verbatim order, office id, order id or call detail.
   const velexis = input.velexisSource === true;
+  // FIX-W84-CONSOLE: a Velexis source's offer ids in the console-only members, numbered as the base's.
+  const offerIds = orderOfferIdsOf(input.segments ?? [], velexis);
+  const formOfPayments = records(details.formOfPayments).flatMap(
+    (entry) => toConsoleFormOfPayment(entry) ?? [],
+  );
+  const formOfIdentifications = maskedIdentifications(details.formOfIdentifications);
   return {
     ...base,
     ...(velexis ? withoutVerbatimOrderOf(base) : {}),
@@ -983,11 +1065,16 @@ export function toConsoleBooking(base: Booking, input: ConsoleDetailsInput): Con
     automatedProcess: velexis
       ? []
       : (records(details.automatedProcess) as ConsoleBooking["automatedProcess"]),
-    formOfPayments: records(details.formOfPayments).flatMap((entry) => toConsoleFormOfPayment(entry) ?? []),
+    formOfPayments: velexis
+      ? formOfPayments.map((entry) => ({
+          ...entry,
+          flightOfferIds: neutralOfferIdsOf(entry.flightOfferIds, offerIds),
+        }))
+      : formOfPayments,
     commissions: records(details.commissions) as ConsoleBooking["commissions"],
-    formOfIdentifications: maskedIdentifications(
-      details.formOfIdentifications,
-    ) as ConsoleBooking["formOfIdentifications"],
+    formOfIdentifications: (velexis
+      ? formOfIdentifications.map((entry) => withNeutralOfferIds(entry, offerIds))
+      : formOfIdentifications) as ConsoleBooking["formOfIdentifications"],
     issueRequested: booking.issueRequested,
     notes: input.notes.map((row) => toConsoleNote(row, booking.id)),
     events: input.events.map((row) => toConsoleEvent(row, velexis)),

@@ -50,6 +50,7 @@ import {
   consoleSourceRefusalOf,
   reviewClosureRefusalOf,
   staffCancelRefusalOf,
+  toConsoleBase,
   toConsoleBooking,
   toConsoleBookingSummary,
   toConsoleEvent,
@@ -59,6 +60,7 @@ import {
   NEUTRAL_SUPPLIER_NAME,
   VELEXIS_SUPPORT_NAME,
   type ConsoleActionsInput,
+  type ConsoleBaseInput,
   type ConsoleCancellationModeInput,
   type ConsoleDetailsInput,
 } from "./console-bookings.mapper";
@@ -1103,5 +1105,352 @@ describe("console scope of a booking for both kinds of source [OBE-152]", () => 
     for (const actions of [consoleActionsOf(input()), consoleActionsOf(input({ velexisSource: false }))]) {
       expect([actions.canRetrieve, actions.reasons["canRetrieve"]]).toEqual([true, undefined]);
     }
+  });
+});
+
+// The customer-shaped base of console.bookings.get (`toConsoleBase`, FIX-W84-CONSOLE; the owner's answer 7 of
+// 2026-12-11): for a booking of a source Velexis supplies it is toCustomerBooking in console scope with the source, so
+// it answers the airline records only, the airline's main locator or `null` (record-locators.ts, OBE-154's rule) and
+// OBE-217's neutral offer ids in the segments, the records and the fare rules; an OTA's own source answers its stored
+// records and offer ids, as before. The booking's stored offer ids are the supplier's ("7" and "9"); one airline record
+// names an offer outside the order, and one stored fare rule an offer no segment names.
+describe("toConsoleBase: the records and offer ids of a booking by its source [FIX-W84-CONSOLE]", () => {
+  const SUPPLIER_RECORD = "QX8P4T";
+  const AIRLINE_RECORD = "AFX7Y2";
+  const OTHER_AIRLINE_RECORD = "KLM9Q1";
+  const OUTBOUND_OFFER = "7";
+  const RETURN_OFFER = "9";
+  const booking = {
+    id: "bkg_01JTEST0000000000000FIX84",
+    environment: "test",
+    reference: "VXK7M2Q9",
+    channel: "storefront",
+    customerId: null,
+    status: "ticketed",
+    supplier: AMADEUS_SUPPLIER,
+    supplyId: "sup_0123456789ABCDEF",
+    recordLocator: SUPPLIER_RECORD,
+    originSystemCode: "1A",
+    tripType: "round_trip",
+    currency: "EUR",
+    pricingMode: "markup",
+    netAmount: "200.00",
+    netBaseAmount: "180.00",
+    netFeesAmount: "0.00",
+    markupAmount: "20.90",
+    feesAmount: "0.00",
+    cardFeeAmount: "0.00",
+    ancillariesAmount: "0.00",
+    taxesAmount: "20.00",
+    totalAmount: "220.90",
+    amountPaid: "220.90",
+    amountRefunded: "0.00",
+    ticketingStatus: "issued",
+    ticketingDeadlineAt: null,
+    lastTicketingDate: null,
+    issuedAt: null,
+    confirmationHeld: false,
+    lastSyncedAt: null,
+    lastArrivalAt: new Date("2030-02-10T12:00:00Z"),
+    metadata: {},
+    version: 4,
+    createdAt: new Date("2029-12-01T10:00:00Z"),
+    updatedAt: new Date("2029-12-01T10:00:00Z"),
+    cancelledAt: null,
+  } as unknown as BookingRow;
+  const segment = (offerId: string, itineraryIndex: number, departure: string) => ({
+    id: `seg_${offerId}`,
+    amadeusFlightOfferId: offerId,
+    amadeusSegmentId: String(itineraryIndex + 1),
+    itineraryIndex,
+    segmentIndex: 0,
+    carrierCode: "AF",
+    flightNumber: "6",
+    operatingCarrierCode: null,
+    aircraftCode: null,
+    departureIata: itineraryIndex === 0 ? "CDG" : "JFK",
+    departureTerminal: null,
+    departureLocal: `${departure}T10:00:00`,
+    departureAt: new Date(`${departure}T10:00:00Z`),
+    arrivalIata: itineraryIndex === 0 ? "JFK" : "CDG",
+    arrivalTerminal: null,
+    arrivalLocal: `${departure}T12:35:00`,
+    arrivalAt: new Date(`${departure}T18:35:00Z`),
+    durationMinutes: 515,
+    numberOfStops: 0,
+    cabin: "ECONOMY",
+    bookingClass: "Y",
+    fareBasis: null,
+    brandedFare: null,
+    includedCheckedBags: null,
+    status: "HK",
+    isFlown: false,
+  });
+  const record = (reference: string, originSystemCode: string, flightOfferId: string, isPrimary = false) => ({
+    reference,
+    originSystemCode,
+    creationDate: null,
+    flightOfferId,
+    isPrimary,
+  });
+  const rule = { category: "REFUND", notApplicable: false };
+  const input = (airline: boolean): ConsoleBaseInput =>
+    ({
+      booking,
+      children: {
+        travelers: [],
+        contacts: [],
+        segments: [segment(OUTBOUND_OFFER, 0, "2030-02-01"), segment(RETURN_OFFER, 1, "2030-02-10")],
+        tickets: [],
+        remarks: [],
+        associatedRecords: [
+          record(SUPPLIER_RECORD, "1A", OUTBOUND_OFFER, true),
+          ...(airline
+            ? [record(AIRLINE_RECORD, "AF", RETURN_OFFER), record(OTHER_AIRLINE_RECORD, "KL", "42")]
+            : []),
+        ],
+      },
+      travelers: [],
+      payments: [],
+      policy: "issue_after_payment",
+      minorUnits: 2,
+      now: new Date("2029-12-02T10:00:00Z"),
+      allowedActions: {},
+      ancillaries: [],
+      refunds: [],
+      documents: [],
+      cancelledBy: null,
+      cancelReason: null,
+      cancellationFacts: {
+        cancelled: undefined,
+        state: { kind: "none" },
+        claimPending: false,
+        payments: new Map(),
+      },
+      amadeus: null,
+      fareConditions: null,
+      fareRules: {
+        booking,
+        stored: {
+          loadedAt: "2029-12-01T10:00:00.000Z",
+          types: ["refunds"],
+          offers: [
+            { flightOfferId: RETURN_OFFER, fareRules: { currency: "EUR", rules: [rule] } },
+            { flightOfferId: "11", fareRules: { currency: "EUR", rules: [rule] } },
+          ],
+        },
+        offers: [],
+        minorUnits: 2,
+      },
+      syncStatus: "fresh",
+      warnings: [],
+    }) as unknown as ConsoleBaseInput;
+
+  it("answers a Velexis source's airline records only, the first as the main locator, with neutral offer ids", () => {
+    const base = toConsoleBase(input(true), true);
+
+    expect(base.recordLocator).toBe(AIRLINE_RECORD);
+    expect(
+      base.recordLocators.map((entry) => [entry.reference, entry.kind, entry.primary, entry.flightOfferId]),
+    ).toEqual([
+      [AIRLINE_RECORD, "airline", true, "2"],
+      // A record that names an offer outside the order answers no offer id.
+      [OTHER_AIRLINE_RECORD, "airline", false, null],
+    ]);
+    expect(base.itineraries.map((itinerary) => itinerary.segments[0]?.flightOfferId)).toEqual(["1", "2"]);
+    // The fare rules are numbered with the segments; an offer no segment names after them.
+    expect(base.fareRules?.rules.map((entry) => entry.flightOfferId)).toEqual(["2", "3"]);
+    expect(base.fareRules).not.toHaveProperty("amadeus");
+    expect(JSON.stringify(base)).not.toContain(SUPPLIER_RECORD);
+  });
+
+  it("answers null as a Velexis source's main locator while the airline has given no record", () => {
+    const base = toConsoleBase(input(false), true);
+
+    expect(base.recordLocator).toBeNull();
+    expect(base.recordLocators).toEqual([]);
+    expect(JSON.stringify(base)).not.toContain(SUPPLIER_RECORD);
+  });
+
+  it("keeps the base's records and offer ids in the console booking of a Velexis source", () => {
+    const base = toConsoleBase(input(true), true);
+    const details = {
+      environment: "test",
+      createdByStaffId: null,
+      netServicesAmount: null,
+      markupRuleId: null,
+      markupRuleName: null,
+      ticketingAgreement: null,
+      automatedProcess: null,
+      formOfPayments: null,
+      commissions: null,
+      formOfIdentifications: null,
+      failureCode: null,
+      failureMessage: null,
+      tags: [],
+      paymentStatus: "paid",
+      customerEmail: null,
+      customerFirstName: null,
+      customerLastName: null,
+      customerStatus: null,
+      reconcileOutcome: null,
+    } satisfies ConsoleBookingDetailsRow;
+
+    const answer = toConsoleBooking(base, {
+      booking,
+      details,
+      minorUnits: 2,
+      supplierSync: toSupplierSync({
+        status: "fresh",
+        lastSyncedAt: null,
+        lastAttemptAt: null,
+        syncError: null,
+        lastSupplierRequestId: null,
+        nextScheduledSyncAt: null,
+        differences: [],
+        velexisSource: true,
+      }),
+      events: [],
+      notes: [],
+      supplierRequests: [],
+      staffActions: [],
+      consoleActions: {} as ConsoleDetailsInput["consoleActions"],
+      cancellationMode: null,
+      velexisSource: true,
+    });
+
+    expect([answer.recordLocator, answer.recordLocators, answer.itineraries, answer.fareRules]).toEqual([
+      base.recordLocator,
+      base.recordLocators,
+      base.itineraries,
+      base.fareRules,
+    ]);
+    expect(JSON.stringify(answer)).not.toContain(SUPPLIER_RECORD);
+  });
+
+  it("answers an own source's stored records and offer ids, as before", () => {
+    const base = toConsoleBase(input(true), false);
+
+    expect(base.recordLocator).toBe(SUPPLIER_RECORD);
+    expect(
+      base.recordLocators.map((entry) => [entry.reference, entry.kind, entry.primary, entry.flightOfferId]),
+    ).toEqual([
+      [SUPPLIER_RECORD, "supplier", true, OUTBOUND_OFFER],
+      [AIRLINE_RECORD, "airline", false, RETURN_OFFER],
+      [OTHER_AIRLINE_RECORD, "airline", false, "42"],
+    ]);
+    expect(base.itineraries.map((itinerary) => itinerary.segments[0]?.flightOfferId)).toEqual([
+      OUTBOUND_OFFER,
+      RETURN_OFFER,
+    ]);
+    expect(base.fareRules?.rules.map((entry) => entry.flightOfferId)).toEqual([RETURN_OFFER, "11"]);
+    expect(base.fareRules?.amadeus?.map((entry) => entry.flightOfferId)).toEqual([RETURN_OFFER, "11"]);
+  });
+});
+
+// The console-only offer ids of a booking by its source (`toConsoleBooking` with the booking's `segments`,
+// FIX-W84-CONSOLE): for a source Velexis supplies, `formOfPayments[].flightOfferIds` and
+// `formOfIdentifications[].flightOfferIds` answer the neutral ids, numbered as the base's segments number them; an id
+// outside the order is left out, and a form of identification left with none answers no `flightOfferIds`. An OTA's own
+// source answers the stored ids, as before.
+describe("toConsoleBooking: the offer ids of the forms of payment and of identification by source [FIX-W84-CONSOLE]", () => {
+  const booking = {
+    id: "bkg_01JTEST0000000000000FIX85",
+    environment: "test",
+    status: "confirmed",
+    amadeusOrderId: null,
+    queuingOfficeId: null,
+    ownerOfficeId: null,
+    checkoutId: null,
+    pricedOfferId: null,
+    customerId: null,
+    contactEmail: "traveller@example.com",
+    issueRequested: false,
+    currency: "EUR",
+    pricingMode: "markup",
+    netAmount: "200.00",
+    netBaseAmount: "180.00",
+    netFeesAmount: "0.00",
+    taxesAmount: "20.00",
+    markupAmount: "20.90",
+    feesAmount: "0.00",
+    cardFeeAmount: "0.00",
+    totalAmount: "220.90",
+  } as unknown as BookingRow;
+  const details: ConsoleBookingDetailsRow = {
+    environment: "test",
+    createdByStaffId: null,
+    netServicesAmount: null,
+    markupRuleId: null,
+    markupRuleName: null,
+    ticketingAgreement: null,
+    automatedProcess: null,
+    formOfPayments: [
+      { other: { method: "ACCOUNT", flightOfferIds: ["9", "7"] } },
+      { other: { method: "CASH", flightOfferIds: ["42"] } },
+    ],
+    commissions: null,
+    formOfIdentifications: [
+      {
+        identificationType: "PASSPORT",
+        number: "123456789",
+        travelerIds: ["1"],
+        flightOfferIds: ["7", "42"],
+      },
+      { identificationType: "PASSPORT", number: "987654321", travelerIds: ["2"], flightOfferIds: ["42"] },
+    ],
+    failureCode: null,
+    failureMessage: null,
+    tags: [],
+    paymentStatus: "paid",
+    customerEmail: null,
+    customerFirstName: null,
+    customerLastName: null,
+    customerStatus: null,
+    reconcileOutcome: null,
+  };
+  /** The booking's segments: offer "7" outbound, then "9". */
+  const segments = [{ amadeusFlightOfferId: "7" }, { amadeusFlightOfferId: "9" }];
+  const detailsInput = (velexisSource: boolean): ConsoleDetailsInput => ({
+    booking,
+    details,
+    minorUnits: 2,
+    supplierSync: {} as ConsoleDetailsInput["supplierSync"],
+    events: [],
+    notes: [],
+    supplierRequests: [],
+    staffActions: [],
+    consoleActions: {} as ConsoleDetailsInput["consoleActions"],
+    cancellationMode: null,
+    velexisSource,
+    segments,
+  });
+  const base = { id: booking.id } as unknown as Booking;
+
+  it("answers a Velexis source's neutral ids, leaving out an offer outside the order", () => {
+    const answer = toConsoleBooking(base, detailsInput(true));
+
+    expect(answer.formOfPayments.map((entry) => entry.flightOfferIds)).toEqual([["2", "1"], []]);
+    expect(answer.formOfIdentifications.map((entry) => entry.flightOfferIds)).toEqual([["1"], undefined]);
+    expect(answer.formOfIdentifications[1]).not.toHaveProperty("flightOfferIds");
+    // The numbers are cut as before.
+    expect(answer.formOfIdentifications.map((entry) => entry.number)).toEqual(["6789", "4321"]);
+  });
+
+  it("answers no offer id of those members for a Velexis source whose segments were not given", () => {
+    const answer = toConsoleBooking(base, { ...detailsInput(true), segments: undefined });
+
+    expect(answer.formOfPayments.map((entry) => entry.flightOfferIds)).toEqual([[], []]);
+    expect(answer.formOfIdentifications.every((entry) => !("flightOfferIds" in entry))).toBe(true);
+  });
+
+  it("answers an own source's stored ids, as before", () => {
+    const answer = toConsoleBooking(base, detailsInput(false));
+
+    expect(answer.formOfPayments.map((entry) => entry.flightOfferIds)).toEqual([["9", "7"], ["42"]]);
+    expect(answer.formOfIdentifications.map((entry) => entry.flightOfferIds)).toEqual([["7", "42"], ["42"]]);
+    expect(toConsoleBooking(base, { ...detailsInput(false), segments: undefined }).formOfPayments).toEqual(
+      answer.formOfPayments,
+    );
   });
 });

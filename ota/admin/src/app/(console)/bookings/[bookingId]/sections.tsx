@@ -899,10 +899,11 @@ function EnvironmentPill({ environment }: { readonly environment: StaffEnvironme
 
 /** The booking's name, states and the way back to the list. */
 function Header({ booking, tab }: { readonly booking: ConsoleBooking; readonly tab: BookingTab }) {
-  // A Velexis source's booking answers no supplier order id in console scope (OBE-152): its record locator tells that
-  // the order exists, and console.bookings.get still refreshes it.
-  const hasOrder =
-    booking.amadeusOrderId !== null || (isVelexisSupplied(booking) && booking.recordLocators.length > 0);
+  // A Velexis source's booking answers no supplier order id in console scope (OBE-152), and since FIX-W84-CONSOLE only
+  // the airline's records, which the airline may not have given yet. The owner's answer of 2026-12-11 (answer 10,
+  // replacing wave 83's "Velexis label plus a record locator"): a Velexis-supplied booking offers the sync without a
+  // record locator, and console.bookings.get still refreshes it; neither kind offers it when cancelled or pending.
+  const hasOrder = booking.amadeusOrderId !== null || isVelexisSupplied(booking);
   const canSync = hasOrder && booking.status !== "cancelled" && booking.status !== "pending";
   return (
     <div className="grid gap-3">

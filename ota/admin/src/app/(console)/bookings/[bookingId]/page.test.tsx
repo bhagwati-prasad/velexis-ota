@@ -2108,6 +2108,49 @@ describe("/bookings/[bookingId] in neutral words, with its supply (OAD-025)", ()
     );
   });
 
+  it("[FIX-W84-CONSOLE] offers the sync for a Velexis-supplied booking with no order id and no record locator", async () => {
+    // The owner's answer of 2026-12-11 (answer 10): console scope answers a Velexis source's airline records only, so a
+    // booking the airline has given no record yet answers none; the link shows all the same.
+    api = fakeOtaApi({ profile: withoutAmadeusTools(true) });
+    vi.stubGlobal("fetch", api.fetch);
+    bookingAnswers(
+      ticketedBooking({
+        supplyId: SUPPLY_ID,
+        supplyLabel: "Velexis",
+        amadeusOrderId: null,
+        recordLocator: null,
+        recordLocators: [],
+      }),
+    );
+    const page = await renderTab(BOOKING_ID, "overview");
+    expect(fact(region(page, "Booking"), "Supplier order id")).toBe("None");
+    expect(within(page).getByText("None yet")).toBeTruthy();
+    expect(within(page).getByRole("link", { name: "Sync from the supplier" }).getAttribute("href")).toBe(
+      `/bookings/${BOOKING_ID}?refresh=1`,
+    );
+  });
+
+  it("[FIX-W84-CONSOLE] offers no sync for a Velexis-supplied booking that is pending or cancelled", async () => {
+    // The owner's answer of 2026-12-11 (answer 10): with or without an order id, never when cancelled or pending.
+    for (const status of ["pending", "cancelled"] as const) {
+      api = fakeOtaApi({ profile: withoutAmadeusTools(true) });
+      vi.stubGlobal("fetch", api.fetch);
+      bookingAnswers(
+        ticketedBooking({
+          supplyId: SUPPLY_ID,
+          supplyLabel: "Velexis",
+          status,
+          amadeusOrderId: null,
+          recordLocator: null,
+          recordLocators: [],
+        }),
+      );
+      const page = await renderTab(BOOKING_ID, "overview");
+      expect(within(page).getByRole("heading", { level: 1 }).textContent).toBe("Booking VX7K2Q");
+      expect(within(page).queryByRole("link", { name: "Sync from the supplier" })).toBeNull();
+    }
+  });
+
   it("[OAD-025 AC1] names no supplier on any tab for an OTA without the tools", async () => {
     api = fakeOtaApi({ profile: withoutAmadeusTools(false) });
     vi.stubGlobal("fetch", api.fetch);

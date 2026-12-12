@@ -294,3 +294,389 @@ describe("ConsoleBookingsService.get: the declaration of the booking's own sourc
     ]);
   });
 });
+
+// FIX-W84-CONSOLE (the owner's answer 7 of 2026-12-11): every console answer of a booking of a source Velexis supplies
+// passes the source on, so console.bookings.get (whose answer patch, issue, cancel, resync and the review closure give
+// back) and console.bookings.list answer the airline records only, the airline's main locator or `null`
+// (record-locators.ts, OBE-154's rule) and OBE-217's neutral offer ids (order-recorder.ts `orderOfferIdsOf`), in the
+// segments, the records and the fare rules; an OTA's own source answers its stored records and offer ids, as before.
+// The booking is the one above, whose stored offer id is the supplier's "2"; its supply id is a Velexis source's in a
+// fake platform (the helper of OBE-148 reads it after the transaction), or none for an own source. The database fake
+// answers the list's reads of each booking's records (record-locators.ts `storedLocatorsOf`) by table.
+describe("console scope of a Velexis source's records and offer ids [FIX-W84-CONSOLE]", () => {
+  const VELEXIS_SUPPLY = "sup_0123456789ABCDEF";
+  const SUPPLIER_RECORD = BOOKING.recordLocator;
+  const AIRLINE_RECORD = "AFX7Y2";
+  const STORED_OFFER_ID = "2";
+  const supplierRecord = {
+    reference: SUPPLIER_RECORD,
+    originSystemCode: "1A",
+    creationDate: null,
+    flightOfferId: STORED_OFFER_ID,
+    isPrimary: true,
+  };
+  const airlineRecord = {
+    reference: AIRLINE_RECORD,
+    originSystemCode: "AF",
+    creationDate: null,
+    flightOfferId: STORED_OFFER_ID,
+    isPrimary: false,
+  };
+  const segment = {
+    id: "seg_01JA4CG3S8W1Z4C7F0H3L6P9T2",
+    amadeusFlightOfferId: STORED_OFFER_ID,
+    amadeusSegmentId: "1",
+    itineraryIndex: 0,
+    segmentIndex: 0,
+    carrierCode: "AF",
+    flightNumber: "6",
+    operatingCarrierCode: null,
+    aircraftCode: null,
+    departureIata: "CDG",
+    departureTerminal: null,
+    departureLocal: "2027-02-09T10:00:00",
+    departureAt: at(30 * DAY),
+    arrivalIata: "JFK",
+    arrivalTerminal: null,
+    arrivalLocal: "2027-02-09T12:35:00",
+    arrivalAt: at(30 * DAY + 8 * HOUR),
+    durationMinutes: 515,
+    numberOfStops: 0,
+    cabin: "ECONOMY",
+    bookingClass: "Y",
+    fareBasis: null,
+    brandedFare: null,
+    includedCheckedBags: null,
+    status: "HK",
+    isFlown: false,
+  };
+  /** The stored fare rules of the order (`order_included.fareRules`), under the supplier's offer id. */
+  const orderIncluded = {
+    fareRules: {
+      loadedAt: "2027-01-09T09:00:00.000Z",
+      types: ["refunds"],
+      offers: [
+        {
+          flightOfferId: STORED_OFFER_ID,
+          fareRules: { currency: "EUR", rules: [{ category: "REFUND", notApplicable: false }] },
+        },
+      ],
+    },
+  };
+  /** The platform's reads (OBE-148's helper): VELEXIS_SUPPLY is the current id of a Velexis source in `test`. */
+  const platform = {
+    supplySourceOfId: (supplyId: string) =>
+      Promise.resolve(
+        supplyId === VELEXIS_SUPPLY ? { supplyId, supplySourceId: "ssr_velexis", current: true } : null,
+      ),
+    supplySource: () =>
+      Promise.resolve({
+        id: "ssr_velexis",
+        supplier: AMADEUS_SUPPLIER,
+        environment: "test",
+        credentialSource: "velexis",
+        tenantId: null,
+        salesStop: null,
+        supplyId: VELEXIS_SUPPLY,
+        supplierAccountId: null,
+      }),
+  };
+  /** A database that answers the reads of `tables` by table, and every other query with nothing. */
+  function tablesDatabase(tables: Readonly<Record<string, readonly unknown[]>>): unknown {
+    const queryOf = (rows: readonly unknown[]): unknown => {
+      const query: unknown = new Proxy(
+        {},
+        {
+          get: (_target, property) => {
+            if (property === "then") {
+              return undefined;
+            }
+            if (property === "execute") {
+              return () => Promise.resolve([...rows]);
+            }
+            if (property === "executeTakeFirst") {
+              return () => Promise.resolve(rows[0]);
+            }
+            return () => query;
+          },
+        },
+      );
+      return query;
+    };
+    return new Proxy(
+      {},
+      {
+        get: (_target, property) => {
+          if (property === "then") {
+            return undefined;
+          }
+          if (property === "selectFrom") {
+            return (table: string) => queryOf(tables[table] ?? []);
+          }
+          return () => queryOf([]);
+        },
+      },
+    );
+  }
+
+  /** The service over fakes for `booking` with `records`, and the list's `listRows` whose records `tables` answer. */
+  function sourcedServiceOver(options: {
+    readonly booking?: Readonly<Record<string, unknown>>;
+    readonly records?: readonly unknown[];
+    readonly listRows?: readonly unknown[];
+    readonly tables?: Readonly<Record<string, readonly unknown[]>>;
+    readonly details?: ConsoleBookingDetailsRow;
+    /** The refresh's outcome (CustomerBookingsService.refresh), for console.bookings.get with `refresh`. */
+    readonly refreshed?: Awaited<ReturnType<CustomerBookingsService["refresh"]>>;
+  }): ConsoleBookingsService {
+    const booking = options.booking ?? BOOKING;
+    const registry = new SupplyRegistry(
+      {} as PlatformCache,
+      {} as PlatformReadRepository,
+      [new FakeAdapter({ supplier: AMADEUS_SUPPLIER })],
+      {} as SupplySourceResolver,
+    );
+    const service = new ConsoleBookingsService(
+      {
+        run: (work: (trx: unknown) => Promise<unknown>) => work(tablesDatabase(options.tables ?? {})),
+      } as unknown as TenantTx,
+      {
+        environmentOf: () => Promise.resolve("test"),
+        details: () => Promise.resolve(options.details ?? DETAILS),
+        lastOrderRead: () => Promise.resolve(null),
+        events: () => Promise.resolve([]),
+        supplierRequests: () => Promise.resolve([]),
+        staffActions: () => Promise.resolve([]),
+        list: () => Promise.resolve([...(options.listRows ?? [])]),
+        count: () => Promise.resolve(options.listRows?.length ?? 0),
+      } as unknown as ConsoleBookingsRepository,
+      {
+        booking: () => Promise.resolve(booking),
+        bookingDetails: () =>
+          Promise.resolve({
+            orderSnapshot: null,
+            orderDictionaries: null,
+            orderIncluded,
+            syncError: null,
+            syncChanges: null,
+            lastRefreshAt: null,
+            syncClaimedAt: null,
+            cancelledBy: null,
+            cancelReason: null,
+          }),
+        children: () =>
+          Promise.resolve({
+            travelers: [],
+            contacts: [],
+            segments: [segment],
+            tickets: [],
+            remarks: [],
+            associatedRecords: [...(options.records ?? [])],
+          }),
+        customerSettings: () => Promise.resolve({ timeZone: "Europe/Paris", features: {} }),
+        paymentIdsOf: () => Promise.resolve([]),
+        currentDocuments: () => Promise.resolve([]),
+        ancillaries: () => Promise.resolve([]),
+        refundsOf: () => Promise.resolve([]),
+      } as unknown as BookingsRepository,
+      { currencyMinorUnits: () => Promise.resolve(2) } as unknown as PaymentsRepository,
+      {} as BookingTravelerDocuments,
+      {
+        refresh: () => Promise.resolve(options.refreshed ?? { kind: "skipped" }),
+      } as unknown as CustomerBookingsService,
+      { require: () => TENANT } as unknown as TenantContext,
+      { get: () => ({ member: { role: "owner" } }) } as unknown as StaffContext,
+      {} as CallerContext,
+      { now: () => NOW } as unknown as Clock,
+      registry,
+    );
+    // The property OBE-156 injects (console-bookings.service.ts `platform`).
+    Object.assign(service, { platform });
+    return service;
+  }
+
+  const velexisBooking = { ...BOOKING, supplyId: VELEXIS_SUPPLY };
+  const get = (service: ConsoleBookingsService) =>
+    service.get(BOOKING.id, { refresh: false, fareRules: ["refunds"] });
+
+  it("answers a Velexis booking's airline records only, the airline's main locator and the neutral offer ids", async () => {
+    const booking = await get(
+      sourcedServiceOver({ booking: velexisBooking, records: [supplierRecord, airlineRecord] }),
+    );
+
+    expect(booking.recordLocator).toBe(AIRLINE_RECORD);
+    expect(booking.recordLocators).toEqual([
+      {
+        reference: AIRLINE_RECORD,
+        originSystemCode: "AF",
+        flightOfferId: "1",
+        creationDate: null,
+        primary: true,
+        kind: "airline",
+      },
+    ]);
+    expect(
+      booking.itineraries.flatMap((itinerary) => itinerary.segments.map((s) => s.flightOfferId)),
+    ).toEqual(["1"]);
+    expect(booking.fareRules?.rules.map((rule) => rule.flightOfferId)).toEqual(["1"]);
+    expect(booking.fareRules).not.toHaveProperty("amadeus");
+    // Neither the supplier's record nor its offer id is anywhere in the answer.
+    expect(JSON.stringify(booking)).not.toContain(SUPPLIER_RECORD);
+    expect(JSON.stringify(booking)).not.toContain(`"flightOfferId":"${STORED_OFFER_ID}"`);
+  });
+
+  it("answers null as a Velexis booking's main locator while the airline has given no record", async () => {
+    const booking = await get(sourcedServiceOver({ booking: velexisBooking, records: [supplierRecord] }));
+
+    expect(booking.recordLocator).toBeNull();
+    expect(booking.recordLocators).toEqual([]);
+    expect(JSON.stringify(booking)).not.toContain(SUPPLIER_RECORD);
+  });
+
+  it("answers a Velexis booking's airline records and neutral offer ids after a refresh too, an own source's as stored", async () => {
+    const refreshed = { kind: "refreshed", warnings: [] } as const;
+    const refresh = (service: ConsoleBookingsService) =>
+      service.get(BOOKING.id, { refresh: true, fareRules: ["refunds"] });
+
+    const details: ConsoleBookingDetailsRow = {
+      ...DETAILS,
+      formOfPayments: [{ other: { method: "ACCOUNT", flightOfferIds: [STORED_OFFER_ID] } }],
+    };
+    const velexis = await refresh(
+      sourcedServiceOver({
+        booking: velexisBooking,
+        records: [supplierRecord, airlineRecord],
+        details,
+        refreshed,
+      }),
+    );
+    const velexisWithout = await refresh(
+      sourcedServiceOver({ booking: velexisBooking, records: [supplierRecord], refreshed }),
+    );
+    const own = await refresh(sourcedServiceOver({ records: [supplierRecord, airlineRecord], refreshed }));
+
+    expect(velexis.supplierSync.status).toBe("refreshed");
+    expect(velexis.recordLocator).toBe(AIRLINE_RECORD);
+    expect(velexis.recordLocators.map((record) => [record.reference, record.flightOfferId])).toEqual([
+      [AIRLINE_RECORD, "1"],
+    ]);
+    expect(velexis.itineraries[0]?.segments[0]?.flightOfferId).toBe("1");
+    expect(velexis.fareRules?.rules.map((rule) => rule.flightOfferId)).toEqual(["1"]);
+    expect(velexis.formOfPayments.map((entry) => entry.flightOfferIds)).toEqual([["1"]]);
+    expect(JSON.stringify(velexis)).not.toContain(SUPPLIER_RECORD);
+    expect(velexisWithout.recordLocator).toBeNull();
+    expect(velexisWithout.recordLocators).toEqual([]);
+    expect(own.supplierSync.status).toBe("refreshed");
+    expect(own.recordLocator).toBe(SUPPLIER_RECORD);
+    expect(own.recordLocators.map((record) => [record.reference, record.flightOfferId])).toEqual([
+      [SUPPLIER_RECORD, STORED_OFFER_ID],
+      [AIRLINE_RECORD, STORED_OFFER_ID],
+    ]);
+    expect(own.itineraries[0]?.segments[0]?.flightOfferId).toBe(STORED_OFFER_ID);
+  });
+
+  it("answers an own source's stored records and offer ids, as before", async () => {
+    const booking = await get(sourcedServiceOver({ records: [supplierRecord, airlineRecord] }));
+
+    expect(booking.recordLocator).toBe(SUPPLIER_RECORD);
+    expect(
+      booking.recordLocators.map((record) => [record.reference, record.kind, record.flightOfferId]),
+    ).toEqual([
+      [SUPPLIER_RECORD, "supplier", STORED_OFFER_ID],
+      [AIRLINE_RECORD, "airline", STORED_OFFER_ID],
+    ]);
+    expect(booking.itineraries[0]?.segments[0]?.flightOfferId).toBe(STORED_OFFER_ID);
+    expect(booking.fareRules?.rules.map((rule) => rule.flightOfferId)).toEqual([STORED_OFFER_ID]);
+    expect(booking.fareRules?.amadeus?.map((rules) => rules.flightOfferId)).toEqual([STORED_OFFER_ID]);
+  });
+
+  it("numbers the offer ids of a Velexis booking's forms of payment and of identification as its segments, an own source's as stored", async () => {
+    const details: ConsoleBookingDetailsRow = {
+      ...DETAILS,
+      formOfPayments: [{ other: { method: "ACCOUNT", flightOfferIds: [STORED_OFFER_ID] } }],
+      formOfIdentifications: [
+        { identificationType: "PASSPORT", number: "123456789", flightOfferIds: [STORED_OFFER_ID] },
+      ],
+    };
+
+    const velexis = await get(sourcedServiceOver({ booking: velexisBooking, details }));
+    const own = await get(sourcedServiceOver({ details }));
+
+    expect(velexis.formOfPayments.map((entry) => entry.flightOfferIds)).toEqual([["1"]]);
+    expect(velexis.formOfIdentifications.map((entry) => entry.flightOfferIds)).toEqual([["1"]]);
+    expect(own.formOfPayments.map((entry) => entry.flightOfferIds)).toEqual([[STORED_OFFER_ID]]);
+    expect(own.formOfIdentifications.map((entry) => entry.flightOfferIds)).toEqual([[STORED_OFFER_ID]]);
+  });
+
+  it("lists a Velexis booking with the airline's main locator or null, and an own source's with its own", async () => {
+    const row = (id: string, supplyId: string | null) => ({
+      id,
+      reference: "VXK7M2Q9",
+      status: "confirmed",
+      channel: "storefront",
+      environment: "test",
+      recordLocator: SUPPLIER_RECORD,
+      supplier: AMADEUS_SUPPLIER,
+      supplierOrderRef: null,
+      amadeusOrderId: "eJzTd9f",
+      customerId: null,
+      customerEmail: null,
+      customerFirstName: null,
+      customerLastName: null,
+      customerStatus: null,
+      leadTravelerName: "TESTA SAMPLE",
+      leadLastName: "SAMPLE",
+      travelersCount: 1,
+      tripType: "one_way",
+      originIata: "CDG",
+      destinationIata: "JFK",
+      firstDepartureLocal: "2027-02-09T10:00:00",
+      returnLocal: null,
+      validatingCarrier: "AF",
+      ticketingStatus: "pending",
+      ticketingDeadlineAt: null,
+      paymentStatus: "unpaid",
+      currency: "EUR",
+      totalAmount: "220.90",
+      netAmount: "200.00",
+      markupAmount: "20.90",
+      lastSyncedAt: null,
+      syncError: null,
+      hasScheduleChange: false,
+      tags: [],
+      createdByStaffId: null,
+      createdAt: at(-DAY),
+      cancelledAt: null,
+      sortKey: at(-DAY).toISOString(),
+      supplyId,
+    });
+    const withAirline = "bkg_01JA4CG3S8W1Z4C7F0H3L6P9V1";
+    const withoutAirline = "bkg_01JA4CG3S8W1Z4C7F0H3L6P9V2";
+    const own = "bkg_01JA4CG3S8W1Z4C7F0H3L6P9V3";
+    const service = sourcedServiceOver({
+      listRows: [row(withAirline, VELEXIS_SUPPLY), row(withoutAirline, VELEXIS_SUPPLY), row(own, null)],
+      tables: {
+        bookings: [withAirline, withoutAirline, own].map((id) => ({
+          id,
+          recordLocator: SUPPLIER_RECORD,
+          originSystemCode: "1A",
+        })),
+        booking_associated_records: [
+          { bookingId: withAirline, ...supplierRecord },
+          { bookingId: withAirline, ...airlineRecord },
+          { bookingId: withoutAirline, ...supplierRecord },
+          { bookingId: own, ...supplierRecord },
+          { bookingId: own, ...airlineRecord },
+        ],
+      },
+    });
+
+    const page = await service.list({});
+
+    expect(page.data.map((summary) => [summary.id, summary.recordLocator, summary.amadeusOrderId])).toEqual([
+      [withAirline, AIRLINE_RECORD, null],
+      [withoutAirline, null, null],
+      [own, SUPPLIER_RECORD, "eJzTd9f"],
+    ]);
+  });
+});

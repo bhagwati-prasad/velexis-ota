@@ -130,12 +130,14 @@ sees no queue tile and the API gets no `listSnapshots` call.
 Since OAD-025 the list and the booking's overview show the booking's supply (its label and its supply id), read by
 `repo:ota/admin/src/lib/supply.ts`; the saved view **Imported** is "Bookings imported by record locator".
 
-2026-12-03 (OBE-154): the console does not tell a booking's source yet. For a booking that Velexis supplies, the
-bookings list, the booking detail, a customer's recent bookings, the patch e-mail, the ticket issue and the review
-closure's found order still use the supplier's own record locator, as for an OTA's own source, until a follow-up the
-owner has been asked about. Only the customer side follows the [[record-locator]] rule so far: the API's customer
-answers, the storefront and the e-mails, alerts, PDFs and events of the other paths show the airline's reference, or
-none while the airline has given none.
+2026-12-03 (OBE-154): the customer side follows the [[record-locator]] rule: the API's customer answers, the
+storefront and the e-mails, alerts, PDFs and events of the other paths show the airline's reference, or none while the
+airline has given none. Since FIX-W84-CONSOLE (2026-12-11, the owner's answer 7) the bookings list and the booking page
+follow it too for a booking that Velexis supplies: the record locator column and the booking's record locator show the
+airline's reference, or "None yet" while the airline has given none, the record locators list holds the airline's
+records only, and the offer ids are the neutral ones (the offer's position in the order); an OTA's own source shows
+its records as before. A customer's recent bookings, the patch e-mail, the ticket issue and the review closure's found
+order still use the supplier's own record locator, a follow-up the owner has been asked about.
 
 ### Open cases `/open-cases`
 
@@ -180,9 +182,11 @@ id, raw order or supplier warning for a booking of a source Velexis supplies, in
 resync answers (the supplier's events name the actor "Supplier", **Recent supplier calls** is empty), and
 `canRetrieve` is false with `not_supported`: the raw order cannot be read for such a booking. A customer's recent
 bookings still show the supplier order id (an open question, OBE-154's console files). Without the order id, the page
-still offers **Sync from the supplier** for such a booking when it has a record locator (2026-12-10, OBE-152's
-follow-up after the wave's final local CI; the condition "the Velexis label plus a record locator" is Proposed (lead),
-made after the owner's go for wave 83 and named in the wave's report, where the owner may change it).
+still offers **Sync from the supplier** for every Velexis-supplied booking that is not cancelled or pending, with or
+without a record locator (2026-12-11, the owner's answer 10 of 2026-12-11, applied by FIX-W84-CONSOLE). Since
+FIX-W84-CONSOLE the record locator is the airline's, "None yet" while the airline has given none, and the link shows
+all the same. This replaces the condition of 2026-12-10, "the Velexis label plus a record locator" (OBE-152's
+follow-up after the wave's final local CI), which was Proposed (lead).
 
 **Neutral words** (OAD-025): every text of the page, its dialogs and its messages says "the supplier" ("Sync from the
 supplier", "Supplier order id", "Recent supplier calls", "The supplier did not answer. Resync before retrying."), for an
@@ -648,5 +652,5 @@ finds no such row.
 | PNR lookup: "No supplier connection is active for this environment" (OAD-025's neutral words; "No Amadeus connection …" before) | The OTA has no connection, or it is not `active` (no office assigned) | Check the portal's Suppliers page (the Amadeus page until PFE-032: an own connection's card, since PFE-033 in the section Amadeus, which shows only while `FEATURE_OWN_AMADEUS` is on, or the Velexis section's state); the platform admin's office pool |
 | PNR lookup, Queues, Shopping and Supplier log are missing from the menu, a direct link says "Not available for this OTA", and a booking has no **Amadeus order** tab | Since OAD-024 the Amadeus tools are shown only to an OTA with an active Amadeus connection of its own (`tenant.supplierTools` lists `amadeus`; the API refuses the tool operations otherwise with `403 FEATURE_DISABLED`, OBE-106); the OTA is on the Velexis account, has no connection, or its own is not `active` | Expected for the demo OTA and for an OTA made through the portal. The end-to-end journeys of the tools run on an OTA with its own test connection (`newOwnerWithOwnTestConnection` of `tools/e2e/support/ota.ts`); the second test OTA `demoown` has its own connection on the stub but no staff member: its console automation key reaches the tools (the SDK's smoke test, `ota/sdk/README.md` §8.1) |
 | A settings change is not on the storefront | Storefront tab keeps a 5-minute session copy | Wait or clear the tab's `sessionStorage` |
-| A booking that Velexis supplies shows a record locator in the console, but no airline reference (or another one) on the storefront and in its e-mails | 2026-12-03 (OBE-154): the customer side shows only the airline's reference, none until the airline gives one, and never the supplier's own; the console's bookings list and booking detail, a customer's recent bookings, the patch e-mail, the ticket issue and the review closure's found order do not tell the source yet and still use the supplier's own locator | Expected until the follow-up the owner has been asked about: the customer side is right, and the console's locator is the supplier's (`bookings.record_locator`) |
+| A booking that Velexis supplies shows a record locator in a customer's recent bookings, but no airline reference (or another one) on the storefront and in its e-mails | 2026-12-03 (OBE-154): the customer side shows only the airline's reference, none until the airline gives one, and never the supplier's own; since FIX-W84-CONSOLE (2026-12-11) the console's bookings list and booking page do too ("None yet" while the airline has given none; **Sync from the supplier** still shows, the owner's answer 10 of 2026-12-11), but a customer's recent bookings, the patch e-mail, the ticket issue and the review closure's found order still use the supplier's own locator | Expected until the follow-up the owner has been asked about: the customer side and the console's booking answers are right, and those other places show the supplier's locator (`bookings.record_locator`) |
 | Images do not show in the theme preview | By design: CSP `img-src 'self' data:` | Logos are chosen by name; open them on the API host |

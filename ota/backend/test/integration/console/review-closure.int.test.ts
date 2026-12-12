@@ -1112,10 +1112,15 @@ describe("a Stripe booking in review whose order exists, closed as order_found",
     expect(answer(closed)).toEqual([200, undefined]);
     expectResponseToMatch(OPERATION, closed);
     const body = closed.body as JsonObject;
+    // FIX-W84-CONSOLE (the owner's answer 7 of 2026-12-11): alpha's booking is of a source Velexis supplies, so console
+    // scope answers the airline records only and the airline's main locator; the stub's order holds the supplier's
+    // record alone, so there is none yet (`null`, no record). The database row keeps the supplier's (the next case).
+    // The events this closure wrote still name it (review-closure.service.ts, one of OBE-154's open console files).
     expect(body).toMatchObject({
       id: review.bookingId,
       status: "confirmed",
-      recordLocator,
+      recordLocator: null,
+      recordLocators: [],
       consoleActions: { canCloseReview: false, reasons: { canCloseReview: "not_in_review" } },
     });
     expect(closed.headers["etag"]).toBe(`"${String(body["version"])}"`);
