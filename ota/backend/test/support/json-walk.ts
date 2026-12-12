@@ -49,6 +49,29 @@
 // it (its step 7) once it empties those lists for a Velexis source; both walks then pass without it. The allowance is
 // Proposed (lead) in the note of 2026-11-25 of OBE-157's block, accepted with the owner's go for wave 81 (the lead's
 // ruling S14 in the part OBE-157 builds); OBE-185's removal stays proposed.
+//
+// The console check (OBE-158; multi-supplier plan §4.3, §4.7, §4.8 and §9.3, plan key OS-16; ADR-0030 items 3, 6, 17
+// and 18): `consoleScopeLeaks` walks a console-scope answer of a source Velexis supplies. For an OTA's own source console
+// scope sees the supplier's details; for a Velexis source it sees none of them. These are leaks, each named by its JSON
+// pointer and its reason:
+//
+//   amadeus_member        an `amadeus` member that is not `null`, at any depth, but the one allowance above
+//                         (`VELEXIS_AMADEUS_ALLOWANCE`, which this check shares with the Velexis mode)
+//   diagnostics           a `diagnostics` member that is not `null` (FlightSearchDiagnostics)
+//   supplier_error        the error envelope's `error.supplier` that is not `null` (SupplierIssue)
+//   office_id             `officeIds` with an entry, or a `defaultOfficeId`, `queuingOfficeId` or `ownerOfficeId` that
+//                         is not `null`
+//   order_id              an `amadeusOrderId` that is not `null`
+//   call_log_id           a `lastSupplierRequestId` or `supplierRequestId` that is not `null`
+//   search_echo           a search echo (`criteria`) whose `amadeusQuery` or `amadeusBody` is not `null`
+//   supplier_word         a string value that holds, in any letter case, one of `supplierWords` (as in the Velexis
+//                         mode: a word of fewer than three characters is refused)
+//   net_amount            a string value equal to one of `netAmounts`, the supplier's own amounts, unless a member on
+//                         its path is one of `costPriceMembers` (the cost-price members, which the test names with why)
+//
+// Member names are not checked (plan §9.3): the contract keeps its Amadeus-named members.
+//
+//   const leaks = consoleScopeLeaks(res.body, { supplierWords, netAmounts, costPriceMembers: ["netPrice", "net"] });
 
 /** One value of a JSON document, with where it is. */
 export interface JsonEntry {
@@ -186,13 +209,11 @@ function schemaPathOf(pointer: string, arrays: ReadonlySet<string>): string {
 }
 
 /** The words of the Velexis mode, lower case; a word of fewer than three characters is a mistake of the test. */
-function supplierWordsOf(options: VelexisModeOptions): string[] {
+function supplierWordsOf(options: VelexisModeOptions, check = "customerScopeLeaks"): string[] {
   const words = [...new Set([...options.supplierWords].map((word) => word.toLowerCase()))];
   const short = words.find((word) => word.length < 3);
   if (short !== undefined) {
-    throw new Error(
-      `customerScopeLeaks: the supplier word ${JSON.stringify(short)} is shorter than three characters`,
-    );
+    throw new Error(`${check}: the supplier word ${JSON.stringify(short)} is shorter than three characters`);
   }
   return words;
 }
@@ -271,5 +292,106 @@ function velexisLeaks(entry: JsonEntry, words: readonly string[], arrays: Readon
       }
     }
   }
+  return leaks;
+}
+
+/** Why a value must not be in a console-scope answer of a source Velexis supplies (the file header, OBE-158). */
+export type ConsoleLeakReason =
+  | "amadeus_member"
+  | "diagnostics"
+  | "supplier_error"
+  | "office_id"
+  | "order_id"
+  | "call_log_id"
+  | "search_echo"
+  | "supplier_word"
+  | "net_amount";
+
+export interface ConsoleLeak {
+  readonly pointer: string;
+  readonly reason: ConsoleLeakReason;
+}
+
+/** The console check of a source Velexis supplies (OBE-158; the file header). */
+export interface ConsoleScopeOptions {
+  /**
+   * The words no value may hold, in any letter case: the supplier names, the office ids, the hosts of the tenant's
+   * sources and the supplier record locators and order references of the test's bookings. Each has at least three
+   * characters.
+   */
+  readonly supplierWords: Iterable<string>;
+  /** The supplier's own net amounts (decimal strings, `"92.15"`): none may appear outside `costPriceMembers`. */
+  readonly netAmounts?: Iterable<string> | undefined;
+  /** The members under which a net amount is the OTA's cost price and allowed (the test says why); none by default. */
+  readonly costPriceMembers?: Iterable<string> | undefined;
+}
+
+/** The office members of the console (`ConsoleTenant.supplier`, `ConsoleBooking`) that name a single office. */
+const OFFICE_MEMBERS: ReadonlySet<string> = new Set(["defaultOfficeId", "queuingOfficeId", "ownerOfficeId"]);
+/** The call-log ids of the console (`ConsoleSupplierSync.lastSupplierRequestId`, an event's `supplierRequestId`). */
+const CALL_LOG_MEMBERS: ReadonlySet<string> = new Set(["lastSupplierRequestId", "supplierRequestId"]);
+
+/** The member names on the way to `pointer` (array indexes left out), the value's own name last. */
+function membersOnPath(pointer: string): string[] {
+  return pointer
+    .split("/")
+    .slice(1)
+    .filter((segment) => !/^\d+$/.test(segment))
+    .map((segment) => segment.replace(/~1/g, "/").replace(/~0/g, "~"));
+}
+
+/**
+ * Every value of a console-scope answer of a source Velexis supplies that names the supplier or carries its net amount
+ * outside the cost-price members (the file header), in document order. An empty list is a clean answer.
+ */
+export function consoleScopeLeaks(value: unknown, options: ConsoleScopeOptions): ConsoleLeak[] {
+  const words = supplierWordsOf(options, "consoleScopeLeaks");
+  const netAmounts = new Set(options.netAmounts ?? []);
+  const costPrice = new Set(options.costPriceMembers ?? []);
+  const arrays = new Set<string>();
+  const leaks: ConsoleLeak[] = [];
+  walkJson(value, ({ pointer, key, parentKey, value: current }) => {
+    if (Array.isArray(current)) {
+      arrays.add(pointer);
+    }
+    const present = current !== null && current !== undefined;
+    if (key === "amadeus" && present && !allowedAmadeusMember(schemaPathOf(pointer, arrays))) {
+      leaks.push({ pointer, reason: "amadeus_member" });
+    }
+    if (key === "diagnostics" && present) {
+      leaks.push({ pointer, reason: "diagnostics" });
+    }
+    if (key === "supplier" && parentKey === "error" && present) {
+      leaks.push({ pointer, reason: "supplier_error" });
+    }
+    if (
+      (key === "officeIds" && Array.isArray(current) && current.length > 0) ||
+      (typeof key === "string" && OFFICE_MEMBERS.has(key) && present)
+    ) {
+      leaks.push({ pointer, reason: "office_id" });
+    }
+    if (key === "amadeusOrderId" && present) {
+      leaks.push({ pointer, reason: "order_id" });
+    }
+    if (typeof key === "string" && CALL_LOG_MEMBERS.has(key) && present) {
+      leaks.push({ pointer, reason: "call_log_id" });
+    }
+    if (key === "criteria" && isObject(current)) {
+      for (const member of ["amadeusQuery", "amadeusBody"]) {
+        if (member in current && current[member] !== null) {
+          leaks.push({ pointer: `${pointer}/${member}`, reason: "search_echo" });
+        }
+      }
+    }
+    if (typeof current === "string") {
+      const text = current.toLowerCase();
+      if (words.some((word) => text.includes(word))) {
+        leaks.push({ pointer, reason: "supplier_word" });
+      }
+      if (netAmounts.has(current) && !membersOnPath(pointer).some((member) => costPrice.has(member))) {
+        leaks.push({ pointer, reason: "net_amount" });
+      }
+    }
+  });
   return leaks;
 }

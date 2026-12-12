@@ -812,6 +812,28 @@ is stale (the walk only exempts it and passes; the next task whose Files hold th
 walk's "[OBE-157 AC1]" case failed once in a whole `test:int` run at OBE-155's merge that the session's time limit cut
 off while two builds ran beside it, and passed alone and in every later run (no cause found).
 
+Since OBE-158 the console leak walk (`repo:ota/backend/test/integration/supply/console-leak-walk.int.test.ts`) runs
+every console operation of session, shopping, bookings and supplier log, taken from `otaOperations` by tag, for an OTA
+on the Velexis Amadeus account, as a staff member through the OTA admin and as a `console:automation` key, with the
+booking page's reads (`console.bookings.get` with and without `refresh`, `console.payments.get`, the refused
+`console.bookings.retrieve`, `console.auth.me`), the booking's console actions and a supplier outage, refusal and
+time-out. It checks each answer against the OTA document and with `consoleScopeLeaks` of
+`repo:ota/backend/test/support/json-walk.ts`: no `amadeus` member that is not `null` (but the extras options' mapping,
+the allowance OBE-157's walk shares), no `diagnostics`, `error.supplier`, office id, `amadeusOrderId`, call-log id or
+Amadeus search echo, no supplier word, and the supplier's net amount only in the cost-price members (`netPrice`, `net`
+and the pricing's net parts: until a Velexis price rule applies, OBE-192, the cost price is the supplier's net). It also
+compares each booking's offer ids with OBE-217's neutral numbering, which the word list cannot see. The supplier log is
+empty, and a positive control on an OTA's own Amadeus connection (X-055) must find each kind of leak. Run it after
+`no-net-amounts` with `pnpm --filter @velexis/ota-backend test:int console-leak-walk no-net-amounts`. Its first run
+in wave 84 met two points the owner then answered on 2026-12-11: the console's booking answers carried the supplier's
+record locator and the stored Amadeus offer id, which FIX-W84-CONSOLE fixed (every console booking answer of a Velexis
+source now answers the airline records only and OBE-217's neutral offer ids); and the session answers list the
+permissions `amadeus:read` and `amadeus:write` and the PNR tools' `403 FEATURE_DISABLED` names the feature
+`console.rawAmadeus`. These three values are contract identifiers, not leaks: the walk allows exactly them, at exactly
+those places (`ALLOWED_IDENTIFIERS`: the session's `permissions`, the refusal's `error.details.feature`), and any other
+supplier word still fails. The set-up, the callers and the lists are Proposed (lead), made after the owner's go for wave
+84 and named in the wave's report, where the owner may change it.
+
 ## Where to change things
 
 | To change … | Look at |
