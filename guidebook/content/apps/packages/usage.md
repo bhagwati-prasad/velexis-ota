@@ -234,7 +234,7 @@ stay unknown (PKF-007 of `repo:ota/docs/suppliers/pkfare-facts.md`). Sandbox cre
 | `ota-admin` | `specs/ota-admin/**` (SSO and bookings, PNR import, roles, settings effects, live environment, session expiry, reconciliation review, payments, a11y and headers, the no-supplier crawl) | http://127.0.0.1:3002 | `E2E_WITH_OTA=1` |
 | `portal-stripe`, `storefront-stripe` | journeys tagged `@stripe` (`storefront-stripe` also runs `specs/ota-admin/payments.e2e.ts`) | 3000 / 4173 | `E2E_STRIPE=1` + test-mode Stripe keys + Stripe CLI; `storefront-stripe` also needs `E2E_WITH_OTA=1` (nightly and on demand) |
 
-The 44 spec files are the best step-by-step description of what each UI should do: read the spec before you test a
+The 50 spec files (X-063 added `no-supplier-crawl` and `no-supplier-journey`) are the best step-by-step description of what each UI should do: read the spec before you test a
 journey by hand (for example `repo:tools/e2e/specs/portal-signup.e2e.ts` or
 `repo:tools/e2e/specs/storefront/checkout-airline-card.e2e.ts`).
 

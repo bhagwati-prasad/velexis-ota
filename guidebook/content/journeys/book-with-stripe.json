@@ -24,7 +24,7 @@
       "app": "storefront",
       "title": "Travellers, contacts and one extra bag",
       "url": "http://localhost:5173/checkout.html?id=chk_…",
-      "actions": "Fill the traveller and contact; in **Extras and special requests** add one checked bag and press **Confirm the new total, €…**; in **Payment** choose **Card**; accept the terms; **Continue to payment**.",
+      "actions": "Fill the traveller and contact; in **Extras and special requests** (since OBE-185 the picker shows the catalogue's neutral list `extras`; the stub's offer has a checked bag in it) add one checked bag and press **Confirm the new total, €…**; in **Payment** choose **Card**; accept the terms; **Continue to payment**.",
       "expect": "Adding the bag re-prices the trip: \"With these extras the airline's total is …\" and the new total is confirmed before payment (\"Extras saved. Your total is …\"). The card page opens at `/checkout/pay-card.html?id=chk_…&payment=pay_…`.",
       "data": "`checkout_ancillaries`; a child `priced_offers` row (`parent_priced_offer_id`); `checkouts.priced_offer_id` points at it; a `payments` row with `provider = stripe`, `capture_method = manual` and `provider_payment_id = pi_…`.",
       "code": [

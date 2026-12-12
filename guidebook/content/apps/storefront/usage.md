@@ -160,6 +160,14 @@ The confirmed [[priced-offer]]: price per traveller type, "What the total includ
 its label, extras), the API's total, "What you need to book" ([[booking-requirements]]), extras "Available in
 checkout", fare rules under **Changes and refunds**, and the [[price-hold]] countdown.
 
+2026-12-12 (OBE-185, the owner's answer 12 of 2026-12-12): "Available in checkout" reads the catalogue's neutral list
+`extras` whenever the catalogue has the member, even empty, and today's four lists only when it has none: one line per
+kind with its lowest price, checked and cabin bags told apart by `bagType` (a bag that is not `cabin` counts as checked),
+each other service by its label (cut at " – ", so the flights it names are left out) and the seats. For a source
+Velexis supplies today's lists are empty, so without this the section would be missing. The bag rule, the label cut
+and the neutral list winning whenever it is present are Proposed (lead), made after the owner's go for wave 84 and named
+in the wave's report, where the owner may change it.
+
 | Try | What should happen |
 |---|---|
 | Compare the breakdown total with the total box | Identical text; fee lines named by the OTA's fee rule or "Ticketing fee", "Payment fee", … |
@@ -167,6 +175,7 @@ checkout", fare rules under **Changes and refunds**, and the [[price-hold]] coun
 | Wait for the countdown (or set `priced_offers.expires_at` in the past) | Live region announces 5 minutes left once; at zero "Price expired", Continue disabled, **Re-price** to the offer page |
 | Continue with guest checkout off and no session | Sign-in first (`next` back to this page) |
 | Continue when the OTA requires verification and the customer is unverified | "Verify your e-mail address to book" with "Send the link again" |
+| A priced offer of an OTA on Velexis supply with `features.ancillaries` on | "Available in checkout" lists the bags, the other services and the seats from `extras` (OBE-185); a catalogue whose `extras` is empty shows no section |
 | A fare whose `conditions` say both `refundable: false` and `changeable: false` (a low-cost fare of OBE-164 does) | The total box says "This fare cannot be changed or refunded." before Continue; a condition that is `true` or not known leaves the line out (OFE-033) |
 
 Code: `repo:ota/frontend/src/pages/price.js`, `repo:ota/frontend/src/components/price-breakdown.js`.
@@ -177,7 +186,10 @@ The [[checkout]] in four [[checkout-step]]s on one page, each a history entry: *
 **Extras** (only with `features.ancillaries`, and only when the offer has extras) and **Payment**. Every save sends
 [[if-match]] with the version on the screen. The extras step shows the catalogue's neutral list `extras` (OBE-185),
 loaded once the checkout is on the screen; a catalogue without it, or with an empty list, takes the step and its
-stepper entry away.
+stepper entry away. The catalogue loaded once the checkout shows, the skipped step's address replaced (no history
+entry), a failed load keeping the step, the special requests going with a skipped step and the label's fall-back to the
+kind's words are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner
+may change it.
 
 ```diagram
 checkout-steps
@@ -373,7 +385,9 @@ value the page does not know gets the general block alone. Before a request-only
 dialog says "Our travel agency handles this cancellation with the airline. Sending the request does not cancel or
 refund anything yet: we will e-mail you when it is done." The sentences, which reasons close cancellation for good and
 the dialog's note are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the
-owner may change it.
+owner may change it. Open points, named in the wave's report: for `not_supported` the reason's sentence is followed by
+the general "This booking can no longer be cancelled online.", a near repeat whose wording is the owner's; the OTA
+admin still has no text of its own for `not_supported` (OAD-028).
 
 ```diagram
 cancel-dialog-states

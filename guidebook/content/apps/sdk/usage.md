@@ -35,18 +35,27 @@ template key `booking.confirmed_ticketless` of a [[ticketless-booking]] (OBE-186
 changed meaning of the three `flightOfferId` members of a booking a Velexis source supplies (the offer's position in the
 order, OBE-217; the types do not change), and since the wave-83 records the optional `Checkout.paymentMethods` and
 `checkout.createPayment`'s `403 FEATURE_DISABLED` for a method outside it (OBE-155), `checkout.complete`'s `422`
-reason `offer_not_bookable` (OBE-144; the `@throws` of `complete` does not name it yet, SDK-021), the reason value
+reason `offer_not_bookable` (OBE-144; the `@throws` of `complete` in `ota/sdk/src/namespaces/checkout.js` does not name
+it yet, and SDK-021 did not hold that file, so it stays an open point), the reason value
 `not_supported` of both allowed-actions lists (OBE-156) and the console scope of a Velexis source (OBE-152), and since OBE-187 (wave 84) the template key
 `booking.ticketing_problem` (the traveller's e-mail of a paid booking without a ticket yet), and since SDK-021 (wave 84,
 2026-12-12) the rest of phase G's changes: the optional `supplyId` and the console's `supplyLabel` (OBE-148), customer
 answers of a Velexis source that name no supplier (OBE-150), error texts that say "the supplier" (OBE-151), the console's
 refusals for an OTA without an Amadeus connection of its own (OBE-149), the console booking answers of a Velexis source
 (FIX-W84-CONSOLE) and the changed meanings of Annex A rule 4.2, and since OBE-185 (wave 84, 2026-12-12) the optional neutral
-extras list `extras` of the new `ExtraOption` on `AncillaryCatalogue` and `BookingAncillaryOptions` (answered by
-`flights.getAncillaries` and a priced offer's `ancillaryCatalogue`) with the changed meaning of today's four extras lists,
-empty for a source Velexis supplies (Annex A rule 3.4); the SDK's methods do not change
-(`repo:ota/sdk/CHANGELOG.md`). The build-your-own-frontend guide's §14 explains these changes to integrators
-(`repo:ota/frontend/docs/build-your-own-frontend.md`).
+extras list `extras` of the new `ExtraOption` on `AncillaryCatalogue` (answered by `flights.getAncillaries` and a
+priced offer's `ancillaryCatalogue`) and on `BookingAncillaryOptions` (which no handler answers before OBE-213, M8) with
+the changed meaning of today's four extras lists, empty for a source Velexis supplies (Annex A rule 3.4); the SDK's
+methods do not change (`repo:ota/sdk/CHANGELOG.md`; `repo:ota/docs/api-changes.md` §10 for SDK-021's rows and §11 for
+OBE-185's, by the owner's answer 14 of 2026-12-12, since SDK-021 merged before OBE-185 by a slip in the run order). The
+build-your-own-frontend guide's §14 explains these changes to integrators
+(`repo:ota/frontend/docs/build-your-own-frontend.md`; its extras bullet has a dated update of 2026-12-12 for OBE-185).
+SDK-021 landed its steps 2 to 6 only, by the owner's answer 4 of 2026-12-10: the sentences about suppliers that wait
+for counsel's wording (ADR-0030 question 19, which stays open), such as that an OTA can ask Velexis for the supplier
+behind an id, are the block SDK-022 (todo, gated on that wording), which also compares §14's technical sentences about
+suppliers with it. SDK-021's chapter place and words, the four sentences of §6, §7.1, §7.3 and §13 that now say "the
+OTA's supply sources", the sections' layout and the dated FIX-W84-CONSOLE sentences are Proposed (lead), made after the
+owner's go for wave 84 and named in the wave's report, where the owner may change it.
 
 ```note
 The repository's `docs/velexis-sdk/` folder is the original **reference design** (contract `.d.ts`, guides B1–B4 and a

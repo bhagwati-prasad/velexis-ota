@@ -80,7 +80,7 @@ components-tools
 - **amadeus-stub**: route table of 12 operations + OAuth, request validation against `docs/amadeus-api/`,
   [[stub-scenario]]s, in-memory [[stub-orders]], [[fixture-recording]] with scrubbing and a personal-data scan.
 - **e2e**: [[e2e-stack]] global setup, [[playwright-project]]s, fixtures that arrange data through the platform API
-  (`support/fixtures.ts`) or `support/seed.ts`, [[storefront-guards]] and card-leak guards, 44 spec files.
+  (`support/fixtures.ts`) or `support/seed.ts`, [[storefront-guards]] and card-leak guards, 50 spec files (28 at the top, 10 for the OTA admin, 12 for the storefront; X-063 added two).
 - **reference-data**: [[reference-data-snapshot]] (7 CSVs, `SOURCES.md`, [[overrides-csv]]), offline validation,
   and the [[reference-loader]].
 - **ci / plan-lint / perf / dev**: [[check-package-json]], [[check-no-hardcoded-hosts]], [[pci-refs-checker]],

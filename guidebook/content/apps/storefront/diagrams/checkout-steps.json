@@ -26,13 +26,13 @@
       "id": "extras",
       "label": "Extras",
       "kind": "normal",
-      "detail": "Only with `features.ancillaries`: bags, services, special requests (≤ 5)."
+      "detail": "Only with `features.ancillaries`, and since OBE-185 only when the catalogue's neutral list `extras` has options (loaded once the checkout shows; a failed load keeps the step): bags, services, special requests (≤ 5)."
     },
     {
       "id": "payment",
       "label": "Payment",
       "kind": "normal",
-      "detail": "Methods of `config.payment.supportedMethods`, total, conditions, terms checkbox; `createPayment`."
+      "detail": "The checkout's `paymentMethods` (OBE-155; a checkout without the member: `config.payment.supportedMethods`), total, conditions, terms checkbox; `createPayment`."
     },
     {
       "id": "paycard",
@@ -87,12 +87,12 @@
     {
       "from": "contacts",
       "to": "extras",
-      "label": "saved (ancillaries on)"
+      "label": "saved (ancillaries on, extras offered)"
     },
     {
       "from": "contacts",
       "to": "payment",
-      "label": "saved (ancillaries off)"
+      "label": "saved (ancillaries off, or no extras: OBE-185)"
     },
     {
       "from": "extras",

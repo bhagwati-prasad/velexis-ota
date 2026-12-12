@@ -137,7 +137,12 @@ follow it too for a booking that Velexis supplies: the record locator column and
 airline's reference, or "None yet" while the airline has given none, the record locators list holds the airline's
 records only, and the offer ids are the neutral ones (the offer's position in the order); an OTA's own source shows
 its records as before. A customer's recent bookings, the patch e-mail, the ticket issue and the review closure's found
-order still use the supplier's own record locator, a follow-up the owner has been asked about.
+order still use the supplier's own record locator, a follow-up the owner has been asked about (OBE-154's three other
+console files stay open). Open points of FIX-W84-CONSOLE, named in the wave's report: the booking's stored events keep
+their summaries and data as written (the found order's `booking.created` names the supplier's record locator,
+`booking.reconcile_closed` keeps it in `data.recordLocator`), which OBE-158's walk does not catch; the list's filters
+`recordLocator` and `q` still match the supplier's record (a search, not an answer); and **Close the review** asks for
+the supplier's record locator, which the page no longer shows for such a booking (`review-closure.service.ts`).
 
 ### Open cases `/open-cases`
 
@@ -186,7 +191,10 @@ still offers **Sync from the supplier** for every Velexis-supplied booking that 
 without a record locator (2026-12-11, the owner's answer 10 of 2026-12-11, applied by FIX-W84-CONSOLE). Since
 FIX-W84-CONSOLE the record locator is the airline's, "None yet" while the airline has given none, and the link shows
 all the same. This replaces the condition of 2026-12-10, "the Velexis label plus a record locator" (OBE-152's
-follow-up after the wave's final local CI), which was Proposed (lead).
+follow-up after the wave's final local CI), which was Proposed (lead) and was accepted with the owner's go for wave 84
+on 2026-12-10, before answer 10 replaced it. Since answer 11 (2026-12-12) the reconciliation review's end-to-end spec
+checks that the page shows "Record locator None yet" for such a booking and not the supplier's locator
+(`repo:tools/e2e/specs/ota-admin/reconciliation-review.e2e.ts`).
 
 **Neutral words** (OAD-025): every text of the page, its dialogs and its messages says "the supplier" ("Sync from the
 supplier", "Supplier order id", "Recent supplier calls", "The supplier did not answer. Resync before retrying."), for an
@@ -204,7 +212,7 @@ with the owner's go for wave 82.
 | Area | What to try | Should happen |
 |---|---|---|
 | Overview | Read pricing | Net base, taxes, supplier fees, net cost, markup with its rule, service and card fees, selling total, margin %, pricing mode; `cancellation` block; "What you can do now" with the API's reasons |
-| **Sync from the supplier** (`?refresh=1`, a GET link: a reload syncs again) | Click twice within 10 s | First: "Synchronised with the supplier just now."; second: "Synchronised with the supplier moments ago: this is the data of that sync." (the API's 10 s); a supplier error shows "The sync with the supplier failed, so this is the stored booking." with the request id. The link is offered for a booking that is not cancelled or pending and has a supplier order id, or is Velexis-supplied (Supply "Velexis") and has a record locator, as a booking of a Velexis source answers no order id since OBE-152 (2026-12-10, OBE-152's follow-up; the condition is Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it) |
+| **Sync from the supplier** (`?refresh=1`, a GET link: a reload syncs again) | Click twice within 10 s | First: "Synchronised with the supplier just now."; second: "Synchronised with the supplier moments ago: this is the data of that sync." (the API's 10 s); a supplier error shows "The sync with the supplier failed, so this is the stored booking." with the request id. The link is offered for a booking that is not cancelled or pending and has a supplier order id, or is Velexis-supplied (Supply "Velexis", `isVelexisSupplied`), with or without a record locator, as a booking of a Velexis source answers no order id since OBE-152: the owner's answer 10 of 2026-12-11, applied by FIX-W84-CONSOLE. It replaces OBE-152's follow-up condition of 2026-12-10 (the Velexis label plus a record locator; Proposed (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it; 2026-12-10: accepted with the owner's go for wave 84; replaced by answer 10 on 2026-12-11) |
 | Overview, **Supply** | Open a booking of an OTA on Velexis supply | The row **Supply** shows "Velexis" and the booking's supply id; the bookings list shows the same in its column **Supply** |
 | Travellers and contacts | Edit a traveller's phone; add a remark; change the ticketing agreement | `console.bookings.patch` with `If-Match`; `version + 1`; `booking.patched` event; documents shown with last 4 only; since OBE-137 the change reaches the source through the engine's Update order, and a source that declares no change of an order gets no patch (`canPatch` false) |
 | Amadeus order (own Amadeus connection only) | Open the tab | One audited `order.retrieve` (Flight Order Management GET); verbatim order open in a JSON view; **Read again** reads anew; no other tab calls it |
@@ -302,7 +310,8 @@ The storefront's next search asks the supplier for this number of offers.", the 
 offers per search are as shown."), [[ticketing-policy]] (Manual review and the others; since OBE-144 a static note
 under the field says that content ticketed from a supplier's balance is not offered under Manual review and is issued
 after the capture under Issue at booking; the note is accepted with the owner's go for wave 83, its words are Proposed
-(lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change them), the airline card per
+(lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change them;
+2026-12-10: accepted with the owner's go for wave 84), the airline card per
 environment ("Offer the airline card in the test environment"; live only while the platform switch is on).
 Agents, finance and viewers see every field disabled and no Save button.
 
@@ -332,7 +341,13 @@ traveller), sent in place of `booking.ticketed` for a [[ticketless-booking]]; it
 2026-12-10 (OBE-187): the list has `booking.ticketing_problem` ("Tickets not issued yet", to the traveller): a paid
 booking has no ticket yet and the OTA's team is working on it; its default says the payment was taken and the traveller
 gets the e-tickets or a full refund by the deadline (`case.deadlineAt`), never "not charged" and no supplier. It can be
-previewed, edited and reset like the other keys; nothing sends it before OBE-178.
+previewed, edited and reset like the other keys; nothing sends it before OBE-178. What the default says is OADR-0020
+item 11's default text, accepted with the owner's go for wave 84 on 2026-12-10; the key's place after
+`booking.confirmed_ticketless`, the variable `case.deadlineAt`, the default's exact words and subject and the label
+"Tickets not issued yet" are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report,
+where the owner may change it. Open point: no test pins the OTA admin's list of keys (`TEMPLATE_KEYS` in
+`repo:ota/admin/src/app/(console)/settings/content-rules.ts`) against the API's, so a key missing here would only show
+by its name (a follow-up in OBE-178's block).
 
 ### Supplier log `/supplier-log`
 
@@ -442,7 +457,10 @@ flow-pnr-import
 1. Bookings → **Reconciliation review** view; open a booking ("Reconciliation needs staff review").
 2. Look in the queuing office for an order with the remark `VELEXIS <reference>`.
 3. **Close the review** → **Order found** + record locator, or **Not booked** + a note of what you looked for.
-4. Expect Confirmed (order found) or Failed (not booked) and the booking gone from the view.
+4. Expect Confirmed (order found) or Failed (not booked) and the booking gone from the view. For a booking that
+   Velexis supplies the page then shows "Record locator None yet" until the airline gives its own reference, never the
+   supplier's locator that was typed (FIX-W84-CONSOLE); the spec `reconciliation-review.e2e.ts` checks this, by the
+   owner's answer 11 of 2026-12-12, and finds the recorded order in the database.
 
 Since OBE-218 (the owner's pick 2B of 2026-12-08) a booking of a source the reconciliation cannot search comes into this
 view at once after an unknown Create order, with one staff alert that names no supplier; **Not booked** fails it, voids

@@ -96,9 +96,17 @@ orchestrator lost its unused `AmadeusClient` parameter and its re-export of `cre
 re-exports are gone: business code reads the Amadeus order names it still needs through `supply/readers/amadeus.ts`
 (tests import the adapter files), and the extras' payload reading moved into the Amadeus priced-offer reader
 (`extraChargesOf`, `carriesExtra`). `repo:ota/backend/src/lint-rules.test.ts` proves that the config exports no list
-and that no file of `src/` outside `src/supply/` imports an adapter. The reader file, its names, the loader and the
+and that no file of `src/` outside `src/supply/` imports an adapter. The nine booking integration files differ from
+before phase E in import paths only (the owner's answer 5 of 2026-12-10 reads the acceptance as phase E's own changes;
+OBE-150's and OBE-154's hunks in them are outside phase E), and the tests that build the orchestrator pass one
+`amadeus` argument fewer (answer 2). Two 30-minute booking-load runs (`booking-load.mjs`, before phase E and after
+OBE-141; `repo:ota/docs/performance.md` §13) both met every budget of §6 with like figures (4 620 journeys each, API
+memory peak 371 and 380 MiB of 768, search p95 106 and 109 ms). The reader file, its names, the loader and the
 reader's two members are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where
-the owner may change it.
+the owner may change it. Open points, named in the wave's report: the `ota-bookings` queue's longest wait (about 16 s)
+is about twice §6's figure on both sides, a quarter of its budget and not explained by the runs; the runs do not
+isolate phase E's cost; the orchestrator's header keeps a dated sentence of wave 82 that says the constructor keeps its
+`AmadeusClient` parameter (a later dated paragraph records the removal; OBE-178's block).
 
 ## Data
 
@@ -302,11 +310,13 @@ booking's read without a ticket going back to `pending` without an event are Pro
 for wave 83 and named in the wave's report, where the owner may change it; so are an error the engine throws read as a
 failed attempt with its code, the log lines `bookings.ticketing_not_resent`, `bookings.ticketing_accepted` and
 `bookings.ticketing_awaiting_tickets`, and a not-re-sent source's unreadable request answer keeping the job's code
-`SUPPLIER_ERROR` (the completion's issue step stores `TICKETING_FAILED` for it). Open points, named in the wave's report:
+`SUPPLIER_ERROR` (the completion's issue step stores `TICKETING_FAILED` for it). 2026-12-10: accepted with the owner's
+go for wave 84. Open points, named in the wave's report:
 a fenced `recordAccepted` whose claim was taken over after the 5-minute TTL while the request was in flight stores no
 acceptance, so a later attempt reads first and may request again (the job's claim-TTL limit, kept as the task's "as
 today" asks); two comments of `bookings.module.ts` (lines 40 and 63) still say that the ticketing service and the
-orchestrator keep the Amadeus client (OBE-141 corrects them); OBE-132's open point above stays with OBE-178.
+orchestrator keep the Amadeus client (OBE-141 corrected them, its note of 2026-12-10, accepted with the owner's go for
+wave 84); OBE-132's open point above stays with OBE-178.
 
 Since OBE-137 the contact change and the console's booking actions go through the ingestion engine as well. The engine
 has an optional operation, Update order (`applied`, `refused`, `version_conflict`, `not_sent`, `unknown`), with the
@@ -329,8 +339,8 @@ names, the hooks' view, the kept call-log copy for the console's element changes
 retrieve of an order the reader cannot parse answered `502 SUPPLIER_ERROR` (before, an answer with `data` was read
 leniently; the owner may prefer that), the ticketless issue told apart by its call record and `TICKETING_FAILED`, the
 resync-before-issue answers and the accepted issuance's staff action and refusal reason are Proposed (lead), made after
-the owner's go for wave 83 and named in the wave's report, where the owner may change it. Open points, named in the
-wave's report: Update order has no conformance case (OBE-184); the console operations' own refusals keep
+the owner's go for wave 83 and named in the wave's report, where the owner may change it. 2026-12-10: accepted with the
+owner's go for wave 84. Open points, named in the wave's report: Update order has no conformance case (OBE-184); the console operations' own refusals keep
 `no_amadeus_order`, also for a source Velexis supplies, while the action list answers `not_supported` since OBE-156
 (OBE-179); `not_offered_by_airline` is still worded for airlines; the customer leak walk's reason for the stub's
 contact change is stale (below).
@@ -388,12 +398,30 @@ suspension reads and `storefront.mapper.ts`'s account-method list, which the map
 card's tenant switch read with one direct query, the methods computed in the checkout and not in the storefront's
 cache, and the refusal's place after each method's own refusals (the note put it before the dispatch by method, which
 would change answers that tests that stay equal pin), its message and log line are Proposed (lead), made after the
-owner's go for wave 83 and named in the wave's report, where the owner may change it. Open points, named in the wave's
-report: removing the repeated reads and list needs `storefront.module.ts`, which no task's Files hold; every checkout
+owner's go for wave 83 and named in the wave's report, where the owner may change it. 2026-12-10: accepted with the
+owner's go for wave 84. Open points, named in the wave's report: removing the repeated reads and list needs `storefront.module.ts`, which no task's Files hold; every checkout
 answer now reads the platform payment account (and, for the edge with the airline card on, Redis) inside the tenant
-transaction it answers from, the locked steps included (small, and failing soft); the card-fee labels are not neutral
-(`card-fees.ts`, `pricing-mode.ts` and the stored `source: "amadeus"`; OBE-219, added by the wave-83 records); the
-storefront's checkout end-to-end specs were not run at the merge (the wave's final local CI runs them).
+transaction it answers from, the locked steps included (small, and failing soft); the card-fee labels were not neutral
+(`card-fees.ts`, `pricing-mode.ts` and the stored `source: "amadeus"`; added by the wave-83 records), which OBE-219
+settled on 2026-12-10 (below); the storefront's checkout end-to-end specs were not run at the merge (the wave's final
+local CI runs them).
+
+Since OBE-219 (2026-12-10) the [[card-fee]]'s labels name no supplier: the quote's `amadeusFee` is `supplierFee`
+(`repo:ota/backend/src/payments/card-fees.ts`, `cardFeeTotal` too) and its source `amadeus` is `supplier_quote`
+(`priced_offer` and `skipped` stay); the event `payment.amount_updated` written from then on names `supplierCardFee`, and
+its `cardFeeSource` and the log lines `payments.created` and `payments.amount_updated` carry `supplier_quote`. No amount
+changes. The stored line of the supplier's fee in `payments.card_fee_lines` keeps `source: "amadeus"`, whatever the
+source (a dated note in `data-model.md` §3.8, no migration). The `payment_card` step matches the OTA's fee rules with the
+content type each offer's `flight_offers` row stores (OBE-153), read by `PaymentsRepository.offerSources` in the
+caller's tenant transaction, as `PricedOffersService.priceConfirmed` does, so an Amadeus offer of an OTA's own source
+gets the same lines as before and a Velexis source's LCC offer meets the OTA's LCC rule. The names `supplierFee`,
+`supplier_quote` and `supplierCardFee`, the stored value kept and the match by the stored content type are accepted with
+the owner's go for wave 84 on 2026-12-10; the method `offerSources` (read by the snapshot's offer ids, matched to the
+answer's offers by their supplier offer reference), the optional member `storedSourceOf` of `pricingInputOfOffers`'s
+context and the answer's value kept where no value of the seven is stored are Proposed (lead), made after the owner's
+go for wave 84 and named in the wave's report, where the owner may change it. Open points, named in the wave's report:
+payment events written before OBE-219 keep `amadeusCardFee` and `cardFeeSource: "amadeus"`, and the console's payment
+answer shows them as stored (no migration; the owner's word); no test pins the new event payload names.
 
 Since OBE-143 the record step has an option for a source that tickets later and is paid from a supplier
 balance (its ticketing capability: `issuance` `later`, `payment` `supplier_balance`): it writes the booking as before
@@ -427,12 +455,13 @@ paid from a supplier balance for the three policies. The rule, the refusal's cod
 accepted with the owner's go for wave 83 on 2026-12-09; the names, the refusal's words, the leaving out before the
 handlers and the note's words are Proposed (lead), made after the owner's go for wave 83 and named in the wave's report,
 where the owner may change it; so are the answer's `policy` kept as the OTA's setting and `instantTicketingRequired`
-still setting the issue flag for such a source. Open points, named in the wave's report: the search's single-flight hash
+still setting the issue flag for such a source. 2026-12-10: accepted with the owner's go for wave 84. Open points, named in the wave's report: the search's single-flight hash
 does not include the policy, so a search made after a policy change can join an identical one still running (harmless
 once it ends; checkout still refuses; OBE-160); a search that a pre-action hook or the settings resolver closes answers
 `failed` for every source, one already left out for `ticketing_policy` included, not `skipped`; the replay path still
 reads the OTA's policy without the capability rule (no answer changes); the SDK's `@throws` of `checkout.complete` does
-not name `offer_not_bookable` (SDK-021).
+not name `offer_not_bookable` (`ota/sdk/src/namespaces/checkout.js` was in none of SDK-021's Files, so it stays after
+SDK-021's merge of 2026-12-12; no block's Files hold it).
 
 Since OBE-156 a booking's allowed actions follow the capabilities of its source (`repo:ota/backend/src/bookings/allowed-actions.ts`,
 the declaration read through the engine by `repo:ota/backend/src/bookings/source-capabilities.ts`): `canRefresh` is false
@@ -456,7 +485,8 @@ proposed. The sentences' exact words, a declaration counting as the capability o
 among its action's rules, the members `capabilities`, `ticketingInFlight` and `velexisSource`, the reading of "in
 flight", the file `source-capabilities.ts`, the console mapping the reason in its list only and `not_supported` for a
 Velexis booking without a supplier order are Proposed (lead), made after the owner's go for wave 83 and named in the
-wave's report, where the owner may change it. Open points, named in the wave's report: a staff cancellation while
+wave's report, where the owner may change it. 2026-12-10: accepted with the owner's go for wave 84 (OADR-0020 item 13
+itself was not named by that go either and stays proposed). Open points, named in the wave's report: a staff cancellation while
 ticketing is in flight is not refused by this rule (OBE-179); the OTA admin has no text of its own for `not_supported`
 (OAD-028), while the storefront has one since OFE-033 ("This booking cannot be cancelled online."); a refresh of a
 source without an adapter is refused by the engine's routing, not by `canRefresh`; `order-recorder.ts`'s private
@@ -475,12 +505,13 @@ console search and price lost their `amadeus` members and `diagnostics` by the o
 only; the golden test itself is unchanged). The actor "Supplier" and the warnings left out are accepted with the owner's
 go for wave 83; the mappers' `velexisSource` members, the events' call-log id `null`, the empty `automatedProcess`, the
 retrieve's reason, message and place, resync leaving out the warnings and the integration test's scenarios are Proposed
-(lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it. Open
-points, named in the wave's report: the console's record locators and offer ids were unchanged (FIX-W84-CONSOLE below
-settles them; OBE-154's three other console files stay open);
-`console.customers.get` (`recentBookings`, one of those files) still answers a Velexis booking's `amadeusOrderId`;
-`FareRuleSet.raw` (the verbatim fare rules text) is still answered in both scopes; dropping a refresh's warnings in
-`console.bookings.get` has no test that reaches it.
+(lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it.
+2026-12-10: accepted with the owner's go for wave 84. Open points, named in the wave's report: the console's record
+locators and offer ids were unchanged (FIX-W84-CONSOLE below settles them; OBE-154's three other console files stay
+open); `console.customers.get` (`recentBookings`, one of those files) still answers a Velexis booking's
+`amadeusOrderId`; `FareRuleSet.raw` (the verbatim fare rules text) is still answered in both scopes (OBE-158's walk and
+X-063's journey found no supplier word in it, with the stub's data only; it stays open); dropping a refresh's warnings
+in `console.bookings.get` has no test that reaches it.
 
 2026-12-11 (FIX-W84-CONSOLE, the owner's answer 7 of 2026-12-11, after OBE-158's console leak walk found the
 supplier's record and offer id in the console's booking answers): every console answer of a booking of a source
@@ -494,10 +525,46 @@ numbered the same way (`toConsoleBooking` with the booking's segments; an id out
 main locator or `null` (`summaryLocatorOf`). The booking that patch, issue, cancel, resync and the review closure answer
 is `console.bookings.get`'s, so it follows with no change in their files. This settles "whether the console answers
 OBE-217's neutral offer id": yes. An OTA's own source answers as before. `console.customers.get`'s recent bookings and
-OBE-154's three other console files stay open. The names `ConsoleBaseInput` and `toConsoleBase`, the member
+OBE-154's three other console files stay open. The OTA admin's **Sync from the supplier** shows for every
+Velexis-supplied booking that is not cancelled or pending, with or without a record locator (the owner's answer 10 of
+2026-12-11, which replaced wave 83's "Velexis label plus a record locator"; the OTA admin's booking page), and the
+reconciliation review's end-to-end spec checks "Record locator None yet" in place of the supplier's locator (the
+owner's answer 11 of 2026-12-12). The names `ConsoleBaseInput` and `toConsoleBase`, the member
 `segments` of `ConsoleDetailsInput`, the neutral ids of the forms of payment and of identification, and leaving out an
 id outside the order are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where
-the owner may change it.
+the owner may change it. Open points, named in the wave's report: the stored events keep their summaries and data as
+written (a found order's `booking.created` names the supplier's record locator, `booking.reconcile_closed` keeps it in
+`data.recordLocator`; OBE-154 chose no filter at read time, and the walk's word list holds no record locator); the
+list's filters `recordLocator` and `q` still match the supplier's record; the review closure asks staff for the
+supplier's record locator, which the console no longer shows (`review-closure.service.ts`, one of OBE-154's open files).
+
+Since OBE-185 (2026-12-12; ADR-0030 item 17 and Annex A rule 3.4) the extras have a neutral list: every catalogue
+(`flights.getAncillaries` and a priced offer's `ancillaryCatalogue`) also answers each option in `extras`
+(`ExtraOption`: `kind`, `bagType`, `label`, `offerId`, `maxQuantity`, `requiresSeatNumber` and the optional
+`descriptions`; no `amadeus` member; the same `anc_` id as in today's lists; `netPrice`, the OTA's cost price, in
+console scope only), checked bags first, then cabin bags, the other services and the seats (`extraOptionOf` in
+`repo:ota/backend/src/shopping/priced-offers.mapper.ts`). Which lists a client sees depends on the source, as OBE-148's
+helper tells it after the tenant transaction (`catalogueBySource`): for a source Velexis supplies today's four lists are
+empty and `seatsSupported` is false, in both scopes, and `flights.getAncillaries` answers `warnings: []`; an OTA's own
+source keeps its lists beside `extras`. The checkout plans a selection against the full catalogue
+(`ancillariesForCheckout`), so `checkout.setAncillaries` takes either id. The two leak walks lost their one allowance,
+and the storefront's price page and checkout read `extras` (the storefront's pages). `ExtraOption` and the optional
+lists are additive and the empty lists a changed meaning (the minor SDK version 1.1.0, `api-changes.md` §11). The proof
+is `repo:ota/backend/test/integration/supply/neutral-extras.int.test.ts`; by the owner's answer 13 of 2026-12-12
+`golden-booking`'s re-price scenario takes its bag from `extras` (its golden files byte-equal), and by answer 14 of
+2026-12-12 OBE-185, merged after SDK-021 by a slip in the run order, took the next free section of `api-changes.md`
+and gave the build-your-own-frontend guide's §14 a dated update. The by-source helper (step 3) is accepted with the
+owner's go for wave 84 on 2026-12-10; the member names beyond the block's and the `bao_` prefix of the id pattern, the
+same id in both lists, the console's `netPrice`, the order of `extras`, the names `extraOptionOf` and
+`catalogueBySource`, the cut in both answers with `ancillaries` read before it, `warnings: []` and the words are
+Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change it.
+Paid bags after ticketing come later, in M8 (OBE-213), by the owner's answer 1 of 2026-12-10 (OADR-0020 question 2 and
+ADR-0030 question 7 for this wave): `BookingAncillaryOptions.extras` is in the contract, but no handler fills it before
+OBE-213 (`getBookingAncillaries` and `addBookingAncillaries` still answer `501`). The Verify step's Stripe end-to-end
+run (`checkout-stripe.e2e.ts` still books an extra) was not run here, by the owner's answer 3 of 2026-12-10: its proof
+is left to the GitHub or nightly E2E run after the push. Open point, named in the wave's report: the mapper's header of
+2026-12-02 still says the options keep their `amadeus` mapping until OBE-185 (a dated line below it records the
+change; OBE-164's block).
 
 2026-12-03 (OBE-154): the record step reads the booking's source (OBE-148's helper) inside its `try`, after the
 supplier order exists. A platform that cannot be read there counts as a failed record step (`record_failed`):
@@ -780,8 +847,8 @@ order, call-log row, log line or error, and no contact value in a call-log row, 
 for an adapter that declares its capability, else it is skipped with the reason: against Amadeus the service request
 and notification cases are skipped. Nineteen broken fakes of part 2 must each fail their matching case. The part's
 names, the planted values, the reading of the redaction step and the skipped cases are Proposed (lead), made after the
-owner's go for wave 83 and named in the wave's report, where the owner may change it. Open points, named in the wave's
-report: the task's step 6 says no contact value in any snapshot, but the contract keeps the order's contacts in
+owner's go for wave 83 and named in the wave's report, where the owner may change it. 2026-12-10: accepted with the
+owner's go for wave 84. Open points, named in the wave's report: the task's step 6 says no contact value in any snapshot, but the contract keeps the order's contacts in
 `bookings.order_snapshot` (the db README's §8), so part 2 looks for a contact value in call-log rows, log lines and
 errors only, and removing contacts from the snapshot needs a code and contract change in another task (the owner's
 word); Update order (OBE-137) has no case yet (OBE-184 adds one when PKFare declares it); every `test:int` reports the
@@ -810,7 +877,11 @@ words hold no offer reference, so OBE-217's own test checks the offer ids by val
 `424 SUPPLIER_NOT_CONFIGURED` was OBE-137's, and since OBE-137 the fake declares `updateOrder`, so that entry's reason
 is stale (the walk only exempts it and passes; the next task whose Files hold the walk updates it). A watch item: the
 walk's "[OBE-157 AC1]" case failed once in a whole `test:int` run at OBE-155's merge that the session's time limit cut
-off while two builds ran beside it, and passed alone and in every later run (no cause found).
+off while two builds ran beside it, and passed alone and in every later run (no cause found). It failed once more in
+X-063's audit on 2026-12-12 (`supplier_word` at `/contacts/0/id` of a checkout's answers) and passed on two re-runs: the
+audit's reading is that the walk takes every supplier reference of the run of three or more characters as a word and
+matches substrings in any letter case, so a short reference can occur by chance in a random contact id (a watch item in
+OBE-157's block).
 
 Since OBE-158 the console leak walk (`repo:ota/backend/test/integration/supply/console-leak-walk.int.test.ts`) runs
 every console operation of session, shopping, bookings and supplier log, taken from `otaOperations` by tag, for an OTA
@@ -831,8 +902,24 @@ source now answers the airline records only and OBE-217's neutral offer ids); an
 permissions `amadeus:read` and `amadeus:write` and the PNR tools' `403 FEATURE_DISABLED` names the feature
 `console.rawAmadeus`. These three values are contract identifiers, not leaks: the walk allows exactly them, at exactly
 those places (`ALLOWED_IDENTIFIERS`: the session's `permissions`, the refusal's `error.details.feature`), and any other
-supplier word still fails. The set-up, the callers and the lists are Proposed (lead), made after the owner's go for wave
-84 and named in the wave's report, where the owner may change it.
+supplier word still fails (the owner's answer 8 of 2026-12-11). By the owner's answer 6 of 2026-12-10 a walk that
+meets a known leak stops and reports: this one stopped on the first point (leak (a)), and the owner's answers 7 and 8
+followed. It met none of the other known leaks: `FareRuleSet.raw` (`getPricedOfferFareRules`) holds no supplier word
+with the stub's data, the card-fee events carry `supplier_quote` since OBE-219, no console operation refused a Velexis
+booking with `no_amadeus_order` (the Velexis Amadeus source declares the capabilities, so patch, issue, cancel and
+resync succeed and only the retrieve is refused, with `not_supported`), and `console.customers.get` is not in a walked
+area. The net amounts in the cost-price members until
+OBE-192 (step 2) are accepted with the owner's go for wave 84 on 2026-12-10. The set-up, the callers and the lists are Proposed (lead), made after the owner's go for wave
+84 and named in the wave's report, where the owner may change it; so are the areas by tag with `console.payments.get`
+added, the expected refusals and provoked answers, the net amounts compared (the stored net totals, the card fee left
+out), the offer-id comparison (`offerIdLeaksOf`), the test tenant's 10 % markup and `manual_review` policy, the names
+`consoleScopeLeaks`, `ConsoleLeakReason`, `ConsoleScopeOptions` and `ConsoleLeak`, and the allowance's form (matched on
+operation, status, error code, JSON pointer and exact value). Open points, named in the wave's report:
+`console.customers.get`'s recent bookings are not walked, and OBE-154's three other console files stay open;
+`FareRuleSet.raw` for a Velexis source is shown absent with the stub's data only; `offerIdLeaksOf` sees a stored id only
+where it differs from its neutral position (the walk books the stub's offer `"2"`, so it catches the leak today);
+`golden-booking`'s known "[OBE-124 AC3]" flake failed once at OBE-158's merge (a run's random credential reported as
+"holds a card number") and passed in the whole run and alone, a watch item and an open question.
 
 Since X-063 two end-to-end specs check the same promise from the browser. `repo:tools/e2e/specs/ota-admin/no-supplier-crawl.e2e.ts`
 crawls the OTA admin of an OTA on Velexis supply (every menu entry and link, each page once, up to 150 pages), opens
@@ -843,9 +930,16 @@ body (string values only), each e-mail of the traveller in Mailpit (subject, tex
 downloaded or attached. The words live in `repo:tools/e2e/support/supplier-words.ts`: the supplier names, the stack's
 office ids, the supplier hosts and the run's own supplier references (record locators, Amadeus order ids, supplier
 order references read from the tenant's bookings). A positive control crawls an OTA with its own Amadeus connection
-(X-055) and must find a word. The page limit, the step budget, what counts as an error page, the word list and turning
+(X-055) and must find a word. The crawl opens every closed disclosure (`<details>`) before it reads a page, so the
+booking page's JSON views are read too, and the journey reads each API answer inside the storefront's route and fails
+on an answer it could not read. At the merge (2026-12-12) neither met a supplier word: the crawl read 87 pages, 11
+dialogs and 134 disclosures, the journey 58 API answers, 20 page texts and 4 PDFs, and the positive control found
+"Amadeus" on the own-connection OTA's PNR page; the three specs ran again after OBE-185's merge, as X-063's note asks
+(28 passed). The page limit, the step budget, what counts as an error page, the word list and turning
 self-service cancellation on through the OTA admin are Proposed (lead), made after the owner's go for wave 84 and named
-in the wave's report, where the owner may change it.
+in the wave's report, where the owner may change it; so are the OTA's own offices matched by a pattern, the run's
+supplier references read from the tenant's bookings as words, opening the disclosures and reading the answers inside
+the route.
 
 ## Where to change things
 
@@ -874,9 +968,9 @@ in the wave's report, where the owner may change it.
 | Which source sells and which serves (the supplier's switch, the OTA's switch and status, the stop, the current supply id; `424 SUPPLIER_NOT_CONFIGURED` at the client's call, OBE-146), and which host a source may call | `repo:ota/backend/src/supply/registry/supply-source-resolver.ts`, `repo:ota/backend/src/tenancy/platform-read.types.ts` (`supplyRefusal`), `repo:ota/backend/src/tenancy/platform-cache.ts`, `repo:ota/backend/src/supply/adapters/amadeus/connection-resolver.ts`, `repo:ota/backend/src/supply/registry/supply-host-guard.ts` |
 | The supply id of an offer, a priced offer or a booking, and its console label (`supplyId`, `supplyLabel`, OBE-148) | `repo:ota/backend/src/supply/registry/supply-label.ts`, `repo:ota/backend/src/supply/registry/supply-label.interceptor.ts`, `repo:ota/backend/src/shopping/offers.mapper.ts`, `repo:ota/backend/src/console/console-bookings.mapper.ts`, `repo:ota/backend/test/integration/supply/supply-id-surface.int.test.ts` |
 | What a customer answer of a source Velexis supplies leaves out (no `amadeus` member, the extras options' included since OBE-185, no supplier warning, the search echo `null` in both scopes; OBE-150), asked of OBE-148's helper after the tenant transaction | `repo:ota/backend/src/shopping/velexis-supply.ts`, `repo:ota/backend/src/shopping/offers.mapper.ts`, `repo:ota/backend/src/shopping/priced-offers.mapper.ts`, `repo:ota/backend/src/bookings/bookings.mapper.ts`, `repo:ota/backend/test/integration/supply/customer-scope-velexis.int.test.ts` |
-| Which record locators a booking answer shows and its main locator (OBE-154): each record's `kind` (`supplier` for the record copied into `bookings.record_locator`, `airline` for every other), a Velexis source's airline records only (the first `primary`), the main locator of the customer answers, e-mails, staff alerts, PDFs and new events, the storefront's choice by `kind` with the `1A` fall-back; the console's reads do not pass the source yet | `repo:ota/backend/src/bookings/record-locators.ts`, `repo:ota/backend/src/bookings/bookings.mapper.ts`, `repo:ota/backend/src/bookings/guest-access.service.ts`, `repo:ota/backend/src/documents/documents.repository.ts`, `repo:ota/frontend/src/pages/confirmation.js`, `repo:ota/frontend/src/pages/booking.js`, `repo:ota/backend/test/integration/bookings/complete-stripe.int.test.ts` |
-| What a console answer of a source Velexis supplies leaves out (OBE-152, ADR-0030 item 17 and Annex A rule 3.2): no `amadeus` member (the extras options' included since OBE-185), no supplier warning, no search `diagnostics`; a booking's `amadeusOrderId`, offices, call-log ids, `automatedProcess`, recent calls and wrapped order; the actor `Supplier`; the retrieve refused `409` `not_supported`; `netPrice` the OTA's cost price. The record locators and offer ids stay as they are (open) | `repo:ota/backend/src/console/console-bookings.mapper.ts`, `repo:ota/backend/src/console/console-bookings.service.ts`, `repo:ota/backend/src/console/console-booking-actions.service.ts`, `repo:ota/backend/src/shopping/offers.mapper.ts`, `repo:ota/backend/src/shopping/priced-offers.mapper.ts`, `repo:ota/backend/src/shopping/searches.service.ts`, `repo:ota/backend/test/integration/supply/console-scope-velexis.int.test.ts` |
-| A Velexis source's offer ids in customer answers (OBE-217, ADR-0030 Annex A rule 3.5): `BookingSegment.flightOfferId`, the airline records' and the fare rules' (the cancellation quote's conditions included) answer the offer's position in the order, numbered as the booking's segments name the offers (`orderOfferIdsOf`), `null` for a record of an offer outside the order; the stored `booking_segments.amadeus_flight_offer_id` and its readers are unchanged; an own source and the console answer the stored id. Rule 3.5 is accepted with the owner's go for wave 82 (2026-12-08); the names (`OrderOfferIds`, `orderOfferIdsOf`) and the words are Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it (2026-12-09: accepted with the owner's go for wave 83); the console scope and option (b), a contract change, stay the owner's. On the stub a Velexis Amadeus booking answered the stored `"2"` before OBE-217 and its position `"1"` since. `BookingSegment.id` and `BookingFareRule.segmentIds` are not neutralised (the adapter's numbering inside the order), so OBE-161 numbers PKFare's segments the same way | `repo:ota/backend/src/bookings/order-recorder.ts`, `repo:ota/backend/src/bookings/record-locators.ts`, `repo:ota/backend/src/bookings/bookings.mapper.ts`, `repo:ota/backend/src/bookings/cancellation.service.ts`, `repo:ota/backend/test/integration/supply/velexis-offer-ids.int.test.ts` |
+| Which record locators a booking answer shows and its main locator (OBE-154): each record's `kind` (`supplier` for the record copied into `bookings.record_locator`, `airline` for every other), a Velexis source's airline records only (the first `primary`), the main locator of the customer answers, e-mails, staff alerts, PDFs and new events, the storefront's choice by `kind` with the `1A` fall-back; since FIX-W84-CONSOLE (2026-12-11) the console's booking answers too (`toConsoleBase`, `summaryLocatorOf`), but not a customer's recent bookings | `repo:ota/backend/src/bookings/record-locators.ts`, `repo:ota/backend/src/bookings/bookings.mapper.ts`, `repo:ota/backend/src/bookings/guest-access.service.ts`, `repo:ota/backend/src/documents/documents.repository.ts`, `repo:ota/frontend/src/pages/confirmation.js`, `repo:ota/frontend/src/pages/booking.js`, `repo:ota/backend/test/integration/bookings/complete-stripe.int.test.ts` |
+| What a console answer of a source Velexis supplies leaves out (OBE-152, ADR-0030 item 17 and Annex A rule 3.2): no `amadeus` member (the extras options' included since OBE-185), no supplier warning, no search `diagnostics`; a booking's `amadeusOrderId`, offices, call-log ids, `automatedProcess`, recent calls and wrapped order; the actor `Supplier`; the retrieve refused `409` `not_supported`; `netPrice` the OTA's cost price. Since FIX-W84-CONSOLE (2026-12-11, the owner's answer 7) the airline records only, the airline's main locator or `null` and OBE-217's neutral offer ids in every console booking answer (`toConsoleBase`); a customer's recent bookings and OBE-154's three other console files stay open | `repo:ota/backend/src/console/console-bookings.mapper.ts`, `repo:ota/backend/src/console/console-bookings.service.ts`, `repo:ota/backend/src/console/console-booking-actions.service.ts`, `repo:ota/backend/src/shopping/offers.mapper.ts`, `repo:ota/backend/src/shopping/priced-offers.mapper.ts`, `repo:ota/backend/src/shopping/searches.service.ts`, `repo:ota/backend/test/integration/supply/console-scope-velexis.int.test.ts` |
+| A Velexis source's offer ids in customer answers, and in console answers since FIX-W84-CONSOLE (OBE-217, ADR-0030 Annex A rule 3.5): `BookingSegment.flightOfferId`, the airline records' and the fare rules' (the cancellation quote's conditions included) answer the offer's position in the order, numbered as the booking's segments name the offers (`orderOfferIdsOf`), `null` for a record of an offer outside the order; the stored `booking_segments.amadeus_flight_offer_id` and its readers are unchanged; an own source answers the stored id, and the console answered it too until FIX-W84-CONSOLE (2026-12-11), since which it answers the neutral id for a Velexis source (the owner's answer 7 of 2026-12-11). Rule 3.5 is accepted with the owner's go for wave 82 (2026-12-08); the names (`OrderOfferIds`, `orderOfferIdsOf`) and the words are Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it (2026-12-09: accepted with the owner's go for wave 83); option (b), a contract change, stays the owner's, and whether the console answers the neutral id too was settled by answer 7: yes. On the stub a Velexis Amadeus booking answered the stored `"2"` before OBE-217 and its position `"1"` since. `BookingSegment.id` and `BookingFareRule.segmentIds` are not neutralised (the adapter's numbering inside the order), so OBE-161 numbers PKFare's segments the same way | `repo:ota/backend/src/bookings/order-recorder.ts`, `repo:ota/backend/src/bookings/record-locators.ts`, `repo:ota/backend/src/bookings/bookings.mapper.ts`, `repo:ota/backend/src/bookings/cancellation.service.ts`, `repo:ota/backend/src/console/console-bookings.mapper.ts`, `repo:ota/backend/test/integration/supply/velexis-offer-ids.int.test.ts` |
 | What every adapter must prove (the adapter conformance suite, part 1, OBE-122, and part 2, OBE-140) | `repo:ota/backend/test/supply/conformance/part-1.ts`, `repo:ota/backend/test/supply/conformance/part-2.ts`, `repo:ota/backend/test/supply/conformance/harness.ts`, `repo:ota/backend/test/supply/conformance/broken-fakes.ts`, `repo:ota/backend/test/integration/supply/conformance-amadeus.int.test.ts`, `repo:ota/backend/test/integration/supply/conformance-fake.int.test.ts` |
 | What each hook may do on each action, routing by row, a failing hook (`supply.hook_failed`) | `repo:ota/backend/src/supply/engine/actions.ts`, `repo:ota/backend/src/supply/engine/checks.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts` |
 | Velexis's supply rules read by the OTA backend (the read repository, the cache key `supply:rules:` and its deletion on `supply_rule`, the reader and its refusals, the tie of the lists to the platform's generated types; PBE-088) | `repo:ota/backend/src/tenancy/platform-read.repository.ts` (`velexisSupplyRules`), `repo:ota/backend/src/tenancy/platform-cache.ts`, `repo:ota/backend/src/supply/rules/velexis-rules.reader.ts`, `repo:ota/backend/src/supply/rules/platform-contract.ts`, `repo:platform/backend/migrations/platform/R__ota_read_access.sql` |
@@ -886,7 +980,7 @@ in the wave's report, where the owner may change it.
 | Which files may import an adapter, where HTTP calls may be made | `repo:eslint.config.mjs` (rule 1, without exception since OBE-141), `repo:ota/backend/src/lint-rules.test.ts` |
 | How the extras reach their source (the capability "Extras", the catalogue and the price with extras through the engine, the skip for a source that sells none; OBE-130) | `repo:ota/backend/src/checkout/ancillaries.service.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts` (`extrasCatalogue`, `priceWithExtras`), `repo:ota/backend/src/supply/adapters/amadeus/extras-call.ts`, `repo:ota/backend/src/supply/adapters/amadeus/services-request.ts` |
 | The neutral extras list (OBE-185, ADR-0030 item 17 and Annex A rule 3.4): flights.getAncillaries and a priced offer's catalogue answer every option again in `extras` (`ExtraOption`, no `amadeus` member, the same `anc_` id, `netPrice` in console scope); by OBE-148's helper a Velexis source answers today's four lists empty and `seatsSupported` false, an own source keeps them; checkout.setAncillaries takes either id (the checkout reads the full catalogue); `BookingAncillaryOptions.extras` waits for OBE-213 | `repo:ota/backend/src/shopping/priced-offers.mapper.ts`, `repo:ota/backend/src/shopping/priced-offers.service.ts`, `repo:ota/backend/src/checkout/ancillaries.service.ts`, `repo:ota/backend/test/integration/supply/neutral-extras.int.test.ts` |
-| How the card fee reaches its source (the capability `cardFeeQuote`, the quote through the engine, a source without it adding no supplier fee; OBE-131) | `repo:ota/backend/src/payments/card-fees.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts` (`quoteCardFee`), `repo:ota/backend/src/supply/interface/capabilities.ts`, `repo:ota/backend/src/supply/adapters/amadeus/card-fee-call.ts`, `repo:ota/backend/src/supply/adapters/amadeus/card-fee-request.ts` |
+| How the card fee reaches its source (the capability `cardFeeQuote`, the quote through the engine, a source without it adding no supplier fee; OBE-131), its neutral labels (`supplierFee`, `supplier_quote`) and the `payment_card` rules matched by the stored content type (OBE-219) | `repo:ota/backend/src/payments/card-fees.ts`, `repo:ota/backend/src/payments/payments.repository.ts` (`offerSources`), `repo:ota/backend/src/supply/engine/supply-engine.ts` (`quoteCardFee`), `repo:ota/backend/src/supply/interface/capabilities.ts`, `repo:ota/backend/src/supply/adapters/amadeus/card-fee-call.ts`, `repo:ota/backend/src/supply/adapters/amadeus/card-fee-request.ts` |
 | A source's service request and notification (the optional members, the kind served by the capability, the steps `quote` and `submit`, a dropped notification; OBE-139; no caller yet) | `repo:ota/backend/src/supply/interface/adapter.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts` (`serviceRequest`, `notification`) |
 | Pricing, upsell, fare rules, ancillaries | `repo:ota/backend/src/shopping/priced-offers.service.ts`, `repo:ota/backend/src/shopping/upsell.service.ts`, `repo:ota/backend/src/checkout/ancillaries.service.ts` |
 | Markups and fees (selling prices) | `repo:ota/backend/src/pricing/pricing-engine.ts`, `repo:ota/backend/src/pricing/rule-matcher.ts`, `repo:ota/backend/src/payments/card-fees.ts` |
