@@ -476,7 +476,10 @@ describe("the re-price and the later loads through the engine", () => {
 
     expect(loaded.status).toBe(200);
     expectResponseToMatch("getPricedOfferAncillaries", loaded);
-    expect((loaded.body as { checkedBags: unknown[] }).checkedBags.length).toBeGreaterThan(0);
+    // OBE-185 (ruling T; the contract's AncillaryCatalogue.checkedBags: "For a Velexis source this list is empty, …"):
+    // this tenant's source is Velexis's, so the loaded options are counted in `extras`, where they were in `checkedBags`.
+    expect((loaded.body as { checkedBags: unknown[] }).checkedBags).toEqual([]);
+    expect((loaded.body as { extras: unknown[] }).extras.length).toBeGreaterThan(0);
     expect(expired.status).toBe(410);
     expectResponseToMatch("getPricedOfferAncillaries", expired);
     expect(expired.body).toMatchObject({ error: { code: "OFFER_EXPIRED" } });

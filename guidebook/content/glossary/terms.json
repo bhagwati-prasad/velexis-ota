@@ -916,7 +916,7 @@
     "term": "Checkout step",
     "aliases": ["step=travellers|contacts|extras|payment"],
     "category": "product",
-    "definition": "One of the four steps of the storefront's `/checkout.html` (Travellers, Contact details, Extras, Payment), each a browser history entry. A step opens only when the steps before it are complete, and every save sends `If-Match` with the checkout version shown on screen.",
+    "definition": "One of the four steps of the storefront's `/checkout.html` (Travellers, Contact details, Extras, Payment), each a browser history entry; Extras only when the storefront sells extras and the offer's catalogue has some in its neutral list `extras` (OBE-185). A step opens only when the steps before it are complete, and every save sends `If-Match` with the checkout version shown on screen.",
     "apps": ["storefront"],
     "related": ["checkout", "booking-requirements", "if-match", "error-summary", "page-state"],
     "see": ["ota/frontend/src/pages/checkout.js"],

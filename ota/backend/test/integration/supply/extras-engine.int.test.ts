@@ -378,7 +378,10 @@ describe("the extras catalogue through the engine", () => {
 
     expect(res.status).toBe(200);
     expectResponseToMatch("getPricedOfferAncillaries", res);
-    expect((res.body as { checkedBags: unknown[] }).checkedBags.length).toBeGreaterThan(0);
+    // OBE-185 (ruling T; the contract's AncillaryCatalogue.checkedBags: "For a Velexis source this list is empty, …"):
+    // this tenant's source is Velexis's, so the loaded options are counted in `extras`, where they were in `checkedBags`.
+    expect((res.body as { checkedBags: unknown[] }).checkedBags).toEqual([]);
+    expect((res.body as { extras: unknown[] }).extras.length).toBeGreaterThan(0);
     expect(catalogueCalls).toBe(1);
     expect(pricingCalls()).toHaveLength(1);
     const logged = (await callsOf("flights.getAncillaries")).filter((row) => row.search_id === searchId);
@@ -409,6 +412,8 @@ describe("the extras catalogue through the engine", () => {
       otherServices: [],
       seats: [],
       seatsSupported: false,
+      // OBE-185: the neutral list is empty too, so the storefront skips the extras step.
+      extras: [],
     });
     expect((res.body as { segments: unknown[] }).segments.length).toBeGreaterThan(0);
     expect(pricingCalls()).toHaveLength(0);
@@ -489,7 +494,10 @@ describe("the price with selections through the engine", () => {
     const pricedOfferId = (priced.body as { id: string }).id;
     const catalogue = await read(`/v1/priced-offers/${pricedOfferId}/ancillaries`);
     expect(catalogue.status).toBe(200);
-    const [bag] = (catalogue.body as { checkedBags: Array<{ id: string }> }).checkedBags;
+    // OBE-185 (ruling T; AncillaryCatalogue.checkedBags, rule 3.4's sentence): the bag is the first option of `extras`,
+    // where it was the first of `checkedBags` (a Velexis source's lists are empty).
+    const [bag] = (catalogue.body as { extras: Array<{ id: string; kind: string }> }).extras;
+    expect(bag?.kind).toBe("bag");
     expect(bag?.id).toMatch(/^anc_/);
     const created = await request(api.server)
       .post("/v1/checkouts")

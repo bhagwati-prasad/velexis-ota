@@ -275,6 +275,9 @@ function harness(
       // OBE-150: every row's source is the OTA's own here, so the answers are built as before.
       finish: (draft: { finish: (supply: unknown) => unknown }) =>
         Promise.resolve(draft.finish({ isVelexis: () => false })),
+      // OBE-185: flights.getAncillaries asks the source of every catalogue it answers; the OTA's own here, so today's
+      // lists keep their options.
+      supplyOf: () => Promise.resolve({ isVelexis: () => false }),
     } as never,
     {
       loadActiveRules: () =>

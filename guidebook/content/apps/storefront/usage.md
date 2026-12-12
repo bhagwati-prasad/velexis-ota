@@ -174,8 +174,10 @@ Code: `repo:ota/frontend/src/pages/price.js`, `repo:ota/frontend/src/components/
 ### Checkout `/checkout.html?id=chk_…&step=…`
 
 The [[checkout]] in four [[checkout-step]]s on one page, each a history entry: **Travellers**, **Contact details**,
-**Extras** (only with `features.ancillaries`) and **Payment**. Every save sends [[if-match]] with the version on the
-screen.
+**Extras** (only with `features.ancillaries`, and only when the offer has extras) and **Payment**. Every save sends
+[[if-match]] with the version on the screen. The extras step shows the catalogue's neutral list `extras` (OBE-185),
+loaded once the checkout is on the screen; a catalogue without it, or with an empty list, takes the step and its
+stepper entry away.
 
 ```diagram
 checkout-steps
@@ -187,6 +189,7 @@ checkout-steps
 | The same with the browser checks off (remove `required` in DevTools) | Saved, but stays: "Travellers saved. Some details are still missing", fields marked |
 | Open the same checkout in two tabs, save in both | Second tab: reload and re-apply once ("updated in another tab"); a second `412` offers Reload |
 | Add a bag | The airline's new total is shown; **Confirm the new total** sends it (`409 PRICE_CHANGED` is the normal path) |
+| An offer without extras (the catalogue's `extras` empty or missing) | Three steps in the stepper; **Continue** on **Contact details** goes to **Payment**, and an address `step=extras` moves on to **Payment** (the address replaced). A catalogue that cannot be loaded keeps the step with special requests only |
 | Address `step=payment` before travellers are complete | The first incomplete step instead |
 | Payment step without ticking the terms | Nothing sent |
 | Payment step of a fare that cannot be changed or refunded (both conditions `false`) | "This fare cannot be changed or refunded." with the conditions, before payment (OFE-033, as on the price page) |

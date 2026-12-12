@@ -29,7 +29,7 @@
 // option `velexis`, an answer of a source Velexis supplies is walked for the supplier too. Without it the walk is as
 // above. In the mode these are leaks as well:
 //
-//   amadeus_member        an `amadeus` member that is not `null`, at any depth, but the one allowance below
+//   amadeus_member        an `amadeus` member that is not `null`, at any depth (no allowance since OBE-185)
 //   supplier_word         a string value that holds, in any letter case, one of `velexis.supplierWords`: the supplier
 //                         names, the office ids, the hosts of the tenant's sources and the supplier record locators of
 //                         the test's bookings (a word of fewer than three characters is refused: it would match nearly
@@ -42,21 +42,21 @@
 //
 //   const leaks = customerScopeLeaks(res.body, { velexis: { supplierWords: ["amadeus", office, stubHost] } });
 //
-// The one allowance, by schema path (`VELEXIS_AMADEUS_ALLOWANCE`): the `amadeus` mapping that the contract requires on
-// today's extras options, `AncillaryOption` (the four lists of an `AncillaryCatalogue`: the answer of
-// pricing.getAncillaries and a priced offer's `ancillaryCatalogue`) and `BookingAncillaryOption` (the `options` of
-// `BookingAncillaryOptions`, the answer of bookings.getAncillaries). OBE-158's console walk shares it. OBE-185 removes
-// it (its step 7) once it empties those lists for a Velexis source; both walks then pass without it. The allowance is
-// Proposed (lead) in the note of 2026-11-25 of OBE-157's block, accepted with the owner's go for wave 81 (the lead's
-// ruling S14 in the part OBE-157 builds); OBE-185's removal stays proposed.
+// No allowance (OBE-185 step 7, 2026-12-12): OBE-157 allowed by schema path (`VELEXIS_AMADEUS_ALLOWANCE`) the
+// `amadeus` mapping that the contract required on today's extras options (`AncillaryOption` in the four lists of an
+// `AncillaryCatalogue`, `BookingAncillaryOption` in the `options` of bookings.getAncillaries), and OBE-158's console
+// walk shared it. OBE-185 empties those lists for a Velexis source (ADR-0030 Annex A rule 3.4: "For a Velexis source
+// this list is empty, `AncillaryCatalogue.seatsSupported` is false, and the options are in the neutral list `extras`
+// of the same object.") and its `ExtraOption` has no `amadeus` member, so the allowance is gone and both walks pass
+// without it. The removal is the block's step 7 (ruling S14 in that part), named in the wave-84 report.
 //
 // The console check (OBE-158; multi-supplier plan §4.3, §4.7, §4.8 and §9.3, plan key OS-16; ADR-0030 items 3, 6, 17
 // and 18): `consoleScopeLeaks` walks a console-scope answer of a source Velexis supplies. For an OTA's own source console
 // scope sees the supplier's details; for a Velexis source it sees none of them. These are leaks, each named by its JSON
 // pointer and its reason:
 //
-//   amadeus_member        an `amadeus` member that is not `null`, at any depth, but the one allowance above
-//                         (`VELEXIS_AMADEUS_ALLOWANCE`, which this check shares with the Velexis mode)
+//   amadeus_member        an `amadeus` member that is not `null`, at any depth (as in the Velexis mode, with no
+//                         allowance since OBE-185)
 //   diagnostics           a `diagnostics` member that is not `null` (FlightSearchDiagnostics)
 //   supplier_error        the error envelope's `error.supplier` that is not `null` (SupplierIssue)
 //   office_id             `officeIds` with an entry, or a `defaultOfficeId`, `queuingOfficeId` or `ownerOfficeId` that
@@ -164,50 +164,6 @@ export interface CustomerScopeOptions {
   readonly velexis?: VelexisModeOptions | undefined;
 }
 
-/**
- * The schema paths where an `amadeus` member that is not `null` is allowed in the Velexis mode: a JSON pointer whose
- * array indexes are written `*`, matched at the end of the value's own schema path. The `amadeus` mapping that the
- * contract requires on today's extras options (`AncillaryOption` in the four lists of an `AncillaryCatalogue`, the
- * answer of pricing.getAncillaries or a priced offer's `ancillaryCatalogue`; `BookingAncillaryOption` in the `options`
- * of bookings.getAncillaries). OBE-185 removes it (its step 7): see the file header.
- */
-export const VELEXIS_AMADEUS_ALLOWANCE: readonly string[] = Object.freeze([
-  "/checkedBags/*/amadeus",
-  "/cabinBags/*/amadeus",
-  "/otherServices/*/amadeus",
-  "/seats/*/amadeus",
-  "/options/*/amadeus",
-]);
-
-/**
- * The schema paths of `VELEXIS_AMADEUS_ALLOWANCE` as the whole answer (the catalogue or the booking's options at the
- * root), or as a priced offer's catalogue (`ancillaryCatalogue`) at any depth; never another member's list.
- */
-function allowedAmadeusMember(schemaPath: string): boolean {
-  return VELEXIS_AMADEUS_ALLOWANCE.some((allowed) => {
-    if (schemaPath === allowed) {
-      return true;
-    }
-    return !allowed.startsWith("/options/") && schemaPath.endsWith(`/ancillaryCatalogue${allowed}`);
-  });
-}
-
-/** `pointer` with every array index written `*`: the schema path of a value. */
-function schemaPathOf(pointer: string, arrays: ReadonlySet<string>): string {
-  const segments = pointer.split("/");
-  let parent = "";
-  return segments
-    .map((segment, index) => {
-      if (index === 0) {
-        return segment;
-      }
-      const written = arrays.has(parent) ? "*" : segment;
-      parent = `${parent}/${segment}`;
-      return written;
-    })
-    .join("/");
-}
-
 /** The words of the Velexis mode, lower case; a word of fewer than three characters is a mistake of the test. */
 function supplierWordsOf(options: VelexisModeOptions, check = "customerScopeLeaks"): string[] {
   const words = [...new Set([...options.supplierWords].map((word) => word.toLowerCase()))];
@@ -237,12 +193,8 @@ function sellingAndAmadeusTotal(value: unknown): { selling: string; amadeus: str
 export function customerScopeLeaks(value: unknown, options: CustomerScopeOptions = {}): JsonLeak[] {
   const netAmounts = new Set(options.netAmounts ?? []);
   const velexis = options.velexis === undefined ? undefined : supplierWordsOf(options.velexis);
-  const arrays = new Set<string>();
   const leaks: JsonLeak[] = [];
   walkJson(value, ({ pointer, key, parentKey, value: current }) => {
-    if (Array.isArray(current)) {
-      arrays.add(pointer);
-    }
     if (typeof key === "string") {
       if (NET_FIELD.test(key)) {
         leaks.push({ pointer, reason: "net_field" });
@@ -258,17 +210,17 @@ export function customerScopeLeaks(value: unknown, options: CustomerScopeOptions
       leaks.push({ pointer: `${pointer}/amadeus/price/grandTotal`, reason: "amadeus_price" });
     }
     if (velexis !== undefined) {
-      leaks.push(...velexisLeaks({ pointer, key, parentKey, value: current }, velexis, arrays));
+      leaks.push(...velexisLeaks({ pointer, key, parentKey, value: current }, velexis));
     }
   });
   return leaks;
 }
 
 /** The Velexis mode's leaks of one value (the file header). */
-function velexisLeaks(entry: JsonEntry, words: readonly string[], arrays: ReadonlySet<string>): JsonLeak[] {
+function velexisLeaks(entry: JsonEntry, words: readonly string[]): JsonLeak[] {
   const { pointer, key, parentKey, value } = entry;
   const leaks: JsonLeak[] = [];
-  if (key === "amadeus" && value !== null && !allowedAmadeusMember(schemaPathOf(pointer, arrays))) {
+  if (key === "amadeus" && value !== null) {
     leaks.push({ pointer, reason: "amadeus_member" });
   }
   if (typeof value === "string") {
@@ -348,14 +300,10 @@ export function consoleScopeLeaks(value: unknown, options: ConsoleScopeOptions):
   const words = supplierWordsOf(options, "consoleScopeLeaks");
   const netAmounts = new Set(options.netAmounts ?? []);
   const costPrice = new Set(options.costPriceMembers ?? []);
-  const arrays = new Set<string>();
   const leaks: ConsoleLeak[] = [];
   walkJson(value, ({ pointer, key, parentKey, value: current }) => {
-    if (Array.isArray(current)) {
-      arrays.add(pointer);
-    }
     const present = current !== null && current !== undefined;
-    if (key === "amadeus" && present && !allowedAmadeusMember(schemaPathOf(pointer, arrays))) {
+    if (key === "amadeus" && present) {
       leaks.push({ pointer, reason: "amadeus_member" });
     }
     if (key === "diagnostics" && present) {

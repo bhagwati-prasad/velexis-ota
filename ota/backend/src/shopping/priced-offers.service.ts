@@ -105,6 +105,13 @@
 // are Velexis's (priced-offers.mapper.ts leaves the members and warnings out in customer scope); flights.getAncillaries
 // and flights.getFareRules drop the supplier's warnings in customer scope for such a source. The checkout's own read
 // (`forCheckout`) answers none of them, so it asks nothing.
+// 2026-12-12 (OBE-185; ADR-0030 item 17 and Annex A rule 3.4, plan key OS-19): flights.getAncillaries answers the
+// catalogue cut by its source (priced-offers.mapper.ts `catalogueBySource`), OBE-148's helper asked once after the
+// transaction: for a source Velexis supplies today's four lists are empty, `seatsSupported` is false and the options
+// are in `extras` only, with no supplier warning; an OTA's own source answers today's lists and `extras`. The look-up
+// is made for every answer now (no platform read for a priced offer without a supply id; the registry reads' cache
+// otherwise). `ancillariesForCheckout` keeps the whole catalogue, which checkout.setAncillaries plans from (an
+// ExtraOption has the id of its option, so a selection by either id finds it) and never answers.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -145,6 +152,7 @@ import type { SupplyDraft, VelexisSupply } from "./velexis-supply";
 import {
   ancillaryCatalogueOf,
   ancillaryOptionKeys,
+  catalogueBySource,
   earliestTicketingDate,
   fareRuleSetOf,
   keptOptionIds,
@@ -740,7 +748,11 @@ export class PricedOffersService {
       { scope, view: scope, operation: "flights.getAncillaries" },
       (trx) => this.readable(trx, pricedOfferId, scope, this.clock.now()),
     );
-    return await this.withoutSupplierWarnings(row, catalogue);
+    // OBE-185: the catalogue by its source, told by OBE-148's helper after the transaction (and OBE-150's and OBE-152's
+    // rule: no supplier warning for a source Velexis supplies).
+    const supply = await this.searches.supplyOf([row]);
+    const velexis = supply.isVelexis(row);
+    return catalogueBySource(velexis ? { ...catalogue, warnings: [] } : catalogue, velexis);
   }
 
   /**

@@ -6,8 +6,10 @@
 // supplier warning, an office id, an order id, a call-log id or the actor name "Amadeus"; `netPrice` equals the stored
 // cost price (the row's net total: until OBE-192 the price Velexis sets equals the supplier's net), and
 // console.bookings.retrieve answers `409 BOOKING_NOT_MODIFIABLE` with `not_supported` and calls no supplier. The one
-// `amadeus` member kept is the mapping the contract requires on today's extras options (`AncillaryOption`), until
-// OBE-185 (the lead's ruling S16). Then the same flows on the tenant's own connection (X-055) are the positive control:
+// `amadeus` member kept was the mapping the contract requires on today's extras options (`AncillaryOption`), until
+// OBE-185 (the lead's ruling S16). 2026-12-12 (OBE-185): such a source's lists are empty and its options are in `extras`
+// (`ExtraOption`, no mapping, `netPrice` in console scope), so no `amadeus` member is kept (ruling T: the expectation of
+// today's lists changed). Then the same flows on the tenant's own connection (X-055) are the positive control:
 // an own source answers as before, with the verbatim members, the diagnostics, the order id, the offices, the call log,
 // the actor "Amadeus", and a retrieve that reaches the supplier.
 // Every answer matches the OTA document. The stub's search and upsell answer no warning, so a supplier's warning is
@@ -172,10 +174,10 @@ type Json = Record<string, unknown>;
 const isRecord = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** An extras option of a catalogue (`AncillaryOption`): its `amadeus` mapping is required until OBE-185. */
-const EXTRAS_OPTION = /\/(checkedBags|cabinBags|otherServices|seats)\/\d+\/amadeus$/;
-
-/** The JSON pointers of every member named `name` that is neither `null` nor empty (an `amadeus` extras mapping aside). */
+/**
+ * The JSON pointers of every member named `name` that is neither `null` nor empty. OBE-185: the extras options'
+ * `amadeus` mapping, which this walk left out until OBE-185, is no longer answered for a source Velexis supplies.
+ */
 function membersNamed(name: string, value: unknown, pointer = ""): string[] {
   if (Array.isArray(value)) {
     return value.flatMap((item, index) => membersNamed(name, item, `${pointer}/${index}`));
@@ -187,7 +189,7 @@ function membersNamed(name: string, value: unknown, pointer = ""): string[] {
     const at = `${pointer}/${key}`;
     const empty = member === null || member === undefined || (Array.isArray(member) && member.length === 0);
     if (key === name && !empty) {
-      return name === "amadeus" && EXTRAS_OPTION.test(at) ? [] : [at];
+      return [at];
     }
     return membersNamed(name, member, at);
   });
@@ -531,14 +533,20 @@ describe("a source Velexis supplies: the console's shopping answers [OBE-152]", 
     expect(priced.body.markup).toMatchObject({ amount: { currency: "EUR" } });
   });
 
-  it("[OBE-152 AC1] the priced offer, its catalogue and its fare rules hold no verbatim answer and no supplier warning; the options keep their netPrice and mapping", async () => {
+  it("[OBE-152 AC1] the priced offer, its catalogue and its fare rules hold no verbatim answer and no supplier warning; the options keep their netPrice in extras, without a mapping [OBE-185 AC1]", async () => {
     const { offerId } = await consoleSearch();
     const priced = await consolePrice(offerId);
     expect(priced.body.priceChange).toMatchObject({ changed: true });
     const pricedOfferId = priced.body.id as string;
-    const options = ((priced.body.ancillaryCatalogue as Json | null)?.["checkedBags"] ?? []) as Json[];
+    // OBE-185 (ruling T; the contract's AncillaryCatalogue.checkedBags: "For a Velexis source this list is empty,
+    // `AncillaryCatalogue.seatsSupported` is false, and the options are in the neutral list `extras` of the same
+    // object."): the options are in `extras` with their netPrice and without a mapping, where they were options of
+    // `checkedBags` with their netPrice and their required mapping.
+    const catalogue = priced.body.ancillaryCatalogue as Json | null;
+    expect(catalogue?.["checkedBags"]).toEqual([]);
+    const options = (catalogue?.["extras"] ?? []) as Json[];
     expect(options.length).toBeGreaterThan(0);
-    expect(options.every((option) => isRecord(option["amadeus"]) && isRecord(option["netPrice"]))).toBe(true);
+    expect(options.every((option) => !("amadeus" in option) && isRecord(option["netPrice"]))).toBe(true);
     const answers = {
       priceFlightOffers: priced,
       getPricedOffer: await request(api.server)

@@ -1616,9 +1616,18 @@ describe("checkout.complete: create and issue", () => {
         prepare: async (paid) => {
           const catalogue = await call(KEY, "GET", `/v1/priced-offers/${paid.pricedOfferId}/ancillaries`);
           expect(catalogue.status).toBe(200);
+          // OBE-185 (ruling T; the contract's AncillaryCatalogue.checkedBags: "For a Velexis source this list is empty,
+          // `AncillaryCatalogue.seatsSupported` is false, and the options are in the neutral list `extras` of the same
+          // object."): alpha is on the Velexis test account, so the one-bag option is read from `extras` (an
+          // ExtraOption, the same id), where it was read from `checkedBags`. The request and the golden file are
+          // unchanged.
           const bag = (
-            catalogue.body as { checkedBags: Array<{ id: string; quantity: number | null }> }
-          ).checkedBags.find((option) => option.quantity === 1);
+            catalogue.body as {
+              extras: Array<{ id: string; kind: string; bagType: string | null; maxQuantity: number }>;
+            }
+          ).extras.find(
+            (option) => option.kind === "bag" && option.bagType === "checked" && option.maxQuantity === 1,
+          );
           expect(bag).toBeDefined();
           const res = await call(KEY, "PUT", `/v1/checkouts/${paid.id}/ancillaries`, {
             body: { selections: [{ optionId: bag?.id, travelerId: "1" }] },

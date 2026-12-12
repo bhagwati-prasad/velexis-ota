@@ -2,10 +2,15 @@
 // `flights.getAncillaries({ pricedOfferId: checkout.basePricedOfferId })`, per traveller, to choose before
 // `checkout.setAncillaries` re-prices the checkout with the airline.
 //
-// - Bags (extra checked bags, extra cabin bags) are one radio group per traveller and set of flights, "No extra bag"
-//   first, because one traveller can buy one bag option per flight. Other services (priority boarding, airport
-//   check-in, fast track) are checkboxes. Seats appear only where the storefront sells them (`features.seatSelection`
-//   and `seatsSupported`) and are bought by seat number: there is no seat map.
+// - The options are the catalogue's neutral list `extras` (`ExtraOption`, OBE-185): every option of every supplier,
+//   naming none. Today's four lists (`checkedBags`, `cabinBags`, `otherServices`, `seats`) are not read: for a source
+//   Velexis supplies they are empty (ADR-0030 Annex A rule 3.4), and an option's id is the same in both. A catalogue
+//   without `extras`, or with an empty list, has nothing to choose (the page skips its extras step then).
+// - Bags (`kind: "bag"`, extra checked bags and extra cabin bags by `bagType`) are one radio group per traveller and
+//   set of flights, "No extra bag" first, because one traveller can buy one bag option per flight. Other services
+//   (`kind: "other"`: priority boarding, airport check-in, fast track) are checkboxes. Seats (`kind: "seat"`) appear
+//   only where the storefront sells them (`features.seatSelection`) and are bought by seat number: there is no seat
+//   map.
 // - Each option shows the API's label, the flights it covers and the API's price per traveller (`null` until the
 //   airline prices it, for seats). The picker never adds prices: the new total comes from the API.
 // - The checkout's current extras (`checkout.ancillaries`) start selected. Extras chosen elsewhere without a catalogue
@@ -18,24 +23,39 @@ import { formatMoney } from "../lib/format.js";
 import { hasString, t } from "../lib/i18n.js";
 
 /** @typedef {import("@velexis/ota-sdk").Schemas["AncillaryCatalogue"]} AncillaryCatalogue */
-/** @typedef {import("@velexis/ota-sdk").Schemas["AncillaryOption"]} AncillaryOption */
+/** @typedef {import("@velexis/ota-sdk").Schemas["ExtraOption"]} ExtraOption */
 /** @typedef {import("@velexis/ota-sdk").Schemas["AncillarySelection"]} AncillarySelection */
 /** @typedef {import("@velexis/ota-sdk").Schemas["CheckoutAncillary"]} CheckoutAncillary */
 /** @typedef {"CHECKED_BAGS" | "CABIN_BAGS" | "SEATS" | "OTHER_SERVICES"} AncillaryType */
-/** @typedef {{ key: string, type: AncillaryType, title: string, radio: boolean, options: AncillaryOption[] }} OptionGroup */
+/** @typedef {{ key: string, type: AncillaryType, title: string, radio: boolean, options: ExtraOption[] }} OptionGroup */
 
 /** The kinds of extras in the order they are shown. */
 const KINDS = /** @type {const} */ (["CHECKED_BAGS", "CABIN_BAGS", "OTHER_SERVICES", "SEATS"]);
-/** The catalogue list of each kind. */
-const LIST_OF_KIND = /** @type {const} */ ({
-  CHECKED_BAGS: "checkedBags",
-  CABIN_BAGS: "cabinBags",
-  OTHER_SERVICES: "otherServices",
-  SEATS: "seats",
-});
 
 /** @param {unknown} value */
 const list = (value) => (Array.isArray(value) ? value : []);
+
+/**
+ * The kind of extra an option of `extras` is shown as: a bag by its `bagType` (checked unless it says cabin), a seat,
+ * or another service.
+ * @param {ExtraOption} option
+ * @returns {AncillaryType}
+ */
+const typeOf = (option) =>
+  option.kind === "bag"
+    ? option.bagType === "cabin"
+      ? "CABIN_BAGS"
+      : "CHECKED_BAGS"
+    : option.kind === "seat"
+      ? "SEATS"
+      : "OTHER_SERVICES";
+
+/**
+ * The options of the catalogue's neutral list `extras` (OBE-185); none without the member.
+ * @param {AncillaryCatalogue | null | undefined} catalogue
+ * @returns {ExtraOption[]}
+ */
+export const extrasOf = (catalogue) => /** @type {ExtraOption[]} */ (list(catalogue?.extras));
 
 /**
  * The selections of the checkout's current extras: `{ optionId, travelerId }` (and the seat) for a catalogue option,
@@ -118,8 +138,8 @@ export function flightsText(catalogue, segmentIds) {
 }
 
 /**
- * The option groups of one traveller: a radio group per kind of bag and set of flights, one group of checkboxes for
- * the other services and one for seats (`seats` only when the storefront sells them).
+ * The option groups of one traveller, from the catalogue's `extras`: a radio group per kind of bag and set of flights,
+ * one group of checkboxes for the other services and one for seats (`seats` only when the storefront sells them).
  * @param {AncillaryCatalogue} catalogue
  * @param {string} travelerId
  * @param {{ seats?: boolean }} [options]
@@ -128,15 +148,18 @@ export function flightsText(catalogue, segmentIds) {
 export function optionGroups(catalogue, travelerId, { seats = false } = {}) {
   /** @type {OptionGroup[]} */
   const groups = [];
+  const extras = extrasOf(catalogue);
   for (const type of KINDS) {
-    if (type === "SEATS" && (!seats || catalogue.seatsSupported !== true)) {
+    if (type === "SEATS" && !seats) {
       continue;
     }
-    const options = /** @type {AncillaryOption[]} */ (list(catalogue[LIST_OF_KIND[type]])).filter(
-      (option) => list(option.travelerIds).length === 0 || list(option.travelerIds).includes(travelerId),
+    const options = extras.filter(
+      (option) =>
+        typeOf(option) === type &&
+        (list(option.travelerIds).length === 0 || list(option.travelerIds).includes(travelerId)),
     );
     if (type === "CHECKED_BAGS" || type === "CABIN_BAGS") {
-      /** @type {Map<string, AncillaryOption[]>} */
+      /** @type {Map<string, ExtraOption[]>} */
       const byFlights = new Map();
       for (const option of options) {
         const key = list(option.segmentIds).join(",");
@@ -166,16 +189,24 @@ export function optionGroups(catalogue, travelerId, { seats = false } = {}) {
   return groups;
 }
 
+/** The words of each kind of extra, for an option without a label. */
+const KIND_LABELS = /** @type {const} */ ({
+  CHECKED_BAGS: "extras.checkedBags",
+  CABIN_BAGS: "extras.cabinBags",
+  OTHER_SERVICES: "checkout.extrasServices",
+  SEATS: "checkout.extrasSeats",
+});
+
 /**
- * The label of an option: the API's label, else the name of its service.
- * @param {AncillaryOption} option
+ * The label of an option: the API's label, else the words of its kind.
+ * @param {ExtraOption} option
  */
 function optionLabel(option) {
   if (typeof option.label === "string" && option.label.trim() !== "") {
     return option.label.trim();
   }
-  const key = `extras.service.${option.serviceName ?? option.name}`;
-  return hasString(key) ? t(key) : String(option.name);
+  const key = KIND_LABELS[typeOf(option)];
+  return hasString(key) ? t(key) : String(option.id);
 }
 
 /**
@@ -199,18 +230,18 @@ export function mount(root, { catalogue, ancillaries, titleFor, locale, seats = 
       )
       .map((selection) => [`${selection.optionId}|${selection.travelerId}`, String(selection.seatNumber)]),
   );
-  /** @type {Map<string, AncillaryOption>} */
+  /** @type {Map<string, ExtraOption>} */
   const options = new Map();
   let generated = 0;
 
   /**
    * Whether an option is chosen for a traveller (with any seat).
-   * @param {AncillaryOption} option
+   * @param {ExtraOption} option
    * @param {string} travelerId
    */
   const isChosen = (option, travelerId) =>
     chosen.has(selectionKey({ optionId: option.id, travelerId, ...seatSelection(option, travelerId) }));
-  /** @param {AncillaryOption} option @param {string} travelerId */
+  /** @param {ExtraOption} option @param {string} travelerId */
   function seatSelection(option, travelerId) {
     const seat = seatOf.get(`${option.id}|${travelerId}`);
     return seat === undefined ? {} : { seatNumber: seat };
@@ -219,7 +250,7 @@ export function mount(root, { catalogue, ancillaries, titleFor, locale, seats = 
   /**
    * One choice of a group.
    * @param {OptionGroup} group
-   * @param {AncillaryOption | null} option `null` for "No extra bag"
+   * @param {ExtraOption | null} option `null` for "No extra bag"
    * @param {string} travelerId
    * @param {string} name the radio group's name
    * @param {boolean} checked

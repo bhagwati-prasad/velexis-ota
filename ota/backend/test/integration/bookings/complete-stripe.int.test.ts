@@ -486,9 +486,12 @@ function additionalServicesOf(body: unknown): unknown[] {
   );
 }
 
+/** An option of the catalogue's neutral list `extras` (ExtraOption, OBE-185). */
 interface CatalogueOption {
   readonly id: string;
-  readonly quantity: number | null;
+  readonly kind: string;
+  readonly bagType: string | null;
+  readonly maxQuantity: number;
   readonly price: Money | null;
 }
 
@@ -496,8 +499,12 @@ interface CatalogueOption {
 async function oneBagOf(pricedOfferId: string): Promise<CatalogueOption> {
   const res = await request(api.server).get(`/v1/priced-offers/${pricedOfferId}/ancillaries`).set(headers());
   expect(res.status).toBe(200);
-  const bag = (res.body as { checkedBags: CatalogueOption[] }).checkedBags.find(
-    (option) => option.quantity === 1,
+  // OBE-185 (ruling T; the contract's AncillaryCatalogue.checkedBags: "For a Velexis source this list is empty,
+  // `AncillaryCatalogue.seatsSupported` is false, and the options are in the neutral list `extras` of the same
+  // object."): this tenant's source is Velexis's, so the bag is read from `extras` (an ExtraOption, selected by its id),
+  // where it was read from `checkedBags`.
+  const bag = (res.body as { extras: CatalogueOption[] }).extras.find(
+    (option) => option.kind === "bag" && option.bagType === "checked" && option.maxQuantity === 1,
   );
   if (bag === undefined) {
     throw new Error("the stub's catalogue has no one-bag option");

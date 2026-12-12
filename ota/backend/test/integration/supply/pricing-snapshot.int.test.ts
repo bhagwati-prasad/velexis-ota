@@ -365,9 +365,15 @@ describe("a priced offer stored with a version 1 or a version 2 pricing snapshot
       const again = await request(api.server).get(`/v1/priced-offers/${id}/ancillaries`).set(alpha());
       expect(again.status, id).toBe(200);
       expect(again.body).toEqual(loaded.body);
+      // OBE-185 (ruling T; the contract's AncillaryCatalogue.checkedBags: "For a Velexis source this list is empty, …"):
+      // this tenant's source is Velexis's, so the one-bag option is read from `extras`, where it was in `checkedBags`.
       const bag = (
-        loaded.body as { checkedBags: Array<{ id: string; quantity: number | null }> }
-      ).checkedBags.find((option) => option.quantity === 1);
+        loaded.body as {
+          extras: Array<{ id: string; kind: string; bagType: string | null; maxQuantity: number }>;
+        }
+      ).extras.find(
+        (option) => option.kind === "bag" && option.bagType === "checked" && option.maxQuantity === 1,
+      );
       expect(bag, id).toBeDefined();
       bags.set(id, bag?.id ?? "");
       answers.push(comparable(loaded.body));

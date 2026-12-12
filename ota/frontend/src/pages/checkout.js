@@ -13,7 +13,11 @@
 //    `progress.missing` names none of its fields; otherwise it stays on its form with those fields marked.
 // 3. Contacts (components/contact-form.js): `checkout.setContacts({ checkoutId, ifMatch, contacts })`, pre-filled
 //    from the first adult traveller and, for customers, the account.
-// 4. Extras (components/ancillary-picker.js): `flights.getAncillaries({ pricedOfferId: basePricedOfferId })`, then
+// 4. Extras (components/ancillary-picker.js): `flights.getAncillaries({ pricedOfferId: basePricedOfferId })`, loaded
+//    once the checkout is on the screen, whose neutral list `extras` (OBE-185) the picker shows. A catalogue without
+//    `extras`, or with an empty list, has nothing to choose: the extras step and its stepper entry are skipped (a
+//    traveller on it moves on to the payment step, the address replaced); a catalogue that cannot be loaded keeps the
+//    step, with special requests only. Then
 //    `checkout.setAncillaries({ checkoutId, ifMatch, selections, expectedTotal })` when the choice changed, and
 //    `checkout.setRemarks({ checkoutId, ifMatch, remarks })` for special requests. The expected total is the total on
 //    the screen: the page never adds prices, so the airline's new total comes back as `409 PRICE_CHANGED`, is shown,
@@ -36,7 +40,12 @@
 // action, so a submit that never reaches this script puts no traveller data into an address.
 
 import { boot, renderState } from "../boot.js";
-import { mount as mountAncillaries, sameSelections, selectionsOf } from "../components/ancillary-picker.js";
+import {
+  extrasOf,
+  mount as mountAncillaries,
+  sameSelections,
+  selectionsOf,
+} from "../components/ancillary-picker.js";
 import { mount as mountContacts } from "../components/contact-form.js";
 import {
   errorsOfStep,
@@ -331,6 +340,8 @@ export function start(context, env = {}) {
   let countries = null;
   /** The extras catalogue: `undefined` until loaded, `null` when it could not be. @type {AncillaryCatalogue | null | undefined} */
   let catalogue;
+  /** The catalogue was loaded with no option in `extras` (OBE-185): the checkout has no extras step. */
+  let noExtras = false;
   /** @type {ReturnType<typeof mountTravellers> | null} */
   let travellersForm = null;
   /** @type {ReturnType<typeof mountContacts> | null} */
@@ -620,7 +631,26 @@ export function start(context, env = {}) {
       return;
     }
     catalogue = result;
+    if (extrasOf(result).length === 0) {
+      skipExtras();
+      return;
+    }
     renderExtras();
+  };
+
+  /**
+   * Takes the extras step and its stepper entry away once the catalogue has no option to choose (OBE-185); a traveller
+   * on the step moves on to the next one, the address replaced.
+   */
+  const skipExtras = () => {
+    const following = nextStep("extras");
+    noExtras = true;
+    steps = checkoutSteps(features, { extras: false });
+    if (current === "extras") {
+      goTo(following, { history: "replace", focus: true });
+    } else {
+      stepper.update({ steps, current, progress: checkout?.progress });
+    }
   };
 
   /** The payment step: the methods, the total, the links and the terms. */
@@ -1391,11 +1421,11 @@ export function start(context, env = {}) {
       showExpired();
       return;
     }
-    steps = checkoutSteps(features);
+    steps = checkoutSteps(features, { extras: !noExtras });
     renderTravellers();
     renderContacts();
     renderRemarks();
-    if (catalogue) {
+    if (catalogue && !noExtras) {
       renderExtras();
     }
     el.loading.hidden = true;
@@ -1406,6 +1436,10 @@ export function start(context, env = {}) {
     const step = stepToShow(requested, steps, checkout.progress);
     goTo(step, { history: step === requested ? "none" : "replace", focus });
     live.announce(t("checkout.loaded", { step: t(`checkout.step.${step}`) }));
+    // The catalogue tells whether there is an extras step at all, so it is loaded before the traveller gets there.
+    if (steps.includes("extras")) {
+      loadExtras().catch(report);
+    }
   };
 
   const done = (async () => {

@@ -23,7 +23,7 @@ import { amadeusFixtureBody } from "../../test/builders/bookings";
 import { priceOffer } from "../pricing/pricing-engine";
 import type { FeeLine, FeeRule, PricingInput } from "../pricing/pricing.types";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
-import { SNAPSHOT_KEY } from "../shopping/priced-offers.mapper";
+import { extraOptionOf, SNAPSHOT_KEY } from "../shopping/priced-offers.mapper";
 import type { PricedOfferRow } from "../shopping/priced-offers.repository";
 import {
   additionalServiceAmounts,
@@ -346,6 +346,60 @@ function storedOffer(): { supplierOfferRef: string; payload: Record<string, unkn
     },
   };
 }
+
+describe("a selection by the id of an ExtraOption (OBE-185)", () => {
+  // The neutral list of the same catalogue, as flights.getAncillaries answers it (for a Velexis source alone).
+  const extras = [
+    ...CATALOGUE.checkedBags,
+    ...CATALOGUE.cabinBags,
+    ...CATALOGUE.otherServices,
+    ...CATALOGUE.seats,
+  ].map(extraOptionOf);
+
+  it("[OBE-185 AC2] plans the same extra as a selection by the option of today's lists", () => {
+    const selections = (ids: readonly string[]): AncillarySelection[] =>
+      ids.map((optionId) =>
+        optionId === SEAT.id
+          ? { optionId, travelerId: "1", seatNumber: "12C" }
+          : { optionId, travelerId: "1" },
+      );
+    const byList = plan(selections([BAG.id, PRIORITY.id, SEAT.id]));
+    const byExtras = plan(
+      selections(
+        extras.filter((extra) => [BAG.id, PRIORITY.id, SEAT.id].includes(extra.id)).map((extra) => extra.id),
+      ),
+    );
+
+    expect(extras.map((extra) => [extra.id, extra.kind])).toEqual([
+      [BAG.id, "bag"],
+      [TWO_BAGS.id, "bag"],
+      [PRIORITY.id, "other"],
+      [FAST_TRACK.id, "other"],
+      [SEAT.id, "seat"],
+    ]);
+    expect(byExtras).toEqual(byList);
+    expect(byExtras.map((extra) => [extra.option.id, extra.amadeusOfferId, extra.cataloguePrice])).toEqual([
+      [BAG.id, "2", "30.00"],
+      [PRIORITY.id, "2", "9.00"],
+      [SEAT.id, "2", null],
+    ]);
+  });
+
+  it("[OBE-185 AC2] keeps what a selection needs: a seat number, and no more pieces than the option's maxQuantity", () => {
+    const seat = extras.find((extra) => extra.kind === "seat");
+    const twoBags = extras.find((extra) => extra.id === TWO_BAGS.id);
+
+    expect(seat).toMatchObject({ requiresSeatNumber: true, maxQuantity: 1 });
+    expect(thrown(() => plan([{ optionId: SEAT.id, travelerId: "1" }])).code).toBe("VALIDATION_FAILED");
+    expect(twoBags).toMatchObject({ bagType: "checked", maxQuantity: 2 });
+    expect(plan([{ optionId: TWO_BAGS.id, travelerId: "1", quantity: 2 }])[0]?.quantity).toBe(2);
+    expect(
+      thrown(() => plan([{ optionId: TWO_BAGS.id, travelerId: "1", quantity: 3 }])).details,
+    ).toMatchObject({
+      reason: "quantity_exceeded",
+    });
+  });
+});
 
 describe("travelersOf", () => {
   it("sends what was entered: the name when complete, the date of birth and the gender", () => {

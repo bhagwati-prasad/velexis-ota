@@ -42,7 +42,7 @@
       "title": "Check the price page details",
       "actor": "Traveller",
       "body": "Open **Changes and refunds**; read \"What you need to book\" and the extras line.",
-      "expect": "Fare rules at a glance and per category; requirements (names, dates of birth, documents…); \"Available in checkout: … from €…\" only with `features.ancillaries`. **Continue to checkout** is enabled while the price holds."
+      "expect": "Fare rules at a glance and per category; requirements (names, dates of birth, documents…); \"Available in checkout: … from €…\" only with `features.ancillaries`, read from the catalogue's neutral list `extras` (for a source Velexis supplies today's four lists are empty; OBE-185), and left out when `extras` is empty. **Continue to checkout** is enabled while the price holds."
     }
   ]
 }

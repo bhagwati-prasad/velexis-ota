@@ -335,6 +335,57 @@ function catalogue() {
   };
 }
 
+/**
+ * One option of the neutral list `extras` (`ExtraOption`, OBE-185): no `amadeus` member; the API's label ends in the
+ * flights (" – MAD–ORY").
+ * @param {string} id
+ * @param {"bag" | "seat" | "other"} kind
+ * @param {"checked" | "cabin" | null} bagType
+ * @param {string} label
+ * @param {string | null} price
+ */
+const extra = (id, kind, bagType, label, price) => ({
+  id,
+  kind,
+  bagType,
+  label,
+  offerId: OFFER_ID,
+  travelerIds: ["1"],
+  segmentIds: ["1"],
+  price: price === null ? null : eur(price),
+  maxQuantity: 1,
+  requiresSeatNumber: kind === "seat",
+});
+
+/**
+ * The catalogue of a source Velexis supplies (ADR-0030 Annex A rule 3.4, OBE-185): today's four lists empty,
+ * `seatsSupported` false, the options in `extras` (two checked bags, the cheaper second, a cabin bag, one service on
+ * two flights, another service, a seat).
+ */
+function velexisCatalogue() {
+  return {
+    pricedOfferId: PRICED_ID,
+    currency: "EUR",
+    travelers: [],
+    segments: [],
+    checkedBags: [],
+    cabinBags: [],
+    otherServices: [],
+    seats: [],
+    seatsSupported: false,
+    extras: [
+      extra("anc_01JPRICEPAGEXTRA0001", "bag", "checked", "1 extra checked bag (23 kg) – MAD–ORY", "35.00"),
+      extra("anc_01JPRICEPAGEXTRA0002", "bag", "checked", "2 extra checked bags (23 kg) – MAD–ORY", "9.50"),
+      extra("anc_01JPRICEPAGEXTRA0003", "bag", "cabin", "1 extra cabin bag (8 kg) – MAD–ORY", "15.00"),
+      extra("anc_01JPRICEPAGEXTRA0004", "other", null, "Priority boarding – MAD–ORY", "12.00"),
+      extra("anc_01JPRICEPAGEXTRA0005", "other", null, "Priority boarding – ORY–MAD", "8.00"),
+      extra("anc_01JPRICEPAGEXTRA0006", "other", null, "Fast track at security – MAD–ORY", "25.00"),
+      extra("anc_01JPRICEPAGEXTRA0007", "seat", null, "Seat selection – MAD–ORY", null),
+    ],
+    expiresAt: fromNow(19 * 60),
+  };
+}
+
 /** The fare rules: a summary, three rule categories and one fare note. */
 function fareRules() {
   return {
@@ -645,6 +696,36 @@ describe("price page: the confirmed price", () => {
     ]);
     // Nothing to choose here, and no seats while the storefront offers no seat selection.
     expect($("[data-price-extras]").querySelector("input, select, button")).toBeNull();
+  });
+
+  it("[OBE-185] for a source Velexis supplies, the extras available in checkout come from the neutral list `extras`", async () => {
+    const { view } = open({
+      config: EXTRAS_CONFIG,
+      client: fakeClient({ getAncillaries: async () => velexisCatalogue() }),
+    });
+    await view.done;
+    await settle();
+
+    expect($("[data-price-extras]").hidden).toBe(false);
+    expect(text($("[data-price-extras] h2"))).toBe("Available in checkout");
+    expect(texts("[data-price-extras-list] > li")).toEqual([
+      `Extra checked bags from ${money("9.50")}`,
+      `Extra cabin bags from ${money("15.00")}`,
+      `Priority boarding from ${money("8.00")}`,
+      `Fast track at security from ${money("25.00")}`,
+    ]);
+    expect($("[data-price-extras]").querySelector("input, select, button")).toBeNull();
+    view.destroy();
+
+    // An empty neutral list: nothing is available in checkout, and the section stays hidden.
+    const empty = open({
+      config: EXTRAS_CONFIG,
+      client: fakeClient({ getAncillaries: async () => ({ ...velexisCatalogue(), extras: [] }) }),
+    });
+    await empty.view.done;
+    await settle();
+    expect(empty.client.flights.getAncillaries).toHaveBeenCalledTimes(1);
+    expect($("[data-price-extras]").hidden).toBe(true);
   });
 
   it("[OFE-007] with ancillaries off no extras call is made; a failed call leaves the list out without a banner", async () => {
@@ -1142,6 +1223,69 @@ describe("price page helpers", () => {
       ],
     });
     expect(extrasLines(unpriced, { locale: "en-GB" })).toEqual([{ label: "Lounge access", detail: null }]);
+  });
+
+  it("[OBE-185] lists extras from the neutral list `extras`: bags by bagType, services by label, seats when asked", () => {
+    // Checked and cabin bags by `bagType`, each other service once by its label without the flights, from its lowest
+    // price; today's lists are empty for a Velexis source and `seatsSupported` is false, yet a seat in `extras` counts.
+    expect(extrasLines(/** @type {never} */ (velexisCatalogue()), { locale: "en-GB", seats: true })).toEqual([
+      { label: "Extra checked bags", detail: `from ${money("9.50")}` },
+      { label: "Extra cabin bags", detail: `from ${money("15.00")}` },
+      { label: "Priority boarding", detail: `from ${money("8.00")}` },
+      { label: "Fast track at security", detail: `from ${money("25.00")}` },
+      { label: "A preferred seat, by seat number", detail: null },
+    ]);
+    // Seats only when the storefront asks for them, and only when `extras` offers one.
+    expect(extrasLines(/** @type {never} */ (velexisCatalogue()), { locale: "en-GB" })).toEqual([
+      { label: "Extra checked bags", detail: `from ${money("9.50")}` },
+      { label: "Extra cabin bags", detail: `from ${money("15.00")}` },
+      { label: "Priority boarding", detail: `from ${money("8.00")}` },
+      { label: "Fast track at security", detail: `from ${money("25.00")}` },
+    ]);
+    const noSeat = /** @type {never} */ ({
+      ...velexisCatalogue(),
+      extras: velexisCatalogue().extras.filter((option) => option.kind !== "seat"),
+    });
+    expect(extrasLines(noSeat, { locale: "en-GB", seats: true }).map((line) => line.label)).toEqual([
+      "Extra checked bags",
+      "Extra cabin bags",
+      "Priority boarding",
+      "Fast track at security",
+    ]);
+    // A service without a price has no "from" line; a label without flights is kept as it is.
+    const unpriced = /** @type {never} */ ({
+      ...velexisCatalogue(),
+      extras: [extra("anc_01JPRICEPAGEXTRA0008", "other", null, "Lounge access", null)],
+    });
+    expect(extrasLines(unpriced, { locale: "en-GB" })).toEqual([{ label: "Lounge access", detail: null }]);
+  });
+
+  it("[OBE-185] counts a bag in `extras` as checked or cabin by its `bagType` alone", () => {
+    // The cabin bag is the cheapest bag: it never lowers the checked bags' price, nor a checked bag the cabin bags'.
+    const bags = /** @type {never} */ ({
+      ...velexisCatalogue(),
+      extras: [
+        extra("anc_01JPRICEPAGEXTRA0009", "bag", "checked", "1 extra checked bag (23 kg) – MAD–ORY", "35.00"),
+        extra("anc_01JPRICEPAGEXTRA0010", "bag", "cabin", "1 extra cabin bag (8 kg) – MAD–ORY", "5.00"),
+      ],
+    });
+    expect(extrasLines(bags, { locale: "en-GB" })).toEqual([
+      { label: "Extra checked bags", detail: `from ${money("35.00")}` },
+      { label: "Extra cabin bags", detail: `from ${money("5.00")}` },
+    ]);
+  });
+
+  it("[OBE-185] an empty neutral list `extras` gives no lines, whatever today's lists hold", () => {
+    expect(
+      extrasLines(/** @type {never} */ ({ ...velexisCatalogue(), extras: [] }), {
+        locale: "en-GB",
+        seats: true,
+      }),
+    ).toEqual([]);
+    // The neutral list wins whenever the catalogue has it (an OTA's own source answers the same options in both).
+    expect(
+      extrasLines(/** @type {never} */ ({ ...catalogue(), extras: [] }), { locale: "en-GB", seats: true }),
+    ).toEqual([]);
   });
 
   it("[OFE-007] links to the offer page the flight was priced on, else the first priced offer", () => {

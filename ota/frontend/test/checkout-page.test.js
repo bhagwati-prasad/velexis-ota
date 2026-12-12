@@ -61,6 +61,8 @@ const BOOKING_ID = "bkg_01JCHECKOUTBOOK00001";
 const BAG_ID = "anc_01JCHECKOUTBAG000001";
 const BAG_TWO_ID = "anc_01JCHECKOUTBAG000002";
 const PRIORITY_ID = "anc_01JCHECKOUTPRIO00001";
+const CABIN_ID = "anc_01JCHECKOUTCABIN0001";
+const SEAT_ID = "anc_01JCHECKOUTSEAT00001";
 /** How long the polite live region waits before it speaks (components/live-region.js), with a margin. */
 const ANNOUNCED_MS = 200;
 
@@ -247,7 +249,7 @@ function checkout(overrides = {}) {
 }
 
 /**
- * One option of the extras catalogue.
+ * One option of the extras catalogue's neutral list `extras` (an `ExtraOption`, OBE-185).
  * @param {string} id
  * @param {"CHECKED_BAGS" | "OTHER_SERVICES"} type
  * @param {string} label
@@ -256,21 +258,26 @@ function checkout(overrides = {}) {
  */
 const option = (id, type, label, price, extra = {}) => ({
   id,
-  type,
-  name: type === "CHECKED_BAGS" ? "CHECKED_BAG" : "PRIORITY_BOARDING",
+  kind: type === "CHECKED_BAGS" ? "bag" : "other",
+  bagType: type === "CHECKED_BAGS" ? "checked" : null,
   label,
   offerId: OFFER_ID,
   travelerIds: ["1"],
   segmentIds: ["1"],
-  serviceName: type === "OTHER_SERVICES" ? "PRIORITY_BOARDING" : null,
-  requiresSeatNumber: false,
   price: eur(price),
-  amadeus: {},
+  maxQuantity: 1,
+  requiresSeatNumber: false,
   ...extra,
 });
 
-/** The extras of the adult: one or two extra bags on the flight, and priority boarding. */
-function catalogue() {
+/**
+ * The extras of the adult: one or two extra bags on the flight, and priority boarding, in `extras` (OBE-185). Today's
+ * four lists are empty and `seatsSupported` is false, as for a source Velexis supplies (ADR-0030 Annex A rule 3.4), so
+ * the page shows only what it reads from `extras`.
+ * @param {{ extras?: ReadonlyArray<Record<string, unknown>> | undefined }} [options] the list (`undefined`: no member)
+ */
+function catalogue(options = {}) {
+  const extras = "extras" in options ? options.extras : defaultExtras();
   return {
     pricedOfferId: BASE_ID,
     currency: "EUR",
@@ -288,17 +295,22 @@ function catalogue() {
         flightNumber: "AF1234",
       },
     ],
-    checkedBags: [
-      option(BAG_ID, "CHECKED_BAGS", "1 extra checked bag (23 kg)", "35.00"),
-      option(BAG_TWO_ID, "CHECKED_BAGS", "2 extra checked bags (23 kg each)", "60.00"),
-    ],
+    checkedBags: [],
     cabinBags: [],
-    otherServices: [option(PRIORITY_ID, "OTHER_SERVICES", "Priority boarding", "12.00")],
+    otherServices: [],
     seats: [],
     seatsSupported: false,
+    ...(extras === undefined ? {} : { extras: [...extras] }),
     expiresAt: fromNow(30 * 60),
   };
 }
+
+/** The adult's options of `catalogue()`. */
+const defaultExtras = () => [
+  option(BAG_ID, "CHECKED_BAGS", "1 extra checked bag (23 kg)", "35.00"),
+  option(BAG_TWO_ID, "CHECKED_BAGS", "2 extra checked bags (23 kg each)", "60.00", { maxQuantity: 2 }),
+  option(PRIORITY_ID, "OTHER_SERVICES", "Priority boarding", "12.00"),
+];
 
 /** The countries in two pages, as `reference.countries.list` pages them. */
 function countriesPage() {
@@ -1660,6 +1672,102 @@ describe("checkout page: steps and data", () => {
     expect(client.flights.getAncillaries).not.toHaveBeenCalled();
     // A step the storefront does not have is never shown, even from the address.
     expect(stepToShow("extras", checkoutSteps(NO_EXTRAS_CONFIG.features), COMPLETE)).toBe("travellers");
+  });
+
+  it("[OBE-185 AC3] builds the extras step from the neutral list `extras`, today's empty lists unread", async () => {
+    const fake = fakeApi();
+    fake.api.current = checkout({ progress: COMPLETE });
+    const { client } = await openCheckout({ fake, query: `id=${CHECKOUT_ID}&step=extras` });
+
+    expect(client.flights.getAncillaries).toHaveBeenCalledTimes(1);
+    expect(shownStep()).toEqual(["extras"]);
+    expect(stepper().map(([label]) => label)).toEqual([
+      "1. Travellers",
+      "2. Contact details",
+      "3. Extras",
+      "4. Payment",
+    ]);
+    // The catalogue's `checkedBags` and `otherServices` are empty: every choice comes from `extras`.
+    expect(
+      Array.from(
+        document.querySelectorAll("input[data-ancillary-input]"),
+        (input) => /** @type {HTMLInputElement} */ (input).value,
+      ),
+    ).toEqual(["", BAG_ID, BAG_TWO_ID, PRIORITY_ID]);
+    expect(optionGroups(/** @type {never} */ (catalogue()), "1").map((group) => group.type)).toEqual([
+      "CHECKED_BAGS",
+      "OTHER_SERVICES",
+    ]);
+    const input = /** @type {HTMLInputElement} */ ($(`input[data-ancillary-input][value="${BAG_TWO_ID}"]`));
+    input.checked = true;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await submit("extras");
+
+    expect(client.checkout.setAncillaries).toHaveBeenCalledWith(
+      expect.objectContaining({ selections: [{ optionId: BAG_TWO_ID, travelerId: "1" }] }),
+    );
+  });
+
+  it("[OBE-185 AC3] skips the extras step and its stepper entry when `extras` is an empty list", async () => {
+    const fake = fakeApi({ catalogue: catalogue({ extras: [] }) });
+    fake.api.current = checkout({ progress: { ...INCOMPLETE, travelersComplete: true } });
+    const { client } = await openCheckout({ fake, query: `id=${CHECKOUT_ID}&step=contacts` });
+
+    // The catalogue is read once the checkout is on the screen, so the stepper never offers a step without extras.
+    expect(client.flights.getAncillaries).toHaveBeenCalledTimes(1);
+    expect(stepper().map(([label]) => label)).toEqual(["1. Travellers", "2. Contact details", "3. Payment"]);
+    fillContact();
+    await submit("contacts");
+
+    expect(shownStep()).toEqual(["payment"]);
+    expect(location.search).toBe(`?id=${CHECKOUT_ID}&step=payment`);
+    expect(client.checkout.setAncillaries).not.toHaveBeenCalled();
+  });
+
+  it("[OBE-185 AC3] skips the extras step without the member `extras`, and moves on from its address", async () => {
+    const fake = fakeApi({ catalogue: catalogue({ extras: undefined }) });
+    fake.api.current = checkout({ progress: COMPLETE });
+    const pushState = vi.spyOn(history, "pushState");
+    const { client } = await openCheckout({ fake, query: `id=${CHECKOUT_ID}&step=extras` });
+
+    expect(client.flights.getAncillaries).toHaveBeenCalledTimes(1);
+    expect(shownStep()).toEqual(["payment"]);
+    // The address is replaced, so Back does not return to a step the checkout does not have.
+    expect(location.search).toBe(`?id=${CHECKOUT_ID}&step=payment`);
+    expect(pushState).not.toHaveBeenCalled();
+    pushState.mockRestore();
+    expect(stepper().map(([label]) => label)).toEqual(["1. Travellers", "2. Contact details", "3. Payment"]);
+    expect(document.querySelectorAll("input[data-ancillary-input]")).toHaveLength(0);
+  });
+
+  it("[OBE-185 AC3] groups the options of `extras` by kind: bags by `bagType`, seats only where they are sold", () => {
+    const extras = [
+      ...defaultExtras(),
+      option(CABIN_ID, "CHECKED_BAGS", "1 extra cabin bag (8 kg)", "15.00", { bagType: "cabin" }),
+      option(SEAT_ID, "OTHER_SERVICES", "Seat selection", "0.00", {
+        kind: "seat",
+        price: null,
+        requiresSeatNumber: true,
+      }),
+    ];
+    // `seatsSupported` is false, as for a source Velexis supplies: the seat in `extras` still counts where seats are sold.
+    const groups = (/** @type {{ seats?: boolean }} */ options) =>
+      optionGroups(/** @type {never} */ (catalogue({ extras })), "1", options).map((group) => [
+        group.type,
+        group.options.map((entry) => entry.id),
+      ]);
+
+    expect(groups({ seats: true })).toEqual([
+      ["CHECKED_BAGS", [BAG_ID, BAG_TWO_ID]],
+      ["CABIN_BAGS", [CABIN_ID]],
+      ["OTHER_SERVICES", [PRIORITY_ID]],
+      ["SEATS", [SEAT_ID]],
+    ]);
+    expect(groups({})).toEqual([
+      ["CHECKED_BAGS", [BAG_ID, BAG_TWO_ID]],
+      ["CABIN_BAGS", [CABIN_ID]],
+      ["OTHER_SERVICES", [PRIORITY_ID]],
+    ]);
   });
 
   it("[OFE-011] Back and Forward move between the steps, which open only once the data before them is complete", async () => {

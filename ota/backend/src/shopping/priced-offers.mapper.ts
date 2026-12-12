@@ -41,6 +41,20 @@
 // until Velexis's price rules exist (OBE-192) the price Velexis sets equals the supplier's net, so the stored net
 // amounts are that cost price. A priced offer of an OTA's own source answers as before.
 //
+// 2026-12-12 (OBE-185; ADR-0030 items 6, 12 and 17, Annex A rule 3.4, the multi-supplier plan §4.8 and §4.11, plan key
+// OS-19): every catalogue also answers its options in the neutral list `extras` (`ExtraOption`, `extraOptionOf`): the
+// same options under the same `anc_` ids, without the `amadeus` mapping (their `netPrice` in console scope only, the
+// OTA's cost price of OBE-152), checked bags first, then cabin bags, the other services and the seats. Which lists a client sees depends on the source, as OBE-148's
+// helper tells it after the tenant transaction (`catalogueBySource`): for an OTA's own source today's four lists keep
+// their options with their `amadeus` mapping beside `extras`; for a source Velexis supplies they are empty,
+// `seatsSupported` is false and the options are in `extras` only, in customer and console scope. No code tests a
+// supplier's name. A priced offer's `ancillaries` (which kinds the airline offers) is read before that cut, so it
+// stays the same for both kinds of source. The checkout's own read of the catalogue (priced-offers.service.ts
+// `ancillariesForCheckout`) is never answered as it is and keeps the four lists, from which a selection is planned.
+// Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change
+// it: the names `extraOptionOf` and `catalogueBySource`, an ExtraOption's `netPrice` in console scope, the order of
+// `extras`, and `ancillaries` read before the cut.
+//
 // 2026-11-29 (OBE-119; multi-supplier plan §4.1 and §4.2, plan key E2-12): the answer is read by the priced-offer
 // reader of the priced offer's supplier (src/supply/readers/), and the offers of a priced offer are matched by their
 // supplier offer reference, which for an Amadeus offer is its Amadeus id: no answer changes. The pricing snapshot is
@@ -83,6 +97,7 @@ type FareRuleCategory = Schemas["FareRuleCategory"];
 type FareRuleComponent = Schemas["FareRuleComponent"];
 type FareRuleText = Schemas["FareRuleText"];
 type AncillaryOption = Schemas["AncillaryOption"];
+type ExtraOption = Schemas["ExtraOption"];
 type AncillarySegment = Schemas["AncillarySegment"];
 type AncillaryTraveler = Schemas["AncillaryTraveler"];
 type AncillaryAdditionalServices = Schemas["AncillaryAdditionalServices"];
@@ -1031,6 +1046,42 @@ export function keptOptionIds(
   return kept;
 }
 
+/**
+ * An option in the neutral shape (OBE-185): the same id, label, offer, travellers, segments and selling price (and in
+ * console scope its `netPrice`), its kind and what a selection needs, with no `amadeus` mapping (`ExtraOption` names
+ * no supplier).
+ */
+export function extraOptionOf(option: AncillaryOption): ExtraOption {
+  const bag = option.type === "CHECKED_BAGS" || option.type === "CABIN_BAGS";
+  return {
+    id: option.id,
+    kind: bag ? "bag" : option.type === "SEATS" ? "seat" : "other",
+    bagType: option.type === "CHECKED_BAGS" ? "checked" : option.type === "CABIN_BAGS" ? "cabin" : null,
+    label: option.label,
+    ...(option.descriptions === undefined ? {} : { descriptions: [...option.descriptions] }),
+    offerId: option.offerId,
+    travelerIds: [...option.travelerIds],
+    segmentIds: [...option.segmentIds],
+    price: option.price === null ? null : { ...option.price },
+    ...(option.netPrice === undefined
+      ? {}
+      : { netPrice: option.netPrice === null ? null : { ...option.netPrice } }),
+    maxQuantity: bag ? (option.quantity ?? 1) : 1,
+    requiresSeatNumber: option.requiresSeatNumber,
+  };
+}
+
+/**
+ * The catalogue as a client of the source sees it (OBE-185, ADR-0030 Annex A rule 3.4; `velexisSource` told by
+ * OBE-148's helper): for a source Velexis supplies today's four lists are empty and `seatsSupported` is false, and the
+ * options are in `extras` only; for an OTA's own source the catalogue as it is, today's lists beside `extras`.
+ */
+export function catalogueBySource(catalogue: AncillaryCatalogue, velexisSource: boolean): AncillaryCatalogue {
+  return velexisSource
+    ? { ...catalogue, checkedBags: [], cabinBags: [], otherServices: [], seats: [], seatsSupported: false }
+    : catalogue;
+}
+
 /** What a catalogue needs besides its source. */
 export interface CatalogueContext {
   readonly pricedOfferId: string;
@@ -1042,9 +1093,11 @@ export interface CatalogueContext {
 }
 
 /**
- * The ancillary catalogue (AncillaryCatalogue): the travellers and segments of the offers, then the options by kind.
- * An option needs an id in `source.optionIds`, a price in the priced offer's currency (no FX in the MVP) and at least
- * one traveller and segment of its offer; anything else is left out. `netPrice` is console scope only.
+ * The ancillary catalogue (AncillaryCatalogue): the travellers and segments of the offers, then the options by kind,
+ * and the same options in the neutral list `extras` (OBE-185). An option needs an id in `source.optionIds`, a price in
+ * the priced offer's currency (no FX in the MVP) and at least one traveller and segment of its offer; anything else is
+ * left out. `netPrice` is console scope only. Every list is filled: a client's answer is cut by its source with
+ * `catalogueBySource`.
  */
 export function ancillaryCatalogueOf(source: CatalogueSource, context: CatalogueContext): AncillaryCatalogue {
   const options = [
@@ -1083,17 +1136,21 @@ export function ancillaryCatalogueOf(source: CatalogueSource, context: Catalogue
       }
     });
   }
+  const checkedBags = options.filter((option) => option.type === "CHECKED_BAGS");
+  const cabinBags = options.filter((option) => option.type === "CABIN_BAGS");
+  const otherServices = options.filter((option) => option.type === "OTHER_SERVICES");
   const seats = options.filter((option) => option.type === "SEATS");
   return {
     pricedOfferId: context.pricedOfferId,
     currency: context.currency,
     travelers: [...travelers.values()],
     segments,
-    checkedBags: options.filter((option) => option.type === "CHECKED_BAGS"),
-    cabinBags: options.filter((option) => option.type === "CABIN_BAGS"),
-    otherServices: options.filter((option) => option.type === "OTHER_SERVICES"),
+    checkedBags,
+    cabinBags,
+    otherServices,
     seats,
     seatsSupported: seats.length > 0,
+    extras: [...checkedBags, ...cabinBags, ...otherServices, ...seats].map(extraOptionOf),
     loadedAt: source.loadedAt.toISOString(),
     expiresAt: context.expiresAt.toISOString(),
     warnings: warningsOf(source.warnings),
@@ -1466,7 +1523,8 @@ export function toPricedOffer(stored: StoredPricedOffer, context: PricedOfferCon
   const { snapshot, reply, currency } = stored;
   const minorUnits = snapshot.minorUnits;
   // OBE-150 and OBE-152: for a source Velexis supplies, no scope gets an `amadeus` member or the supplier's warnings, in
-  // the priced offer, its catalogue or its fare rules; the extras options keep their `amadeus` mapping until OBE-185.
+  // the priced offer, its catalogue or its fare rules; OBE-185: its catalogue's options are in `extras` only, today's
+  // lists empty (`catalogueBySource`), so no option's `amadeus` mapping is answered either.
   const hidden = context.velexisSource;
   const supplierWarnings = hidden ? [] : reply.warnings;
   const offerIdOf = (supplierOfferRef: string): string | undefined =>
@@ -1535,7 +1593,8 @@ export function toPricedOffer(stored: StoredPricedOffer, context: PricedOfferCon
     conditions: fareRuleSummaryOf(fareSource, currency),
     fareRules:
       fareRulesAsked && hasFareRules(fareSource) ? fareRuleSetOf(stored.id, currency, fareSource) : null,
-    ancillaryCatalogue: catalogue,
+    // OBE-185: `ancillaries` above is read from every option, before the catalogue is cut by its source.
+    ancillaryCatalogue: catalogue === null ? null : catalogueBySource(catalogue, hidden),
     include: [...include],
     forceClass: snapshot.forceClass,
     lastTicketingDate: stored.lastTicketingDate,

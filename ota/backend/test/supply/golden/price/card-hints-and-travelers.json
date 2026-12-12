@@ -559,145 +559,61 @@
             "departureAt": "2027-01-15T07:15:00"
           }
         ],
-        "checkedBags": [
+        "checkedBags": [],
+        "cabinBags": [],
+        "otherServices": [],
+        "seats": [],
+        "seatsSupported": false,
+        "extras": [
           {
             "id": "<anc-1>",
-            "type": "CHECKED_BAGS",
-            "name": "CHECKED_BAG",
+            "kind": "bag",
+            "bagType": "checked",
             "label": "1 extra checked bag (23 kg) – MAD–ORY",
             "descriptions": [],
             "offerId": "<off-1>",
             "travelerIds": ["1"],
             "segmentIds": ["3"],
-            "bookableByTraveler": true,
-            "bookableByItinerary": true,
-            "quantity": 1,
-            "weight": 23,
-            "weightUnit": "KG",
-            "serviceName": null,
-            "requiresSeatNumber": false,
             "price": {
               "amount": "30.00",
               "currency": "EUR"
             },
-            "amadeus": {
-              "flightOfferId": "2",
-              "includedKey": "1",
-              "segmentIds": ["3"],
-              "additionalServices": {
-                "chargeableCheckedBags": {
-                  "quantity": 1,
-                  "weight": 23,
-                  "weightUnit": "KG"
-                }
-              },
-              "raw": {
-                "name": "CHECKED_BAG",
-                "price": {
-                  "amount": "30.00",
-                  "currencyCode": "EUR"
-                },
-                "weight": 23,
-                "quantity": 1,
-                "segmentIds": ["3"],
-                "weightUnit": "KG",
-                "travelerIds": ["1"],
-                "bookableByItinerary": true
-              }
-            }
+            "maxQuantity": 1,
+            "requiresSeatNumber": false
           },
           {
             "id": "<anc-2>",
-            "type": "CHECKED_BAGS",
-            "name": "CHECKED_BAG",
+            "kind": "bag",
+            "bagType": "checked",
             "label": "2 extra checked bags (23 kg) – MAD–ORY",
             "descriptions": [],
             "offerId": "<off-1>",
             "travelerIds": ["1"],
             "segmentIds": ["3"],
-            "bookableByTraveler": true,
-            "bookableByItinerary": true,
-            "quantity": 2,
-            "weight": 23,
-            "weightUnit": "KG",
-            "serviceName": null,
-            "requiresSeatNumber": false,
             "price": {
               "amount": "65.00",
               "currency": "EUR"
             },
-            "amadeus": {
-              "flightOfferId": "2",
-              "includedKey": "2",
-              "segmentIds": ["3"],
-              "additionalServices": {
-                "chargeableCheckedBags": {
-                  "quantity": 2,
-                  "weight": 23,
-                  "weightUnit": "KG"
-                }
-              },
-              "raw": {
-                "name": "CHECKED_BAG",
-                "price": {
-                  "amount": "65.00",
-                  "currencyCode": "EUR"
-                },
-                "weight": 23,
-                "quantity": 2,
-                "segmentIds": ["3"],
-                "weightUnit": "KG",
-                "travelerIds": ["1"],
-                "bookableByItinerary": true
-              }
-            }
-          }
-        ],
-        "cabinBags": [],
-        "otherServices": [
+            "maxQuantity": 2,
+            "requiresSeatNumber": false
+          },
           {
             "id": "<anc-3>",
-            "type": "OTHER_SERVICES",
-            "name": "PRIORITY_BOARDING",
+            "kind": "other",
+            "bagType": null,
             "label": "Priority boarding – MAD–ORY",
             "descriptions": [],
             "offerId": "<off-1>",
             "travelerIds": ["1"],
             "segmentIds": ["3"],
-            "bookableByTraveler": true,
-            "bookableByItinerary": true,
-            "quantity": null,
-            "weight": null,
-            "weightUnit": null,
-            "serviceName": "PRIORITY_BOARDING",
-            "requiresSeatNumber": false,
             "price": {
               "amount": "9.00",
               "currency": "EUR"
             },
-            "amadeus": {
-              "flightOfferId": "2",
-              "includedKey": "1",
-              "segmentIds": ["3"],
-              "additionalServices": {
-                "otherServices": ["PRIORITY_BOARDING"]
-              },
-              "raw": {
-                "name": "PRIORITY_BOARDING",
-                "price": {
-                  "amount": "9.00",
-                  "currencyCode": "EUR"
-                },
-                "segmentIds": ["3"],
-                "travelerIds": ["1"],
-                "bookableByTraveler": true,
-                "bookableByItinerary": true
-              }
-            }
+            "maxQuantity": 1,
+            "requiresSeatNumber": false
           }
         ],
-        "seats": [],
-        "seatsSupported": false,
         "loadedAt": "<timestamp>",
         "expiresAt": "<timestamp>",
         "warnings": []

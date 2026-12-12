@@ -1459,7 +1459,10 @@ describe("an own source: the walk's positive control [OBE-157 AC2]", () => {
     JOURNEYS_TIMEOUT_MS,
   );
 
-  it("names each kind of leak at its pointer, and the extras options' mapping is the one allowance", () => {
+  // OBE-185 step 7 (2026-12-12): json-walk.ts has no allowance any more, so the `amadeus` mapping of today's extras
+  // options is a leak like any other; a Velexis source answers its options in the neutral list `extras` (ADR-0030
+  // Annex A rule 3.4), whose `ExtraOption` has no `amadeus` member.
+  it("names each kind of leak at its pointer, the extras options' mapping included (no allowance since OBE-185)", () => {
     const answer = {
       criteria: { mode: "simple", amadeusQuery: { originLocationCode: "MAD" }, amadeusBody: null },
       offers: [{ id: "off_1", amadeus: { id: "2" }, carrier: "Sold by AMADEUS" }],
@@ -1480,17 +1483,20 @@ describe("an own source: the walk's positive control [OBE-157 AC2]", () => {
       { pointer: "/offers/0/carrier", reason: "supplier_word" },
       { pointer: "/recordLocators/1", reason: "supplier_locator" },
       { pointer: "/recordLocators/1/reference", reason: "supplier_word" },
+      { pointer: "/ancillaryCatalogue/checkedBags/0/amadeus", reason: "amadeus_member" },
+      { pointer: "/checkedBags/0/amadeus", reason: "amadeus_member" },
       { pointer: "/nested/checkedBags/0/amadeus", reason: "amadeus_member" },
       { pointer: "/order/office", reason: "supplier_word" },
     ]);
-    // The booking's extras options at the root are the allowance too; never the same list below another member, and a
-    // record locator without a kind is not the airline's.
+    // The booking's extras options are leaks too, at the root or below another member, and a record locator without a
+    // kind is not the airline's.
     const options = {
       options: [{ id: "anc_3", amadeus: { bags: 1 } }],
       ancillaryCatalogue: { options: [{ amadeus: { bags: 1 } }] },
       recordLocators: [{ reference: "QWE123", originSystemCode: "IB", primary: true }],
     };
     expect(customerScopeLeaks(options, { velexis: { supplierWords: ["amadeus"] } })).toEqual([
+      { pointer: "/options/0/amadeus", reason: "amadeus_member" },
       { pointer: "/ancillaryCatalogue/options/0/amadeus", reason: "amadeus_member" },
       { pointer: "/recordLocators/0", reason: "supplier_locator" },
     ]);

@@ -15,6 +15,7 @@ import {
   ancillaryCatalogueOf,
   ancillaryOptionKeys,
   bookingRequirementsOf,
+  catalogueBySource,
   creditCardFeesOf,
   earliestTicketingDate,
   fareRuleSetOf,
@@ -558,6 +559,117 @@ describe("the ancillary catalogue", () => {
     expect(catalogue.seatsSupported).toBe(false);
   });
 
+  it("[OBE-185 AC1] answers every option again in extras: neutral, under the same id, in the order of the lists", () => {
+    const catalogue = ancillaryCatalogueOf(source, context);
+    const seatId = catalogue.seats[0]?.id;
+
+    expect(catalogue.extras).toEqual([
+      {
+        id: optionIds["bags:1"],
+        kind: "bag",
+        bagType: "checked",
+        label: "1 extra checked bag (23 kg) – MAD–ORY",
+        descriptions: [],
+        offerId: "off_seat",
+        travelerIds: ["1", "2"],
+        segmentIds: ["3"],
+        price: { amount: "30.00", currency: "EUR" },
+        maxQuantity: 1,
+        requiresSeatNumber: false,
+      },
+      {
+        id: optionIds["bags:2"],
+        kind: "bag",
+        bagType: "cabin",
+        label: "2 extra cabin bags – MAD–ORY",
+        descriptions: [],
+        offerId: "off_seat",
+        travelerIds: ["1", "2"],
+        segmentIds: ["3"],
+        price: { amount: "15.00", currency: "EUR" },
+        maxQuantity: 2,
+        requiresSeatNumber: false,
+      },
+      {
+        id: optionIds["other-services:1"],
+        kind: "other",
+        bagType: null,
+        label: "Priority boarding – MAD–ORY",
+        descriptions: [],
+        offerId: "off_seat",
+        travelerIds: ["1"],
+        segmentIds: ["3"],
+        price: { amount: "9.00", currency: "EUR" },
+        maxQuantity: 1,
+        requiresSeatNumber: false,
+      },
+      {
+        id: seatId,
+        kind: "seat",
+        bagType: null,
+        label: "Seat selection – MAD–ORY",
+        descriptions: [],
+        offerId: "off_seat",
+        travelerIds: ["1"],
+        segmentIds: ["3"],
+        price: null,
+        maxQuantity: 1,
+        requiresSeatNumber: true,
+      },
+    ]);
+    // The same ids as today's lists, in their order; no option names its supplier or carries a net price here.
+    expect(catalogue.extras?.map((option) => option.id)).toEqual(
+      [...catalogue.checkedBags, ...catalogue.cabinBags, ...catalogue.otherServices, ...catalogue.seats].map(
+        (option) => option.id,
+      ),
+    );
+    expect(JSON.stringify(catalogue.extras).toLowerCase()).not.toContain("amadeus");
+
+    // Console scope: each extra carries the cost price of its option (OBE-152), a seat's still null.
+    const staff = ancillaryCatalogueOf(source, { ...context, scope: "console" });
+    expect(staff.extras?.map((option) => [option.id, option.netPrice])).toEqual(
+      [...staff.checkedBags, ...staff.cabinBags, ...staff.otherServices, ...staff.seats].map((option) => [
+        option.id,
+        option.netPrice,
+      ]),
+    );
+    expect(staff.extras?.[0]?.netPrice).toEqual({ amount: "30.00", currency: "EUR" });
+  });
+
+  it("[OBE-185 AC1] cuts the catalogue by its source: an own source keeps today's lists, a Velexis source has extras only", () => {
+    const catalogue = ancillaryCatalogueOf(source, context);
+
+    // An OTA's own source: today's lists keep their options with their Amadeus items, and extras holds the same ones.
+    const own = catalogueBySource(catalogue, false);
+    expect(own).toEqual(catalogue);
+    expect(own.checkedBags.map((option) => option.amadeus.flightOfferId)).toEqual(["1"]);
+    expect(own.seatsSupported).toBe(true);
+    expect(own.extras).toHaveLength(4);
+
+    // A source Velexis supplies: today's lists are empty, seats are not supported, the options are in extras.
+    const velexis = catalogueBySource(catalogue, true);
+    expect(velexis).toEqual({
+      ...catalogue,
+      checkedBags: [],
+      cabinBags: [],
+      otherServices: [],
+      seats: [],
+      seatsSupported: false,
+      extras: catalogue.extras,
+    });
+    expect(JSON.stringify(velexis).toLowerCase()).not.toContain("amadeus");
+  });
+
+  it("[OBE-185 AC1] answers an empty extras list for a catalogue without options", () => {
+    const empty = ancillaryCatalogueOf(
+      { included: {}, optionIds: {}, loadedAt: new Date("2027-01-09T10:00:00Z"), warnings: [] },
+      { ...context, offers: [confirmed(amadeusOffer(), "off_plain")] },
+    );
+
+    expect(empty.extras).toEqual([]);
+    expect(catalogueBySource(empty, true).extras).toEqual([]);
+  });
+
   it("keeps the ids of the embedded catalogue for the options a later load answers unchanged", () => {
     // The pricing included bags only: its catalogue has the bags and the seat; the later load adds the services, and
     // its bag "2" is another entry (another price) under the same key.
@@ -827,7 +939,7 @@ describe("the priced offer answer", () => {
 
   describe("for a source Velexis supplies [OBE-150]", () => {
     // The supplier's warning, and one checked bag for the offer's segment and both travellers, so the catalogue has an
-    // option (its required `amadeus` mapping stays until OBE-185).
+    // option (since OBE-185 in `extras` only, for such a source).
     const withBags = {
       ...response,
       included: {
@@ -863,17 +975,28 @@ describe("the priced offer answer", () => {
       reply: readPricingReply(warned),
     };
 
-    it("answers no amadeus member and no supplier warning in customer scope, the options keeping their mapping [OBE-150 AC1]", () => {
+    // OBE-185 (ruling T: a test of a Velexis source changes only its expectation of today's lists): this case was "the
+    // options keeping their mapping", with a non-empty `checkedBags` whose options had their `amadeus` mapping. Since
+    // OBE-185 such a source's lists are empty and the option is in `extras`, without a mapping (ADR-0030 Annex A rule
+    // 3.4, the contract's description of `AncillaryCatalogue.checkedBags`).
+    it("answers no amadeus member and no supplier warning in customer scope, the options in extras only [OBE-150 AC1] [OBE-185 AC1]", () => {
       const answer = toPricedOffer(priced, { ...context, velexisSource: true });
 
       expect(answer).not.toHaveProperty("amadeus");
       expect(answer.warnings).toEqual([]);
       expect(answer.fareRules?.warnings).toEqual([]);
       expect(answer.ancillaryCatalogue?.warnings).toEqual([]);
-      expect(answer.ancillaryCatalogue?.checkedBags.length).toBeGreaterThan(0);
-      for (const option of answer.ancillaryCatalogue?.checkedBags ?? []) {
-        expect(option.amadeus).toBeDefined();
+      expect(answer.ancillaryCatalogue?.checkedBags).toEqual([]);
+      expect(answer.ancillaryCatalogue?.seatsSupported).toBe(false);
+      expect(answer.ancillaryCatalogue?.extras?.length).toBeGreaterThan(0);
+      for (const option of answer.ancillaryCatalogue?.extras ?? []) {
+        expect(option).not.toHaveProperty("amadeus");
       }
+      // Which kinds the airline offers is read from every option: the same as for an own source.
+      expect(answer.ancillaries).toEqual(
+        toPricedOffer(priced, { ...context, velexisSource: false }).ancillaries,
+      );
+      expect(answer.ancillaries.checkedBags).toBe(true);
     });
 
     it("answers an own source as before: the amadeus member and the supplier's warnings [OBE-150 AC3]", () => {
@@ -884,6 +1007,19 @@ describe("the priced offer answer", () => {
       expect(answer.warnings).toEqual([warning]);
       expect(answer.fareRules?.warnings).toEqual([warning]);
       expect(answer.ancillaryCatalogue?.warnings).toEqual([warning]);
+    });
+
+    it("[OBE-185 AC1] answers an own source's catalogue with today's lists and their mapping, and the same options in extras", () => {
+      const answer = toPricedOffer(priced, { ...context, velexisSource: false });
+      const catalogue = answer.ancillaryCatalogue;
+
+      expect(catalogue?.checkedBags.length).toBeGreaterThan(0);
+      for (const option of catalogue?.checkedBags ?? []) {
+        expect(option.amadeus).toBeDefined();
+      }
+      expect(catalogue?.extras?.map((option) => option.id)).toEqual(
+        catalogue?.checkedBags.map((option) => option.id),
+      );
     });
 
     // OBE-152 (ruling T, class 2): this case was "keeps the member and the warnings in console scope, which is
@@ -904,7 +1040,10 @@ describe("the priced offer answer", () => {
       expect(velexis.netPrice).toEqual({ amount: priced.netTotal, currency: priced.currency });
       expect(velexis.netPrice).toEqual(own.netPrice);
       expect(velexis.markup).toEqual(own.markup);
-      const options = velexis.ancillaryCatalogue?.checkedBags ?? [];
+      // OBE-185 (ruling T): the options of a Velexis source are in `extras` since OBE-185 (they were read from
+      // `checkedBags`, now empty for it); each keeps the cost price that the own source's option answers.
+      const options = velexis.ancillaryCatalogue?.extras ?? [];
+      expect(velexis.ancillaryCatalogue?.checkedBags).toEqual([]);
       expect(options.length).toBeGreaterThan(0);
       expect(options.map((option) => option.netPrice)).toEqual(
         (own.ancillaryCatalogue?.checkedBags ?? []).map((option) => option.netPrice),

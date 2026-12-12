@@ -6618,6 +6618,14 @@ paths:
         the checkout then books them (`checkout_ancillaries` → `booking_ancillaries`).
 
 
+        **Neutral list `extras` (OBE-185).** `extras` holds the options as ExtraOption, whatever the supplier: a kind
+        (`bag`, `seat`, `other`), a label, the travellers and segments, the price and what a selection needs, and no
+        `amadeus` member. For an OTA's own Amadeus source today's lists (`checkedBags`, `cabinBags`, `otherServices`,
+        `seats`) keep their options with their `amadeus` mapping and `extras` holds the same options under the same
+        ids. For a Velexis source today's lists are empty, `seatsSupported` is false, and the options are in `extras`
+        only (ADR-0030 item 17, Annex A rule 3.4). Either id is a selection's `optionId`.
+
+
         **Seats (no seat map).** Flight Offers Price does not return seat maps, and Amadeus SeatMap Display is not one
         of the integrated supplier APIs, so Velexis cannot list seats, their availability or their characteristics
         (window, aisle, extra legroom). A SEATS option appears only when the Amadeus offer carries chargeable-seat data
@@ -7435,7 +7443,8 @@ paths:
 
 
         **Selections.** Same shape as flights.price `additionalServices` (AncillarySelection): by `optionId` from
-        flights.getAncillaries of the checkout's `basePricedOfferId`, or explicitly by `type`, `travelerId`,
+        flights.getAncillaries of the checkout's `basePricedOfferId` (the id of an option of today's lists or of an
+        ExtraOption of `extras`, OBE-185), or explicitly by `type`, `travelerId`,
         `segmentIds`, `quantity`, `weight`, `weightUnit`, `serviceName`, `seatNumber`. Unknown or not-bookable
         selections answer `422 ANCILLARY_NOT_AVAILABLE` (`details.selectionIndex`, `details.reason`). Requires the
         storefront feature `ancillaries` (`403 FEATURE_DISABLED`).
@@ -36669,7 +36678,9 @@ components:
         optionId:
           type: string
           pattern: ^anc_[0-9A-Za-z]{16,40}$
-          description: Catalogue option (type, segments, weight and Amadeus item come from it).
+          description: >-
+            Catalogue option (type, segments, weight and Amadeus item come from it): the id of an option of
+            flights.getAncillaries, from today's lists or from `extras` (an ExtraOption has the id of the same option).
         type:
           type: string
           enum:
@@ -37155,7 +37166,11 @@ components:
       required: []
     AncillaryCatalogue:
       type: object
-      description: Ancillary options of a priced offer, grouped by kind.
+      description: >-
+        Ancillary options of a priced offer, grouped by kind (today's lists), and the same options in the neutral list
+        `extras` (OBE-185), which names no supplier. For an OTA's own Amadeus source today's lists keep their options
+        and `extras` holds the same options under the same ids; for a Velexis source today's lists are empty,
+        `seatsSupported` is false, and the options are in `extras` only (ADR-0030 item 17 and its Annex A rule 3.4).
       required:
         - pricedOfferId
         - currency
@@ -37190,17 +37205,26 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AncillaryOption'
-          description: Extra checked bags (Amadeus included.bags, CHECKED_BAG).
+          description: >-
+            Extra checked bags (Amadeus included.bags, CHECKED_BAG). For a Velexis source this list is empty,
+            `AncillaryCatalogue.seatsSupported` is false, and the options are in the neutral list `extras` of the same
+            object.
         cabinBags:
           type: array
           items:
             $ref: '#/components/schemas/AncillaryOption'
-          description: Extra cabin bags where the airline sells them.
+          description: >-
+            Extra cabin bags where the airline sells them. For a Velexis source this list is empty,
+            `AncillaryCatalogue.seatsSupported` is false, and the options are in the neutral list `extras` of the same
+            object.
         otherServices:
           type: array
           items:
             $ref: '#/components/schemas/AncillaryOption'
-          description: PRIORITY_BOARDING, AIRPORT_CHECKIN, FAST_TRACK (Amadeus included.other-services).
+          description: >-
+            PRIORITY_BOARDING, AIRPORT_CHECKIN, FAST_TRACK (Amadeus included.other-services). For a Velexis source this
+            list is empty, `AncillaryCatalogue.seatsSupported` is false, and the options are in the neutral list
+            `extras` of the same object.
         seats:
           type: array
           items:
@@ -37208,9 +37232,24 @@ components:
           description: >-
             Chargeable seat options (only when the offer data supports them). Bought by seat number: no seat map, seat
             availability or seat characteristics are available (Amadeus SeatMap Display is not in the supplier scope).
+            For a Velexis source this list is empty, `AncillaryCatalogue.seatsSupported` is false, and the options are
+            in the neutral list `extras` of the same object.
         seatsSupported:
           type: boolean
-          description: True when seats contains options (show a seat-number input; there is no seat map).
+          description: >-
+            True when seats contains options (show a seat-number input; there is no seat map). For a Velexis source this
+            list is empty, `AncillaryCatalogue.seatsSupported` is false, and the options are in the neutral list
+            `extras` of the same object.
+        extras:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExtraOption'
+          description: >-
+            The options of the catalogue in the neutral shape, whatever the supplier (OBE-185): every option of the
+            four lists above under the same id, and for a Velexis source, whose four lists are empty, the options
+            themselves. Checked bags first, then cabin bags, the other services and the seats, as in today's lists.
+            Empty when the offer has no extras; then the extras step is skipped. A client written before SDK 1.1.0
+            does not read it.
         loadedAt:
           type: string
           format: date-time
@@ -37374,6 +37413,100 @@ components:
         amadeus:
           $ref: '#/components/schemas/AncillaryAmadeusMapping'
           description: Exact Amadeus additionalServices item and included entry this option maps to.
+    ExtraOption:
+      type: object
+      description: >-
+        One extra a traveller can buy, whatever the supplier (OBE-185): a bag, a seat or another service, the
+        travellers and segments it is for, its price and what a selection of it needs. It names no supplier and has
+        no `amadeus` member. In `AncillaryCatalogue.extras` (flights.getAncillaries and a priced offer's
+        `ancillaryCatalogue`) its id is passed as `optionId` of checkout.setAncillaries; `BookingAncillaryOptions.extras`
+        is not filled before paid bags after ticketing exist (OBE-213, milestone M8).
+      required:
+        - id
+        - kind
+        - bagType
+        - label
+        - offerId
+        - travelerIds
+        - segmentIds
+        - price
+        - maxQuantity
+        - requiresSeatNumber
+      properties:
+        id:
+          type: string
+          pattern: ^(anc|bao)_[0-9A-Za-z]{16,40}$
+          description: >-
+            Option id. In a catalogue it is the option's `anc_` id, the same id the option has in today's lists where
+            they hold it: pass it as `selections[].optionId` of checkout.setAncillaries (or
+            `additionalServices[].optionId`). In a booking's options it is a `bao_` id for
+            BookingAncillarySelection.optionId.
+        kind:
+          type: string
+          enum:
+            - bag
+            - seat
+            - other
+          description: '`bag` (an extra checked or cabin bag), `seat` (a chargeable seat, bought by number) or `other` (another service).'
+        bagType:
+          type:
+            - string
+            - 'null'
+          enum:
+            - checked
+            - cabin
+            - null
+          description: 'For a bag: `checked` or `cabin`; null for a seat or another service.'
+        label:
+          type: string
+          description: Display label (Accept-Language), e.g. "1 extra checked bag (23 kg) – MAD–ORY".
+        descriptions:
+          type: array
+          items:
+            type: string
+          description: The airline's descriptions of the extra.
+        offerId:
+          type: string
+          pattern: ^off_[0-9A-Za-z]{16,40}$
+          description: The offer the extra belongs to.
+        travelerIds:
+          type: array
+          items:
+            type: string
+          description: Travellers who may buy it (one selection per traveller), as AncillaryCatalogue.travelers names them.
+        segmentIds:
+          type: array
+          items:
+            type: string
+          description: Segments it covers, as AncillaryCatalogue.segments names them.
+        price:
+          anyOf:
+            - $ref: '#/components/schemas/Money'
+            - type: 'null'
+          description: >-
+            Selling price per traveller for the covered segments; null for a seat until the selection is priced again
+            with its seat number.
+        netPrice:
+          anyOf:
+            - $ref: '#/components/schemas/Money'
+            - type: 'null'
+          description: >-
+            Console scope only (staff token, or secret key with `X-Velexis-Scope: console`). The OTA's cost price,
+            before its own markup and fees; for a Velexis source it is the price that Velexis sets for the OTA and does
+            not report the supplier's net price.
+        maxQuantity:
+          type: integer
+          minimum: 1
+          description: >-
+            The pieces one selection of this option buys, and the most it may ask for: a selection leaves `quantity`
+            out or gives this number, and a larger one answers `422 ANCILLARY_NOT_AVAILABLE` (`quantity_exceeded`); 1
+            for a seat or another service.
+        requiresSeatNumber:
+          type: boolean
+          description: >-
+            A selection must give `seatNumber` (seats). The number is free text validated by the airline when the
+            checkout is priced again (`422 ANCILLARY_NOT_AVAILABLE`, reason seat_unknown | seat_unavailable); no seat
+            map is available.
     AncillaryAmadeusMapping:
       type: object
       description: >-
@@ -38684,7 +38817,8 @@ components:
             $ref: '#/components/schemas/AncillarySelection'
           description: >-
             Selections per traveller and segment: by optionId from flights.getAncillaries of the checkout's priced
-            offer, or explicitly by type/quantity/weight/serviceName/seatNumber.
+            offer (an option of today's lists or of `extras`, OBE-185), or explicitly by
+            type/quantity/weight/serviceName/seatNumber.
         expectedTotal:
           $ref: '#/components/schemas/Money'
           description: >-
@@ -41221,7 +41355,17 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BookingAncillaryOption'
-          description: Extra checked-bag options.
+          description: >-
+            Extra checked-bag options. For a Velexis source this list is empty, `AncillaryCatalogue.seatsSupported` is
+            false, and the options are in the neutral list `extras` of the same object.
+        extras:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExtraOption'
+          description: >-
+            The options in the neutral shape, whatever the supplier (OBE-185). No handler fills it before paid bags
+            after ticketing exist (OBE-213, milestone M8): bookings.getAncillaries answers `501 NOT_IMPLEMENTED` until
+            then.
         loadedAt:
           type: string
           format: date-time
@@ -41236,7 +41380,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Warning'
-          description: Amadeus warnings.
+          description: >-
+            Amadeus warnings. A booking of a source Velexis supplies has none of the supplier's warnings, as
+            AncillaryCatalogue.warnings (OBE-150, OBE-185).
     BookingAncillarySelection:
       type: object
       additionalProperties: false

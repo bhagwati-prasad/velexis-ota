@@ -162,12 +162,13 @@ interface CheckoutBody {
   readonly version: number;
 }
 
+/** An option of the catalogue's neutral list `extras` (ExtraOption, OBE-185). */
 interface CatalogueOption {
   readonly id: string;
-  readonly type: string;
+  readonly kind: "bag" | "seat" | "other";
+  readonly bagType: "checked" | "cabin" | null;
   readonly label: string;
-  readonly quantity: number | null;
-  readonly serviceName: string | null;
+  readonly maxQuantity: number;
   readonly price: MoneyBody | null;
 }
 
@@ -257,10 +258,18 @@ async function newCheckout(): Promise<CheckoutFixture> {
     .get(`/v1/priced-offers/${opened.checkout.pricedOfferId}/ancillaries`)
     .set(alpha());
   expect(catalogue.status).toBe(200);
-  const options = catalogue.body as { checkedBags: CatalogueOption[]; otherServices: CatalogueOption[] };
-  const bag = options.checkedBags.find((option) => option.quantity === 1);
-  const twoBags = options.checkedBags.find((option) => option.quantity === 2);
-  const priority = options.otherServices.find((option) => option.serviceName === "PRIORITY_BOARDING");
+  // OBE-185 (ruling T; the contract's AncillaryCatalogue.checkedBags and otherServices: "For a Velexis source this list
+  // is empty, `AncillaryCatalogue.seatsSupported` is false, and the options are in the neutral list `extras` of the
+  // same object."): this tenant's source is Velexis's, so the options are read from `extras` (selected by their
+  // ExtraOption id, OBE-185 step 4), where they were read from `checkedBags` (by quantity) and `otherServices` (by
+  // service name).
+  const options = catalogue.body as { extras: CatalogueOption[] };
+  const checked = options.extras.filter((option) => option.kind === "bag" && option.bagType === "checked");
+  const bag = checked.find((option) => option.maxQuantity === 1);
+  const twoBags = checked.find((option) => option.maxQuantity === 2);
+  const priority = options.extras.find(
+    (option) => option.kind === "other" && option.label.startsWith("Priority boarding"),
+  );
   if (bag === undefined || twoBags === undefined || priority === undefined) {
     throw new Error("the stub's catalogue lacks the bag and service options of the fixture");
   }

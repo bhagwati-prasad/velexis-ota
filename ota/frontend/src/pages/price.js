@@ -206,7 +206,8 @@ export function requirementTexts(requirements) {
 /**
  * The extras the checkout sells, one line per kind with its lowest price ("Extra checked bags", "from €35.00"):
  * checked and cabin bags, each other service (priority boarding, …), and seats only where the storefront offers seat
- * selection (`features.seatSelection`, off in the MVP). Nothing to choose here.
+ * selection (`features.seatSelection`, off in the MVP). Nothing to choose here. The lines come from the neutral list
+ * `extras` whenever the catalogue has it (OBE-185, `neutralExtrasLines`), else from today's four lists.
  * @param {AncillaryCatalogue | null | undefined} catalogue
  * @param {{ locale?: string, seats?: boolean }} [options]
  * @returns {ItemLine[]}
@@ -214,6 +215,11 @@ export function requirementTexts(requirements) {
 export function extrasLines(catalogue, { locale, seats = false } = {}) {
   if (!catalogue) {
     return [];
+  }
+  // OBE-185: a source Velexis supplies answers today's four lists empty and its options in the neutral list `extras`
+  // (ADR-0030 Annex A rule 3.4), so the lines come from `extras` whenever the catalogue has the member.
+  if (Array.isArray(catalogue.extras)) {
+    return neutralExtrasLines(catalogue.extras, { locale, seats });
   }
   /** @type {ItemLine[]} */
   const lines = [];
@@ -246,6 +252,48 @@ export function extrasLines(catalogue, { locale, seats = false } = {}) {
     add(label, options);
   }
   if (seats && catalogue.seatsSupported === true && list(catalogue.seats).length > 0) {
+    lines.push({ label: t("extras.seats"), detail: null });
+  }
+  return lines;
+}
+
+/**
+ * The lines of `extrasLines` from the neutral list `extras` (OBE-185): checked and cabin bags by `bagType`, each other
+ * service by its label without the flights (the API's label ends in " – MAD–ORY"), and seats where they are offered.
+ * @param {ReadonlyArray<import("@velexis/ota-sdk").Schemas["ExtraOption"]>} extras
+ * @param {{ locale?: string, seats?: boolean }} options
+ * @returns {ItemLine[]}
+ */
+function neutralExtrasLines(extras, { locale, seats = false }) {
+  /** @type {ItemLine[]} */
+  const lines = [];
+  /** @param {string} label @param {ReadonlyArray<{ price: Money | null }>} options */
+  const add = (label, options) => {
+    if (options.length === 0) {
+      return;
+    }
+    const lowest = lowestPrice(options.map((option) => option.price));
+    lines.push({ label, detail: lowest ? t("extras.from", { price: formatMoney(lowest, locale) }) : null });
+  };
+  const bags = extras.filter((option) => option.kind === "bag");
+  add(
+    t("extras.checkedBags"),
+    bags.filter((option) => option.bagType !== "cabin"),
+  );
+  add(
+    t("extras.cabinBags"),
+    bags.filter((option) => option.bagType === "cabin"),
+  );
+  /** @type {Map<string, Array<{ price: Money | null }>>} */
+  const services = new Map();
+  for (const option of extras.filter((entry) => entry.kind === "other")) {
+    const key = option.label.split(" – ")[0]?.trim() || option.label.trim();
+    services.set(key, [...(services.get(key) ?? []), option]);
+  }
+  for (const [label, options] of services) {
+    add(label, options);
+  }
+  if (seats && extras.some((option) => option.kind === "seat")) {
     lines.push({ label: t("extras.seats"), detail: null });
   }
   return lines;

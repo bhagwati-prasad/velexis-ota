@@ -400,14 +400,30 @@ interface OptionBody {
   readonly amadeus: { readonly flightOfferId: string; readonly includedKey: string | null };
 }
 
+/** An option of the neutral list `extras` (ExtraOption, OBE-185). */
+interface ExtraBody {
+  readonly id: string;
+  readonly kind: "bag" | "seat" | "other";
+  readonly bagType: "checked" | "cabin" | null;
+  readonly label: string;
+  readonly price: MoneyBody | null;
+  readonly maxQuantity: number;
+}
+
 interface CatalogueBody {
   readonly pricedOfferId: string;
   readonly currency: string;
   readonly checkedBags: OptionBody[];
   readonly otherServices: OptionBody[];
   readonly seats: OptionBody[];
+  readonly seatsSupported: boolean;
+  readonly extras?: ExtraBody[];
   readonly loadedAt: string;
 }
+
+/** The extras of `kind` of a catalogue's neutral list (OBE-185), in its order. */
+const extrasOf = (catalogue: CatalogueBody | null | undefined, kind: ExtraBody["kind"]): ExtraBody[] =>
+  (catalogue?.extras ?? []).filter((option) => option.kind === kind);
 
 interface FareRulesBody {
   readonly pricedOfferId: string;
@@ -615,14 +631,24 @@ describe("flights.price", () => {
       otherServices: true,
       seats: false,
     });
+    // OBE-185 (ruling T; the contract's AncillaryCatalogue.checkedBags and otherServices: "For a Velexis source this list
+    // is empty, `AncillaryCatalogue.seatsSupported` is false, and the options are in the neutral list `extras` of the
+    // same object."): this tenant's source is Velexis's, so the bags and the service are read from `extras`, where they
+    // were read from `checkedBags` (quantity and price) and `otherServices` (name).
+    expect(body.ancillaryCatalogue?.checkedBags).toEqual([]);
+    expect(body.ancillaryCatalogue?.otherServices).toEqual([]);
     expect(
-      body.ancillaryCatalogue?.checkedBags.map((option) => [option.quantity, option.price?.amount]),
+      extrasOf(body.ancillaryCatalogue, "bag").map((option) => [
+        option.bagType,
+        option.maxQuantity,
+        option.price?.amount,
+      ]),
     ).toEqual([
-      [1, "30.00"],
-      [2, "65.00"],
+      ["checked", 1, "30.00"],
+      ["checked", 2, "65.00"],
     ]);
-    expect(body.ancillaryCatalogue?.otherServices.map((option) => option.name)).toEqual([
-      "PRIORITY_BOARDING",
+    expect(extrasOf(body.ancillaryCatalogue, "other").map((option) => option.label)).toEqual([
+      "Priority boarding – MAD–ORY",
     ]);
     expect(body.fareRules).toMatchObject({
       pricedOfferId: body.id,
@@ -1070,31 +1096,37 @@ describe("flights.getPricedOffer", () => {
 });
 
 describe("flights.getAncillaries", () => {
-  it("answers the catalogue of the pricing answer with selling prices, without calling Amadeus [OBE-023 AC2]", async () => {
-    const { offerId } = await offerToPrice();
-    const priced = await price(alphaSk, { offerIds: [offerId] });
-    const pricedBody = priced.body as PricedOfferBody;
-    stub.clearRequests();
+  // OBE-185 (ruling T): this case asserts the `amadeus` mapping of today's lists, which a source Velexis supplies no
+  // longer answers (its lists are empty since OBE-185), so it runs on the OTA's own connection (X-055) with every
+  // assertion it had; neutral-extras.int.test.ts covers the Velexis source.
+  it("answers the catalogue of the pricing answer with selling prices, without calling Amadeus [OBE-023 AC2]", () =>
+    withOwnConnection(async () => {
+      const { offerId } = await offerToPrice();
+      const priced = await price(alphaSk, { offerIds: [offerId] });
+      const pricedBody = priced.body as PricedOfferBody;
+      stub.clearRequests();
 
-    const res = await read(alphaSk, `/v1/priced-offers/${pricedBody.id}/ancillaries`);
+      const res = await read(alphaSk, `/v1/priced-offers/${pricedBody.id}/ancillaries`);
 
-    expect(res.status).toBe(200);
-    expectResponseToMatch("getPricedOfferAncillaries", res);
-    expect(res.headers["cache-control"]).toBe("no-store");
-    const catalogue = res.body as CatalogueBody;
-    // The same options and ids as the catalogue embedded in the priced offer.
-    expect(catalogue).toEqual(pricedBody.ancillaryCatalogue);
-    expect(catalogue.checkedBags.map((option) => [option.type, option.label, option.price?.amount])).toEqual([
-      ["CHECKED_BAGS", "1 extra checked bag (23 kg) – MAD–ORY", "30.00"],
-      ["CHECKED_BAGS", "2 extra checked bags (23 kg) – MAD–ORY", "65.00"],
-    ]);
-    for (const option of [...catalogue.checkedBags, ...catalogue.otherServices]) {
-      expect(option.id).toMatch(/^anc_/);
-      expect(option.amadeus.flightOfferId).toBe("2");
-    }
-    expect(netKeys(res.body)).toEqual([]);
-    expect(stub.requests()).toEqual([]);
-  });
+      expect(res.status).toBe(200);
+      expectResponseToMatch("getPricedOfferAncillaries", res);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      const catalogue = res.body as CatalogueBody;
+      // The same options and ids as the catalogue embedded in the priced offer.
+      expect(catalogue).toEqual(pricedBody.ancillaryCatalogue);
+      expect(
+        catalogue.checkedBags.map((option) => [option.type, option.label, option.price?.amount]),
+      ).toEqual([
+        ["CHECKED_BAGS", "1 extra checked bag (23 kg) – MAD–ORY", "30.00"],
+        ["CHECKED_BAGS", "2 extra checked bags (23 kg) – MAD–ORY", "65.00"],
+      ]);
+      for (const option of [...catalogue.checkedBags, ...catalogue.otherServices]) {
+        expect(option.id).toMatch(/^anc_/);
+        expect(option.amadeus.flightOfferId).toBe("2");
+      }
+      expect(netKeys(res.body)).toEqual([]);
+      expect(stub.requests()).toEqual([]);
+    }));
 
   it("loads the catalogue once when the pricing did not include it, then answers the stored one", async () => {
     const { offerId } = await offerToPrice();
@@ -1112,8 +1144,12 @@ describe("flights.getAncillaries", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.query).toMatchObject({ include: "bags,other-services" });
     const catalogue = first.body as CatalogueBody;
-    expect(catalogue.checkedBags).toHaveLength(2);
-    expect(catalogue.otherServices).toHaveLength(1);
+    // OBE-185 (ruling T; AncillaryCatalogue.checkedBags and otherServices, rule 3.4's sentence): a Velexis source's
+    // options are counted in `extras`, where they were counted in `checkedBags` and `otherServices`.
+    expect(catalogue.checkedBags).toEqual([]);
+    expect(catalogue.otherServices).toEqual([]);
+    expect(extrasOf(catalogue, "bag")).toHaveLength(2);
+    expect(extrasOf(catalogue, "other")).toHaveLength(1);
     stub.clearRequests();
 
     const again = await read(alphaSk, `/v1/priced-offers/${pricedBody.id}/ancillaries`);
@@ -1136,8 +1172,10 @@ describe("flights.getAncillaries", () => {
     const priced = await price(alphaSk, { offerIds: [offerId], include: ["bags"] });
     const pricedBody = priced.body as PricedOfferBody;
     const embedded = pricedBody.ancillaryCatalogue;
-    expect(embedded?.checkedBags).toHaveLength(2);
-    expect(embedded?.otherServices).toEqual([]);
+    // OBE-185 (ruling T; AncillaryCatalogue.checkedBags and otherServices, rule 3.4's sentence): read from `extras`.
+    expect(embedded?.checkedBags).toEqual([]);
+    expect(extrasOf(embedded, "bag")).toHaveLength(2);
+    expect(extrasOf(embedded, "other")).toEqual([]);
     stub.clearRequests();
 
     const res = await read(alphaSk, `/v1/priced-offers/${pricedBody.id}/ancillaries`);
@@ -1146,10 +1184,12 @@ describe("flights.getAncillaries", () => {
     expectResponseToMatch("getPricedOfferAncillaries", res);
     expect(pricingCalls()).toHaveLength(1);
     const catalogue = res.body as CatalogueBody;
-    expect(catalogue.checkedBags.map((option) => option.id)).toEqual(
-      embedded?.checkedBags.map((option) => option.id),
+    expect(extrasOf(catalogue, "bag").map((option) => option.id)).toEqual(
+      extrasOf(embedded, "bag").map((option) => option.id),
     );
-    expect(catalogue.otherServices.map((option) => option.name)).toEqual(["PRIORITY_BOARDING"]);
+    expect(extrasOf(catalogue, "other").map((option) => option.label)).toEqual([
+      "Priority boarding – MAD–ORY",
+    ]);
   });
 
   it("answers two first loads at once with the same option ids: the first stored load wins", async () => {
@@ -1169,7 +1209,8 @@ describe("flights.getAncillaries", () => {
     const load = (
       stored.response as { velexis: { loads: { ancillaries: { optionIds: Record<string, string> } } } }
     ).velexis.loads.ancillaries;
-    expect((first.body as CatalogueBody).checkedBags.map((option) => option.id)).toEqual([
+    // OBE-185 (ruling T; AncillaryCatalogue.checkedBags, rule 3.4's sentence): the bags' ids are read from `extras`.
+    expect(extrasOf(first.body as CatalogueBody, "bag").map((option) => option.id)).toEqual([
       load.optionIds["bags:1"],
       load.optionIds["bags:2"],
     ]);

@@ -69,6 +69,12 @@
 // the reading of `price.additionalServices` and of the fare details' `additionalServices` moved unchanged), which
 // `extraNets`, `extrasMissingFrom` and priced-offers.service.ts `flightNetOf` now take; their sharing, matching and
 // checks stay here. A reader that reads neither states no charge and carries no extra.
+//
+// 2026-12-12 (OBE-185 step 4; plan key OS-19): a selection may name an option of the neutral list `extras`
+// (`ExtraOption`) by its id. An ExtraOption has the id of its option (priced-offers.mapper.ts `extraOptionOf`), and the
+// catalogue this step plans from (PricedOffersService.ancillariesForCheckout) is the whole one, today's four lists filled
+// for every source, whatever a client of a Velexis source is answered: so `planExtras` finds the same option by either
+// id, and the extra is priced and booked as before. Requests of before keep working, by `optionId` or by `type`.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import type { Insertable, TenantDatabase } from "@velexis/db";

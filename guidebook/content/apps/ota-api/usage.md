@@ -91,7 +91,7 @@ The API has no screens: the tour walks every endpoint group of the contract with
 Error bodies are always `{error: {code, message, status, requestId, details?, fieldErrors?, supplier?}}`; supplier
 details only in console scope. Every answer carries `X-Request-Id` ([[request-id]]). Since OBE-152 console scope
 answers no verbatim supplier answer and no detail of the supplier's calls for a source Velexis supplies: no `amadeus`
-member (the extras options' mapping aside), no supplier warning, no search `diagnostics`; a booking's order id,
+member (since OBE-185 the extras options' too), no supplier warning, no search `diagnostics`; a booking's order id,
 offices, call-log ids and wrapped order are `null` or empty and a supplier event's actor is `Supplier`;
 `console.bookings.retrieve` answers `409 BOOKING_NOT_MODIFIABLE` (`not_supported`). `netPrice` and `net` are the
 OTA's cost price. An OTA's own source answers as before.

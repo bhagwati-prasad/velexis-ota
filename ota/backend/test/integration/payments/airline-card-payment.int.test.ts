@@ -346,9 +346,23 @@ async function addCatalogueBag(
     .get(`/v1/priced-offers/${checkout.pricedOfferId}/ancillaries`)
     .set(edgeRead());
   expect(catalogue.status).toBe(200);
+  // OBE-185 (ruling T; the contract's AncillaryCatalogue.checkedBags: "For a Velexis source this list is empty,
+  // `AncillaryCatalogue.seatsSupported` is false, and the options are in the neutral list `extras` of the same
+  // object."): this tenant's source is Velexis's, so the bag is read from `extras` (an ExtraOption, selected by its id),
+  // where it was read from `checkedBags`.
   const bag = (
-    catalogue.body as { checkedBags: Array<{ id: string; quantity: number | null; price: MoneyBody }> }
-  ).checkedBags.find((option) => option.quantity === 1);
+    catalogue.body as {
+      extras: Array<{
+        id: string;
+        kind: string;
+        bagType: string | null;
+        maxQuantity: number;
+        price: MoneyBody;
+      }>;
+    }
+  ).extras.find(
+    (option) => option.kind === "bag" && option.bagType === "checked" && option.maxQuantity === 1,
+  );
   if (bag === undefined) {
     throw new Error("the stub's catalogue has no one-bag option");
   }

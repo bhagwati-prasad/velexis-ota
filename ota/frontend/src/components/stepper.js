@@ -1,8 +1,8 @@
 // The stepper of the checkout page (ota/frontend/docs/pages.md §7, README §8): the steps of `checkout.html` in order
-// (`travellers`, `contacts`, `extras` when the OTA sells extras, `payment`), which of them are done according to
-// `checkout.progress`, and which one is shown. A step the traveller may open is a real link to its address
-// (`/checkout.html?id=chk_…&step=…`), so it works with the keyboard and the browser's own link handling; the page
-// intercepts the click and moves to the step with a history entry. The current step carries `aria-current="step"`, and
+// (`travellers`, `contacts`, `extras` when the OTA sells extras and the offer has some, `payment`), which of them are
+// done according to `checkout.progress`, and which one is shown. A step the traveller may open is a real link to its
+// address (`/checkout.html?id=chk_…&step=…`), so it works with the keyboard and the browser's own link handling; the
+// page intercepts the click and moves to the step with a history entry. The current step carries `aria-current="step"`, and
 // every step says its status in words (never by colour alone, WCAG 1.4.1).
 //
 // The rules are pure functions, shared with the page: a step can be opened once every step before it is complete
@@ -28,12 +28,14 @@ export const CHECKOUT_STEPS = /** @type {const} */ (["travellers", "contacts", "
 export const isStep = (value) => CHECKOUT_STEPS.some((step) => step === value);
 
 /**
- * The steps of this storefront: extras only when it sells them (`features.ancillaries`).
+ * The steps of this storefront: extras only when it sells them (`features.ancillaries`), and not once the checkout's
+ * catalogue has no option in `extras` (`extras: false`, OBE-185).
  * @param {{ ancillaries?: boolean } | null | undefined} features
+ * @param {{ extras?: boolean }} [options]
  * @returns {CheckoutStep[]}
  */
-export function checkoutSteps(features) {
-  return CHECKOUT_STEPS.filter((step) => step !== "extras" || features?.ancillaries === true);
+export function checkoutSteps(features, { extras = true } = {}) {
+  return CHECKOUT_STEPS.filter((step) => step !== "extras" || (features?.ancillaries === true && extras));
 }
 
 /**

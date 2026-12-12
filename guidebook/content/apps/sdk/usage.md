@@ -41,7 +41,10 @@ reason `offer_not_bookable` (OBE-144; the `@throws` of `complete` does not name 
 2026-12-12) the rest of phase G's changes: the optional `supplyId` and the console's `supplyLabel` (OBE-148), customer
 answers of a Velexis source that name no supplier (OBE-150), error texts that say "the supplier" (OBE-151), the console's
 refusals for an OTA without an Amadeus connection of its own (OBE-149), the console booking answers of a Velexis source
-(FIX-W84-CONSOLE) and the changed meanings of Annex A rule 4.2; the SDK's methods do not change
+(FIX-W84-CONSOLE) and the changed meanings of Annex A rule 4.2, and since OBE-185 (wave 84, 2026-12-12) the optional neutral
+extras list `extras` of the new `ExtraOption` on `AncillaryCatalogue` and `BookingAncillaryOptions` (answered by
+`flights.getAncillaries` and a priced offer's `ancillaryCatalogue`) with the changed meaning of today's four extras lists,
+empty for a source Velexis supplies (Annex A rule 3.4); the SDK's methods do not change
 (`repo:ota/sdk/CHANGELOG.md`). The build-your-own-frontend guide's §14 explains these changes to integrators
 (`repo:ota/frontend/docs/build-your-own-frontend.md`).
 

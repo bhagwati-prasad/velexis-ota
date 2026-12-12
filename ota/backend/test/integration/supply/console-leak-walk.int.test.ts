@@ -1348,7 +1348,10 @@ describe("an own source: the walk's positive control [OBE-158 AC3]", () => {
     JOURNEYS_TIMEOUT_MS,
   );
 
-  it("names each kind of leak at its pointer; the cost-price members and the extras options' mapping are allowed", () => {
+  // OBE-185 step 7 (2026-12-12): json-walk.ts has no allowance any more, so the `amadeus` mapping of today's extras
+  // options is a leak like any other; a Velexis source answers its options in the neutral list `extras` (ADR-0030
+  // Annex A rule 3.4), whose `ExtraOption` has no `amadeus` member.
+  it("names each kind of leak at its pointer, the extras options' mapping included; the cost-price members are allowed", () => {
     const answer = {
       criteria: { mode: "simple", amadeusQuery: { originLocationCode: "MAD" }, amadeusBody: null },
       diagnostics: { amadeusOperationId: "getFlightOffers" },
@@ -1389,6 +1392,7 @@ describe("an own source: the walk's positive control [OBE-158 AC3]", () => {
       { pointer: "/offers/0/amadeus", reason: "amadeus_member" },
       { pointer: "/offers/0/carrier", reason: "supplier_word" },
       { pointer: "/offers/0/price/total/amount", reason: "net_amount" },
+      { pointer: "/offers/0/ancillaryCatalogue/checkedBags/0/amadeus", reason: "amadeus_member" },
       { pointer: "/tenant/supplier/officeIds", reason: "office_id" },
       { pointer: "/tenant/supplier/defaultOfficeId", reason: "office_id" },
       { pointer: "/booking/amadeusOrderId", reason: "order_id" },
