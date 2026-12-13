@@ -36,8 +36,9 @@
 //    card whose tickets wait for the staff (`manual_review`) is asked too and shows that line alone, which claims
 //    nothing about tickets. The warning goes before a schedule change; a manual review's line after one. Proposed
 //    (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change it: the
-//    extra calls for these cards, the order of the notices and the words. "failed" as the problem state is the lead's
-//    proposal (note of 2026-11-25), accepted with the owner's go for wave 84.
+//    extra calls for these cards, the order of the notices and the words (2026-12-13: accepted with the owner's go for
+//    wave 85). "failed" as the problem state is the lead's proposal (note of 2026-11-25), accepted with the owner's go
+//    for wave 84.
 //
 // States (pages-account.md §2): empty upcoming ("No upcoming trips", the search and the guest lookup), empty past or
 // cancelled (a short message), and the shared states of a failed call with Retry.

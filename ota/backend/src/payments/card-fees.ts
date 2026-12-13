@@ -55,6 +55,7 @@
 // the repository method `offerSources`, read by the snapshot's offer ids and matched to the answer's offers by their
 // supplier offer reference, the member `storedSourceOf` of `pricingInputOfOffers`'s context, and the answer's value
 // kept where no value of the seven is stored, as `priceConfirmed` keeps it.
+// 2026-12-13: accepted with the owner's go for wave 85.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { priceOffer } from "../pricing/pricing-engine";

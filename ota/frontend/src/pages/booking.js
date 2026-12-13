@@ -56,6 +56,7 @@
 // 2026-11-25), and the text for `not_supported` the note of 2026-12-10, both accepted with the owner's go for wave 84.
 // Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change
 // it: the words, which reasons close cancellation for good, and the support line.
+// 2026-12-13: accepted with the owner's go for wave 85.
 
 import { boot, renderState } from "../boot.js";
 import { mount as mountTimeline } from "../components/booking-timeline.js";

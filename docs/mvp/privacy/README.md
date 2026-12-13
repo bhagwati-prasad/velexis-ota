@@ -44,7 +44,7 @@ The records hold this answer: ADR-0030 question 4 and [PADR-0021](../../../platf
 | The notice text (part 3) | PBE-100, steps 1 and 5 | the portal's legal pages (`LEGAL_STRINGS`), which PFE-031 publishes |
 | The OTA terms clause (part 5) | PFE-031, step 1 | the portal's terms of service |
 | The wording for sending a stored answer to the OTA by hand (part 2, §4) | X-068, step 6; PBE-099 (its notes); PBE-100, step 4 | the runbook "disclosure request" |
-| The wording for integrators | SDK-021, step 1 | the SDK guide's chapter on supply ids and hidden suppliers |
+| The wording for integrators | SDK-021, step 1; since 2026-12-12 SDK-022 (SDK-021's step 1, by the owner's answer 4 of 2026-12-10), done on 2026-12-13 with counsel's two sentences as the owner relayed them that day | the SDK guide's chapter on supply ids and hidden suppliers ([`build-your-own-frontend.md`](../../../ota/frontend/docs/build-your-own-frontend.md#14-supply-ids-and-hidden-suppliers) §14.2 and §14.4) |
 | Counsel's own date | X-074, step 4 | the launch checklist's item "Counsel" |
 
 The procedure of part 2 is built by PBE-099 (the platform admin's answer) and PBE-100 (the OTA's request). The recipient fields of part 4 are PBE-099's.

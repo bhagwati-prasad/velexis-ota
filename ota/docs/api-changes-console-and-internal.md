@@ -375,4 +375,4 @@ The role holder reads one booking with the support token of the redeem ([multi-s
 - Tables: none changed by this section (OBE-149's migration `0012` and OBE-153's `0014` are named in their change-log rows). Errors: none added (`FEATURE_DISABLED` and `BOOKING_NOT_MODIFIABLE` are in the catalogue).
 - SDK: [`extensions.md`](../sdk/docs/extensions.md) §4 (`supplyId` and `supplyLabel`, `FlightOfferSource`, `kind`, `not_supported`) and the CHANGELOG's section 1.1.0; the SDK's types follow the generated ones and its methods do not change.
 
-The words of this section are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change them (SDK-021).
+The words of this section are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change them (SDK-021). 2026-12-13: accepted with the owner's go for wave 85.

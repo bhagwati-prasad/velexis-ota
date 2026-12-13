@@ -41,6 +41,7 @@
 // state is the lead's proposal (note of 2026-11-25), accepted with the owner's go for wave 84. Proposed (lead), made
 // after the owner's go for wave 84 and named in the wave's report, where the owner may change it: the states' names,
 // their words and the support line.
+// 2026-12-13: accepted with the owner's go for wave 85.
 
 import { boot, renderState } from "../boot.js";
 import { supportEmail } from "../components/footer.js";

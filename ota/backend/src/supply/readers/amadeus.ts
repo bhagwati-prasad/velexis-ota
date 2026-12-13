@@ -19,6 +19,7 @@
 // Test files import these names from the adapter itself, as unit and integration tests may (X-060 step 1). Proposed
 // (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change it: this
 // file, its name and the names it holds (the block's note of 2026-12-10 leaves their place to this task).
+// 2026-12-13: accepted with the owner's go for wave 85.
 export {
   deadlineLocalOf,
   readCreatedOrder,

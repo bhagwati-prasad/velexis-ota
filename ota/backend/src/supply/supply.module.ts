@@ -86,6 +86,7 @@
 // `amadeusPingCommand` below loads it when it runs, as cli.ts loaded it before, so cli.ts imports nothing from
 // src/supply/adapters/. Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the
 // owner may change it: the loader `amadeusPingCommand` in this file.
+// 2026-12-13: accepted with the owner's go for wave 85.
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";

@@ -99,6 +99,7 @@
 // owner's go for wave 84 and named in the wave's report, where the owner may change it: the names `ConsoleBaseInput`
 // and `toConsoleBase`, the member `segments` of `ConsoleDetailsInput`, the neutral ids of the forms of payment and of
 // identification, and leaving out an id outside the order.
+// 2026-12-13: accepted with the owner's go for wave 85.
 //
 // Since FIX-W85-CONSOLE (the owner's answer 2 of 2026-12-13, which applies answer 7's console rule to the stored event
 // summaries): the timeline of a booking of a source Velexis supplies names no supplier record either. Rows stored

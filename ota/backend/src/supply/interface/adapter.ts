@@ -205,6 +205,7 @@
 // such an extra is never booked without the source's word. Proposed (lead), made after the owner's go for wave 84 and
 // named in the wave's report, where the owner may change it: the members, their optionality, `ExtraCharge` and
 // `CarriedExtra`, and what a reader without them answers.
+// 2026-12-13: accepted with the owner's go for wave 85.
 //
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that

@@ -61,6 +61,7 @@
 // `console.payments.get` added as the booking page's read, the list `NOT_WALKED`, the refusals `EXPECTED_REFUSALS` and
 // the provoked errors `PROVOKED_ANSWERS`, the supplier words, the net amounts (the stored net totals, the card fee left
 // out) and the cost-price members `COST_PRICE_MEMBERS`.
+// 2026-12-13: accepted with the owner's go for wave 85.
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { Global, Module, type DynamicModule } from "@nestjs/common";
 import { otaOperations, type OtaOperationId } from "@velexis/api-types/operations";

@@ -297,7 +297,7 @@ The words of this section are Proposed (lead), made after the owner's go for wav
 - Tables: none changed by this section (the tasks' own migrations are named in their change-log rows). Errors: none added.
 - SDK: [`extensions.md`](../sdk/docs/extensions.md) §4 has a row for every added member and value, and the CHANGELOG's section 1.1.0 lists the added members and values and the changed meanings ([`../sdk/CHANGELOG.md`](../sdk/CHANGELOG.md), [README §9](../sdk/README.md#9-versioning-publishing-and-what-is-deferred)); the SDK's types follow the generated ones and its methods do not change. The integrators' chapter is [`build-your-own-frontend.md`](../frontend/docs/build-your-own-frontend.md) §14.
 
-The words of this section are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change them (SDK-021).
+The words of this section are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change them (SDK-021). 2026-12-13: accepted with the owner's go for wave 85.
 
 ## 11. (M7) The neutral extras list `extras` with `ExtraOption` (OBE-185)
 
@@ -311,4 +311,4 @@ The words of this section are Proposed (lead), made after the owner's go for wav
 - Tables: none changed (no migration). Errors: none added.
 - SDK: [`extensions.md`](../sdk/docs/extensions.md) §4 and the change log's section `1.1.0 (unreleased)`; methods unchanged, a minor version (Annex A rule 4.1 for the additions, rule 4.2 for the changed meaning of today's lists).
 
-The member names `bagType`, `offerId`, `descriptions`, `netPrice`, `maxQuantity` and `requiresSeatNumber`, the order of `extras`, and the same id in both lists are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change them.
+The member names `bagType`, `offerId`, `descriptions`, `netPrice`, `maxQuantity` and `requiresSeatNumber`, the order of `extras`, and the same id in both lists are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change them. 2026-12-13: accepted with the owner's go for wave 85.

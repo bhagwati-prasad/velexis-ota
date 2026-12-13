@@ -98,7 +98,7 @@ Velexis needs an agreement with each supplier that covers traveller data (plan �
 |---|---|---|
 | The traveller notice | [Part 3](notice-text-block.md) | PBE-100 |
 | The OTA terms clause | [Part 5](ota-terms-clause.md) | PFE-031 (the terms it publishes) |
-| The wording for integrators: the sentences that tell an OTA's developers about hidden suppliers and about asking for the supplier behind an id | none in this pack | SDK-021, step 1 |
+| The wording for integrators: the sentences that tell an OTA's developers about hidden suppliers and about asking for the supplier behind an id | none in this pack; 2026-12-13: counsel's two sentences, relayed by the owner that day (counsel's own date and written source not given), are in the SDK guide's §14.2 and §14.4 ([`build-your-own-frontend.md`](../../../ota/frontend/docs/build-your-own-frontend.md#14-supply-ids-and-hidden-suppliers)): "Velexis does not name the supplier behind its offers and bookings." and "An OTA can provide a booking ID to Velexis and ask for its supplier over an email." | SDK-021, step 1; since 2026-12-12 SDK-022 (by the owner's answer 4 of 2026-12-10), done on 2026-12-13 |
 | The wording for sending a stored answer to the OTA by hand | [Part 2](disclosure-procedure.md), §4 | X-068, step 6; PBE-099 and PBE-100 |
 
 The lead's recommendation in ADR-0030 question 19: the texts gate PBE-099, PBE-100, SDK-021 and X-068; X-074 needs the date.

@@ -54,6 +54,7 @@
 // Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change
 // it: the names `extraOptionOf` and `catalogueBySource`, an ExtraOption's `netPrice` in console scope, the order of
 // `extras`, and `ancillaries` read before the cut.
+// 2026-12-13: accepted with the owner's go for wave 85.
 //
 // 2026-11-29 (OBE-119; multi-supplier plan §4.1 and §4.2, plan key E2-12): the answer is read by the priced-offer
 // reader of the priced offer's supplier (src/supply/readers/), and the offers of a priced offer are matched by their
