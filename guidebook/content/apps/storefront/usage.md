@@ -167,7 +167,7 @@ each other service by its label (cut at " – ", so the flights it names are lef
 storefront sells them, `features.seatSelection`). For a source
 Velexis supplies today's lists are empty, so without this the section would be missing. The bag rule, the label cut
 and the neutral list winning whenever it is present are Proposed (lead), made after the owner's go for wave 84 and named
-in the wave's report, where the owner may change it.
+in the wave's report, where the owner may change it. 2026-12-13: accepted with the owner's go for wave 85.
 
 | Try | What should happen |
 |---|---|
@@ -190,7 +190,7 @@ loaded once the checkout is on the screen; a catalogue without it, or with an em
 stepper entry away. The catalogue loaded once the checkout shows, the skipped step's address replaced (no history
 entry), a failed load keeping the step, the special requests going with a skipped step and the label's fall-back to the
 kind's words are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner
-may change it.
+may change it. 2026-12-13: accepted with the owner's go for wave 85.
 
 ```diagram
 checkout-steps
@@ -314,7 +314,7 @@ accepted with the owner's go for wave 84). The pages read the API's statuses and
 supplier's name or a `supplyId`; tickets waiting for the staff (`manual_review`) show the API's line alone and claim
 nothing about tickets. The states' names (`problem`, `review`), their order, the words and the support line (e-mail
 only, on a failure only) are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report,
-where the owner may change it.
+where the owner may change it. 2026-12-13: accepted with the owner's go for wave 85.
 
 Code: `repo:ota/frontend/src/pages/confirmation.js`.
 
@@ -356,7 +356,7 @@ show the muted default.
 `manual_review`, within the same bound of 4 in flight; the warning goes before a schedule change and a manual review's
 line after one, and a booking read again that is no longer `failed` drops the warning. The extra calls, the order of
 the notices and the words are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report,
-where the owner may change it.
+where the owner may change it. 2026-12-13: accepted with the owner's go for wave 85.
 
 Code: `repo:ota/frontend/src/pages/bookings.js`, `repo:ota/frontend/partials/templates/booking-row.html`. Index:
 `bookings_customer_upcoming_idx` / `bookings_customer_past_idx`.
@@ -386,9 +386,9 @@ value the page does not know gets the general block alone. Before a request-only
 dialog says "Our travel agency handles this cancellation with the airline. Sending the request does not cancel or
 refund anything yet: we will e-mail you when it is done." The sentences, which reasons close cancellation for good and
 the dialog's note are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the
-owner may change it. Open points, named in the wave's report: for `not_supported` the reason's sentence is followed by
-the general "This booking can no longer be cancelled online.", a near repeat whose wording is the owner's; the OTA
-admin still has no text of its own for `not_supported` (OAD-028).
+owner may change it. 2026-12-13: accepted with the owner's go for wave 85. Open points, named in the wave's report: for
+`not_supported` the reason's sentence is followed by the general "This booking can no longer be cancelled online.", a
+near repeat whose wording is the owner's; the OTA admin still has no text of its own for `not_supported` (OAD-028).
 
 ```diagram
 cancel-dialog-states
@@ -413,7 +413,9 @@ Code: `repo:ota/frontend/src/pages/booking.js`, `repo:ota/frontend/src/component
 ### Find your booking `/lookup.html`
 
 The [[guest-lookup]]: [[booking-reference]] (or the airline's [[record-locator]]) and the last name of any traveller.
-Success sets the [[guest-token]] cookie and opens the booking page.
+Success sets the [[guest-token]] cookie and opens the booking page. Open point: for a booking that Velexis supplies the
+API still also matches the supplier's own record (`repo:ota/backend/src/bookings/guest-access.service.ts`), while every
+page shows the airline's reference only; the owner left this for later on 2026-12-13 (answer 14).
 
 ```diagram
 lookup-states

@@ -32,8 +32,8 @@
     {
       "title": "Close as order found",
       "actor": "Agent",
-      "body": "On a second lost booking: Order found with the record locator the agent found.",
-      "expect": "A PNR without the remark `VELEXIS <reference>` is refused at the record locator; the right one → booking `confirmed` with that record locator; the view becomes empty."
+      "body": "On a second lost booking: Order found with the record locator the agent found (for a booking that Velexis supplies, the airline's booking code from Velexis support, the owner's answer 11 of 2026-12-13; the stub finds an order by its own locator only, so the spec types that).",
+      "expect": "A PNR without the remark `VELEXIS <reference>` is refused at the record locator; the right one → booking `confirmed`, the order recorded (a booking that Velexis supplies shows no record locator until the airline gives one); the view becomes empty."
     }
   ]
 }

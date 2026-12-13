@@ -52,14 +52,25 @@ build-your-own-frontend guide's §14 explains these changes to integrators
 (`repo:ota/frontend/docs/build-your-own-frontend.md`; its extras bullet has a dated update of 2026-12-12 for OBE-185).
 SDK-021 landed its steps 2 to 6 only, by the owner's answer 4 of 2026-12-10, and its sentences gated on counsel's
 wording went to the block SDK-022. Since SDK-022 (wave 85, 2026-12-13) §14 has counsel's wording for integrators,
-relayed by the owner on 2026-12-13, word for word: its first sentence opens §14.2, and its second is the new §14.4
-"Asking which supplier served a booking", followed by one technical line on what to send (the booking's `reference`,
-its `supplyId` and the date it was booked). §14.4 names no e-mail address yet, as Velexis has no support mailbox; §14's
-technical sentences about suppliers are kept, and ADR-0030 question 19 stays open for its other parts. The place of
-both sentences, §14.4's title and its technical line are Proposed (lead), made after the owner's go for wave 85 and
-named in the wave's report, where the owner may change it. SDK-021's chapter place and words, the four sentences of
-§6, §7.1, §7.3 and §13 that now say "the OTA's supply sources", the sections' layout and the dated FIX-W84-CONSOLE sentences are Proposed (lead), made after the
-owner's go for wave 84 and named in the wave's report, where the owner may change it.
+relayed by the owner on 2026-12-13 (the owner's answer 7), word for word with "its" (answer 8). Its first sentence,
+"Velexis does not name the supplier behind its offers and bookings.", opens §14.2, and its second, "An OTA can provide a
+booking ID to Velexis and ask for its supplier over an email.", is the new §14.4 "Asking which supplier served a
+booking". One technical line follows it, on what to send (the booking's `reference`, its `supplyId` and the date it was
+booked; answer 10), which is not legal wording and does not restate counsel's. §14.4 names no e-mail address yet, as
+Velexis has no support mailbox (answer 9). §14's technical sentences about suppliers are kept, and SDK-022 left the
+SDK's README §9 and its changelog as they were (no method or type changes). This answers ADR-0030 question 19 in its
+integrator-wording part only. The place of both sentences, §14.4's number and title, its technical line's words, the
+§14 introduction's clause that names §14.4 and leaving the README and the changelog as they are are Proposed (lead),
+made after the owner's go for wave 85 and named in the wave's report, where the owner may change it. Open points, named in the wave's report,
+for the owner: the support address; how an OTA asks, "over an email" as counsel's sentence says or on the portal's
+Suppliers page as the multi-supplier plan's §4.14, PADR-0021 item 10, the privacy pack's disclosure procedure and the
+platform task PBE-100 (not built) say; which id, counsel's "booking ID" against the technical line's `reference` and
+the contract's `Booking.id`; and question 19's other parts (counsel's date and written source, Velexis's own role,
+what "on request" covers, the traveller notice, the OTA terms clause, the wording for sending a stored answer by
+hand). SDK-021's chapter place and words, the four sentences of §6, §7.1, §7.3 and §13 that now say "the OTA's supply
+sources", the sections' layout and the dated FIX-W84-CONSOLE sentences are Proposed (lead), made after the owner's go
+for wave 84 and named in the wave's report, where the owner may change it. 2026-12-13: accepted with the owner's go for
+wave 85.
 
 ```note
 The repository's `docs/velexis-sdk/` folder is the original **reference design** (contract `.d.ts`, guides B1–B4 and a

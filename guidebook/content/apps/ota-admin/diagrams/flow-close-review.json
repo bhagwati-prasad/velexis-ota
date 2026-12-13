@@ -27,13 +27,13 @@
       "title": "Order found: wrong locator",
       "actor": "Owner",
       "body": "Second booking → **Order found** with a locator of an order without the remark `VELEXIS <reference>`.",
-      "expect": "Refusal at the record locator; nothing changed."
+      "expect": "Refusal at the record locator (\"… does not carry this booking's remark …\"; for a booking that Velexis supplies it ends \"Check the airline's booking code.\"); nothing changed."
     },
     {
       "title": "Order found",
       "actor": "Owner",
-      "body": "The locator of the order that carries the remark (lower case is fine).",
-      "expect": "\"Confirmed\", the record locator on the page, `reconcile_outcome = found`; the view is then empty (\"No reconciliation waits for staff.\")."
+      "body": "The locator of the order that carries the remark (lower case is fine). For a booking that Velexis supplies the field is \"Airline record locator\": the airline's booking code, asked of Velexis support (the owner's answer 11 of 2026-12-13); on the stub the spec types the stub's own locator, which the API accepts.",
+      "expect": "\"Confirmed\", `reconcile_outcome = found`; the record locator on the page for an OTA's own source, \"Record locator None yet\" for a booking that Velexis supplies until the airline gives one, and a timeline that names no supplier record; the view is then empty (\"No reconciliation waits for staff.\")."
     }
   ]
 }

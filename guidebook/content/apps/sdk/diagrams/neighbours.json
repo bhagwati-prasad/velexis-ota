@@ -51,7 +51,7 @@
       "group": "callers",
       "kind": "worker",
       "term": "sdk-smoke-tests",
-      "detail": "`test/smoke/*.smoke.test.js`: token mode and server mode against the local API and the Amadeus stub, with the three `dev:seed` keys. Nightly in `.github/workflows/e2e.yml`."
+      "detail": "`test/smoke/*.smoke.test.js`: token mode and server mode against the local API and the Amadeus stub, with the keys `dev:seed` prints (the demo OTA's three and, since X-055, the console key of `demoown`). Nightly in `.github/workflows/e2e.yml`, which reads each key from the line of its label (its comment names no number of keys since FIX-W85-E2E-COMMENT, the owner's answer 3 of 2026-12-13)."
     },
     {
       "id": "core",

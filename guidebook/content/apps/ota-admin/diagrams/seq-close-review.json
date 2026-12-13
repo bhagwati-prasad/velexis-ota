@@ -15,7 +15,7 @@
     {
       "from": "staff",
       "to": "act",
-      "label": "Order found + record locator, or Not booked + note (≤ 2,000 characters)",
+      "label": "Order found + record locator (the airline's booking code for a booking that Velexis supplies, FIX-W85-CONSOLE), or Not booked + note (≤ 2,000 characters)",
       "kind": "call"
     },
     { "from": "act", "to": "act", "label": "requireStaff(\"bookings:cancel\"); Zod", "kind": "self" },
