@@ -35,7 +35,7 @@ import { ISSUE_STRINGS, IssueDialog } from "./issue-dialog";
 import { NOTE_STRINGS, NoteForm } from "./note-form";
 import { BookingEditPanel, PATCH_STRINGS, RESYNC_STRINGS, ResyncForm } from "./patch-form";
 import { CaptureDialog, PAYMENT_STRINGS, RefundDialog } from "./payment-dialogs";
-import { REVIEW_STRINGS, ReviewDialog } from "./review-dialog";
+import { REVIEW_STRINGS, ReviewDialog, VELEXIS_REVIEW_STRINGS } from "./review-dialog";
 
 const BOOKING_ID = "bkg_01JA4CG3S8W1Z4C7F0H3L6P9T2";
 const PAYMENT_ID = "pay_01JA4CF2R7V0Y3B6D9G2K5N8Q1";
@@ -691,6 +691,41 @@ describe("ReviewDialog (OAD-022)", () => {
     expect(
       actions.closeBookingReview.mock.calls.map(([, sent]) => (sent as FormData).get("actionKey")),
     ).toEqual([KEY, OTHER_KEY, OTHER_KEY, OTHER_KEY]);
+  });
+
+  // FIX-W85-CONSOLE (the owner's answer 11 of 2026-12-13, option (a)): a Velexis-supplied booking's dialog asks for the
+  // airline's booking code and names no queuing office; it posts the hidden flag that chooses the refusals' words.
+  it("[FIX-W85-CONSOLE] asks a Velexis-supplied booking for the airline's record locator and names no office", async () => {
+    render(reviewDialog({ ...AUTHORIZED, velexisSupplied: true }));
+    const { dialog, form } = await open(REVIEW_STRINGS.trigger);
+
+    expect(within(dialog).getByText(VELEXIS_REVIEW_STRINGS.summary("VX7K2Q"))).toBeTruthy();
+    expect(hidden(form, "velexisSupplied")).toBe("true");
+    fireEvent.click(within(dialog).getByLabelText("Order found"));
+    const field = await within(dialog).findByLabelText(VELEXIS_REVIEW_STRINGS.recordLocator, {}, UI_WAIT);
+    expect(within(dialog).getByText(VELEXIS_REVIEW_STRINGS.recordLocatorHint)).toBeTruthy();
+    expect(within(dialog).queryByLabelText(REVIEW_STRINGS.recordLocator)).toBeNull();
+    for (const words of ["queuing office", "booking's office", "as the supplier shows it"]) {
+      expect([words, dialog.textContent?.includes(words)]).toEqual([words, false]);
+    }
+    fireEvent.change(field, { target: { value: "AF7Y2Q" } });
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(actions.closeBookingReview).toHaveBeenCalledTimes(1), UI_WAIT);
+    expect(Object.fromEntries(lastForm(actions.closeBookingReview).entries())).toMatchObject({
+      outcome: "order_found",
+      recordLocator: "AF7Y2Q",
+      velexisSupplied: "true",
+    });
+  });
+
+  it("[FIX-W85-CONSOLE] keeps an own source's words and posts no Velexis flag", async () => {
+    render(reviewDialog(AUTHORIZED));
+    const { dialog, form } = await open(REVIEW_STRINGS.trigger);
+
+    expect(within(dialog).queryByText(VELEXIS_REVIEW_STRINGS.summary("VX7K2Q"))).toBeNull();
+    expect(hidden(form, "velexisSupplied")).toBeUndefined();
+    expect(dialog.textContent).toContain("queuing office");
   });
 });
 

@@ -57,6 +57,7 @@ import {
   toConsoleStaffAction,
   toSupplierSync,
   eventActorOf,
+  maskedRecordOf,
   NEUTRAL_SUPPLIER_NAME,
   VELEXIS_SUPPORT_NAME,
   type ConsoleActionsInput,
@@ -1452,5 +1453,178 @@ describe("toConsoleBooking: the offer ids of the forms of payment and of identif
     expect(toConsoleBooking(base, { ...detailsInput(false), segments: undefined }).formOfPayments).toEqual(
       answer.formOfPayments,
     );
+  });
+});
+
+// The stored events of a booking (`toConsoleBooking`'s `events`, FIX-W85-CONSOLE; the owner's answer 2 of 2026-12-13):
+// for a booking of a source Velexis supplies a stored `booking.created`, `booking.reconcile_closed` or
+// `booking.reconciled` that names the supplier's record (the booking's stored main record, when the answer's records do
+// not list it) answers `data.recordLocator: null` and its summary without " (record locator X)"; an event that names an
+// airline record keeps it, a staff note is answered verbatim in the events and the notes, and an own source's events
+// are as stored. The rows are made up on the spot.
+describe("toConsoleBooking: the stored events of a booking by its source [FIX-W85-CONSOLE]", () => {
+  const SUPPLIER_RECORD = "L2P9XC";
+  const AIRLINE_RECORD = "AFX7Y2";
+  const REFERENCE = "VX7K2Q9M";
+  const booking = {
+    id: "bkg_01JTEST0000000000000FIX85",
+    environment: "test",
+    status: "confirmed",
+    recordLocator: SUPPLIER_RECORD,
+    amadeusOrderId: null,
+    queuingOfficeId: null,
+    ownerOfficeId: null,
+    checkoutId: null,
+    pricedOfferId: null,
+    customerId: null,
+    contactEmail: "traveller@example.com",
+    issueRequested: false,
+    currency: "EUR",
+    pricingMode: "markup",
+    netAmount: "200.00",
+    netBaseAmount: "180.00",
+    netFeesAmount: "0.00",
+    taxesAmount: "20.00",
+    markupAmount: "20.90",
+    feesAmount: "0.00",
+    cardFeeAmount: "0.00",
+    totalAmount: "220.90",
+  } as unknown as BookingRow;
+  const details = {
+    environment: "test",
+    createdByStaffId: null,
+    netServicesAmount: null,
+    markupRuleId: null,
+    markupRuleName: null,
+    ticketingAgreement: null,
+    automatedProcess: null,
+    formOfPayments: null,
+    commissions: null,
+    formOfIdentifications: null,
+    failureCode: null,
+    failureMessage: null,
+    tags: [],
+    paymentStatus: "paid",
+    customerEmail: null,
+    customerFirstName: null,
+    customerLastName: null,
+    customerStatus: null,
+    reconcileOutcome: "found",
+  } satisfies ConsoleBookingDetailsRow;
+  const event = (id: string, type: string, summary: string, data: unknown): ConsoleEventRow => ({
+    id: `evt_01JTEST0000000000000FIX8${id}`,
+    type,
+    actorType: "system",
+    actorId: null,
+    actorName: null,
+    statusFrom: "pending",
+    statusTo: "confirmed",
+    summary,
+    data,
+    visibleToCustomer: type === "booking.created",
+    supplierRequestId: null,
+    createdAt: new Date("2029-12-01T10:05:00Z"),
+  });
+  const created = event(
+    "1",
+    "booking.created",
+    `Booking ${REFERENCE} confirmed by the airline (record locator ${SUPPLIER_RECORD}).`,
+    { recordLocator: SUPPLIER_RECORD, issueRequested: false },
+  );
+  const closed = event(
+    "2",
+    "booking.reconcile_closed",
+    `Reconciliation review closed by the travel agency: the order of booking ${REFERENCE} was found (record locator ${SUPPLIER_RECORD}) and recorded.`,
+    { outcome: "order_found", recordLocator: SUPPLIER_RECORD },
+  );
+  const reconciled = event(
+    "3",
+    "booking.reconciled",
+    `The order of booking ${REFERENCE} was found at the airline after a timeout and recorded.`,
+    { outcome: "found", attempt: 2, recordLocator: SUPPLIER_RECORD },
+  );
+  const airline = event(
+    "4",
+    "booking.created",
+    `Booking ${REFERENCE} confirmed by the airline (record locator ${AIRLINE_RECORD}).`,
+    { recordLocator: AIRLINE_RECORD, issueRequested: false },
+  );
+  const note = event("5", "staff.note", `Found ${SUPPLIER_RECORD} (record locator ${SUPPLIER_RECORD}).`, {
+    text: `Found ${SUPPLIER_RECORD} (record locator ${SUPPLIER_RECORD}).`,
+  });
+  const events = [created, closed, reconciled, airline, note];
+  const detailsInput = (velexisSource: boolean): ConsoleDetailsInput => ({
+    booking,
+    details,
+    minorUnits: 2,
+    supplierSync: {} as ConsoleDetailsInput["supplierSync"],
+    events,
+    notes: [note],
+    supplierRequests: [],
+    staffActions: [],
+    consoleActions: {} as ConsoleDetailsInput["consoleActions"],
+    cancellationMode: null,
+    velexisSource,
+    segments: [],
+  });
+  /** The customer-shaped base: a Velexis source's lists the airline record only (`toConsoleBase`). */
+  const base = (records: readonly string[]): Booking =>
+    ({
+      id: booking.id,
+      recordLocator: records[0] ?? null,
+      recordLocators: records.map((reference) => ({ reference, originSystemCode: "AF", kind: "airline" })),
+    }) as unknown as Booking;
+  const summaries = (answer: { readonly events: readonly { readonly summary: string }[] }) =>
+    answer.events.map((entry) => entry.summary);
+  const locators = (answer: { readonly events: readonly { readonly data?: Record<string, unknown> }[] }) =>
+    answer.events.map((entry) => entry.data?.["recordLocator"]);
+
+  it("[FIX-W85-CONSOLE] stored events of a Velexis source answer without the supplier's record; an airline record and a note stay", () => {
+    const answer = toConsoleBooking(base([AIRLINE_RECORD]), detailsInput(true));
+
+    expect(summaries(answer)).toEqual([
+      `Booking ${REFERENCE} confirmed by the airline.`,
+      `Reconciliation review closed by the travel agency: the order of booking ${REFERENCE} was found and recorded.`,
+      reconciled.summary,
+      airline.summary,
+      note.summary,
+    ]);
+    expect(locators(answer)).toEqual([null, null, null, AIRLINE_RECORD, undefined]);
+    expect(answer.events.map((entry) => entry.data)).toEqual([
+      { recordLocator: null, issueRequested: false },
+      { outcome: "order_found", recordLocator: null },
+      { outcome: "found", attempt: 2, recordLocator: null },
+      { recordLocator: AIRLINE_RECORD, issueRequested: false },
+      note.data,
+    ]);
+    // A staff note is the staff's own words, in the events and in the notes.
+    expect(answer.notes.map((entry) => entry.text)).toEqual([(note.data as { text: string }).text]);
+    // Hidden when answered, never rewritten: the rows are as stored.
+    expect(created.data).toEqual({ recordLocator: SUPPLIER_RECORD, issueRequested: false });
+  });
+
+  it("[FIX-W85-CONSOLE] stored events of a Velexis source without an airline record hide the supplier's record too", () => {
+    const answer = toConsoleBooking(base([]), detailsInput(true));
+
+    expect(locators(answer)).toEqual([null, null, null, AIRLINE_RECORD, undefined]);
+    expect(JSON.stringify(answer.events.slice(0, 4))).not.toContain(SUPPLIER_RECORD);
+  });
+
+  it("[FIX-W85-CONSOLE] stored events of an own source are answered as stored", () => {
+    const answer = toConsoleBooking(base([SUPPLIER_RECORD, AIRLINE_RECORD]), detailsInput(false));
+
+    expect(summaries(answer)).toEqual(events.map((entry) => entry.summary));
+    expect(answer.events.map((entry) => entry.data)).toEqual(events.map((entry) => entry.data));
+    expect(toConsoleEvent(created)).toEqual(toConsoleEvent(created, false, SUPPLIER_RECORD));
+  });
+
+  it("[FIX-W85-CONSOLE] masks the stored main record only when the answer does not list it as an airline record", () => {
+    expect(maskedRecordOf(SUPPLIER_RECORD, [{ reference: AIRLINE_RECORD }])).toBe(SUPPLIER_RECORD);
+    expect(maskedRecordOf(SUPPLIER_RECORD, [])).toBe(SUPPLIER_RECORD);
+    expect(maskedRecordOf(AIRLINE_RECORD, [{ reference: AIRLINE_RECORD }])).toBeNull();
+    expect(maskedRecordOf(null, [])).toBeNull();
+    // A Velexis source's booking whose main record is an airline record the answer lists hides nothing.
+    const answer = toConsoleBooking(base([SUPPLIER_RECORD]), detailsInput(true));
+    expect(summaries(answer)).toEqual(events.map((entry) => entry.summary));
   });
 });

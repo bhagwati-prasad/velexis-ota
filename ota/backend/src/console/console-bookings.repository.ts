@@ -28,6 +28,12 @@
 //   console-booking-actions.service.ts) write besides the rows BookingsRepository writes: a booking's contacts
 //   replaced by the order's, its remarks the order no longer has removed, and a traveller changed by a patch.
 //
+// Since FIX-W85-CONSOLE (the owner's answer 2 of 2026-12-13): for a booking of a source Velexis supplies the record
+// locator parts of the `recordLocator` and `q` filters match the airline's records only, never the supplier's record
+// (`bookings.record_locator`, the primary record): `list` and `count` take the sources Velexis supplies among the
+// candidates `locatorSources` read (their supplier and supply id, told by OBE-148's helper outside the transaction,
+// console-bookings.service.ts), and every other booking is matched as before.
+//
 // Like every tenant repository it takes the `tenantTx` transaction first, never opens one and never names a tenant
 // schema. Amounts are read as text, local date-times through `to_char`.
 import { Injectable } from "@nestjs/common";
@@ -75,6 +81,15 @@ export interface ConsoleBookingFilters {
   readonly cancellationRequested?: boolean | undefined;
   readonly hasScheduleChange?: boolean | undefined;
   readonly q?: string | undefined;
+}
+
+/**
+ * A booking source as the list's record locator filters weigh it (FIX-W85-CONSOLE): the booking's supplier and supply
+ * id, as OBE-148's helper keys a source (shopping/velexis-supply.ts).
+ */
+export interface LocatorSource {
+  readonly supplier: string;
+  readonly supplyId: string;
 }
 
 /** One page of console.bookings.list. */
@@ -315,8 +330,58 @@ export function foldName(value: string): string {
   return [...value.toLowerCase()].map(unaccented).join("").toUpperCase();
 }
 
-/** The conditions of `filters` on booking `b` (environment excluded). */
-function conditionsOf(filters: ConsoleBookingFilters): RawBuilder<boolean>[] {
+/** Booking `b` matches `reference` by its main record or any associated record (the record locator filter's rule). */
+const anyRecordIs = (reference: string): RawBuilder<boolean> =>
+  sql<boolean>`(b.record_locator = ${reference} OR EXISTS (
+      SELECT 1 FROM booking_associated_records r WHERE r.booking_id = b.id AND r.reference = ${reference}
+    ))`;
+
+/** Booking `b`'s main record or any associated record starts with `prefix` (a LIKE pattern; the free text's rule). */
+const anyRecordLike = (prefix: string): RawBuilder<boolean> =>
+  sql<boolean>`(b.record_locator LIKE ${prefix}
+      OR EXISTS (SELECT 1 FROM booking_associated_records r WHERE r.booking_id = b.id AND r.reference LIKE ${prefix}))`;
+
+/**
+ * Record `r` of booking `b` is an airline's record (FIX-W85-CONSOLE): the kind rule of bookings/record-locators.ts
+ * `recordKindOf` in SQL, null-safe: not the primary record, and not the booking's own `record_locator` with the same
+ * `origin_system_code` (a booking without either has no such record).
+ */
+const AIRLINE_RECORD = sql<boolean>`(NOT r.is_primary AND NOT coalesce(
+  r.reference = b.record_locator AND r.origin_system_code = b.origin_system_code, false))`;
+
+/** Booking `b`'s source is one of `sources` (FIX-W85-CONSOLE): its supplier and supply id, compared together. */
+const sourceIn = (sources: readonly LocatorSource[]): RawBuilder<boolean> =>
+  sql<boolean>`EXISTS (
+    SELECT 1 FROM unnest(${sources.map((source) => source.supplier)}::text[],
+      ${sources.map((source) => source.supplyId)}::text[]) AS v(supplier, supply_id)
+    WHERE v.supplier = b.supplier AND v.supply_id = b.supply_id
+  )`;
+
+/**
+ * `own`, the record locator part of a filter, or for a booking of one of `velexis` (the sources Velexis supplies) an
+ * airline's record that matches `match` only (FIX-W85-CONSOLE). Without such a source the condition is `own` itself.
+ */
+function recordPartOf(
+  own: RawBuilder<boolean>,
+  match: RawBuilder<boolean>,
+  velexis: readonly LocatorSource[],
+): RawBuilder<boolean> {
+  if (velexis.length === 0) {
+    return own;
+  }
+  return sql<boolean>`(CASE WHEN ${sourceIn(velexis)} THEN EXISTS (
+      SELECT 1 FROM booking_associated_records r WHERE r.booking_id = b.id AND ${match} AND ${AIRLINE_RECORD}
+    ) ELSE ${own} END)`;
+}
+
+/**
+ * The conditions of `filters` on booking `b` (environment excluded). `velexis`: the sources Velexis supplies among the
+ * bookings the record locator parts could match (FIX-W85-CONSOLE), whose bookings match by an airline's record only.
+ */
+function conditionsOf(
+  filters: ConsoleBookingFilters,
+  velexis: readonly LocatorSource[] = [],
+): RawBuilder<boolean>[] {
   const conditions: RawBuilder<boolean>[] = [];
   const list = (values: readonly string[] | undefined) =>
     values !== undefined && values.length > 0 ? [...values] : undefined;
@@ -332,9 +397,13 @@ function conditionsOf(filters: ConsoleBookingFilters): RawBuilder<boolean>[] {
     conditions.push(sql<boolean>`b.ticketing_deadline_at < ${filters.ticketingDeadlineBefore}::timestamptz`);
   }
   if (filters.recordLocator !== undefined) {
-    conditions.push(sql<boolean>`(b.record_locator = ${filters.recordLocator} OR EXISTS (
-      SELECT 1 FROM booking_associated_records r WHERE r.booking_id = b.id AND r.reference = ${filters.recordLocator}
-    ))`);
+    conditions.push(
+      recordPartOf(
+        anyRecordIs(filters.recordLocator),
+        sql<boolean>`r.reference = ${filters.recordLocator}`,
+        velexis,
+      ),
+    );
   }
   if (filters.reference !== undefined) {
     conditions.push(sql<boolean>`b.reference = ${filters.reference}`);
@@ -402,13 +471,20 @@ function conditionsOf(filters: ConsoleBookingFilters): RawBuilder<boolean>[] {
     const lower = likePrefix(filters.q.toLowerCase());
     conditions.push(sql<boolean>`(
       b.reference LIKE ${upper}
-      OR b.record_locator LIKE ${upper}
-      OR EXISTS (SELECT 1 FROM booking_associated_records r WHERE r.booking_id = b.id AND r.reference LIKE ${upper})
+      OR ${recordPartOf(anyRecordLike(upper), sql<boolean>`r.reference LIKE ${upper}`, velexis)}
       OR lower(b.contact_email) LIKE ${lower}
       OR b.lead_last_name LIKE ${upper}
     )`);
   }
   return conditions;
+}
+
+/** The record locator parts of `filters` with their rule for every booking (FIX-W85-CONSOLE's candidates). */
+function recordPartsOf(filters: Pick<ConsoleBookingFilters, "recordLocator" | "q">): RawBuilder<boolean>[] {
+  return [
+    ...(filters.recordLocator === undefined ? [] : [anyRecordIs(filters.recordLocator)]),
+    ...(filters.q === undefined ? [] : [anyRecordLike(likePrefix(foldName(filters.q)))]),
+  ];
 }
 
 /** The keyset condition after `after` for `sort` (see the file header). */
@@ -436,12 +512,19 @@ function afterCondition(
 
 @Injectable()
 export class ConsoleBookingsRepository {
-  /** One page of the console list (see the file header). */
-  async list(trx: TenantTransaction, query: ConsoleBookingListQuery): Promise<ConsoleBookingListRow[]> {
+  /**
+   * One page of the console list (see the file header). `velexis`: the sources Velexis supplies whose bookings the
+   * record locator filters match by an airline's record only (FIX-W85-CONSOLE; none: every booking as before).
+   */
+  async list(
+    trx: TenantTransaction,
+    query: ConsoleBookingListQuery,
+    velexis: readonly LocatorSource[] = [],
+  ): Promise<ConsoleBookingListRow[]> {
     const { field, desc } = sortOf(query.sort);
     const { column, kind } = SORT_COLUMNS[field];
     const direction = desc ? "desc" : "asc";
-    const conditions = conditionsOf(query);
+    const conditions = conditionsOf(query, velexis);
     if (query.after !== undefined) {
       conditions.push(afterCondition(query.sort, query.after));
     }
@@ -507,9 +590,45 @@ export class ConsoleBookingsRepository {
     return await ordered.orderBy("b.id", direction).limit(query.limit).execute();
   }
 
-  /** How many bookings `filters` match in `environment`, counted up to TOTAL_COUNT_LIMIT + 1. */
-  async count(trx: TenantTransaction, environment: string, filters: ConsoleBookingFilters): Promise<number> {
-    const conditions = conditionsOf(filters);
+  /**
+   * The distinct sources (supplier, supply id) of the bookings of `environment` that the record locator parts of the
+   * `recordLocator` and `q` filters could match by any record (FIX-W85-CONSOLE): the candidates whose source the
+   * service asks OBE-148's helper about before the list's transaction. None without either filter, or for bookings
+   * without a supply id (an own source's, as before).
+   */
+  async locatorSources(
+    trx: TenantTransaction,
+    environment: string,
+    filters: Pick<ConsoleBookingFilters, "recordLocator" | "q">,
+  ): Promise<LocatorSource[]> {
+    const parts = recordPartsOf(filters);
+    if (parts.length === 0) {
+      return [];
+    }
+    const rows = await trx
+      .selectFrom("bookings as b")
+      .select(["b.supplier as supplier", "b.supply_id as supplyId"])
+      .distinct()
+      .where("b.environment", "=", environment)
+      .where("b.supply_id", "is not", null)
+      .where(sql<boolean>`(${sql.join(parts, sql` OR `)})`)
+      .execute();
+    return rows.flatMap((row) =>
+      row.supplyId === null ? [] : [{ supplier: row.supplier, supplyId: row.supplyId }],
+    );
+  }
+
+  /**
+   * How many bookings `filters` match in `environment`, counted up to TOTAL_COUNT_LIMIT + 1, with `velexis` as `list`
+   * takes it (FIX-W85-CONSOLE).
+   */
+  async count(
+    trx: TenantTransaction,
+    environment: string,
+    filters: ConsoleBookingFilters,
+    velexis: readonly LocatorSource[] = [],
+  ): Promise<number> {
+    const conditions = conditionsOf(filters, velexis);
     let inner = trx
       .selectFrom("bookings as b")
       .select(sql<number>`1`.as("one"))

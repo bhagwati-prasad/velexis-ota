@@ -11,7 +11,8 @@
 //   customer no longer exists). Not audited: the customer search returns no personal data of one person.
 // - `get`: one account (`404 NOT_FOUND` for an unknown id) as account.get shows it to the customer (identity
 //   customers.mapper.ts `toCustomer`), with its statistics, its 10 most recent bookings of the environment as
-//   console.bookings.list shows them (sort `-created`, the failed ones included; console-bookings.repository.ts), and
+//   console.bookings.list shows them (sort `-created`, the failed ones included; console-bookings.repository.ts; for a
+//   booking of a source Velexis supplies since FIX-W85-CONSOLE, below), and
 //   how many saved travellers and live sessions it has (saved-traveller documents are never read). Viewing a customer
 //   is an audited read (the document: "GDPR access log"): its handler opts in with `@AuditedRead`, and the console
 //   audit interceptor writes the `succeeded` row `customer.view` with the customer as its target (OADR-0011 point 8,
@@ -25,7 +26,18 @@
 // (account.mapper.ts `RETAINED_BOOKING_RECORDS`).
 //
 // The answers carry no password hash, identity, token or saved-traveller document; `Cache-Control: private, no-store`.
-import { Injectable } from "@nestjs/common";
+//
+// Since FIX-W85-CONSOLE (the owner's answer 2 of 2026-12-13, which applies answer 7 of 2026-12-11 to a customer's recent
+// bookings): until then `get` mapped its rows without their source, so a booking of a source Velexis supplies answered
+// the supplier's order id (`amadeusOrderId`) and the supplier's record (`recordLocator`, `bookings.record_locator`).
+// Now the recent bookings answer as console.bookings.list does: `get` reads each row's stored records in its
+// transaction (bookings/record-locators.ts `storedLocatorsOf`) and answers a draft (shopping/velexis-supply.ts
+// `SupplyDraft`), finished after the transaction once OBE-148's helper told each row's source, so such a booking
+// answers no order id and the airline's main locator or `null` while the airline has given none (OBE-154's rule); an
+// OTA's own source answers as before. The registry reads are a property (`platform`), so the constructor stays as it
+// is. Proposed (lead), made after the owner's go for wave 85 and named in the wave's report, where the owner may change
+// it: the draft of `get` and the property.
+import { Inject, Injectable } from "@nestjs/common";
 import type { components, operations } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
 import { listFingerprint } from "../bookings/bookings.mapper";
@@ -35,6 +47,9 @@ import type { CustomerRecord } from "../identity/customers.repository";
 import { PaymentsRepository } from "../payments/payments.repository";
 import { Money } from "../pricing/pricing.types";
 import { invalidCursor } from "../reference/reference.mapper";
+import { storedLocatorsOf } from "../bookings/record-locators";
+import { finishDraft, type SupplyDraft } from "../shopping/velexis-supply";
+import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantContext } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import {
@@ -282,6 +297,12 @@ export class ConsoleCustomersService {
     private readonly clock: Clock,
   ) {}
 
+  /**
+   * The registry reads of OBE-148's helper (FIX-W85-CONSOLE): whether a recent booking's source is one Velexis supplies.
+   * A property, not a constructor parameter, so the constructor and the tests that build the service stay.
+   */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
   // ---- console.customers.list --------------------------------------------------------------------------------------
 
   /** One page of the OTA's customer accounts with their statistics in the request's environment (file header). */
@@ -331,7 +352,7 @@ export class ConsoleCustomersService {
   async get(customerId: string): Promise<ConsoleCustomer> {
     const tenant = this.tenants.require();
     const now = this.clock.now();
-    return await this.tx.run(async (trx) => {
+    const draft = await this.tx.run(async (trx): Promise<SupplyDraft<ConsoleCustomer>> => {
       const row = await this.repository.customer(trx, customerId);
       if (row === undefined) {
         throw new AppError("NOT_FOUND");
@@ -353,17 +374,45 @@ export class ConsoleCustomersService {
       for (const code of new Set(bookings.map((booking) => booking.currency))) {
         units.set(code, await this.minorUnitsOf(trx, code));
       }
-      const recentBookings = bookings.map((booking) =>
-        toConsoleBookingSummary(booking, units.get(booking.currency) ?? 2, now),
+      // FIX-W85-CONSOLE: each booking's records, so its main locator follows its source once the helper told it.
+      const locators = await storedLocatorsOf(
+        trx,
+        bookings.map((booking) => booking.id),
       );
-      return {
+      const answer = {
         customer: toConsoleCustomerAccount(row),
         stats: toConsoleCustomerStats(stats, currency, minorUnits),
-        recentBookings: row.status === "deleted" ? recentBookings.map(withoutDeletedName) : recentBookings,
         savedTravelersCount: await this.repository.savedTravelersCount(trx, customerId),
         activeSessionsCount: await this.repository.activeSessionsCount(trx, customerId, now),
       };
+      const deleted = row.status === "deleted";
+      return {
+        rows: bookings,
+        finish: (supply) => {
+          // As console.bookings.list answers its rows (console-bookings.service.ts): a source Velexis supplies answers
+          // no order id and the airline's main locator or `null`; an own source its own, as before.
+          const recentBookings = bookings.map((booking) => {
+            const velexisSource = supply.isVelexis(booking);
+            return toConsoleBookingSummary(
+              booking,
+              units.get(booking.currency) ?? 2,
+              now,
+              { velexisSource, locators: locators.get(booking.id) },
+              velexisSource,
+            );
+          });
+          return {
+            customer: answer.customer,
+            stats: answer.stats,
+            recentBookings: deleted ? recentBookings.map(withoutDeletedName) : recentBookings,
+            savedTravelersCount: answer.savedTravelersCount,
+            activeSessionsCount: answer.activeSessionsCount,
+          };
+        },
+      };
     });
+    // FIX-W85-CONSOLE: the bookings' sources, told by OBE-148's helper after the transaction.
+    return await finishDraft(this.platform, tenant, draft);
   }
 
   /** The minor units of `code` (2 for a currency the reference data does not know). */

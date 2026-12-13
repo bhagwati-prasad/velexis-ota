@@ -12,7 +12,11 @@
 // refusal of an operation whose capability the source lacks, before any call. Since OBE-152 a retrieve of a booking of a
 // source Velexis supplies (OBE-148's helper over fake registry reads) is refused with `409 BOOKING_NOT_MODIFIABLE` and
 // `not_supported` before any call, and a booking of the OTA's own source is read as before; a resync of such a booking
-// passes none of the supplier's warnings on (OBE-152's review).
+// passes none of the supplier's warnings on (OBE-152's review). Since FIX-W85-CONSOLE (the owner's answer 2 of
+// 2026-12-13) the traveller's e-mails of a patch with `notifyCustomer` and of an issuance, through each of its three
+// paths (the issuance, the resync before it, the read after an unknown outcome), name the helper's main locator for a
+// booking of a source Velexis supplies (`velexisSource: true`, told after T1 or after the claim) and are as before for an
+// own source; a platform that cannot be read releases the claim before anything is sent.
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -1242,6 +1246,277 @@ describe("ConsoleBookingActionsService.issue through the engine, with the fake s
       expect.anything(),
       BOOKING.id,
       expect.objectContaining({ ticketing_error_code: "NOT_FOUND" }),
+    );
+  });
+});
+
+// ---- FIX-W85-CONSOLE: the source of the traveller's e-mails ----------------------------------------------------------
+
+describe("ConsoleBookingActionsService: the traveller's e-mails by the booking's source [FIX-W85-CONSOLE]", () => {
+  const SUPPLY_ID = "sup_0123456789ABCDEF";
+  const NOW = new Date("2027-01-10T09:00:00.000Z");
+
+  /** The registry reads of OBE-148's helper: SUPPLY_ID is a source of `credentialSource`'s (fake reads, as OBE-152's). */
+  function readsOf(credentialSource: "velexis" | "tenant") {
+    return {
+      supplySourceOfId: vi.fn(() => Promise.resolve({ supplySourceId: "src_1" })),
+      supplySource: vi.fn(() =>
+        Promise.resolve({
+          environment: "test",
+          supplier: "amadeus",
+          credentialSource,
+          tenantId: credentialSource === "velexis" ? null : TENANT.tenantId,
+        }),
+      ),
+    };
+  }
+
+  /** The service over fakes for a patch that Update order applies, its record step's projection left out. */
+  function patchSetup(booking: BookingRow, reads?: ReturnType<typeof readsOf>) {
+    const send = vi.fn(() => Promise.resolve({ updated: true, notice: false, refused: [] }));
+    const service = new ConsoleBookingActionsService(
+      { run: (work: (trx: unknown) => Promise<unknown>) => work({}) } as unknown as TenantTx,
+      {
+        booking: () => Promise.resolve(booking),
+        bookingDetails: () => Promise.resolve({ orderSnapshot: { flightOffers: [{ id: "2" }] } }),
+        children: () =>
+          Promise.resolve({
+            travelers: [],
+            contacts: [],
+            segments: [],
+            tickets: [],
+            remarks: [],
+            associatedRecords: [],
+          }),
+        updateBooking: vi.fn(() => Promise.resolve()),
+        insertEvent: vi.fn(() => Promise.resolve()),
+      } as unknown as BookingsRepository,
+      {
+        details: () => Promise.resolve({ tags: [], ticketingAgreement: null }),
+      } as unknown as ConsoleBookingsRepository,
+      {} as BookingTravelerDocuments,
+      { refresh: vi.fn() } as unknown as CustomerBookingsService,
+      {
+        get: vi.fn(() => Promise.resolve({ id: BOOKING.id, warnings: [] } as unknown as ConsoleBooking)),
+      } as unknown as ConsoleBookingsService,
+      engineOf(new FakeAdapter({ supplier: "amadeus" })),
+      { record: vi.fn() } as unknown as StaffActionsWriter,
+      { require: () => TENANT, requestId: () => TENANT.requestId } as unknown as TenantContext,
+      { get: () => undefined } as unknown as StaffContext,
+      new IdGenerator(new Clock()),
+      new Clock(),
+      { info: vi.fn(), warn: vi.fn() } as unknown as PinoLogger,
+      {} as BookingSyncService,
+      { send } as unknown as BookingUpdatedEmails,
+      {} as TicketingRepository,
+      {} as OrderRecorder,
+      {} as PaymentsRepository,
+      {} as ConsolePaymentsService,
+      {} as CancellationService,
+    );
+    // The record step's projection and the travellers' rows are the patch's own tests' (bookings-actions.int).
+    Object.assign(service, {
+      projectOrder: vi.fn(() => Promise.resolve({ values: {}, changed: ["contacts"] })),
+      storeTravelers: vi.fn(() => Promise.resolve(undefined)),
+      ...(reads === undefined ? {} : { platform: reads }),
+    });
+    return { service, send };
+  }
+
+  const patchBody = { contacts: [{ emailAddress: "new@example.com" }], notifyCustomer: true };
+
+  it("[FIX-W85-CONSOLE] the patch's e-mail of a booking a Velexis source supplies names the helper's main locator; an own source's as before", async () => {
+    const velexisReads = readsOf("velexis");
+    const velexis = patchSetup({ ...BOOKING, supplyId: SUPPLY_ID } as unknown as BookingRow, velexisReads);
+    const tenantSource = patchSetup(
+      { ...BOOKING, supplyId: SUPPLY_ID } as unknown as BookingRow,
+      readsOf("tenant"),
+    );
+    const own = patchSetup(BOOKING);
+
+    for (const { service } of [velexis, tenantSource, own]) {
+      await service.patch(BOOKING.id, '"3"', patchBody);
+    }
+
+    expect(velexisReads.supplySourceOfId).toHaveBeenCalledWith(SUPPLY_ID);
+    expect(velexis.send).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ velexisSource: true }),
+    );
+    expect(tenantSource.send).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ velexisSource: false }),
+    );
+    expect(own.send).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ velexisSource: false }),
+    );
+  });
+
+  it("[FIX-W85-CONSOLE] a patch without notifyCustomer asks the platform nothing and e-mails nothing", async () => {
+    const reads = readsOf("velexis");
+    const { service, send } = patchSetup({ ...BOOKING, supplyId: SUPPLY_ID } as unknown as BookingRow, reads);
+
+    await service.patch(BOOKING.id, '"3"', { contacts: [{ emailAddress: "new@example.com" }] });
+
+    expect(reads.supplySourceOfId).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  const ROW = {
+    id: BOOKING.id,
+    environment: "test",
+    supplier: "amadeus",
+    supplierOrderRef: null,
+    amadeusOrderId: "eJzTd9f",
+    reference: "VXK7M2Q9",
+    status: "confirmed",
+    ownerOfficeId: "NCE1A0950",
+    queuingOfficeId: "NCE1A0950",
+    ticketingStatus: "pending",
+    ticketingAttempts: 0,
+    ticketingLastAttemptAt: null,
+    ticketingNextAttemptAt: null,
+    issuedAt: null,
+    version: 3,
+    paidByAirlineCard: false,
+    cancellationClaimedAt: null,
+    cancellationUndecided: false,
+  };
+
+  /** The service over fakes for an issuance of `row` (as OBE-137's issue cases build it), with `reads` as its platform. */
+  function issueSetup(adapter: RegisteredAdapter, row: Record<string, unknown>, reads?: unknown) {
+    let claimed = false;
+    const lock = vi.fn(() => {
+      const locked = claimed ? { ...row, ticketingStatus: "in_progress", ticketingLastAttemptAt: NOW } : row;
+      claimed = true;
+      return Promise.resolve(locked);
+    });
+    const query = {
+      select: () => query,
+      where: () => query,
+      limit: () => query,
+      executeTakeFirst: () => Promise.resolve(undefined),
+    };
+    const trx = { selectFrom: () => query };
+    const updateBooking = vi.fn(() => Promise.resolve());
+    const event = vi.fn(() => Promise.resolve());
+    const service = new ConsoleBookingActionsService(
+      { run: (work: (trx: unknown) => Promise<unknown>) => work(trx) } as unknown as TenantTx,
+      {
+        booking: () => Promise.resolve({ ...BOOKING, channel: "console" }),
+        bookingDetails: () => Promise.resolve({ orderSnapshot: { flightOffers: [{ id: "1" }] } }),
+        children: () => Promise.resolve({ travelers: [], contacts: [], segments: [], tickets: [] }),
+        paymentIdsOf: () => Promise.resolve([]),
+        travelerIds: () => Promise.resolve(new Map()),
+        insertTickets: vi.fn(() => Promise.resolve()),
+        updateBooking,
+      } as unknown as BookingsRepository,
+      {} as ConsoleBookingsRepository,
+      {} as BookingTravelerDocuments,
+      {} as CustomerBookingsService,
+      {
+        get: vi.fn(() => Promise.resolve({ id: BOOKING.id, warnings: [] } as unknown as ConsoleBooking)),
+      } as unknown as ConsoleBookingsService,
+      engineOf(adapter),
+      { record: vi.fn(() => Promise.resolve()) } as unknown as StaffActionsWriter,
+      { require: () => TENANT, requestId: () => TENANT.requestId } as unknown as TenantContext,
+      { get: () => undefined } as unknown as StaffContext,
+      new IdGenerator(new Clock()),
+      { now: () => NOW } as unknown as Clock,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as PinoLogger,
+      {} as BookingSyncService,
+      {} as BookingUpdatedEmails,
+      { lock } as unknown as TicketingRepository,
+      { event, ticketRows: vi.fn(() => []) } as unknown as OrderRecorder,
+      {} as PaymentsRepository,
+      {} as ConsolePaymentsService,
+      {} as CancellationService,
+    );
+    if (reads !== undefined) {
+      Object.assign(service, { platform: reads });
+    }
+    return { service, event, updateBooking };
+  }
+
+  /** An order whose every traveller holds a ticket. */
+  const ticketed = () => {
+    const placed = fakeOrder({ supplierOrderRef: "eJzTd9f" });
+    return { ...placed, tickets: placed.travelerIds.map((travelerId) => fakeTicket(travelerId)) };
+  };
+
+  /** The three paths of `recordIssue`: the issuance, the resync before it, the read after an unknown outcome. */
+  const PATHS: ReadonlyArray<readonly [string, () => RegisteredAdapter]> = [
+    ["the issuance", () => new FakeAdapter({ supplier: "amadeus" })],
+    [
+      "the resync before it",
+      () => new FakeAdapter({ supplier: "amadeus" }).scriptReadOrder({ outcome: "order", order: ticketed() }),
+    ],
+    [
+      "the read after an unknown outcome",
+      () =>
+        new FakeAdapter({ supplier: "amadeus" })
+          .scriptReadOrder({ outcome: "order" }, { outcome: "order", order: ticketed() })
+          .scriptRequestTicketing({ outcome: "unknown", unreadable: true }),
+    ],
+  ];
+
+  it("[FIX-W85-CONSOLE] the issue's ticketed e-mail of a booking a Velexis source supplies names the helper's main locator, through each of its three paths", async () => {
+    for (const [path, adapter] of PATHS) {
+      const reads = readsOf("velexis");
+      const { service, event } = issueSetup(adapter(), { ...ROW, supplyId: SUPPLY_ID }, reads);
+
+      await service.issue(BOOKING.id, '"3"', {});
+
+      expect([path, reads.supplySourceOfId.mock.calls]).toEqual([path, [[SUPPLY_ID]]]);
+      expect([path, event.mock.calls.length]).toEqual([path, 1]);
+      expect(event).toHaveBeenCalledWith(
+        expect.anything(),
+        BOOKING.id,
+        expect.objectContaining({ type: "booking.ticketed", velexisSource: true }),
+      );
+    }
+  });
+
+  it("[FIX-W85-CONSOLE] the issue's ticketed e-mail of an own source is as before, through each of its three paths", async () => {
+    for (const [path, adapter] of PATHS) {
+      for (const [row, reads] of [
+        [ROW, undefined],
+        [{ ...ROW, supplyId: SUPPLY_ID }, readsOf("tenant")],
+      ] as const) {
+        const { service, event } = issueSetup(adapter(), row, reads);
+
+        await service.issue(BOOKING.id, '"3"', {});
+
+        expect([path, event.mock.calls.length]).toEqual([path, 1]);
+        expect(event).toHaveBeenCalledWith(
+          expect.anything(),
+          BOOKING.id,
+          expect.objectContaining({ type: "booking.ticketed", velexisSource: false }),
+        );
+      }
+    }
+  });
+
+  it("[FIX-W85-CONSOLE] releases the claim and sends nothing when the platform cannot tell the booking's source", async () => {
+    const fake = new FakeAdapter({ supplier: "amadeus" });
+    const reads = readsOf("velexis");
+    reads.supplySourceOfId.mockRejectedValueOnce(new AppError("SERVICE_UNAVAILABLE"));
+    const { service, event, updateBooking } = issueSetup(fake, { ...ROW, supplyId: SUPPLY_ID }, reads);
+
+    const error = await rejectionOf(service.issue(BOOKING.id, '"3"', {}));
+
+    expect(error.code).toBe("SERVICE_UNAVAILABLE");
+    expect(fake.calls).toEqual([]);
+    expect(updateBooking).toHaveBeenLastCalledWith(
+      expect.anything(),
+      BOOKING.id,
+      expect.objectContaining({ ticketing_status: "pending", ticketing_error_code: "SERVICE_UNAVAILABLE" }),
+    );
+    expect(event).toHaveBeenCalledWith(
+      expect.anything(),
+      BOOKING.id,
+      expect.objectContaining({ type: "booking.ticketing_failed", visibleToCustomer: false }),
     );
   });
 });

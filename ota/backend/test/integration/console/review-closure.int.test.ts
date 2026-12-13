@@ -534,6 +534,19 @@ async function notificationsOf(bookingId: string) {
   );
 }
 
+/** The data of the booking's queued e-mail of `templateKey` (FIX-W85-CONSOLE: the record locator it names). */
+async function emailDataOf(bookingId: string, templateKey: string): Promise<JsonObject | undefined> {
+  const row = await alphaTx((trx) =>
+    trx
+      .selectFrom("notifications")
+      .select("payload")
+      .where("booking_id", "=", bookingId)
+      .where("template_key", "=", templateKey)
+      .executeTakeFirst(),
+  );
+  return row === undefined ? undefined : (row.payload as JsonObject);
+}
+
 /** Every text and jsonb value of the tenant's tables a closure writes, as one text (a light leak check). */
 async function storedText(): Promise<string> {
   const { rows } = await alphaTx((trx) =>
@@ -1115,7 +1128,8 @@ describe("a Stripe booking in review whose order exists, closed as order_found",
     // FIX-W84-CONSOLE (the owner's answer 7 of 2026-12-11): alpha's booking is of a source Velexis supplies, so console
     // scope answers the airline records only and the airline's main locator; the stub's order holds the supplier's
     // record alone, so there is none yet (`null`, no record). The database row keeps the supplier's (the next case).
-    // The events this closure wrote still name it (review-closure.service.ts, one of OBE-154's open console files).
+    // Until 2026-12-13 the events this closure wrote still named it (review-closure.service.ts, one of OBE-154's open
+    // console files); since FIX-W85-CONSOLE they answer without it (the cases below).
     expect(body).toMatchObject({
       id: review.bookingId,
       status: "confirmed",
@@ -1198,6 +1212,29 @@ describe("a Stripe booking in review whose order exists, closed as order_found",
     );
   });
 
+  // FIX-W85-CONSOLE (the owner's answers 2 and 7): the closure tells the booking's source before it records the order,
+  // so the record step writes the helper's main locator: the stub's order holds the supplier's record alone, so none.
+  it("[FIX-W85-CONSOLE] names no supplier record in booking.created and the confirmation e-mail", async () => {
+    const created = (await eventsOf(review.bookingId)).find((event) => event.type === "booking.created");
+    expect(created).toMatchObject({
+      summary: `Booking ${reference} confirmed.`,
+      data: { recordLocator: null },
+      visible: true,
+    });
+    const email = await emailDataOf(review.bookingId, "booking.confirmed");
+    expect((email?.["booking"] as JsonObject | undefined)?.["recordLocator"]).toBe("");
+    expect(JSON.stringify(email)).not.toContain(recordLocator);
+  });
+
+  it("[FIX-W85-CONSOLE] the closure's answer holds no supplier record", () => {
+    const body = closed.body as JsonObject;
+    expect((body["events"] as JsonObject[]).map((event) => event["type"])).toEqual(
+      expect.arrayContaining(["booking.created", REVIEW_CLOSED_EVENT]),
+    );
+    expect(JSON.stringify(body["events"])).not.toContain(recordLocator);
+    expect(JSON.stringify(body)).not.toContain(recordLocator);
+  });
+
   it("[OBE-099 AC2] replays the first answer for the same key, and answers a new key 409 not_in_review without a change", async () => {
     expect(answer(replay)).toEqual([200, undefined]);
     expect((replay.body as JsonObject)["version"]).toBe((closed.body as JsonObject)["version"]);
@@ -1273,6 +1310,28 @@ describe("an airline-card booking in review whose order exists, closed as order_
     expect((await notificationsOf(review.bookingId)).map((row) => row.templateKey)).toContain(
       "booking.confirmed",
     );
+  });
+
+  it("[FIX-W85-CONSOLE] names no supplier record in booking.created and the confirmation e-mail", async () => {
+    const { reference } = await bookingRow(review.bookingId);
+    const created = (await eventsOf(review.bookingId)).find((event) => event.type === "booking.created");
+    expect(created).toMatchObject({
+      summary: `Booking ${reference} confirmed.`,
+      data: { recordLocator: null },
+      visible: true,
+    });
+    const email = await emailDataOf(review.bookingId, "booking.confirmed");
+    expect((email?.["booking"] as JsonObject | undefined)?.["recordLocator"]).toBe("");
+    expect(JSON.stringify(email)).not.toContain(recordLocator);
+  });
+
+  it("[FIX-W85-CONSOLE] the closure's answer holds no supplier record", () => {
+    const body = closed.body as JsonObject;
+    expect((body["events"] as JsonObject[]).map((event) => event["type"])).toEqual(
+      expect.arrayContaining(["booking.created", REVIEW_CLOSED_EVENT]),
+    );
+    expect(JSON.stringify(body["events"])).not.toContain(recordLocator);
+    expect(JSON.stringify(body)).not.toContain(recordLocator);
   });
 
   it("[OBE-099] keeps no card value anywhere the closure wrote", async () => {

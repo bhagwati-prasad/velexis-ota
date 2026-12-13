@@ -16,11 +16,23 @@
 // written into the stored search and upsell and both are read again (OBE-152's review). The booking rows (the order's
 // ids and offices, a queue placement, the supplier's event and its call) are written inline into the tenant's schema
 // with the priced offer's source, as the orchestrator's claim writes them (OBE-147), as
-// customer-scope-velexis.int.test.ts does. The record locators and the
-// offer ids of the console's booking are not asserted: OBE-154's console files and OBE-217's neutral offer id in
-// console scope are the owner's open question. Proposed (lead), made after the owner's go for wave 83 and named in the
-// wave's report, where the owner may change it: this file's scenarios, its inline rows and its JSON walk.
+// customer-scope-velexis.int.test.ts does. Until 2026-12-12 the record locators and the offer ids of the console's
+// booking were not asserted here, OBE-154's console files and OBE-217's neutral offer id in console scope being the
+// owner's open question; the owner's answer 7 of 2026-12-11 settled it (FIX-W84-CONSOLE). Proposed (lead), made after
+// the owner's go for wave 83 and named in the wave's report, where the owner may change it: this file's scenarios, its
+// inline rows and its JSON walk.
 // 2026-12-10: accepted with the owner's go for wave 84.
+//
+// 2026-12-13 (FIX-W85-CONSOLE, the owner's answer 2 of 2026-12-13, which applies answer 7's console rule to the rest of
+// the console): new cases only. A customer of alpha owns Velexis bookings whose records are stored as the record step
+// stores them (the supplier's record, primary, copied into `bookings.record_locator`, and, for some, an airline's) and
+// whose stored events name the supplier's record (`booking.created` and `booking.reconciled` as written before OBE-154,
+// `booking.reconcile_closed` as the review closure writes it; `customerBookingOf`). console.customers.get's recent
+// bookings answer no order id and the airline's main locator or `null`; the list's `recordLocator` and `q` match the
+// airline's records only, the supplier's never, and its cursor still pages; console.bookings.get answers the stored
+// events without the supplier's record, which the stored rows keep. The same rows on alpha's own connection answer as
+// before (the positive control). Proposed (lead), made after the owner's go for wave 85 and named in the wave's report,
+// where the owner may change it: `customerBookingOf`, its inline rows and events, and the cases' names.
 import { randomBytes, randomUUID } from "node:crypto";
 import type { OtaOperationId } from "@velexis/api-types/operations";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
@@ -390,6 +402,149 @@ async function bookingOf(pricedOfferId: string, offerId: string): Promise<Bookin
   return { id, orderId, callId };
 }
 
+/** A customer account of alpha (FIX-W85-CONSOLE): the owner of the bookings `customerBookingOf` writes. */
+async function insertCustomer(): Promise<string> {
+  const id = newId("cus");
+  await tenantTx(tenantDb, "tenant_alpha", async (trx) => {
+    await trx
+      .insertInto("customers")
+      .values({
+        id,
+        email: `customer-${randomBytes(4).toString("hex")}@example.com`,
+        first_name: "Testa",
+        last_name: "Sample",
+      })
+      .execute();
+  });
+  return id;
+}
+
+/** A key of alpha that may read its customers too (console.customers.get), issued once (FIX-W85-CONSOLE). */
+let customersKey: string | undefined;
+async function customersHeaders(): Promise<Record<string, string>> {
+  customersKey ??= await issueKey(["console:automation", "bookings:read", "customers:read"]);
+  return { "X-Api-Key": customersKey, "X-Velexis-Scope": "console" };
+}
+
+/** An airline's record locator that no supplier record (hexadecimal, `bookingOf`) can be: `prefix` and four more. */
+const airlineRecordOf = (prefix: string): string =>
+  `${prefix}${randomBytes(2).toString("hex").toUpperCase()}`;
+
+/** What `customerBookingOf` stored besides `bookingOf`'s rows. */
+interface CustomerBookingOf extends BookingOf {
+  readonly reference: string;
+  /** `bookings.record_locator`: the supplier's record. */
+  readonly supplierRecord: string;
+  readonly airlineRecord: string | null;
+}
+
+/**
+ * FIX-W85-CONSOLE: `bookingOf`'s booking owned by `customerId`, its records stored as the record step stores them (the
+ * supplier's record, primary, the one `bookings.record_locator` holds; an airline's, not primary, when `airlineRecord`
+ * is given), and the stored events that name the supplier's record: `booking.created` and `booking.reconciled` as the
+ * record step and the reconciliation wrote them before OBE-154, `booking.reconcile_closed` as the review closure writes
+ * it (review-closure.service.ts `closureEventOf`).
+ */
+async function customerBookingOf(
+  pricedOfferId: string,
+  offerId: string,
+  customerId: string,
+  airlineRecord: string | null,
+): Promise<CustomerBookingOf> {
+  const booking = await bookingOf(pricedOfferId, offerId);
+  return await tenantTx(tenantDb, "tenant_alpha", async (trx) => {
+    const row = await trx
+      .updateTable("bookings")
+      .set({ customer_id: customerId, origin_system_code: "GDS" })
+      .where("id", "=", booking.id)
+      .returning(["reference", "record_locator"])
+      .executeTakeFirstOrThrow();
+    const supplierRecord = row.record_locator ?? "";
+    await trx
+      .insertInto("booking_associated_records")
+      .values([
+        {
+          id: newId("bar"),
+          booking_id: booking.id,
+          reference: supplierRecord,
+          origin_system_code: "GDS",
+          is_primary: true,
+        },
+        ...(airlineRecord === null
+          ? []
+          : [
+              {
+                id: newId("bar"),
+                booking_id: booking.id,
+                reference: airlineRecord,
+                origin_system_code: "IB",
+                is_primary: false,
+              },
+            ]),
+      ])
+      .execute();
+    const event = (type: string, summary: string, data: Json) => ({
+      id: newId("evt"),
+      booking_id: booking.id,
+      type,
+      actor_type: "system",
+      actor_id: null,
+      summary,
+      data: JSON.stringify(data),
+      visible_to_customer: type === "booking.created",
+    });
+    await trx
+      .insertInto("booking_events")
+      .values([
+        event(
+          "booking.created",
+          `Booking ${row.reference} confirmed by the airline (record locator ${supplierRecord}).`,
+          { recordLocator: supplierRecord, issueRequested: false },
+        ),
+        event(
+          "booking.reconciled",
+          `The order of booking ${row.reference} was found at the airline after a timeout and recorded.`,
+          { outcome: "found", attempt: 1, recordLocator: supplierRecord },
+        ),
+        event(
+          "booking.reconcile_closed",
+          `Reconciliation review closed by the travel agency: the order of booking ${row.reference} was found ` +
+            `(record locator ${supplierRecord}) and recorded.`,
+          { outcome: "order_found", recordLocator: supplierRecord },
+        ),
+      ])
+      .execute();
+    return { ...booking, reference: row.reference, supplierRecord, airlineRecord };
+  });
+}
+
+/** The stored summary and data of a booking's events of `types` (FIX-W85-CONSOLE: never rewritten). */
+async function storedEventsOf(bookingId: string, types: readonly string[]) {
+  return await tenantTx(tenantDb, "tenant_alpha", (trx) =>
+    trx
+      .selectFrom("booking_events")
+      .select(["type", "summary", "data"])
+      .where("booking_id", "=", bookingId)
+      .where("type", "in", [...types])
+      .execute(),
+  );
+}
+
+/** The ids console.bookings.list answers for `query`, with its count and cursor (FIX-W85-CONSOLE). */
+async function listed(query: string) {
+  const res = await request(api.server).get(`/v1/console/bookings?${query}`).set(consoleHeaders());
+  expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+  expectResponseToMatch("consoleListBookings", res);
+  return {
+    ids: (res.body.data as Json[]).map((entry) => entry["id"]),
+    totalCount: res.body.totalCount as number | null,
+    nextCursor: (res.body.page as { nextCursor: string | null }).nextCursor,
+  };
+}
+
+/** The stored events of FIX-W85-CONSOLE's rows. */
+const STORED_TYPES = ["booking.created", "booking.reconciled", "booking.reconcile_closed"] as const;
+
 /** The console answers of a booking: the list (the booking's row), the booking with its fare rules, and its retrieve. */
 async function consoleBookingAnswers(booking: BookingOf) {
   const list = await request(api.server).get("/v1/console/bookings?limit=50").set(consoleHeaders());
@@ -628,6 +783,125 @@ describe("a source Velexis supplies: the console's booking answers [OBE-152]", (
   });
 });
 
+describe("a source Velexis supplies: a customer's recent bookings, the list's filters and the stored events [FIX-W85-CONSOLE]", () => {
+  let customerId: string;
+  let prefix: string;
+  let withAirline: CustomerBookingOf;
+  let withoutAirline: CustomerBookingOf;
+  let alsoAirline: CustomerBookingOf;
+
+  beforeAll(async () => {
+    const { offerId } = await consoleSearch();
+    const priced = await consolePrice(offerId);
+    customerId = await insertCustomer();
+    // Two airline records that share a prefix no supplier record (hexadecimal) has: the free text pages over both.
+    prefix = `QZ${randomBytes(1).toString("hex").toUpperCase()}`;
+    withAirline = await customerBookingOf(
+      priced.body.id as string,
+      offerId,
+      customerId,
+      airlineRecordOf(prefix),
+    );
+    withoutAirline = await customerBookingOf(priced.body.id as string, offerId, customerId, null);
+    alsoAirline = await customerBookingOf(
+      priced.body.id as string,
+      offerId,
+      customerId,
+      airlineRecordOf(prefix),
+    );
+  });
+
+  it("[FIX-W85-CONSOLE] console.customers.get's recent bookings answer no order id and the airline's record locator or null, never the supplier's", async () => {
+    const res = await request(api.server)
+      .get(`/v1/console/customers/${customerId}`)
+      .set(await customersHeaders());
+
+    expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+    expectResponseToMatch("consoleGetCustomer", res);
+    const recent = new Map(
+      (res.body.recentBookings as Json[]).map((entry) => [
+        entry["id"],
+        [entry["recordLocator"], entry["amadeusOrderId"], entry["supplyLabel"]],
+      ]),
+    );
+    expect(recent.get(withAirline.id)).toEqual([withAirline.airlineRecord, null, "Velexis"]);
+    expect(recent.get(withoutAirline.id)).toEqual([null, null, "Velexis"]);
+    expect(recent.get(alsoAirline.id)).toEqual([alsoAirline.airlineRecord, null, "Velexis"]);
+    const text = JSON.stringify(res.body);
+    for (const booking of [withAirline, withoutAirline, alsoAirline]) {
+      for (const word of [booking.supplierRecord, booking.orderId]) {
+        expect([word, text.includes(word)]).toEqual([word, false]);
+      }
+    }
+  });
+
+  it("[FIX-W85-CONSOLE] the list's filters find a Velexis booking by its airline record only, never by the supplier's, and page with their cursor", async () => {
+    // The supplier's record, or a prefix of it, never finds the booking.
+    expect(await listed(`recordLocator=${withAirline.supplierRecord}`)).toMatchObject({
+      ids: [],
+      totalCount: 0,
+    });
+    expect(await listed(`recordLocator=${withoutAirline.supplierRecord}`)).toMatchObject({
+      ids: [],
+      totalCount: 0,
+    });
+    for (const booking of [withAirline, withoutAirline]) {
+      for (const q of [booking.supplierRecord, booking.supplierRecord.slice(0, 3)]) {
+        expect([q, (await listed(`q=${q}&limit=100`)).ids.includes(booking.id)]).toEqual([q, false]);
+      }
+    }
+    // The airline's record does, exactly or by its prefix.
+    expect(await listed(`recordLocator=${withAirline.airlineRecord ?? ""}`)).toMatchObject({
+      ids: [withAirline.id],
+      totalCount: 1,
+    });
+    expect(await listed(`q=${withAirline.airlineRecord ?? ""}`)).toMatchObject({
+      ids: [withAirline.id],
+      totalCount: 1,
+    });
+    // The cursor of a filtered list pages over both bookings whose airline records share the prefix.
+    const first = await listed(`q=${prefix}&limit=1`);
+    expect(first).toMatchObject({ ids: [expect.any(String)], totalCount: 2 });
+    expect(first.nextCursor).not.toBeNull();
+    const second = await listed(`q=${prefix}&limit=1&cursor=${first.nextCursor ?? ""}`);
+    expect(second).toMatchObject({ ids: [expect.any(String)], totalCount: 2, nextCursor: null });
+    expect([...first.ids, ...second.ids].sort()).toEqual([withAirline.id, alsoAirline.id].sort());
+  });
+
+  it("[FIX-W85-CONSOLE] stored events that name the supplier's record answer without it in console.bookings.get; the stored rows keep it", async () => {
+    for (const booking of [withAirline, withoutAirline]) {
+      const res = await request(api.server).get(`/v1/console/bookings/${booking.id}`).set(consoleHeaders());
+      expect(res.status, JSON.stringify(res.body).slice(0, 300)).toBe(200);
+      expectResponseToMatch("consoleGetBooking", res);
+      const events = res.body.events as Json[];
+      const ofType = (type: string) => events.find((event) => event["type"] === type);
+      expect(ofType("booking.created")).toMatchObject({
+        summary: `Booking ${booking.reference} confirmed by the airline.`,
+        data: { recordLocator: null, issueRequested: false },
+      });
+      expect(ofType("booking.reconciled")).toMatchObject({
+        summary: `The order of booking ${booking.reference} was found at the airline after a timeout and recorded.`,
+        data: { outcome: "found", attempt: 1, recordLocator: null },
+      });
+      expect(ofType("booking.reconcile_closed")).toMatchObject({
+        summary: `Reconciliation review closed by the travel agency: the order of booking ${booking.reference} was found and recorded.`,
+        data: { outcome: "order_found", recordLocator: null },
+      });
+      expect(res.body.recordLocator).toBe(booking.airlineRecord);
+      expect(JSON.stringify(res.body)).not.toContain(booking.supplierRecord);
+      // Masked when answered, never rewritten.
+      const stored = await storedEventsOf(booking.id, STORED_TYPES);
+      expect(stored).toHaveLength(STORED_TYPES.length);
+      for (const row of stored) {
+        expect([row.type, JSON.stringify(row.data)]).toEqual([
+          row.type,
+          expect.stringContaining(booking.supplierRecord),
+        ]);
+      }
+    }
+  });
+});
+
 describe("an own source: the positive control [OBE-152 AC3]", () => {
   it("answers the console's shopping as before: the verbatim members, the diagnostics and the supplier's warnings", async () => {
     await onOwnConnection(async () => {
@@ -681,6 +955,52 @@ describe("an own source: the positive control [OBE-152 AC3]", () => {
       // The retrieve reaches the supplier, which does not know this inline order (404 with the supplier's error).
       expect(retrieved.status).not.toBe(409);
       expect(orderReads).toHaveLength(1);
+    });
+  });
+
+  it("[FIX-W85-CONSOLE] answers an own source's recent bookings, list filters and stored events as before", async () => {
+    await onOwnConnection(async () => {
+      const { offerId } = await consoleSearch();
+      const priced = await consolePrice(offerId);
+      const customerId = await insertCustomer();
+      const booking = await customerBookingOf(
+        priced.body.id as string,
+        offerId,
+        customerId,
+        airlineRecordOf("QY"),
+      );
+
+      const customer = await request(api.server)
+        .get(`/v1/console/customers/${customerId}`)
+        .set(await customersHeaders());
+      expect(customer.status, JSON.stringify(customer.body).slice(0, 300)).toBe(200);
+      expectResponseToMatch("consoleGetCustomer", customer);
+      expect(customer.body.recentBookings).toEqual([
+        expect.objectContaining({
+          id: booking.id,
+          recordLocator: booking.supplierRecord,
+          amadeusOrderId: booking.orderId,
+        }),
+      ]);
+      // The supplier's main record, its prefix and the airline's record find the booking as before.
+      expect(await listed(`recordLocator=${booking.supplierRecord}`)).toMatchObject({ ids: [booking.id] });
+      expect((await listed(`q=${booking.supplierRecord}&limit=100`)).ids).toContain(booking.id);
+      expect(await listed(`recordLocator=${booking.airlineRecord ?? ""}`)).toMatchObject({
+        ids: [booking.id],
+      });
+      // The stored events are answered verbatim.
+      const opened = await request(api.server)
+        .get(`/v1/console/bookings/${booking.id}`)
+        .set(consoleHeaders());
+      expect(opened.status, JSON.stringify(opened.body).slice(0, 300)).toBe(200);
+      const events = opened.body.events as Json[];
+      expect(events.find((event) => event["type"] === "booking.created")).toMatchObject({
+        summary: `Booking ${booking.reference} confirmed by the airline (record locator ${booking.supplierRecord}).`,
+        data: { recordLocator: booking.supplierRecord },
+      });
+      expect(events.find((event) => event["type"] === "booking.reconcile_closed")).toMatchObject({
+        data: { recordLocator: booking.supplierRecord },
+      });
     });
   });
 });

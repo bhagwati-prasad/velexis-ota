@@ -88,8 +88,7 @@ export interface BookingUpdatedInput extends UpdatedBooking {
   /**
    * The booking's source is one Velexis supplies (OBE-148's helper, asked before the caller's transaction;
    * bookings/record-locators.ts `velexisSourceById`): the e-mail's record locator is then the airline's or none.
-   * Left out: the OTA's own source (console.bookings.patch with `notifyCustomer`, whose service is outside OBE-154's
-   * files, leaves it out; the wave's report names that follow-up).
+   * Left out: the OTA's own source (console.bookings.patch with `notifyCustomer` passes it since FIX-W85-CONSOLE).
    */
   readonly velexisSource?: boolean | undefined;
 }

@@ -77,9 +77,26 @@
 // Velexis supplies. Proposed (lead); accepted with the owner's go for wave 80 on 2026-12-02 (ADR-0030 item 26): the
 // reason. The texts of this file name no supplier (OBE-151 step 2).
 //
+// 2026-12-13 (FIX-W85-CONSOLE; the owner's answer 2 of 2026-12-13, which applies answer 7's console rule to this file,
+// one of OBE-154's open console files, and answer 11, option (a), for the closure's prompt): `order_found` tells the
+// booking's source before Find order and the decision's transaction (record-locators.ts `velexisSourceById`, OBE-148's
+// helper; `ReviewBookingRow` carries no supply id) and passes it to `recordFoundOrder`, so for a source Velexis supplies
+// the record step writes the helper's main locator, the airline's or none (OBE-154's rule), into `booking.created`, the
+// traveller's `booking.confirmed` e-mail and, with tickets, the `booking.ticketed` e-mail. `booking.reconcile_closed`
+// (`closureEventOf`) and the staff action keep the found order's main record (`order.recordLocator`, for Amadeus the
+// supplier's, whatever locator staff gave): console scope hides it when answered (console-bookings.mapper.ts
+// `toConsoleEvent`), and no answer shows a staff action's before or after. For such a booking staff give the
+// airline's record locator (the reference the airline gave, which the console shows): the OTA admin's dialog, the
+// document's description of `recordLocator` and runbook §4.3 ask for it and name no queuing office; the request and
+// what it accepts and refuses do not change: Find order reads the order with the given locator at the booking's
+// source, as before. This file adds no refusal: a refusal of close-review for such a source is OBE-179's (a source
+// paid from a supplier balance) and OBE-198's (an open case "order unknown"). Proposed (lead), made after the owner's
+// go for wave 85 and named in the wave's report, where the owner may change it: where the source is told, the stored
+// event and staff action kept as they are, and the property.
+//
 // Log lines carry ids, codes and outcomes, never a name, a note or a body.
 import { InjectQueue } from "@nestjs/bullmq";
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { components } from "@velexis/api-types";
 import { AppError, isAppError, type FieldError, type OtaErrorCode } from "@velexis/errors";
@@ -112,6 +129,8 @@ import { addSafetyNet, PAYMENT_JOB, paymentJob, safetyNetJob } from "../payments
 import { PaymentsRepository } from "../payments/payments.repository";
 import { SupplyEngine } from "../supply/engine";
 import type { FindOrderCallResult, FindOrderContext, NeutralOrder } from "../supply/interface";
+import { velexisSourceById } from "../bookings/record-locators";
+import { PlatformCache } from "../tenancy/platform-cache";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { afterCommit, TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import type { ConsoleBooking } from "./console-bookings.mapper";
@@ -444,6 +463,12 @@ export class ReviewClosureService {
     this.baseDomain = config.get("STOREFRONT_BASE_DOMAIN", { infer: true });
   }
 
+  /**
+   * The registry reads of OBE-148's helper (FIX-W85-CONSOLE): whether the booking's source is one Velexis supplies. A
+   * property, not a constructor parameter, so the constructor stays as it is.
+   */
+  @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
   /** Closes the booking's review with what the staff found (see the file header); answers the booking. */
   async close(bookingId: string, ifMatch: string, body: ReviewClosureRequest): Promise<ConsoleBooking> {
     refuseClosureRequest(body);
@@ -456,8 +481,15 @@ export class ReviewClosureService {
         // nothing is asked of Amadeus first. Every booking checkout.complete hands to the review keeps its checkout.
         throw new Error("a booking in review without its checkout cannot record its order");
       }
+      // FIX-W85-CONSOLE: the booking's source, told before Find order and the decision's transaction.
+      const velexisSource = await velexisSourceById(
+        this.tx,
+        this.platform,
+        tenant.tenantId,
+        claim.booking.id,
+      );
       const read = await this.readOrder(tenant, claim, body.recordLocator ?? "");
-      await this.recordOrderFound(tenant, { ...claim, checkoutId }, body, read);
+      await this.recordOrderFound(tenant, { ...claim, checkoutId }, body, read, velexisSource);
     } else {
       await this.recordNotBooked(tenant, claim, body);
     }
@@ -543,12 +575,16 @@ export class ReviewClosureService {
     throw closureRefusalOf(answer, booking.reference);
   }
 
-  /** T2 of `order_found` (see the file header). */
+  /**
+   * T2 of `order_found` (see the file header). `velexisSource`: the booking's source is one Velexis supplies, told
+   * before (FIX-W85-CONSOLE), so the record step writes the helper's main locator.
+   */
   private async recordOrderFound(
     tenant: RequestTenant,
     claim: ReviewClaim & { readonly checkoutId: string },
     body: ReviewClosureRequest,
     read: ReadOrder,
+    velexisSource: boolean,
   ): Promise<void> {
     const { order } = read;
     const id = claim.booking.id;
@@ -589,6 +625,7 @@ export class ReviewClosureService {
           requestId: this.requestId(tenant),
           supplierRequestId: read.supplierRequestId,
           now,
+          velexisSource,
         });
         let action: ClosurePaymentAction = "none";
         if (decided.airline !== undefined) {

@@ -99,6 +99,17 @@
 // owner's go for wave 84 and named in the wave's report, where the owner may change it: the names `ConsoleBaseInput`
 // and `toConsoleBase`, the member `segments` of `ConsoleDetailsInput`, the neutral ids of the forms of payment and of
 // identification, and leaving out an id outside the order.
+//
+// Since FIX-W85-CONSOLE (the owner's answer 2 of 2026-12-13, which applies answer 7's console rule to the stored event
+// summaries): the timeline of a booking of a source Velexis supplies names no supplier record either. Rows stored
+// before OBE-154 (`booking.created`, `booking.reconciled`) and the review closure's `booking.reconcile_closed` hold the
+// booking's stored main record, which for such a source is the supplier's; they are hidden when answered, never
+// rewritten (`maskedRecordOf`, `toConsoleEvent`): the stored main record (`bookings.record_locator`), when it is not one
+// of the airline records the base answers, is the masked one; an event's `data.recordLocator` equal to it answers
+// `null`, and the text " (record locator X)" of its summary is left out. A staff note (`staff.note`, in `events` and in
+// `notes`) is the staff's own words and is answered verbatim; an OTA's own source answers every event as stored.
+// Proposed (lead), made after the owner's go for wave 85 and named in the wave's report, where the owner may change it:
+// the masking at read time, its rule and the names `maskedRecordOf` and `withoutRecordOf`.
 import { supplyMembersOf } from "../supply/registry/supply-label";
 import type { components } from "@velexis/api-types";
 import { redactPayload } from "@velexis/logger";
@@ -133,7 +144,7 @@ import type {
   ConsoleStaffActionRow,
   ConsoleSupplierRequestRow,
 } from "./console-bookings.repository";
-import { sortOf } from "./console-bookings.repository";
+import { sortOf, STAFF_NOTE_EVENT } from "./console-bookings.repository";
 import { hasSupplierOrder, type SupplierOrderColumns } from "../bookings/supplier-order";
 import { summaryLocatorOf, type StoredLocators } from "../bookings/record-locators";
 
@@ -607,20 +618,49 @@ export function eventActorOf(
 }
 
 /**
- * A booking event in console scope (its data through the shared redactor). For a booking of a source Velexis supplies
- * (`velexisSource`, OBE-152) the supplier is named "Supplier" and the call-log id is `null`.
+ * The record a stored event of a booking of a source Velexis supplies must not answer (FIX-W85-CONSOLE, see the file
+ * header): the booking's stored main record (`bookings.record_locator`) when it is not one of the airline records the
+ * answer lists (`visible`), else `null` (nothing to hide). A booking without a main record hides none.
  */
-export function toConsoleEvent(row: ConsoleEventRow, velexisSource = false): ConsoleBookingEvent {
+export function maskedRecordOf(
+  storedMain: string | null | undefined,
+  visible: readonly { readonly reference: string }[] | undefined,
+): string | null {
+  if (storedMain === null || storedMain === undefined || storedMain === "") {
+    return null;
+  }
+  return (visible ?? []).some((record) => record.reference === storedMain) ? null : storedMain;
+}
+
+/** `summary` without the text " (record locator `record`)" (FIX-W85-CONSOLE). */
+export function withoutRecordOf(summary: string, record: string): string {
+  return summary.split(` (record locator ${record})`).join("");
+}
+
+/**
+ * A booking event in console scope (its data through the shared redactor). For a booking of a source Velexis supplies
+ * (`velexisSource`, OBE-152) the supplier is named "Supplier" and the call-log id is `null`; since FIX-W85-CONSOLE the
+ * supplier's record a stored event names (`masked`, `maskedRecordOf`) is left out of its summary and its
+ * `data.recordLocator` answers `null`, a staff note excepted (see the file header).
+ */
+export function toConsoleEvent(
+  row: ConsoleEventRow,
+  velexisSource = false,
+  masked: string | null = null,
+): ConsoleBookingEvent {
+  const summary = row.summary ?? row.type;
+  const data = isRecord(row.data) ? (redactPayload(row.data) as JsonObject) : {};
+  const hide = velexisSource && masked !== null && row.type !== STAFF_NOTE_EVENT;
   return {
     id: row.id,
     type: row.type,
     actor: eventActorOf(row, velexisSource),
-    summary: row.summary ?? row.type,
+    summary: hide ? withoutRecordOf(summary, masked) : summary,
     statusFrom: row.statusFrom,
     statusTo: row.statusTo,
     visibleToCustomer: row.visibleToCustomer,
     supplierRequestId: velexisSource ? null : row.supplierRequestId,
-    data: isRecord(row.data) ? (redactPayload(row.data) as JsonObject) : {},
+    data: hide && data["recordLocator"] === masked ? { ...data, recordLocator: null } : data,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -1047,6 +1087,8 @@ export function toConsoleBooking(base: Booking, input: ConsoleDetailsInput): Con
     (entry) => toConsoleFormOfPayment(entry) ?? [],
   );
   const formOfIdentifications = maskedIdentifications(details.formOfIdentifications);
+  // FIX-W85-CONSOLE: the supplier's record the stored events of a Velexis source name, left out when answered.
+  const masked = velexis ? maskedRecordOf(booking.recordLocator, base.recordLocators) : null;
   return {
     ...base,
     ...(velexis ? withoutVerbatimOrderOf(base) : {}),
@@ -1080,7 +1122,7 @@ export function toConsoleBooking(base: Booking, input: ConsoleDetailsInput): Con
       : formOfIdentifications) as ConsoleBooking["formOfIdentifications"],
     issueRequested: booking.issueRequested,
     notes: input.notes.map((row) => toConsoleNote(row, booking.id)),
-    events: input.events.map((row) => toConsoleEvent(row, velexis)),
+    events: input.events.map((row) => toConsoleEvent(row, velexis, masked)),
     recentSupplierRequests: velexis ? [] : input.supplierRequests.map(toConsoleSupplierRequest),
     recentStaffActions: input.staffActions.map(toConsoleStaffAction),
     consoleActions: input.consoleActions,

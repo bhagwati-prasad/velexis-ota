@@ -508,8 +508,8 @@ retrieve's reason, message and place, resync leaving out the warnings and the in
 (lead), made after the owner's go for wave 83 and named in the wave's report, where the owner may change it.
 2026-12-10: accepted with the owner's go for wave 84. Open points, named in the wave's report: the console's record
 locators and offer ids were unchanged (FIX-W84-CONSOLE below settles them; OBE-154's three other console files stay
-open); `console.customers.get` (`recentBookings`, one of those files) still answers a Velexis booking's
-`amadeusOrderId`; `FareRuleSet.raw` (the verbatim fare rules text) is still answered in both scopes (OBE-158's walk and
+open); `console.customers.get` (`recentBookings`, one of those files) answered a Velexis booking's
+`amadeusOrderId` until FIX-W85-CONSOLE (2026-12-13, below); `FareRuleSet.raw` (the verbatim fare rules text) is still answered in both scopes (OBE-158's walk and
 X-063's journey found no supplier word in it, with the stub's data only; it stays open); dropping a refresh's warnings
 in `console.bookings.get` has no test that reaches it.
 
@@ -525,18 +525,44 @@ numbered the same way (`toConsoleBooking` with the booking's segments; an id out
 main locator or `null` (`summaryLocatorOf`). The booking that patch, issue, cancel, resync and the review closure answer
 is `console.bookings.get`'s, so it follows with no change in their files. This settles "whether the console answers
 OBE-217's neutral offer id": yes. An OTA's own source answers as before. `console.customers.get`'s recent bookings and
-OBE-154's three other console files stay open. The OTA admin's **Sync from the supplier** shows for every
+OBE-154's three other console files stayed open (FIX-W85-CONSOLE closed them, below). The OTA admin's **Sync from the supplier** shows for every
 Velexis-supplied booking that is not cancelled or pending, with or without a record locator (the owner's answer 10 of
 2026-12-11, which replaced wave 83's "Velexis label plus a record locator"; the OTA admin's booking page), and the
 reconciliation review's end-to-end spec checks "Record locator None yet" in place of the supplier's locator (the
 owner's answer 11 of 2026-12-12). The names `ConsoleBaseInput` and `toConsoleBase`, the member
 `segments` of `ConsoleDetailsInput`, the neutral ids of the forms of payment and of identification, and leaving out an
 id outside the order are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where
-the owner may change it. Open points, named in the wave's report: the stored events keep their summaries and data as
-written (a found order's `booking.created` names the supplier's record locator, `booking.reconcile_closed` keeps it in
-`data.recordLocator`; OBE-154 chose no filter at read time, and the walk's word list holds no record locator); the
-list's filters `recordLocator` and `q` still match the supplier's record; the review closure asks staff for the
-supplier's record locator, which the console no longer shows (`review-closure.service.ts`, one of OBE-154's open files).
+the owner may change it. Open points, named in the wave's report (all settled by FIX-W85-CONSOLE, below): the stored
+events kept their summaries and data as written (a found order's `booking.created` named the supplier's record locator,
+`booking.reconcile_closed` kept it in `data.recordLocator`; OBE-154 chose no filter at read time, and the walk's word
+list holds no record locator); the list's filters `recordLocator` and `q` matched the supplier's record; the review
+closure asked staff for the supplier's record locator, which the console no longer shows (`review-closure.service.ts`,
+one of OBE-154's open files).
+
+2026-12-13 (FIX-W85-CONSOLE, the owner's answer 2 of 2026-12-13, which applies answer 7's console rule to the rest of
+the console, and answer 11, option (a), for the review closure's prompt): for a booking of a source Velexis supplies,
+`console.customers.get`'s recent bookings answer as `console.bookings.list` does (the airline's main locator or `null`,
+no `amadeusOrderId`; `repo:ota/backend/src/console/customers.service.ts` answers a draft finished after the
+transaction). The stored events are answered without the supplier's record, at read time: the stored main record, when
+the base lists it as no airline record, is left out of a summary's " (record locator X)" and a `data.recordLocator`
+that names it is `null` (`maskedRecordOf` and `toConsoleEvent` in `repo:ota/backend/src/console/console-bookings.mapper.ts`);
+no row is rewritten, and a staff note is answered as written. The list's `recordLocator` and `q` match such a booking by
+an airline's record only: the service reads the candidate sources first in a short transaction of their own, tells them
+after it, and passes the Velexis ones to the list and the count (`locatorSources`, `recordKindOf` in SQL;
+`repo:ota/backend/src/console/console-bookings.repository.ts`); the cursor's fingerprint is unchanged. The traveller's
+e-mails that `console.bookings.patch` with `notifyCustomer` and `console.bookings.issue` queue, and those of the review
+closure's `order_found` (with its `booking.created`), name the helper's main locator: the source is told outside any
+transaction, after T1, after the claim or before Find order
+(`repo:ota/backend/src/console/console-booking-actions.service.ts`,
+`repo:ota/backend/src/console/review-closure.service.ts`). The closure's `booking.reconcile_closed` and staff action
+keep the found order's main record, for Amadeus the supplier's whatever locator staff gave (hidden when answered). For
+such a booking the OTA admin's "Close the review" dialog, the page's review banner and two of the dialog's refusals ask
+for the airline's booking code and send the staff to Velexis support, naming no queuing office; what the API accepts and
+refuses is unchanged and no refusal is added (OBE-179 and OBE-198 own those). OBE-158's walk covers the customers area.
+The Amadeus stub finds an order by its own record locator only, so a closure by an airline's code is not proven on the
+stub. The masking rule, the stored closure event left as written, the candidates' pre-read, where each source is told
+and the texts of option (a) are Proposed (lead), made after the owner's go for wave 85 and named in the wave's report,
+where the owner may change it.
 
 Since OBE-185 (2026-12-12; ADR-0030 item 17 and Annex A rule 3.4) the extras have a neutral list: every catalogue
 (`flights.getAncillaries` and a priced offer's `ancillaryCatalogue`) also answers each option in `extras`
@@ -908,15 +934,17 @@ meets a known leak stops and reports: this one stopped on the first point (leak 
 followed. It met none of the other known leaks: `FareRuleSet.raw` (`getPricedOfferFareRules`) holds no supplier word
 with the stub's data, the card-fee events carry `supplier_quote` since OBE-219, no console operation refused a Velexis
 booking with `no_amadeus_order` (the Velexis Amadeus source declares the capabilities, so patch, issue, cancel and
-resync succeed and only the retrieve is refused, with `not_supported`), and `console.customers.get` is not in a walked
-area. The net amounts in the cost-price members until
+resync succeed and only the retrieve is refused, with `not_supported`), and `console.customers.get` was not in a walked
+area (it is since FIX-W85-CONSOLE, 2026-12-13). The net amounts in the cost-price members until
 OBE-192 (step 2) are accepted with the owner's go for wave 84 on 2026-12-10. The set-up, the callers and the lists are Proposed (lead), made after the owner's go for wave
 84 and named in the wave's report, where the owner may change it; so are the areas by tag with `console.payments.get`
 added, the expected refusals and provoked answers, the net amounts compared (the stored net totals, the card fee left
 out), the offer-id comparison (`offerIdLeaksOf`), the test tenant's 10 % markup and `manual_review` policy, the names
 `consoleScopeLeaks`, `ConsoleLeakReason`, `ConsoleScopeOptions` and `ConsoleLeak`, and the allowance's form (matched on
 operation, status, error code, JSON pointer and exact value). Open points, named in the wave's report:
-`console.customers.get`'s recent bookings are not walked, and OBE-154's three other console files stay open;
+`console.customers.get`'s recent bookings were not walked and OBE-154's three other console files stayed open, until
+FIX-W85-CONSOLE (2026-12-13, the owner's answer 2) added "Console customers" to the walked areas, with no allowance, and
+closed those files;
 `FareRuleSet.raw` for a Velexis source is shown absent with the stub's data only; `offerIdLeaksOf` sees a stored id only
 where it differs from its neutral position (the walk books the stub's offer `"2"`, so it catches the leak today);
 `golden-booking`'s known "[OBE-124 AC3]" flake failed once at OBE-158's merge (a run's random credential reported as
@@ -969,8 +997,8 @@ the route.
 | Which source sells and which serves (the supplier's switch, the OTA's switch and status, the stop, the current supply id; `424 SUPPLIER_NOT_CONFIGURED` at the client's call, OBE-146), and which host a source may call | `repo:ota/backend/src/supply/registry/supply-source-resolver.ts`, `repo:ota/backend/src/tenancy/platform-read.types.ts` (`supplyRefusal`), `repo:ota/backend/src/tenancy/platform-cache.ts`, `repo:ota/backend/src/supply/adapters/amadeus/connection-resolver.ts`, `repo:ota/backend/src/supply/registry/supply-host-guard.ts` |
 | The supply id of an offer, a priced offer or a booking, and its console label (`supplyId`, `supplyLabel`, OBE-148) | `repo:ota/backend/src/supply/registry/supply-label.ts`, `repo:ota/backend/src/supply/registry/supply-label.interceptor.ts`, `repo:ota/backend/src/shopping/offers.mapper.ts`, `repo:ota/backend/src/console/console-bookings.mapper.ts`, `repo:ota/backend/test/integration/supply/supply-id-surface.int.test.ts` |
 | What a customer answer of a source Velexis supplies leaves out (no `amadeus` member, the extras options' included since OBE-185, no supplier warning, the search echo `null` in both scopes; OBE-150), asked of OBE-148's helper after the tenant transaction | `repo:ota/backend/src/shopping/velexis-supply.ts`, `repo:ota/backend/src/shopping/offers.mapper.ts`, `repo:ota/backend/src/shopping/priced-offers.mapper.ts`, `repo:ota/backend/src/bookings/bookings.mapper.ts`, `repo:ota/backend/test/integration/supply/customer-scope-velexis.int.test.ts` |
-| Which record locators a booking answer shows and its main locator (OBE-154): each record's `kind` (`supplier` for the record copied into `bookings.record_locator`, `airline` for every other), a Velexis source's airline records only (the first `primary`), the main locator of the customer answers, e-mails, staff alerts, PDFs and new events, the storefront's choice by `kind` with the `1A` fall-back; since FIX-W84-CONSOLE (2026-12-11) the console's booking answers too (`toConsoleBase`, `summaryLocatorOf`), but not a customer's recent bookings | `repo:ota/backend/src/bookings/record-locators.ts`, `repo:ota/backend/src/bookings/bookings.mapper.ts`, `repo:ota/backend/src/bookings/guest-access.service.ts`, `repo:ota/backend/src/documents/documents.repository.ts`, `repo:ota/frontend/src/pages/confirmation.js`, `repo:ota/frontend/src/pages/booking.js`, `repo:ota/backend/test/integration/bookings/complete-stripe.int.test.ts` |
-| What a console answer of a source Velexis supplies leaves out (OBE-152, ADR-0030 item 17 and Annex A rule 3.2): no `amadeus` member (the extras options' included since OBE-185), no supplier warning, no search `diagnostics`; a booking's `amadeusOrderId`, offices, call-log ids, `automatedProcess`, recent calls and wrapped order; the actor `Supplier`; the retrieve refused `409` `not_supported`; `netPrice` the OTA's cost price. Since FIX-W84-CONSOLE (2026-12-11, the owner's answer 7) the airline records only, the airline's main locator or `null` and OBE-217's neutral offer ids in every console booking answer (`toConsoleBase`); a customer's recent bookings and OBE-154's three other console files stay open | `repo:ota/backend/src/console/console-bookings.mapper.ts`, `repo:ota/backend/src/console/console-bookings.service.ts`, `repo:ota/backend/src/console/console-booking-actions.service.ts`, `repo:ota/backend/src/shopping/offers.mapper.ts`, `repo:ota/backend/src/shopping/priced-offers.mapper.ts`, `repo:ota/backend/src/shopping/searches.service.ts`, `repo:ota/backend/test/integration/supply/console-scope-velexis.int.test.ts` |
+| Which record locators a booking answer shows and its main locator (OBE-154): each record's `kind` (`supplier` for the record copied into `bookings.record_locator`, `airline` for every other), a Velexis source's airline records only (the first `primary`), the main locator of the customer answers, e-mails, staff alerts, PDFs and new events, the storefront's choice by `kind` with the `1A` fall-back; since FIX-W84-CONSOLE (2026-12-11) the console's booking answers too (`toConsoleBase`, `summaryLocatorOf`), and since FIX-W85-CONSOLE (2026-12-13) a customer's recent bookings, the stored events (masked when answered), the list's `recordLocator` and `q` (airline records only) and the console actions' e-mails | `repo:ota/backend/src/bookings/record-locators.ts`, `repo:ota/backend/src/bookings/bookings.mapper.ts`, `repo:ota/backend/src/bookings/guest-access.service.ts`, `repo:ota/backend/src/documents/documents.repository.ts`, `repo:ota/frontend/src/pages/confirmation.js`, `repo:ota/frontend/src/pages/booking.js`, `repo:ota/backend/test/integration/bookings/complete-stripe.int.test.ts` |
+| What a console answer of a source Velexis supplies leaves out (OBE-152, ADR-0030 item 17 and Annex A rule 3.2): no `amadeus` member (the extras options' included since OBE-185), no supplier warning, no search `diagnostics`; a booking's `amadeusOrderId`, offices, call-log ids, `automatedProcess`, recent calls and wrapped order; the actor `Supplier`; the retrieve refused `409` `not_supported`; `netPrice` the OTA's cost price. Since FIX-W84-CONSOLE (2026-12-11, the owner's answer 7) the airline records only, the airline's main locator or `null` and OBE-217's neutral offer ids in every console booking answer (`toConsoleBase`); since FIX-W85-CONSOLE (2026-12-13, the owner's answer 2) a customer's recent bookings, the stored events and the list's filters too, and OBE-154's three other console files are closed | `repo:ota/backend/src/console/console-bookings.mapper.ts`, `repo:ota/backend/src/console/console-bookings.service.ts`, `repo:ota/backend/src/console/console-booking-actions.service.ts`, `repo:ota/backend/src/shopping/offers.mapper.ts`, `repo:ota/backend/src/shopping/priced-offers.mapper.ts`, `repo:ota/backend/src/shopping/searches.service.ts`, `repo:ota/backend/test/integration/supply/console-scope-velexis.int.test.ts` |
 | A Velexis source's offer ids in customer answers, and in console answers since FIX-W84-CONSOLE (OBE-217, ADR-0030 Annex A rule 3.5): `BookingSegment.flightOfferId`, the airline records' and the fare rules' (the cancellation quote's conditions included) answer the offer's position in the order, numbered as the booking's segments name the offers (`orderOfferIdsOf`), `null` for a record of an offer outside the order; the stored `booking_segments.amadeus_flight_offer_id` and its readers are unchanged; an own source answers the stored id, and the console answered it too until FIX-W84-CONSOLE (2026-12-11), since which it answers the neutral id for a Velexis source (the owner's answer 7 of 2026-12-11). Rule 3.5 is accepted with the owner's go for wave 82 (2026-12-08); the names (`OrderOfferIds`, `orderOfferIdsOf`) and the words are Proposed (lead), made after the owner's go for wave 82 and named in the wave's report, where the owner may change it (2026-12-09: accepted with the owner's go for wave 83); option (b), a contract change, stays the owner's, and whether the console answers the neutral id too was settled by answer 7: yes. On the stub a Velexis Amadeus booking answered the stored `"2"` before OBE-217 and its position `"1"` since. `BookingSegment.id` and `BookingFareRule.segmentIds` are not neutralised (the adapter's numbering inside the order), so OBE-161 numbers PKFare's segments the same way | `repo:ota/backend/src/bookings/order-recorder.ts`, `repo:ota/backend/src/bookings/record-locators.ts`, `repo:ota/backend/src/bookings/bookings.mapper.ts`, `repo:ota/backend/src/bookings/cancellation.service.ts`, `repo:ota/backend/src/console/console-bookings.mapper.ts`, `repo:ota/backend/test/integration/supply/velexis-offer-ids.int.test.ts` |
 | What every adapter must prove (the adapter conformance suite, part 1, OBE-122, and part 2, OBE-140) | `repo:ota/backend/test/supply/conformance/part-1.ts`, `repo:ota/backend/test/supply/conformance/part-2.ts`, `repo:ota/backend/test/supply/conformance/harness.ts`, `repo:ota/backend/test/supply/conformance/broken-fakes.ts`, `repo:ota/backend/test/integration/supply/conformance-amadeus.int.test.ts`, `repo:ota/backend/test/integration/supply/conformance-fake.int.test.ts` |
 | What each hook may do on each action, routing by row, a failing hook (`supply.hook_failed`) | `repo:ota/backend/src/supply/engine/actions.ts`, `repo:ota/backend/src/supply/engine/checks.ts`, `repo:ota/backend/src/supply/engine/supply-engine.ts` |

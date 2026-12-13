@@ -50,6 +50,11 @@
 // three values contract identifiers, not leaks: `ALLOWED_IDENTIFIERS` allows exactly these three at exactly their places
 // (the session's `/permissions/N`, the PNR tools' `/error/details/feature`), and any other supplier word still fails.
 //
+// 2026-12-13 (FIX-W85-CONSOLE, the owner's answer 2 of 2026-12-13, which applies answer 7's console rule to a customer's
+// recent bookings): the walk covers the customers area too (`"Console customers"` in `WALKED_TAGS`): each caller lists
+// the customers and opens its booking's customer (`console.customers.get`, whose `recentBookings` answered the
+// supplier's order id and record locator of a Velexis booking until this fix). No allowance is added for it.
+//
 // Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change it:
 // the offer-id comparison, the 10 % markup that keeps selling amounts apart from the net, the `manual_review` ticketing
 // policy that lets the staff's issuance succeed, the two callers and their bookings, the areas by tag with
@@ -120,7 +125,10 @@ const SETUP_TIMEOUT_MS = Math.max(OPENAPI_SETUP_TIMEOUT_MS, 90_000);
  */
 const JOURNEYS_TIMEOUT_MS = 240_000;
 
-/** The tags of the OTA document's areas this walk covers: session, shopping, bookings and supplier log. */
+/**
+ * The tags of the OTA document's areas this walk covers: session, shopping, bookings and supplier log, and since
+ * FIX-W85-CONSOLE the customers (a customer's recent bookings).
+ */
 const WALKED_TAGS: ReadonlySet<string> = new Set([
   "Console auth",
   "Flight search",
@@ -129,6 +137,7 @@ const WALKED_TAGS: ReadonlySet<string> = new Set([
   "Flight pricing",
   "Console bookings",
   "Console supplier log",
+  "Console customers",
 ]);
 
 /** The console operations of those areas: every operation a console-scope caller may call there. */
@@ -830,7 +839,10 @@ async function shop(caller: ConsoleCaller): Promise<{ offerId: string }> {
   return { offerId };
 }
 
-/** The booking page's reads, the bookings area's other reads and the supplier log, as `caller`. */
+/**
+ * The booking page's reads, the bookings area's other reads, the customers (FIX-W85-CONSOLE) and the supplier log, as
+ * `caller`.
+ */
 async function bookingReads(caller: ConsoleCaller, booked: Booked): Promise<void> {
   const booking = `/v1/console/bookings/${booked.bookingId}`;
   await caller.call("consoleListBookings", "get", "/v1/console/bookings?limit=50");
@@ -855,6 +867,14 @@ async function bookingReads(caller: ConsoleCaller, booked: Booked): Promise<void
     reference: String(locator),
   });
   await caller.call("consoleListOpenCases", "get", "/v1/console/open-cases");
+  // FIX-W85-CONSOLE: the customers area, the booking's customer with its recent bookings.
+  await caller.call("consoleListCustomers", "get", "/v1/console/customers?limit=50");
+  const customerId = (opened.body as { customer?: { id?: unknown } | null }).customer?.id;
+  await caller.call(
+    "consoleGetCustomer",
+    "get",
+    `/v1/console/customers/${required(opened, "consoleGetBooking", customerId)}`,
+  );
   await caller.call("consoleListSupplierRequests", "get", "/v1/console/supplier-requests?limit=50");
   await caller.call(
     "consoleListSupplierRequests",

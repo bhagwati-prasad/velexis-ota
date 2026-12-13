@@ -393,6 +393,8 @@ test("closes the second booking with its order found: a record locator without i
 
   await page.getByRole("link", { name: "Timeline and notes" }).click();
   await expect(page.locator('[data-event-type="booking.reconcile_closed"]')).toHaveCount(1);
+  // FIX-W85-CONSOLE (the owner's answer 2 of 2026-12-13): the timeline's events name no supplier record either.
+  await expect(page.getByRole("main")).not.toContainText(foundOrder.recordLocator);
   await expectAdminPage(page, "Booking");
 
   const after = await closureRecords(found);

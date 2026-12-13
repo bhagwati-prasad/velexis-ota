@@ -57,6 +57,18 @@
 // rules with the source and the booking's segments). The booking that console.bookings.patch, issue, cancel, resync and
 // closeReview answer is `get`'s (console-booking-actions.service.ts, review-closure.service.ts), so it follows too.
 //
+// Since FIX-W85-CONSOLE (the owner's answer 2 of 2026-12-13, which applies answer 7's rule to the list's search
+// filters): with `recordLocator` or `q`, `list` first reads the distinct sources (supplier and supply id) of the
+// environment's bookings whose record locator part of the filter could match, in a short transaction of its own
+// (console-bookings.repository.ts `locatorSources`), tells them with OBE-148's helper after it (shopping/velexis-supply.ts
+// `velexisSupplyOf`, never inside a transaction), and passes the sources Velexis supplies to the list and the count, so
+// a booking of such a source is found by an airline's record only, never by the supplier's; an OTA's own source is
+// found as before. The sources travel as a parameter of their own, not as a filter, so the cursor's fingerprint and
+// every cursor written before stay the same. Without either filter nothing more is read. The stored events `get`
+// answers hide the supplier's record too (console-bookings.mapper.ts `toConsoleEvent`). Proposed (lead), made after the
+// owner's go for wave 85 and named in the wave's report, where the owner may change it: the read of the candidate
+// sources, where it sits and the parameter.
+//
 // Neither read is audited (the document: "Read-only; not audited per call", "Viewing is not audited"): their handlers
 // do not opt in with `@AuditedRead`, so the console audit interceptor writes a row only for a refused or failed call
 // (OADR-0011 point 8 as decided on 2026-10-21; console/staff-actions.writer.ts).
@@ -88,10 +100,10 @@ import { PaymentsRepository } from "../payments/payments.repository";
 import { toPayment } from "../payments/payments.service";
 import type { ServicingCapability, SupplierCapabilities } from "../supply/interface";
 import { SupplyRegistry, UnknownSupplierError } from "../supply/registry/supply-registry";
-import { finishDraft, type SupplyDraft } from "../shopping/velexis-supply";
+import { finishDraft, velexisSupplyOf, type SupplyDraft } from "../shopping/velexis-supply";
 import { CallerContext } from "../tenancy/caller-resolver";
 import { PlatformCache } from "../tenancy/platform-cache";
-import { TenantContext } from "../tenancy/tenant-context";
+import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
 import {
   bookingSyncStatusOf,
@@ -121,6 +133,7 @@ import {
   TOTAL_COUNT_LIMIT,
   type ConsoleBookingFilters,
   type ConsoleBookingSort,
+  type LocatorSource,
 } from "./console-bookings.repository";
 import { supplierOrderColumnsOf } from "../bookings/supplier-order";
 import { storedLocatorsOf } from "../bookings/record-locators";
@@ -219,17 +232,23 @@ export class ConsoleBookingsService {
     const after =
       query.cursor === undefined ? undefined : decodeConsoleCursor(query.cursor, fingerprint, sort);
     const now = this.clock.now();
+    // FIX-W85-CONSOLE: the sources whose bookings the record locator filters match by an airline's record only.
+    const velexis = await this.velexisLocatorSourcesOf(tenant, filters);
     const draft = await this.tx.run(async (trx): Promise<SupplyDraft<ConsoleBookingPage>> => {
-      const rows = await this.repository.list(trx, {
-        ...filters,
-        environment: tenant.environment,
-        sort,
-        after,
-        limit: limit + 1,
-      });
+      const rows = await this.repository.list(
+        trx,
+        {
+          ...filters,
+          environment: tenant.environment,
+          sort,
+          after,
+          limit: limit + 1,
+        },
+        velexis,
+      );
       const page = rows.slice(0, limit);
       const last = page.at(-1);
-      const count = await this.repository.count(trx, tenant.environment, filters);
+      const count = await this.repository.count(trx, tenant.environment, filters, velexis);
       const units = await this.minorUnitsOf(
         trx,
         page.map((row) => row.currency),
@@ -267,6 +286,28 @@ export class ConsoleBookingsService {
     });
     // OBE-152: the rows' sources, told by OBE-148's helper after the transaction.
     return await finishDraft(this.platform, tenant, draft);
+  }
+
+  /**
+   * The sources Velexis supplies among the bookings whose record locator part of `recordLocator` or `q` could match
+   * (FIX-W85-CONSOLE, see the file header): the candidates read in a short transaction of their own, then told by
+   * OBE-148's helper after it. Without either filter nothing is read and there is none.
+   */
+  private async velexisLocatorSourcesOf(
+    tenant: RequestTenant,
+    filters: ConsoleBookingFilters,
+  ): Promise<readonly LocatorSource[]> {
+    if (filters.recordLocator === undefined && filters.q === undefined) {
+      return [];
+    }
+    const candidates = await this.tx.run((trx) =>
+      this.repository.locatorSources(trx, tenant.environment, filters),
+    );
+    if (candidates.length === 0) {
+      return [];
+    }
+    const supply = await velexisSupplyOf(this.platform, tenant, candidates);
+    return candidates.filter((source) => supply.isVelexis(source));
   }
 
   // ---- console.bookings.get ----------------------------------------------------------------------------------------

@@ -1445,6 +1445,54 @@ describe("/bookings/[bookingId]", () => {
     expect(attention.textContent).toContain("The order was not found in the booking queue by the deadline.");
   });
 
+  // FIX-W85-CONSOLE (the owner's answer 11 of 2026-12-13, option (a)): a Velexis-supplied booking's review banner sends
+  // the staff to Velexis support with the airline's booking code, never to the queuing office; an own source's keeps it.
+  it("[FIX-W85-CONSOLE] the review banner of a Velexis-supplied booking names no queuing office", async () => {
+    const review = {
+      id: "evt_01JA6C3D5F7H9K1M3P5R7T9V1Y",
+      type: "booking.reconcile_manual_review",
+      actor: { type: "system" as const, id: null, name: "Velexis", email: null, role: null },
+      summary: "The order of booking VX7K2Q could be neither found nor proven absent by the deadline.",
+      statusFrom: "pending",
+      statusTo: "pending",
+      visibleToCustomer: false,
+      supplierRequestId: null,
+      data: {},
+      createdAt: "2026-10-10T10:15:30Z",
+    };
+    const pending = (supply: Partial<ConsoleBooking>) =>
+      ticketedBooking({
+        status: "pending",
+        recordLocator: null,
+        amadeusOrderId: null,
+        tickets: [],
+        ticketing: { status: "manual_review", policy: "issue_after_payment", deadlineAt: null },
+        events: [review],
+        ...supply,
+      });
+
+    bookingAnswers(pending({ supplyId: "sup_0123456789ABCDEF", supplyLabel: "Velexis" }));
+    let page = await renderTab(BOOKING_ID, "overview");
+    let banner = within(page)
+      .getByRole("region", { name: "Needs attention" })
+      .querySelector('[data-attention="reconcile-review"]');
+    expect(banner?.textContent).toContain("Reconciliation needs staff review");
+    expect(banner?.textContent).toContain(review.summary);
+    expect(banner?.textContent).toContain(
+      "Ask Velexis support about the order, then close the review: order found, with the airline's booking code, or not booked.",
+    );
+    expect(banner?.textContent).not.toContain("queuing office");
+
+    bookingAnswers(pending({ supplyId: "sup_0123456789ABCDEF", supplyLabel: "own_key" }));
+    page = await renderTab(BOOKING_ID, "overview");
+    banner = within(page)
+      .getByRole("region", { name: "Needs attention" })
+      .querySelector('[data-attention="reconcile-review"]');
+    expect(banner?.textContent).toContain(
+      "Check the queuing office for the order, then close the review: order found or not booked.",
+    );
+  });
+
   it("shows the cancellation block with the money's state and both canCancel reasons", async () => {
     bookingAnswers(
       ticketedBooking({

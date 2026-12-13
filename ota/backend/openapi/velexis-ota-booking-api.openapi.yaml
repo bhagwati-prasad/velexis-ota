@@ -12192,7 +12192,9 @@ paths:
         `departureFrom`/`departureTo` (first departure local date), `createdFrom`/`createdTo`, `paymentStatus` (derived
         from `payments`/`refunds`: unpaid, authorized, paid, partially_refunded, refunded, failed, not_applicable),
         `source` (bookings.channel), `validatingCarrier`, `createdByStaffId`, `tag` (bookings.tags) and `q` (free text
-        over reference, record locators, contact e-mail and lead last name).
+        over reference, record locators, contact e-mail and lead last name). For a booking a Velexis source supplies,
+        `recordLocator` and the record locators of `q` match its airline records only, never the supplier's record; a
+        booking of the OTA's own supplier account is matched as before.
 
 
         **Needs attention** (the OTA admin's work list): `ticketingStatus=failed,manual_review` (ticketing problems),
@@ -15056,8 +15058,9 @@ paths:
       summary: Get a customer with statistics and bookings
       description: >-
         Returns the customer account (`Customer`, as account.get returns it to the customer) plus console data: booking
-        statistics, the 10 most recent bookings (`ConsoleBookingSummary`; page through all of them with
-        console.bookings.list `customerId`), number of saved travellers and of active sessions. Saved-traveller
+        statistics, the 10 most recent bookings (`ConsoleBookingSummary`, each as console.bookings.list answers it: for
+        a booking of a source Velexis supplies the airline's main locator or `null` and no order id; page through all of
+        them with console.bookings.list `customerId`), number of saved travellers and of active sessions. Saved-traveller
         documents are not returned. Viewing a customer is audited (`staff_actions` `customer.view`, GDPR access log). No
         Amadeus call. Permission `customers:read`.
 
@@ -23029,7 +23032,10 @@ components:
       name: recordLocator
       in: query
       required: false
-      description: Main Amadeus record locator or any associated record (airline locator).
+      description: >-
+        Main Amadeus record locator or any associated record (airline locator). For a booking a Velexis source
+        supplies, only its airline records match; the supplier's record never does. A booking of the OTA's own
+        supplier account is matched as before.
       schema:
         type: string
         pattern: ^[A-Z0-9]{5,8}$
@@ -42120,7 +42126,8 @@ components:
             - 'null'
           description: >-
             Amadeus flight-order id. In console.bookings.list it is null for a booking of a source Velexis supplies
-            (OBE-152); a booking of the OTA's own supplier account has it as before.
+            (OBE-152), and so it is in console.customers.get's `recentBookings` (FIX-W85-CONSOLE); a booking of the
+            OTA's own supplier account has it as before.
         customer:
           anyOf:
             - $ref: '#/components/schemas/ConsoleCustomerRef'
@@ -43331,7 +43338,9 @@ components:
           description: Who caused it.
         summary:
           type: string
-          description: Timeline line.
+          description: >-
+            Timeline line. For a booking of a source Velexis supplies, a stored line that names the supplier's record
+            locator answers without it (FIX-W85-CONSOLE); a staff note's text is answered as written.
         statusFrom:
           type:
             - string
@@ -43353,7 +43362,9 @@ components:
         data:
           type: object
           additionalProperties: true
-          description: Details / diff.
+          description: >-
+            Details / diff. For a booking of a source Velexis supplies, a stored `recordLocator` that is the supplier's
+            record locator answers `null` (FIX-W85-CONSOLE).
         createdAt:
           type: string
           format: date-time
@@ -44120,13 +44131,16 @@ components:
           description: >-
             `order_found`: the order with the remark `VELEXIS {reference}` of this booking exists; it is read by
             `recordLocator` and recorded on the booking. `not_booked`: a complete look found no order; the booking
-            fails and its payment is released.
+            fails and its payment is released. For a booking a Velexis source supplies, staff ask Velexis support, not
+            an office.
         recordLocator:
           type: string
           pattern: ^[A-Z0-9]{5,8}$
           description: >-
             `order_found` only, required there: the order's record locator (originating system `GDS`), which the API
-            reads and checks against the booking's remark.
+            reads and checks against the booking's remark. For a booking a Velexis source supplies, staff give the
+            airline's booking code (the airline's record locator); the API reads the order with it at the booking's
+            source, as before.
         note:
           type: string
           minLength: 1
@@ -44950,7 +44964,10 @@ components:
           maxItems: 10
           items:
             $ref: '#/components/schemas/ConsoleBookingSummary'
-          description: 10 most recent bookings.
+          description: >-
+            10 most recent bookings, each as console.bookings.list answers it: for a booking of a source Velexis
+            supplies `recordLocator` is the airline's main locator, or `null` while the airline has given none, and
+            `amadeusOrderId` is null (FIX-W85-CONSOLE); a booking of the OTA's own supplier account as before.
         savedTravelersCount:
           type: integer
           minimum: 0

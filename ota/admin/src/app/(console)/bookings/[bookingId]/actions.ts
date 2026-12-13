@@ -16,7 +16,8 @@
 //   refundPayment    console.payments.refund    payments:refund    idempotency key; never an airline card
 //   closeBookingReview  console.bookings.closeReview  bookings:cancel  `ifMatch`, idempotency key; `order_found`
 //                                                                    with the record locator or `not_booked` with a
-//                                                                    note (OAD-022)
+//                                                                    note (OAD-022); the Velexis words of two refusals
+//                                                                    (FIX-W85-CONSOLE)
 //
 // Every action starts with `requireStaff(permission)` (a forged POST fails before any call; the API decides and audits
 // all the same), then validates the form with Zod, then makes one call. The idempotency key is the dialog's hidden
@@ -86,6 +87,7 @@ import {
   REVIEW_NOTE_MAX_LENGTH,
   REVIEW_OUTCOME_FIELD,
   REVIEW_OUTCOMES,
+  REVIEW_VELEXIS_FIELD,
   SETTLEMENT_FIELD,
   SETTLEMENT_METHODS,
   TYPED_AMOUNT_PATTERN,
@@ -171,6 +173,12 @@ const STRINGS = Object.freeze({
       : "This order is already a booking of this OTA: it cannot close this review. Check the record locator.";
   },
   orderNotFound: "The supplier has no order with this record locator. Check it in the queuing office.",
+  // FIX-W85-CONSOLE (the owner's answer 11 of 2026-12-13, option (a)): the same two refusals of a booking a Velexis
+  // source supplies, without the queuing office (the dialog's hidden `velexisSupplied`).
+  remarkMismatchVelexis:
+    "The order with this record locator does not carry this booking's remark (VELEXIS and the booking's reference). Check the airline's booking code.",
+  orderNotFoundVelexis:
+    "The supplier has no order with this record locator. Check the airline's booking code.",
   officeNotAllowed: "This order belongs to an office outside this OTA's offices. Check the record locator.",
   orderNotRecordable:
     "The order carries this booking's remark but cannot be recorded on it. Contact Velexis support with the request id.",
@@ -1379,6 +1387,12 @@ const REVIEW_OVERRIDES: Overrides = Object.freeze({
   "UNPROCESSABLE:order_not_recordable": STRINGS.orderNotRecordable,
 });
 
+/** REVIEW_OVERRIDES for a booking a Velexis source supplies (FIX-W85-CONSOLE): `remark_mismatch` without the office. */
+const VELEXIS_REVIEW_OVERRIDES: Overrides = Object.freeze({
+  ...REVIEW_OVERRIDES,
+  "CONFLICT:remark_mismatch": { message: STRINGS.remarkMismatchVelexis, field: RECORD_LOCATOR_FIELD },
+});
+
 /**
  * Close a booking in Reconciliation review (`bookings:cancel`, OAD-022, OBE-099): `ifMatch`, the dialog's idempotency
  * key, and what the staff found in the queuing office: `order_found` with the order's record locator (and an optional
@@ -1386,7 +1400,10 @@ const REVIEW_OVERRIDES: Overrides = Object.freeze({
  * booking, or `not_booked` with a required note. The note is the staff action's reason and a staff-only note on the
  * booking; the API refuses one that holds a card number, at the note. A record locator goes with `order_found` only.
  * The refusals (`409 not_in_review`, `remark_mismatch`, `ORDER_ALREADY_IMPORTED`, a stale version's `412`) answer the
- * dialog's state, which keeps it open; a success revalidates the page, whose booking has left the review.
+ * dialog's state, which keeps it open; a success revalidates the page, whose booking has left the review. For a booking
+ * a Velexis source supplies (the dialog's hidden `velexisSupplied`, FIX-W85-CONSOLE) `remark_mismatch` and the order
+ * not found ask to check the airline's booking code and name no queuing office; the field chooses these words only and
+ * is never sent.
  */
 export async function closeBookingReview(_previous: ActionState, form: FormData): Promise<ActionState> {
   const staff = await staffFor("bookings:cancel");
@@ -1394,6 +1411,8 @@ export async function closeBookingReview(_previous: ActionState, form: FormData)
     return staff.state;
   }
   const found = textOf(form, REVIEW_OUTCOME_FIELD) === "order_found";
+  // FIX-W85-CONSOLE: the words of the refusals only, never anything the action sends.
+  const velexis = textOf(form, REVIEW_VELEXIS_FIELD) === "true";
   const input = ReviewForm.safeParse({
     bookingId: textOf(form, BOOKING_ID_FIELD),
     version: textOf(form, VERSION_FIELD),
@@ -1420,13 +1439,14 @@ export async function closeBookingReview(_previous: ActionState, form: FormData)
       { idempotencyKey: actionKey },
     );
   } catch (error) {
-    const state = keyedFailure(error, REVIEW_POINTERS, REVIEW_OVERRIDES);
+    const state = keyedFailure(error, REVIEW_POINTERS, velexis ? VELEXIS_REVIEW_OVERRIDES : REVIEW_OVERRIDES);
     // Amadeus has no order for the record locator (`error.supplier`), which an unknown booking's 404 never carries.
+    const notFound = velexis ? STRINGS.orderNotFoundVelexis : STRINGS.orderNotFound;
     return isSupplierNotFound(error)
       ? {
           ...state,
-          message: STRINGS.orderNotFound,
-          fieldErrors: { ...state.fieldErrors, [RECORD_LOCATOR_FIELD]: STRINGS.orderNotFound },
+          message: notFound,
+          fieldErrors: { ...state.fieldErrors, [RECORD_LOCATOR_FIELD]: notFound },
         }
       : state;
   }

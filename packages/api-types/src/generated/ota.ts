@@ -1921,7 +1921,7 @@ export interface paths {
          * List all bookings of the OTA
          * @description Lists **every** booking of this OTA — storefront, console and imported, customer and guest, every status including `failed` (create-order failures kept for audit) — from the tenant tables only (no Amadeus call; data is as fresh as `lastSyncedAt`, see console.bookings.resync).
          *
-         *     **Filters** (combined with AND; list values are comma-separated and OR-ed): `status`, `ticketingStatus`, `ticketingDeadlineBefore` (bookings whose `bookings.ticketing_deadline_at` is before the instant — the *to issue* work list; combine with `status=confirmed,partially_ticketed`), `recordLocator` (main locator or any `booking_associated_records.reference`, incl. airline locators), `reference` (Velexis booking reference), `customerId`, `customerEmail` (customers.email or bookings.contact_email, case-insensitive exact), `travelerLastName` (prefix match on `booking_travelers` last names, case- and accent-insensitive), `departureFrom`/`departureTo` (first departure local date), `createdFrom`/`createdTo`, `paymentStatus` (derived from `payments`/`refunds`: unpaid, authorized, paid, partially_refunded, refunded, failed, not_applicable), `source` (bookings.channel), `validatingCarrier`, `createdByStaffId`, `tag` (bookings.tags) and `q` (free text over reference, record locators, contact e-mail and lead last name).
+         *     **Filters** (combined with AND; list values are comma-separated and OR-ed): `status`, `ticketingStatus`, `ticketingDeadlineBefore` (bookings whose `bookings.ticketing_deadline_at` is before the instant — the *to issue* work list; combine with `status=confirmed,partially_ticketed`), `recordLocator` (main locator or any `booking_associated_records.reference`, incl. airline locators), `reference` (Velexis booking reference), `customerId`, `customerEmail` (customers.email or bookings.contact_email, case-insensitive exact), `travelerLastName` (prefix match on `booking_travelers` last names, case- and accent-insensitive), `departureFrom`/`departureTo` (first departure local date), `createdFrom`/`createdTo`, `paymentStatus` (derived from `payments`/`refunds`: unpaid, authorized, paid, partially_refunded, refunded, failed, not_applicable), `source` (bookings.channel), `validatingCarrier`, `createdByStaffId`, `tag` (bookings.tags) and `q` (free text over reference, record locators, contact e-mail and lead last name). For a booking a Velexis source supplies, `recordLocator` and the record locators of `q` match its airline records only, never the supplier's record; a booking of the OTA's own supplier account is matched as before.
          *
          *     **Needs attention** (the OTA admin's work list): `ticketingStatus=failed,manual_review` (ticketing problems), `reconcileOutcome=manual_review` (orders the supplier-timeout reconciliation could not settle, bookings.reconcile_outcome), `ticketingDeadlineBefore` = now + 24 h with `status=confirmed,partially_ticketed` (deadline within 24 hours), `cancellationRequested=true` (a cancellation request the booking has not been cancelled for since) and `hasScheduleChange=true` (an airline schedule change since booking). Each is a filter of its own, AND-ed with the others.
          *
@@ -2343,7 +2343,7 @@ export interface paths {
         };
         /**
          * Get a customer with statistics and bookings
-         * @description Returns the customer account (`Customer`, as account.get returns it to the customer) plus console data: booking statistics, the 10 most recent bookings (`ConsoleBookingSummary`; page through all of them with console.bookings.list `customerId`), number of saved travellers and of active sessions. Saved-traveller documents are not returned. Viewing a customer is audited (`staff_actions` `customer.view`, GDPR access log). No Amadeus call. Permission `customers:read`.
+         * @description Returns the customer account (`Customer`, as account.get returns it to the customer) plus console data: booking statistics, the 10 most recent bookings (`ConsoleBookingSummary`, each as console.bookings.list answers it: for a booking of a source Velexis supplies the airline's main locator or `null` and no order id; page through all of them with console.bookings.list `customerId`), number of saved travellers and of active sessions. Saved-traveller documents are not returned. Viewing a customer is audited (`staff_actions` `customer.view`, GDPR access log). No Amadeus call. Permission `customers:read`.
          *
          *     **Key-only calls.** Without a staff token the secret key must carry the `console:automation` scope and this operation's permission in `platform.api_keys.scopes` — otherwise `403 SCOPE_NOT_ALLOWED` (`details.requiredScope`) or `403 FORBIDDEN` (`details.requiredPermission`); such calls are audited as the API key (see ConsoleApiKeyScope). A key scoped `storefront` is refused even with a staff token.
          */
@@ -11289,7 +11289,7 @@ export interface components {
             environment: "test" | "live";
             /** @description The main record locator; for a Velexis source it is the airline's own reference, or `null` while the airline has given none. Null while pending or failed. */
             recordLocator: string | null;
-            /** @description Amadeus flight-order id. In console.bookings.list it is null for a booking of a source Velexis supplies (OBE-152); a booking of the OTA's own supplier account has it as before. */
+            /** @description Amadeus flight-order id. In console.bookings.list it is null for a booking of a source Velexis supplies (OBE-152), and so it is in console.customers.get's `recentBookings` (FIX-W85-CONSOLE); a booking of the OTA's own supplier account has it as before. */
             amadeusOrderId: string | null;
             /** @description Customer; null for guest bookings. */
             customer: components["schemas"]["ConsoleCustomerRef"] | null;
@@ -11819,7 +11819,7 @@ export interface components {
             type: string;
             /** @description Who caused it. */
             actor: components["schemas"]["ConsoleActor"];
-            /** @description Timeline line. */
+            /** @description Timeline line. For a booking of a source Velexis supplies, a stored line that names the supplier's record locator answers without it (FIX-W85-CONSOLE); a staff note's text is answered as written. */
             summary: string;
             /** @description Status before. */
             statusFrom: string | null;
@@ -11829,7 +11829,7 @@ export interface components {
             visibleToCustomer: boolean;
             /** @description Amadeus call behind it; null for a booking of a source Velexis supplies (OBE-152). */
             supplierRequestId: string | null;
-            /** @description Details / diff. */
+            /** @description Details / diff. For a booking of a source Velexis supplies, a stored `recordLocator` that is the supplier's record locator answers `null` (FIX-W85-CONSOLE). */
             data?: {
                 [key: string]: unknown;
             };
@@ -12126,11 +12126,11 @@ export interface components {
         /** @description Body of console.bookings.closeReview (OBE-099): what the staff found for a booking in Reconciliation review. `order_found` needs `recordLocator` and takes an optional `note`; `not_booked` needs `note` and takes no `recordLocator` (`400 VALIDATION_FAILED` at `/recordLocator` or `/note` otherwise: plain pointers into the body, as the schema's own validation answers them). */
         ConsoleBookingReviewClosureRequest: {
             /**
-             * @description `order_found`: the order with the remark `VELEXIS {reference}` of this booking exists; it is read by `recordLocator` and recorded on the booking. `not_booked`: a complete look found no order; the booking fails and its payment is released.
+             * @description `order_found`: the order with the remark `VELEXIS {reference}` of this booking exists; it is read by `recordLocator` and recorded on the booking. `not_booked`: a complete look found no order; the booking fails and its payment is released. For a booking a Velexis source supplies, staff ask Velexis support, not an office.
              * @enum {string}
              */
             outcome: "order_found" | "not_booked";
-            /** @description `order_found` only, required there: the order's record locator (originating system `GDS`), which the API reads and checks against the booking's remark. */
+            /** @description `order_found` only, required there: the order's record locator (originating system `GDS`), which the API reads and checks against the booking's remark. For a booking a Velexis source supplies, staff give the airline's booking code (the airline's record locator); the API reads the order with it at the booking's source, as before. */
             recordLocator?: string;
             /** @description What the staff found and did, kept as a staff-only note on the booking and as the reason of the staff action. Required with `not_booked`. Never a card number: a note that holds one (12 to 19 digits that start with 2 to 6 and pass the Luhn check, grouped by spaces or dashes or not) answers `400 VALIDATION_FAILED` with the field code `card_data` at `/note`; the error never repeats the text. */
             note?: string;
@@ -12498,7 +12498,7 @@ export interface components {
             customer: components["schemas"]["Customer"];
             /** @description Statistics. */
             stats: components["schemas"]["ConsoleCustomerStats"];
-            /** @description 10 most recent bookings. */
+            /** @description 10 most recent bookings, each as console.bookings.list answers it: for a booking of a source Velexis supplies `recordLocator` is the airline's main locator, or `null` while the airline has given none, and `amadeusOrderId` is null (FIX-W85-CONSOLE); a booking of the OTA's own supplier account as before. */
             recentBookings: components["schemas"]["ConsoleBookingSummary"][];
             /** @description Saved travellers. */
             savedTravelersCount: number;
@@ -16638,7 +16638,7 @@ export interface components {
         ConsoleTicketingStatusFilter: components["schemas"]["IssuanceStatus"][];
         /** @description Only bookings whose ticketing deadline (bookings.ticketing_deadline_at, UTC) is before this instant. */
         ConsoleTicketingDeadlineBefore: string;
-        /** @description Main Amadeus record locator or any associated record (airline locator). */
+        /** @description Main Amadeus record locator or any associated record (airline locator). For a booking a Velexis source supplies, only its airline records match; the supplier's record never does. A booking of the OTA's own supplier account is matched as before. */
         ConsoleRecordLocatorFilter: string;
         /** @description Bookings of this customer. */
         ConsoleCustomerIdFilter: string;
@@ -22685,7 +22685,7 @@ export interface operations {
                 ticketingStatus?: components["parameters"]["ConsoleTicketingStatusFilter"];
                 /** @description Only bookings whose ticketing deadline (bookings.ticketing_deadline_at, UTC) is before this instant. */
                 ticketingDeadlineBefore?: components["parameters"]["ConsoleTicketingDeadlineBefore"];
-                /** @description Main Amadeus record locator or any associated record (airline locator). */
+                /** @description Main Amadeus record locator or any associated record (airline locator). For a booking a Velexis source supplies, only its airline records match; the supplier's record never does. A booking of the OTA's own supplier account is matched as before. */
                 recordLocator?: components["parameters"]["ConsoleRecordLocatorFilter"];
                 /** @description Velexis booking reference (exact). */
                 reference?: string;

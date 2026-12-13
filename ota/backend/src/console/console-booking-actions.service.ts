@@ -188,6 +188,24 @@
 // the owner's go for wave 83 and named in the wave's report, where the owner may change it: the reason `not_supported`,
 // the message, the order of the refusals, and the property.
 // 2026-12-10: accepted with the owner's go for wave 84.
+//
+// The traveller's e-mails of a source Velexis supplies (2026-12-13, FIX-W85-CONSOLE; the owner's answer 2 of
+// 2026-12-13, which applies answer 7's console rule to this file, one of OBE-154's open console files): every booking
+// these actions answer is console.bookings.get's, neutral since FIX-W84-CONSOLE, but two e-mails they queue named the
+// supplier's record, because the source was not passed on. Now OBE-148's helper tells the source outside any
+// transaction (record-locators.ts `velexisSourceOf`, with the row in hand) and the e-mails take the helper's main
+// locator, the airline's or none (OBE-154's rule), as the other senders do since OBE-154:
+//   - `patch` with `notifyCustomer`: told after T1 (`preparePatch`) and before Update order, so a platform that cannot
+//     be read fails the patch before anything is sent; the `booking.updated` e-mail gets it (`velexisSource` of
+//     BookingUpdatedEmails.send). A patch without `notifyCustomer` asks nothing.
+//   - `issue`: told after the claim (`claimIssue`) and before the capture and the first call; a platform that cannot be
+//     read releases the claim with the error's code and answers it, nothing captured or sent. Every `recordIssue` (the
+//     resync before the issuance, the issuance, the read after an unknown outcome) passes it to `recordIssuedTickets`,
+//     so the `booking.ticketed` (or `booking.confirmed_ticketless`) e-mail never names the supplier's record.
+// The events and staff actions these actions write name no record locator. An OTA's own source is unchanged.
+// Proposed (lead), made after the owner's go for wave 85 and named in the wave's report, where the owner may change it:
+// where the source is told, the patch asking only with `notifyCustomer`, and the claim released when the platform
+// cannot be read.
 import { Inject, Injectable } from "@nestjs/common";
 import type { components, operations } from "@velexis/api-types";
 import type { Insertable, TenantDatabase, Updateable } from "@velexis/db";
@@ -1205,6 +1223,11 @@ interface IssueClaim {
   readonly offerIds: readonly string[];
   /** The booking's source and the offices of its order (OBE-137). */
   readonly source: OrderSource;
+  /**
+   * The booking's source is one Velexis supplies (FIX-W85-CONSOLE), told after the claim (`withIssueSource`): the
+   * traveller's e-mail of the tickets names the helper's main locator. Absent: not told yet, an own source.
+   */
+  readonly velexisSource?: boolean;
 }
 
 /** Why an order is projected on the booking. */
@@ -1388,6 +1411,14 @@ export class ConsoleBookingActionsService {
     const prepared = await this.tx.run((trx) =>
       this.preparePatch(trx, tenant, bookingId, ifMatch, body, elements.amadeus),
     );
+    // FIX-W85-CONSOLE: the booking's source for the traveller's e-mail, told after T1 and before anything is sent.
+    const velexisSource =
+      body.notifyCustomer === true &&
+      (await velexisSourceOf(this.platform, tenant.tenantId, {
+        supplier: prepared.source.supplier,
+        supplyId: prepared.source.supplyId,
+        environment: tenant.environment,
+      }));
     // Update order through the engine, by the booking's source (OBE-137), no transaction open. The adapter builds the
     // request around the merged elements (built from the validated request and the stored order, see preparePatch) and
     // passes the call log a copy as Velexis keeps an order (forms of identification cut, too).
@@ -1417,11 +1448,20 @@ export class ConsoleBookingActionsService {
       throw documented(answer.error, PATCH_SUPPLIER_CODES);
     }
     const refused = await this.tx.run((trx) =>
-      this.recordPatch(trx, tenant, bookingId, body, elements.amadeus, prepared, {
-        data: answer.order.snapshot,
-        dictionaries: answer.order.dictionaries,
-        supplierRequestId: answer.call.supplierRequestId,
-      }),
+      this.recordPatch(
+        trx,
+        tenant,
+        bookingId,
+        body,
+        elements.amadeus,
+        prepared,
+        {
+          data: answer.order.snapshot,
+          dictionaries: answer.order.dictionaries,
+          supplierRequestId: answer.call.supplierRequestId,
+        },
+        velexisSource,
+      ),
     );
     return await this.answer(
       bookingId,
@@ -1666,7 +1706,8 @@ export class ConsoleBookingActionsService {
 
   /**
    * T2 of a patch: the answer recorded on the booking (see the file header). Answers the `booking.updated` e-mails the
-   * outbox refused (none without `notifyCustomer`).
+   * outbox refused (none without `notifyCustomer`). `velexisSource`: the booking's source is one Velexis supplies, told
+   * after T1 (FIX-W85-CONSOLE), for the e-mail's record locator.
    */
   private async recordPatch(
     trx: TenantTransaction,
@@ -1680,6 +1721,7 @@ export class ConsoleBookingActionsService {
       readonly dictionaries: unknown;
       readonly supplierRequestId: string | null;
     },
+    velexisSource: boolean,
   ): Promise<readonly BookingUpdatedEmail[]> {
     const now = this.clock.now();
     const booking = await this.bookings.booking(trx, bookingId, true);
@@ -1756,19 +1798,25 @@ export class ConsoleBookingActionsService {
     return await this.notifyCustomer(trx, tenant, booking, {
       contactsChanged: projected.changed.includes("contacts"),
       previousLanguage: children.contacts.find((row) => row.isPrimary)?.language ?? null,
+      velexisSource,
     });
   }
 
   /**
    * The `booking.updated` e-mails of a patch with `notifyCustomer` (see the file header), in the record's transaction:
    * the booking read again as the patch left it (`before` is the row it locked first: its previous contact e-mail; the
-   * previous primary contact's language is the notice's locale). Answers the e-mails the outbox refused.
+   * previous primary contact's language is the notice's locale; `velexisSource`, the e-mail's record locator by the
+   * booking's source, FIX-W85-CONSOLE). Answers the e-mails the outbox refused.
    */
   private async notifyCustomer(
     trx: TenantTransaction,
     tenant: RequestTenant,
     before: BookingRow,
-    change: { readonly contactsChanged: boolean; readonly previousLanguage: string | null },
+    change: {
+      readonly contactsChanged: boolean;
+      readonly previousLanguage: string | null;
+      readonly velexisSource: boolean;
+    },
   ): Promise<readonly BookingUpdatedEmail[]> {
     const booking = await this.bookings.booking(trx, before.id);
     if (booking === undefined) {
@@ -1792,6 +1840,8 @@ export class ConsoleBookingActionsService {
       contactsChanged: change.contactsChanged,
       dedupePrefix: PATCH_EMAIL_DEDUPE,
       version: booking.version,
+      // FIX-W85-CONSOLE: the helper's main locator for a source Velexis supplies (record-locators.ts).
+      velexisSource: change.velexisSource,
     });
     return sent.refused;
   }
@@ -2215,7 +2265,9 @@ export class ConsoleBookingActionsService {
   async issue(bookingId: string, ifMatch: string, body: ConsoleIssueRequest): Promise<ConsoleBooking> {
     refuseIssueRequest(body, this.staff.get()?.member.role);
     const tenant = this.tenants.require();
-    const claim = await this.tx.run((trx) => this.claimIssue(trx, tenant, bookingId, ifMatch, body));
+    const claimed = await this.tx.run((trx) => this.claimIssue(trx, tenant, bookingId, ifMatch, body));
+    // FIX-W85-CONSOLE: the booking's source for the traveller's e-mail, told after the claim and before anything else.
+    const claim = await this.withIssueSource(tenant, claimed);
     if (claim.payment.kind === "capture") {
       await this.captureBeforeIssue(tenant, claim, claim.payment.paymentId, body);
     }
@@ -2395,6 +2447,23 @@ export class ConsoleBookingActionsService {
       offerIds: flightOfferRefsOf(stored.orderSnapshot, children).map((ref) => String(ref["id"])),
       source: orderSourceOf(row),
     };
+  }
+
+  /**
+   * The claim with its booking's source (FIX-W85-CONSOLE): whether a source Velexis supplies it, told by OBE-148's helper
+   * with the claimed row, after the claim's transaction. A platform that cannot be read releases the claim with the
+   * error's code and answers the error: nothing was captured or sent.
+   */
+  private async withIssueSource(tenant: RequestTenant, claim: IssueClaim): Promise<IssueClaim> {
+    try {
+      return {
+        ...claim,
+        velexisSource: await velexisSourceOf(this.platform, tenant.tenantId, claim.booking),
+      };
+    } catch (error) {
+      await this.releaseIssue(tenant, claim, codeOf(error));
+      throw error;
+    }
   }
 
   /**
@@ -2578,6 +2647,8 @@ export class ConsoleBookingActionsService {
               requestId: this.requestId(tenant),
               now,
               notifyCustomer: body.notifyCustomer !== false,
+              // FIX-W85-CONSOLE: the helper's main locator in the e-mail for a source Velexis supplies.
+              velexisSource: claim.velexisSource === true,
             },
           );
     await this.audit.record(trx, {

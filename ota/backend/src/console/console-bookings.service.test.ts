@@ -39,7 +39,8 @@ import type { RequestTenant, TenantContext } from "../tenancy/tenant-context";
 import type { TenantTx } from "../tenancy/tenant-tx";
 import type { Clock } from "../common/clock";
 import type { ConsoleBookingDetailsRow, ConsoleBookingsRepository } from "./console-bookings.repository";
-import { ConsoleBookingsService } from "./console-bookings.service";
+import { consoleListFingerprint, decodeConsoleCursor } from "./console-bookings.mapper";
+import { ConsoleBookingsService, filtersOf } from "./console-bookings.service";
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -678,5 +679,93 @@ describe("console scope of a Velexis source's records and offer ids [FIX-W84-CON
       [withoutAirline, null, null],
       [own, SUPPLIER_RECORD, "eJzTd9f"],
     ]);
+  });
+
+  // FIX-W85-CONSOLE (the owner's answer 2 of 2026-12-13): with `recordLocator` or `q` the list reads the candidate
+  // sources first (the repository's `locatorSources`, in a transaction of its own), tells them with OBE-148's helper and
+  // passes the Velexis ones to the list and the count; without either it reads none. The sources are no filter, so the
+  // cursor's fingerprint is the filters' alone and a cursor pages as before.
+  it("[FIX-W85-CONSOLE] list tells the sources only for recordLocator and q, and passes the Velexis ones to the list and the count", async () => {
+    const OWN_SUPPLY = "sup_0123456789OWNSRC";
+    const listRow = (id: string) => ({
+      id,
+      reference: "VXK7M2Q9",
+      status: "confirmed",
+      channel: "storefront",
+      environment: "test",
+      recordLocator: AIRLINE_RECORD,
+      supplier: AMADEUS_SUPPLIER,
+      supplierOrderRef: null,
+      amadeusOrderId: null,
+      customerId: null,
+      customerEmail: null,
+      customerFirstName: null,
+      customerLastName: null,
+      customerStatus: null,
+      leadTravelerName: "TESTA SAMPLE",
+      leadLastName: "SAMPLE",
+      travelersCount: 1,
+      tripType: "one_way",
+      originIata: "CDG",
+      destinationIata: "JFK",
+      firstDepartureLocal: "2027-02-09T10:00:00",
+      returnLocal: null,
+      validatingCarrier: "AF",
+      ticketingStatus: "pending",
+      ticketingDeadlineAt: null,
+      paymentStatus: "unpaid",
+      currency: "EUR",
+      totalAmount: "220.90",
+      netAmount: "200.00",
+      markupAmount: "20.90",
+      lastSyncedAt: null,
+      syncError: null,
+      hasScheduleChange: false,
+      tags: [],
+      createdByStaffId: null,
+      createdAt: at(-DAY),
+      cancelledAt: null,
+      sortKey: "2027-01-09T09:00:00.000000",
+      supplyId: null,
+    });
+    const rows = [listRow("bkg_01JA4CG3S8W1Z4C7F0H3L6P9W1"), listRow("bkg_01JA4CG3S8W1Z4C7F0H3L6P9W2")];
+    const candidates = [
+      { supplier: AMADEUS_SUPPLIER, supplyId: VELEXIS_SUPPLY },
+      { supplier: AMADEUS_SUPPLIER, supplyId: OWN_SUPPLY },
+    ];
+    const locatorSources = vi.fn((..._args: unknown[]) => Promise.resolve(candidates));
+    const list = vi.fn((..._args: unknown[]) => Promise.resolve(rows));
+    const count = vi.fn((..._args: unknown[]) => Promise.resolve(rows.length));
+    const service = sourcedServiceOver({});
+    Object.assign(service, { repository: { locatorSources, list, count } });
+    const velexis = [{ supplier: AMADEUS_SUPPLIER, supplyId: VELEXIS_SUPPLY }];
+
+    await service.list({ status: ["confirmed"] });
+    expect(locatorSources).not.toHaveBeenCalled();
+    expect(list.mock.lastCall?.[2]).toEqual([]);
+    expect(count.mock.lastCall?.[3]).toEqual([]);
+
+    for (const query of [{ recordLocator: SUPPLIER_RECORD }, { q: "L2P" }]) {
+      locatorSources.mockClear();
+      const page = await service.list({ ...query, limit: 1 });
+      expect(locatorSources).toHaveBeenCalledOnce();
+      expect(locatorSources.mock.lastCall?.slice(1)).toEqual(["test", filtersOf(query)]);
+      expect(list.mock.lastCall?.[2]).toEqual(velexis);
+      expect(count.mock.lastCall?.[2]).toEqual(filtersOf(query));
+      expect(count.mock.lastCall?.[3]).toEqual(velexis);
+      // The fingerprint is the filters' alone: the cursor decodes with it and pages on.
+      const cursor = page.page.nextCursor ?? "";
+      expect(
+        decodeConsoleCursor(cursor, consoleListFingerprint("test", "-created", filtersOf(query)), "-created"),
+      ).toEqual({ key: rows[0]?.sortKey, id: rows[0]?.id });
+      const next = await service.list({ ...query, limit: 1, cursor });
+      expect(list.mock.lastCall?.[1]).toMatchObject({ after: { key: rows[0]?.sortKey, id: rows[0]?.id } });
+      expect(next.data).toHaveLength(1);
+    }
+
+    // No candidate with a supply id: the helper is not asked, the list matches every booking as before.
+    locatorSources.mockResolvedValueOnce([]);
+    await service.list({ q: "L2P" });
+    expect(list.mock.lastCall?.[2]).toEqual([]);
   });
 });

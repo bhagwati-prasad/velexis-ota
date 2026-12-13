@@ -303,6 +303,29 @@ describe("closeReviewOffered and reviewClosurePlanOf (OAD-022)", () => {
     expect(reviewClosurePlanOf(withPayments([]))).toEqual({ money: { kind: "none" } });
   });
 
+  // FIX-W85-CONSOLE (the owner's answer 11 of 2026-12-13, option (a)): the plan says whether a Velexis source supplies
+  // the booking, so the dialog asks for the airline's booking code; an own source's plan is as before.
+  it("[FIX-W85-CONSOLE] reviewClosurePlanOf sets velexisSupplied from the supply label, and leaves it out for an own source", () => {
+    const supplied = (supply: Record<string, unknown>, payments: readonly Record<string, unknown>[] = []) =>
+      ({ payments, ...supply }) as unknown as ConsoleBooking;
+    const airline = [{ provider: "airline", method: "airline_card", status: "processing" }];
+
+    expect(
+      reviewClosurePlanOf(supplied({ supplyId: "sup_0123456789abcdef", supplyLabel: VELEXIS_SUPPLY_LABEL })),
+    ).toEqual({ money: { kind: "none" }, velexisSupplied: true });
+    expect(reviewClosurePlanOf(supplied({ supplyLabel: VELEXIS_SUPPLY_LABEL }, airline))).toEqual({
+      money: { kind: "airline" },
+      velexisSupplied: true,
+    });
+    for (const own of [
+      { supplyId: "sup_0123456789abcdef", supplyLabel: "own_key" },
+      { supplyId: "sup_1" },
+      {},
+    ]) {
+      expect(reviewClosurePlanOf(supplied(own))).toEqual({ money: { kind: "none" } });
+    }
+  });
+
   it("[OAD-022 AC1] takes a record locator as staff type it, as the API takes it", () => {
     expect(normalizeRecordLocator("  l2p9xc ")).toBe("L2P9XC");
     expect(RECORD_LOCATOR_PATTERN.test(normalizeRecordLocator("l2p9xc"))).toBe(true);

@@ -41,7 +41,10 @@
 //   (`reviewClosurePlanOf`): a Stripe authorisation is captured once the order is recorded (`order_found`) or released
 //   (`not_booked`, the traveller e-mailed); an airline-card booking has nothing to capture or release, so the agent
 //   asks the airline about a charge after `not_booked` (runbook §4.3). The note is the staff action's reason (the
-//   closure takes no `reason`), required for `not_booked` only, never a card number (the API refuses one).
+//   closure takes no `reason`), required for `not_booked` only, never a card number (the API refuses one). For a booking
+//   a Velexis source supplies (`velexisSupplied`, the supply helper `isVelexisSupplied`; FIX-W85-CONSOLE, the owner's
+//   answer 11 of 2026-12-13, option (a)) the dialog, its refusals and the page's review banner ask for the airline's
+//   booking code and name no queuing office; what the action sends is the same.
 //
 // Money stays a decimal string (conventions §1): the sums below use whole ten-thousandths in a `bigint`, never a float.
 import type { ConsoleBooking, ConsolePayment, StaffPermission, StaffRole } from "@velexis/ota-sdk";
@@ -96,6 +99,11 @@ export const REVIEW_OUTCOME_FIELD = "outcome";
 export const RECORD_LOCATOR_FIELD = "recordLocator";
 /** The note of a review closure (`note`): the staff action's reason and a staff-only note on the booking. */
 export const REVIEW_NOTE_FIELD = "note";
+/**
+ * Hidden (the review dialog, FIX-W85-CONSOLE): `"true"` for a booking a Velexis source supplies (the plan's
+ * `velexisSupplied`). The action reads it only to choose the words of its refusals, never for anything it sends.
+ */
+export const REVIEW_VELEXIS_FIELD = "velexisSupplied";
 
 /** The inputs of the patch dialogs (one element per dialog). */
 export const PATCH_FIELDS = Object.freeze({
@@ -695,10 +703,25 @@ export type ReviewMoney =
 /** What closing the review of `booking` does to its money (see `ReviewMoney`). */
 export interface ReviewClosurePlan {
   readonly money: ReviewMoney;
+  /**
+   * A Velexis source supplies the booking (FIX-W85-CONSOLE, the owner's answer 11 of 2026-12-13, option (a); the supply
+   * helper `isVelexisSupplied` of lib/supply.ts): the dialog, its refusals and the page's review banner ask for the
+   * airline's booking code and name no queuing office. Present (`true`) only for such a booking; absent for an own
+   * source, whose plan is as before.
+   */
+  readonly velexisSupplied?: boolean;
 }
 
 /** What closing the review of `booking` does (the airline card first: Velexis never charged it). */
-export function reviewClosurePlanOf(booking: Pick<ConsoleBooking, "payments">): ReviewClosurePlan {
+export function reviewClosurePlanOf(
+  booking: Pick<ConsoleBooking, "payments" | "supplyLabel">,
+): ReviewClosurePlan {
+  const plan = reviewMoneyPlanOf(booking);
+  return isVelexisSupplied(booking) ? { ...plan, velexisSupplied: true } : plan;
+}
+
+/** The money part of `reviewClosurePlanOf`. */
+function reviewMoneyPlanOf(booking: Pick<ConsoleBooking, "payments">): ReviewClosurePlan {
   if (booking.payments.some(isAirlinePayment)) {
     return { money: { kind: "airline" } };
   }

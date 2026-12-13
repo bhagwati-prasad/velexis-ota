@@ -41,6 +41,9 @@
 // them from the booking's events (newest first in the API's answer, compared by time here): the `reconcileUntil` of
 // `booking.supplier_timeout` and `booking.reconcile_adopted`, and `booking.reconcile_manual_review`; the ticketing
 // reason is the summary of the newest `booking.ticketing_failed` or `booking.ticketing_manual_review` event.
+// 2026-12-13 (FIX-W85-CONSOLE, the owner's answer 11 of 2026-12-13, option (a)): the "Reconciliation needs staff review"
+// banner of a booking a Velexis source supplies (`isVelexisSupplied`) names no queuing office and says to close the
+// review with the airline's booking code (`RECONCILE_REVIEW_DETAIL.velexis`); an own source's keeps its sentence.
 //
 // Card data: no form of payment shows more than its brand and last 4 digits (no holder, no expiry: lead decision (1) of
 // 2026-10-24), and the airline card is never offered again (OADR-0018, OADR-0004).
@@ -714,6 +717,16 @@ const RECONCILE_WINDOW_EVENTS: ReadonlySet<string> = new Set([
   "booking.supplier_timeout",
   "booking.reconcile_adopted",
 ]);
+/**
+ * The sentence after the summary of the "Reconciliation needs staff review" banner (FIX-W85-CONSOLE): an own source's
+ * sends the staff to the queuing office; a Velexis-supplied booking's to Velexis support, with the airline's booking code.
+ */
+export const RECONCILE_REVIEW_DETAIL = Object.freeze({
+  own: "Check the queuing office for the order, then close the review: order found or not booked.",
+  velexis:
+    "Ask Velexis support about the order, then close the review: order found, with the airline's booking code, or not booked.",
+});
+
 /** The event of a reconciliation handed to the staff (OADR-0003 point 5). */
 const RECONCILE_REVIEW_EVENT = "booking.reconcile_manual_review";
 /** The events that give a ticketing problem's reason. */
@@ -787,7 +800,7 @@ export function attentionOf(booking: ConsoleBooking, timeZone: string): Attentio
         id: "reconcile-review",
         tone: "danger",
         title: "Reconciliation needs staff review",
-        detail: `${review.summary} Check the queuing office for the order, then close the review: order found or not booked.`,
+        detail: `${review.summary} ${isVelexisSupplied(booking) ? RECONCILE_REVIEW_DETAIL.velexis : RECONCILE_REVIEW_DETAIL.own}`,
       });
     }
   }

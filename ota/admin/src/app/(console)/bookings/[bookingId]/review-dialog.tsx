@@ -20,6 +20,14 @@
 // booking, `version` (`ifMatch`, the booking's ETag) and the idempotency key the page rendered (a double click or a retry
 // closes once). The API's refusals stay in the dialog: `not_in_review`, `remark_mismatch` and `ORDER_ALREADY_IMPORTED` at
 // the record locator, a card number in the note at the note, a stale version's `412`. No input asks for a card.
+//
+// 2026-12-13 (FIX-W85-CONSOLE, the owner's answer 11 of 2026-12-13, option (a)): for a booking a Velexis source supplies
+// (`plan.velexisSupplied`) the dialog asks for the airline's booking code (`VELEXIS_REVIEW_STRINGS`: the summary sends
+// the staff to Velexis support instead of the queuing office, the field is "Airline record locator", and its hint names
+// no office and no "as the supplier shows it"), and posts the hidden `velexisSupplied` so the action's two refusals that
+// name the queuing office use their Velexis words; an own source keeps every string of `REVIEW_STRINGS` and posts no
+// such field. What the dialog sends to the API is the same. Proposed (lead), made after the owner's go for wave 85 and
+// named in the wave's report, where the owner may change it: the texts and the hidden field.
 import { useId, useState } from "react";
 
 import {
@@ -30,6 +38,7 @@ import {
   REVIEW_NOTE_MAX_LENGTH,
   REVIEW_OUTCOME_FIELD,
   REVIEW_OUTCOMES,
+  REVIEW_VELEXIS_FIELD,
   VERSION_FIELD,
   type ReviewClosurePlan,
   type ReviewMoney,
@@ -83,6 +92,18 @@ export const REVIEW_STRINGS = Object.freeze({
       "The booking fails and the traveller is told by e-mail. The captured payment is not refunded here: refund it from the payment.",
     none: "The booking fails and the traveller is told by e-mail that the booking was not confirmed.",
   } satisfies Record<ReviewMoney["kind"], string | ((amount: string) => string)>,
+});
+
+/**
+ * The words of the dialog that differ for a booking a Velexis source supplies (FIX-W85-CONSOLE, see the file header):
+ * the staff ask Velexis support and give the airline's booking code; no queuing office.
+ */
+export const VELEXIS_REVIEW_STRINGS = Object.freeze({
+  summary: (reference: string) =>
+    `The supplier did not confirm this order and the reconciliation could not decide. Ask Velexis support whether the order with the remark VELEXIS ${reference} exists, then say what you found: for an order found, give the airline's booking code. The supplier is never asked to create the order again.`,
+  recordLocator: "Airline record locator",
+  recordLocatorHint:
+    "The airline's booking code: 5 to 8 letters and digits, like L2P9XC. The API reads the order with it and accepts it only with this booking's remark.",
 });
 
 /** What follows `outcome` for the payment of `money`. */
@@ -153,6 +174,9 @@ export function ReviewDialog({
   const details = Object.fromEntries(
     REVIEW_OUTCOMES.map((choice) => [choice.value, reviewEffectOf(choice.value, plan.money)]),
   );
+  // FIX-W85-CONSOLE: a Velexis-supplied booking's words, and the hidden field that tells the action so.
+  const velexis = plan.velexisSupplied === true;
+  const strings = velexis ? VELEXIS_REVIEW_STRINGS : REVIEW_STRINGS;
   return (
     <ConfirmDialog
       trigger={
@@ -161,14 +185,18 @@ export function ReviewDialog({
         </Button>
       }
       title={REVIEW_STRINGS.title(reference)}
-      summary={<p>{REVIEW_STRINGS.summary(reference)}</p>}
+      summary={<p>{strings.summary(reference)}</p>}
       confirmLabel={REVIEW_STRINGS.confirm}
       environment={environment}
       action={closeBookingReview}
       idempotencyKey={idempotencyKey}
       // The closure's note is its reason (up to 2,000 characters): the note field below, not the dialog's reason.
       askReason={false}
-      fields={{ [BOOKING_ID_FIELD]: bookingId, [VERSION_FIELD]: String(version) }}
+      fields={{
+        [BOOKING_ID_FIELD]: bookingId,
+        [VERSION_FIELD]: String(version),
+        ...(velexis ? { [REVIEW_VELEXIS_FIELD]: "true" } : {}),
+      }}
     >
       {(state) => (
         <>
@@ -184,8 +212,8 @@ export function ReviewDialog({
           {outcome === "order_found" ? (
             <TextField
               name={RECORD_LOCATOR_FIELD}
-              label={REVIEW_STRINGS.recordLocator}
-              hint={REVIEW_STRINGS.recordLocatorHint}
+              label={strings.recordLocator}
+              hint={strings.recordLocatorHint}
               state={state}
               maxLength={RECORD_LOCATOR_MAX_LENGTH}
             />

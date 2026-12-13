@@ -1499,6 +1499,54 @@ describe("closeBookingReview", () => {
     expect(nextCache.revalidatePath).not.toHaveBeenCalled();
   });
 
+  // FIX-W85-CONSOLE (the owner's answer 11 of 2026-12-13, option (a)): the dialog of a Velexis-supplied booking posts
+  // the hidden `velexisSupplied`, so the two refusals that send an own source's staff to the queuing office ask to check
+  // the airline's booking code instead; the request the API gets is the same, without the flag.
+  it("[FIX-W85-CONSOLE] the review refusals of a Velexis-supplied booking name no queuing office", async () => {
+    signedIn();
+    const at = async (answer: () => Response): Promise<ActionState> => {
+      api.on(REVIEW, answer);
+      return await closeBookingReview(
+        INITIAL_ACTION_STATE,
+        reviewForm(randomUUID(), { velexisSupplied: "true" }),
+      );
+    };
+
+    const mismatch = await at(() => apiError("CONFLICT", 409, { details: { reason: "remark_mismatch" } }));
+    expect(mismatch).toMatchObject({
+      code: "CONFLICT",
+      message:
+        "The order with this record locator does not carry this booking's remark (VELEXIS and the booking's reference). Check the airline's booking code.",
+      fieldErrors: {
+        recordLocator:
+          "The order with this record locator does not carry this booking's remark (VELEXIS and the booking's reference). Check the airline's booking code.",
+      },
+    });
+    const none = await at(() => apiError("NOT_FOUND", 404, { details: { reason: "order_not_found" } }));
+    expect(none).toMatchObject({
+      code: "NOT_FOUND",
+      message: "The supplier has no order with this record locator. Check the airline's booking code.",
+      fieldErrors: {
+        recordLocator:
+          "The supplier has no order with this record locator. Check the airline's booking code.",
+      },
+    });
+    for (const state of [mismatch, none]) {
+      expect(JSON.stringify(state)).not.toContain("queuing office");
+    }
+    // The other refusals keep their words.
+    const office = await at(() => apiError("OFFICE_NOT_ALLOWED", 403));
+    expect(office.fieldErrors?.["recordLocator"]).toBe(
+      "This order belongs to an office outside this OTA's offices. Check the record locator.",
+    );
+    // The flag chooses words only: the API gets the request as before.
+    expect(api.sent(REVIEW).map((request) => request.body)).toEqual([
+      { outcome: "order_found", recordLocator: "L2P9XC" },
+      { outcome: "order_found", recordLocator: "L2P9XC" },
+      { outcome: "order_found", recordLocator: "L2P9XC" },
+    ]);
+  });
+
   it("[OAD-022 AC1] shows the API's card-number refusal at the note and its record locator check at the record locator, at plain body pointers", async () => {
     signedIn();
     // The closure's own checks answer plain pointers into the body, as the schema's validation does (lead decision
