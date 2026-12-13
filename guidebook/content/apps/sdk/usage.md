@@ -50,11 +50,15 @@ methods do not change (`repo:ota/sdk/CHANGELOG.md`; `repo:ota/docs/api-changes.m
 `repo:ota/docs/api-changes-console-and-internal.md`) and §11 for OBE-185's, by the owner's answer 14 of 2026-12-12, since SDK-021 merged before OBE-185 by a slip in the run order). The
 build-your-own-frontend guide's §14 explains these changes to integrators
 (`repo:ota/frontend/docs/build-your-own-frontend.md`; its extras bullet has a dated update of 2026-12-12 for OBE-185).
-SDK-021 landed its steps 2 to 6 only, by the owner's answer 4 of 2026-12-10: the sentences about suppliers that wait
-for counsel's wording (ADR-0030 question 19, which stays open), such as that an OTA can ask Velexis for the supplier
-behind an id, are the block SDK-022 (todo, gated on that wording), which also compares §14's technical sentences about
-suppliers with it. SDK-021's chapter place and words, the four sentences of §6, §7.1, §7.3 and §13 that now say "the
-OTA's supply sources", the sections' layout and the dated FIX-W84-CONSOLE sentences are Proposed (lead), made after the
+SDK-021 landed its steps 2 to 6 only, by the owner's answer 4 of 2026-12-10, and its sentences gated on counsel's
+wording went to the block SDK-022. Since SDK-022 (wave 85, 2026-12-13) §14 has counsel's wording for integrators,
+relayed by the owner on 2026-12-13, word for word: its first sentence opens §14.2, and its second is the new §14.4
+"Asking which supplier served a booking", followed by one technical line on what to send (the booking's `reference`,
+its `supplyId` and the date it was booked). §14.4 names no e-mail address yet, as Velexis has no support mailbox; §14's
+technical sentences about suppliers are kept, and ADR-0030 question 19 stays open for its other parts. The place of
+both sentences, §14.4's title and its technical line are Proposed (lead), made after the owner's go for wave 85 and
+named in the wave's report, where the owner may change it. SDK-021's chapter place and words, the four sentences of
+§6, §7.1, §7.3 and §13 that now say "the OTA's supply sources", the sections' layout and the dated FIX-W84-CONSOLE sentences are Proposed (lead), made after the
 owner's go for wave 84 and named in the wave's report, where the owner may change it.
 
 ```note

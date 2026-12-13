@@ -720,7 +720,7 @@ The hosted storefront (this folder) uses the same calls in cookie mode; read its
 
 ## 14. Supply ids and hidden suppliers
 
-Your OTA sells flights from one or more supply sources. A supply source is one supplier used through one account: an account of Velexis's (a source Velexis supplies) or, when your OTA has one, an account of its own ([ADR-0030](../../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) items 3 and 14). Both answer through the same members and the same SDK methods. This chapter says what an answer carries about its source, what an answer leaves out for a source Velexis supplies, and the limits of that. The API answers all of it today, but for the extras list of §14.2 (2026-12-12, the owner's answer: since OBE-185 the API answers that list too), whatever version of the SDK you use; the SDK records it in its version 1.1.0 ([SDK changelog](../../sdk/CHANGELOG.md), [`extensions.md`](../../sdk/docs/extensions.md) §4, [SDK README §9](../../sdk/README.md#9-versioning-publishing-and-what-is-deferred)).
+Your OTA sells flights from one or more supply sources. A supply source is one supplier used through one account: an account of Velexis's (a source Velexis supplies) or, when your OTA has one, an account of its own ([ADR-0030](../../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) items 3 and 14). Both answer through the same members and the same SDK methods. This chapter says what an answer carries about its source, what an answer leaves out for a source Velexis supplies, the limits of that, and how to ask which supplier served a booking (§14.4). The API answers all of it today, but for the extras list of §14.2 (2026-12-12, the owner's answer: since OBE-185 the API answers that list too), whatever version of the SDK you use; the SDK records it in its version 1.1.0 ([SDK changelog](../../sdk/CHANGELOG.md), [`extensions.md`](../../sdk/docs/extensions.md) §4, [SDK README §9](../../sdk/README.md#9-versioning-publishing-and-what-is-deferred)).
 
 ### 14.1 The supply id
 
@@ -733,6 +733,8 @@ Your OTA sells flights from one or more supply sources. A supply source is one s
 - **Nothing else names the source.** The source's label (`supplyLabel`) is answered in console scope only, never to a key of your frontend.
 
 ### 14.2 What an answer for a source Velexis supplies leaves out
+
+Velexis does not name the supplier behind its offers and bookings.
 
 For an offer, a priced offer or a booking of a source Velexis supplies, no customer answer names the supplier, shows its payload or passes on its warnings ([ADR-0030](../../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) Annex A rule 1.1). An OTA's own source answers as before. Build on the normalised members, which every source answers.
 
@@ -759,3 +761,9 @@ These are the limits of [the multi-supplier plan §9.3](../../../docs/mvp/plans/
 
 - **The contract keeps its Amadeus-named members.** The published contract keeps `console.amadeus`, the schemas whose names start with `Amadeus`, and the member names `amadeus`, `amadeusOrderId` and `amadeusOperationId`. An OTA's own Amadeus connection answers them, so they stay in the types and in the SDK, and anyone who reads the contract sees them. What a source Velexis supplies leaves out (§14.2) is which supplier served an offer or a booking, not the names in the contract.
 - **A `supplyId` is visible to every browser.** It is in every customer answer of an offer and a booking, so anyone who sees your pages' traffic can count the sources and group offers by source. Do not add to that: show it to no traveller, and never put it next to a supplier's name in your pages, your logs or your analytics.
+
+### 14.4 Asking which supplier served a booking
+
+An OTA can provide a booking ID to Velexis and ask for it's supplier over an email.
+
+Send the booking's `reference`, its `supplyId` and the date it was booked: Velexis finds the supplier from the supply id the booking was written with (§14.1).
