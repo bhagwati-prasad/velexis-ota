@@ -1130,12 +1130,29 @@ function printGolden(record: unknown): string {
 const SECURITY_CODE_MEMBER = /"(?:securityCode|security_code|cvc|cvv2?)"\s*:/i;
 
 /**
- * Fails, naming no value, when the golden text of `file` holds a card number, a security code, a token (the token
- * request, a bearer or access token, a booking token of the run), a credential of the set-up (the test account's
- * client id or secret, alpha's secret key, the Stripe keys) or an unmasked document number (OBE-124 step 4). It runs
+ * The credentials of the set-up, random per run: the test account's client id and secret, alpha's secret key and the
+ * Stripe keys.
+ */
+function setUpCredentials(): readonly string[] {
+  return [clientId, clientSecret, alphaSk, ...Object.values(STRIPE_KEYS)];
+}
+
+/**
+ * Fails, naming no value, when the golden text of `file` holds a credential of the set-up (`credentials`, by default
+ * this run's), a card number, a security code, a token (the token request, a bearer or access token, a booking token
+ * of the run) or an unmasked document number (OBE-124 step 4). The credentials are looked for first, as in
+ * golden-shopping (OBE-109): they are random, and a run's hex Stripe keys hold a run of digits that reads as a card
+ * number in about one run in 490, which the card-number check would otherwise name first (FIX-W85-GOLDEN-AC3). It runs
  * before the comparison, so a recording with `-u` cannot write one either.
  */
-function expectNoSecrets(file: string, text: string): void {
+function expectNoSecrets(
+  file: string,
+  text: string,
+  credentials: readonly string[] = setUpCredentials(),
+): void {
+  if (credentials.some((value) => text.includes(value))) {
+    throw new Error(`The golden text of ${file} holds a credential of the set-up`);
+  }
   if (holdsCardNumber(text)) {
     throw new Error(`The golden text of ${file} holds a card number`);
   }
@@ -1148,11 +1165,6 @@ function expectNoSecrets(file: string, text: string): void {
     bookingTokens.some((token) => text.includes(token))
   ) {
     throw new Error(`The golden text of ${file} holds the token request or a token`);
-  }
-  if (
-    [clientId, clientSecret, alphaSk, ...Object.values(STRIPE_KEYS)].some((value) => text.includes(value))
-  ) {
-    throw new Error(`The golden text of ${file} holds a credential of the set-up`);
   }
   if ([PASSPORT_NUMBER, ...Object.values(IDENTIFICATION_NUMBERS)].some((number) => text.includes(number))) {
     throw new Error(`The golden text of ${file} holds an unmasked document number`);
@@ -1419,8 +1431,9 @@ describe("the golden comparison [OBE-124 AC2]", () => {
 });
 
 describe("the golden files' contents [OBE-124 AC3]", () => {
+  const text = (value: unknown) => printGolden({ steps: [{ caller: "alpha", body: { value } }] });
+
   it("refuses a golden text with a card number, a security code, a token, a credential or an unmasked document number", () => {
-    const text = (value: unknown) => printGolden({ steps: [{ caller: "alpha", body: { value } }] });
     expect(() =>
       expectNoSecrets("x.json", text("IB3436 98.47 EUR 2099-03-15T07:15:00 5678 411111")),
     ).not.toThrow();
@@ -1443,6 +1456,15 @@ describe("the golden files' contents [OBE-124 AC3]", () => {
         /x\.json holds an unmasked document number/,
       );
     }
+  });
+
+  it("names a credential of the set-up as a credential, also one whose characters read as a card number [FIX-W85-GOLDEN-AC3]", () => {
+    // The shape of the run's Stripe keys (`sk_test_` and 40 hex characters) holding Visa's test number.
+    const cardShaped = `sk_test_4111111111111111${"a".repeat(24)}`;
+    expect(holdsCardNumber(cardShaped)).toBe(true);
+    expect(() => expectNoSecrets("x.json", text(`id ${cardShaped}.`), [cardShaped])).toThrow(
+      /x\.json holds a credential/,
+    );
   });
 });
 
