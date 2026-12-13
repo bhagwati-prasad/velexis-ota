@@ -345,9 +345,11 @@ previewed, edited and reset like the other keys; nothing sends it before OBE-178
 item 11's default text, accepted with the owner's go for wave 84 on 2026-12-10; the key's place after
 `booking.confirmed_ticketless`, the variable `case.deadlineAt`, the default's exact words and subject and the label
 "Tickets not issued yet" are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report,
-where the owner may change it. Open point: no test pins the OTA admin's list of keys (`TEMPLATE_KEYS` in
-`repo:ota/admin/src/app/(console)/settings/content-rules.ts`) against the API's, so a key missing here would only show
-by its name (a follow-up in OBE-178's block).
+where the owner may change it. Until 2026-12-13 no test pinned the OTA admin's list of keys (`TEMPLATE_KEYS` in
+`repo:ota/admin/src/app/(console)/settings/content-rules.ts`) against the API's, so a key missing here would only have
+shown by its name. 2026-12-13 (FIX-W85-TEMPLATE-KEYS, the owner's answer 2 of 2026-12-13): a case of
+`repo:ota/admin/src/app/(console)/settings/content-actions.test.ts` compares the list with `NotificationTemplateKey` in
+the OTA OpenAPI document and fails when either side adds or drops a key, or when their order differs.
 
 ### Supplier log `/supplier-log`
 

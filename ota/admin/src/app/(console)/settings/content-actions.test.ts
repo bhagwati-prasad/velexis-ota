@@ -9,6 +9,7 @@
 // are to the real actions. Next.js's request scope, `redirect()` and `revalidatePath()` are mocked. Every token, id and
 // name here is a dummy; the OTA is in Europe/Oslo.
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import type { NotificationTemplate, StaffRole, StorefrontPage } from "@velexis/ota-sdk";
 import { Window } from "happy-dom";
@@ -54,6 +55,8 @@ import {
 } from "@/lib/session";
 
 import {
+  TEMPLATE_KEY_PATTERN,
+  TEMPLATE_KEYS,
   lineExcerpt,
   lineRange,
   pageListQueryOf,
@@ -838,7 +841,48 @@ describe("resetTemplate", () => {
 
 // ---- Rules --------------------------------------------------------------------------------------------------------
 
+/** The `enum` list of `NotificationTemplateKey` in the OTA OpenAPI document (a schema of `components`). */
+const TEMPLATE_KEY_ENUM = /\n {4}NotificationTemplateKey:\n {6}type: string\n {6}enum:\n((?: {8}- .+\n)+)/;
+
+/**
+ * The API's template keys in the document's order: the OpenAPI document read as text, as the storefront settings' test
+ * reads it (the admin reaches the backend only through the SDK; the backend's contract test pins its registry to the
+ * same list, console-settings.contract.test.ts).
+ */
+function documentTemplateKeys(): string[] {
+  const document = readFileSync(
+    new URL("../../../../../backend/openapi/velexis-ota-booking-api.openapi.yaml", import.meta.url),
+    "utf8",
+  );
+  return (TEMPLATE_KEY_ENUM.exec(document)?.[1] ?? "")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => line.replace(/^ {8}- /, "").trim());
+}
+
 describe("content rules", () => {
+  it("[FIX-W85-TEMPLATE-KEYS] lists every template key of the API and no other, once each, in the document's order", () => {
+    const api = documentTemplateKeys();
+    const admin: string[] = TEMPLATE_KEYS.map((choice) => choice.value);
+    // The document is read as this test expects: a list of keys of the API's shape.
+    expect(api.length).toBeGreaterThan(0);
+    for (const key of api) {
+      expect(key).toMatch(TEMPLATE_KEY_PATTERN);
+    }
+    // Both directions, each named: a key the API added that the admin lacks, and a key the admin lists that the API
+    // does not have.
+    expect(
+      api.filter((key) => !admin.includes(key)),
+      "keys of NotificationTemplateKey missing from TEMPLATE_KEYS",
+    ).toEqual([]);
+    expect(
+      admin.filter((key) => !api.includes(key)),
+      "keys of TEMPLATE_KEYS that NotificationTemplateKey does not have",
+    ).toEqual([]);
+    // Each once, in the document's order, as the list's comment says.
+    expect(admin).toEqual(api);
+  });
+
   it("[OAD-015 AC2] finds the lines around a reported line and where it is in the body", () => {
     const body = "## Title\n\nText\n<b>bold</b>\nmore\n\nend";
 
