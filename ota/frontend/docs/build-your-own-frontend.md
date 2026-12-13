@@ -764,6 +764,6 @@ These are the limits of [the multi-supplier plan §9.3](../../../docs/mvp/plans/
 
 ### 14.4 Asking which supplier served a booking
 
-An OTA can provide a booking ID to Velexis and ask for it's supplier over an email.
+An OTA can provide a booking ID to Velexis and ask for its supplier over an email.
 
 Send the booking's `reference`, its `supplyId` and the date it was booked: Velexis finds the supplier from the supply id the booking was written with (§14.1).
