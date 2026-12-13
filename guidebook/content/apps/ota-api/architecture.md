@@ -575,10 +575,10 @@ is written between the pre-read and the list, or whose `(supplier, supply_id)` p
 can be matched once by the supplier's record, while the answer stays masked; reading every distinct pair of the
 environment's bookings, or failing closed, would close it); for such a booking the `OFFICE_NOT_ALLOWED` refusal ("an
 office outside this OTA's offices") and the "Outcome unknown, reconciling" banner ("looks for it in the queuing
-office") still name an office, outside answer 11's list; the
-guest lookup (`repo:ota/backend/src/bookings/guest-access.service.ts`) still matches a Velexis-supplied booking by the
-supplier's record, left for later by the owner's answer 14 of 2026-12-13; customer scope's stored `booking.created`
-rows and the e-mails sent before keep their text (OBE-154's accepted note).
+office") still name an office, outside answer 11's list; the guest lookup
+(`repo:ota/backend/src/bookings/guest-access.service.ts`) still matches a Velexis-supplied booking by the supplier's
+record, left for later by the owner's answer 14 of 2026-12-13; customer scope's stored `booking.created` rows and the
+e-mails sent before keep their text (OBE-154's accepted note; information unless the owner says otherwise).
 
 Since OBE-185 (2026-12-12; ADR-0030 item 17 and Annex A rule 3.4) the extras have a neutral list: every catalogue
 (`flights.getAncillaries` and a priced offer's `ancillaryCatalogue`) also answers each option in `extras`
@@ -972,7 +972,7 @@ and alone. 2026-12-13 (FIX-W85-GOLDEN-AC3, the owner's answer 2 of 2026-12-13): 
 looked for a card number (`holdsCardNumber`: a run of 12 to 19 digits that starts with 2 to 6 and passes the Luhn
 check) before the set-up's credentials, and the run's random Stripe test secret key (`sk_test_` and 40 hex characters)
 holds such a run in about one run in 490, so a credential was named as a card number. The fix looks for the
-credentials first, as `golden-shopping` (OBE-109) does (`setUpCredentials()`), and a new case "[FIX-W85-GOLDEN-AC3]"
+credentials (`setUpCredentials()`) first, as `golden-shopping` (OBE-109) does, and a new case "[FIX-W85-GOLDEN-AC3]"
 proves that a card-shaped credential is named as a credential; the five checks and every existing assertion stay, and
 no golden file changes. The remedy (the credential check first, in place of drawing credentials that cannot hold such a
 run, OBE-153's option) is Proposed (lead), made after the owner's go for wave 85 and named in the wave's report, where

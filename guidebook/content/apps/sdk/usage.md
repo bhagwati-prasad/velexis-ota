@@ -52,10 +52,10 @@ build-your-own-frontend guide's §14 explains these changes to integrators
 (`repo:ota/frontend/docs/build-your-own-frontend.md`; its extras bullet has a dated update of 2026-12-12 for OBE-185).
 SDK-021 landed its steps 2 to 6 only, by the owner's answer 4 of 2026-12-10, and its sentences gated on counsel's
 wording went to the block SDK-022. Since SDK-022 (wave 85, 2026-12-13) §14 has counsel's wording for integrators,
-relayed by the owner on 2026-12-13 (the owner's answer 7), word for word with "its" (answer 8). Its first sentence,
-"Velexis does not name the supplier behind its offers and bookings.", opens §14.2, and its second, "An OTA can provide a
-booking ID to Velexis and ask for its supplier over an email.", is the new §14.4 "Asking which supplier served a
-booking". One technical line follows it, on what to send (the booking's `reference`, its `supplyId` and the date it was
+relayed by the owner on 2026-12-13 (the owner's answer 7), word for word but for counsel's "it's", which became "its"
+(answer 8). Its first sentence, "Velexis does not name the supplier behind its offers and bookings.", opens §14.2, and
+its second, "An OTA can provide a booking ID to Velexis and ask for its supplier over an email.", is the new §14.4
+"Asking which supplier served a booking". One technical line follows it, on what to send (the booking's `reference`, its `supplyId` and the date it was
 booked; answer 10), which is not legal wording and does not restate counsel's. §14.4 names no e-mail address yet, as
 Velexis has no support mailbox (answer 9). §14's technical sentences about suppliers are kept, and SDK-022 left the
 SDK's README §9 and its changelog as they were (no method or type changes). This answers ADR-0030 question 19 in its
