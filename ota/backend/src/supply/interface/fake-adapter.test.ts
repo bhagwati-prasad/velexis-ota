@@ -792,21 +792,34 @@ describe("the build output", () => {
 
   it("no file that ships imports the test folder", () => {
     const testFolder = join(APP_DIR, "test");
+    // TypeScript's import scanner, not a full parse of every file: it reads the `import … from`, `export … from`,
+    // `import()` and `require()` specifiers of a file at a fraction of the cost of `createSourceFile`. It skips
+    // `export * as ns from` and `export type * as ns from` (the Amadeus `generated/index.ts` has nine), and a regular
+    // expression with a backtick or `/*` in it can throw it off for the rest of the file. So each file whose text has
+    // `test/` or `test\` (a specifier into the test folder is written with one) is also parsed in full, and its import
+    // and export declarations are read there too.
     const importers = buildFiles().flatMap((name) => {
       const path = join(APP_DIR, name);
-      const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, false);
-      return source.statements.flatMap((statement) => {
-        const specifier =
-          (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
-          statement.moduleSpecifier !== undefined &&
-          ts.isStringLiteral(statement.moduleSpecifier)
-            ? statement.moduleSpecifier.text
-            : undefined;
-        return specifier?.startsWith(".") === true &&
-          resolve(path, "..", specifier).startsWith(`${testFolder}/`)
+      const text = readFileSync(path, "utf8");
+      const specifiers = new Set(
+        ts.preProcessFile(text, true, true).importedFiles.map(({ fileName }) => fileName),
+      );
+      if (/test[/\\]/.test(text)) {
+        for (const statement of ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false).statements) {
+          if (
+            (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
+            statement.moduleSpecifier !== undefined &&
+            ts.isStringLiteral(statement.moduleSpecifier)
+          ) {
+            specifiers.add(statement.moduleSpecifier.text);
+          }
+        }
+      }
+      return [...specifiers].flatMap((specifier) =>
+        specifier.startsWith(".") && resolve(path, "..", specifier).startsWith(`${testFolder}/`)
           ? [`${name} → ${specifier}`]
-          : [];
-      });
+          : [],
+      );
     });
     expect(importers).toEqual([]);
     expect(readdirSync(join(testFolder, "supply"))).toContain("fake-adapter.ts");

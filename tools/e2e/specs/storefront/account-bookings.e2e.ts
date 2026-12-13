@@ -99,6 +99,23 @@ async function storefrontCookies(context: BrowserContext) {
   return new Map(cookies.map((cookie) => [cookie.name, cookie]));
 }
 
+/**
+ * The `iat` claim (epoch seconds) of an access token, read without its signature. A token without one fails the test
+ * with an error that names no token, so the wait on it can never lapse unseen.
+ */
+function issuedAtOf(token: string): number {
+  try {
+    const claims: unknown = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
+    const iat = typeof claims === "object" && claims !== null ? (claims as { iat?: unknown }).iat : undefined;
+    if (typeof iat === "number") {
+      return iat;
+    }
+  } catch {
+    // Not a JWT's JSON payload: no claim to read.
+  }
+  throw new Error(`the ${ACCESS_COOKIE} cookie holds no token with an iat claim`);
+}
+
 /** A cookie's attributes without its value, which a failed assertion would print: the tokens stay out of reports. */
 function attributesOf(cookie: Cookie | undefined) {
   return cookie === undefined
@@ -514,6 +531,14 @@ test.describe("the account and bookings journey", () => {
   async function expectSilentRefresh(expire: (context: BrowserContext) => Promise<void>): Promise<void> {
     const { context, page, guards } = journey;
     const before = await storefrontCookies(context);
+    // The OTA API signs a session's access token deterministically (EdDSA; the claims typ, sub, tid, sid, iat and exp,
+    // no jti), so a refresh in the same second as the token in `before` sets the very same value again and "rotated"
+    // below fails although the session was refreshed. Wait until the clock is past that token's second.
+    const beforeAccess = before.get(ACCESS_COOKIE)?.value;
+    if (beforeAccess !== undefined) {
+      const issuedAt = issuedAtOf(beforeAccess);
+      await expect.poll(() => Math.floor(Date.now() / 1000)).toBeGreaterThan(issuedAt);
+    }
     await expire(context);
     const seen = recordApiAnswers(page);
     await page.goto("/bookings.html?tab=cancelled");
