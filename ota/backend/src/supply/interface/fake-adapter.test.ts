@@ -795,16 +795,18 @@ describe("the build output", () => {
     // TypeScript's import scanner, not a full parse of every file: it reads the `import … from`, `export … from`,
     // `import()` and `require()` specifiers of a file at a fraction of the cost of `createSourceFile`. It skips
     // `export * as ns from` and `export type * as ns from` (the Amadeus `generated/index.ts` has nine), and a regular
-    // expression with a backtick or `/*` in it can throw it off for the rest of the file. So each file whose text has
-    // `test/` or `test\` (a specifier into the test folder is written with one) is also parsed in full, and its import
-    // and export declarations are read there too.
+    // expression with a backtick or `/*` in it can throw it off for the rest of the file. So a file is also parsed in
+    // full, and its import and export declarations are read there too, whenever it could hold a specifier into the test
+    // folder: one that resolves under `test/` has `test/` in its value, so the file's text has `test/` literally or the
+    // literal has an escape (`\x74`, `\u0074`, `\/`, a line continuation…), that is a quote followed by a backslash
+    // on one line.
     const importers = buildFiles().flatMap((name) => {
       const path = join(APP_DIR, name);
       const text = readFileSync(path, "utf8");
       const specifiers = new Set(
         ts.preProcessFile(text, true, true).importedFiles.map(({ fileName }) => fileName),
       );
-      if (/test[/\\]/.test(text)) {
+      if (text.includes("test/") || /["'][^"'\n]*\\/.test(text)) {
         for (const statement of ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false).statements) {
           if (
             (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) &&
