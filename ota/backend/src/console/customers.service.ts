@@ -37,6 +37,7 @@
 // OTA's own source answers as before. The registry reads are a property (`platform`), so the constructor stays as it
 // is. Proposed (lead), made after the owner's go for wave 85 and named in the wave's report, where the owner may change
 // it: the draft of `get` and the property.
+// 2026-12-15: accepted with the owner's go for wave 86.
 import { Inject, Injectable } from "@nestjs/common";
 import type { components, operations } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";

@@ -363,7 +363,7 @@ Applied to the lines of 2026-12-15: 72 of the 85 calls are successes. Times are 
 - **Not counted.** The refusals are listed in [14.2](#142-limits-met) with their codes, never among the times. Three of them have no time at all: the first calls of AncillaryPricing, PreciseBooking and WalletBalance, which the recorder refused to write without `--scenario`; its output lines for them give no time.
 - **ModifyOrderStatus** answered once, in 534 ms. It has no row: it works in the sandbox only (PKF-104) and is no step of the flow.
 
-Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: the table of 2026-12-15 beside the one of 2026-12-02, which stays as it was, its last column, and the list of the times.
+Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: the table of 2026-12-15 beside the one of 2026-12-02, which stays as it was, its last column, and the list of the times. 2026-12-15: accepted with the owner's go for wave 86.
 
 ### 14.2 Limits met
 
@@ -401,7 +401,7 @@ The run of 2026-12-15 met these. "Met after" counts the calls of the operation i
 - **Throttling and the other limits: none met.** The run made 85 calls in 8 minutes 5 seconds, one at a time, at most 23 of them within one minute (from 07:28:19, 17 of them Shopping). The numbers behind B035 and B046 stay unknown (PKF-014, Q28).
 - **B112 on OrderPricing.** The three calls checked the order that Ticketing had paid and ModifyOrderStatus had moved to ISSED. Only the timing lines and the recorder's output lines show them: the timing run kept no fixture ([14.4](#144-the-rows)).
 
-Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: the rows of 2026-12-15 above, which list each refusal of the run, the HTTP 404 of a path among them, as a limit met.
+Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: the rows of 2026-12-15 above, which list each refusal of the run, the HTTP 404 of a path among them, as a limit met. 2026-12-15: accepted with the owner's go for wave 86.
 
 ### 14.3 The search deadline and the server budget of `checkout.complete`
 
@@ -423,7 +423,7 @@ deadline = the 95th percentile of Shopping (14.1)
          = 8041 ms   (2026-12-15: count 21; rank ⌈0.95 × 21⌉ = 20)
 ```
 
-The 8041 ms is the time of the run's first call, a first call of its search; the repeated searches took 905 to 2534 ms (14.1). Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: 8041 ms as the proposal from sandbox data; its adoption is open, and OBE-167 fixes the number.
+The 8041 ms is the time of the run's first call, a first call of its search; the repeated searches took 905 to 2534 ms (14.1). Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: 8041 ms as the proposal from sandbox data; its adoption is open, and OBE-167 fixes the number. 2026-12-15: accepted with the owner's go for wave 86 as a proposal; its adoption stays open.
 
 **The server budget of `checkout.complete`.** The sum of the PKFare calls of one completion, each at its 95th percentile (14.1). It counts the supplier calls only: Stripe's capture and Velexis's own work in the same request are not in it.
 
@@ -472,7 +472,7 @@ budget = those three + WalletBalance + Ticketing
 - **Ticketing** has two successes (the two orders paid), so its 95th percentile is the slower of the two, 1112 ms.
 - **OrderPricing right after the booking, 2026-12-15.** Four orders were checked with OrderPricing, and each needed one call: the first call answered `0` every time, and none of B103, B107 or B109 was met (PKF-051). The wait after PreciseBooking's answer was about 23 s for the order of the set, checked step by step, and about 2 s or less for the three orders of the timing run (from the lines' UTC times, whole seconds at the start of each call, plus the booking's time). So the sum counts one OrderPricing call and no wait. One order was paid with no OrderPricing call before Ticketing (PKF-127; PKF-050 says that PKFare then runs it itself).
 
-Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: 20822 ms and the open wallet term as the proposal from sandbox data, its adoption open, and how the waits were read from the lines.
+Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: 20822 ms and the open wallet term as the proposal from sandbox data, its adoption open, and how the waits were read from the lines. 2026-12-15: accepted with the owner's go for wave 86 as a proposal; its adoption stays open.
 
 ### 14.4 The rows
 

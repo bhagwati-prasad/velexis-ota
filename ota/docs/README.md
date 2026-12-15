@@ -47,7 +47,7 @@ What the OTA backend relies on from its suppliers other than Amadeus (milestone 
 
 | Document | One line |
 |---|---|
-| [`suppliers/pkfare-facts.md`](suppliers/pkfare-facts.md) | Every PKFare fact the multi-supplier plan and its task blocks rely on, with its source in the owner's [`docs/pkfare/`](../../docs/pkfare/README.md) (page and line) or the workflow image, its status (stated, observed, assumed) and the plan sections and tasks that rely on it; the API versions of the image and of the pages; the questions for PKFare. Task blocks that build on PKFare read it first (OBE-107). |
+| [`suppliers/pkfare-facts.md`](suppliers/pkfare-facts.md) | Every PKFare fact the multi-supplier plan and its task blocks rely on, with its source in the owner's [`docs/pkfare/`](../../docs/pkfare/README.md) (page and line) or the workflow image, its status (stated, observed, assumed) and the plan sections and tasks that rely on it; the API versions of the image and of the pages; the questions for PKFare. Since 2026-12-02 and 2026-12-15 also PKFare's sandbox times and limits (section 14, OBE-108), and since 2026-12-15 the exit of phase P1: A6, A8 and A9 checked, and the facts still assumed with their questions (section 15, X-059). Task blocks that build on PKFare read it first (OBE-107). |
 
 ## Runbooks
 

@@ -28,6 +28,7 @@
 // name the queuing office use their Velexis words; an own source keeps every string of `REVIEW_STRINGS` and posts no
 // such field. What the dialog sends to the API is the same. Proposed (lead), made after the owner's go for wave 85 and
 // named in the wave's report, where the owner may change it: the texts and the hidden field.
+// 2026-12-15: accepted with the owner's go for wave 86.
 import { useId, useState } from "react";
 
 import {

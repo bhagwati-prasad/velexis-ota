@@ -206,6 +206,7 @@
 // Proposed (lead), made after the owner's go for wave 85 and named in the wave's report, where the owner may change it:
 // where the source is told, the patch asking only with `notifyCustomer`, and the claim released when the platform
 // cannot be read.
+// 2026-12-15: accepted with the owner's go for wave 86.
 import { Inject, Injectable } from "@nestjs/common";
 import type { components, operations } from "@velexis/api-types";
 import type { Insertable, TenantDatabase, Updateable } from "@velexis/db";

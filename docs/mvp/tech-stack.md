@@ -14,7 +14,7 @@ Related: [`architecture.md`](architecture.md) (where each piece runs), [`convent
 |---|---|---|
 | Node.js | **24 LTS** (24.x, `.nvmrc`) | Product owner's decision of 2026-11-15 ([ADR-0029](adr/0029-nodejs-24-runtime.md)): Node 22 reaches end of life on 2027-04-30, before the launch. Node 24 has been in maintenance since 2026-10-20 (security and critical fixes only) and reaches end of life on 2028-04-30. Built-in `fetch`, `require(esm)`. The next major, Node 26, follows once ADR-0029 item 11's conditions hold (Vitest 5, a corepack replacement, NodeSource packages for Ubuntu 24.04, Tailwind 4.3, a pnpm that supports it), by 2028-04-30 at the latest. |
 | pnpm | **9** (exact in `packageManager`) | Fast, strict workspaces; `pnpm deploy` builds self-contained app folders for the VM. |
-| Turborepo | **2** (2.x) | Task graph and local caching across 17 workspace packages (six apps and the SDK, seven shared packages including the dev-only `@velexis/testing`, and the tools `@velexis/reference-data`, `@velexis/amadeus-stub`, `@velexis/e2e`; [ADR-0002](adr/0002-monorepo-pnpm-turborepo.md)). |
+| Turborepo | **2** (2.x) | Task graph and local caching across 18 workspace packages (six apps and the SDK, seven shared packages including the dev-only `@velexis/testing`, and the tools `@velexis/reference-data`, `@velexis/amadeus-stub`, `@velexis/pkfare-stub` (since 2026-11-28), `@velexis/e2e`; [ADR-0002](adr/0002-monorepo-pnpm-turborepo.md)). |
 | TypeScript | **5.6** (5.6.x) | One compiler version for apps, packages and the SDK's `checkJs`. |
 | PostgreSQL | **16** (16.x, PGDG apt) | The reference DDL was validated on 16 ([db README](../velexis-sdk/db/README.md)). |
 | Redis | **7** (7.4.x, packages.redis.io apt) | BullMQ, caches, one-time tokens, rate limits. |

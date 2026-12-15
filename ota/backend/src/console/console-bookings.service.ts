@@ -68,6 +68,7 @@
 // answers hide the supplier's record too (console-bookings.mapper.ts `toConsoleEvent`). Proposed (lead), made after the
 // owner's go for wave 85 and named in the wave's report, where the owner may change it: the read of the candidate
 // sources, where it sits and the parameter.
+// 2026-12-15: accepted with the owner's go for wave 86.
 //
 // Neither read is audited (the document: "Read-only; not audited per call", "Viewing is not audited"): their handlers
 // do not opt in with `@AuditedRead`, so the console audit interceptor writes a row only for a refused or failed call

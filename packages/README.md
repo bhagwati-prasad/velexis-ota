@@ -216,6 +216,7 @@ expectResponseToMatch("searchFlightOffers", res);     // Ajv against the OpenAPI
 | Package | Folder | Purpose | Task |
 |---|---|---|---|
 | `@velexis/amadeus-stub` | `tools/amadeus-stub` | Amadeus stub server (OAuth + operations, fixtures, scenarios, request validation), port 4900; fixture recording with scrubbing and a personal-data scan | X-026, X-034 |
+| `@velexis/pkfare-stub` | `tools/pkfare-stub` | PKFare recorder `pnpm pkfare:record` with allow-list scrubbing, the recorded fixture set with its manifest, and the PKFare fake (loopback server, port 4950, `pnpm stub:pkfare`); dev-only | X-056, X-057, X-058 |
 | `@velexis/reference-data` | `tools/reference-data` | Vendored airport, airline, country, currency, time zone and aircraft snapshots + loader CLI | X-017, X-018 |
 | `@velexis/e2e` | `tools/e2e` | Playwright journeys (created by the component plans) | — |
 

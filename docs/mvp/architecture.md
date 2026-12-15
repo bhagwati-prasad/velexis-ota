@@ -141,7 +141,7 @@ flowchart LR
 | `@velexis/api-types` | `packages/api-types` | Types generated from both OpenAPI documents; queue message contracts under `/jobs` ([ADR-0006](adr/0006-contract-first-openapi.md)) | Everything, including the SDK (types only) |
 | `@velexis/testing` | `packages/testing` | Test databases, Redis, clock, response checks, Mailpit, Stripe and Amadeus stub helpers ([ADR-0022](adr/0022-shared-test-support-package.md)) | Every package and app, **devDependency only** |
 
-Tools: `tools/reference-data` (`@velexis/reference-data`: vendored datasets and the loader that deploys run, [ADR-0024](adr/0024-reference-data-sources-and-loader.md)), `tools/amadeus-stub` (`@velexis/amadeus-stub`, port 4900), `tools/e2e` (`@velexis/e2e`, Playwright), `tools/plan-lint` (plain script), plus Mailpit (SMTP 1025, UI 8025) in development and CI.
+Tools: `tools/reference-data` (`@velexis/reference-data`: vendored datasets and the loader that deploys run, [ADR-0024](adr/0024-reference-data-sources-and-loader.md)), `tools/amadeus-stub` (`@velexis/amadeus-stub`, port 4900), `tools/pkfare-stub` (`@velexis/pkfare-stub`: PKFare's recorder `pnpm pkfare:record`, the recorded fixtures and, since 2026-12-15, the PKFare fake on port 4950; dev-only), `tools/e2e` (`@velexis/e2e`, Playwright), `tools/plan-lint` (plain script), plus Mailpit (SMTP 1025, UI 8025) in development and CI.
 
 ## 3. Hosts, ports and the VM
 

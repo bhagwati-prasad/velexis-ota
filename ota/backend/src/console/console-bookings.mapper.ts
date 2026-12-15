@@ -111,6 +111,7 @@
 // `notes`) is the staff's own words and is answered verbatim; an OTA's own source answers every event as stored.
 // Proposed (lead), made after the owner's go for wave 85 and named in the wave's report, where the owner may change it:
 // the masking at read time, its rule and the names `maskedRecordOf` and `withoutRecordOf`.
+// 2026-12-15: accepted with the owner's go for wave 86.
 import { supplyMembersOf } from "../supply/registry/supply-label";
 import type { components } from "@velexis/api-types";
 import { redactPayload } from "@velexis/logger";

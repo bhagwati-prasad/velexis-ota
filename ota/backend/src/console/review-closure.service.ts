@@ -93,6 +93,7 @@
 // paid from a supplier balance) and OBE-198's (an open case "order unknown"). Proposed (lead), made after the owner's
 // go for wave 85 and named in the wave's report, where the owner may change it: where the source is told, the stored
 // event and staff action kept as they are, and the property.
+// 2026-12-15: accepted with the owner's go for wave 86.
 //
 // Log lines carry ids, codes and outcomes, never a name, a note or a body.
 import { InjectQueue } from "@nestjs/bullmq";

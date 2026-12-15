@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-10-12
 **Deciders:** Product owner (one repository, shared libraries), lead architect (tooling)
-**Revisions:** 2026-10-12 (planning review): the table lists `@velexis/testing` ([ADR-0022](0022-shared-test-support-package.md)) and `@velexis/reference-data` ([ADR-0024](0024-reference-data-sources-and-loader.md)); 17 workspace packages. 2026-11-06 (lead decision (11f) of 2026-11-06, recording FIX-W46-SHARED): the shared root Vitest file is `vitest.config.ts`, a projects config, instead of `vitest.workspace.ts` (dated note under item 6). 2026-11-17 ([ADR-0029](0029-nodejs-24-runtime.md), task X-048): the runtime is Node.js 24, so `engines.node` is `>=24 <25` and `.nvmrc` holds `24` (dated note under item 1), and Node 24 can `require()` ES modules (Negative).
+**Revisions:** 2026-10-12 (planning review): the table lists `@velexis/testing` ([ADR-0022](0022-shared-test-support-package.md)) and `@velexis/reference-data` ([ADR-0024](0024-reference-data-sources-and-loader.md)); 17 workspace packages. 2026-11-06 (lead decision (11f) of 2026-11-06, recording FIX-W46-SHARED): the shared root Vitest file is `vitest.config.ts`, a projects config, instead of `vitest.workspace.ts` (dated note under item 6). 2026-11-17 ([ADR-0029](0029-nodejs-24-runtime.md), task X-048): the runtime is Node.js 24, so `engines.node` is `>=24 <25` and `.nvmrc` holds `24` (dated note under item 1), and Node 24 can `require()` ES modules (Negative). 2026-12-15 (the wave-86 records): the table lists `@velexis/pkfare-stub`, a dev-only tool since X-056 (2026-11-28; the PKFare fake since X-058, 2026-12-15); 18 workspace packages.
 
 ## Context
 
@@ -34,9 +34,10 @@
    | `packages/testing` | `@velexis/testing` | Test support: test databases, Redis, clock, response checks, Mailpit, Stripe and Amadeus stub helpers. **devDependency only** |
    | `tools/reference-data` | `@velexis/reference-data` | Vendored reference datasets and their loader CLI, shipped in releases |
    | `tools/amadeus-stub` | `@velexis/amadeus-stub` | Amadeus stub server for dev and tests (devDependency only) |
+   | `tools/pkfare-stub` | `@velexis/pkfare-stub` | PKFare recorder, fixtures and fake server for dev and tests (devDependency only; since 2026-11-28) |
    | `tools/e2e` | `@velexis/e2e` | Playwright end-to-end suite |
 
-   That is 17 workspace packages. `tools/plan-lint` stays a plain script with no `package.json`.
+   That is 17 workspace packages (18 since `@velexis/pkfare-stub`, 2026-11-28). `tools/plan-lint` stays a plain script with no `package.json`.
 4. **Module format.**
    - Backends and the Node-side shared packages are TypeScript compiled by `tsc` to **CommonJS** in `dist/`, with declarations. This is the path NestJS supports best.
    - The SDK and the storefront are **ES modules**.
@@ -70,7 +71,7 @@
 
 ## Alternatives considered
 
-- **Nx.** More powerful generators and graph rules, but heavier to learn and configure. Turborepo is enough for 17 packages.
+- **Nx.** More powerful generators and graph rules, but heavier to learn and configure. Turborepo is enough for 17 packages (18 since 2026-11-28).
 - **npm or Yarn workspaces.** pnpm is faster, stricter about phantom dependencies and has `pnpm deploy` for building self-contained app folders ([ADR-0007](0007-single-vm-without-docker.md)).
 - **Several repositories.** Cross-component changes would need coordinated releases. That is too much overhead for one developer.
 - **ESM everywhere.** Possible with NestJS 11 but less trodden. Agents make fewer mistakes on the default CommonJS setup.

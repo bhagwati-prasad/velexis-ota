@@ -33,6 +33,7 @@
 // events without the supplier's record, which the stored rows keep. The same rows on alpha's own connection answer as
 // before (the positive control). Proposed (lead), made after the owner's go for wave 85 and named in the wave's report,
 // where the owner may change it: `customerBookingOf`, its inline rows and events, and the cases' names.
+// 2026-12-15: accepted with the owner's go for wave 86.
 import { randomBytes, randomUUID } from "node:crypto";
 import type { OtaOperationId } from "@velexis/api-types/operations";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
