@@ -207,8 +207,24 @@ PKF-059), and its section 14 records the sandbox measurements: none, since no ca
 B207) and, still open, the two numbers it derives from the times (the PKFare search deadline and the server budget of
 `checkout.complete`). The manifest's fields and entry names, the scan's rules, row PKF-125 and section 14's layout and
 formulas are Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may
-change it. 2026-12-02: accepted with the owner's go for wave 80. No fake server exists yet (X-058); the tests need no credentials and no network beyond the
-loopback.
+change it. 2026-12-02: accepted with the owner's go for wave 80.
+
+2026-12-15: after the owner's message "PKFare is working, except the wallet functionality. I'll paste the sandbox
+credentials, use them and run PKFare record.", the lead ran the recorder again, and X-057 committed the set of
+2026-12-15: 27 fixtures, among them four Shopping searches, PrecisePricing, Penalty, three orders through
+PreciseBooking, OrderPricing, Ticketing (two orders paid while WalletBalance still answered B207), OrderDetail in
+TO_BE_PAID, ISS_PRC, ISSED and CNCL, CancelOrder and ModifyOrderStatus, with the refusals B069 (AncillaryPricing is
+not enabled for Velexis), B011, B001, B041, B042 and B207. The manifest names 13 entries still missing, each with its
+reason: a WalletBalance answer with a balance and the refusal B022 (the wallet), an AncillaryPricing answer, B024 (PKFare answered B001), the OrderDetail states
+not reached, notifications and the statement sample. The facts file cites each fixture in the rows it shows (rows
+PKF-126 to PKF-132 are new), and OBE-108 added the run to section 14: the times of 72 successful calls, the limits met
+and the two derived numbers, the search deadline of 8041 ms and the server budget of 20822 ms plus the wallet balance
+read, not measured. The owner's answers of 2026-12-15: the scan leaves PKFare's flight and segment ids alone, an item
+of an id list only when it equals an id defined in the same answer ("Exempt, cross-checked"), and the recorder's
+default OrderDetail path is `/json/orderDetail/v14`, since the page's `V14` answered HTTP 404 ("Fix it now"). Which
+file records which entry, rows PKF-126 to PKF-132 and the two numbers are Proposed (lead), made after the owner's
+message of 2026-12-15 and named in the lead's report, where the owner may change it; whether the two numbers are
+adopted is open. No fake server exists yet (X-058); the tests need no credentials and no network beyond the loopback.
 
 | What to try | Command | What should happen |
 |---|---|---|
