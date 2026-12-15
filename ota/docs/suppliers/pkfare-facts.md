@@ -40,7 +40,7 @@ Every table has the same columns: the fact's id, the fact in our own words, its 
 | PKF-011 | How a legacy partner key is rotated. | none | assumed | §9.2 Wallet and key; X-072 |
 | PKF-012 | Signature V2 errors come with an HTTP error status: S201 to S205 with 401, S206 with 403, S207 with 400. S001 with 503 means "retry later". | `Docs/Guides/Signature V2.md:395-417` | stated | OBE-159, PBE-083 |
 | PKF-013 | In a support ticket PKFare asks for the API, version, environment, request time, request or trace id, order number and error code, and asks that the ticket hold no passwords, API keys, tokens or payment data. Signature V2 adds `X-PK-Request-Id` for this. | `Docs/Guides/PKFARE Buyer API Integration Process and UAT Guide.md:74-82, 153`; `Docs/Guides/Signature V2.md:73` | stated | OBE-159 |
-| PKF-014 | PKFare's response times per operation and its rate limits in numbers. The pages give none; Shopping and PrecisePricing refuse with B035 (concurrency) and B046 (look-to-book) without numbers. | none (the codes: `API Docs/API Reference/Air ticket booking APIs/Shopping V10.md:112-114, 122-124`; `API Docs/API Reference/Air ticket booking APIs/PrecisePricing V12.md:100-101, 149-151`) | assumed | §9.2 Hosts and speed; OBE-108, OBE-167 |
+| PKF-014 | PKFare's response times per operation and its rate limits in numbers. The pages give none; Shopping and PrecisePricing refuse with B035 (concurrency) and B046 (look-to-book) without numbers. 2026-12-15: OBE-108 measured the sandbox's times per operation ([14.1](#141-times-per-operation)); the row stays assumed ([14.4](#144-the-rows)). | none (the codes: `API Docs/API Reference/Air ticket booking APIs/Shopping V10.md:112-114, 122-124`; `API Docs/API Reference/Air ticket booking APIs/PrecisePricing V12.md:100-101, 149-151`) | assumed | §9.2 Hosts and speed; OBE-108, OBE-167 |
 
 ## 2. Search and offers
 
@@ -309,9 +309,11 @@ The developer sends this list to PKFare (plan §8). It has one question for each
 
 ## 14. Sandbox measurements
 
-Task OBE-108 wrote this section on 2026-12-02 (plan §4.1, §4.9 and §9.6 item 5; plan key G1-04). It holds PKFare's sandbox times per operation, the limits met, and the two numbers derived from them. The owner answered on 2026-12-02 that the lead runs the timing runs before wave 79, with the owner's sandbox credentials, and that a person runs them again by hand later (OBE-108's note of 2026-12-02). The task saw only what the lead handed over outside the repository, never a credential, and it called no host. A time here is a time of PKFare's sandbox and stands for no production time: PKFare's production times stay a question (PKF-014, Q28). The tables of this section are not fact tables: they have their own columns and no fact ids, and a fact that the measurements show stays in its row of sections 1 to 12 ([14.4](#144-the-rows)). Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the place of this section after section 13, its layout, and its tables without fact ids. 2026-12-02: accepted with the owner's go for wave 80.
+Task OBE-108 wrote this section on 2026-12-02 (plan §4.1, §4.9 and §9.6 item 5; plan key G1-04). It holds PKFare's sandbox times per operation, the limits met, and the two numbers derived from them. The owner answered on 2026-12-02 that the lead runs the timing runs before wave 79, with the owner's sandbox credentials, and that a person runs them again by hand later (OBE-108's note of 2026-12-02). The task saw only what the lead handed over outside the repository, never a credential, and it called no host. A time here is a time of PKFare's sandbox and stands for no production time: PKFare's production times stay a question (PKF-014, Q28). The tables of this section are not fact tables: they have their own columns and no fact ids, and a fact that the measurements show stays in its row of sections 1 to 12 ([14.4](#144-the-rows)). Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the place of this section after section 13, its layout, and its tables without fact ids. 2026-12-02: accepted with the owner's go for wave 80. 2026-12-15: OBE-108 added the lead's second run, of that day; the parts of 2026-12-02 stay as they were.
 
 **The run of 2026-12-02.** The lead's run made 10 calls: 9 Shopping and 1 WalletBalance, on the recorder's default paths, the newest set (`/json/shoppingV10`, `/json/walletBalance`; which set Velexis certifies on is ADR-0030 question 21, PKF-124). Shopping answered B009 to every call, so no later operation of the flow could be called, because each needs a Shopping answer (PKF-109). WalletBalance answered B207 once. The owner deferred activating and testing the wallet on 2026-12-02, so the lead timed no wallet reads. No order was made. The lead's file of timing lines is empty: the run has no time of a successful answer of any operation.
+
+**The run of 2026-12-15.** After the owner's message of 2026-12-15 ("PKFare is working, except the wallet functionality. I'll paste the sandbox credentials, use them and run PKFare record.") and the sandbox credentials that the owner sent, the lead ran the recorder again. The machine: the lead's cloud container (Linux), through the session's HTTPS proxy. The signature: the legacy `sign` (PKF-007). The paths: the recorder's defaults, the newest set, but for OrderDetail, read at `/json/orderDetail/v14` after `/json/orderDetail/V14` answered HTTP 404 (PKF-119). The lead's file of timing lines holds 85 lines, one per call, from 07:22:39 to 07:30:44 UTC, and each line agrees with the recorder's output line of its call. The first 32 calls were the recording calls of X-057's set (section 10), the refused attempts and the HTTP 404 among them. The other 53, from 07:28:19, are a timing run: Shopping 17 times on the four searches of the set; PrecisePricing and Penalty on six offers of a fresh AK search, the last of those Shopping calls; three more orders of that search's solution 1 (AK892 again, but another offer: another `solutionId`, and booking code Y in that search), each priced, booked, checked with OrderPricing, read, cancelled and read again; and OrderPricing and OrderDetail three times each on the issued order of the set. The calls were sequential, one at a time, and at most 23 fell within one minute. The task used only what the lead handed over outside the repository (the timing lines, the recorder's output lines, the request files and the recorded files) and called no host. The two runs share no operation with a time, so nothing compares between them.
 
 **The lines.** A timing line holds the UTC time of the call, the operation, the HTTP status, PKFare's error code and the time in milliseconds: never a body, a credential or a signature. The time is the recorder's (X-056, `tools/pkfare-stub/src/record.ts`): from sending the request to reading the whole answer, in whole milliseconds. So it includes the network between the recording machine and PKFare. A run compares only with runs on the same machine, as [performance §1](../performance.md#1-how-a-run-is-recorded) says of the load runs, so a later run names its machine.
 
@@ -340,6 +342,29 @@ Applied to the lines of 2026-12-02: no operation has a line, so every count is 0
 
 The rows are the operations of the flow (PKF-109) and WalletBalance (plan §4.9 step 4). TicketIssuanceNotify has no row: it is PKFare's call to us (PKF-075), the recorder has no listener (`tools/pkfare-stub/README.md`), and how a push is registered and tested is not known (PKF-083). ModifyOrderStatus works in the sandbox only (PKF-104) and is no step of the flow.
 
+Applied to the lines of 2026-12-15: 72 of the 85 calls are successes. Times are in milliseconds.
+
+| Operation | Count | Median | 95th percentile | Slowest | Date | Calls not counted |
+|---|---|---|---|---|---|---|
+| Shopping | 21 | 1262 | 8041 | 17218 | 2026-12-15 | none: 21 of 21 calls answered |
+| PrecisePricing | 12 | 2877 | 5317 | 5317 | 2026-12-15 | none: 12 of 12 |
+| Penalty | 8 | 853 | 4262 | 4262 | 2026-12-15 | none: 8 of 8 |
+| AncillaryPricing | 0 | none | none | none | 2026-12-15 | 2 of 2: B069 ([14.2](#142-limits-met)) |
+| PreciseBooking | 6 | 8047 | 13818 | 13818 | 2026-12-15 | 2 of 8: B011 |
+| OrderPricing | 4 | 499 | 575 | 575 | 2026-12-15 | 3 of 7: B112 |
+| WalletBalance | 0 | none | none | none | 2026-12-15 | 2 of 2: B207 |
+| Ticketing | 2 | 576 | 1112 | 1112 | 2026-12-15 | 1 of 3: B001 |
+| OrderDetail | 14 | 1116 | 2005 | 2005 | 2026-12-15 | 1 of 15: HTTP 404 at `/json/orderDetail/V14` |
+| CancelOrder | 4 | 295 | 1042 | 1042 | 2026-12-15 | 2 of 6: B041 and B042 |
+
+- **The ranks.** Shopping has 21 successes: its median is the time at rank ⌈0.50 × 21⌉ = 11 and its 95th percentile the time at rank ⌈0.95 × 21⌉ = 20. Every other operation has fewer than 20 successes, so its 95th percentile is its slowest answer; its median is the time at rank ⌈0.50 × n⌉ (PrecisePricing 6 of 12, Penalty 4 of 8, PreciseBooking 3 of 6, OrderPricing 2 of 4, Ticketing 1 of 2, OrderDetail 7 of 14, CancelOrder 2 of 4).
+- **The times, fast to slow.** Shopping: 905, 934, 967, 975, 998, 1045, 1081, 1087, 1171, 1258, 1262, 1265, 1459, 1606, 1655, 1819, 1887, 2534, 6092, 8041, 17218. PrecisePricing: 1359, 1640, 1745, 1878, 1944, 2877, 3219, 3329, 3702, 3809, 3959, 5317. Penalty: 757, 760, 785, 853, 866, 888, 907, 4262. PreciseBooking: 2199, 3716, 8047, 10237, 13722, 13818. OrderPricing: 366, 499, 515, 575. Ticketing: 576, 1112. OrderDetail: 457, 577, 689, 957, 1000, 1060, 1116, 1158, 1280, 1456, 1515, 1598, 1774, 2005. CancelOrder: 275, 295, 928, 1042.
+- **Shopping's first calls.** The three slowest Shopping answers were the first calls of their searches: 17218 ms (the UO return search, 35 solutions), 8041 ms (the AK search, the run's first call) and 6092 ms (the family search). The 17 calls of the timing run repeated the same four searches and took 905 to 2534 ms. So the 95th percentile, 8041 ms, rests on a first call.
+- **Not counted.** The refusals are listed in [14.2](#142-limits-met) with their codes, never among the times. Three of them have no time at all: the first calls of AncillaryPricing, PreciseBooking and WalletBalance, which the recorder refused to write without `--scenario`; its output lines for them give no time.
+- **ModifyOrderStatus** answered once, in 534 ms. It has no row: it works in the sandbox only (PKF-104) and is no step of the flow.
+
+Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: the table of 2026-12-15 beside the one of 2026-12-02, which stays as it was, its last column, and the list of the times.
+
 ### 14.2 Limits met
 
 Each refusal and limit of the run, with its code and after how many calls. A limit that the run did not meet reads "none met". Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the codes that the last row lists as the limits the run could meet (each code that the pages of Shopping V10 and PrecisePricing V12 call a limit, and HTTP 429). 2026-12-02: accepted with the owner's go for wave 80.
@@ -356,6 +381,28 @@ Each refusal and limit of the run, with its code and after how many calls. A lim
 - **Throttling and the other limits: none met.** The run made 10 calls in 83 minutes, at most 4 of them within one minute (10:31:21 to 10:32:19), so it tried no rate or concurrency limit. The numbers behind B035 and B046 stay unknown (PKF-014, Q28).
 - **The times of the two refusals.** The two fixtures hold one time each: 629 ms for the B009 refusal and 779 ms for the B207 refusal. They are times of refusals, not of the operations (OBE-108's note of 2026-12-02), and nothing in this section is computed from them.
 
+The run of 2026-12-15 met these. "Met after" counts the calls of the operation in the run. The WalletBalance fixture was recorded again on 2026-12-15 and holds that day's read (364 ms); the rows and bullets of 2026-12-02 above describe the file as it was then.
+
+| Limit | Operation | Met after | Calls with it | Time (UTC, 2026-12-15) | What the pages say | Shown by |
+|---|---|---|---|---|---|---|
+| B069 "AncillaryPricing is offline-1" (HTTP 200) | AncillaryPricing | 1 call: the first | 2 of 2 | 07:23:33 and 07:23:41 | "The AncillaryPricing API is offline, please contact PKFARE to enable it." (`API Docs/API Reference/Ancillary booking APIs/AncillaryPricing V7.md:16`; PKF-126) | `tools/pkfare-stub/fixtures/ancillary-pricing/ancillary-offline.json` (the second call) |
+| B011 "Reservation failed - Fare is unavailable." (HTTP 200) | PreciseBooking | 1 call: the first | 2 of 8 | 07:23:57 and 07:24:15 | "Fare is unavailable form GDS. Please select other flight options." (`API Docs/API Reference/Air ticket booking APIs/PreciseBooking V8.md:16`; PKF-130) | `tools/pkfare-stub/fixtures/precise-booking/fare-unavailable.json` (the second call) |
+| HTTP 404 without PKFare's `errorCode` (an error body), at `/json/orderDetail/V14` | OrderDetail | 1 call: the first | 1 of 15 | 07:25:13 | The page writes the path `/json/orderDetail/V14`, its version table `v14` (PKF-119) | the recorder's output line (the answer was not kept) |
+| B207 "PKFARE wallet not activated" (HTTP 200) | WalletBalance | 1 call: the first | 2 of 2 | 07:25:45 and 07:26:00 | The wallet is not activated (PKF-059) | `tools/pkfare-stub/fixtures/wallet-balance/wallet-not-activated.json` (the second call) |
+| B001 "Ticketing fail:Order status is invalid" (HTTP 200) | Ticketing | 2 calls: the second paid the same order again | 1 of 3 | 07:26:07 | Not on Ticketing's pages, which give B024 for an order already paid (PKF-058, PKF-128) | `tools/pkfare-stub/fixtures/ticketing/already-paid.json` |
+| B041 "The order had been cancelled." (HTTP 200) | CancelOrder | 2 calls: the second cancelled the same order again | 1 of 6 | 07:26:39 | The order is already cancelled (PKF-045) | `tools/pkfare-stub/fixtures/cancel-order/already-cancelled.json` |
+| B042 "Order cannot be cancelled." (HTTP 200) | CancelOrder | 3 calls: the third cancelled a paid order | 1 of 6 | 07:27:11 | On no page; the pages give B009 for an order that is not TO_BE_PAID (PKF-129) | `tools/pkfare-stub/fixtures/cancel-order/paid-order.json` |
+| B112 (HTTP 200) | OrderPricing | 5 calls: the fifth checked the issued order | 3 of 7 | 07:30:34, 07:30:38 and 07:30:42 | "The order has been paid before, please update status accordingly." (`API Docs/API Reference/Air ticket booking APIs/OrderPricing V6.md:16`; PKF-052) | the timing lines and the recorder's output lines (no fixture) |
+| Throttling or another limit: B035 (concurrency), B046 (look-to-book), B013 (route limited), B034 (Shopping service limited), B060 (interface limited) or HTTP 429 | any | none met | 0 of 85 | none | As in the table of 2026-12-02 | none |
+
+- **Refusals of the call, not of the rate.** B069, B011, B001, B041, B042 and B112 each answered one kind of call every time it was sent (AncillaryPricing; the booking of one offer; a second payment; a second cancel; the cancel of a paid order; OrderPricing of an order already paid), and the HTTP 404 answered one path. None depended on how many calls came before.
+- **B207 on WalletBalance.** Both reads answered B207, while Ticketing paid two orders (PKF-127). The owner's message of 2026-12-15 says that PKFare is working "except the wallet functionality".
+- **How often the balance could be read: none.** Both reads were refused with B207, so no balance was read and no read rate was tried. How often the balance may be read stays assumed (PKF-061, Q24).
+- **Throttling and the other limits: none met.** The run made 85 calls in 8 minutes 5 seconds, one at a time, at most 23 of them within one minute (from 07:28:19, 17 of them Shopping). The numbers behind B035 and B046 stay unknown (PKF-014, Q28).
+- **B112 on OrderPricing.** The three calls checked the order that Ticketing had paid and ModifyOrderStatus had moved to ISSED. Only the timing lines and the recorder's output lines show them: the timing run kept no fixture ([14.4](#144-the-rows)).
+
+Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: the rows of 2026-12-15 above, which list each refusal of the run, the HTTP 404 of a path among them, as a limit met.
+
 ### 14.3 The search deadline and the server budget of `checkout.complete`
 
 OBE-108 derives two numbers and shows their arithmetic: the PKFare search deadline, from Shopping, and the server budget of `checkout.complete`, from the supplier calls of one completion (plan §4.9). Both are proposals from sandbox data: production times stay a question for PKFare (PKF-014, Q28), and the load test of OBE-167 fixes the search deadline. The run of 2026-12-02 gives neither number an input, so both are open values until the person's later run. No number here is estimated, and none comes from the two refusal times of 14.2. Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the two formulas below, how they treat a call that was not measured, and how the budget counts OrderPricing's retries. 2026-12-02: accepted with the owner's go for wave 80.
@@ -368,6 +415,15 @@ deadline = the 95th percentile of Shopping (14.1)
 ```
 
 OBE-160 (step 4) starts the adapter's deadline constant from this proposal, and OBE-167 fixes the number. Until the later run, this section gives OBE-160 no number.
+
+Applied to the run of 2026-12-15:
+
+```text
+deadline = the 95th percentile of Shopping (14.1)
+         = 8041 ms   (2026-12-15: count 21; rank ⌈0.95 × 21⌉ = 20)
+```
+
+The 8041 ms is the time of the run's first call, a first call of its search; the repeated searches took 905 to 2534 ms (14.1). Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: 8041 ms as the proposal from sandbox data; its adoption is open, and OBE-167 fixes the number.
 
 **The server budget of `checkout.complete`.** The sum of the PKFare calls of one completion, each at its 95th percentile (14.1). It counts the supplier calls only: Stripe's capture and Velexis's own work in the same request are not in it.
 
@@ -392,6 +448,34 @@ budget = those three + WalletBalance + Ticketing
 - **The wallet and Ticketing.** Both are named as not measured (B207). They enter the sum as open terms: never as zero, and never as the 779 ms of the B207 refusal, which is the time of a refusal, not of the operation. The proposal stays incomplete until a run times both with the wallet active, after the owner's deferral of 2026-12-02.
 - **OrderPricing right after the booking.** It can fail with B103, B107 or B109 while the GDS makes the PNR, and PKFare advises a retry, or the call two minutes after the booking (PKF-051). The run made no booking, so it shows neither. The sum counts each call once. The later run records how many OrderPricing calls each completion needed and how long it waited after PreciseBooking's answer, and the budget adds both. For scale: two minutes is more than the 60 s that the OTA API's description of `checkout.complete` asks a caller to allow (`ota/backend/openapi/velexis-ota-booking-api.openapi.yaml`), and more than the 90 s that the SDK allows it ([build your own frontend §7](../../frontend/docs/build-your-own-frontend.md#7-checkout-with-stripe)).
 
+Applied to the run of 2026-12-15:
+
+| Term | Plan §4.9 step | 95th percentile on 2026-12-15 |
+|---|---|---|
+| PrecisePricing | 2. Price again (always, for PKFare) | 5317 ms (count 12) |
+| PreciseBooking | 3. Create order | 13818 ms (count 6) |
+| OrderPricing | 4. Check payable | 575 ms (count 4) |
+| WalletBalance | 4. Check payable | not measured: B207, 2 of 2 (14.2); money path |
+| Ticketing | 7. Request ticketing | 1112 ms (count 2) |
+
+```text
+the three calls that do not need the wallet
+  = PrecisePricing + PreciseBooking + OrderPricing
+  = 5317 + 13818 + 575
+  = 19710 ms
+budget = those three + WalletBalance + Ticketing
+       = 19710 + not measured (B207) + 1112
+       = 20822 ms + WalletBalance, and incomplete
+```
+
+- **The wallet.** WalletBalance is not measured (B207). It enters the sum as an open term: never as zero, and never as the 364 ms of the B207 refusal of 2026-12-15. The proposal stays incomplete until a run times a balance read.
+- **Ticketing** has two successes (the two orders paid), so its 95th percentile is the slower of the two, 1112 ms.
+- **OrderPricing right after the booking, 2026-12-15.** Four orders were checked with OrderPricing, and each needed one call: the first call answered `0` every time, and none of B103, B107 or B109 was met (PKF-051). The wait after PreciseBooking's answer was about 23 s for the order of the set, checked step by step, and about 2 s or less for the three orders of the timing run (from the lines' UTC times, whole seconds at the start of each call, plus the booking's time). So the sum counts one OrderPricing call and no wait. One order was paid with no OrderPricing call before Ticketing (PKF-127; PKF-050 says that PKFare then runs it itself).
+
+Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: 20822 ms and the open wallet term as the proposal from sandbox data, its adoption open, and how the waits were read from the lines.
+
 ### 14.4 The rows
 
 No row changes its status here. The run has no time of a successful answer, and X-057 records its two refusals: PKF-059 (B207) and PKF-125 (B009). PKF-014 (PKFare's times and rate limits) and PKF-061 (how often the balance may be read) stay assumed, with their questions Q28 and Q24. The person's later run fills 14.1 by the method above, adds the limits it meets to 14.2 and computes the two numbers of 14.3. A row that its measurements show becomes `observed` and says that it holds for the sandbox (OBE-108's note of 2026-12-02).
+
+2026-12-15: no row changes its status here either. PKF-014 (PKFare's times and rate limits) now has the sandbox's times of 14.1, but a row that rests on timings becomes `observed` only once the rule for its evidence is settled: rule 4 and X-057's manifest test want a page or a committed fixture, and timing lines are neither (OBE-167's note of 2026-12-02; an open point for the owner). So PKF-014 stays assumed, with Q28. PKF-061 (how often the balance may be read) stays assumed: no balance was read (B207). PKF-052 (B112 on OrderPricing of an order paid before) stays stated: the timing lines show B112 three times, and no fixture holds it. PKF-051 stays stated: the run met none of its codes. The facts that the run's fixtures show are X-057's rows (section 10).
