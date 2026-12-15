@@ -479,3 +479,128 @@ Proposed (lead), made after the owner's message of 2026-12-15 and named in the l
 No row changes its status here. The run has no time of a successful answer, and X-057 records its two refusals: PKF-059 (B207) and PKF-125 (B009). PKF-014 (PKFare's times and rate limits) and PKF-061 (how often the balance may be read) stay assumed, with their questions Q28 and Q24. The person's later run fills 14.1 by the method above, adds the limits it meets to 14.2 and computes the two numbers of 14.3. A row that its measurements show becomes `observed` and says that it holds for the sandbox (OBE-108's note of 2026-12-02).
 
 2026-12-15: no row changes its status here either. PKF-014 (PKFare's times and rate limits) now has the sandbox's times of 14.1, but a row that rests on timings becomes `observed` only once the rule for its evidence is settled: rule 4 and X-057's manifest test want a page or a committed fixture, and timing lines are neither (OBE-167's note of 2026-12-02; an open point for the owner). So PKF-014 stays assumed, with Q28. PKF-061 (how often the balance may be read) stays assumed: no balance was read (B207). PKF-052 (B112 on OrderPricing of an order paid before) stays stated: the timing lines show B112 three times, and no fixture holds it. PKF-051 stays stated: the run met none of its codes. The facts that the run's fixtures show are X-057's rows (section 10).
+
+## 15. Exit of P1
+
+Task X-059 wrote this section on 2026-12-15 (plan [§6](../../../docs/mvp/plans/multi-supplier-plan.md#6-phases), the exit of P1; plan key G1-06). It checks the plan's assumptions A6, A8 and A9 ([plan §3](../../../docs/mvp/plans/multi-supplier-plan.md#3-assumptions-to-confirm)) against the facts of sections 1 to 12, and it lists every fact that is still assumed (15.5). It states what the evidence shows and decides nothing: a verdict is no answer to an open question, no row changes its status, no row is added, and section 13 gets no new question. The tables of this section are not fact tables: as in section 14, they have their own columns and no fact ids, and each fact stays in its row of sections 1 to 12.
+
+The plan names three conditions for the exit of P1: a test fails on an unscrubbed fixture value (X-057's `tools/pkfare-stub/test/fixtures-scan.test.ts`); A6, A8 and A9 are checked against observed facts (15.1 to 15.4); every assumed fact is a question to PKFare (15.5). Writing the exit into the plan is the records' step after the wave, not this section's.
+
+**The evidence.** The rows of sections 1 to 12, with the pages they cite (`stated`) and X-057's fixture set (`observed`): 27 files, one of 2026-12-02 and 26 of 2026-12-15, which `tools/pkfare-stub/fixtures/manifest.json` lists together with what the runs could not record (section 10). Thirty rows name an observation, and every observation is of PKFare's sandbox: whether production answers the same is not shown. The set was recorded at the recorder's default versions, the newest published set, with OrderDetail at `/json/orderDetail/v14` (the manifest's `versionSet`; PKF-119, PKF-123). Which set Velexis certifies on is ADR-0030 question 21 (46a), open (PKF-124, assumed), and another answer means recording again. This section picks no version set. The times of section 14 are not evidence here: a row that rests on timings becomes `observed` only once the rule for that evidence is settled (14.4).
+
+**The verdicts.** Each fact that a part of an assumption rests on gets one of three verdicts:
+
+- **holds**: a fixture of the set shows the fact as the assumption needs it. Every fixture is of the sandbox, so the verdict reads "holds (the sandbox)".
+- **does not hold**: a fixture or a page shows the fact otherwise than the assumption needs it.
+- **still assumed**: the set does not show the fact. The column "Evidence" says whether a page states it (its row is `stated`) or no page does (its row is `assumed`, with its question in section 13).
+
+The parts of A6 that are the owner's decisions are not checked: Velexis's wallet pays the tickets (ADR-0030 item 5), and the daily limit per OTA (ADR-0030 items 23 and 27). Nor is the owner's decision 12 (ADR-0030 item 12), extras and low-cost content in the first release: the checks of A9 state what the PKFare facts it needs show, and 15.4 points to the owner's question.
+
+**The outcome.** No verdict is "does not hold". Seven facts hold, in the sandbox: PKFare is paid by Ticketing from the buyer's credit (Prepay); a capture fits between the order and Ticketing; Ticketing reports the debit of each order (one adult, no fees); CancelOrder releases an order before Ticketing; it does not release an order that Ticketing has paid (B042); PrecisePricing says per offer whether paid bags and seats are available; each offer names its carriers. Fourteen are still assumed, among them the wallet's balance and the refusal B022, which balance Ticketing debits, reimbursements, voids and refunds, the hold, an answer of AncillaryPricing with extras (B069) and a reliable mark for low-cost content (15.4). For A8, the verdict "holds" rests on plan §4.12's reading of "unticketed" (15.2).
+
+Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may change it: the place of this section at the end of the file, its layout, the parts into which it divides each assumption, the wording of the three verdicts and of "(the sandbox)", and that it names fields of the fixtures that no row records (15.2 to 15.4).
+
+### 15.1 A6: payment, the wallet and the debits
+
+A6 reads: "Non-Amadeus sources take Stripe only, captured before the ticketing request. Velexis's wallet pays a Velexis PKFare ticket. The system records debits and reimbursements and offers an export. A wallet floor stops sales. A daily limit per OTA is off by default."
+
+| Part of A6 | The PKFare fact it rests on | Evidence | Verdict |
+|---|---|---|---|
+| Stripe only | PKFare is paid by Ticketing, which deducts the order from the buyer's credit: only Prepay and Alipay are supported. | PKF-055, stated and observed: both orders that Ticketing paid show `payGate` Prepay (`tools/pkfare-stub/fixtures/order-detail/after-ticketing.json`, `tools/pkfare-stub/fixtures/order-detail/after-paid-cancel.json`). | holds (the sandbox) |
+| Captured before the ticketing request | A booked order stays unpaid (TO_BE_PAID) until Ticketing, a call of its own after PreciseBooking and OrderPricing; the tickets come later. | PKF-055 and PKF-065, stated and observed: the booked order was TO_BE_PAID (`tools/pkfare-stub/fixtures/order-detail/to-be-paid.json`); Ticketing paid it with no ticket number in its answer (`tools/pkfare-stub/fixtures/ticketing/unpaid-order.json`), and OrderDetail then showed it ISS_PRC with an empty `ticketNum` (`tools/pkfare-stub/fixtures/order-detail/after-ticketing.json`). PKF-050, stated: Ticketing within 30 minutes of OrderPricing, which the run did not try; one order was paid with no OrderPricing call before it (PKF-127). | holds (the sandbox) |
+| Records debits | Ticketing's answer gives the debit of the order (`orderAmount`, `transactionExpense`, `payAmount`) with no currency; the total is fare plus tax plus fees per traveller. | PKF-056 and PKF-057, stated and observed for one adult and no fees: `orderAmount` 65.42 and 64.09, each the booking answer's fare plus tax, `payAmount` equal to it and `transactionExpense` 0; the currency (USD) is in the booking answers only (`tools/pkfare-stub/fixtures/ticketing/unpaid-order.json`, `tools/pkfare-stub/fixtures/ticketing/order-paid-cancel.json`, `tools/pkfare-stub/fixtures/precise-booking/success.json`, `tools/pkfare-stub/fixtures/precise-booking/order-paid-cancel.json`). | holds (the sandbox: one adult, no fees) |
+| Records debits | Which balance Ticketing debits, and whether the debit includes the bags and seats booked with the order. | PKF-060, assumed (Q25). Ticketing paid both orders while WalletBalance answered B207 (PKF-127). | still assumed |
+| Records reimbursements | A failed issue goes from ISS_PRC to CNCL_TO_BE_REIM and CNCL_REIMED; a refund ends with CheckReimbursed or the push ReimbursedResultNotify. | PKF-065 and PKF-098, stated. The set has neither state (the manifest's missing entries "OrderDetail CNCL_TO_BE_REIM" and "OrderDetail CNCL_REIMED") and no refund. | still assumed |
+| Offers an export | PKFare's statement file, by which the daily check names the booking behind a difference (plan §9.4). | PKF-101, assumed (Q33); the manifest's missing entry "statement sample". | still assumed |
+| A wallet floor stops sales | WalletBalance reads the balance that Ticketing debits; Ticketing refuses with B022 when it is not enough; the balance may be read every five minutes and once per checkout. | PKF-059, stated, and observed for the path and B207 only: no balance was read (`tools/pkfare-stub/fixtures/wallet-balance/wallet-not-activated.json`). PKF-058, stated: B022 was not met (the manifest's missing entry "refusal B022"). PKF-060 and PKF-061, assumed (Q25, Q24). The sandbox paid two orders while WalletBalance answered B207 (PKF-127). | still assumed |
+
+Not checked, as the owner's decisions: "Velexis's wallet pays a Velexis PKFare ticket" (ADR-0030 item 5: "OTAs pay through the Velexis PKFare wallet. OTAs don't have to worry about it.") and "A daily limit per OTA is off by default" (ADR-0030 items 23 and 27: "no ticket is paid from the wallet until staff set a limit."). PKF-127 shows the sandbox paying without an activated wallet; whether production does the same is not shown, and this section reads nothing from it about the wallet.
+
+### 15.2 A8: releasing an order
+
+A8 reads: "An unpaid or unticketed order is released by API. For a ticketed Velexis-supplied booking the OTA raises a request, which becomes a case for the role. PKFare void and refund requests come later." Plan [§4.12](../../../docs/mvp/plans/multi-supplier-plan.md#412-after-sales-for-velexis-supplied-bookings) says: "'Unticketed' in A8 means that no Ticketing request was sent." Money rule 6 of plan §4.10 sends no CancelOrder after a Ticketing write-ahead.
+
+| Part of A8 | The PKFare fact it rests on | Evidence | Verdict |
+|---|---|---|---|
+| An unpaid or unticketed order is released by API | CancelOrder releases an order that is TO_BE_PAID, that is before Ticketing: the order goes to CNCL, and a repeat answers B041. | PKF-045, stated and observed (`tools/pkfare-stub/fixtures/cancel-order/success.json`, `tools/pkfare-stub/fixtures/order-detail/cancelled.json`, `tools/pkfare-stub/fixtures/cancel-order/already-cancelled.json`). An order stays TO_BE_PAID until Ticketing pays it (PKF-065: `tools/pkfare-stub/fixtures/order-detail/to-be-paid.json`, `tools/pkfare-stub/fixtures/order-detail/after-ticketing.json`). | holds (the sandbox) |
+| An unpaid or unticketed order is released by API | How long PKFare keeps an unpaid order before it releases it itself (the hold). | PKF-044 and PKF-111, assumed (Q01, Q02). OrderDetail gave the unpaid order a `lastTktTime` two hours after its `createdTime` (PKF-131), a ticketing deadline that no page calls the hold. | still assumed |
+| An unpaid or unticketed order is released by API | An order released before Ticketing is never debited. | PKF-046, assumed (Q03). OrderDetail of the cancelled order shows no payment (no `payGate`, no `paidTime`: `tools/pkfare-stub/fixtures/order-detail/cancelled.json`): no debit of that order, which is not the rule. | still assumed |
+| An unpaid or unticketed order is released by API | Releasing orders by CancelOrder may restrict a passenger's bookings (B087, churning). | PKF-037, stated (B087); PKF-042, assumed: what counts and for how long (Q11). The run of 2026-12-15 released four orders by CancelOrder and met no B087 (14.1, 14.2). | still assumed |
+| For a ticketed booking the OTA raises a request | CancelOrder does not release an order that Ticketing has paid. | PKF-045, stated: CancelOrder only while the order is TO_BE_PAID, else B009. PKF-129, observed: the cancel of a paid order not yet issued (ISS_PRC) answered B042, not B009, and the order stayed ISS_PRC (`tools/pkfare-stub/fixtures/cancel-order/paid-order.json`, `tools/pkfare-stub/fixtures/order-detail/after-paid-cancel.json`). No cancel of an issued (ISSED) order was sent. | holds (the sandbox: a paid order not yet issued) |
+| For a ticketed booking the OTA raises a request | PKFare's buyer portal takes the after-sales requests (change, refund, void). | PKF-049, stated. The set has no portal request. | still assumed |
+| PKFare void and refund requests come later | VoidRequest voids the tickets of an issued order when the void service time allows it; OrderDetail says per order whether a void is allowed. | `API Docs/API Reference/Void APIs/VoidRequest.md:20-23`; PKF-065, stated (VOID). OrderDetail's `permitVoid` ("Allow to void ticket or not. [1-yes, 0-not allow]", `API Docs/API Reference/Air ticket booking APIs/OrderDetail V14.md:1220-1222`) is 0 in all five OrderDetail fixtures, the issued order's included (`tools/pkfare-stub/fixtures/order-detail/issued.json`), which no row records; no void was asked (the manifest's missing entry "OrderDetail VOID"). | still assumed |
+| PKFare void and refund requests come later | A refund runs RefundPricing, RefundRequest, CheckRefund and CheckReimbursed; a successful RefundRequest cancels the order's PNR. | PKF-098 and PKF-099, stated. The set has no refund. | still assumed |
+
+**The paid order.** The first row's verdict rests on plan §4.12's reading of "unticketed", "no Ticketing request was sent". Read as "not yet issued", the first sentence of A8 would not hold for an order that Ticketing has paid: the sandbox refused its cancel with B042 and kept it ISS_PRC (PKF-129). The plan sends no CancelOrder after a Ticketing write-ahead (money rule 6), so B042 meets no step of it: a paid order waits for its final status, and a failed issue goes to CNCL_TO_BE_REIM and CNCL_REIMED (PKF-065, still assumed in 15.1). Whether production refuses the same way is not shown.
+
+### 15.3 A9: extras, low-cost content and carriers
+
+A9 reads: "Extras are an optional capability. Low-cost content is in the first PKFare release: a booking can be complete without an e-ticket number, and "no change, no refund" is shown before payment. Velexis staff manage carrier rules."
+
+| Part of A9 | The PKFare fact it rests on | Evidence | Verdict |
+|---|---|---|---|
+| Extras are an optional capability | PrecisePricing says per offer whether paid bags and paid seats are available. | PKF-087, stated and observed: `ancillaryAvailability` with `paidBag` and `paidSeat` true for the AK offer that it priced (`tools/pkfare-stub/fixtures/precise-pricing/success.json`, `tools/pkfare-stub/fixtures/precise-pricing/order-c.json`). | holds (the sandbox) |
+| Extras are an optional capability | AncillaryPricing prices the bags and seats of an offer, valid for half an hour, and they go into the same PreciseBooking, at most one paid checked bag and one paid carry-on per traveller and journey and one seat per traveller and flight. | PKF-088 and PKF-089, stated. AncillaryPricing V7 answered B069 "AncillaryPricing is offline-1" to both calls (PKF-126: `tools/pkfare-stub/fixtures/ancillary-pricing/ancillary-offline.json`), so the set has no answer with extras and no booking with extras (the manifest's missing entry "AncillaryPricing"). | still assumed |
+| Low-cost content is in the first PKFare release (decision 12, the owner's, not checked): the offer is flagged low-cost before payment (plan §4.11) | A field marks low-cost content reliably for each offer. | PKF-091 and PKF-092, stated: the airline list's LCC or FSC mark per carrier, and Shopping V10's ContentSource tag. PKF-093 and PKF-094, assumed (Q13, Q12). The fixtures show no reliable mark (15.4). | still assumed |
+| A booking can be complete without an e-ticket number | Whether low-cost orders get e-ticket numbers, or `ticketNum` holds the airline's reference. | PKF-095, assumed (Q14). The one issued order, of AK (LCC in the airline list), showed a `ticketNum` only after ModifyOrderStatus, the sandbox's own move to ISSED (PKF-055, PKF-104: `tools/pkfare-stub/fixtures/order-detail/issued.json`); its value is scrubbed, so the fixture cannot show whether it is a 13-digit e-ticket number (PKF-074). | still assumed |
+| "No change, no refund" is shown before payment | The offer's refund and change conditions are known before payment: Penalty answers them within 30 minutes after PrecisePricing. | PKF-028, stated; PKF-019, assumed: whether they are complete and binding (Q18). Penalty V4 answered the offer of the set's first order with one text, "Be subjected to airline rules.;", and no refund or change penalty (`tools/pkfare-stub/fixtures/penalty/success.json`, cited by PKF-115 for its path); whether such an answer can be read is OBE-164's point, not settled here. | still assumed |
+| Velexis staff manage carrier rules | Each offer names its carriers, and PKFare's airline list marks each carrier LCC or FSC. | PKF-091, stated. Every solution of the four Shopping fixtures of 2026-12-15 names its plating carrier and each segment's airline (`platingCarrier`, `airline`), which no row records. | holds (the sandbox) |
+
+### 15.4 Low-cost content
+
+X-059's step 5 covers the case in which the fixtures show no reliable mark for low-cost content. They show none:
+
+- The TG search (`tools/pkfare-stub/fixtures/shopping/tg-bkk-sin.json`): all 8 solutions carry the ContentSource tag GDS; 6 are plated by TG and 2 by EK, both FSC in PKFare's airline list (`Docs/Development Instructions/Airlines available from PKFARE.md:165, 446`).
+- The UO return search (`tools/pkfare-stub/fixtures/shopping/uo-hkg-bkk-return.json`): 25 of the 35 solutions carry the tag WEBSITE, and 10 carry no tag; all 35 are plated by UO, LCC in the list (line 474).
+- The two AK searches (`tools/pkfare-stub/fixtures/shopping/success.json`, `tools/pkfare-stub/fixtures/shopping/family-ak-kul-sin.json`): none of their 10 solutions carries a tag; AK is LCC in the list (line 88).
+- No solution carries THIRD_API, the tag of PKF-093's sample. Two other fields of a solution name no content type: `fareType`, PUBLIC or PRIVATE (`API Docs/API Reference/Air ticket booking APIs/Shopping V10.md:404-406`), and `category`, a product type such as virtual interlining (`API Docs/API Reference/Air ticket booking APIs/Shopping V10.md:655-662`), which is null in all 53 solutions.
+
+So 20 of the 53 solutions carry no ContentSource tag, every AK solution among them, and the airline list marks a carrier, not an offer (PKF-091). PKF-093 and PKF-094 stay assumed, with Q13 and Q12, and so does PKF-095, whether low-cost orders get e-ticket numbers (Q14; 15.3). No row records the tags, and this section adds none.
+
+This is the case of step 5: the owner decides, by [OADR-0020](../adr/0020-suppliers-paid-from-a-balance.md) open question 1, which is ADR-0030 question 6 ("Low-cost content, if PKFare's sandbox shows no reliable mark for it"). This section answers neither, and nor do the dated notes of 2026-12-15 in ADR-0030 and OADR-0020 that point here. PKFare's answers to Q12 and Q13 may still name a mark.
+
+### 15.5 Still assumed
+
+The rows whose status says `assumed`: 37 rows, three of them in part (PKF-007, PKF-069 and PKF-086: observed in the sandbox, assumed for production). Each has its question in section 13, so every assumed fact is a question to PKFare. Fifteen of them are of the money path (rule 3), marked **yes**: they block going live. "Tasks" are the tasks of the row's column "Relied on by". Rows PKF-125 to PKF-132 are not assumed, so none is in this list; this section writes no question.
+
+| # | Row | What stays assumed | Money path | Question | Tasks |
+|---|---|---|---|---|---|
+| 1 | PKF-003 | PKFare's production host | | Q27 | X-073, OBE-206 |
+| 2 | PKF-007 | In part: the mode of Velexis's Partner ID in production, and whether Signature V2 is accepted (the sandbox accepts the legacy `sign`) | **yes** | Q21 | OBE-159, PBE-079, PBE-083, PBE-084, X-056, X-058 |
+| 3 | PKF-011 | How a legacy partner key is rotated | | Q22 | X-072 |
+| 4 | PKF-014 | PKFare's response times per operation and its rate limits (the sandbox's times are in 14.1) | | Q28 | OBE-108, OBE-167 |
+| 5 | PKF-017 | The currencies that Velexis's account quotes, and whether they are the wallet's | **yes** | Q17 | OBE-160, OBE-165, OBE-170 |
+| 6 | PKF-019 | Whether PKFare's bags and fare conditions are complete and binding | | Q18 | OBE-161, OBE-164 |
+| 7 | PKF-021 | Shopping's time to live, and whether an older offer may still be priced | | Q19 | OBE-160, OBE-161, OBE-162 |
+| 8 | PKF-032 | The longest `buyerOrder` that PKFare stores, and its characters | | Q09 | OBE-169, OBE-182 |
+| 9 | PKF-036 | Whether a duplicate booking returns the earlier order number for Velexis's Partner ID, and whether that number may find an order whose booking answer was lost | **yes** | Q08 | OBE-169, OBE-198, OBE-200 |
+| 10 | PKF-038 | Where B006's order number comes in the answer | **yes** | Q07 | OBE-169, OBE-198 |
+| 11 | PKF-040 | Whether an order exists, or appears later, after B012, B028 or a booking request without an answer | **yes** | Q06 | OBE-169, OBE-198 |
+| 12 | PKF-041 | How long to wait after the PrecisePricing answer before PreciseBooking | | Q10 | OBE-169 |
+| 13 | PKF-042 | What counts as churning for B087, and how long a passenger stays restricted | **yes** | Q11 | OBE-169, OBE-171 |
+| 14 | PKF-044 | How long an unpaid order lives (the hold) | **yes** | Q01 | OBE-171, OBE-170 |
+| 15 | PKF-046 | Whether an unpaid order is ever debited, in writing | **yes** | Q03 | OBE-198, OBE-206 |
+| 16 | PKF-048 | Whether any way finds an order by our own reference, or by traveller and flight | **yes** | Q05 | OBE-198, OBE-200 |
+| 17 | PKF-053 | Whether OrderPricing may be repeated after a success, and whether the repeat starts the 30 minutes to Ticketing again | **yes** | Q04 | OBE-171, OBE-172 |
+| 18 | PKF-060 | Which balance Ticketing debits, and whether the debit includes the bags and seats booked with the order | **yes** | Q25 | OBE-170, OBE-172, OBE-180 |
+| 19 | PKF-061 | How often the balance may be read | | Q24 | PBE-083, PBE-087, OBE-170 |
+| 20 | PKF-063 | Whether a sub-buyer has its own Partner ID and key | | Q23 | PBE-079 |
+| 21 | PKF-069 | In part: whether the airline's reference appears in OrderDetail before ISSED in production (the sandbox shows it) | | Q16 | OBE-173, OBE-174 |
+| 22 | PKF-073 | Whether an order can hold several airline references, joined by "\|" | | Q15 | OBE-154, OBE-174 |
+| 23 | PKF-077 | Whether a push can be authenticated | | Q30 | OBE-182 |
+| 24 | PKF-081 | Whether every push carries the `buyerOrder` sent with PreciseBooking | | Q31 | OBE-182 |
+| 25 | PKF-083 | How Velexis registers its push URL, which push version its Partner ID gets, and how PKFare retries a push | | Q29 | OBE-182, X-057 |
+| 26 | PKF-086 | In part: whether OrderDetail's check-in data carry the mailbox passcode in production (the sandbox's do) | | Q34 | OBE-174 |
+| 27 | PKF-093 | Whether the ContentSource tag THIRD_API means low-cost content | | Q13 | OBE-161 |
+| 28 | PKF-094 | Which field marks low-cost content reliably for each offer (15.4) | **yes** | Q12 | OBE-161, OBE-181 (and OADR-0020 question 1) |
+| 29 | PKF-095 | Whether low-cost orders get e-ticket numbers | **yes** | Q14 | OBE-174, OBE-181 |
+| 30 | PKF-097 | Whether the airline still reaches the traveller when the order holds only a Velexis mailbox and number | | Q32 | X-072 |
+| 31 | PKF-101 | The format of PKFare's statement file | | Q33 | PBE-097, X-057 |
+| 32 | PKF-106 | The scenarios of PKFare's UAT workbook | | Q35 | OBE-205, OBE-206 |
+| 33 | PKF-107 | Who travels on the co-test ticket | | Q36 | OBE-206 |
+| 34 | PKF-108 | Whether the pages' sample partner ids and signs are live credentials | | Q26 | X-056, X-057 |
+| 35 | PKF-110 | Whether the image's 30 minutes between search and selection are Shopping's time to live, a limit or advice | | Q20 | OBE-160, OBE-161 |
+| 36 | PKF-111 | Whether the image's 60 minutes between the order and payment are the hold, a limit or advice | **yes** | Q02 | OBE-170, OBE-171 |
+| 37 | PKF-124 | The set of versions that Velexis certifies on (ADR-0030 question 21, (46a)) | **yes** | Q37 | OBE-159 to OBE-182 |
+
+The checks of 15.1 to 15.3 meet eleven of these rows: PKF-019, PKF-042, PKF-044, PKF-046, PKF-060, PKF-061, PKF-093, PKF-094, PKF-095, PKF-101 and PKF-111. The other facts that they find still assumed rest on pages that no fixture shows: `stated` rows, and for the void the VoidRequest page.
