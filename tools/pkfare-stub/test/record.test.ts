@@ -887,7 +887,7 @@ describe("pkfare:record writes a scrubbed fixture with the status and the respon
       AncillaryPricing: "/json/ancillaryPricingV7",
       PreciseBooking: "/json/preciseBooking_V8",
       OrderPricing: "/json/orderPricingV6",
-      OrderDetail: "/json/orderDetail/V14",
+      OrderDetail: "/json/orderDetail/v14",
       CancelOrder: "/json/cancel",
       Ticketing: "/json/ticketing",
       WalletBalance: "/json/walletBalance",

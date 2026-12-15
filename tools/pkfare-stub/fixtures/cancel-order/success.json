@@ -1,0 +1,18 @@
+{
+  "fixture": {
+    "operation": "cancel-order",
+    "scenario": "success",
+    "source": "recorded",
+    "date": "2026-12-15",
+    "scrubbed": true,
+    "path": "/json/cancel",
+    "signature": "legacy",
+    "description": "Recorded with CancelOrder (POST /json/cancel) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 928,
+  "body": {
+    "errorCode": "0",
+    "errorMsg": "ok"
+  }
+}

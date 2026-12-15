@@ -87,7 +87,8 @@ interface OperationEntry {
  * Velexis certifies on is ADR-0030 question 21 (46a) and PKF-124 (assumed; money path). A `--path` given for one run
  * overrides the table, so X-057's real runs can use the set that the answer names; that answer changes only this
  * table. OrderDetail V14's path is written `V14` on its page and `v14` in its version table and the release note
- * (PKF-119): the default is the page's. ModifyOrderStatus moves a sandbox order that is "Paid, to be issued" to ISSED
+ * (PKF-119): the default is `v14`, because the sandbox answered HTTP 404 at `V14` on 2026-12-15 (the owner's answer
+ * of 2026-12-15: "Fix it now"). ModifyOrderStatus moves a sandbox order that is "Paid, to be issued" to ISSED
  * and works in the sandbox only (PKF-104); its path is the one on its page
  * (`API Docs/API Reference/Air ticket booking APIs/ModifyOrderStatus.md:12`), and the host check keeps it there. A
  * push such as TicketIssuanceNotify is PKFare's POST to a URL of ours (PKF-075) and cannot be recorded here: the
@@ -120,7 +121,7 @@ export const PKFARE_OPERATIONS = Object.freeze({
     folder: "order-pricing",
     needsRequest: true,
   },
-  OrderDetail: { path: "/json/orderDetail/V14", fact: "PKF-119", folder: "order-detail", needsRequest: true },
+  OrderDetail: { path: "/json/orderDetail/v14", fact: "PKF-119", folder: "order-detail", needsRequest: true },
   CancelOrder: { path: "/json/cancel", fact: "PKF-121", folder: "cancel-order", needsRequest: true },
   Ticketing: { path: "/json/ticketing", fact: "PKF-122", folder: "ticketing", needsRequest: true },
   WalletBalance: {

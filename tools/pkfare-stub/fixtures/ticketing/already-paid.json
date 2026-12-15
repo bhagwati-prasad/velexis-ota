@@ -1,0 +1,18 @@
+{
+  "fixture": {
+    "operation": "ticketing",
+    "scenario": "already-paid",
+    "source": "recorded",
+    "date": "2026-12-15",
+    "scrubbed": true,
+    "path": "/json/ticketing",
+    "signature": "legacy",
+    "description": "Recorded with Ticketing (POST /json/ticketing) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 245,
+  "body": {
+    "errorCode": "B001",
+    "errorMsg": "Ticketing fail:Order status is invalid"
+  }
+}

@@ -84,7 +84,7 @@ One table of operation and path, `PKFARE_OPERATIONS` in `src/record.ts`. Its def
 | AncillaryPricing | `/json/ancillaryPricingV7` | `ancillary-pricing` | PKF-116 |
 | PreciseBooking | `/json/preciseBooking_V8` | `precise-booking` | PKF-117 |
 | OrderPricing | `/json/orderPricingV6` | `order-pricing` | PKF-118 |
-| OrderDetail | `/json/orderDetail/V14` (the page writes `V14`, its version table and the release note `v14`) | `order-detail` | PKF-119 |
+| OrderDetail | `/json/orderDetail/v14` (its version table and the release note write `v14`, the page `V14`, which answered HTTP 404 in the sandbox on 2026-12-15; the owner's answer of 2026-12-15, "Fix it now") | `order-detail` | PKF-119 |
 | CancelOrder | `/json/cancel` | `cancel-order` | PKF-121 |
 | Ticketing | `/json/ticketing` | `ticketing` | PKF-122 |
 | WalletBalance | `/json/walletBalance` | `wallet-balance` | PKF-059 |

@@ -3,14 +3,14 @@
     "operation": "wallet-balance",
     "scenario": "wallet-not-activated",
     "source": "recorded",
-    "date": "2026-12-02",
+    "date": "2026-12-15",
     "scrubbed": true,
     "path": "/json/walletBalance",
     "signature": "legacy",
     "description": "Recorded with WalletBalance (POST /json/walletBalance) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
   },
   "status": 200,
-  "durationMs": 779,
+  "durationMs": 364,
   "body": {
     "errorCode": "B207",
     "errorMsg": "PKFARE wallet not activated"

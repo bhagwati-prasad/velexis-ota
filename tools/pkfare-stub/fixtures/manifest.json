@@ -1,7 +1,39 @@
 {
-  "description": "The PKFare fixture set of X-057 (plan G1-03): one entry per recorded file under fixtures/, and one entry per item of the set that the sandbox run could not produce, with its reason. The facts are rows of ota/docs/suppliers/pkfare-facts.md; each row a fixture entry names cites that file. Read fixtures/README.md. Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the field names of this file and the names of the entries. 2026-12-02: accepted with the owner's go for wave 80.",
-  "versionSet": "The recorder's default, the newest published set (PKF-123; tools/pkfare-stub/src/record.ts). Which set Velexis certifies on is ADR-0030 question 21 (46a), open (PKF-124, assumed); another answer means recording again.",
+  "description": "The PKFare fixture set of X-057 (plan G1-03): one entry per recorded file under fixtures/, and one entry per item of the set that the sandbox runs could not produce, with its reason. The files are the lead's runs of 2026-12-02 (shopping/supplier-offline.json) and 2026-12-15 (every other file). The facts are rows of ota/docs/suppliers/pkfare-facts.md; each row a fixture entry names cites that file. Read fixtures/README.md. Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it: the field names of this file and the names of the entries. 2026-12-02: accepted with the owner's go for wave 80. Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: which file records which entry of the set, and the texts of the cases and reasons of 2026-12-15.",
+  "versionSet": "The recorder's default, the newest published set (PKF-123; tools/pkfare-stub/src/record.ts), except the path of OrderDetail V14: on 2026-12-15 the default of that day, /json/orderDetail/V14, answered HTTP 404, so the OrderDetail files were recorded at /json/orderDetail/v14 (PKF-119), the recorder's default since the owner's answer of 2026-12-15. Which set Velexis certifies on is ADR-0030 question 21 (46a), open (PKF-124, assumed); another answer means recording again.",
   "fixtures": [
+    {
+      "file": "shopping/success.json",
+      "operation": "Shopping",
+      "case": "success: one-way, 1 adult, AK KUL-BKK 2027-02-16 (the main request): 8 solutions, all AK from KUL to DMK (Bangkok Don Mueang), priced in USD",
+      "date": "2026-12-15",
+      "entry": "Shopping",
+      "facts": ["PKF-007", "PKF-113", "PKF-125"]
+    },
+    {
+      "file": "shopping/tg-bkk-sin.json",
+      "operation": "Shopping",
+      "case": "success: one-way, 1 adult, TG BKK-SIN 2027-02-23: 8 solutions, plated by TG (6) and EK (2); recorded with --scenario tg-bkk-sin",
+      "date": "2026-12-15",
+      "entry": "Shopping TG BKK-SIN",
+      "facts": ["PKF-007", "PKF-113", "PKF-125"]
+    },
+    {
+      "file": "shopping/uo-hkg-bkk-return.json",
+      "operation": "Shopping",
+      "case": "success: return, two journeys, 1 adult, UO HKG-BKK 2027-03-02 and BKK-HKG 2027-03-09: 35 solutions, all plated by UO; recorded with --scenario uo-hkg-bkk-return",
+      "date": "2026-12-15",
+      "entry": "Shopping return UO HKG-BKK",
+      "facts": ["PKF-007", "PKF-113", "PKF-125"]
+    },
+    {
+      "file": "shopping/family-ak-kul-sin.json",
+      "operation": "Shopping",
+      "case": "success: one-way, 1 adult, 1 child and 1 infant, AK KUL-SIN 2027-02-16: 2 solutions; recorded with --scenario family-ak-kul-sin",
+      "date": "2026-12-15",
+      "entry": "Shopping family",
+      "facts": ["PKF-007", "PKF-113", "PKF-125"]
+    },
     {
       "file": "shopping/supplier-offline.json",
       "operation": "Shopping",
@@ -11,230 +43,272 @@
       "facts": ["PKF-007", "PKF-113", "PKF-125"]
     },
     {
+      "file": "precise-pricing/success.json",
+      "operation": "PrecisePricing",
+      "case": "success: solution 1 of shopping/success.json (AK892, booking code X), 1 adult: the pricing of order A; paid bags and seats available (ancillaryAvailability)",
+      "date": "2026-12-15",
+      "entry": "PrecisePricing",
+      "facts": ["PKF-007", "PKF-087", "PKF-114", "PKF-131", "PKF-132"]
+    },
+    {
+      "file": "precise-pricing/order-c.json",
+      "operation": "PrecisePricing",
+      "case": "success: the same offer priced again for order C; recorded under its own name with --scenario order-c",
+      "date": "2026-12-15",
+      "entry": null,
+      "facts": ["PKF-007", "PKF-087", "PKF-114", "PKF-131", "PKF-132"]
+    },
+    {
+      "file": "penalty/success.json",
+      "operation": "Penalty",
+      "case": "success: the fare rules of solution 1 of shopping/success.json (AK892)",
+      "date": "2026-12-15",
+      "entry": "Penalty",
+      "facts": ["PKF-007", "PKF-115"]
+    },
+    {
+      "file": "ancillary-pricing/ancillary-offline.json",
+      "operation": "AncillaryPricing",
+      "case": "refused: B069 \"AncillaryPricing is offline-1\" (HTTP 200), paid bags and seats of solution 0 of shopping/success.json (AK880, booking code K); recorded under its own name with --scenario ancillary-offline",
+      "date": "2026-12-15",
+      "entry": null,
+      "facts": ["PKF-007", "PKF-116", "PKF-126"]
+    },
+    {
+      "file": "precise-booking/fare-unavailable.json",
+      "operation": "PreciseBooking",
+      "case": "refused: B011 \"Reservation failed - Fare is unavailable.\" (HTTP 200), the booking of solution 0 of shopping/success.json (AK880, booking code K) after its pricing answered 0; recorded under its own name with --scenario fare-unavailable",
+      "date": "2026-12-15",
+      "entry": null,
+      "facts": ["PKF-007", "PKF-117", "PKF-130"]
+    },
+    {
+      "file": "precise-booking/success.json",
+      "operation": "PreciseBooking",
+      "case": "success: order A, unpaid, 1 adult (the recorder's traveller set 2), solution 1 of shopping/success.json (AK892)",
+      "date": "2026-12-15",
+      "entry": "PreciseBooking",
+      "facts": ["PKF-007", "PKF-030", "PKF-056", "PKF-117", "PKF-131", "PKF-132"]
+    },
+    {
+      "file": "precise-booking/order-to-cancel.json",
+      "operation": "PreciseBooking",
+      "case": "success: order B, unpaid (traveller set 3), the same offer, booked to be cancelled; recorded with --scenario order-to-cancel",
+      "date": "2026-12-15",
+      "entry": null,
+      "facts": ["PKF-007", "PKF-030", "PKF-117", "PKF-131", "PKF-132"]
+    },
+    {
+      "file": "precise-booking/order-paid-cancel.json",
+      "operation": "PreciseBooking",
+      "case": "success: order C, unpaid (traveller set 4), the same offer priced again, booked to be paid and then cancelled (the cancel was refused: B042); recorded with --scenario order-paid-cancel",
+      "date": "2026-12-15",
+      "entry": null,
+      "facts": ["PKF-007", "PKF-030", "PKF-056", "PKF-117", "PKF-131", "PKF-132"]
+    },
+    {
+      "file": "order-pricing/success.json",
+      "operation": "OrderPricing",
+      "case": "success: order A, unpaid; the first OrderPricing call of the order answered",
+      "date": "2026-12-15",
+      "entry": "OrderPricing",
+      "facts": ["PKF-007", "PKF-118", "PKF-131"]
+    },
+    {
+      "file": "order-detail/to-be-paid.json",
+      "operation": "OrderDetail",
+      "case": "state TO_BE_PAID: order A after OrderPricing, before Ticketing; read at /json/orderDetail/v14 (--path); recorded with --scenario to-be-paid",
+      "date": "2026-12-15",
+      "entry": "OrderDetail TO_BE_PAID",
+      "facts": ["PKF-007", "PKF-065", "PKF-069", "PKF-071", "PKF-086", "PKF-119", "PKF-131"]
+    },
+    {
+      "file": "order-detail/after-ticketing.json",
+      "operation": "OrderDetail",
+      "case": "state ISS_PRC: order A after Ticketing paid it (payGate Prepay); recorded with --scenario after-ticketing",
+      "date": "2026-12-15",
+      "entry": "OrderDetail ISS_PRC",
+      "facts": ["PKF-007", "PKF-055", "PKF-065", "PKF-069", "PKF-071", "PKF-086", "PKF-104", "PKF-119", "PKF-127"]
+    },
+    {
+      "file": "order-detail/issued.json",
+      "operation": "OrderDetail",
+      "case": "state ISSED: order A after ModifyOrderStatus (the sandbox only); recorded with --scenario issued",
+      "date": "2026-12-15",
+      "entry": "OrderDetail ISSED",
+      "facts": ["PKF-007", "PKF-055", "PKF-065", "PKF-069", "PKF-071", "PKF-086", "PKF-104", "PKF-119"]
+    },
+    {
+      "file": "order-detail/cancelled.json",
+      "operation": "OrderDetail",
+      "case": "state CNCL: order B after CancelOrder; recorded with --scenario cancelled",
+      "date": "2026-12-15",
+      "entry": "OrderDetail CNCL",
+      "facts": ["PKF-007", "PKF-045", "PKF-065", "PKF-069", "PKF-071", "PKF-086", "PKF-119"]
+    },
+    {
+      "file": "order-detail/after-paid-cancel.json",
+      "operation": "OrderDetail",
+      "case": "state ISS_PRC: order C after CancelOrder refused its cancel with B042, so the order stays paid; recorded with --scenario after-paid-cancel",
+      "date": "2026-12-15",
+      "entry": null,
+      "facts": ["PKF-007", "PKF-055", "PKF-065", "PKF-069", "PKF-071", "PKF-086", "PKF-119", "PKF-127", "PKF-129"]
+    },
+    {
+      "file": "ticketing/unpaid-order.json",
+      "operation": "Ticketing",
+      "case": "success, not the B207 refusal expected: order A paid (errorCode 0; orderAmount equal to payAmount, transactionExpense 0) while WalletBalance answers B207; recorded with --scenario unpaid-order",
+      "date": "2026-12-15",
+      "entry": "Ticketing of the unpaid order",
+      "facts": ["PKF-007", "PKF-055", "PKF-056", "PKF-057", "PKF-122", "PKF-127"]
+    },
+    {
+      "file": "ticketing/already-paid.json",
+      "operation": "Ticketing",
+      "case": "refused: B001 \"Ticketing fail:Order status is invalid\" (HTTP 200): order A, paid (ISS_PRC), paid a second time; Ticketing's pages give B024 for an order already paid (PKF-058); recorded with --scenario already-paid",
+      "date": "2026-12-15",
+      "entry": null,
+      "facts": ["PKF-007", "PKF-122", "PKF-128"]
+    },
+    {
+      "file": "ticketing/order-paid-cancel.json",
+      "operation": "Ticketing",
+      "case": "success: order C paid (errorCode 0), with no OrderPricing call before it, while WalletBalance answers B207; which balance was debited is not known (PKF-060); recorded with --scenario order-paid-cancel",
+      "date": "2026-12-15",
+      "entry": "Ticketing",
+      "facts": ["PKF-007", "PKF-055", "PKF-056", "PKF-057", "PKF-122", "PKF-127"]
+    },
+    {
+      "file": "cancel-order/success.json",
+      "operation": "CancelOrder",
+      "case": "success: order B, unpaid, cancelled",
+      "date": "2026-12-15",
+      "entry": "CancelOrder",
+      "facts": ["PKF-007", "PKF-045", "PKF-121"]
+    },
+    {
+      "file": "cancel-order/already-cancelled.json",
+      "operation": "CancelOrder",
+      "case": "refused: B041 \"The order had been cancelled.\" (HTTP 200): order B cancelled a second time; recorded with --scenario already-cancelled",
+      "date": "2026-12-15",
+      "entry": "refusal B041",
+      "facts": ["PKF-007", "PKF-045", "PKF-121"]
+    },
+    {
+      "file": "cancel-order/paid-order.json",
+      "operation": "CancelOrder",
+      "case": "refused: B042 \"Order cannot be cancelled.\" (HTTP 200): order C, paid (ISS_PRC); OrderDetail afterwards still shows ISS_PRC (order-detail/after-paid-cancel.json); recorded with --scenario paid-order",
+      "date": "2026-12-15",
+      "entry": "CancelOrder of a paid order",
+      "facts": ["PKF-007", "PKF-121", "PKF-129"]
+    },
+    {
+      "file": "modify-order-status/success.json",
+      "operation": "ModifyOrderStatus",
+      "case": "success: order A, paid (ISS_PRC), moved to ISSED, in the sandbox only",
+      "date": "2026-12-15",
+      "entry": "ModifyOrderStatus",
+      "facts": ["PKF-007", "PKF-104"]
+    },
+    {
       "file": "wallet-balance/wallet-not-activated.json",
       "operation": "WalletBalance",
-      "case": "refused: B207 \"PKFARE wallet not activated\" (HTTP 200)",
-      "date": "2026-12-02",
+      "case": "refused: B207 \"PKFARE wallet not activated\" (HTTP 200); the second of the two reads of 2026-12-15, recorded with --scenario wallet-not-activated; it replaces the file of 2026-12-02",
+      "date": "2026-12-15",
       "entry": null,
-      "facts": ["PKF-007", "PKF-059"]
+      "facts": ["PKF-007", "PKF-059", "PKF-127"]
     }
   ],
   "missing": [
     {
-      "entry": "Shopping",
-      "operation": "Shopping",
-      "case": "success: one-way, 1 adult, AK KUL-BKK 2027-02-16 (the main request)",
-      "reason": "Shopping answered B009 \"Supplier is offline.\" to every call in PKFare's sandbox on 2026-12-02: 9 calls from 10:31 to 11:54 UTC, with the airlines AK, TG and UO (PKF-103), one-way and return, and one search with no airline filter. The main request was sent six times. The refusal is the fixture shopping/supplier-offline.json.",
-      "facts": ["PKF-113", "PKF-103", "PKF-125"]
-    },
-    {
-      "entry": "Shopping TG BKK-SIN",
-      "operation": "Shopping",
-      "case": "success: one-way, TG BKK-SIN 2027-02-23",
-      "reason": "Sent once on 2026-12-02 (10:31:40 UTC); Shopping answered B009 \"Supplier is offline.\" (PKF-125), so the recorder wrote nothing.",
-      "facts": ["PKF-103", "PKF-125"]
-    },
-    {
-      "entry": "Shopping return UO HKG-BKK",
-      "operation": "Shopping",
-      "case": "success: return, two journeys, UO HKG-BKK 2027-03-02 and BKK-HKG 2027-03-09",
-      "reason": "Sent once on 2026-12-02 (10:31:45 UTC); Shopping answered B009 \"Supplier is offline.\" (PKF-125), so the recorder wrote nothing.",
-      "facts": ["PKF-015", "PKF-103", "PKF-125"]
-    },
-    {
-      "entry": "Shopping family",
-      "operation": "Shopping",
-      "case": "success: 1 adult, 1 child and 1 infant, AK KUL-SIN",
-      "reason": "Not sent: Shopping answered B009 \"Supplier is offline.\" to every call on 2026-12-02 (PKF-125).",
-      "facts": ["PKF-015", "PKF-125"]
-    },
-    {
-      "entry": "PrecisePricing",
-      "operation": "PrecisePricing",
-      "case": "success",
-      "reason": "Needs an offer of a Shopping answer, and Shopping answered B009 \"Supplier is offline.\" to every call on 2026-12-02 (PKF-125). Not called.",
-      "facts": ["PKF-114", "PKF-125"]
-    },
-    {
-      "entry": "Penalty",
-      "operation": "Penalty",
-      "case": "success",
-      "reason": "Needs a priced offer, and Shopping answered B009 \"Supplier is offline.\" to every call on 2026-12-02 (PKF-125). Not called.",
-      "facts": ["PKF-115", "PKF-125"]
-    },
-    {
       "entry": "AncillaryPricing",
       "operation": "AncillaryPricing",
       "case": "success, or the answer when it offers no extras",
-      "reason": "Needs a priced offer, and Shopping answered B009 \"Supplier is offline.\" to every call on 2026-12-02 (PKF-125). Not called.",
-      "facts": ["PKF-116", "PKF-125"]
-    },
-    {
-      "entry": "PreciseBooking",
-      "operation": "PreciseBooking",
-      "case": "success: an unpaid order",
-      "reason": "Needs a priced offer, and Shopping answered B009 \"Supplier is offline.\" to every call on 2026-12-02 (PKF-125). Not called, so no order was created.",
-      "facts": ["PKF-117", "PKF-125"]
-    },
-    {
-      "entry": "OrderPricing",
-      "operation": "OrderPricing",
-      "case": "success: the unpaid order",
-      "reason": "Needs an order, and no order was created: Shopping answered B009 \"Supplier is offline.\" to every call on 2026-12-02 (PKF-125). Not called.",
-      "facts": ["PKF-118", "PKF-125"]
-    },
-    {
-      "entry": "Ticketing",
-      "operation": "Ticketing",
-      "case": "success: the order paid from the wallet",
-      "reason": "Money path: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02. There was no order either (Shopping B009, PKF-125). Not called.",
-      "facts": ["PKF-122", "PKF-059", "PKF-125"]
-    },
-    {
-      "entry": "Ticketing of the unpaid order",
-      "operation": "Ticketing",
-      "case": "refused on the unpaid order: B207 expected, since the wallet is not activated",
-      "reason": "Needs an unpaid order, and no order was created: Shopping answered B009 \"Supplier is offline.\" to every call on 2026-12-02 (PKF-125). Money path too: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02. Not called.",
-      "facts": ["PKF-122", "PKF-055", "PKF-059", "PKF-125"]
-    },
-    {
-      "entry": "OrderDetail TO_BE_PAID",
-      "operation": "OrderDetail",
-      "case": "state TO_BE_PAID (booked, unpaid)",
-      "reason": "Needs an order, and no order was created: Shopping answered B009 \"Supplier is offline.\" to every call on 2026-12-02 (PKF-125). Not called.",
-      "facts": ["PKF-119", "PKF-065", "PKF-125"]
-    },
-    {
-      "entry": "OrderDetail CNCL",
-      "operation": "OrderDetail",
-      "case": "state CNCL (the unpaid order cancelled)",
-      "reason": "Needs an order, and no order was created: Shopping answered B009 \"Supplier is offline.\" to every call on 2026-12-02 (PKF-125). Not called.",
-      "facts": ["PKF-065", "PKF-125"]
-    },
-    {
-      "entry": "OrderDetail ISS_PRC",
-      "operation": "OrderDetail",
-      "case": "state ISS_PRC (paid, issuing)",
-      "reason": "Needs a paid order. Money path: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02.",
-      "facts": ["PKF-065", "PKF-059"]
-    },
-    {
-      "entry": "OrderDetail ISSED",
-      "operation": "OrderDetail",
-      "case": "state ISSED (issued; in the sandbox through ModifyOrderStatus)",
-      "reason": "Needs a paid order, which ModifyOrderStatus then moves to ISSED (PKF-104). Money path: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02.",
-      "facts": ["PKF-065", "PKF-104", "PKF-059"]
+      "reason": "AncillaryPricing V7 answered B069 \"AncillaryPricing is offline-1\" to both calls on 2026-12-15 (PKF-126); PKFare's page says \"The AncillaryPricing API is offline, please contact PKFARE to enable it.\" The refusal is the fixture ancillary-pricing/ancillary-offline.json. On 2026-12-02 it was not called (Shopping B009, PKF-125).",
+      "facts": ["PKF-116", "PKF-126"]
     },
     {
       "entry": "OrderDetail CNCL_TO_BE_REIM",
       "operation": "OrderDetail",
       "case": "state CNCL_TO_BE_REIM (a failed issue, to be reimbursed)",
-      "reason": "Needs a paid order. Money path: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02. No recorder operation makes an issue fail on demand.",
-      "facts": ["PKF-065", "PKF-059"]
+      "reason": "Needs a paid order whose issue fails. No recorder operation makes an issue fail on demand (ModifyOrderStatus only moves a paid order to ISSED, PKF-104), and the run of 2026-12-15 did not meet the state.",
+      "facts": ["PKF-065", "PKF-104"]
     },
     {
       "entry": "OrderDetail CNCL_REIMED",
       "operation": "OrderDetail",
       "case": "state CNCL_REIMED (reimbursed)",
-      "reason": "Needs a paid order. Money path: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02. No recorder operation makes an issue fail on demand.",
-      "facts": ["PKF-065", "PKF-059"]
+      "reason": "Needs a paid order whose issue fails and is reimbursed. No recorder operation makes an issue fail on demand (ModifyOrderStatus only moves a paid order to ISSED, PKF-104), and the run of 2026-12-15 did not meet the state.",
+      "facts": ["PKF-065", "PKF-104"]
     },
     {
       "entry": "OrderDetail VOID",
       "operation": "OrderDetail",
       "case": "state VOID",
-      "reason": "Needs an issued order. Money path: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02. The recorder has no void operation.",
-      "facts": ["PKF-065", "PKF-059"]
+      "reason": "Needs the void of an issued order, and the recorder has no void operation. An order reached ISSED on 2026-12-15 (order-detail/issued.json), but no void was asked.",
+      "facts": ["PKF-065"]
     },
     {
       "entry": "OrderDetail HOLD",
       "operation": "OrderDetail",
       "case": "state HOLD (held by hand by PKFare's customer service)",
-      "reason": "No recorder operation moves an order there: PKFare's customer service sets HOLD by hand, and ModifyOrderStatus only moves a paid order to ISSED (PKF-104). An entry becomes a fixture only if a run meets the state by chance. No order was created on 2026-12-02 either (Shopping B009, PKF-125).",
-      "facts": ["PKF-065", "PKF-104", "PKF-125"]
+      "reason": "No recorder operation moves an order there: PKFare's customer service sets HOLD by hand, and ModifyOrderStatus only moves a paid order to ISSED (PKF-104). An entry becomes a fixture only if a run meets the state by chance; the OrderDetail fixtures of 2026-12-15 show TO_BE_PAID, ISS_PRC, ISSED and CNCL only.",
+      "facts": ["PKF-065", "PKF-104"]
     },
     {
       "entry": "OrderDetail UNDER_REVIEW",
       "operation": "OrderDetail",
       "case": "state UNDER_REVIEW",
-      "reason": "No recorder operation moves an order there (ModifyOrderStatus only moves a paid order to ISSED, PKF-104). An entry becomes a fixture only if a run meets the state by chance. No order was created on 2026-12-02 either (Shopping B009, PKF-125).",
-      "facts": ["PKF-065", "PKF-104", "PKF-125"]
+      "reason": "No recorder operation moves an order there (ModifyOrderStatus only moves a paid order to ISSED, PKF-104). An entry becomes a fixture only if a run meets the state by chance; the OrderDetail fixtures of 2026-12-15 show TO_BE_PAID, ISS_PRC, ISSED and CNCL only.",
+      "facts": ["PKF-065", "PKF-104"]
     },
     {
       "entry": "OrderDetail RSV_FAIL",
       "operation": "OrderDetail",
       "case": "state RSV_FAIL (the reservation failed)",
-      "reason": "No recorder operation makes a reservation fail on demand (ModifyOrderStatus only moves a paid order to ISSED, PKF-104). An entry becomes a fixture only if a run meets the state by chance. No order was created on 2026-12-02 either (Shopping B009, PKF-125).",
-      "facts": ["PKF-065", "PKF-104", "PKF-125"]
+      "reason": "No recorder operation makes a reservation fail on demand (ModifyOrderStatus only moves a paid order to ISSED, PKF-104); the refused booking of 2026-12-15 (B011, PKF-130) answered no order. An entry becomes a fixture only if a run meets the state by chance; the OrderDetail fixtures of 2026-12-15 show TO_BE_PAID, ISS_PRC, ISSED and CNCL only.",
+      "facts": ["PKF-065", "PKF-104", "PKF-130"]
     },
     {
       "entry": "OrderDetail CLOSED",
       "operation": "OrderDetail",
       "case": "state CLOSED",
-      "reason": "No recorder operation moves an order there (ModifyOrderStatus only moves a paid order to ISSED, PKF-104). An entry becomes a fixture only if a run meets the state by chance. No order was created on 2026-12-02 either (Shopping B009, PKF-125).",
-      "facts": ["PKF-065", "PKF-104", "PKF-125"]
-    },
-    {
-      "entry": "CancelOrder",
-      "operation": "CancelOrder",
-      "case": "success: the unpaid order cancelled",
-      "reason": "Needs an order, and no order was created: Shopping answered B009 \"Supplier is offline.\" to every call on 2026-12-02 (PKF-125). Not called.",
-      "facts": ["PKF-121", "PKF-125"]
-    },
-    {
-      "entry": "refusal B041",
-      "operation": "CancelOrder",
-      "case": "refused: B041, the order is already cancelled",
-      "reason": "Needs a cancelled order, and no order was created: Shopping answered B009 \"Supplier is offline.\" to every call on 2026-12-02 (PKF-125). Not called.",
-      "facts": ["PKF-045", "PKF-125"]
-    },
-    {
-      "entry": "CancelOrder of a paid order",
-      "operation": "CancelOrder",
-      "case": "the cancel of a paid order, and its refund",
-      "reason": "Needs a paid order. Money path: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02.",
-      "facts": ["PKF-121", "PKF-059"]
-    },
-    {
-      "entry": "ModifyOrderStatus",
-      "operation": "ModifyOrderStatus",
-      "case": "success: a paid order (\"Paid, to be issued\") moved to ISSED, in the sandbox only",
-      "reason": "Needs a paid order (PKF-104). Money path: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02.",
-      "facts": ["PKF-104", "PKF-059"]
+      "reason": "No recorder operation moves an order there (ModifyOrderStatus only moves a paid order to ISSED, PKF-104). An entry becomes a fixture only if a run meets the state by chance; the OrderDetail fixtures of 2026-12-15 show TO_BE_PAID, ISS_PRC, ISSED and CNCL only.",
+      "facts": ["PKF-065", "PKF-104"]
     },
     {
       "entry": "WalletBalance",
       "operation": "WalletBalance",
       "case": "success: the balances of an activated wallet",
-      "reason": "Money path: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02. The refusal is the fixture wallet-balance/wallet-not-activated.json; the lead read the balance once only.",
-      "facts": ["PKF-059"]
+      "reason": "WalletBalance answered B207 \"PKFARE wallet not activated\" to both reads of 2026-12-15, as to the one read of 2026-12-02 (PKF-059): the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02, and the owner's message of 2026-12-15 says that PKFare is working \"except the wallet functionality\". Ticketing paid two orders all the same (PKF-127). The refusal is the fixture wallet-balance/wallet-not-activated.json.",
+      "facts": ["PKF-059", "PKF-127"]
     },
     {
       "entry": "notifications",
       "operation": "TicketIssuanceNotify",
       "case": "the push PKFare sends to a URL of ours once tickets are issued, or with a reason when refused",
-      "reason": "A push is PKFare's POST to a URL of ours (PKF-075). The recorder has no listener, and how a push URL is registered and tested is not known (PKF-083). A push also carries passport numbers, birthdays and document expiry dates (PKF-079), which no fixture may hold.",
+      "reason": "A push is PKFare's POST to a URL of ours (PKF-075). The recorder has no listener, and how a push URL is registered and tested is not known (PKF-083). A push also carries passport numbers, birthdays and document expiry dates (PKF-079), which no fixture may hold. Unchanged on 2026-12-15.",
       "facts": ["PKF-075", "PKF-079", "PKF-083"]
     },
     {
       "entry": "refusal B022",
       "operation": "Ticketing",
       "case": "refused: B022, the balance is not enough",
-      "reason": "Needs an activated wallet whose balance is too low (PKF-058). Money path: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02.",
-      "facts": ["PKF-058", "PKF-059"]
+      "reason": "Needs an activated wallet whose balance is too low (PKF-058). WalletBalance still answered B207 on 2026-12-15 (PKF-059), and Ticketing paid both orders it was asked to pay (PKF-127), so no balance could be made too low: the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02, and the owner's message of 2026-12-15 says that PKFare is working \"except the wallet functionality\".",
+      "facts": ["PKF-058", "PKF-059", "PKF-127"]
     },
     {
       "entry": "refusal B024",
       "operation": "Ticketing",
       "case": "refused: B024, the order is already paid",
-      "reason": "Needs a paid order, paid a second time (PKF-058). Money path: PKFare answers B207 \"wallet not activated\" for Velexis's sandbox wallet (PKF-059), and the owner deferred the wallet's activation and testing by about two weeks on 2026-12-02.",
-      "facts": ["PKF-058", "PKF-059"]
+      "reason": "The case was reached on 2026-12-15, but PKFare did not answer B024: Ticketing of order A, already paid, was refused with B001 \"Ticketing fail:Order status is invalid\" (ticketing/already-paid.json, PKF-128). B024 itself was not met.",
+      "facts": ["PKF-058", "PKF-128"]
     },
     {
       "entry": "statement sample",
       "operation": null,
       "case": "a sample of PKFare's statement file",
-      "reason": "No recorder operation produces one, and the statement's format is not known (PKF-101, assumed).",
+      "reason": "No recorder operation produces one, and the statement's format is not known (PKF-101, assumed). Unchanged on 2026-12-15.",
       "facts": ["PKF-101"]
     }
   ]

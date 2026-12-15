@@ -17,6 +17,11 @@
 // Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change
 // it: the rule names, the e-mail rule, and the ids exempt from `key-or-signature` (OPAQUE_ID_KEYS below). 2026-12-02:
 // accepted with the owner's go for wave 80.
+//
+// 2026-12-15, the owner's answer "Exempt, cross-checked": `key-or-signature` does not apply to the value of a
+// `flightId` or `segmentId` field (each defines an id), and applies to an item of the id lists `segmengtIds` and
+// `segmentIds` or of a `journeys` map's `journey_<n>` array unless it equals a `flightId` or `segmentId` defined in the
+// same fixture's `body` (ID_DEFINITION_KEYS below). Nothing else in the scan changed.
 import { createHash, createHmac } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -96,6 +101,31 @@ const OPAQUE_ID_KEYS = new Set([
   "segmentKey",
 ]);
 
+/**
+ * The fields that define PKFare's flight and segment ids, which the allow-lists keep and which Shopping V10's sample
+ * answer writes as 32 hex digits: `key-or-signature` does not apply to their values (the owner's answer of 2026-12-15).
+ */
+const ID_DEFINITION_KEYS = new Set(["flightId", "segmentId"]);
+/** A flight's lists of segment ids: `segmengtIds`, as PKFare spells it, and `segmentIds`. */
+const ID_LIST_KEYS = new Set(["segmengtIds", "segmentIds"]);
+/** The keys of a solution's `journeys` map, whose arrays list flight ids: `journey_0`, `journey_1`, ... */
+const JOURNEY_KEY = /^journey_\d+$/;
+
+/** The ids that `value` defines: the value of every `flightId` and `segmentId` field in it, at any depth. */
+function definedIds(value: unknown, ids: Set<string> = new Set()): Set<string> {
+  if (Array.isArray(value)) {
+    value.forEach((item: unknown) => definedIds(item, ids));
+  } else if (isRecord(value)) {
+    for (const [key, child] of Object.entries(value)) {
+      if (ID_DEFINITION_KEYS.has(key) && (typeof child === "string" || typeof child === "number")) {
+        ids.add(String(child));
+      }
+      definedIds(child, ids);
+    }
+  }
+  return ids;
+}
+
 /** A field that holds a travel document's number: PKFare's `cardNum` (with `cardType`), and the usual other names. */
 const DOCUMENT_FIELD =
   /^(?:card(?:Num|No|Number)|passport(?:No|Num|Number)?|doc(?:ument)?(?:No|Num|Number)|id(?:Card)?(?:No|Num|Number)|cert(?:ificate)?(?:No|Num|Number))$/i;
@@ -138,8 +168,38 @@ const pointerToken = (token: string): string => token.replace(/~/g, "~0").replac
 class FixtureScan {
   readonly findings: ScanFinding[] = [];
   readonly #seen = new Set<string>();
+  /** The flight and segment ids that the fixture's `body` defines (definedIds). */
+  #definedIds: ReadonlySet<string> = new Set();
 
   constructor(readonly file: string) {}
+
+  /** Collects the ids that `body` defines, before its walk. */
+  defineIds(body: unknown): void {
+    this.#definedIds = definedIds(body);
+  }
+
+  /**
+   * Whether a value of `body` at `path` is one of PKFare's flight or segment ids: the value of a `flightId` or
+   * `segmentId` field, or an item of an id list or of a `journeys` map's array that equals an id the same `body`
+   * defines. An item that no definition names is not.
+   */
+  #isFlightOrSegmentId(
+    value: string | number,
+    key: string | undefined,
+    path: readonly PathToken[] | undefined,
+  ): boolean {
+    if (key === undefined || path === undefined) {
+      return false;
+    }
+    if (path.at(-1) === key) {
+      return ID_DEFINITION_KEYS.has(key);
+    }
+    const listItem =
+      path.at(-1) === ARRAY_TOKEN &&
+      path.at(-2) === key &&
+      (ID_LIST_KEYS.has(key) || (JOURNEY_KEY.test(key) && path.at(-3) === "journeys"));
+    return listItem && this.#definedIds.has(String(value));
+  }
 
   add(pointer: string, rule: ScanRule): void {
     const where = pointer === "" ? "/" : pointer;
@@ -182,7 +242,9 @@ class FixtureScan {
       return;
     }
     if (typeof value === "string" || typeof value === "number") {
-      for (const rule of textRules(String(value), key !== undefined && OPAQUE_ID_KEYS.has(key))) {
+      const opaqueId =
+        (key !== undefined && OPAQUE_ID_KEYS.has(key)) || this.#isFlightOrSegmentId(value, key, path);
+      for (const rule of textRules(String(value), opaqueId)) {
         this.add(pointer, rule);
       }
     }
@@ -282,6 +344,7 @@ function scanFixture(file: string, text: string): ScanFinding[] {
     for (const [field, value] of Object.entries(fixture)) {
       const pointer = `/${pointerToken(field)}`;
       if (field === "body") {
+        scan.defineIds(value);
         scan.walk(value, pointer, [], operation, undefined);
       } else {
         scan.walk(value, pointer, undefined, operation, field);
@@ -337,6 +400,37 @@ afterEach(() => {
 const SHOPPING = "shopping/supplier-offline.json";
 const WALLET = "wallet-balance/wallet-not-activated.json";
 
+/** The committed fixtures: the sets of 2026-12-02 (SHOPPING) and 2026-12-15 (WALLET was recorded again then). */
+const COMMITTED = [
+  "ancillary-pricing/ancillary-offline.json",
+  "cancel-order/already-cancelled.json",
+  "cancel-order/paid-order.json",
+  "cancel-order/success.json",
+  "modify-order-status/success.json",
+  "order-detail/after-paid-cancel.json",
+  "order-detail/after-ticketing.json",
+  "order-detail/cancelled.json",
+  "order-detail/issued.json",
+  "order-detail/to-be-paid.json",
+  "order-pricing/success.json",
+  "penalty/success.json",
+  "precise-booking/fare-unavailable.json",
+  "precise-booking/order-paid-cancel.json",
+  "precise-booking/order-to-cancel.json",
+  "precise-booking/success.json",
+  "precise-pricing/order-c.json",
+  "precise-pricing/success.json",
+  "shopping/family-ak-kul-sin.json",
+  "shopping/success.json",
+  SHOPPING,
+  "shopping/tg-bkk-sin.json",
+  "shopping/uo-hkg-bkk-return.json",
+  "ticketing/already-paid.json",
+  "ticketing/order-paid-cancel.json",
+  "ticketing/unpaid-order.json",
+  WALLET,
+];
+
 // Made-up values in the shapes the rules look for. None is a credential, a traveller's or a card holder's.
 const MADE_UP_SIGN = createHash("md5").update("made-up-partner-id").update("made-up-key").digest("hex");
 const MADE_UP_V2_SIGNATURE = createHmac("sha256", "made-up-secret")
@@ -369,7 +463,7 @@ function expectNoValueQuoted(findings: readonly ScanFinding[]): void {
 describe("fixture scan", () => {
   it("passes on every committed fixture [X-057 AC2, AC4]", () => {
     const files = fixtureFiles(FIXTURE_DIR);
-    expect(files).toEqual([SHOPPING, WALLET]);
+    expect(files).toEqual(COMMITTED);
     expect(scanFixtureDir(FIXTURE_DIR)).toEqual([]);
   });
 
@@ -442,6 +536,124 @@ describe("fixture scan", () => {
     expect(scanFixture(WALLET, JSON.stringify(walletWith({ errorMsg: "YLOWAK AK0001 20270216" })))).toEqual(
       [],
     );
+  });
+
+  it("leaves PKFare's flight and segment ids alone, and finds a listed id that the same answer does not define (the owner's answer of 2026-12-15)", () => {
+    const flightId = createHash("md5").update("made-up-flight").digest("hex");
+    const segmentId = createHash("md5").update("made-up-segment").digest("hex");
+    const offer = (lists: {
+      segmengtIds: string[];
+      segmentIds: string[];
+      journey_1: string[];
+    }): JsonObject => ({
+      errorCode: "0",
+      errorMsg: "ok",
+      data: {
+        solutions: [{ journeys: { journey_0: [flightId], journey_1: lists.journey_1 } }],
+        flights: [{ flightId, segmengtIds: lists.segmengtIds, segmentIds: lists.segmentIds }],
+        segments: [{ segmentId }],
+      },
+    });
+
+    // The ids that the answer defines, and the lists that name them.
+    const defined = { segmengtIds: [segmentId], segmentIds: [segmentId], journey_1: [flightId] };
+    expect(scanFixture(SHOPPING, JSON.stringify(shoppingWith(offer(defined))))).toEqual([]);
+
+    // A 32-hex value that no flightId or segmentId of the answer defines is still found in each list.
+    const undefinedInLists = {
+      segmengtIds: [segmentId, MADE_UP_SIGN],
+      segmentIds: [MADE_UP_SIGN],
+      journey_1: [MADE_UP_SIGN.toUpperCase()],
+    };
+    const inLists = scanFixture(SHOPPING, JSON.stringify(shoppingWith(offer(undefinedInLists))));
+    expect(inLists).toEqual([
+      { file: SHOPPING, pointer: "/body/data/solutions/0/journeys/journey_1/0", rule: "key-or-signature" },
+      { file: SHOPPING, pointer: "/body/data/flights/0/segmengtIds/1", rule: "key-or-signature" },
+      { file: SHOPPING, pointer: "/body/data/flights/0/segmentIds/0", rule: "key-or-signature" },
+    ]);
+    expectNoValueQuoted(inLists);
+
+    // A list names only the ids of its own answer: without their definitions, the same lists are findings.
+    const listsAlone = {
+      errorCode: "0",
+      errorMsg: "ok",
+      data: {
+        solutions: [{ journeys: { journey_0: [flightId] } }],
+        flights: [{ segmengtIds: [segmentId] }],
+      },
+    };
+    expect(scanFixture(SHOPPING, JSON.stringify(shoppingWith(listsAlone)))).toEqual([
+      { file: SHOPPING, pointer: "/body/data/solutions/0/journeys/journey_0/0", rule: "key-or-signature" },
+      { file: SHOPPING, pointer: "/body/data/flights/0/segmengtIds/0", rule: "key-or-signature" },
+    ]);
+
+    // Only an equal id of the same `body` counts: a defined id in upper case, an id that only the file's header names,
+    // and a defined id in a `journeys` array whose key is not `journey_<n>` are findings.
+    const notQuite = shoppingWith({
+      errorCode: "0",
+      errorMsg: "ok",
+      data: {
+        solutions: [{ journeys: { journey_0: [flightId.toUpperCase()], legs: [flightId] } }],
+        flights: [{ flightId, segmengtIds: [MADE_UP_SIGN] }],
+      },
+    });
+    (notQuite["fixture"] as JsonObject)["flightId"] = MADE_UP_SIGN;
+    const notQuiteFindings = scanFixture(SHOPPING, JSON.stringify(notQuite));
+    expect(notQuiteFindings).toEqual([
+      { file: SHOPPING, pointer: "/fixture/flightId", rule: "file-shape" },
+      { file: SHOPPING, pointer: "/fixture/flightId", rule: "key-or-signature" },
+      { file: SHOPPING, pointer: "/body/data/solutions/0/journeys/journey_0/0", rule: "key-or-signature" },
+      { file: SHOPPING, pointer: "/body/data/solutions/0/journeys/legs/0", rule: "key-or-signature" },
+      { file: SHOPPING, pointer: "/body/data/flights/0/segmengtIds/0", rule: "key-or-signature" },
+    ]);
+    expectNoValueQuoted(notQuiteFindings);
+
+    // A defined id in any other field is still found: free text, a solution's comments, a `journey_<n>` array outside
+    // a `journeys` map, a list inside a list (no allow-list keeps either of the last two).
+    const elsewhere = {
+      errorCode: "0",
+      errorMsg: `flight ${flightId}`,
+      data: {
+        solutions: [{ comments: segmentId, journey_0: [flightId] }],
+        flights: [{ flightId, segmentIds: [[segmentId]] }],
+        segments: [{ segmentId }],
+      },
+    };
+    expect(scanFixture(SHOPPING, JSON.stringify(shoppingWith(elsewhere)))).toEqual([
+      { file: SHOPPING, pointer: "/body/errorMsg", rule: "key-or-signature" },
+      { file: SHOPPING, pointer: "/body/data/solutions/0/comments", rule: "key-or-signature" },
+      { file: SHOPPING, pointer: "/body/data/solutions/0/journey_0/0", rule: "key-or-signature" },
+      { file: SHOPPING, pointer: "/body/data/solutions/0/journey_0/0", rule: "off-allow-list" },
+      { file: SHOPPING, pointer: "/body/data/flights/0/segmentIds/0/0", rule: "key-or-signature" },
+      { file: SHOPPING, pointer: "/body/data/flights/0/segmentIds/0/0", rule: "off-allow-list" },
+    ]);
+  });
+
+  it("leaves the recorded flight and segment ids alone and finds a value planted in their lists (the owner's answer of 2026-12-15)", () => {
+    const RECORDED = "shopping/success.json";
+    const dir = copyFixtures();
+    expect(scanFixture(RECORDED, readFileSync(join(dir, RECORDED), "utf8"))).toEqual([]);
+
+    editFixture(dir, RECORDED, (fixture) => {
+      const data = fixture.body["data"] as {
+        flights: { flightId: string; segmengtIds: string[] }[];
+        solutions: { journeys: Record<string, string[]> }[];
+      };
+      const recordedFlightId = data.flights[0]?.flightId ?? "";
+      expect(recordedFlightId).not.toBe("");
+      data.flights[0]?.segmengtIds.push(MADE_UP_SIGN);
+      data.solutions[0]?.journeys["journey_0"]?.push(MADE_UP_SIGN);
+      // A recorded flight id is exempt as a flightId only, not where another field echoes it.
+      fixture.body["errorMsg"] = recordedFlightId;
+    });
+
+    const findings = scanFixtureDir(dir);
+    expect(findings).toEqual([
+      { file: RECORDED, pointer: "/body/errorMsg", rule: "key-or-signature" },
+      { file: RECORDED, pointer: "/body/data/solutions/0/journeys/journey_0/1", rule: "key-or-signature" },
+      { file: RECORDED, pointer: "/body/data/flights/0/segmengtIds/1", rule: "key-or-signature" },
+    ]);
+    expectNoValueQuoted(findings);
   });
 
   it("fails on a document number in a document field or in free text, unless it is synthetic [X-057 AC2, AC4]", () => {

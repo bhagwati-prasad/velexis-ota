@@ -283,10 +283,43 @@ afterEach(() => {
 
 const SHOPPING = "shopping/supplier-offline.json";
 const WALLET = "wallet-balance/wallet-not-activated.json";
+/** The one fixture of AncillaryPricing (B069): the only file that PKF-116 and PKF-126 cite. */
+const ANCILLARY = "ancillary-pricing/ancillary-offline.json";
+
+/** The committed fixtures: the sets of 2026-12-02 (SHOPPING) and 2026-12-15 (WALLET was recorded again then). */
+const COMMITTED = [
+  ANCILLARY,
+  "cancel-order/already-cancelled.json",
+  "cancel-order/paid-order.json",
+  "cancel-order/success.json",
+  "modify-order-status/success.json",
+  "order-detail/after-paid-cancel.json",
+  "order-detail/after-ticketing.json",
+  "order-detail/cancelled.json",
+  "order-detail/issued.json",
+  "order-detail/to-be-paid.json",
+  "order-pricing/success.json",
+  "penalty/success.json",
+  "precise-booking/fare-unavailable.json",
+  "precise-booking/order-paid-cancel.json",
+  "precise-booking/order-to-cancel.json",
+  "precise-booking/success.json",
+  "precise-pricing/order-c.json",
+  "precise-pricing/success.json",
+  "shopping/family-ak-kul-sin.json",
+  "shopping/success.json",
+  SHOPPING,
+  "shopping/tg-bkk-sin.json",
+  "shopping/uo-hkg-bkk-return.json",
+  "ticketing/already-paid.json",
+  "ticketing/order-paid-cancel.json",
+  "ticketing/unpaid-order.json",
+  WALLET,
+];
 
 describe("fixture manifest", () => {
   it("agrees with the committed fixtures and the facts file [X-057 AC1, AC3]", () => {
-    expect(filesIn(FIXTURE_DIR)).toEqual([SHOPPING, WALLET]);
+    expect(filesIn(FIXTURE_DIR)).toEqual(COMMITTED);
     expect(manifestProblems(FIXTURE_DIR, readManifest(FIXTURE_DIR), readFacts())).toEqual([]);
   });
 
@@ -297,25 +330,34 @@ describe("fixture manifest", () => {
       .map((item) => item["entry"])
       .filter((e) => e !== null);
     expect([...recorded, ...missing.map((item) => item["entry"])].sort()).toEqual([...SET].sort());
-    // The money-path entries say why: the wallet answers B207 and the owner deferred its activation.
-    const reasonOf = (entry: string): string =>
-      String(missing.find((item) => item["entry"] === entry)?.["reason"] ?? "");
+    // The run of 2026-12-15 recorded the searches and the money path but the wallet's balance read.
     for (const entry of [
+      "Shopping",
+      "Shopping TG BKK-SIN",
+      "Shopping return UO HKG-BKK",
+      "Shopping family",
       "Ticketing",
       "Ticketing of the unpaid order",
-      "WalletBalance",
-      "refusal B022",
-      "refusal B024",
       "ModifyOrderStatus",
       "CancelOrder of a paid order",
+      "OrderDetail ISS_PRC",
+      "OrderDetail ISSED",
     ]) {
+      expect(recorded, entry).toContain(entry);
+    }
+    // The entries still missing say why: the wallet answers B207, AncillaryPricing B069, and a second payment B001.
+    const reasonOf = (entry: string): string =>
+      String(missing.find((item) => item["entry"] === entry)?.["reason"] ?? "");
+    for (const entry of ["WalletBalance", "refusal B022"]) {
       expect(reasonOf(entry), entry).toMatch(/B207/);
       expect(reasonOf(entry), entry).toMatch(/deferred/);
+      expect(reasonOf(entry), entry).toMatch(/except the wallet functionality/);
     }
+    expect(reasonOf("AncillaryPricing")).toMatch(/B069/);
+    expect(reasonOf("refusal B024")).toMatch(/B001/);
     expect(reasonOf("notifications")).toMatch(/no listener/);
     expect(reasonOf("notifications")).toMatch(/PKF-083/);
     expect(reasonOf("statement sample")).toMatch(/PKF-101/);
-    expect(reasonOf("Shopping")).toMatch(/B009/);
   });
 
   it("fails on a file without a manifest entry [X-057 AC2]", () => {
@@ -332,30 +374,35 @@ describe("fixture manifest", () => {
 
   it("fails on a fixture that no fact cites [X-057 AC2]", () => {
     const facts = readFacts().replaceAll(
-      `tools/pkfare-stub/fixtures/${SHOPPING}`,
-      "the run's Shopping refusal",
+      `tools/pkfare-stub/fixtures/${ANCILLARY}`,
+      "the run's AncillaryPricing refusal",
     );
     expect(manifestProblems(FIXTURE_DIR, readManifest(FIXTURE_DIR), facts)).toEqual([
-      `${SHOPPING}: no fact cites it`,
-      `${SHOPPING}: PKF-007 is listed, but that row does not cite the file`,
-      `${SHOPPING}: PKF-113 is listed, but that row does not cite the file`,
-      `${SHOPPING}: PKF-125 is listed, but that row does not cite the file`,
-      // And the rows that showed it are observed no more.
-      "PKF-125 is observed, but names no fixture that exists",
-      "PKF-113 is observed, but names no fixture that exists",
+      `${ANCILLARY}: no fact cites it`,
+      `${ANCILLARY}: PKF-007 is listed, but that row does not cite the file`,
+      `${ANCILLARY}: PKF-116 is listed, but that row does not cite the file`,
+      `${ANCILLARY}: PKF-126 is listed, but that row does not cite the file`,
+      // And the rows that showed it alone are observed no more.
+      "PKF-126 is observed, but names no fixture that exists",
+      "PKF-116 is observed, but names no fixture that exists",
     ]);
   });
 
   it("fails when an entry disagrees with its file or with the rows that cite it", () => {
     const manifest = readManifest(FIXTURE_DIR);
-    const [shopping, wallet] = manifest["fixtures"] as JsonObject[];
-    if (shopping === undefined || wallet === undefined) {
-      throw new Error("the manifest lists two fixtures");
-    }
+    const entryOf = (file: string): JsonObject => {
+      const entry = (manifest["fixtures"] as JsonObject[]).find((item) => item["file"] === file);
+      if (entry === undefined) {
+        throw new Error(`the manifest lists ${file}`);
+      }
+      return entry;
+    };
+    const shopping = entryOf(SHOPPING);
+    const wallet = entryOf(WALLET);
     shopping["operation"] = "WalletBalance";
     shopping["facts"] = ["PKF-007", "PKF-113"];
     wallet["date"] = "2026-12-03";
-    wallet["facts"] = ["PKF-007", "PKF-059", "PKF-999"];
+    wallet["facts"] = ["PKF-007", "PKF-059", "PKF-127", "PKF-999"];
     expect(manifestProblems(FIXTURE_DIR, manifest, readFacts())).toEqual([
       `${SHOPPING}: its operation must be Shopping, the operation of its folder`,
       `${SHOPPING}: PKF-125 cites it, but the manifest does not list PKF-125`,

@@ -1,0 +1,24 @@
+{
+  "fixture": {
+    "operation": "ticketing",
+    "scenario": "unpaid-order",
+    "source": "recorded",
+    "date": "2026-12-15",
+    "scrubbed": true,
+    "path": "/json/ticketing",
+    "signature": "legacy",
+    "description": "Recorded with Ticketing (POST /json/ticketing) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 576,
+  "body": {
+    "errorCode": "0",
+    "errorMsg": "ok",
+    "data": {
+      "orderNum": "917973194846067501",
+      "orderAmount": 65.42,
+      "transactionExpense": 0,
+      "payAmount": 65.42
+    }
+  }
+}

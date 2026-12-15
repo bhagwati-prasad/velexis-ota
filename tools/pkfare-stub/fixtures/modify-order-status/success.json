@@ -1,0 +1,18 @@
+{
+  "fixture": {
+    "operation": "modify-order-status",
+    "scenario": "success",
+    "source": "recorded",
+    "date": "2026-12-15",
+    "scrubbed": true,
+    "path": "/json/buyer/fake/modifyOrder",
+    "signature": "legacy",
+    "description": "Recorded with ModifyOrderStatus (POST /json/buyer/fake/modifyOrder) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 534,
+  "body": {
+    "errorCode": "0",
+    "errorMsg": "ok"
+  }
+}

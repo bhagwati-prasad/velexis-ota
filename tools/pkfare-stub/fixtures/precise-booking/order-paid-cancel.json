@@ -1,0 +1,92 @@
+{
+  "fixture": {
+    "operation": "precise-booking",
+    "scenario": "order-paid-cancel",
+    "source": "recorded",
+    "date": "2026-12-15",
+    "scrubbed": true,
+    "path": "/json/preciseBooking_V8",
+    "signature": "legacy",
+    "description": "Recorded with PreciseBooking (POST /json/preciseBooking_V8) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 13722,
+  "body": {
+    "errorCode": "0",
+    "errorMsg": "ok",
+    "data": {
+      "orderNum": "917973196236107801",
+      "pnr": "scrubbed",
+      "solution": {
+        "solutionId": "HHz3Eiqb0qFCNJVuEeV6uHEyxoghaFW8hkssXt6+SW0+TreucjgZx72BxZTLMfKynsvhQlhMWS57zr84KYng2w7ZNXPma4z3u3r2jtArzzCj+14+E5nlDTxl2K2Yeh6ezEwB/SkzX/6kacv/P9nHOEH8Z+Vw4s45cDeD2r3VZY7i6KPMWzl/Pd95xr+Wtzzj+qa1h4EvVO0ZUde6CnITuaD8hqbWYvzTBMxOu2pUb8ufwex6HGjfcge4GcqZMkNs1lhtsZym3YaYC9B88mdO1N2WUb/a8wA0t9z2mI40Kc4=",
+        "fareType": "PRIVATE",
+        "currency": "USD",
+        "adtFare": 13.53,
+        "adtTax": 50.56,
+        "chdFare": 0,
+        "chdTax": 0,
+        "chnFare": 0,
+        "chnTax": 0,
+        "infFare": 0,
+        "infTax": 0,
+        "qCharge": 0,
+        "tktFee": 0,
+        "platformServiceFee": 0,
+        "journeys": {
+          "journey_0": [
+            "d75f874bd564e91cd04892cfddeee3a5"
+          ]
+        },
+        "platingCarrier": "AK",
+        "merchantFee": 0,
+        "adults": 1,
+        "children": 0,
+        "infants": 0,
+        "baggageMap": {
+          "ADT": [
+            {
+              "segmentIndexList": [
+                0
+              ],
+              "carryOnAmount": "scrubbed",
+              "carryOnWeight": "scrubbed"
+            }
+          ]
+        }
+      },
+      "flights": [
+        {
+          "flightId": "d75f874bd564e91cd04892cfddeee3a5",
+          "journeyTime": 140,
+          "transferCount": 0,
+          "segmengtIds": [
+            "1771e77d6c427f3af2b26c36b8023fb9"
+          ]
+        }
+      ],
+      "segments": [
+        {
+          "segmentId": "1771e77d6c427f3af2b26c36b8023fb9",
+          "airline": "AK",
+          "flightNum": "892",
+          "equipment": "32S",
+          "cabinClass": "ECONOMY",
+          "bookingCode": "Y",
+          "availabilityCount": 1,
+          "departure": "KUL",
+          "arrival": "DMK",
+          "departureTerminal": "2",
+          "arrivalTerminal": "1",
+          "departureDate": 1802767500000,
+          "arrivalDate": 1802772300000,
+          "flightTime": 140,
+          "codeShare": "N",
+          "strDepartureDate": "2027-02-16",
+          "strDepartureTime": "16:45",
+          "strArrivalDate": "2027-02-16",
+          "strArrivalTime": "18:05"
+        }
+      ]
+    }
+  }
+}

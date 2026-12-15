@@ -1,0 +1,23 @@
+{
+  "fixture": {
+    "operation": "penalty",
+    "scenario": "success",
+    "source": "recorded",
+    "date": "2026-12-15",
+    "scrubbed": true,
+    "path": "/json/penaltyV4",
+    "signature": "legacy",
+    "description": "Recorded with Penalty (POST /json/penaltyV4) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 757,
+  "body": {
+    "errorCode": "0",
+    "errorMsg": "ok",
+    "data": {
+      "penalties": [
+        "Be subjected to airline rules.;"
+      ]
+    }
+  }
+}

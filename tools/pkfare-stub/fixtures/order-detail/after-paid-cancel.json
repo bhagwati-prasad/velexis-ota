@@ -1,0 +1,137 @@
+{
+  "fixture": {
+    "operation": "order-detail",
+    "scenario": "after-paid-cancel",
+    "source": "recorded",
+    "date": "2026-12-15",
+    "scrubbed": true,
+    "path": "/json/orderDetail/v14",
+    "signature": "legacy",
+    "description": "Recorded with OrderDetail (POST /json/orderDetail/v14) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 1456,
+  "body": {
+    "errorCode": "0",
+    "errorMsg": "ok",
+    "data": {
+      "curOrderNum": "917973196236107801",
+      "originOrder": {
+        "orderStatus": "ISS_PRC",
+        "orderNum": "917973196236107801",
+        "refOrderNum": "9179731962361078",
+        "orderType": "O",
+        "createdTime": "2026-12-15 07:27:03",
+        "pnr": "scrubbed",
+        "airPnr": "scrubbed",
+        "platingCarrier": "AK",
+        "contactName": "scrubbed",
+        "contactMobile": "scrubbed",
+        "contactTel": "scrubbed",
+        "contactEmail": "scrubbed",
+        "passengers": [
+          {
+            "firstName": "scrubbed",
+            "lastName": "scrubbed",
+            "psgType": "ADT",
+            "nationality": "scrubbed",
+            "sex": "scrubbed",
+            "birthday": "scrubbed",
+            "cardType": "P",
+            "cardNum": "scrubbed",
+            "cardExpiredDate": "scrubbed",
+            "ticketNum": "",
+            "passengerIndex": 1,
+            "seats": [
+              {
+                "airline": "AK",
+                "flightNum": "892",
+                "seatNum": ""
+              }
+            ]
+          }
+        ],
+        "solutions": [
+          {
+            "currency": "USD",
+            "adtFare": 13.53,
+            "adtTax": 50.56,
+            "tktFee": 0,
+            "merchantFee": 0,
+            "distCost": 0,
+            "coupon": 0,
+            "buyerAmount": 64.09,
+            "baggages": {
+              "1": {
+                "carryOn": "1PC7KG",
+                "baggage": "0PC"
+              }
+            },
+            "baggageMap": {
+              "ADT": [
+                {
+                  "segmentIndexList": [
+                    1
+                  ],
+                  "baggageAmount": "0PC",
+                  "carryOnAmount": "1PC",
+                  "carryOnWeight": "7KG"
+                }
+              ]
+            }
+          }
+        ],
+        "payGate": "Prepay",
+        "paySerialNum": "scrubbed",
+        "journeys": [
+          {
+            "journeyTime": 140,
+            "transferCount": 0,
+            "segments": [
+              {
+                "airline": "AK",
+                "flightNum": "892",
+                "equipment": "32S",
+                "cabinClass": "ECONOMY",
+                "bookingCode": "Y",
+                "departure": "KUL",
+                "arrival": "DMK",
+                "departureTerminal": "2",
+                "arrivalTerminal": "1",
+                "departureDate": "2027-02-16",
+                "arrivalDate": "2027-02-16",
+                "departureTime": "16:45",
+                "arrivalTime": "18:05",
+                "flightTime": 140,
+                "codeShare": "N",
+                "fareBasis": "scrubbed"
+              }
+            ],
+            "departureTime": "16:45",
+            "arrivalTime": "18:05",
+            "departureDate": "2027-02-16",
+            "arrivalDate": "2027-02-16"
+          }
+        ],
+        "lastTktTime": "2026-12-15 09:27:09",
+        "paidTime": "2026-12-15 07:27:11",
+        "ancillaryItems": [],
+        "pnrList": [],
+        "permitVoid": 0,
+        "checkInInfos": [
+          {
+            "firstName": "scrubbed",
+            "lastName": "scrubbed",
+            "ticketNum": "",
+            "pnr": "scrubbed",
+            "airPnr": "scrubbed",
+            "airline": "AK",
+            "mailAccount": "scrubbed",
+            "mailPassword": "scrubbed",
+            "airlineWebsite": "https://www.airline.com"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "fixture": {
+    "operation": "ticketing",
+    "scenario": "order-paid-cancel",
+    "source": "recorded",
+    "date": "2026-12-15",
+    "scrubbed": true,
+    "path": "/json/ticketing",
+    "signature": "legacy",
+    "description": "Recorded with Ticketing (POST /json/ticketing) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 1112,
+  "body": {
+    "errorCode": "0",
+    "errorMsg": "ok",
+    "data": {
+      "orderNum": "917973196236107801",
+      "orderAmount": 64.09,
+      "transactionExpense": 0,
+      "payAmount": 64.09
+    }
+  }
+}

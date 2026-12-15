@@ -1,0 +1,1392 @@
+{
+  "fixture": {
+    "operation": "shopping",
+    "scenario": "tg-bkk-sin",
+    "source": "recorded",
+    "date": "2026-12-15",
+    "scrubbed": true,
+    "path": "/json/shoppingV10",
+    "signature": "legacy",
+    "description": "Recorded with Shopping (POST /json/shoppingV10) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 1819,
+  "body": {
+    "errorCode": "0",
+    "errorMsg": "ok",
+    "data": {
+      "searchKey": "BKKSIN20270223Y1000TG",
+      "shoppingKey": "cc17afcc0e0e866e222d15d0f6fa86b0",
+      "solutions": [
+        {
+          "solutionKey": "688d587e6c7ba73a48b9302cffee2b29",
+          "solutionId": "wOprMSaGveEsDDWdGcoOdFXa/2dSw6yiTi1C1SN05+ynwwyYEeRa+fXLMGL82O++OpMa0yil4kcmkfn276HN/fwg5zbYSk26oRtr7ZkVC0hXNoXfru0yscXU1VpJgukintfJOg6F3b/b3j55Q/yj0mfQRFScS8O21DGZzYxKidlmz8w/iG9N9XJGkZQPoVNDPY5CYJcGyAuVWAGutL478P5gaTWw0fqdGys+C35RB2ZDoIwG/y3Nh2wlLIFBzVGBSwcyjfmI32SL2vraEzzzcQhlQBi2AK2z/weH7sBjP9w=",
+          "fareType": "PUBLIC",
+          "currency": "USD",
+          "adtFare": 81.2,
+          "adtTax": 95.58,
+          "chdFare": 0,
+          "chdTax": 0,
+          "qCharge": 0,
+          "tktFee": 0,
+          "platformServiceFee": 0,
+          "comments": null,
+          "journeys": {
+            "journey_0": [
+              "d74554797acddfa870dda8d6699b419e"
+            ]
+          },
+          "fareRule": null,
+          "rule": null,
+          "platingCarrier": "TG",
+          "prices": null,
+          "merchantFee": 0,
+          "adults": 1,
+          "children": 0,
+          "infants": 0,
+          "baggageMap": {
+            "ADT": [
+              {
+                "segmentIndexList": [
+                  1
+                ],
+                "baggageAmount": "1PC",
+                "baggageWeight": null,
+                "carryOnAmount": "1PC",
+                "carryOnWeight": "7KG",
+                "carryOnSize": null
+              }
+            ]
+          },
+          "miniRuleMap": {
+            "ADT": [
+              {
+                "segmentIndex": [
+                  1
+                ],
+                "miniRules": [
+                  {
+                    "penaltyType": 0,
+                    "isPermitted": 0,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 0,
+                        "feeType": null,
+                        "feeValue": null,
+                        "currency": null
+                      }
+                    ]
+                  },
+                  {
+                    "penaltyType": 2,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 150,
+                        "currency": "USD"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "afterSaleRule": null,
+          "category": null,
+          "multiTags": {
+            "IssueTimeLimit": [
+              {
+                "tagCode": "30M",
+                "tagName": "30 minutes"
+              }
+            ],
+            "SplitOrder": [
+              {
+                "tagCode": "NO",
+                "tagName": "split not allowed"
+              }
+            ],
+            "IssueInfo": [
+              {
+                "tagCode": "EMAIL",
+                "tagName": "pass email info"
+              },
+              {
+                "tagCode": "PHONE",
+                "tagName": "pass phone info"
+              }
+            ],
+            "ContentSource": [
+              {
+                "tagCode": "GDS",
+                "tagName": "GDS"
+              }
+            ]
+          }
+        },
+        {
+          "solutionKey": "2028f7e7754898c52b58e28c7d1c56a1",
+          "solutionId": "wOprMSaGveEsDDWdGcoOdFXa/2dSw6yiTi1C1SN05+ynwwyYEeRa+fXLMGL82O++OpMa0yil4kcmkfn276HN/fwg5zbYSk26oRtr7ZkVC0gi14IaDvB9IGhbdRBSjp8DcObUSedjQCfFsV3jd9ReuondGbWtrKcmKSAW17ZWiU6Y7MpvC2ekAaXPEq5XYYma9se4w4HNEnDvfQHrqc2Myg7wGFmr77VP9eRVP2XwUXKJCV1ClB4oYOJEZDwE8haAkWQiU2CsJSc4KHu39Fft98EsBQkqcWCWT0vUcKec+AQ=",
+          "fareType": "PUBLIC",
+          "currency": "USD",
+          "adtFare": 81.2,
+          "adtTax": 95.58,
+          "chdFare": 0,
+          "chdTax": 0,
+          "qCharge": 0,
+          "tktFee": 0,
+          "platformServiceFee": 0,
+          "comments": null,
+          "journeys": {
+            "journey_0": [
+              "71c59f63770ad52c203b87d622205e65"
+            ]
+          },
+          "fareRule": null,
+          "rule": null,
+          "platingCarrier": "TG",
+          "prices": null,
+          "merchantFee": 0,
+          "adults": 1,
+          "children": 0,
+          "infants": 0,
+          "baggageMap": {
+            "ADT": [
+              {
+                "segmentIndexList": [
+                  1
+                ],
+                "baggageAmount": "1PC",
+                "baggageWeight": null,
+                "carryOnAmount": "1PC",
+                "carryOnWeight": "7KG",
+                "carryOnSize": null
+              }
+            ]
+          },
+          "miniRuleMap": {
+            "ADT": [
+              {
+                "segmentIndex": [
+                  1
+                ],
+                "miniRules": [
+                  {
+                    "penaltyType": 0,
+                    "isPermitted": 0,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 0,
+                        "feeType": null,
+                        "feeValue": null,
+                        "currency": null
+                      }
+                    ]
+                  },
+                  {
+                    "penaltyType": 2,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 150,
+                        "currency": "USD"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "afterSaleRule": null,
+          "category": null,
+          "multiTags": {
+            "IssueTimeLimit": [
+              {
+                "tagCode": "30M",
+                "tagName": "30 minutes"
+              }
+            ],
+            "SplitOrder": [
+              {
+                "tagCode": "NO",
+                "tagName": "split not allowed"
+              }
+            ],
+            "IssueInfo": [
+              {
+                "tagCode": "EMAIL",
+                "tagName": "pass email info"
+              },
+              {
+                "tagCode": "PHONE",
+                "tagName": "pass phone info"
+              }
+            ],
+            "ContentSource": [
+              {
+                "tagCode": "GDS",
+                "tagName": "GDS"
+              }
+            ]
+          }
+        },
+        {
+          "solutionKey": "facbb244a2029dab00b5d53b0fc4f49d",
+          "solutionId": "wOprMSaGveEsDDWdGcoOdFXa/2dSw6yiTi1C1SN05+ynwwyYEeRa+fXLMGL82O++OpMa0yil4kcmkfn276HN/fwg5zbYSk26oRtr7ZkVC0jvnLEuH3LsCsh5dl6wutARnMFFTo0U88/ajPKurYHhdkSSWCMzoSnNVPmJq/vXGCjccnKV9W+yonmuaL2Ieozn9ypdLb+o5RFZ3IQ34RLow9ZNwoBvRYCeBK8RCZnlTCkZRMlLw7+qprmpRnYafTowQHrQgWUkcRu7aIgg92behI54sYNM+Zqv+XJ1Mhahb48=",
+          "fareType": "PUBLIC",
+          "currency": "USD",
+          "adtFare": 81.2,
+          "adtTax": 95.58,
+          "chdFare": 0,
+          "chdTax": 0,
+          "qCharge": 0,
+          "tktFee": 0,
+          "platformServiceFee": 0,
+          "comments": null,
+          "journeys": {
+            "journey_0": [
+              "6d2d266dea33ec5ec7d50f18eed1b6fb"
+            ]
+          },
+          "fareRule": null,
+          "rule": null,
+          "platingCarrier": "TG",
+          "prices": null,
+          "merchantFee": 0,
+          "adults": 1,
+          "children": 0,
+          "infants": 0,
+          "baggageMap": {
+            "ADT": [
+              {
+                "segmentIndexList": [
+                  1
+                ],
+                "baggageAmount": "1PC",
+                "baggageWeight": null,
+                "carryOnAmount": "1PC",
+                "carryOnWeight": "7KG",
+                "carryOnSize": null
+              }
+            ]
+          },
+          "miniRuleMap": {
+            "ADT": [
+              {
+                "segmentIndex": [
+                  1
+                ],
+                "miniRules": [
+                  {
+                    "penaltyType": 0,
+                    "isPermitted": 0,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 0,
+                        "feeType": null,
+                        "feeValue": null,
+                        "currency": null
+                      }
+                    ]
+                  },
+                  {
+                    "penaltyType": 2,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 150,
+                        "currency": "USD"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "afterSaleRule": null,
+          "category": null,
+          "multiTags": {
+            "IssueTimeLimit": [
+              {
+                "tagCode": "30M",
+                "tagName": "30 minutes"
+              }
+            ],
+            "SplitOrder": [
+              {
+                "tagCode": "NO",
+                "tagName": "split not allowed"
+              }
+            ],
+            "IssueInfo": [
+              {
+                "tagCode": "EMAIL",
+                "tagName": "pass email info"
+              },
+              {
+                "tagCode": "PHONE",
+                "tagName": "pass phone info"
+              }
+            ],
+            "ContentSource": [
+              {
+                "tagCode": "GDS",
+                "tagName": "GDS"
+              }
+            ]
+          }
+        },
+        {
+          "solutionKey": "1ea1772c0fc382ee01b481640ee9c7c1",
+          "solutionId": "wOprMSaGveEsDDWdGcoOdFXa/2dSw6yiTi1C1SN05+ynwwyYEeRa+fXLMGL82O++OpMa0yil4kcmkfn276HN/fwg5zbYSk26oRtr7ZkVC0i952+VPkWEeBQIIPFOiD3SmV+6/PHcLRvKcFDhZJ/TSiIDRiUZhWBYaiuRsgHzOsX6EjqBkFFSPWPHagUkgwjpEIkSzlsfRlpdYTMm5iPQ/MtOJJjE4+FMvJkb2joHJA3vQ+PH+wR4PFZ24pE4iQ0nycypYSyQS84m5aXBCcRlmm+hrDftBh1f2YcFcZSFE/c=",
+          "fareType": "PUBLIC",
+          "currency": "USD",
+          "adtFare": 81.2,
+          "adtTax": 95.58,
+          "chdFare": 0,
+          "chdTax": 0,
+          "qCharge": 0,
+          "tktFee": 0,
+          "platformServiceFee": 0,
+          "comments": null,
+          "journeys": {
+            "journey_0": [
+              "a02cdf001c9300d06bd32f144ef8ce38"
+            ]
+          },
+          "fareRule": null,
+          "rule": null,
+          "platingCarrier": "TG",
+          "prices": null,
+          "merchantFee": 0,
+          "adults": 1,
+          "children": 0,
+          "infants": 0,
+          "baggageMap": {
+            "ADT": [
+              {
+                "segmentIndexList": [
+                  1
+                ],
+                "baggageAmount": "1PC",
+                "baggageWeight": null,
+                "carryOnAmount": "1PC",
+                "carryOnWeight": "7KG",
+                "carryOnSize": null
+              }
+            ]
+          },
+          "miniRuleMap": {
+            "ADT": [
+              {
+                "segmentIndex": [
+                  1
+                ],
+                "miniRules": [
+                  {
+                    "penaltyType": 0,
+                    "isPermitted": 0,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 0,
+                        "feeType": null,
+                        "feeValue": null,
+                        "currency": null
+                      }
+                    ]
+                  },
+                  {
+                    "penaltyType": 2,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 150,
+                        "currency": "USD"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "afterSaleRule": null,
+          "category": null,
+          "multiTags": {
+            "IssueTimeLimit": [
+              {
+                "tagCode": "30M",
+                "tagName": "30 minutes"
+              }
+            ],
+            "SplitOrder": [
+              {
+                "tagCode": "NO",
+                "tagName": "split not allowed"
+              }
+            ],
+            "IssueInfo": [
+              {
+                "tagCode": "EMAIL",
+                "tagName": "pass email info"
+              },
+              {
+                "tagCode": "PHONE",
+                "tagName": "pass phone info"
+              }
+            ],
+            "ContentSource": [
+              {
+                "tagCode": "GDS",
+                "tagName": "GDS"
+              }
+            ]
+          }
+        },
+        {
+          "solutionKey": "f7eb68d74dd9915973fabeb4f9553eb1",
+          "solutionId": "iPqGtBiWeDeKtTR50peH3+K3mAOMy/Auwzaq1iXQV2CxbQeL4cgJqfJ87DZPXooaCeBeRIHSFzye8CHQiGPPnIxmWSeUfj64D4GBDHwwl6+TjWvF9TfrUh8o/9vJhhUOD1oogMBgMS8+n3YNtThSyZZi+4Dxk2scpVs/CxP4qR5mOREP+761IdsJCItKYi0/9XIQCbkj+ZlWI4kHSYSV4sbwdsV5fhdrqaFgJ7PKhT6lo3vD1mkOJPl6hI6Dbeoa2dvsUOnSgUSfqewO9dJg+Hx0ALDZopSHIjPhpMIoW0dqrMCe425nZdh+FTABcNtM5AQzhnrwtf8EMxUt48wEFGJZWMUhK2YXExq+HbPQZ8oQ2heh89uRNKTXUO/YEWPm",
+          "fareType": "PUBLIC",
+          "currency": "USD",
+          "adtFare": 2517.89,
+          "adtTax": 81.05,
+          "chdFare": 0,
+          "chdTax": 0,
+          "qCharge": 0,
+          "tktFee": 0,
+          "platformServiceFee": 0,
+          "comments": null,
+          "journeys": {
+            "journey_0": [
+              "564c15b042bea6bdcb107994645ad847"
+            ]
+          },
+          "fareRule": null,
+          "rule": null,
+          "platingCarrier": "EK",
+          "prices": null,
+          "merchantFee": 0,
+          "adults": 1,
+          "children": 0,
+          "infants": 0,
+          "baggageMap": {
+            "ADT": [
+              {
+                "segmentIndexList": [
+                  1,
+                  2
+                ],
+                "baggageAmount": "2PC",
+                "baggageWeight": null,
+                "carryOnAmount": "1PC",
+                "carryOnWeight": "7KG",
+                "carryOnSize": null
+              }
+            ]
+          },
+          "miniRuleMap": {
+            "ADT": [
+              {
+                "segmentIndex": [
+                  1
+                ],
+                "miniRules": [
+                  {
+                    "penaltyType": 0,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 0,
+                        "currency": "USD"
+                      }
+                    ]
+                  },
+                  {
+                    "penaltyType": 2,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 150,
+                        "currency": "USD"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "segmentIndex": [
+                  2
+                ],
+                "miniRules": [
+                  {
+                    "penaltyType": 0,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 0,
+                        "currency": "USD"
+                      }
+                    ]
+                  },
+                  {
+                    "penaltyType": 2,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 150,
+                        "currency": "USD"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "afterSaleRule": null,
+          "category": null,
+          "multiTags": {
+            "IssueTimeLimit": [
+              {
+                "tagCode": "30M",
+                "tagName": "30 minutes"
+              }
+            ],
+            "SplitOrder": [
+              {
+                "tagCode": "NO",
+                "tagName": "split not allowed"
+              }
+            ],
+            "IssueInfo": [
+              {
+                "tagCode": "EMAIL",
+                "tagName": "pass email info"
+              },
+              {
+                "tagCode": "PHONE",
+                "tagName": "pass phone info"
+              }
+            ],
+            "ContentSource": [
+              {
+                "tagCode": "GDS",
+                "tagName": "GDS"
+              }
+            ]
+          }
+        },
+        {
+          "solutionKey": "ff4f4a76ad657400fbcc4bdc3718b53a",
+          "solutionId": "wOprMSaGveEsDDWdGcoOdFXa/2dSw6yiTi1C1SN05+ynwwyYEeRa+fXLMGL82O++OpMa0yil4kcmkfn276HN/fwg5zbYSk26oRtr7ZkVC0hL2hr7AuLCg01PSJpXmGkoXlrcEFWXBBQcNFVOr1wHgLxaFom/r6SKEOZBd/kmSfhkgyr2TlbtLg3Edd4lHxVNGNKVaT9Zs1x20twU0ptXQAKK3SCxlDNzKNReeMPossia4/rso/I61W4xhOcIoQ74FXhIz++EquMWKydWD67gQrsXg9M4qlsqv/iEcH9FpCs=",
+          "fareType": "PUBLIC",
+          "currency": "USD",
+          "adtFare": 81.2,
+          "adtTax": 95.58,
+          "chdFare": 0,
+          "chdTax": 0,
+          "qCharge": 0,
+          "tktFee": 0,
+          "platformServiceFee": 0,
+          "comments": null,
+          "journeys": {
+            "journey_0": [
+              "7c8d8b82408933c6851f04a852aeeeb2"
+            ]
+          },
+          "fareRule": null,
+          "rule": null,
+          "platingCarrier": "TG",
+          "prices": null,
+          "merchantFee": 0,
+          "adults": 1,
+          "children": 0,
+          "infants": 0,
+          "baggageMap": {
+            "ADT": [
+              {
+                "segmentIndexList": [
+                  1
+                ],
+                "baggageAmount": "1PC",
+                "baggageWeight": null,
+                "carryOnAmount": "1PC",
+                "carryOnWeight": "7KG",
+                "carryOnSize": null
+              }
+            ]
+          },
+          "miniRuleMap": {
+            "ADT": [
+              {
+                "segmentIndex": [
+                  1
+                ],
+                "miniRules": [
+                  {
+                    "penaltyType": 0,
+                    "isPermitted": 0,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 0,
+                        "feeType": null,
+                        "feeValue": null,
+                        "currency": null
+                      }
+                    ]
+                  },
+                  {
+                    "penaltyType": 2,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 150,
+                        "currency": "USD"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "afterSaleRule": null,
+          "category": null,
+          "multiTags": {
+            "IssueTimeLimit": [
+              {
+                "tagCode": "30M",
+                "tagName": "30 minutes"
+              }
+            ],
+            "SplitOrder": [
+              {
+                "tagCode": "NO",
+                "tagName": "split not allowed"
+              }
+            ],
+            "IssueInfo": [
+              {
+                "tagCode": "EMAIL",
+                "tagName": "pass email info"
+              },
+              {
+                "tagCode": "PHONE",
+                "tagName": "pass phone info"
+              }
+            ],
+            "ContentSource": [
+              {
+                "tagCode": "GDS",
+                "tagName": "GDS"
+              }
+            ]
+          }
+        },
+        {
+          "solutionKey": "378a3a08c7c3fa34ae64cdbb4800f8d3",
+          "solutionId": "wOprMSaGveEsDDWdGcoOdFXa/2dSw6yiTi1C1SN05+ynwwyYEeRa+fXLMGL82O++OpMa0yil4kcmkfn276HN/fwg5zbYSk26oRtr7ZkVC0ggr4UFjZ4CqG4VgLhY6cv+TzWZkxKaw6pobPHf06Yt8ZJn/xzzBz079ChL/uTfzMjZAH2Vn0mF7eDtxY11FRicHdlPum2Wblibi4SeRH+vJogsoSAddiUS/0QJ+PdL9GkOo55cdIjS59hgjePdk458ejY9HuiGf2+LAlNzxDsA2N8npfApSerRdQEjeC+40hg=",
+          "fareType": "PUBLIC",
+          "currency": "USD",
+          "adtFare": 81.2,
+          "adtTax": 95.58,
+          "chdFare": 0,
+          "chdTax": 0,
+          "qCharge": 0,
+          "tktFee": 0,
+          "platformServiceFee": 0,
+          "comments": null,
+          "journeys": {
+            "journey_0": [
+              "65fae51692c4427be4a7575320f67bb9"
+            ]
+          },
+          "fareRule": null,
+          "rule": null,
+          "platingCarrier": "TG",
+          "prices": null,
+          "merchantFee": 0,
+          "adults": 1,
+          "children": 0,
+          "infants": 0,
+          "baggageMap": {
+            "ADT": [
+              {
+                "segmentIndexList": [
+                  1
+                ],
+                "baggageAmount": "1PC",
+                "baggageWeight": null,
+                "carryOnAmount": "1PC",
+                "carryOnWeight": "7KG",
+                "carryOnSize": null
+              }
+            ]
+          },
+          "miniRuleMap": {
+            "ADT": [
+              {
+                "segmentIndex": [
+                  1
+                ],
+                "miniRules": [
+                  {
+                    "penaltyType": 0,
+                    "isPermitted": 0,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 0,
+                        "feeType": null,
+                        "feeValue": null,
+                        "currency": null
+                      }
+                    ]
+                  },
+                  {
+                    "penaltyType": 2,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 150,
+                        "currency": "USD"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "afterSaleRule": null,
+          "category": null,
+          "multiTags": {
+            "IssueTimeLimit": [
+              {
+                "tagCode": "30M",
+                "tagName": "30 minutes"
+              }
+            ],
+            "SplitOrder": [
+              {
+                "tagCode": "NO",
+                "tagName": "split not allowed"
+              }
+            ],
+            "IssueInfo": [
+              {
+                "tagCode": "EMAIL",
+                "tagName": "pass email info"
+              },
+              {
+                "tagCode": "PHONE",
+                "tagName": "pass phone info"
+              }
+            ],
+            "ContentSource": [
+              {
+                "tagCode": "GDS",
+                "tagName": "GDS"
+              }
+            ]
+          }
+        },
+        {
+          "solutionKey": "31aefac3899e08ae18458d88bc73378a",
+          "solutionId": "iPqGtBiWeDeKtTR50peH3+K3mAOMy/Auwzaq1iXQV2CxbQeL4cgJqfJ87DZPXooaCeBeRIHSFzye8CHQiGPPnIxmWSeUfj64D4GBDHwwl6/dIMj1wViMNPIJxm7psNmu5nbhvbrmLShwfqYDYt6nJNDKs9vMYf4XIsm28b01QPGBdjfizXW1lD1YeLg+mtl/d5OfTHGNfbS9YUiQAqe/E2oEWky7VpGmxYbuciq3Cyngq7ltS0mrBjq+4LgIcr9ig6zCWlRP9zsf5BddARWC/MQAbJ+vUNLAXbCdWhTB7zggXJgf1KHfmf6Obl1N2LoUSiVVnecKTLhObWiJae0WyYkZgRQt/WgsPOYYe/2gyEkDCfSRbUjBJX+xhJUu7UHf",
+          "fareType": "PUBLIC",
+          "currency": "USD",
+          "adtFare": 2517.89,
+          "adtTax": 81.05,
+          "chdFare": 0,
+          "chdTax": 0,
+          "qCharge": 0,
+          "tktFee": 0,
+          "platformServiceFee": 0,
+          "comments": null,
+          "journeys": {
+            "journey_0": [
+              "fdb8eff66f541e936f932dcc7ab508e4"
+            ]
+          },
+          "fareRule": null,
+          "rule": null,
+          "platingCarrier": "EK",
+          "prices": null,
+          "merchantFee": 0,
+          "adults": 1,
+          "children": 0,
+          "infants": 0,
+          "baggageMap": {
+            "ADT": [
+              {
+                "segmentIndexList": [
+                  1,
+                  2
+                ],
+                "baggageAmount": "2PC",
+                "baggageWeight": null,
+                "carryOnAmount": "1PC",
+                "carryOnWeight": "7KG",
+                "carryOnSize": null
+              }
+            ]
+          },
+          "miniRuleMap": {
+            "ADT": [
+              {
+                "segmentIndex": [
+                  1
+                ],
+                "miniRules": [
+                  {
+                    "penaltyType": 0,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 0,
+                        "currency": "USD"
+                      }
+                    ]
+                  },
+                  {
+                    "penaltyType": 2,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 150,
+                        "currency": "USD"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "segmentIndex": [
+                  2
+                ],
+                "miniRules": [
+                  {
+                    "penaltyType": 0,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 0,
+                        "currency": "USD"
+                      }
+                    ]
+                  },
+                  {
+                    "penaltyType": 2,
+                    "isPermitted": 1,
+                    "when": 0,
+                    "remark": "",
+                    "conditions": [
+                      {
+                        "timeFrom": -365,
+                        "timeFromUnit": "D",
+                        "timeTo": 0,
+                        "timeToUnit": "H",
+                        "isPermitted": 1,
+                        "feeType": "fixed",
+                        "feeValue": 150,
+                        "currency": "USD"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "afterSaleRule": null,
+          "category": null,
+          "multiTags": {
+            "IssueTimeLimit": [
+              {
+                "tagCode": "30M",
+                "tagName": "30 minutes"
+              }
+            ],
+            "SplitOrder": [
+              {
+                "tagCode": "NO",
+                "tagName": "split not allowed"
+              }
+            ],
+            "IssueInfo": [
+              {
+                "tagCode": "EMAIL",
+                "tagName": "pass email info"
+              },
+              {
+                "tagCode": "PHONE",
+                "tagName": "pass phone info"
+              }
+            ],
+            "ContentSource": [
+              {
+                "tagCode": "GDS",
+                "tagName": "GDS"
+              }
+            ]
+          }
+        }
+      ],
+      "flights": [
+        {
+          "flightId": "65fae51692c4427be4a7575320f67bb9",
+          "journeyTime": 140,
+          "transferCount": 0,
+          "lastTktTime": "2026-12-15 18:29:00",
+          "segmengtIds": [
+            "e41f69f6a4f4b40cfe85dc1451cc4da9"
+          ],
+          "selfTransferSegmentIds": null
+        },
+        {
+          "flightId": "d74554797acddfa870dda8d6699b419e",
+          "journeyTime": 150,
+          "transferCount": 0,
+          "lastTktTime": "2026-12-15 18:29:00",
+          "segmengtIds": [
+            "633b78b8d5f1c3bc3c5eb212896ddce7"
+          ],
+          "selfTransferSegmentIds": null
+        },
+        {
+          "flightId": "a02cdf001c9300d06bd32f144ef8ce38",
+          "journeyTime": 150,
+          "transferCount": 0,
+          "lastTktTime": "2026-12-15 18:29:00",
+          "segmengtIds": [
+            "d5e93c9107f74e2d5a42c46ccb9e212e"
+          ],
+          "selfTransferSegmentIds": null
+        },
+        {
+          "flightId": "71c59f63770ad52c203b87d622205e65",
+          "journeyTime": 155,
+          "transferCount": 0,
+          "lastTktTime": "2026-12-15 18:29:00",
+          "segmengtIds": [
+            "55ceccc8aa333fad0a5f8927b3607e7f"
+          ],
+          "selfTransferSegmentIds": null
+        },
+        {
+          "flightId": "fdb8eff66f541e936f932dcc7ab508e4",
+          "journeyTime": 200,
+          "transferCount": 1,
+          "lastTktTime": "2026-12-15 18:29:00",
+          "segmengtIds": [
+            "34d97c8588631fb021b9e20f807a3a0d",
+            "ac8866af8a35f5ecc05a73ae31be9e46"
+          ],
+          "selfTransferSegmentIds": null
+        },
+        {
+          "flightId": "6d2d266dea33ec5ec7d50f18eed1b6fb",
+          "journeyTime": 160,
+          "transferCount": 0,
+          "lastTktTime": "2026-12-15 18:29:00",
+          "segmengtIds": [
+            "58f114495df601b35815a7285f565a25"
+          ],
+          "selfTransferSegmentIds": null
+        },
+        {
+          "flightId": "7c8d8b82408933c6851f04a852aeeeb2",
+          "journeyTime": 155,
+          "transferCount": 0,
+          "lastTktTime": "2026-12-15 18:29:00",
+          "segmengtIds": [
+            "1e49ff4e35dca03cc260f34bcdc5d448"
+          ],
+          "selfTransferSegmentIds": null
+        },
+        {
+          "flightId": "564c15b042bea6bdcb107994645ad847",
+          "journeyTime": 200,
+          "transferCount": 1,
+          "lastTktTime": "2026-12-15 18:29:00",
+          "segmengtIds": [
+            "028395c6562a86d303b130c601e4d39a",
+            "ac8866af8a35f5ecc05a73ae31be9e46"
+          ],
+          "selfTransferSegmentIds": null
+        }
+      ],
+      "segments": [
+        {
+          "segmentId": "55ceccc8aa333fad0a5f8927b3607e7f",
+          "airline": "TG",
+          "flightNum": "401",
+          "equipment": "788",
+          "cabinClass": "ECONOMY",
+          "bookingCode": "W",
+          "availabilityCount": 9,
+          "departure": "BKK",
+          "arrival": "SIN",
+          "departureTerminal": null,
+          "arrivalTerminal": "2",
+          "departureDate": 1803379500000,
+          "arrivalDate": 1803392400000,
+          "flightTime": 155,
+          "stayTime": null,
+          "codeShare": "N",
+          "opFltNo": null,
+          "opFltAirline": "",
+          "stopover": null,
+          "fareBasis": "WLOSV",
+          "strDepartureDate": "2027-02-23",
+          "strDepartureTime": "18:45",
+          "strArrivalDate": "2027-02-23",
+          "strArrivalTime": "22:20"
+        },
+        {
+          "segmentId": "1e49ff4e35dca03cc260f34bcdc5d448",
+          "airline": "TG",
+          "flightNum": "407",
+          "equipment": "32Q",
+          "cabinClass": "ECONOMY",
+          "bookingCode": "W",
+          "availabilityCount": 9,
+          "departure": "BKK",
+          "arrival": "SIN",
+          "departureTerminal": null,
+          "arrivalTerminal": "2",
+          "departureDate": 1803364800000,
+          "arrivalDate": 1803377700000,
+          "flightTime": 155,
+          "stayTime": null,
+          "codeShare": "N",
+          "opFltNo": null,
+          "opFltAirline": "",
+          "stopover": null,
+          "fareBasis": "WLOSV",
+          "strDepartureDate": "2027-02-23",
+          "strDepartureTime": "14:40",
+          "strArrivalDate": "2027-02-23",
+          "strArrivalTime": "18:15"
+        },
+        {
+          "segmentId": "58f114495df601b35815a7285f565a25",
+          "airline": "TG",
+          "flightNum": "413",
+          "equipment": "32Q",
+          "cabinClass": "ECONOMY",
+          "bookingCode": "W",
+          "availabilityCount": 9,
+          "departure": "BKK",
+          "arrival": "SIN",
+          "departureTerminal": null,
+          "arrivalTerminal": "2",
+          "departureDate": 1803352200000,
+          "arrivalDate": 1803365400000,
+          "flightTime": 160,
+          "stayTime": null,
+          "codeShare": "N",
+          "opFltNo": null,
+          "opFltAirline": "",
+          "stopover": null,
+          "fareBasis": "WLOSV",
+          "strDepartureDate": "2027-02-23",
+          "strDepartureTime": "11:10",
+          "strArrivalDate": "2027-02-23",
+          "strArrivalTime": "14:50"
+        },
+        {
+          "segmentId": "ac8866af8a35f5ecc05a73ae31be9e46",
+          "airline": "EK",
+          "flightNum": "349",
+          "equipment": "77W",
+          "cabinClass": "ECONOMY",
+          "bookingCode": "Y",
+          "availabilityCount": 9,
+          "departure": "KTI",
+          "arrival": "SIN",
+          "departureTerminal": null,
+          "arrivalTerminal": "1",
+          "departureDate": 1803390000000,
+          "arrivalDate": 1803400800000,
+          "flightTime": 120,
+          "stayTime": null,
+          "codeShare": "N",
+          "opFltNo": null,
+          "opFltAirline": "",
+          "stopover": null,
+          "fareBasis": "YOWKH7",
+          "strDepartureDate": "2027-02-23",
+          "strDepartureTime": "21:40",
+          "strArrivalDate": "2027-02-24",
+          "strArrivalTime": "00:40"
+        },
+        {
+          "segmentId": "34d97c8588631fb021b9e20f807a3a0d",
+          "airline": "TG",
+          "flightNum": "584",
+          "equipment": "320",
+          "cabinClass": "ECONOMY",
+          "bookingCode": "Y",
+          "availabilityCount": 9,
+          "departure": "BKK",
+          "arrival": "KTI",
+          "departureTerminal": null,
+          "arrivalTerminal": null,
+          "departureDate": 1803377700000,
+          "arrivalDate": 1803382500000,
+          "flightTime": 80,
+          "stayTime": null,
+          "codeShare": "N",
+          "opFltNo": null,
+          "opFltAirline": "",
+          "stopover": null,
+          "fareBasis": "YOFFTG",
+          "strDepartureDate": "2027-02-23",
+          "strDepartureTime": "18:15",
+          "strArrivalDate": "2027-02-23",
+          "strArrivalTime": "19:35"
+        },
+        {
+          "segmentId": "e41f69f6a4f4b40cfe85dc1451cc4da9",
+          "airline": "TG",
+          "flightNum": "409",
+          "equipment": "359",
+          "cabinClass": "ECONOMY",
+          "bookingCode": "W",
+          "availabilityCount": 9,
+          "departure": "BKK",
+          "arrival": "SIN",
+          "departureTerminal": null,
+          "arrivalTerminal": "2",
+          "departureDate": 1803371700000,
+          "arrivalDate": 1803383700000,
+          "flightTime": 140,
+          "stayTime": null,
+          "codeShare": "N",
+          "opFltNo": null,
+          "opFltAirline": "",
+          "stopover": null,
+          "fareBasis": "WLOSV",
+          "strDepartureDate": "2027-02-23",
+          "strDepartureTime": "16:35",
+          "strArrivalDate": "2027-02-23",
+          "strArrivalTime": "19:55"
+        },
+        {
+          "segmentId": "633b78b8d5f1c3bc3c5eb212896ddce7",
+          "airline": "TG",
+          "flightNum": "411",
+          "equipment": "32Q",
+          "cabinClass": "ECONOMY",
+          "bookingCode": "W",
+          "availabilityCount": 6,
+          "departure": "BKK",
+          "arrival": "SIN",
+          "departureTerminal": null,
+          "arrivalTerminal": "2",
+          "departureDate": 1803335400000,
+          "arrivalDate": 1803348000000,
+          "flightTime": 150,
+          "stayTime": null,
+          "codeShare": "N",
+          "opFltNo": null,
+          "opFltAirline": "",
+          "stopover": null,
+          "fareBasis": "WLOSV",
+          "strDepartureDate": "2027-02-23",
+          "strDepartureTime": "06:30",
+          "strArrivalDate": "2027-02-23",
+          "strArrivalTime": "10:00"
+        },
+        {
+          "segmentId": "d5e93c9107f74e2d5a42c46ccb9e212e",
+          "airline": "TG",
+          "flightNum": "403",
+          "equipment": "359",
+          "cabinClass": "ECONOMY",
+          "bookingCode": "W",
+          "availabilityCount": 9,
+          "departure": "BKK",
+          "arrival": "SIN",
+          "departureTerminal": null,
+          "arrivalTerminal": "2",
+          "departureDate": 1803339900000,
+          "arrivalDate": 1803352500000,
+          "flightTime": 150,
+          "stayTime": null,
+          "codeShare": "N",
+          "opFltNo": null,
+          "opFltAirline": "",
+          "stopover": null,
+          "fareBasis": "WLOSV",
+          "strDepartureDate": "2027-02-23",
+          "strDepartureTime": "07:45",
+          "strArrivalDate": "2027-02-23",
+          "strArrivalTime": "11:15"
+        },
+        {
+          "segmentId": "028395c6562a86d303b130c601e4d39a",
+          "airline": "TG",
+          "flightNum": "586",
+          "equipment": "320",
+          "cabinClass": "ECONOMY",
+          "bookingCode": "Y",
+          "availabilityCount": 9,
+          "departure": "BKK",
+          "arrival": "KTI",
+          "departureTerminal": null,
+          "arrivalTerminal": null,
+          "departureDate": 1803338700000,
+          "arrivalDate": 1803343500000,
+          "flightTime": 80,
+          "stayTime": null,
+          "codeShare": "N",
+          "opFltNo": null,
+          "opFltAirline": "",
+          "stopover": null,
+          "fareBasis": "YOFFTG",
+          "strDepartureDate": "2027-02-23",
+          "strDepartureTime": "07:25",
+          "strArrivalDate": "2027-02-23",
+          "strArrivalTime": "08:45"
+        }
+      ]
+    }
+  }
+}

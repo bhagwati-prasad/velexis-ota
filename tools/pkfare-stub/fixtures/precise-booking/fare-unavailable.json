@@ -1,0 +1,18 @@
+{
+  "fixture": {
+    "operation": "precise-booking",
+    "scenario": "fare-unavailable",
+    "source": "recorded",
+    "date": "2026-12-15",
+    "scrubbed": true,
+    "path": "/json/preciseBooking_V8",
+    "signature": "legacy",
+    "description": "Recorded with PreciseBooking (POST /json/preciseBooking_V8) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 8358,
+  "body": {
+    "errorCode": "B011",
+    "errorMsg": "Reservation failed - Fare is unavailable."
+  }
+}

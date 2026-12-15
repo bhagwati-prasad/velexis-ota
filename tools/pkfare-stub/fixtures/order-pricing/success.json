@@ -1,0 +1,82 @@
+{
+  "fixture": {
+    "operation": "order-pricing",
+    "scenario": "success",
+    "source": "recorded",
+    "date": "2026-12-15",
+    "scrubbed": true,
+    "path": "/json/orderPricingV6",
+    "signature": "legacy",
+    "description": "Recorded with OrderPricing (POST /json/orderPricingV6) from api.pkfare.com and scrubbed by the allow-list of src/scrub.ts."
+  },
+  "status": 200,
+  "durationMs": 575,
+  "body": {
+    "errorCode": "0",
+    "errorMsg": "ok",
+    "data": {
+      "pricingResult": {
+        "solution": {
+          "fareType": "PRIVATE",
+          "currency": "USD",
+          "adtFare": 13.8,
+          "adtTax": 51.62,
+          "chdFare": 0,
+          "chdTax": 0,
+          "infFare": 0,
+          "infTax": 0,
+          "qCharge": 0,
+          "tktFee": 0,
+          "platformServiceFee": 0,
+          "journeys": {
+            "journey_0": [
+              "5b8add2a5d98b1a652ea7fd72d942dac"
+            ]
+          },
+          "merchantFee": 0,
+          "adults": 1,
+          "children": 0,
+          "infants": 0
+        },
+        "flights": [
+          {
+            "flightId": "5b8add2a5d98b1a652ea7fd72d942dac",
+            "journeyTime": 140,
+            "transferCount": 0,
+            "lastTktTime": "2026-12-15 09:24:49",
+            "segmengtIds": [
+              "1771e77d6c427f3af2b26c36b8023fb9"
+            ]
+          }
+        ],
+        "segments": [
+          {
+            "segmentId": "1771e77d6c427f3af2b26c36b8023fb9",
+            "airline": "AK",
+            "flightNum": "892",
+            "equipment": "32S",
+            "cabinClass": "ECONOMY",
+            "bookingCode": "Y",
+            "availabilityCount": 1,
+            "departure": "KUL",
+            "arrival": "DMK",
+            "departureTerminal": "2",
+            "arrivalTerminal": "1",
+            "departureDate": 1802767500000,
+            "arrivalDate": 1802772300000,
+            "flightTime": 140,
+            "codeShare": "N",
+            "strDepartureDate": "2027-02-16",
+            "strDepartureTime": "16:45",
+            "strArrivalDate": "2027-02-16",
+            "strArrivalTime": "18:05"
+          }
+        ]
+      },
+      "orderResult": {
+        "orderNum": "917973194846067501",
+        "pnr": "scrubbed"
+      }
+    }
+  }
+}
