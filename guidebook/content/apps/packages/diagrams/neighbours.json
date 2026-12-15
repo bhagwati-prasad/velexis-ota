@@ -152,7 +152,7 @@
       "group": "devonly",
       "kind": "external",
       "term": "pkfare-recorder",
-      "detail": "The PKFare sandbox recorder (X-056): one signed request with a person's own sandbox credentials, allow-list scrubbing, never in CI. Since X-057 the fixtures it recorded on 2026-12-02 (two refusals) and on 2026-12-15 (search, pricing, Penalty, the order operations and Ticketing, with AncillaryPricing and WalletBalance still refused), 27 in all, with their manifest. X-058 adds the fake server."
+      "detail": "The PKFare sandbox recorder (X-056): one signed request with a person's own sandbox credentials, allow-list scrubbing, never in CI. Since X-057 the fixtures it recorded on 2026-12-15 (search, pricing, Penalty, the order operations and Ticketing, with AncillaryPricing and WalletBalance still refused) and the Shopping refusal of 2026-12-02, 27 in all, with their manifest. X-058 adds the fake server."
     },
     {
       "id": "refdata",

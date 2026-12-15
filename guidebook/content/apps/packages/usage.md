@@ -214,9 +214,10 @@ credentials, use them and run PKFare record.", the lead ran the recorder again, 
 2026-12-15: 27 fixtures, among them four Shopping searches, PrecisePricing, Penalty, three orders through
 PreciseBooking, OrderPricing, Ticketing (two orders paid while WalletBalance still answered B207), OrderDetail in
 TO_BE_PAID, ISS_PRC, ISSED and CNCL, CancelOrder and ModifyOrderStatus, with the refusals B069 (AncillaryPricing is
-not enabled for Velexis), B011, B001, B041, B042 and B207. The manifest names 13 entries still missing, each with its
-reason: a WalletBalance answer with a balance and the refusal B022 (the wallet), an AncillaryPricing answer, B024 (PKFare answered B001), the OrderDetail states
-not reached, notifications and the statement sample. The facts file cites each fixture in the rows it shows (rows
+offline; PKFare's page says to contact PKFare to enable it), B011, B001, B041, B042 and B207. The manifest names 13
+entries still missing, each with its reason: a WalletBalance answer with a balance and the refusal B022 (the wallet),
+an AncillaryPricing answer, B024 (PKFare answered B001), the OrderDetail states not reached, notifications and the
+statement sample. The facts file cites each fixture in the rows it shows (rows
 PKF-126 to PKF-132 are new), and OBE-108 added the run to section 14: the times of 72 successful calls, the limits met
 and the two derived numbers, the search deadline of 8041 ms and the server budget of 20822 ms plus the wallet balance
 read, not measured. The owner's answers of 2026-12-15: the scan leaves PKFare's flight and segment ids alone, an item
