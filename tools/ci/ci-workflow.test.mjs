@@ -146,11 +146,47 @@ describe("workflow shape", () => {
     assert.deepEqual(jobKey("build-test", "needs"), []);
     assert.deepEqual(jobKey("integration", "timeout-minutes"), ["    timeout-minutes: 45"]);
     assert.deepEqual(jobKey("build-test", "timeout-minutes"), ["    timeout-minutes: 45"]);
-    // The same runner, service containers and environment as build-test, line for line.
+    // The same runner and environment as build-test, line for line.
     for (const key of ["runs-on", "services", "env"]) {
       assert.ok(jobKey("integration", key).length > 0, `integration has ${key}`);
+    }
+    for (const key of ["runs-on", "env"]) {
       assert.deepEqual(jobKey("integration", key), jobKey("build-test", key), key);
     }
+    // The same service containers, line for line, except that PostgreSQL keeps its data directory on a tmpfs: the
+    // owner's decision of 2026-12-15 (FIX-W86-CI-PG). The one difference is exactly these three comment lines above
+    // the postgres service's options and this one option after them; any other difference fails. alt-hosts repeats
+    // them ([X-032 AC2] below).
+    const tmpfsComment = [
+      "        # The owner's decision of 2026-12-15 (FIX-W86-CI-PG): the data directory is a tmpfs, so PostgreSQL's fsyncs",
+      "        # cost nothing. PostgreSQL 16 fsyncs each new B-tree index, and the 232 indexes of the tenant baseline made a",
+      "        # db integration test run past its 5 s budget (CI run 49514390711).",
+    ];
+    const tmpfsOption = "          --tmpfs /var/lib/postgresql/data";
+    const fromBuildTest = jobKey("build-test", "services");
+    const postgresAt = fromBuildTest.indexOf("      postgres:");
+    const optionsAt = fromBuildTest.indexOf("        options: >-", postgresAt);
+    assert.ok(
+      postgresAt > 0 &&
+        optionsAt > postgresAt &&
+        fromBuildTest.slice(postgresAt + 1, optionsAt).every((line) => /^ {8}/.test(line)),
+      "build-test's postgres service has options",
+    );
+    let optionsEnd = optionsAt + 1;
+    while (/^ {10}\S/.test(fromBuildTest[optionsEnd] ?? "")) {
+      optionsEnd += 1;
+    }
+    assert.deepEqual(
+      jobKey("integration", "services"),
+      [
+        ...fromBuildTest.slice(0, optionsAt),
+        ...tmpfsComment,
+        ...fromBuildTest.slice(optionsAt, optionsEnd),
+        tmpfsOption,
+        ...fromBuildTest.slice(optionsEnd),
+      ],
+      "build-test's service containers, with PostgreSQL's data on a tmpfs and nothing else changed",
+    );
 
     // Its steps: the setup of build-test (the same pinned actions and the same commands), then the tests and the proof.
     const steps = JOBS.get("integration").steps;
