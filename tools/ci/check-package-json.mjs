@@ -7,7 +7,7 @@
 //   1. a dependency in any workspace package.json (the root one included) is not an exact version
 //      (ADR-0002 item 7): a `^` or `~` range, any other range, a dist-tag, a URL or a path. The only other
 //      accepted form is `workspace:*`. The root "packageManager" must name an exact pnpm version;
-//   2. @velexis/testing or @velexis/amadeus-stub is listed anywhere but in devDependencies (ADR-0022 item 2);
+//   2. @velexis/testing, @velexis/amadeus-stub or @velexis/pkfare-stub is listed outside devDependencies (ADR-0022 item 2);
 //   3. a package under packages/ depends on an app: a workspace package under platform/ or ota/, or any
 //      @velexis/platform-* or @velexis/ota-* name (ADR-0002 item 5);
 //   4. a `uses:` in .github/workflows/ (or .github/actions/) is not pinned to a full 40-character commit SHA
@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
-const DEV_ONLY = new Set(["@velexis/testing", "@velexis/amadeus-stub"]);
+const DEV_ONLY = new Set(["@velexis/testing", "@velexis/amadeus-stub", "@velexis/pkfare-stub"]);
 const APP_DIRS = new Set(["platform", "ota"]);
 const APP_NAME = /^@velexis\/(?:platform|ota)-/;
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;

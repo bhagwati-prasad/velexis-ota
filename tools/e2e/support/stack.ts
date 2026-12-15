@@ -17,13 +17,13 @@
 //      for the platform processes (`stripeForwarders`, `stripeBillingOn`);
 //   4. start the BUILT apps on their ports of docs/mvp/architecture.md §3: the platform API (3100) and worker (3101),
 //      the portal (3000) and the platform admin (3001) from their Next.js standalone servers, and with E2E_WITH_OTA=1
-//      the Amadeus stub (4900), the OTA worker (4001), the OTA API (4000), the OTA admin (3002, its Next.js standalone
-//      server, OAD-016) and `vite preview` of the built storefront three times: on 4173 for the demo OTA's host and on
-//      4174 for the host of the OTA a journey suspends (OFE-008), and on 4175 for the host of the OTA that the platform
-//      admin suspends and resumes (PAD-011), each with the preview proxy to the OTA API and the production headers of
-//      the Caddyfile (OADR-0015 point 11);
-//   5. wait until each answers GET /health/ready with 200 (the stub, which has no health route, with its 404; a
-//      storefront preview with its home page);
+//      the Amadeus stub (4900), the PKFare fake (4950, X-058), the OTA worker (4001), the OTA API (4000), the OTA admin
+//      (3002, its Next.js standalone server, OAD-016) and `vite preview` of the built storefront three times: on 4173 for
+//      the demo OTA's host and on 4174 for the host of the OTA a journey suspends (OFE-008), and on 4175 for the host of
+//      the OTA that the platform admin suspends and resumes (PAD-011), each with the preview proxy to the OTA API and the
+//      production headers of the Caddyfile (OADR-0015 point 11);
+//   5. wait until each answers GET /health/ready with 200 (the Amadeus stub and the PKFare fake, which have no health
+//      route, with their 404; a storefront preview with its home page);
 //   6. with E2E_WITH_OTA=1, run the platform's and then the OTA backend's `dev:seed` from their built CLIs: the
 //      Velexis test Amadeus account with its test offices, then the demo OTA `tenant_demo` on demo.ota.example.com.
 //      What they print on stdout (a password, a TOTP set-up URI, two API keys, shown once) is discarded, never logged.
@@ -134,6 +134,8 @@ export const STACK_PORTS = Object.freeze({
   /** A third one, for the host of ADMIN_SUSPENSION_TENANT_KEY (PAD-011). */
   adminSuspensionStorefront: 4175,
   amadeusStub: 4900,
+  /** The PKFare fake (X-058; `PKFARE_STUB_PORT`'s default, the port of `PKFARE_BASE_URL_TEST` in `.env.example`). */
+  pkfareStub: 4950,
 } as const);
 
 const origin = (port: number): string => `http://${STACK_HOST}:${port}`;
@@ -153,6 +155,8 @@ export const OTA_ADMIN_URL = origin(STACK_PORTS.otaAdmin);
 export const OTA_API_URL = origin(STACK_PORTS.otaApi);
 /** The Amadeus stub (`AMADEUS_BASE_URL_TEST` and `_LIVE` of every app). */
 export const AMADEUS_STUB_URL = origin(STACK_PORTS.amadeusStub);
+/** The PKFare fake (`PKFARE_BASE_URL_TEST` and `_LIVE` of every app; E2E_WITH_OTA=1, X-058). */
+export const PKFARE_STUB_URL = origin(STACK_PORTS.pkfareStub);
 
 /**
  * `STOREFRONT_BASE_DOMAIN` of every process: `<key>.<base>` is the storefront sub-domain of the tenant `<key>`. The
@@ -216,8 +220,8 @@ export const STACK_SETTINGS_SCHEMA = {
   /** Mailpit's API, where the tests read that e-mail (support/mailpit.ts). */
   MAILPIT_API_URL: env.url({ protocols: ["http:", "https:"] }),
   /**
-   * `1` also starts the Amadeus stub, the OTA worker and API and the storefront previews, and seeds the demo OTA
-   * (journeys that provision an OTA, and the `storefront` project).
+   * `1` also starts the Amadeus stub, the PKFare fake, the OTA worker and API and the storefront previews, and seeds
+   * the demo OTA (journeys that provision an OTA, and the `storefront` project).
    */
   E2E_WITH_OTA: env.bool({ default: false }),
   /**
@@ -447,6 +451,7 @@ export type ServiceName =
   | "portal"
   | "platform-admin"
   | "amadeus-stub"
+  | "pkfare-stub"
   | "ota-worker"
   | "ota-api"
   | "ota-cli"
@@ -463,6 +468,7 @@ const EXAMPLE_ENV_FILES: Readonly<Record<ServiceName, readonly string[]>> = {
   portal: [".env.example", "platform/frontend/.env.example"],
   "platform-admin": [".env.example", "platform/admin/.env.example"],
   "amadeus-stub": [".env.example"],
+  "pkfare-stub": [".env.example"],
   "ota-worker": [".env.example", "ota/backend/.env.example"],
   "ota-api": [".env.example", "ota/backend/.env.example"],
   "ota-cli": [".env.example", "ota/backend/.env.example"],
@@ -475,11 +481,11 @@ const EXAMPLE_ENV_FILES: Readonly<Record<ServiceName, readonly string[]>> = {
 /**
  * DSNs no process gets from the `.env.example` files or the developer's shell, which name the development database
  * `velexis`: each backend process gets the stack database's DSN of its own role instead (`serviceOverrides`), the
- * Next.js apps (the OTA admin among them), the stub and the storefront previews get none. The migrator's and the test
- * admin's DSNs are for `pnpm db:migrate` and the harness only (root .env.example: "Never given to a running app"); the
- * one exception is the OTA backend's development-only `dev:seed`, a command and no app, which writes the demo OTA's
- * platform rows as the migrator (ota/backend/README.md §5). The provisioner's DSN is the OTA worker's and that seed's
- * alone (ADR-0004, ADR-0026).
+ * Next.js apps (the OTA admin among them), the Amadeus stub, the PKFare fake and the storefront previews get none. The
+ * migrator's and the test admin's DSNs are for `pnpm db:migrate` and the harness only (root .env.example: "Never given
+ * to a running app"); the one exception is the OTA backend's development-only `dev:seed`, a command and no app, which
+ * writes the demo OTA's platform rows as the migrator (ota/backend/README.md §5). The provisioner's DSN is the OTA
+ * worker's and that seed's alone (ADR-0004, ADR-0026).
  */
 const WITHHELD = [
   "DATABASE_URL",
@@ -525,6 +531,8 @@ function stackOverrides(context: StackContext): Record<string, string> {
     OTA_API_URL,
     AMADEUS_BASE_URL_TEST: AMADEUS_STUB_URL,
     AMADEUS_BASE_URL_LIVE: AMADEUS_STUB_URL,
+    PKFARE_BASE_URL_TEST: PKFARE_STUB_URL,
+    PKFARE_BASE_URL_LIVE: PKFARE_STUB_URL,
     STOREFRONT_BASE_DOMAIN,
     NEXT_TELEMETRY_DISABLED: "1",
   };
@@ -645,6 +653,8 @@ function serviceOverrides(name: ServiceName, context: StackContext): Record<stri
       return { PORT: String(STACK_PORTS.platformAdmin), HOSTNAME: STACK_HOST };
     case "amadeus-stub":
       return { STUB_PORT: String(STACK_PORTS.amadeusStub) };
+    case "pkfare-stub":
+      return { PKFARE_STUB_PORT: String(STACK_PORTS.pkfareStub) };
     case "ota-worker":
       return {
         DATABASE_URL: stackDatabaseUrl(context, "ota"),
@@ -818,6 +828,15 @@ export function stackServices(context: StackContext): readonly ServiceSpec[] {
       cwd: "tools/amadeus-stub",
       port: STACK_PORTS.amadeusStub,
       // The stub has no health route: its Amadeus-style 404 on /health/ready proves it serves HTTP.
+      isReady: (status) => status === 404,
+    }),
+    // X-058: the PKFare fake, which answers from the recorded fixtures (tools/pkfare-stub/README.md). It has no health
+    // route either: its own 404 `unknown-path` on /health/ready proves it loaded the fixture set and serves HTTP.
+    service("pkfare-stub", {
+      entry: "tools/pkfare-stub/dist/cli.js",
+      build: "pnpm --filter @velexis/pkfare-stub build",
+      cwd: "tools/pkfare-stub",
+      port: STACK_PORTS.pkfareStub,
       isReady: (status) => status === 404,
     }),
     ...platform,

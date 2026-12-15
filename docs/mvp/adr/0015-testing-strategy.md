@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-10-12
 **Deciders:** Lead architect. Decided during planning; revisit when CI time on a pull request exceeds 15 minutes or flaky tests exceed 1 % of runs.
-**Revisions:** 2026-10-12 (planning review): the Amadeus stub arrives in M1 (X-026, X-027), because PBE-020 and the M1 end-to-end harness use it; recording and the fixture scan are task X-034 (M2). 2026-11-06 (lead decision (11f) of 2026-11-06, recording PBE-070 and FIX-W46-SHARED): the tools of the test-level table run on Vitest 4.1.12, happy-dom 21.0.4 and Redocly CLI 2.76.0, and the root Vitest file is the projects config `vitest.config.ts` (dated note under Test levels). 2026-11-11 (lead decision (15c) of 2026-11-11, approved by the owner, recording FIX-W48-SHARED): the end-to-end run "before deploy" is enforced: `deploy.yml` calls `e2e.yml` for the commit it deploys and deploys only after it is green; traces are also uploaded when a run is cancelled (dated note under CI).
+**Revisions:** 2026-10-12 (planning review): the Amadeus stub arrives in M1 (X-026, X-027), because PBE-020 and the M1 end-to-end harness use it; recording and the fixture scan are task X-034 (M2). 2026-11-06 (lead decision (11f) of 2026-11-06, recording PBE-070 and FIX-W46-SHARED): the tools of the test-level table run on Vitest 4.1.12, happy-dom 21.0.4 and Redocly CLI 2.76.0, and the root Vitest file is the projects config `vitest.config.ts` (dated note under Test levels). 2026-11-11 (lead decision (15c) of 2026-11-11, approved by the owner, recording FIX-W48-SHARED): the end-to-end run "before deploy" is enforced: `deploy.yml` calls `e2e.yml` for the commit it deploys and deploys only after it is green; traces are also uploaded when a run is cancelled (dated note under CI). 2026-12-15 (X-058; the owner's go for wave 86, "Start wave 86 with A"): PKFare, the second supplier, has a fake of its own beside the Amadeus stub (dated note under Dependencies in tests).
 
 ## Context
 
@@ -56,6 +56,16 @@ Vitest 4 reads no workspace file, so the root file that lists every package's Vi
   - End-to-end runs use **Stripe test mode** with test cards (including 3-D Secure cards) and `stripe listen --forward-to` for webhooks.
 - **E-mail:** integration and end-to-end tests send to **Mailpit** and assert through its API (recipient, subject, links). No real SMTP in tests.
 - **Time:** code takes a `Clock` dependency. Tests use fake timers. Ticketing deadlines and token expiry are tested this way.
+
+*Note (2026-12-15, X-058; the owner's go for wave 86, "Start wave 86 with A", which accepts the PKFare fake of the multi-supplier plan §4.15 under [ADR-0030](0030-suppliers-supply-sources-and-ingestion-engine.md) item 26).* PKFare, the second supplier of ADR-0030, has a fake of its own: **the PKFare fake** in `tools/pkfare-stub` (`@velexis/pkfare-stub`, a devDependency only, [ADR-0022](0022-shared-test-support-package.md)'s dated note; [`tools/pkfare-stub/README.md`](../../../tools/pkfare-stub/README.md#the-fake-server)).
+
+- A small Node HTTP server on `127.0.0.1` only (`pnpm stub:pkfare`, port `PKFARE_STUB_PORT`, default 4950, where `PKFARE_BASE_URL_TEST` points), which tests also start in-process (`createPkfareFake`).
+- It answers PKFare's Shopping, PrecisePricing, Penalty and AncillaryPricing from the **recorded fixtures**: answers of PKFare's sandbox that the recorder `pnpm pkfare:record` captured and scrubbed (X-056) and that X-057 committed with their manifest, served at the paths those answers recorded. It holds no path or version table of its own, so another answer to ADR-0030 question 21 means recording the set again.
+- It checks the legacy `sign` of every request with its own synthetic partner id and key, never a PKFare credential, and answers a wrong one with its own refusal.
+- It **never invents a PKFare answer**: a path no fixture recorded, the recorded paths of the order operations (X-064's) and an operation without a fixture get the fake's own error. AncillaryPricing has only PKFare's recorded refusal B069, so no test prices a bag or a seat until a later recording (the lead's reading R1 of X-058, Proposed (lead) and kept by the go; the owner may still change it).
+- Scenarios are a test's script per operation: another recorded file by its scenario, a refusal by code in the envelope of the recorded refusals (also with a code the sandbox never sent: Proposed (lead), which the owner may change), a slow answer, a time-out or a dropped connection. A test sets and moves the fake's clock, so a held answer ends without sleeping.
+- The end-to-end stack starts it with `E2E_WITH_OTA=1`, beside the Amadeus stub. Unlike the Amadeus stub it validates no request body against a specification.
+- Recording PKFare fixtures is a person's step with sandbox credentials, never run in CI, as for Amadeus.
 
 ### Contract tests
 

@@ -1,8 +1,83 @@
-# `@velexis/pkfare-stub`: PKFare's sandbox recorder
+# `@velexis/pkfare-stub`: the PKFare fake and PKFare's sandbox recorder
 
-The PKFare tools of the [multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) (§4.15, plan key G1-02). Today the package holds one tool, the recorder `pnpm pkfare:record` (task X-056). It records one answer of PKFare's sandbox, scrubs it by allow-list and writes it as a fixture. X-057 records the fixture set with it, and X-058 adds the fake server that answers from those fixtures. The package is a development tool: no app imports it, and it never runs on the VM or in CI.
+The PKFare tools of the [multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) (§4.15, plan keys G1-02 and G1-05). The package holds two tools:
+
+- **the fake** (task X-058): a server on `127.0.0.1` that answers PKFare's Shopping, PrecisePricing, Penalty and AncillaryPricing from the recorded fixtures, for tests and for the end-to-end stack ([below](#the-fake-server));
+- **the recorder** `pnpm pkfare:record` (task X-056): it records one answer of PKFare's sandbox, scrubs it by allow-list and writes it as a fixture. X-057 recorded the fixture set with it ([`fixtures/README.md`](fixtures/README.md)).
+
+The package is a development tool and a devDependency only ([ADR-0022](../../docs/mvp/adr/0022-shared-test-support-package.md) item 2, checked by [`check-package-json.mjs`](../ci/README.md)): no app imports it, and it never runs on the VM. The fake runs in tests and in CI's end-to-end stack; the recorder never runs in CI.
 
 Every PKFare fact it relies on is a row of the facts file, [`ota/docs/suppliers/pkfare-facts.md`](../../ota/docs/suppliers/pkfare-facts.md) (OBE-107), cited below by its id (`PKF-001`, …). The facts file cites PKFare's own pages in [`docs/pkfare/`](../../docs/pkfare/README.md); this package copies no sample value from them (the facts file's rule 5).
+
+## The fake server
+
+`src/fake.ts` (task X-058; [ADR-0015](../../docs/mvp/adr/0015-testing-strategy.md)) is a plain Node HTTP server bound to `127.0.0.1` only. It answers from the files of the fixture set and **never invents a PKFare answer**: what no recorded file holds and no test scripted gets the fake's own error, which carries no PKFare `errorCode`.
+
+```bash
+pnpm stub:pkfare                        # the fake on 127.0.0.1:4950 (= pnpm --filter @velexis/pkfare-stub run start)
+PKFARE_STUB_PORT=4951 pnpm stub:pkfare  # another port; change PKFARE_BASE_URL_TEST and _LIVE with it
+```
+
+The port comes from `PKFARE_STUB_PORT` (default `4950`, the port of `PKFARE_BASE_URL_TEST` and `_LIVE` in the `.env.example` files, where OBE-159's client looks for PKFare); the Amadeus stub's `STUB_PORT` stays that stub's. It refuses to start when `APP_ENV` or `NODE_ENV` is `production`. It prints one line when it listens and one per request (method, path, status, operation, outcome, PKFare's or the fake's code, duration), never a header, a body, a partner id or a sign. With `E2E_WITH_OTA=1` the end-to-end stack starts it from its build ([`tools/e2e/README.md`](../e2e/README.md#the-stack)).
+
+A test starts it in-process on a free port:
+
+```ts
+import { createPkfareFake, FAKE_PARTNER_ID, FAKE_PARTNER_KEY, ManualClock } from "@velexis/pkfare-stub";
+
+const clock = new ManualClock(new Date("2027-02-01T08:00:00Z"));
+const fake = await createPkfareFake({ port: 0, clock });   // fake.url = http://127.0.0.1:<port>
+// The client under test: PKFARE_BASE_URL_TEST = fake.url, its account's partner id and key = the two constants.
+fake.script("PrecisePricing", { kind: "refusal", code: "B020" }, { times: 1 });
+fake.script("Shopping", { kind: "slow", delayMs: 5_000 });  // held until clock.advance(5_000)
+await fake.close();
+```
+
+**What it answers.** The fixture loader (`src/fixture-set.ts`) reads [`fixtures/manifest.json`](fixtures/manifest.json) (X-057) and every file it lists, and serves each file at the path the file recorded (`fixture.path`). It holds no path or version table of its own (it never reads the recorder's paths below) and maps no other version's path onto the recorded ones: the paths are the recorded set's, the recorder's defaults of the run of 2026-12-15 (PKF-113 to PKF-116, PKF-123). Which set Velexis certifies on is ADR-0030 question 21 (46a), open (PKF-124, assumed); another answer means recording the set again (the manifest's `versionSet`), and the fake then serves the new paths.
+
+| Operation | Recorded path | Default answer (no script) | Other recorded files a test may pick by scenario |
+|---|---|---|---|
+| Shopping | `/json/shoppingV10` | `shopping/success.json` (the manifest entry "Shopping") | `tg-bkk-sin`, `uo-hkg-bkk-return`, `family-ak-kul-sin`, and the refusal `supplier-offline` (B009, PKF-125) |
+| PrecisePricing | `/json/precisePricing_V12` | `precise-pricing/success.json` | `order-c` |
+| Penalty | `/json/penaltyV4` | `penalty/success.json` | none |
+| AncillaryPricing | `/json/ancillaryPricingV7` | `ancillary-pricing/ancillary-offline.json`: the recorded refusal B069 "AncillaryPricing is offline-1", HTTP 200 (PKF-126) | none |
+
+By default an operation answers the file of its manifest entry of the same name; an operation without such an entry answers its only file; an operation with neither gets the fake's `no-fixture` error, which names it. Each answer has the recorded HTTP status and body, as JSON; the fake does not replay the recorded `durationMs` (a slow answer is a test's script).
+
+**What it builds without (R1).** PKFare's sandbox refused every AncillaryPricing call with B069 on 2026-12-15 (PKF-126), and the manifest lists the entry "AncillaryPricing" (a success, or the answer when it offers no extras) as missing. So the fake answers AncillaryPricing only with that refusal, no test of the fake prices a bag or a seat, and a task that reads an AncillaryPricing answer with extras (OBE-180's readers) waits for a later recording, after PKFare enables the API. This is the lead's reading R1 of X-058, kept by the owner's go for wave 86, which the owner may still change.
+
+**Any other path.** A path that no file of the set recorded (another version's, such as the workflow image's `/json/shoppingV4`, or `/health/ready`) answers `404` `unknown-path`, naming the path and the paths served. The recorded paths of the order operations (PreciseBooking, OrderPricing, OrderDetail, CancelOrder, Ticketing, WalletBalance and ModifyOrderStatus) answer `501` `not-served`, naming the operation: they are X-064's.
+
+**The signature.** A request must carry the legacy `sign` of PKF-004 in its body, `authentication: { partnerId, sign }`, with the fake's own synthetic partner id and key, `FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY` (exported; `fakeAuthentication()` builds the object). They are no PKFare values and no sample of PKFare's pages (PKF-108): give them to the client under test as its account's partner id and key. This is the mode the sandbox accepted on both runs (PKF-007) and the only one OBE-159's client sends; Signature V2 (PKF-005) is not built into the fake. A missing or wrong `sign` or partner id answers `401` `signature-refused`, the fake's own error: no fact gives PKFare's answer to a wrong legacy `sign` (PKF-006 and PKF-008 give B003 for other cases), so the fake does not answer one. The answer never quotes what was sent.
+
+**A test's script** (`fake.script(operation, script, { times })`, for the four operations; `times` plays it for that many requests, else until `clearScripts`). A request refused before the script (a wrong path, method, body or sign) does not use it up.
+
+| Script | What the fake does |
+|---|---|
+| `{ kind: "fixture", scenario, delayMs? }` | Answers another recorded file of the operation (`tg-bkk-sin`) |
+| `{ kind: "refusal", code, message?, delayMs? }` | Answers a refusal in the envelope of the recorded refusals: HTTP 200 with `errorCode` and `errorMsg`. Where the set holds that code for the operation (B009 for Shopping, B069 for AncillaryPricing), the recorded file; otherwise `{ "errorCode": code, "errorMsg": message }`, the message being the test's or `pkfare-stub: refusal <code> scripted by the test`. The code is capital letters and digits, never `0` (a success) |
+| `{ kind: "slow", delayMs }` | The default answer, held `delayMs` on the fake's clock |
+| `{ kind: "timeout", holdMs? }` | No answer: the connection is held, then dropped after `holdMs` (default 90 s, longer than every time-out of OBE-159's client) |
+| `{ kind: "drop" }` | The connection is dropped as soon as the request is read, with no answer |
+
+**The clock.** `createPkfareFake({ clock })` takes a clock that gives the time (the `Date` header and the request log) and runs the timers of held answers. The process uses the system clock; a test passes a `ManualClock` and moves it with `set(date)` and `advance(ms)`, so a slow answer or a time-out ends when the test moves the clock, never by waiting.
+
+**The fake's own errors** answer `{ "pkfareStub": { "error": "<code>", "message": "pkfare-stub: …" } }` with an HTTP error status, so a client never takes one for PKFare's business answer:
+
+| Code | Status | When |
+|---|---|---|
+| `unknown-path` | 404 | No file of the set recorded the path |
+| `not-served` | 501 | The path is an order operation's (X-064) |
+| `method-not-allowed` | 405 | Not a POST (with `Allow: POST`) |
+| `payload-too-large` | 413 | A body over 1 MiB |
+| `invalid-json` | 400 | A body that is not a JSON object |
+| `signature-refused` | 401 | The legacy `sign` is missing or wrong |
+| `no-fixture` | 501 | The operation has no default file (it names the operation and its recorded scenarios) |
+| `invalid-target`, `internal-error` | 400, 500 | A request target that is not a URL; an unexpected failure |
+
+**The request log** (`fake.requests()`, for assertions): method, path (a run of 13 or more digits masked to its last 4), operation, outcome (`fixture`, `refusal`, `timeout`, `drop`, `fake-error`), the scenario answered, PKFare's or the fake's code, status and times on the fake's clock. It never keeps a header or a body, so never a partner id or a sign.
+
+Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may change it: the fake's error envelope, codes and statuses; the script kinds and their names; a scripted refusal with a code the set did not record, and its default message; the default hold of a time-out; the synthetic partner id and key; the routing by the recorded paths with one path per served operation; the default answer of each operation; the package's exports and the root script `stub:pkfare`.
 
 ## Record a fixture from PKFare's sandbox
 
@@ -74,7 +149,7 @@ After recording, read the file before you commit it. X-057 lists each fixture in
 
 ### Operations and versions
 
-One table of operation and path, `PKFARE_OPERATIONS` in `src/record.ts`. Its default is the newest published set, because PKFare's UAT guide asks for the latest version unless PKFare confirms an exception (PKF-123). The default answers nothing: which set Velexis certifies on is ADR-0030 question 21 (46a) and PKF-124 (assumed; money path). `--path` overrides the table for one run, so X-057's real runs can use the set that the answer names; that answer changes only the table.
+One table of operation and path, `PKFARE_OPERATIONS` in `src/record.ts`. Its default is the newest published set, because PKFare's UAT guide asks for the latest version unless PKFare confirms an exception (PKF-123). The default answers nothing: which set Velexis certifies on is ADR-0030 question 21 (46a) and PKF-124 (assumed; money path). `--path` overrides the table for one run, so X-057's real runs can use the set that the answer names; that answer changes only the table. The fake never reads this table's paths: it serves the paths the recorded files carry ([above](#the-fake-server)).
 
 | Operation | Default path | Fixture folder | Fact |
 |---|---|---|---|
@@ -108,19 +183,28 @@ An entry names one leaf by its path from the answer's root: keys joined by dots,
 
 | File | What |
 |---|---|
-| `src/cli.ts` | The process: loads the development env files, runs `record` |
+| `src/cli.ts` | The process: loads the development env files, starts the fake (no command; `PKFARE_STUB_PORT`) or runs `record` |
+| `src/index.ts` | The package's exports for tests: the fake, its clock, the fixture loader and the fake's partner id and key (X-058) |
+| `src/fake.ts` | The fake server: routing by the recorded paths, the signature check, the scripts, the request log, its own errors (X-058) |
+| `src/fixture-set.ts` | The fake's loader of the manifest and its files, by recorded path, with each operation's default file (X-058) |
+| `src/sign-check.ts` | The fake's synthetic partner id and key and its check of the legacy `sign` (X-058) |
+| `src/clock.ts` | The fake's clock: the system clock, and `ManualClock`, which a test sets and moves (X-058) |
 | `src/record.ts` | The command line, the variables, the operations table, the signatures, the synthetic travellers, the search and the writing |
 | `src/scrub.ts` | The allow-lists and the scrubber |
 | `test/record.test.ts` | The recorder against a server of the test on `127.0.0.1`, with made-up ids, keys and secrets |
 | `test/scrub.test.ts` | The scrubber and the lists |
 | `test/fixtures-scan.test.ts` | The scan of the committed fixtures for unscrubbed values (X-057; 2026-12-02, wave-79 records). 2026-12-15: since the owner's answer "Exempt, cross-checked" the rule `key-or-signature` leaves PKFare's flight and segment ids alone, an item of an id list only when it equals an id defined in the same answer ([`fixtures/README.md`](fixtures/README.md)) |
 | `test/manifest.test.ts` | The manifest against the fixture files and the facts rows that cite them (X-057; 2026-12-02, wave-79 records) |
+| `test/fake.test.ts` | The fake on `127.0.0.1`: the four operations from their files, the signature refusal, each script, the clock, the loopback bind, the paths it does not serve and its request log (X-058) |
+| `test/fixture-set.test.ts` | The loader over the committed set and over broken copies in a temporary folder (X-058) |
+| `test/cli.test.ts` | `pnpm stub:pkfare`'s port and log lines, the package's entry points, and no app that lists or imports the package (X-058) |
 | `fixtures/` | The recorded files ([`fixtures/README.md`](fixtures/README.md)); X-057 commits the set. 2026-12-02 (wave-79 records): the set of 2026-12-02 is committed (X-057, the lead's sandbox run): two refusal fixtures, `shopping/supplier-offline.json` (`B009`) and `wallet-balance/wallet-not-activated.json` (`B207`), with `manifest.json`, which marks every other entry "missing" with its reason, and `README.md`; a person records the set again once PKFare's Shopping answers and the wallet is active. 2026-12-15: the set of 2026-12-15 is committed (X-057, the lead's second sandbox run, after the owner's message of that day): 27 fixtures, among them Shopping, PrecisePricing, Penalty, PreciseBooking, OrderPricing, Ticketing, OrderDetail in TO_BE_PAID, ISS_PRC, ISSED and CNCL, CancelOrder and ModifyOrderStatus, and the refusals B069 of AncillaryPricing and B207 of WalletBalance; `manifest.json` names 13 entries still missing, each with its reason (the wallet's, an AncillaryPricing answer, B024, the OrderDetail states not reached, notifications and the statement sample). The OrderDetail files were recorded at `/json/orderDetail/v14`, because the default of that day, `/json/orderDetail/V14`, answered HTTP 404; since the owner's answer of 2026-12-15 ("Fix it now") `v14` is the default ([below](#operations-and-versions)) |
 
 ## Commands
 
 | Command | What |
 |---|---|
+| `pnpm stub:pkfare` | Start the fake on `127.0.0.1:4950` (root script; = `pnpm --filter @velexis/pkfare-stub run start`) |
 | `pnpm pkfare:record <operation> …` | Record a fixture (root script; = `pnpm --filter @velexis/pkfare-stub run record …`) |
 | `pnpm --filter @velexis/pkfare-stub build` | Build to `dist/` |
 | `pnpm --filter @velexis/pkfare-stub test` | The tests: no credentials, no network beyond the loopback |

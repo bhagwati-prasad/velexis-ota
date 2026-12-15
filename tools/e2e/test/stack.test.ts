@@ -21,6 +21,7 @@ import {
   otaStripeKeys,
   PLATFORM_ADMIN_URL,
   PLATFORM_API_URL,
+  PKFARE_STUB_URL,
   PLATFORM_SWITCHES_ON,
   PORTAL_URL,
   readStackSettings,
@@ -68,6 +69,7 @@ const ALL_SERVICES: readonly ServiceName[] = [
   "portal",
   "platform-admin",
   "amadeus-stub",
+  "pkfare-stub",
   "ota-worker",
   "ota-api",
   "ota-cli",
@@ -77,12 +79,13 @@ const ALL_SERVICES: readonly ServiceName[] = [
   "admin-suspension-storefront",
 ];
 
-/** The processes and commands that get no DSN at all: the Next.js apps, the stub and the storefront previews. */
+/** The processes and commands that get no DSN: the Next.js apps, the Amadeus stub, the PKFare fake, the previews. */
 const WITHOUT_DSN = [
   "portal",
   "platform-admin",
   "ota-admin",
   "amadeus-stub",
+  "pkfare-stub",
   "storefront",
   "suspended-storefront",
   "admin-suspension-storefront",
@@ -601,6 +604,8 @@ describe("serviceEnv", () => {
         PUBLIC_PLATFORM_ADMIN_URL: PLATFORM_ADMIN_URL,
         PLATFORM_API_URL,
         AMADEUS_BASE_URL_TEST: "http://127.0.0.1:4900",
+        PKFARE_BASE_URL_TEST: "http://127.0.0.1:4950",
+        PKFARE_BASE_URL_LIVE: "http://127.0.0.1:4950",
       });
     }
     expect(serviceEnv("portal", context)).toMatchObject({ PORT: "3000", HOSTNAME: "127.0.0.1" });
@@ -608,6 +613,7 @@ describe("serviceEnv", () => {
     expect(serviceEnv("platform-api", context)).toMatchObject({ PORT: "3100", HEALTH_PORT: "3101" });
     expect(serviceEnv("ota-worker", context)).toMatchObject({ HEALTH_PORT: "4001" });
     expect(serviceEnv("amadeus-stub", context)).toMatchObject({ STUB_PORT: "4900" });
+    expect(serviceEnv("pkfare-stub", context)).toMatchObject({ PKFARE_STUB_PORT: "4950" });
   });
 
   it("passes every other value of the app's .env.example files on, the app's own winning over the root's", () => {
@@ -670,6 +676,7 @@ describe("stackServices", () => {
     const withOta = stackServices(stackContext(settings({ E2E_WITH_OTA: "1" }), DATABASE));
     expect(withOta.map((service) => service.name)).toEqual([
       "amadeus-stub",
+      "pkfare-stub",
       "platform-api",
       "platform-worker",
       "portal",
@@ -701,15 +708,48 @@ describe("stackServices", () => {
     expect(nextAppsOf(withOta)).toEqual(["platform/frontend", "platform/admin", "ota/admin"]);
   });
 
-  it("waits for /health/ready with 200, for the stub's 404 and for each preview's home page [OFE-008 AC1]", () => {
+  it("[X-058 AC3] starts the built PKFare fake on 127.0.0.1:4950 with E2E_WITH_OTA=1 only, where the OTA API looks for PKFare", () => {
+    const platform = stackServices(stackContext(settings(), DATABASE));
+    expect(platform.map((service) => service.name)).not.toContain("pkfare-stub");
+    const context = stackContext(settings({ E2E_WITH_OTA: "1" }), DATABASE);
+    const fake = stackServices(context).find((service) => service.name === "pkfare-stub");
+    expect(fake).toMatchObject({
+      entry: "tools/pkfare-stub/dist/cli.js",
+      argv: ["tools/pkfare-stub/dist/cli.js"],
+      build: "pnpm --filter @velexis/pkfare-stub build",
+      cwd: "tools/pkfare-stub",
+      port: 4950,
+      readyUrl: "http://127.0.0.1:4950/health/ready",
+    });
+    expect(fake?.env).toMatchObject({ PKFARE_STUB_PORT: "4950", APP_ENV: "test" });
+    expect(STACK_PORTS.pkfareStub).toBe(4950);
+    expect(PKFARE_STUB_URL).toBe("http://127.0.0.1:4950");
+    // The OTA API and worker reach the fake on its port: the stack's URL, and the .env.example files' value, which a
+    // developer's `pnpm dev` uses (OBE-159), name the same address.
+    for (const name of ["ota-api", "ota-worker"] as const) {
+      expect(serviceEnv(name, context), name).toMatchObject({
+        PKFARE_BASE_URL_TEST: PKFARE_STUB_URL,
+        PKFARE_BASE_URL_LIVE: PKFARE_STUB_URL,
+      });
+    }
+    const examples = exampleEnv([".env.example", "ota/backend/.env.example"]);
+    expect(examples["PKFARE_BASE_URL_TEST"]).toBe(PKFARE_STUB_URL);
+    // The fake's port is its own variable: the Amadeus stub's STUB_PORT stays that stub's.
+    expect(fake?.env["STUB_PORT"]).toBeUndefined();
+    expect(serviceEnv("amadeus-stub", context)["PKFARE_STUB_PORT"]).toBeUndefined();
+  });
+
+  it("waits for /health/ready with 200, for the stub's and the fake's 404 and for each preview's home page [OFE-008 AC1]", () => {
     const services = stackServices(stackContext(settings({ E2E_WITH_OTA: "1" }), DATABASE));
     const previews: readonly string[] = ["storefront", "suspended-storefront", "admin-suspension-storefront"];
+    // X-058: the PKFare fake has no health route either; its own 404 on /health/ready counts, as the stub's does.
+    const withoutHealthRoute: readonly string[] = ["amadeus-stub", "pkfare-stub"];
     for (const service of services) {
       expect(service.readyUrl).toBe(
         `http://127.0.0.1:${service.port}${previews.includes(service.name) ? "/" : "/health/ready"}`,
       );
-      expect(service.isReady(200)).toBe(service.name !== "amadeus-stub");
-      expect(service.isReady(404)).toBe(service.name === "amadeus-stub");
+      expect(service.isReady(200)).toBe(!withoutHealthRoute.includes(service.name));
+      expect(service.isReady(404)).toBe(withoutHealthRoute.includes(service.name));
       expect(service.isReady(503)).toBe(false);
     }
     expect(services.find((service) => service.name === "portal")?.port).toBe(STACK_PORTS.portal);

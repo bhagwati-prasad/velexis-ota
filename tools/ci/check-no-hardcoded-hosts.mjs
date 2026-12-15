@@ -41,7 +41,7 @@ const COMPONENT_DIRS = ["platform", "ota", "packages"];
 /**
  * Source folders of tools that ship in the release and reach a service: the reference data loader, which every deploy
  * runs on the VM with the DATABASE_URL of reference-loader.env (deployment-single-vm.md §8 and §15). The other tools
- * (the Amadeus stub, dev, e2e, perf, ci) never run on the VM.
+ * (the Amadeus stub, the PKFare fake and its recorder, dev, e2e, perf, ci) never run on the VM.
  */
 const RELEASE_TOOL_SOURCES = ["tools/reference-data/src"];
 /** Whole packages that are test code: `@velexis/testing` is a devDependency only (ADR-0022 item 2). */

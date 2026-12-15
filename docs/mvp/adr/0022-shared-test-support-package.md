@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-10-12
 **Deciders:** Platform/DevOps engineer (foundation plan). Decided during planning; revisit when the package grows beyond test helpers, or when the two backends need test tooling that cannot be shared.
-**Revisions:** 2026-10-12 (planning review): X-027 (Amadeus stub helpers) is tagged M1; test databases also carry the `velexis_provisioner` role's database grants ([ADR-0004](0004-postgresql-schema-per-tenant.md)).
+**Revisions:** 2026-10-12 (planning review): X-027 (Amadeus stub helpers) is tagged M1; test databases also carry the `velexis_provisioner` role's database grants ([ADR-0004](0004-postgresql-schema-per-tenant.md)). 2026-12-15 (X-058; the owner's go for wave 86): the PKFare fake's package is a devDependency only, like the Amadeus stub's (dated note under Decision).
 
 ## Context
 
@@ -28,6 +28,8 @@
    `velexis_test_admin` is a local and CI-only role with `CREATEDB` and membership in `velexis_migrator`. It is created by `dev-setup.sh` and the CI workflow, never on the VM.
 5. The **Amadeus stub server** stays in `tools/amadeus-stub` (`@velexis/amadeus-stub`, ADR-0015). `@velexis/testing/amadeus` only starts it in-process and builds scenario headers.
 6. The OpenAPI contract types package keeps the name **`@velexis/api-types`** ([ADR-0006](0006-contract-first-openapi.md)). The SDK contract already imports that module name, so the planning brief's working name "`@velexis/contracts`" is not used.
+
+*Note (2026-12-15, X-058; the owner's go for wave 86, "Start wave 86 with A", under [ADR-0030](0030-suppliers-supply-sources-and-ingestion-engine.md) item 26).* The PKFare fake of [ADR-0015](0015-testing-strategy.md)'s dated note lives in its own tool, as item 5 keeps the Amadeus stub: `tools/pkfare-stub` (`@velexis/pkfare-stub`), beside PKFare's sandbox recorder (X-056). Item 2 holds for it: it is a devDependency only, `tools/ci/check-package-json.mjs` fails when it is listed anywhere else (its `DEV_ONLY` set names it beside `@velexis/testing` and `@velexis/amadeus-stub`), and no app imports it. Its package exports `createPkfareFake`, its clock and its synthetic partner id and key for tests that start it in-process. Item 3's subpaths are unchanged today: `@velexis/testing/pkfare`, the counterpart of `./amadeus` that starts the fake in-process, comes with OBE-160 (its step 7), the first task whose tests call PKFare through the OTA backend.
 
 ## Consequences
 

@@ -163,7 +163,7 @@ describe("exact versions (ADR-0002 item 7)", () => {
 });
 
 describe("dev-only test packages (ADR-0022 item 2)", () => {
-  for (const name of ["@velexis/testing", "@velexis/amadeus-stub"]) {
+  for (const name of ["@velexis/testing", "@velexis/amadeus-stub", "@velexis/pkfare-stub"]) {
     it(`[X-019 AC2] ${name} outside devDependencies fails`, () => {
       for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
         const { status, out } = run(

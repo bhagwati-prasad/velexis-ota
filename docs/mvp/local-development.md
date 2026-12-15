@@ -63,6 +63,7 @@ The OTA backend's `dev:seed` ([`ota/backend/README.md`](../../ota/backend/README
 ```bash
 mailpit --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025 &   # or run it as a user service
 pnpm stub:amadeus &                                       # Amadeus stub on 127.0.0.1:4900 (from M1)
+pnpm stub:pkfare &                                        # PKFare fake on 127.0.0.1:4950 (X-058; for PKFare work only)
 pnpm dev                                                  # every app in watch mode (Turborepo)
 pnpm --filter @velexis/ota-backend dev                    # or one app only
 ```
@@ -79,6 +80,7 @@ Browse the apps at the URLs below (the `PUBLIC_*` URLs of `.env.example`), not a
 | Storefront | <http://localhost:5173> | Vite dev server; proxies `/api` to 4000 and adds `X-Velexis-Edge` (`VELEXIS_EDGE_SECRET`) and `X-Velexis-Host` like Caddy, so the OTA backend resolves the demo tenant |
 | Mailpit | <http://localhost:8025> | Every e-mail sent locally lands here |
 | Amadeus stub | <http://localhost:4900> | Scenarios: [§5](#5-amadeus-stub) |
+| PKFare fake | <http://127.0.0.1:4950> | POST only, signed with the fake's partner id and key: [§5](#the-pkfare-fake) |
 
 Useful database commands:
 
@@ -128,9 +130,17 @@ To start over: `sudo -u postgres dropdb --force velexis` (macOS: `dropdb --force
   The request file holds `{ "query"?, "pathParams"?, "body"? }`, with synthetic travellers. The command validates it against the specification, gets a token, sends it, scrubs the response (names, dates of birth, document and ticket numbers, e-mail addresses to `@example.com`, phone numbers to reserved test ranges, postal addresses, record locators, card data), scans the result and writes `tools/amadeus-stub/fixtures/<folder>/<scenario>.json`. It never prints the secret, the token or a body, and writes nothing when the scan still finds personal data. Details: [`tools/amadeus-stub/README.md`](../../tools/amadeus-stub/README.md#record-a-fixture-from-the-amadeus-test-environment).
 - **The fixture scan** (`tools/amadeus-stub/test/fixtures-scan.test.ts`, part of `pnpm test`) fails on any personal data left in a committed fixture: an e-mail address outside `example.com`, a run of 13 to 19 digits that does not start with the synthetic prefix `000`, a passport-like document number, a phone number outside the reserved test ranges, or a name that is not in the synthetic name lists ([`fixtures/README.md`](../../tools/amadeus-stub/fixtures/README.md)).
 
+### The PKFare fake
+
+[`tools/pkfare-stub`](../../tools/pkfare-stub/README.md#the-fake-server) (task X-058) is PKFare's counterpart of the Amadeus stub: `pnpm stub:pkfare` starts a server on `127.0.0.1:4950` (`PKFARE_STUB_PORT`; change `PKFARE_BASE_URL_TEST` and `_LIVE` of `.env.local` with it) that answers PKFare's Shopping, PrecisePricing, Penalty and AncillaryPricing from the fixtures recorded in PKFare's sandbox ([below](#recording-pkfare-fixtures-from-the-sandbox)), at the paths those fixtures recorded. The OTA backend's `PKFARE_BASE_URL_TEST` and `_LIVE` already point there (OBE-159). Nothing calls PKFare in daily work before the PKFare adapter (OBE-160 onward), so start it only for PKFare work.
+
+- It checks the legacy `sign` of each request with its own synthetic partner id and key (`FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY` of `@velexis/pkfare-stub`, no PKFare values): a PKFare account of the local database (no seed writes one) must hold those two to be answered; any other gets the fake's `401`.
+- It never invents a PKFare answer. AncillaryPricing answers PKFare's recorded refusal B069 only, because the sandbox answered every AncillaryPricing call with it and no answer with extras is recorded (PKF-126); a path no fixture recorded (another version's, for one) and the recorded paths of the order operations, which come with X-064, get the fake's own error, naming the path or the operation.
+- Tests start it in-process (`createPkfareFake`) and can script a refusal by code, a slow answer, a time-out or a dropped connection, and move its clock. With `E2E_WITH_OTA=1` the end-to-end stack starts it from its build.
+
 ### Recording PKFare fixtures from the sandbox
 
-[`tools/pkfare-stub`](../../tools/pkfare-stub/README.md) (task X-056) records one answer of PKFare's sandbox as a scrubbed fixture with `pnpm pkfare:record <operation>`. It is a person's manual step with sandbox credentials only (plan §8; the runs of X-057 and OBE-108), and it is **never** run in CI: it refuses to start when `CI` is set (or `APP_ENV`/`NODE_ENV` is `production`). X-058 adds the PKFare fake server to the same package.
+[`tools/pkfare-stub`](../../tools/pkfare-stub/README.md) (task X-056) records one answer of PKFare's sandbox as a scrubbed fixture with `pnpm pkfare:record <operation>`. It is a person's manual step with sandbox credentials only (plan §8; the runs of X-057 and OBE-108), and it is **never** run in CI: it refuses to start when `CI` is set (or `APP_ENV`/`NODE_ENV` is `production`). The PKFare fake of the same package ([above](#the-pkfare-fake), X-058) answers from the fixtures it records.
 
 ```bash
 # In the git-ignored .env.local, or exported by your shell (from your password manager); never in a committed file.
