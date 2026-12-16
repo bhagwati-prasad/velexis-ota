@@ -229,6 +229,8 @@ The image names PKFare's set of 2024. The pages' release of 2026/08/13 is newer 
 
 The developer sends this list to PKFare (plan §8). It has one question for each `assumed` row, in the groups of plan §9.2. The push that PKFare sends to us is under "Hosts and speed"; the API versions are under "Going live".
 
+2026-12-16: FIX-W87-FACTS-QUESTIONS added Q39 to Q52, after the owner's go for wave 87. They ask about what PKFare's sandbox showed and the pages do not explain, as Q38 does for PKF-125: rows PKF-126 to PKF-132, which are observed, not assumed; Penalty's one text ([15.3](#153-a9-extras-low-cost-content-and-carriers)); the fields of section 15 whose values seen in the sandbox no row records (the ContentSource tags, `fareType`, `category`, `platingCarrier` and OrderDetail's `permitVoid`); and the booking code of [14.4](#144-the-rows). Each stands in the group of its topic, numbered after Q38. None of them answers a question or changes a row. Whether they are sent to PKFare, with which other questions, and by whom, is open. Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it: the fourteen questions, their wording, their groups and their numbers.
+
 ### Orders
 
 | # | Question | Rows |
@@ -244,6 +246,12 @@ The developer sends this list to PKFare (plan §8). It has one question for each
 | Q09 | What is the longest `buyerOrder` that you store, and which characters may it hold? | PKF-032 |
 | Q10 | How long must we wait after the PrecisePricing answer before PreciseBooking, so that it is not refused with B005? | PKF-041 |
 | Q11 | What counts as churning for B087 (how many bookings and cancellations, over what time), and how long is a passenger then restricted? | PKF-042 |
+| Q39 | A second Ticketing of an order that Ticketing had already paid (still ISS_PRC) answered B001 "Ticketing fail:Order status is invalid" in your sandbox on 2026-12-15, where your Ticketing pages give B024 "Order has been paid". Which code does Ticketing answer for an order that is already paid, in the sandbox and in production, and when does it answer B001? | PKF-128 |
+| Q40 | CancelOrder of an order that Ticketing had paid but that was not yet issued (ISS_PRC) answered B042 "Order cannot be cancelled." in your sandbox, a code that none of your pages lists; your CancelOrder pages give B009 for an order that is not TO_BE_PAID. Which codes can CancelOrder answer, what does each mean, and does production answer the same? | PKF-129 |
+| Q41 | PreciseBooking answered B011 "Reservation failed - Fare is unavailable." to both our calls in your sandbox for an AK offer (AK880, booking code K) whose PrecisePricing had answered errorCode 0. Can B011 follow a successful PrecisePricing in production too? After B011, may the same offer be priced and booked again, and after how long? | PKF-130 |
+| Q42 | Your pages give the latest ticketing time per flight in PrecisePricing's answer (`latestTktTime`) and in PreciseBooking's (`lastTktTime`), but in your sandbox neither PrecisePricing V12's nor PreciseBooking V8's answers held it, while OrderPricing V6's and OrderDetail's did. In which answers does the latest ticketing time come in production, and can it be missing from them? | PKF-131 |
+| Q43 | Your pages say that a `solutionId` is used once in booking. In your sandbox, PreciseBooking V8 booked three orders with the same `solutionId`, one of them with no new PrecisePricing before it, and refused none. Does production refuse a second booking with a `solutionId` that has already booked an order, and with which code? | PKF-132 |
+| Q44 | In your sandbox on 2026-12-15, Shopping and both PrecisePricing answers gave the AK892 offer (KUL to DMK) booking code X, and the PreciseBooking, OrderPricing and OrderDetail answers of the three orders booked with its `solutionId` gave booking code Y. Why did the booking code change between pricing and booking, and which booking code does the airline hold for such an order? How do your answers show such a change? | none (14.4); PKF-132 |
 
 ### Low-cost
 
@@ -254,6 +262,9 @@ The developer sends this list to PKFare (plan §8). It has one question for each
 | Q14 | Do low-cost orders get 13-digit e-ticket numbers, or does `ticketNum` then hold the airline's reference, as in your examples? | PKF-095 |
 | Q15 | Can an order hold several airline references, and are they always joined by "\|" in `airPnr`? | PKF-073 |
 | Q16 | Can the airline's reference appear in OrderDetail before the order is ISSED, as one of your examples of an issuing order shows? | PKF-069 |
+| Q45 | In your sandbox's Shopping V10 answers of 2026-12-15, solutions carried the ContentSource tag GDS (all 8 of a TG search) or WEBSITE (25 of the 35 of a UO search), or no ContentSource tag (the other 10 UO solutions and every AK solution), and none carried THIRD_API. What does each of these tags mean, and what does a solution without a ContentSource tag mean? | none (15.4); PKF-092 |
+| Q46 | Shopping V10's `fareType` is PUBLIC or PRIVATE. What does each value mean for a buyer, and does it change what we may show to the traveller or what the order allows after the sale? | none (15.4) |
+| Q47 | Shopping V10's `category`, a product type such as virtual interlining, was null in all 53 solutions of your sandbox's Shopping answers of 2026-12-15. Which values can it take, and when is it set? | none (15.4) |
 
 ### Currency
 
@@ -268,6 +279,9 @@ The developer sends this list to PKFare (plan §8). It has one question for each
 | Q18 | Are the free bags of PrecisePricing and the rules of Penalty the airline's binding conditions, and are they complete for every carrier? | PKF-019 |
 | Q19 | What is the time to live of a Shopping answer, and may an offer older than it still be priced? | PKF-021 |
 | Q20 | The workflow image shows 30 minutes between search and selection. Is that the Shopping time to live, a limit, or advice? | PKF-110 |
+| Q48 | AncillaryPricing V7 answered B069 "AncillaryPricing is offline-1" (HTTP 200) to both our calls in your sandbox on 2026-12-15; your page says to contact you to enable it. Is AncillaryPricing switched off for our Partner ID, and what does enabling it involve, in the sandbox and in production? What does the suffix "-1" mean? | PKF-126 |
+| Q49 | Penalty V4 answered the offer of our first sandbox order with one text in `penalties`, "Be subjected to airline rules.;", and no refund or change penalty. When does Penalty answer only such a text, and where do we then find the refund and change conditions of the offer? | none (15.3); PKF-115 |
+| Q50 | Every Shopping V10 solution of your sandbox names a plating carrier (`platingCarrier`) besides each segment's airline; in our TG search (BKK to SIN), 2 of the 8 solutions were plated by EK. What does `platingCarrier` stand for, and whose conditions (fare rules, changes, refunds) apply when it differs from the segments' airline? | none (15.3); PKF-091 |
 
 ### Wallet and key
 
@@ -279,6 +293,7 @@ The developer sends this list to PKFare (plan §8). It has one question for each
 | Q24 | How often may we call WalletBalance: every five minutes, plus once per checkout? | PKF-061 |
 | Q25 | Which balance does Ticketing debit (available, cash, credit, temporary credit or deposit)? Does the debit include the bags and seats booked with the order, and does it always equal the total computed from OrderPricing's answer? | PKF-060 |
 | Q26 | Are the sample partner ids and signs in your pages live credentials? | PKF-108 |
+| Q51 | In your sandbox on 2026-12-15, Ticketing paid two orders (errorCode 0; OrderDetail then showed `payGate` Prepay) while WalletBalance answered B207 "PKFARE wallet not activated" to both our reads. How could Ticketing pay with the wallet not activated, and does production refuse Ticketing until our wallet is activated, with which code? | PKF-127 |
 
 ### Hosts and speed
 
@@ -297,6 +312,7 @@ The developer sends this list to PKFare (plan §8). It has one question for each
 | Q32 | If the order holds only our company mailbox and number, can the airline still reach the traveller, for example about a schedule change? | PKF-097 |
 | Q33 | What is the format of your statement file, and does each line carry your order number and our `buyerOrder`? | PKF-101 |
 | Q34 | Does OrderDetail's check-in data carry the booking mailbox's passcode, as your examples show although the schema lists no such field? | PKF-086 |
+| Q52 | OrderDetail V14's `permitVoid` was 0 in all five OrderDetail answers of your sandbox, the issued order's included. When is it 1, and does 0 on an issued order mean that VoidRequest refuses to void its tickets? | none (15.2) |
 
 ### Going live
 
