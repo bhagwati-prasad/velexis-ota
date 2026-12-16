@@ -39,13 +39,13 @@
     {
       "from": "api",
       "to": "pkf",
-      "label": "since OBE-160, at the same time, for a tenant whose PKFare source sells: Shopping V10 (/json/shoppingV10, the recorded set) through the PKFare client to the host and Velexis account SupplierHostResolver gives, within PKFARE_SEARCH_DEADLINE_MS (30 s, the engine's default until OBE-167); skipped with no call over PKFare's limits (2 journeys, 9 seats, no more infants than adults), for an ADVANCED search, excluded airlines or a currency other than USD",
+      "label": "since OBE-160, at the same time, for a tenant whose PKFare source sells: Shopping V10 (/json/shoppingV10, the recorded set) through the PKFare client to the host and Velexis account SupplierHostResolver gives, within PKFARE_SEARCH_DEADLINE_MS (30 s, the engine's default until OBE-167); skipped with no call over PKFare's limits (2 journeys, 9 seats, no more infants than adults), for an ADVANCED search, excluded airlines, a currency other than USD or an OTA on manual_review (ticketing_policy)",
       "kind": "call"
     },
     {
       "from": "pkf",
       "to": "api",
-      "label": "solutions → neutral offers (solutionId kept as the reference, conditions unknown, content type OTHER; an unreadable one dropped and counted); B009 and PKFare's other offline, time-out and limit codes: failed (503), any other code: failed (502); past the deadline: timed_out; no solution: empty",
+      "label": "solutions → neutral offers (solutionId kept as the reference, conditions unknown, content type OTHER; an unreadable one dropped and counted); B009, S001, B024, B034, B035, B046, B013, B059 or B060: failed (503), any other code: failed (502); past the deadline: timed_out; no solution: empty",
       "kind": "return"
     },
     {

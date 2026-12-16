@@ -229,41 +229,43 @@ seq-search-price
 Since OBE-160 (2026-12-16; multi-supplier plan §4.1, §4.2 and §4.10, plan key BM6-03) PKFare is the engine's second
 source (`repo:ota/backend/src/supply/adapters/pkfare/pkfare.adapter.ts`), searched beside Amadeus for a tenant whose
 PKFare source sells. Its declaration names at most 2 journeys and 9 travellers with a seat (PKF-015), the currency USD
-(the sandbox's; PKF-017 assumed), Find order `none`, tickets `later` and paid from the supplier balance, no extras and
-no upsell. Its pure `prepare` (`search-request.ts`) answers no request problem: it skips the source with `journeys`,
-`travellers` or `infants` over those limits, and with `unsupported_query` for every ADVANCED search and a SIMPLE one
-that excludes airlines; the engine skips a search in another currency with `currency` before `prepare`; and a search
-that the Amadeus adapter's `prepare` refuses still answers its `400` first, before any row or call. Otherwise
-`prepare` answers Shopping V10's request, with the merge's limit as `solutions`, so the limit is part of what the
-source prepared. The search call (`search-call.ts`) sends it to `/json/shoppingV10` (the recorded set, by the owner's
-answer to (46a)) through the PKFare client to the tenant's PKFare source that sells, whose guarded host and Velexis
-account `SupplierHostResolver` gives (none: `failed` with `424 SUPPLIER_NOT_CONFIGURED`, nothing sent), within
-`PKFARE_SEARCH_DEADLINE_MS`, 30 000 ms, the engine's default and never later than the client's Shopping time-out,
-until OBE-167 fixes the number (the adoption of 8041 ms stays open). A late answer is `timed_out` (`504
-SUPPLIER_TIMEOUT`); a failure is `failed`, with `503 SUPPLIER_UNAVAILABLE` for a network error, HTTP 502, 503 or 429
-and PKFare's codes B009, S001, B024, B034, B035, B046, B013, B059 and B060, and `502 SUPPLIER_ERROR` for any other;
+(the sandbox's; PKF-017 assumed), Find order `none`, tickets `later` and paid from the supplier balance (so an OTA on
+`manual_review` gets none of its content: the engine leaves it out with `ticketing_policy`, OBE-144), no extras and no
+upsell. Its pure `prepare` (`search-request.ts`) answers no request problem: it skips the source with `journeys` or
+`travellers` over those limits, with `infants` for more infants than adults (PKF-015), and with `unsupported_query` for
+every ADVANCED search and a SIMPLE one that excludes airlines; the engine skips a search in another currency with
+`currency` before `prepare`; and a search that the Amadeus adapter's `prepare` refuses still answers its `400` first,
+before any row or call. Otherwise `prepare` answers Shopping V10's request, with the merge's limit as `solutions`, so
+the limit is part of what the source prepared. The search call (`search-call.ts`) sends it to `/json/shoppingV10` (the
+recorded set, by the owner's answer to (46a)) through the PKFare client to the tenant's PKFare source that sells, whose
+guarded host and Velexis account `SupplierHostResolver` gives (none: `failed` with `424 SUPPLIER_NOT_CONFIGURED`,
+nothing sent), within `PKFARE_SEARCH_DEADLINE_MS`, 30 000 ms, the engine's default and never later than the client's
+Shopping time-out, until OBE-167 fixes the number (the adoption of 8041 ms stays open). A late answer is `timed_out`
+(`504 SUPPLIER_TIMEOUT`); a failure is `failed`, with `503 SUPPLIER_UNAVAILABLE` for a network error, HTTP 502, 503 or
+429 and PKFare's codes B009, S001, B024, B034, B035, B046, B013, B059 and B060, and `502 SUPPLIER_ERROR` for any other;
 no solution is `empty`. The first offer reader (`offer-reader.ts`) reads each solution into a neutral offer: its
-reference `solutionId`, stored whole in `flight_offers.supplier_offer_ref` (an Amadeus offer keeps
-`amadeus_offer_id`), an allow-list copy as its payload, the content type `OTHER`, change and refund conditions unknown
-(so the merge never removes it as a duplicate); an unreadable solution is dropped and counted, never guessed. The
-search row's `amadeus_request` holds the Amadeus source's prepared request only, so a search that called PKFare but
-not Amadeus stores none and its echo names no supplier request, in both scopes; the search writes its sources'
-`flight_search_sources` rows before the fan-out (`skipped` with the reason, or `failed` until the answer's rows
-replace them), so a pending search tells which sources take part; and only Amadeus offers have upsell links.
-flights.upsell refuses a set of offers from more than one supply source with `422 OFFER_COMBINATION_INVALID`
-(`details.reason` `different_source`) before the capability is asked or any adapter called, as flights.price does since
-OBE-120: the owner's answer of 2026-12-16 ("Refuse it"), for which the error catalogue's description of
-`OFFER_COMBINATION_INVALID` lost "(pricing only)" (no code, reason, field or operation added). A PKFare offer is priced
-by OBE-162: until then flights.price answers it `503 SUPPLIER_UNAVAILABLE` and sends nothing. PKFare's global switch
-is off by default (platform migration `0005`), and no deployed environment turns it on before OBE-162 makes its offers
-priceable. Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may
-change it: the go note's rulings as the check refined them (the merge's limit in PKFare's request with the
-single-flight key unchanged, the merge's check or fallback not built, Find order `none`, the bindings in
-`supply.module.ts`, the source rows before the fan-out without a migration, the stored `amadeus_request` rule, the
-deadline from the engine's default, the first reader, the price's `503`, the infant case shown by unit tests, the
-derived test answers) and the task's own choices (the currency, the
-skips of excluded airlines, the cabin's default `Economy`, the error table, the deadline never later than the client's
-time-out, the stored copy, the price's fees, the reference columns chosen by the column's own supplier).
+reference `solutionId`, stored whole in `flight_offers.supplier_offer_ref` (an Amadeus offer keeps `amadeus_offer_id`),
+an allow-list copy as its payload, the content type `OTHER`, change and refund conditions unknown (so the merge never
+removes it as a duplicate); an unreadable solution is dropped and counted, never guessed. The search row's
+`amadeus_request` holds the request prepared for the Amadeus source among the sources that are on (with none on,
+Amadeus's as before), so a search whose only source that is on is PKFare's stores none and its echo names no supplier
+request, in both scopes; the search writes its sources' `flight_search_sources` rows before the fan-out (`skipped` with
+the reason, or `failed` until the answer's rows replace them), so a pending search tells which sources take part; and
+only Amadeus offers have upsell links. flights.upsell refuses a set of offers from more than one supply source with `422
+OFFER_COMBINATION_INVALID` (`details.reason` `different_source`) before the capability is asked or any adapter called,
+as flights.price does since OBE-120: the owner's answer of 2026-12-16 ("Refuse it"), for which the error catalogue's
+description of `OFFER_COMBINATION_INVALID` lost "(pricing only)" (no code, reason, field or operation added). A PKFare
+offer is priced by OBE-162: until then flights.price answers it `503 SUPPLIER_UNAVAILABLE` and sends nothing. PKFare's
+global switch is off by default (platform migration `0005`), and no deployed environment turns it on before OBE-162
+makes its offers priceable (an open point of OBE-160's merge, named in the wave's report; when staff switch it on is the
+owner's). Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may
+change it: the go note's rulings as the check refined them (the merge's limit in PKFare's request with the single-flight
+key unchanged, the merge's check or fallback not built, Find order `none`, the bindings in `supply.module.ts`, the
+source rows before the fan-out without a migration, the stored `amadeus_request` rule, the deadline from the engine's
+default, the first reader, the price's `503`, the infant case shown by unit tests, the derived test answers) and the
+task's own choices (the currency, the skips of excluded airlines, the cabin's default `Economy`, the error table, the
+deadline never later than the client's time-out, the stored copy, the price's fees, the reference columns chosen by the
+column's own supplier).
 
 The booking orchestration in five steps — claim, call, record, money, issue
 (`repo:ota/backend/src/bookings/booking-orchestrator.service.ts`):

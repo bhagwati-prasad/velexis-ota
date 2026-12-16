@@ -348,20 +348,20 @@ the wording of the verdicts, naming fields of the fixtures that no row records, 
 own reading of "unticketed" are Proposed (lead), made after the owner's go for wave 86 and named in the wave's report,
 where the owner may change it. 2026-12-16: accepted with the owner's go for wave 87.
 
-2026-12-16 (wave 87, two fix tasks outside the plan's hours): FIX-W87-BOOKING-CODE added a dated paragraph at the end
-of section 14.4 of the facts file: the offer that the set's three orders booked (solution 1 of the AK search, AK892
-from KUL to DMK, one `solutionId`; PKF-132) has booking code X in Shopping's answer and in both PrecisePricing answers,
-and booking code Y in the three PreciseBooking answers, in OrderPricing's and in the five OrderDetail answers. That is
+2026-12-16 (wave 87, two fix tasks outside the plan's hours): FIX-W87-BOOKING-CODE added a dated paragraph at the end of
+section 14.4 of the facts file: the offer that the set's three orders booked (solution 1 of the AK search, AK892 from
+KUL to DMK, one `solutionId`; PKF-132) has booking code X in Shopping's answer and in both PrecisePricing answers, and
+booking code Y in the three PreciseBooking answers, in OrderPricing's and in the five OrderDetail answers. That is
 observed, in the sandbox only; why the code changed, and which of the two the airline holds, is not known, and the
-paragraph says neither. It is a paragraph, not a row, because a row that names a fixture must be listed in that
-file's manifest entry (`manifest.test.ts`), and the manifest is never edited; the `fareType` split in the same answers
-(PUBLIC priced, PRIVATE booked) is not recorded. FIX-W87-FACTS-QUESTIONS added Q39 to Q52 to section 13, each in the
-group of its topic: they ask PKFare about what its sandbox showed and its pages do not explain (rows PKF-126 to PKF-132,
-Penalty's one text, the values of the ContentSource tags, `fareType`, `category`, `platingCarrier` and OrderDetail's
-`permitVoid` that no row records, and the booking code of 14.4), and answer nothing; whether and by whom they, and
-Q37, are sent to PKFare stays open. Both changes are Proposed (lead), made after the owner's go for wave 87 and named
-in the wave's report, where the owner may change it: the paragraph in place of a row and its place, and the fourteen
-questions, their numbers, groups and wording.
+paragraph says neither. It is a paragraph, not a row, because a row that names a fixture must be listed in that file's
+manifest entry (`manifest.test.ts`), and the manifest is never edited; the `fareType` split in the same answers (PUBLIC
+in Shopping's and both PrecisePricing answers, PRIVATE in the three PreciseBooking answers and OrderPricing's) is not
+recorded. FIX-W87-FACTS-QUESTIONS added Q39 to Q52 to section 13, each in the group of its topic: they ask PKFare about
+what its sandbox showed and its pages do not explain (rows PKF-126 to PKF-132, Penalty's one text, the values of the
+ContentSource tags, `fareType`, `category`, `platingCarrier` and OrderDetail's `permitVoid` that no row records, and the
+booking code of 14.4), and answer nothing; whether and by whom they, and Q37, are sent to PKFare stays open. Both
+changes are Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may
+change it: the paragraph in place of a row and its place, and the fourteen questions, their numbers, groups and wording.
 
 | What to try | Command | What should happen |
 |---|---|---|
@@ -643,7 +643,7 @@ any extra query parameter — always the same `403`, never a hint of why.
 | PKFare fake `401` `signature-refused` | The client's partner id and key are not the fake's | Give the client `FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY` of `@velexis/pkfare-stub` as its account's partner id and key |
 | PKFare fake `404` `unknown-path` on a PKFare path | Another version's path, or a path no file of the set recorded | Call the recorded path the message names; another version set means recording again |
 | `port 4950 (pkfare-stub) is in use` (e2e with `E2E_WITH_OTA=1`) | A `pnpm stub:pkfare` of your own | Stop it; the stack starts its own fake |
-| `[X-058 AC4]` of `tools/pkfare-stub/test/cli.test.ts` fails after a change to an app | A file of an app (its `package.json`, or a source or test file, a comment included) names `@velexis/pkfare-stub`; since FIX-W87-TURBO-INPUTS every app change re-runs the check instead of replaying a cached pass | Start the fake through `@velexis/testing/pkfare` and never name the fake's package in an app |
+| `[X-058 AC4]` of `tools/pkfare-stub/test/cli.test.ts` fails after a change to an app | An app's `package.json` lists `@velexis/pkfare-stub` among its dependencies, or a file under its `src`, `test`, `app` or `lib` (a comment included) names it; since FIX-W87-TURBO-INPUTS every app change re-runs the check instead of replaying a cached pass | Start the fake through `@velexis/testing/pkfare` and never name the fake's package in an app |
 | `pkfare-stub: tools/pkfare-stub/dist/cli.js` among the apps that are not built (e2e) | `E2E_WITH_OTA=1` needs the fake's build, which `pnpm test:e2e`'s `build:tools` does not make | `pnpm --filter @velexis/pkfare-stub build` (or `pnpm build`) |
 | `reference.load_failed` with `42501` | Loader ran as `velexis_ota_app` | `DATABASE_URL` must be the platform role |
 | `fetch.mjs --check` fails on SHA-256 | A CSV was edited by hand | Revert; use `data/overrides.csv` |
