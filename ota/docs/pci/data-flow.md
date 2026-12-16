@@ -28,7 +28,7 @@ flowchart LR
       B["Flight Create Orders body<br/>built for the one call<br/>by the Amadeus adapter's entry"]
       R["Redacted copy<br/>brand and last 4"]
     end
-    PC["PkfareClient of the OTA backend, OBE-159<br/>signed JSON calls, no card parameter<br/>no module wires it yet: OBE-160 onward"]
+    PC["PkfareClient of the OTA backend, OBE-159<br/>signed JSON calls, no card parameter<br/>the PKFare adapter calls it since OBE-160 (search)"]
     PG[("PostgreSQL, tenant schema<br/>payments: brand, BIN, last 4<br/>supplier_requests: brand, last 4")]
     RD[("Redis<br/>limits by checkout, tenant, IP")]
     W["velexis-ota-worker<br/>jobs carry ids only"]
@@ -63,7 +63,7 @@ flowchart LR
   class RD,W,J,N,PC,PK none
 ```
 
-The step-0 check (OBE-129) is the only way from the card to a supplier, and its thick arrow leads to the Amadeus adapter alone. PKFare is reached by other routes and jobs (the searches, pricing and orders of a Velexis-supplied booking, which is paid through Stripe), never by this one, and `PkfareClient` takes no card. The PKFare adapter that calls the client through the engine comes with OBE-160 onward, and PKFare serves nothing in production until X-073 adds its host ([README §2](README.md#2-scope)).
+The step-0 check (OBE-129) is the only way from the card to a supplier, and its thick arrow leads to the Amadeus adapter alone. PKFare is reached by other routes and jobs (the searches, pricing and orders of a Velexis-supplied booking, which is paid through Stripe), never by this one, and `PkfareClient` takes no card. The PKFare adapter calls the client through the engine since OBE-160 (2026-12-16: PKFare's search, Shopping; pricing and orders come with OBE-162 onward), and PKFare serves nothing in production until X-073 adds its host ([README §2](README.md#2-scope)).
 
 The sequence of the same request, with the decline and timeout branches, is in [`../flows/checkout-airline-card.md`](../flows/checkout-airline-card.md) §2.
 

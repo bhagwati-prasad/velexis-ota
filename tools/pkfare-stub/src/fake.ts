@@ -26,6 +26,7 @@
 // sign. Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may
 // change it: the fake's error envelope and statuses, the script kinds and their names, the default time-out hold, the
 // synthetic partner id and key, and the names of this file's exports.
+// 2026-12-16: accepted with the owner's go for wave 87.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { SYSTEM_CLOCK, type FakeClock } from "./clock";

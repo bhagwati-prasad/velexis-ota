@@ -33,7 +33,7 @@ fake.script("Shopping", { kind: "slow", delayMs: 5_000 });  // held until clock.
 await fake.close();
 ```
 
-**What it answers.** The fixture loader (`src/fixture-set.ts`) reads [`fixtures/manifest.json`](fixtures/manifest.json) (X-057) and every file it lists, and serves each file at the path the file recorded (`fixture.path`). It holds no path or version table of its own (it never reads the recorder's paths below) and maps no other version's path onto the recorded ones: the paths are the recorded set's, the recorder's defaults of the run of 2026-12-15 (PKF-113 to PKF-116, PKF-123). Which set Velexis certifies on is ADR-0030 question 21 (46a), open (PKF-124, assumed); another answer means recording the set again (the manifest's `versionSet`), and the fake then serves the new paths.
+**What it answers.** The fixture loader (`src/fixture-set.ts`) reads [`fixtures/manifest.json`](fixtures/manifest.json) (X-057) and every file it lists, and serves each file at the path the file recorded (`fixture.path`). It holds no path or version table of its own (it never reads the recorder's paths below) and maps no other version's path onto the recorded ones: the paths are the recorded set's, the recorder's defaults of the run of 2026-12-15 (PKF-113 to PKF-116, PKF-123). Which set Velexis certifies on is ADR-0030 question 21 (46a), open (PKF-124, assumed); another answer means recording the set again (the manifest's `versionSet`), and the fake then serves the new paths. 2026-12-16: the owner answered (46a) with the go for wave 87: the build uses this recorded set, so nothing is recorded again for it; the manifest's `versionSet`, which still calls it open, predates the answer, and the next recording rewrites it.
 
 | Operation | Recorded path | Default answer (no script) | Other recorded files a test may pick by scenario |
 |---|---|---|---|
@@ -77,7 +77,7 @@ By default an operation answers the file of its manifest entry of the same name;
 
 **The request log** (`fake.requests()`, for assertions): method, path (a run of 13 or more digits masked to its last 4), operation, outcome (`fixture`, `refusal`, `timeout`, `drop`, `fake-error`), the scenario answered, PKFare's or the fake's code, status and times on the fake's clock. It never keeps a header or a body, so never a partner id or a sign.
 
-Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may change it: the fake's error envelope, codes and statuses; the script kinds and their names; a scripted refusal with a code the set did not record, and its default message; the default hold of a time-out; the synthetic partner id and key; the routing by the recorded paths with one path per served operation; the default answer of each operation; the package's exports and the root script `stub:pkfare`.
+Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may change it: the fake's error envelope, codes and statuses; the script kinds and their names; a scripted refusal with a code the set did not record, and its default message; the default hold of a time-out; the synthetic partner id and key; the routing by the recorded paths with one path per served operation; the default answer of each operation; the package's exports and the root script `stub:pkfare`. 2026-12-16: accepted with the owner's go for wave 87.
 
 ## Record a fixture from PKFare's sandbox
 
@@ -149,7 +149,7 @@ After recording, read the file before you commit it. X-057 lists each fixture in
 
 ### Operations and versions
 
-One table of operation and path, `PKFARE_OPERATIONS` in `src/record.ts`. Its default is the newest published set, because PKFare's UAT guide asks for the latest version unless PKFare confirms an exception (PKF-123). The default answers nothing: which set Velexis certifies on is ADR-0030 question 21 (46a) and PKF-124 (assumed; money path). `--path` overrides the table for one run, so X-057's real runs can use the set that the answer names; that answer changes only the table. The fake never reads this table's paths: it serves the paths the recorded files carry ([above](#the-fake-server)).
+One table of operation and path, `PKFARE_OPERATIONS` in `src/record.ts`. Its default is the newest published set, because PKFare's UAT guide asks for the latest version unless PKFare confirms an exception (PKF-123). The default answers nothing: which set Velexis certifies on is ADR-0030 question 21 (46a) and PKF-124 (assumed; money path). 2026-12-16: the owner answered it with the go for wave 87: the build uses the recorded set (the manifest's `versionSet`). `--path` overrides the table for one run, so X-057's real runs can use the set that the answer names; that answer changes only the table. The fake never reads this table's paths: it serves the paths the recorded files carry ([above](#the-fake-server)).
 
 | Operation | Default path | Fixture folder | Fact |
 |---|---|---|---|

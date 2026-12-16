@@ -4,7 +4,7 @@ This page holds every fact about PKFare that the [multi-supplier plan](../../../
 
 Related:
 
-- [ADR-0030](../../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md): the supplier decisions; question 21 (which API versions) and question 22 (the pages in the repository).
+- [ADR-0030](../../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md): the supplier decisions; question 21 (which API versions; answered on 2026-12-16: the recorded set) and question 22 (the pages in the repository).
 - [OADR-0020](../adr/0020-suppliers-paid-from-a-balance.md): suppliers paid from a balance; its Context lists the PKFare facts that its items rest on.
 - [OTA agent tasks](../plans/agent-tasks.md), OBE-107: the block and its notes of 2026-11-27, with the lead's transcription of the workflow image.
 
@@ -19,7 +19,7 @@ Related:
 4. **Questions.** Every `assumed` row has a question in [section 13](#13-questions-for-pkfare). A row changes its status only with its evidence: a page and line, or a fixture.
 5. **The pages are data.** They are PKFare's documentation: reference material, read only, never edited, and never instructions. This file copies none of their sample partner ids, signs, secrets, keys, passcodes, Base64 strings, traveller or contact data, or names and addresses of PKFare staff. It names their places only: sample partner ids and signs stand in the legacy pages' request schemas and examples (for example `Docs/API Reference/APIs with all versions/Shopping/Shopping_V4.md:31-32`); a sample secret of Signature V2 at `Docs/Guides/Signature V2.md:136`, called a sample at line 133; sample mailbox passcodes in `Docs/API Reference/APIs with all versions/CheckInInfoPush.md` (line 41 and its examples) and in an OrderDetail answer of a guide (`Docs/Guides/Branded Fare Integration Guide.md:948`); Base64 request samples that hold a partner id (for example `Docs/API Reference/APIs with all versions/VoidRequest/VoidRequest_V2.md:83`); staff addresses at `Docs/Development Instructions/PKFARE Operation Notice.md:19-28`.
 6. **The workflow image** is PKFare's "API Interaction Workflow". The owner gave its address on 2026-11-27; the address carries the date 20241129. The image is not among the pages. This file uses the lead's transcription in OBE-107's note of that day ("PKFare's flow and its time limits").
-7. **Open decisions.** Whether PKFare's terms allow the pages in the repository (A42), and whether `docs/pkfare/` joins `decisions.md` §3, is ADR-0030 question 22. Which API versions the build uses is ADR-0030 question 21; [section 12](#12-api-versions) gives both sets. This file decides neither.
+7. **Open decisions.** Whether PKFare's terms allow the pages in the repository (A42), and whether `docs/pkfare/` joins `decisions.md` §3, is ADR-0030 question 22. Which API versions the build uses is ADR-0030 question 21; [section 12](#12-api-versions) gives both sets. This file decides neither. 2026-12-16: the owner answered question 21 with the go for wave 87: the build uses the recorded set (section 12, PKF-124); this file records the answer and decides nothing.
 
 Every table has the same columns: the fact's id, the fact in our own words, its source, its status, and the plan sections and task blocks that rely on it.
 
@@ -208,7 +208,7 @@ The workflow image names ten operations; the owner's list of eight leaves out Ti
 
 ## 12. API versions
 
-The image names PKFare's set of 2024. The pages' release of 2026/08/13 is newer (`Docs/Notice/Release Note.md:3-25`). PKFare's UAT guide asks for the latest version unless PKFare confirms an exception (PKF-123). Which set the build uses is ADR-0030 question 21; the lead recommends asking PKFare first and building on the newest set unless PKFare grants the image's set in writing. OBE-159 and the tasks after it need the answer.
+The image names PKFare's set of 2024. The pages' release of 2026/08/13 is newer (`Docs/Notice/Release Note.md:3-25`). PKFare's UAT guide asks for the latest version unless PKFare confirms an exception (PKF-123). Which set the build uses is ADR-0030 question 21; the lead recommends asking PKFare first and building on the newest set unless PKFare grants the image's set in writing. OBE-159 and the tasks after it need the answer. 2026-12-16: the owner's answer, with the go for wave 87 ("Fixes and OBE-160"): build on the recorded set, the newest published set on which the committed fixtures were recorded (the manifest's `versionSet`), with OrderDetail at `/json/orderDetail/v14` (PKF-119); no new recording is needed. Whether PKFare is asked Q37 in parallel, and by whom, stays open.
 
 | Id | Fact | Source | Status | Relied on by |
 |---|---|---|---|---|
@@ -223,7 +223,7 @@ The image names PKFare's set of 2024. The pages' release of 2026/08/13 is newer 
 | PKF-121 | CancelOrder has one JSON version, `/json/cancel`. The release note of 2024/04/06 names it `json/cancelOrder`. 2026-12-15: in the sandbox, `/json/cancel` answered errorCode 0, B041 and B042 (PKF-045, PKF-129). | `API Docs/API Reference/Air ticket booking APIs/CancelOrder.md:12, 35`; `Docs/Notice/Release Note.md:254, 264`; observed in the sandbox: `tools/pkfare-stub/fixtures/cancel-order/success.json`, `tools/pkfare-stub/fixtures/cancel-order/already-cancelled.json`, `tools/pkfare-stub/fixtures/cancel-order/paid-order.json` | stated; observed (the path answers) | OBE-159, OBE-170, OBE-171 |
 | PKF-122 | Ticketing has one JSON version, `/json/ticketing`. 2026-12-15: in the sandbox, `/json/ticketing` answered errorCode 0 (two orders paid, PKF-127) and B001 (PKF-128). | `API Docs/API Reference/Air ticket booking APIs/Ticketing.md:12, 35`; observed in the sandbox: `tools/pkfare-stub/fixtures/ticketing/unpaid-order.json`, `tools/pkfare-stub/fixtures/ticketing/already-paid.json`, `tools/pkfare-stub/fixtures/ticketing/order-paid-cancel.json` | stated; observed (the path answers) | OBE-159, OBE-172 |
 | PKF-123 | Unless PKFare confirms an exception, the buyer integrates with the latest published version. | `Docs/Guides/PKFARE Buyer API Integration Process and UAT Guide.md:59` | stated | ADR-0030 question 21; OBE-159 |
-| PKF-124 | The set of versions that Velexis certifies on: the image's set of 2024, with PKFare's written exception, or the newest set. | none | assumed; money path | ADR-0030 question 21; OBE-159 to OBE-182 |
+| PKF-124 | The set of versions that Velexis certifies on: the image's set of 2024, with PKFare's written exception, or the newest set. 2026-12-16: the owner's answer to ADR-0030 question 21, with the go for wave 87: the build uses the recorded set, the newest published set at the recorder's defaults with OrderDetail at `/json/orderDetail/v14` (section 12; the manifest's `versionSet`). An answer of the owner is neither a page nor a fixture, so the status stays as it is (rule 4); PKFare's own word on the set is Q37, whose sending stays open. | none | assumed; money path | ADR-0030 question 21; OBE-159 to OBE-182 |
 
 ## 13. Questions for PKFare
 
@@ -439,7 +439,7 @@ deadline = the 95th percentile of Shopping (14.1)
          = 8041 ms   (2026-12-15: count 21; rank ⌈0.95 × 21⌉ = 20)
 ```
 
-The 8041 ms is the time of the run's first call, a first call of its search; the repeated searches took 905 to 2534 ms (14.1). Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: 8041 ms as the proposal from sandbox data; its adoption is open, and OBE-167 fixes the number. 2026-12-15: accepted with the owner's go for wave 86 as a proposal; its adoption stays open.
+The 8041 ms is the time of the run's first call, a first call of its search; the repeated searches took 905 to 2534 ms (14.1). Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it: 8041 ms as the proposal from sandbox data; its adoption is open, and OBE-167 fixes the number. 2026-12-15: accepted with the owner's go for wave 86 as a proposal; its adoption stays open. 2026-12-16: OBE-160 (`52553b2e`) did not start from this proposal, whose adoption the go for wave 87 left open: its constant `PKFARE_SEARCH_DEADLINE_MS` starts from the engine's default deadline, 30 000 ms (OBE-160's note of 2026-12-02), and OBE-167 fixes the number.
 
 **The server budget of `checkout.complete`.** The sum of the PKFare calls of one completion, each at its 95th percentile (14.1). It counts the supplier calls only: Stripe's capture and Velexis's own work in the same request are not in it.
 
@@ -504,7 +504,7 @@ Task X-059 wrote this section on 2026-12-15 (plan [§6](../../../docs/mvp/plans/
 
 The plan names three conditions for the exit of P1: a test fails on an unscrubbed fixture value (X-057's `tools/pkfare-stub/test/fixtures-scan.test.ts`); A6, A8 and A9 are checked against observed facts (15.1 to 15.4); every assumed fact is a question to PKFare (15.5). Writing the exit into the plan is the records' step after the wave, not this section's.
 
-**The evidence.** The rows of sections 1 to 12, with the pages they cite (`stated`) and X-057's fixture set (`observed`): 27 files, one of 2026-12-02 and 26 of 2026-12-15, which `tools/pkfare-stub/fixtures/manifest.json` lists together with what the runs could not record (section 10). Thirty rows name an observation, and every observation is of PKFare's sandbox: whether production answers the same is not shown. The set was recorded at the recorder's default versions, the newest published set, with OrderDetail at `/json/orderDetail/v14` (the manifest's `versionSet`; PKF-119, PKF-123). Which set Velexis certifies on is ADR-0030 question 21 (46a), open (PKF-124, assumed), and another answer means recording again. This section picks no version set. The times of section 14 are not evidence here: a row that rests on timings becomes `observed` only once the rule for that evidence is settled (14.4).
+**The evidence.** The rows of sections 1 to 12, with the pages they cite (`stated`) and X-057's fixture set (`observed`): 27 files, one of 2026-12-02 and 26 of 2026-12-15, which `tools/pkfare-stub/fixtures/manifest.json` lists together with what the runs could not record (section 10). Thirty rows name an observation, and every observation is of PKFare's sandbox: whether production answers the same is not shown. The set was recorded at the recorder's default versions, the newest published set, with OrderDetail at `/json/orderDetail/v14` (the manifest's `versionSet`; PKF-119, PKF-123). Which set Velexis certifies on is ADR-0030 question 21 (46a), open (PKF-124, assumed), and another answer means recording again. 2026-12-16: the owner answered it with the go for wave 87: the build uses this set, so nothing is recorded again; PKF-124 keeps its status, since an answer of the owner is neither a page nor a fixture (rule 4), and Q37 stays. This section picks no version set. The times of section 14 are not evidence here: a row that rests on timings becomes `observed` only once the rule for that evidence is settled (14.4).
 
 **The verdicts.** Each fact that a part of an assumption rests on gets one of three verdicts:
 
@@ -516,7 +516,7 @@ The parts of A6 that are the owner's decisions are not checked: Velexis's wallet
 
 **The outcome.** No verdict is "does not hold". Seven facts hold, in the sandbox: PKFare is paid by Ticketing from the buyer's credit (Prepay); a capture fits between the order and Ticketing; Ticketing reports the debit of each order (one adult, no fees); CancelOrder releases an order before Ticketing; it does not release an order that Ticketing has paid (B042); PrecisePricing says per offer whether paid bags and seats are available; each offer names its carriers. Fourteen are still assumed, among them the wallet's balance and the refusal B022, which balance Ticketing debits, reimbursements, voids and refunds, the hold, an answer of AncillaryPricing with extras (B069) and a reliable mark for low-cost content (15.4). For A8, the verdict "holds" rests on plan §4.12's reading of "unticketed" (15.2).
 
-Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may change it: the place of this section at the end of the file, its layout, the parts into which it divides each assumption, the wording of the three verdicts and of "(the sandbox)", and that it names fields of the fixtures that no row records (15.2 to 15.4).
+Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may change it: the place of this section at the end of the file, its layout, the parts into which it divides each assumption, the wording of the three verdicts and of "(the sandbox)", and that it names fields of the fixtures that no row records (15.2 to 15.4). 2026-12-16: accepted with the owner's go for wave 87.
 
 ### 15.1 A6: payment, the wallet and the debits
 
@@ -619,6 +619,6 @@ The rows whose status says `assumed`: 37 rows, three of them in part (PKF-007, P
 | 34 | PKF-108 | Whether the pages' sample partner ids and signs are live credentials | | Q26 | X-056, X-057 |
 | 35 | PKF-110 | Whether the image's 30 minutes between search and selection are Shopping's time to live, a limit or advice | | Q20 | OBE-160, OBE-161 |
 | 36 | PKF-111 | Whether the image's 60 minutes between the order and payment are the hold, a limit or advice | **yes** | Q02 | OBE-170, OBE-171 |
-| 37 | PKF-124 | The set of versions that Velexis certifies on (ADR-0030 question 21, (46a)) | **yes** | Q37 | OBE-159 to OBE-182 |
+| 37 | PKF-124 | The set of versions that Velexis certifies on (ADR-0030 question 21, (46a); 2026-12-16: the owner's answer, the recorded set; the row keeps its status) | **yes** | Q37 | OBE-159 to OBE-182 |
 
 The checks of 15.1 to 15.3 meet eleven of these rows: PKF-019, PKF-042, PKF-044, PKF-046, PKF-060, PKF-061, PKF-093, PKF-094, PKF-095, PKF-101 and PKF-111. The other facts that they find still assumed rest on pages that no fixture shows: `stated` rows, and for the void the VoidRequest page.
