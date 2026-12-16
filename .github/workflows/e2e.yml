@@ -5,9 +5,9 @@
 # this workflow is green on the same commit.
 # What: on a clean runner with PostgreSQL 16, Redis 7.4 and Mailpit as service containers (as ci.yml's build-test job),
 # build everything, let tools/e2e/support/stack.ts start the built stack on a fresh database (with E2E_WITH_OTA=1 also
-# the Amadeus stub, the OTA worker, API and admin, the storefront previews and the demo OTA), and run the `portal`,
-# `platform-admin`, `storefront` (OFE-008) and `ota-admin` (OAD-016) Playwright projects in one run. The nightly run
-# also runs `portal-stripe` when the repository has the Stripe test secrets E2E_STRIPE_SECRET_KEY and
+# the Amadeus stub, the PKFare fake, the OTA worker, API and admin, the storefront previews and the demo OTA), and run
+# the `portal`, `platform-admin`, `storefront` (OFE-008) and `ota-admin` (OAD-016) Playwright projects in one run. The
+# nightly run also runs `portal-stripe` when the repository has the Stripe test secrets E2E_STRIPE_SECRET_KEY and
 # E2E_STRIPE_BILLING_WEBHOOK_SECRET (PADR-0017 item 4), on a stack with Stripe Billing on and a Stripe CLI forwarder of
 # billing events to the platform API (E2E_STRIPE_BILLING=1, lead decision 5(l) of 2026-11-05, approved by the owner).
 # Nightly and on demand (never on a pull request), `storefront-stripe` (OFE-017) runs when E2E_STRIPE_PUBLISHABLE_KEY
