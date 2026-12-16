@@ -9,6 +9,7 @@ Shared test support for every package and app ([ADR-0022](../../docs/mvp/adr/002
 - **`expectResponseToMatch`**, the OpenAPI response check of every integration test that calls an endpoint ([ADR-0006](../../docs/mvp/adr/0006-contract-first-openapi.md));
 - **Mailpit** (`@velexis/testing/mailpit`): `waitForMessage`, `uniqueEmail` and `extractLinks` over Mailpit's API, for the e-mails the code under test sends ([ADR-0015](../../docs/mvp/adr/0015-testing-strategy.md) "E-mail", [ADR-0017](../../docs/mvp/adr/0017-email-documents-storage.md));
 - **Amadeus stub** (`@velexis/testing/amadeus`): `startAmadeusStub` runs the stub of [`tools/amadeus-stub`](../../tools/amadeus-stub/README.md) in the test's own process on a free port, and `stubScenario` builds the header that picks a scenario ([ADR-0022](../../docs/mvp/adr/0022-shared-test-support-package.md) item 5);
+- **PKFare fake** (`@velexis/testing/pkfare`): `startPkfareFake` runs the fake of [`tools/pkfare-stub`](../../tools/pkfare-stub/README.md) (X-058) in the test's own process on a free port, with its scripts, and `withAddedFixtures` serves answers a test derives from the recorded set beside it ([PKFare fake](#pkfare-fake-velexistestingpkfare), OBE-160);
 - **Stripe** (`@velexis/testing/stripe`): `signedStripeEvent` signs a synthetic webhook event fixture, with the test's overrides, exactly as Stripe signs a delivery, for the webhook endpoints of both backends ([ADR-0015](../../docs/mvp/adr/0015-testing-strategy.md) "Stripe").
 - **supply rows**: `insertVelexisAmadeusAccount`, `insertVelexisSupplierAccount`, `insertConnectionWithSource` and `switchConnectionSource` write the platform's Velexis Amadeus and PKFare accounts and supplier connections with their supply source and supply id, as the platform writes them since PBE-078 and PBE-080, for both backends' tests, the load test and the end-to-end harness ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) items 3, 11 and 15; [Supply rows](#supply-rows)).
 
@@ -20,6 +21,7 @@ Shared test support for every package and app ([ADR-0022](../../docs/mvp/adr/002
 | `@velexis/testing/mailpit` | [X-025](../../docs/mvp/plans/foundation-tasks.md) | Done (this page) |
 | `@velexis/testing/amadeus` (starts `tools/amadeus-stub` in-process) | [X-027](../../docs/mvp/plans/foundation-tasks.md) | Done (this page) |
 | `@velexis/testing/stripe` (signed webhook events) and the fixtures of [`fixtures/stripe/`](fixtures/README.md) | [X-028](../../docs/mvp/plans/foundation-tasks.md) | Done (this page) |
+| `@velexis/testing/pkfare` (starts the PKFare fake of `tools/pkfare-stub` in-process) | [OBE-160](../../ota/docs/plans/agent-tasks.md) | This page |
 | The supply rows of [`src/supply-rows.ts`](src/supply-rows.ts) (accounts, connections and switches with their supply source) | [X-075](../../docs/mvp/plans/foundation-tasks.md) | Done (this page) |
 
 ## Use it in a package or app
@@ -317,6 +319,44 @@ Each stub has its own tokens, request log and default scenario: a token of one s
 
 `@velexis/amadeus-stub` is a **devDependency** of this package ([ADR-0022](../../docs/mvp/adr/0022-shared-test-support-package.md) item 2; [`tools/ci/check-package-json.mjs`](../../tools/ci/check-package-json.mjs) enforces it), like `@velexis/testing` is of its users. pnpm installs the dev dependencies of every workspace package, so `@velexis/testing/amadeus` finds the stub through this package's own `node_modules`. Turborepo builds the stub before this package (`^build`). The stub loads the specifications of `docs/amadeus-api/` once per process, on the first `startAmadeusStub`.
 
+## PKFare fake: `@velexis/testing/pkfare`
+
+Tests never call PKFare ([ADR-0015](../../docs/mvp/adr/0015-testing-strategy.md); multi-supplier plan §4.15). They start the fake of [`tools/pkfare-stub`](../../tools/pkfare-stub/README.md) (X-058) in their own process, on a free port of `127.0.0.1`, and point the code under test at it. The fake answers PKFare's search, pricing, fare rules and extras pricing from the set the recorder wrote, at the paths the set recorded (`/json/shoppingV10` for Shopping), checks the legacy signature with its own synthetic partner id and key, and never invents a PKFare answer: what no file holds and no test scripted gets the fake's own error, which carries no PKFare code. Its README lists the routes, the scripts and the fake's errors.
+
+```ts
+import { startPkfareFake, type PkfareFake } from "@velexis/testing/pkfare";
+
+let fake: PkfareFake;
+beforeAll(async () => {
+  fake = await startPkfareFake();                                   // http://127.0.0.1:<free port>
+  app = await startApi({ env: { PKFARE_BASE_URL_TEST: fake.url } }); // the host override of OBE-159
+});
+afterAll(async () => {
+  await app.close();
+  await fake.stop();                                                // frees the port
+});
+
+it("answers PKFare's refusal B009 as the source's failure", async () => {
+  fake.script("Shopping", { kind: "refusal", code: "B009" }, { times: 1 });
+  // … search …
+  expect(fake.requests().at(-1)).toMatchObject({ operation: "Shopping", outcome: "refusal", errorCode: "B009" });
+});
+```
+
+The test's Velexis PKFare account carries the fake's `FAKE_PARTNER_ID` and its partner key `FAKE_PARTNER_KEY`, encrypted as the platform encrypts it, so the client's legacy `sign` passes the fake's check.
+
+| Export | Does |
+|---|---|
+| `startPkfareFake({ port = 0, clock, fixtureDir, fixtures })` | Starts the fake (`createPkfareFake` of the fake's package) on the loopback and resolves when it listens. `port: 0` (the default) picks a free port, so test files run in parallel. `clock` is the time and the timers of held answers (default the system clock; a `ManualClock` holds a slow answer or a time-out until the test moves it); `fixtureDir` another fixtures folder, `fixtures` a loaded set (it wins) |
+| `fake.url`, `fake.port`, `fake.fixtures` | `http://127.0.0.1:<port>`, the value of `PKFARE_BASE_URL_TEST`; the set served |
+| `fake.requests()`, `fake.clearRequests()` | The requests, oldest first, at most the last 1000 (`PkfareFakeRequest`): `method`, `path` (a run of 13 or more digits masked), `operation`, `outcome` (`fixture`, `refusal`, `timeout`, `drop`, `fake-error`), `scenario`, `errorCode`, `status`, `receivedAt`, `durationMs`. Headers and bodies are never kept, so a partner id or a sign never lands in a test's output |
+| `fake.script(operation, script, { times })`, `fake.clearScripts(operation?)` | What an operation answers from now on, or for the next `times` requests: a recorded file by its scenario (`{ kind: "fixture", scenario }`), PKFare's refusal by code (`{ kind: "refusal", code }`: the recorded file where the set holds that code, else the code with the fake's own message), a slow answer (`{ kind: "slow", delayMs }`), a time-out (`{ kind: "timeout" }`: the connection is held `TIMEOUT_HOLD_MS`, then dropped) or a dropped connection (`{ kind: "drop" }`). A script it cannot play throws a `TypeError` |
+| `fake.stop()` | Stops listening, drops held answers and every open connection, and resolves when the port is free. Idempotent. Call it in `afterAll` |
+| `withAddedFixtures(set, added)` | The set with the fixtures of `added` beside its own, for answers a test derives at run time from the recorded ones (an answer without solutions, a solution without a member a reader needs). Each goes on its operation's recorded path, under a scenario of its own, with no manifest entry, and is never the operation's default answer; a test scripts it by its scenario and names it as derived. Nothing is written under the fake's `fixtures/` |
+| `loadFixtureSet(dir?)`, `FIXTURE_DIR`, `fakeAuthentication()`, `FAKE_PARTNER_ID`, `FAKE_PARTNER_KEY`, `ManualClock`, `SERVED_OPERATIONS`, `TIMEOUT_HOLD_MS`, and the types `FakeScript`, `FakeScriptKind`, `FakeOutcome`, `FakeClock`, `FixtureSet`, `RecordedFixture`, `ScriptOptions`, `ServedOperation`, `PkfareOperation` | Re-exported from the fake, so a package that uses `@velexis/testing/pkfare` does not list the fake itself |
+
+`@velexis/pkfare-stub` is a **devDependency** of this package ([ADR-0022](../../docs/mvp/adr/0022-shared-test-support-package.md) item 2; [`tools/ci/check-package-json.mjs`](../../tools/ci/check-package-json.mjs) enforces it), like the Amadeus stub, and [`tsconfig.json`](tsconfig.json) references it, so `tsc -b` builds it first. An app never names the fake's package, in its code or its comments: the fake's own test `[X-058 AC4]` (`tools/pkfare-stub/test/cli.test.ts`) fails on it; an app's test reaches the fake through `@velexis/testing/pkfare` only (the OTA backend's [`pkfare-search.int.test.ts`](../../ota/backend/test/integration/supply/pkfare-search.int.test.ts)). The helper's own tests: [`pkfare.int.test.ts`](test/integration/pkfare.int.test.ts).
+
 ## Stripe: `@velexis/testing/stripe`
 
 Tests never call Stripe and never run the Stripe CLI ([ADR-0015](../../docs/mvp/adr/0015-testing-strategy.md) "Stripe"). A webhook test takes the synthetic event of [`fixtures/stripe/`](fixtures/README.md), changes what it is about, signs it with a secret of its own, and posts the exact signed body, as Stripe would:
@@ -376,7 +416,7 @@ All are read through [`@velexis/config`](../config/README.md); values are never 
 |---|---|
 | `pnpm --filter @velexis/testing build` | `tsc -b` to `dist/` |
 | `pnpm --filter @velexis/testing test` | Unit tests (no PostgreSQL, Redis or Mailpit): the response check on the OTA document and on fixtures, `schemas.sql`, roles, clock, builders, Redis indexes, the Mailpit client against a fake Mailpit and a fake timer, the signed Stripe fixtures and their scan, the supply rows' ids and statements against a recording client |
-| `pnpm --filter @velexis/testing test:int` | Integration tests on PostgreSQL 16, Redis 7, Mailpit and the in-process Amadeus stub (`vitest.int.config.ts`, with the package's own global setup), and the supply rows on a clone as `velexis_platform_app` and `velexis_migrator`. Build the workspace first (`pnpm build`): the tests load `@velexis/db` and `@velexis/amadeus-stub` from their `dist/` (`pnpm test:int` at the root builds them through Turborepo) |
+| `pnpm --filter @velexis/testing test:int` | Integration tests on PostgreSQL 16, Redis 7, Mailpit, the in-process Amadeus stub and (OBE-160) the in-process PKFare fake (`vitest.int.config.ts`, with the package's own global setup), and the supply rows on a clone as `velexis_platform_app` and `velexis_migrator`. Build the workspace first (`pnpm build`): the tests load `@velexis/db`, `@velexis/amadeus-stub` and `@velexis/pkfare-stub` from their `dist/` (`pnpm test:int` at the root builds them through Turborepo) |
 | `pnpm --filter @velexis/testing typecheck` / `lint` | `tsc --noEmit` (sources and `test/`) / ESLint |
 
 `turbo.json` gives this package's `test` task its own inputs (`@velexis/testing#test`): the OpenAPI documents, `redocly.yaml`, `deploy/postgres/*.sql`, the `.env.example` files, the migration folders and `docs/mvp/architecture.md` (the webhook table the Stripe fixtures must cover), so a change there reruns the tests instead of replaying a cached pass.
@@ -442,5 +482,6 @@ The same file also checks the signature scheme against an independent HMAC-SHA25
 | `yaml` | 2.9.1 | Parsing the OpenAPI documents |
 | `vitest` | 3.2.7 (peer and dev) | `inject` for the template's name. A peer, so the test files and this package share one Vitest; it is ESM-only, so this CommonJS package loads it with `import()` |
 | `@velexis/amadeus-stub` | workspace (dev) | The Amadeus stub that `@velexis/testing/amadeus` starts ([ADR-0022](../../docs/mvp/adr/0022-shared-test-support-package.md) item 5); a devDependency only (item 2) |
+| `@velexis/pkfare-stub` | workspace (dev) | The PKFare fake that `@velexis/testing/pkfare` starts (OBE-160; [ADR-0022](../../docs/mvp/adr/0022-shared-test-support-package.md) item 5); a devDependency only (item 2) |
 | `nodemailer` | 10.6.0 (dev; 10.5.0 until Dependabot PR #54, merged 2026-11-20; 10.3.1 until Dependabot PR #42, merged 2026-11-19) | Sending the e-mails of this package's Mailpit integration tests, as the backends send theirs ([`tech-stack.md`](../../docs/mvp/tech-stack.md): `nodemailer` 10.x, OBE-093). It ships its own type declarations, so there is no `@types/nodemailer`. `@velexis/testing/mailpit` itself needs no library: Node's `fetch` |
 | `stripe` | 18.5.0 (dev) | `stripe.webhooks.generateTestHeaderString` for `@velexis/testing/stripe`, and the event types ([`tech-stack.md`](../../docs/mvp/tech-stack.md): `stripe` 18.x); a devDependency only, like the Amadeus stub |

@@ -4,7 +4,10 @@
 // it imports the interface's types and the adapters' pure readers only. 2026-11-29 (OBE-119): the priced-offer readers
 // joined the look-up (`pricedOfferReaderOf`), so the module imports the Amadeus priced-offer reader too (ruling T: the
 // expected import list changes by design). 2026-11-29 (OBE-134): the readers of booking snapshots joined the look-up
-// (`orderSnapshotReaderOf`), so the module imports the Amadeus order reader too (ruling T again).
+// (`orderSnapshotReaderOf`), so the module imports the Amadeus order reader too (ruling T again). OBE-160 (the owner's
+// word on its Files gap, wave 87): the PKFare offer reader joins the look-up of stored offers, so the module imports it
+// and `pkfare` leaves the list of suppliers without an offer reader, by design; it stays in the lists of the priced-offer
+// and snapshot look-ups, which have no PKFare reader yet.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -14,6 +17,7 @@ import { buildCreatedOrderBody } from "../../../test/builders/bookings";
 import { AMADEUS_OFFER_READER } from "../adapters/amadeus/offer-reader";
 import { AMADEUS_ORDER_SNAPSHOT_READER } from "../adapters/amadeus/order-reader";
 import { AMADEUS_PRICED_OFFER_READER } from "../adapters/amadeus/priced-offer-reader";
+import { PKFARE_OFFER_READER, PKFARE_SUPPLIER } from "../adapters/pkfare/offer-reader";
 import {
   AMADEUS_SUPPLIER,
   amadeusOfferReader,
@@ -42,12 +46,19 @@ describe("the look-up from a row's supplier to its offer reader", () => {
     );
   });
 
+  it("answers the PKFare reader for a PKFare row, which reads no Amadeus payload [OBE-160]", () => {
+    expect(PKFARE_SUPPLIER).toBe("pkfare");
+    expect(offerReaderOf(PKFARE_SUPPLIER)).toBe(PKFARE_OFFER_READER);
+    expect(readStoredOffer({ supplier: PKFARE_SUPPLIER, payload: AMADEUS_PAYLOAD })).toBeUndefined();
+  });
+
   it("refuses a supplier without a reader, whatever the payload: never another supplier's reader [OBE-118 AC1]", () => {
     const fake = new FakeAdapter();
     const fakePayload = fake.payloadOf(
       readStoredOffer({ supplier: "amadeus", payload: AMADEUS_PAYLOAD }) ?? fail(),
     );
-    for (const supplier of [FAKE_SUPPLIER, "pkfare", "", "Amadeus"]) {
+    // OBE-160: `pkfare` has its reader now (the case above); "PKFare" in another case still has none.
+    for (const supplier of [FAKE_SUPPLIER, "PKFare", "", "Amadeus"]) {
       expect(() => offerReaderOf(supplier)).toThrow(
         `no offer reader reads the supplier ${JSON.stringify(supplier)}`,
       );
@@ -140,6 +151,7 @@ describe("the module", () => {
       ["value", "../adapters/amadeus/offer-reader"],
       ["value", "../adapters/amadeus/order-reader"],
       ["value", "../adapters/amadeus/priced-offer-reader"],
+      ["value", "../adapters/pkfare/offer-reader"],
       ["type", "../interface"],
     ]);
   });

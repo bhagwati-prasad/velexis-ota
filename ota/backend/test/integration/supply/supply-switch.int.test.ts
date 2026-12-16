@@ -331,6 +331,8 @@ async function behaviour(orderId: string) {
   );
   return {
     sources: sources.map((source) => source.supplyId),
+    // OBE-160: PKFare is registered too; alpha has no PKFare connection, so its entry follows Amadeus's (the
+    // registry's order) as `no_connection` in every state of this file (changed by design).
     notOn: notOn.map((entry) => entry.reason),
     searchStatus,
     price,
@@ -345,7 +347,7 @@ async function expectSells(orderId: string): Promise<void> {
   const now = await behaviour(orderId);
   expect(now).toMatchObject({
     sources: [await currentSupplyId(alpha.sourceId)],
-    notOn: [],
+    notOn: ["no_connection"],
     searchStatus: 201,
     price: ["served"],
     read: ["served"],
@@ -358,7 +360,7 @@ async function expectSells(orderId: string): Promise<void> {
 async function expectNoSaleButService(orderId: string, reason: string): Promise<void> {
   expect(await behaviour(orderId)).toEqual({
     sources: [],
-    notOn: [reason],
+    notOn: [reason, "no_connection"],
     searchStatus: 424,
     price: REFUSED,
     create: REFUSED,
@@ -483,7 +485,7 @@ describe("the levels of a source [OBE-146 AC1]", () => {
         await eventually(async () => {
           expect(await behaviour(orderId)).toEqual({
             sources: [],
-            notOn: ["connection_not_active"],
+            notOn: ["connection_not_active", "no_connection"],
             searchStatus: 424,
             price: REFUSED,
             create: REFUSED,
@@ -514,7 +516,7 @@ describe("the levels of a source [OBE-146 AC1]", () => {
         expect((await behaviour(orderId)).searchStatus).toBe(201);
         // The entry's lifetime is 60 s; ending it here stands for that minute.
         await redis.client.del(`conn:supply:${alpha.id}:test`);
-        expect((await behaviour(orderId)).notOn).toEqual(["connection_off"]);
+        expect((await behaviour(orderId)).notOn).toEqual(["connection_off", "no_connection"]);
       } finally {
         await setRow({ sales_enabled: true });
       }
@@ -587,7 +589,10 @@ describe("tenants, environments and the OTA role [OBE-146 AC3]", () => {
     const resolver = api.app.get(ConnectionResolver, { strict: false });
     expect(await registry.sources(beta.id, "test")).toEqual({
       sources: [],
-      notOn: [{ supplier: "amadeus", reason: "no_connection" }],
+      notOn: [
+        { supplier: "amadeus", reason: "no_connection" },
+        { supplier: "pkfare", reason: "no_connection" },
+      ],
     });
     expect((await search(beta.sk)).status).toBe(424);
     for (const need of ["sell", "serve"] as const) {

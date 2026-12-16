@@ -14,18 +14,20 @@
 // search: how each source answered it. `flight_searches.amadeus_request` and `flight_offers.amadeus_offer_id` are
 // nullable since 0007; `searchById` answers the request as stored, and `offerSummaries` needs the Amadeus offer id of
 // every offer (an offer without one is an internal error until OBE-160).
+//
+// 2026-12-16 (OBE-160): `searchById` answers `amadeus_request` as stored, `null` for a search that called no Amadeus
+// source (the criteria echo then names no request, shopping/searches.service.ts). `offerSummaries` answers an offer of
+// another supplier, which names its own reference (`supplier_offer_ref`) and no Amadeus offer id, with `amadeusOfferId`
+// `null`: it keeps its place in the facets and has no upsell link; a row that names neither is still an internal error.
+// `insertSearchSources` replaces the search's earlier rows in its transaction: the search writes the plan's sources
+// before the fan-out, and the answer's replace them (a call with no rows writes and removes nothing).
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase, type Transaction } from "@velexis/db";
 import type { SearchOutcome } from "../supply/interface";
 import type { FacetRow, ResultFilters, ResultSort, SortKeyValue, TimeWindow } from "./facets";
 import { windowsByItinerary } from "./facets";
 import type { StoredOffer } from "./offers.mapper";
-import {
-  requiredAmadeusOfferId,
-  sourceColumns,
-  type OfferInsert,
-  type SupplySourceRef,
-} from "./offers.repository";
+import { sourceColumns, upsellLinkIdOf, type OfferInsert, type SupplySourceRef } from "./offers.repository";
 
 /** The open tenant transaction of the request (`TenantTx.run`). */
 type TenantTransaction = Transaction<TenantDatabase>;
@@ -87,9 +89,9 @@ export interface ListedOffer extends StoredOffer {
   readonly lastArrivalLocal: string | null;
 }
 
-/** A facet row with the Amadeus offer id (for upsellOfferIds). */
+/** A facet row with the Amadeus offer id (for upsellOfferIds); `null` for another supplier's offer (OBE-160). */
 export interface SearchOfferSummary extends FacetRow {
-  readonly amadeusOfferId: string;
+  readonly amadeusOfferId: string | null;
 }
 
 /** How one supply source answered a search: a `flight_search_sources` row (OBE-113). */
@@ -430,7 +432,10 @@ export class SearchesRepository {
       .execute();
   }
 
-  /** Inserts how each supply source answered the search `searchId`, one `flight_search_sources` row per source. */
+  /**
+   * Inserts how each supply source answered the search `searchId`, one `flight_search_sources` row per source, in place
+   * of the search's earlier rows (OBE-160: the plan's, written before the fan-out). No records: nothing changes.
+   */
   async insertSearchSources(
     trx: TenantTransaction,
     searchId: string,
@@ -440,6 +445,7 @@ export class SearchesRepository {
     if (records.length === 0) {
       return;
     }
+    await trx.deleteFrom("flight_search_sources").where("search_id", "=", searchId).execute();
     await trx
       .insertInto("flight_search_sources")
       .values(
@@ -577,8 +583,9 @@ export class SearchesRepository {
   }
 
   /**
-   * The summary columns of every offer of a search (facets, upsell ids), without payloads. An offer without an Amadeus
-   * offer id is an internal error (offers.repository.ts `requiredAmadeusOfferId`).
+   * The summary columns of every offer of a search (facets, upsell ids), without payloads. An offer of another supplier
+   * has no Amadeus offer id (`null`, OBE-160); a row that names neither reference is an internal error
+   * (offers.repository.ts `upsellLinkIdOf`).
    */
   async offerSummaries(trx: TenantTransaction, searchId: string): Promise<SearchOfferSummary[]> {
     const rows = await trx
@@ -586,6 +593,7 @@ export class SearchesRepository {
       .select([
         "id",
         "amadeus_offer_id as amadeusOfferId",
+        "supplier_offer_ref as supplierOfferRef",
         sql<string>`selling_total::text`.as("sellingTotal"),
         "max_stops as maxStops",
         "marketing_carriers as marketingCarriers",
@@ -603,9 +611,9 @@ export class SearchesRepository {
       .where("origin", "=", "search")
       .orderBy("id")
       .execute();
-    return rows.map((row) => ({
+    return rows.map(({ supplierOfferRef, ...row }) => ({
       ...row,
-      amadeusOfferId: requiredAmadeusOfferId(row),
+      amadeusOfferId: upsellLinkIdOf({ ...row, supplierOfferRef }),
       totalDurationMinutes: row.totalDurationMinutes ?? 0,
     }));
   }

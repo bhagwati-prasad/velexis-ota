@@ -531,6 +531,9 @@ importers:
       '@velexis/amadeus-stub':
         specifier: workspace:*
         version: link:../../tools/amadeus-stub
+      '@velexis/pkfare-stub':
+        specifier: workspace:*
+        version: link:../../tools/pkfare-stub
       nodemailer:
         specifier: 10.6.3
         version: 10.6.3

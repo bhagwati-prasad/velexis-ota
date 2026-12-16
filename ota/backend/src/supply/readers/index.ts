@@ -19,6 +19,10 @@
 //
 // OBE-119 adds the priced-offer readers here, and OBE-134 the readers of booking snapshots.
 //
+// OBE-160 (the owner's word on its Files gap, wave 87): the PKFare adapter's offer reader joins the look-up of stored
+// offers under `pkfare`, so the pages of a search that PKFare answered read its offers (OBE-161, its step 2, completes
+// that reader); PKFare has no priced-offer or snapshot reader yet, so those look-ups refuse it as before.
+//
 // 2026-11-29 (OBE-119): the priced-offer readers joined. A priced offer's answer (`priced_offers.response`, or a fresh
 // pricing answer for a priced offer) is read by the priced-offer reader of the priced offer's supplier
 // (`pricedOfferReaderOf`): the row's `supplier` where the site holds the row, else the supplier that comes with the
@@ -39,6 +43,7 @@
 import { AMADEUS_OFFER_READER } from "../adapters/amadeus/offer-reader";
 import { AMADEUS_ORDER_SNAPSHOT_READER } from "../adapters/amadeus/order-reader";
 import { AMADEUS_PRICED_OFFER_READER } from "../adapters/amadeus/priced-offer-reader";
+import { PKFARE_OFFER_READER, PKFARE_SUPPLIER } from "../adapters/pkfare/offer-reader";
 import type {
   NeutralOffer,
   StoredOfferReader,
@@ -52,6 +57,7 @@ export const AMADEUS_SUPPLIER = "amadeus";
 /** Supplier → the pure reader of its stored offers. */
 const OFFER_READERS: ReadonlyMap<string, StoredOfferReader> = new Map([
   [AMADEUS_SUPPLIER, AMADEUS_OFFER_READER],
+  [PKFARE_SUPPLIER, PKFARE_OFFER_READER],
 ]);
 
 /** Supplier → the pure reader of its priced offers' answers. */

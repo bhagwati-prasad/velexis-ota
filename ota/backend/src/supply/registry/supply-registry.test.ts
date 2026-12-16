@@ -8,12 +8,17 @@
 // `PlatformCache` alone: no cache of its own and no other platform query. The expected values of OBE-112's tests that
 // change by design (ruling T): the read is `conn:supply:`, `supplier:` and `supply:src:` instead of `conn:amadeus:`,
 // and a source carries its supply id instead of `supplyId: null`; every other assertion holds as it was.
+// 2026-12-16 (OBE-160; ruling T): SupplyModule registers PKFare's adapter after Amadeus's, so the module's registered
+// list, `REGISTERED_SUPPLIERS` and the `notOn` of a tenant without a connection gain PKFare's entry by design; the
+// tests of the registry over the adapters a test gives (the harness) are unchanged.
 import { Module, type Provider } from "@nestjs/common";
 import { GLOBAL_MODULE_METADATA } from "@nestjs/common/constants";
+import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
+import { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
 import { FakeAdapter } from "../../../test/supply/fake-adapter";
-import { newId } from "../../common/ids";
+import { IdGenerator, newId } from "../../common/ids";
 import { AmadeusTools } from "../../console/amadeus-tools.guard";
 import { ConsoleModule } from "../../console/console.module";
 import { JobsModule } from "../../jobs/jobs.module";
@@ -37,12 +42,25 @@ import {
   type PlatformSupplySource,
 } from "../../tenancy/platform-read.types";
 import { TenancyModule } from "../../tenancy/tenancy.module";
+import { TenantTx } from "../../tenancy/tenant-tx";
 import { AMADEUS_CAPABILITIES, AmadeusAdapter } from "../adapters/amadeus/amadeus.adapter";
 import { AmadeusClient } from "../adapters/amadeus/amadeus.client";
 import { AmadeusModule, AmadeusWorkerModule } from "../adapters/amadeus/amadeus.module";
 import { AmadeusPriceCall } from "../adapters/amadeus/price-call";
 import { ConnectionResolver } from "../adapters/amadeus/connection-resolver";
-import { AmadeusToolsResolverWorkerModule, SupplyModule, SupplyWorkerModule } from "../supply.module";
+import { PKFARE_CAPABILITIES, PkfareAdapter } from "../adapters/pkfare/pkfare.adapter";
+import { PKFARE_FETCH, PKFARE_KEYS, PkfareClient } from "../adapters/pkfare/pkfare.client";
+import { PkfarePriceCall } from "../adapters/pkfare/price-call";
+import { pkfareKeys } from "../adapters/pkfare/providers";
+import { PkfareSearchCall } from "../adapters/pkfare/search-call";
+import { PKFARE_TARGETS, type PkfareTargets } from "../adapters/pkfare/targets";
+import { SupplierRequestsRepository } from "../supplier-requests.repository";
+import {
+  AmadeusToolsResolverWorkerModule,
+  pkfareTargets,
+  SupplyModule,
+  SupplyWorkerModule,
+} from "../supply.module";
 import { AmadeusToolCalls } from "../tools/amadeus-tool-calls";
 import {
   REGISTERED_SUPPLIERS,
@@ -51,7 +69,8 @@ import {
   UnknownSupplierError,
   type RegisteredAdapter,
 } from "./supply-registry";
-import { SupplySourceResolver } from "./supply-source-resolver";
+import { SupplierHostResolver, type TargetResolution } from "./supply-host-guard";
+import { SupplySourceResolver, type SourceResolution } from "./supply-source-resolver";
 
 /**
  * A fake of the Amadeus client, the adapter's one constructor parameter (OBE-115, OBE-120 and OBE-134: its search
@@ -595,7 +614,10 @@ describe("SupplyModule", () => {
    * SupplyModule's own providers, on a context whose platform cache and read, Amadeus client and connection resolver
    * are fakes (no PostgreSQL, Redis or Amadeus): since OBE-115, OBE-120 and OBE-134 the Amadeus adapter takes the
    * client, which AmadeusModule exports; since OBE-138 the Amadeus tools class takes the client and the resolver, which
-   * AmadeusModule exports in the API and AmadeusToolsResolverWorkerModule in the worker.
+   * AmadeusModule exports in the API and AmadeusToolsResolverWorkerModule in the worker. Since OBE-160 the PKFare
+   * client also takes what the app's global modules provide (the tenant transaction, the ids, the logger and the
+   * configuration), fakes here, and the process's KEKs, whose loader (`pkfareKeys`, which reads MASTER_KEY_DIR) a fake
+   * key provider replaces.
    */
   async function contextOfSupplyProviders(module: object = SupplyModule) {
     const providers = Reflect.getMetadata("providers", module) as Provider[];
@@ -610,6 +632,11 @@ describe("SupplyModule", () => {
         { provide: PlatformReadRepository, useValue: platform },
         { provide: AmadeusClient, useValue: fakeAmadeusClient() },
         { provide: ConnectionResolver, useValue: resolver },
+        { provide: TenantTx, useValue: {} },
+        { provide: IdGenerator, useValue: {} },
+        { provide: PinoLogger, useValue: { info: vi.fn(), warn: vi.fn() } },
+        { provide: ConfigService, useValue: { get: vi.fn(() => undefined) } },
+        { provide: PKFARE_KEYS, useValue: {} },
       ],
     })
     class SupplyProvidersModule {}
@@ -626,16 +653,135 @@ describe("SupplyModule", () => {
       // registry takes its sources from that provider, not from one of its own.
       expect(app.get(SupplySourceResolver)).toBeInstanceOf(SupplySourceResolver);
       expect((registry as unknown as { resolver: unknown }).resolver).toBe(app.get(SupplySourceResolver));
-      expect(app.get<readonly RegisteredAdapter[]>(SUPPLIER_ADAPTERS)).toEqual([app.get(AmadeusAdapter)]);
+      // Ruling T (OBE-160, by design): the PKFare adapter is registered after Amadeus's, so the registered list holds
+      // both, in the registry's order, and a tenant without a connection of either has both in `notOn`.
+      expect(app.get<readonly RegisteredAdapter[]>(SUPPLIER_ADAPTERS)).toEqual([
+        app.get(AmadeusAdapter),
+        app.get(PkfareAdapter),
+      ]);
       expect(registry.adapter("amadeus")).toBe(app.get(AmadeusAdapter));
       expect(registry.capabilities({ supplier: "amadeus" })).toBe(AMADEUS_CAPABILITIES);
       expect(await registry.sources(newId("ten"), "test")).toEqual({
         sources: [],
-        notOn: [{ supplier: "amadeus", reason: "no_connection" }],
+        notOn: [
+          { supplier: "amadeus", reason: "no_connection" },
+          { supplier: "pkfare", reason: "no_connection" },
+        ],
       });
     } finally {
       await app.close();
     }
+  });
+
+  it("[OBE-160] registers the PKFare adapter on its client of OBE-159 and the target of its calls, in both modules", async () => {
+    for (const module of [SupplyModule, SupplyWorkerModule]) {
+      const providers = Reflect.getMetadata("providers", module) as unknown[];
+      for (const provider of [
+        PkfareAdapter,
+        PkfareClient,
+        SupplierRequestsRepository,
+        SupplierHostResolver,
+        pkfareKeys,
+        pkfareTargets,
+      ]) {
+        expect(providers).toContain(provider);
+      }
+      const app = await contextOfSupplyProviders(module);
+      try {
+        const adapter = app.get(PkfareAdapter);
+        expect(app.get(SupplyRegistry).adapter("pkfare")).toBe(adapter);
+        expect(app.get(SupplyRegistry).capabilities({ supplier: "pkfare" })).toBe(PKFARE_CAPABILITIES);
+        expect(adapter.search).toBeInstanceOf(PkfareSearchCall);
+        expect(adapter.price).toBeInstanceOf(PkfarePriceCall);
+        // The client the search call takes is the context's, on the built-in fetch and the context's KEKs.
+        expect((adapter.search as unknown as { client: unknown }).client).toBe(app.get(PkfareClient));
+        expect((adapter.search as unknown as { targets: unknown }).targets).toBe(app.get(PKFARE_TARGETS));
+        expect(typeof app.get(PKFARE_FETCH)).toBe("function");
+        expect((app.get(PkfareClient) as unknown as { keys: unknown }).keys).toBe(app.get(PKFARE_KEYS));
+        // The deadline of its search: the engine's default (OBE-160's constant), the client's Shopping time-out.
+        expect(adapter.search.deadlineMs).toBe(30_000);
+      } finally {
+        await app.close();
+      }
+    }
+    // The KEKs are those of MASTER_KEY_DIR, read through the configuration, as AmadeusModule reads its own.
+    expect(pkfareKeys.provide).toBe(PKFARE_KEYS);
+    expect(pkfareKeys.inject).toEqual([ConfigService]);
+    expect(pkfareTargets.inject).toEqual([SupplySourceResolver, SupplierHostResolver]);
+  });
+
+  it("[OBE-160] binds the target of the PKFare calls to the tenant's PKFare source that sells and its guarded host", async () => {
+    const target = {
+      supplier: "pkfare",
+      environment: "test",
+      host: "http://127.0.0.1:4950",
+      from: "override",
+      supplyId: "sup_0000000000000001",
+      account: { id: "sac_1", partnerId: "partner", partnerKeyCiphertext: "c2VhbGVk" },
+    };
+    const resolve = vi.fn(
+      (_tenantId: string, _environment: string, supplier: string): Promise<SourceResolution> =>
+        Promise.resolve(
+          supplier === "pkfare"
+            ? {
+                ok: true,
+                source: {
+                  supplier,
+                  supplyId: "sup_0000000000000001",
+                  supplySourceId: "ssr_1",
+                  tenantId: "ten_1",
+                  environment: "test",
+                  connectionId: "sc_1",
+                },
+              }
+            : { ok: false, supplier, reason: "no_connection" },
+        ),
+    );
+    const hosts = {
+      target: vi.fn((): Promise<TargetResolution> => Promise.resolve({ ok: true, target } as never)),
+    };
+    const targets = pkfareTargets.useFactory(
+      { resolve } as unknown as SupplySourceResolver,
+      hosts as unknown as SupplierHostResolver,
+    ) as PkfareTargets;
+
+    expect(await targets.target({ tenantId: "ten_1", environment: "test" })).toEqual({ ok: true, target });
+    // The source that sells, then its host and account: the guard of OBE-146, never a host of its own.
+    expect(resolve).toHaveBeenCalledWith("ten_1", "test", "pkfare", "sell");
+    expect(hosts.target).toHaveBeenCalledWith({
+      supplier: "pkfare",
+      environment: "test",
+      supplySourceId: "ssr_1",
+      supplyId: "sup_0000000000000001",
+    });
+
+    // No source that sells, a source without its `ssr_` id, a host the guard refuses: no target, and why.
+    resolve.mockResolvedValueOnce({ ok: false, supplier: "pkfare", reason: "connection_off" });
+    expect(await targets.target({ tenantId: "ten_1", environment: "test" })).toEqual({
+      ok: false,
+      reason: "connection_off",
+    });
+    resolve.mockResolvedValueOnce({
+      ok: true,
+      source: {
+        supplier: "pkfare",
+        supplyId: null,
+        supplySourceId: null,
+        tenantId: "ten_1",
+        environment: "test",
+        connectionId: "sc_1",
+      },
+    });
+    expect(await targets.target({ tenantId: "ten_1", environment: "test" })).toEqual({
+      ok: false,
+      reason: "no_supply_source",
+    });
+    hosts.target.mockResolvedValueOnce({ ok: false, reason: "not_official" });
+    expect(await targets.target({ tenantId: "ten_1", environment: "test" })).toEqual({
+      ok: false,
+      reason: "not_official",
+    });
+    expect(hosts.target).toHaveBeenCalledTimes(2);
   });
 
   it("[OBE-115] imports AmadeusModule, whose client the Amadeus adapter's search call takes", async () => {
@@ -752,7 +898,8 @@ describe("SupplyModule", () => {
 
   it("[OBE-126] REGISTERED_SUPPLIERS names exactly the suppliers of the adapters SupplyModule registers", async () => {
     // The plain list the booking jobs read without the module (OBE-126) and the module's own registration agree.
-    expect(REGISTERED_SUPPLIERS).toEqual(["amadeus"]);
+    // Ruling T (OBE-160, by design): PKFare's adapter is registered after Amadeus's.
+    expect(REGISTERED_SUPPLIERS).toEqual(["amadeus", "pkfare"]);
     expect(Object.isFrozen(REGISTERED_SUPPLIERS)).toBe(true);
     const app = await contextOfSupplyProviders();
     try {

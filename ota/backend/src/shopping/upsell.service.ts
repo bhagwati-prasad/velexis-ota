@@ -50,6 +50,12 @@
 // 2026-12-02 (OBE-150): the answer is built after the transaction (a `SupplyDraft`, velexis-supply.ts), once OBE-148's
 // helper has told whether the rows' sources are Velexis's: in customer scope the upsell of a base offer of a source
 // Velexis supplies answers none of the supplier's `warnings` (its listed offers carried no `amadeus` member before).
+// 2026-12-16 (OBE-160; the owner's answer of 2026-12-16, "Refuse it"): since one search may hold the offers of two
+// sources (Amadeus's and PKFare's), step 1 refuses a set whose offers come from more than one supply source with `422
+// OFFER_COMBINATION_INVALID`, `details.reason` `different_source` and `details.offerIds`, after the same-search check and
+// before the capability is asked or any adapter called, as flights.price refuses it (OBE-120): no offer of one source
+// reaches another source's adapter. The contract's description says so (the catalogue's `OFFER_COMBINATION_INVALID` no
+// longer limits `different_source` to pricing). A PKFare base offer alone is skipped by capability (`no_upsell`).
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -579,6 +585,15 @@ export class UpsellService {
     if (inputs.some((row) => row.searchId !== base.searchId || row.currency !== base.currency)) {
       throw new AppError("OFFER_COMBINATION_INVALID", {
         message: "Only offers of the same search can be upsold together.",
+      });
+    }
+    // OBE-160 (the owner's answer of 2026-12-16): one search may hold the offers of several sources, and an upsell goes to
+    // the base offer's source alone, so a set from more than one source is refused before any adapter call, as
+    // flights.price refuses it (OBE-120), by the rows' supplier: no offer of one source reaches another source's adapter.
+    if (inputs.some((row) => row.supplier !== base.supplier)) {
+      throw new AppError("OFFER_COMBINATION_INVALID", {
+        message: "Only offers of the same supply source can be upsold together.",
+        details: { offerIds: [...ids], reason: "different_source" },
       });
     }
     // The capability of the base offer's source, never its name (OBE-121): without it the upsell is skipped.

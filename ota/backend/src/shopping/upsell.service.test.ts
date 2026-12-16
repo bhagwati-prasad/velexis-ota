@@ -10,6 +10,8 @@
 // it, the call goes through the engine, and a failing hook of Price fails the upsell closed. The test of OBE-118's guard
 // on the upsell's answer now proves that the answer is read only by the adapter of the base offer's source, which
 // the engine routes the call to (an expected answer that changes by design, the lead's ruling T).
+// 2026-12-16 (OBE-160): a set of offers from two sources is refused with `different_source` before any adapter call;
+// the harness takes the offers combined with the base offer (none by default, so the tests above are unchanged).
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import { FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
@@ -365,7 +367,8 @@ function fakeBase(
  * upsell offers are read back from them. The request is in `supply.scope` (customer by default), and OBE-148's helper
  * answers a row Velexis's when its supply id is `supply.velexisSupplyId` (none by default); the rows it was asked
  * about are recorded. The owner of the base offer's source is read through `platform`, the platform's reads (OBE-153):
- * no source is known by default (`NO_OWNERS`).
+ * no source is known by default (`NO_OWNERS`). The offers of `combined` are named in `combineWithOfferIds` and read
+ * after the base offer (OBE-160); none by default.
  */
 function upsellHarness(
   base: OfferRow,
@@ -373,6 +376,7 @@ function upsellHarness(
   bindings: readonly HookBinding[] = [],
   supply: { readonly scope?: "customer" | "console"; readonly velexisSupplyId?: string } = {},
   platform: object = NO_OWNERS,
+  combined: readonly OfferRow[] = [],
 ) {
   const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const insertUpsell = vi.fn((_trx: unknown, _row: Record<string, unknown>) => Promise.resolve());
@@ -427,7 +431,7 @@ function upsellHarness(
     } as never,
     {
       scope: () => supply.scope ?? "customer",
-      readable: () => Promise.resolve([base]),
+      readable: () => Promise.resolve([base, ...combined]),
       minorUnits: () => Promise.resolve(2),
     } as never,
     {
@@ -462,7 +466,11 @@ function upsellHarness(
     // The owner of the base offer's source (OBE-153): none known unless a test gives the platform's reads.
     platform as never,
   );
-  const upsell = () => service.upsell({ offerId: base.id });
+  const upsell = () =>
+    service.upsell({
+      offerId: base.id,
+      ...(combined.length === 0 ? {} : { body: { combineWithOfferIds: combined.map(({ id }) => id) } }),
+    });
   return { service, upsell, insertUpsell, insertOffers, reusableUpsell, logger, asked };
 }
 
@@ -651,6 +659,100 @@ describe("the upsell capability (OBE-121)", () => {
     });
     expect(fake.callsOf("upsell.send")).toEqual([]);
     expect(h.insertUpsell).not.toHaveBeenCalled();
+  });
+});
+
+describe("an upsell of offers of two supply sources (OBE-160)", () => {
+  const OTHER_ID = "off_01JA4C8Q2H6K9M3P5S8U1W4Y7B";
+
+  it("refuses a set of offers from two sources with 422 OFFER_COMBINATION_INVALID, different_source, before any adapter call [OBE-160]", async () => {
+    // The base offer's source upsells (as Amadeus does); the offer combined with it is another source's, of the same
+    // search and currency (a search holds the offers of both sources since OBE-160).
+    const upselling = fakeSource("fake-upsell-base");
+    upselling.scriptUpsell({ outcome: "priced", offers: [fakeOffer()] });
+    const other = fakeSource("fake-other-source");
+    const otherOffer = fakeOffer();
+    const combined = storedOffer(
+      other.supplier,
+      other.payloadOf(otherOffer),
+      otherOffer.supplierOfferRef,
+      OTHER_ID,
+    );
+    const base = fakeBase(upselling);
+    const h = upsellHarness(base, [upselling, other], [], {}, NO_OWNERS, [combined]);
+
+    const refused = await h.upsell().catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(AppError);
+    expect(refused).toMatchObject({
+      code: "OFFER_COMBINATION_INVALID",
+      message: "Only offers of the same supply source can be upsold together.",
+      details: { offerIds: [base.id, OTHER_ID], reason: "different_source" },
+    });
+    // No adapter is called, neither the upsell's pure step nor its call, and nothing is stored or reused.
+    expect(upselling.calls).toEqual([]);
+    expect(other.calls).toEqual([]);
+    expect(h.reusableUpsell).not.toHaveBeenCalled();
+    expect(h.insertUpsell).not.toHaveBeenCalled();
+    expect(h.insertOffers).not.toHaveBeenCalled();
+  });
+
+  it("refuses it before the capability is asked: a base offer of a source without upsell does not answer no_upsell [OBE-160]", async () => {
+    const without = fakeSource("fake-no-upsell-base");
+    without.scriptCapabilities({ upsell: false });
+    const other = fakeSource("fake-upsell-other");
+    const otherOffer = fakeOffer();
+    const combined = storedOffer(
+      other.supplier,
+      other.payloadOf(otherOffer),
+      otherOffer.supplierOfferRef,
+      OTHER_ID,
+    );
+    const h = upsellHarness(fakeBase(without), [without, other], [], {}, NO_OWNERS, [combined]);
+
+    await expect(h.upsell()).rejects.toMatchObject({
+      code: "OFFER_COMBINATION_INVALID",
+      details: { reason: "different_source" },
+    });
+    expect(without.calls).toEqual([]);
+    expect(other.calls).toEqual([]);
+    expect(h.insertUpsell).not.toHaveBeenCalled();
+  });
+
+  it("refuses offers of two searches first, as before: the same-search check comes before the source's", async () => {
+    const upselling = fakeSource("fake-upsell-search");
+    const other = fakeSource("fake-other-search");
+    const otherOffer = fakeOffer();
+    const combined = {
+      ...storedOffer(other.supplier, other.payloadOf(otherOffer), otherOffer.supplierOfferRef, OTHER_ID),
+      searchId: "srch_01JA4C8Q2H6K9M3P5S8U1W4Y7B",
+    };
+    const h = upsellHarness(fakeBase(upselling), [upselling, other], [], {}, NO_OWNERS, [combined]);
+
+    await expect(h.upsell()).rejects.toMatchObject({
+      code: "OFFER_COMBINATION_INVALID",
+      message: "Only offers of the same search can be upsold together.",
+    });
+    expect(upselling.calls).toEqual([]);
+  });
+
+  it("upsells a set of one source's offers as before", async () => {
+    const upselling = fakeSource("fake-upsell-same");
+    upselling.scriptUpsell({ outcome: "priced", offers: [fakeOffer()] });
+    const otherOffer = fakeOffer();
+    const combined = storedOffer(
+      upselling.supplier,
+      upselling.payloadOf(otherOffer),
+      otherOffer.supplierOfferRef,
+      OTHER_ID,
+    );
+    const h = upsellHarness(fakeBase(upselling), [upselling], [], {}, NO_OWNERS, [combined]);
+
+    const result = await h.upsell();
+
+    expect(result.offers).toHaveLength(1);
+    const [prepared] = upselling.callsOf("upsell.prepare");
+    expect(prepared?.query.offers.map(({ id }) => id)).toEqual([BASE_ID, OTHER_ID]);
   });
 });
 

@@ -49,6 +49,21 @@
 // pre-action point, with no adapter call, and the search stores its `flight_search_sources` row `skipped` with the
 // engine's reason `ticketing_policy` (supply/engine/ticketing-policy.ts). A search whose every source is left out answers
 // as a search without a source does (`SUPPLIER_NOT_CONFIGURED`, searchFailureOf).
+//
+// 2026-12-16 (OBE-160; multi-supplier plan §4.1, plan key BM6-03; the lead's ruling S12 and its block's notes): the
+// engine's second source is PKFare's (src/supply/adapters/pkfare/), whose offers are stored like any source's, under
+// their source, with their reference in `supplier_offer_ref` and no `amadeus_offer_id` (an Amadeus offer keeps its id
+// there, as before). The search row's `amadeus_request` holds the Amadeus source's prepared request only
+// (`storedRequestOf`): none for a search that called other sources but not Amadeus's, whose criteria echo then names no
+// supplier request (`searchCriteriaOf` without one, OBE-150's form), in both scopes. `run` writes the plan's sources
+// before the fan-out, in the transaction that inserts the pending search (`plannedRecords`: a source its `prepare`
+// skipped `skipped` with its reason, every other `failed` until its answer); `complete` and `fail` replace them with
+// the answer's, so a pending search, or one that failed in the engine before an answer, tells which sources took part
+// (OBE-150's echo, the block's note of 2026-12-03). The upsell links of a page (`offerIdsOf`) name Amadeus offers only:
+// another supplier's offer has none and is left out. The merge's limit stays out of the single-flight key: PKFare's
+// prepared request carries it, as Amadeus's carries `max` (the block's note of 2026-11-30, point (1)). The two points of
+// the note of 2026-12-10 stay as they are: the key gains no ticketing policy, and a search that a hook or the settings
+// resolver closes answers `failed` for every source, `fail`'s rows replacing the plan's.
 import { createHash } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
@@ -118,7 +133,7 @@ import {
   type TicketingPolicy,
 } from "../supply/engine";
 import type { SearchQuery, SearchRequestProblem, SupplyCallContext } from "../supply/interface";
-import { readStoredOffer } from "../supply/readers";
+import { AMADEUS_SUPPLIER, readStoredOffer } from "../supply/readers";
 import { sourceOwnersOf, withContentType } from "../supply/registry/content-type";
 import type { SupplySource } from "../supply/registry/supply-registry";
 import type { SupplySourceRef } from "./offers.repository";
@@ -415,7 +430,7 @@ export class SearchesService {
       request: criteriaRequestOf(body),
       query,
       plan,
-      storedRequest: plan.preparations.find(isPrepared)?.request ?? null,
+      storedRequest: storedRequestOf(plan),
       currency,
       minorUnits,
       offerTtlMinutes: settings.offerTtlMinutes,
@@ -497,8 +512,8 @@ export class SearchesService {
     const createdAt = this.clock.now();
     const summary = searchSummaryOf(prepared.request);
     const [outbound, inbound] = summary.legs;
-    await this.tx.run((trx) =>
-      this.repository.insertSearch(trx, {
+    await this.tx.run(async (trx) => {
+      await this.repository.insertSearch(trx, {
         id: searchId,
         environment: tenant.environment,
         kind: "offers",
@@ -520,8 +535,11 @@ export class SearchesService {
         expires_at: addMinutes(createdAt, prepared.offerTtlMinutes),
         created_at: createdAt,
         updated_at: createdAt,
-      }),
-    );
+      });
+      // OBE-160: the plan's sources before the fan-out, so a pending search tells which sources take part (OBE-150's
+      // echo); `complete` and `fail` replace them with the answer's.
+      await this.repository.insertSearchSources(trx, searchId, this.plannedRecords(prepared.plan), createdAt);
+    });
     const context: SupplyCallContext = {
       tenantId: tenant.tenantId,
       environment: tenant.environment,
@@ -594,6 +612,21 @@ export class SearchesService {
       })
       .catch((failure: unknown) => this.logger.error({ err: failure, searchId }, "search.fail_not_recorded"));
     this.logger.warn({ searchId, errorCode: code, durationMs }, event);
+  }
+
+  /**
+   * One `flight_search_sources` row per source of the plan before the fan-out (OBE-160): a source its `prepare` skipped
+   * `skipped` with its reason, every other one `failed` with no offers and no duration until its answer replaces it.
+   */
+  private plannedRecords(plan: Extract<SearchPlan, { kind: "planned" }>): SearchSourceRecord[] {
+    return plan.sources.map(({ source, preparation }) => ({
+      id: this.ids.newId("fss"),
+      source: sourceRefOf(source),
+      outcome: preparation.kind === "skipped" ? "skipped" : "failed",
+      skipReason: preparation.kind === "skipped" ? preparation.reason : null,
+      ...NO_OFFERS,
+      durationMs: null,
+    }));
   }
 
   /** One `flight_search_sources` row per source of the answer, with the offers the search stored of each (`kept`). */
@@ -788,7 +821,9 @@ export class SearchesService {
             environment: tenant.environment,
             origin: "search",
             search_id: searchId,
-            amadeus_offer_id: row.parsed.supplierOfferRef,
+            // OBE-160: an Amadeus offer's reference is its Amadeus offer id; another supplier's is `supplier_offer_ref`
+            // (tenant migration 0007's CHECK keeps `amadeus_offer_id` on Amadeus rows only).
+            ...offerRefColumns(source, row.parsed.supplierOfferRef),
             source: row.parsed.source,
             position: row.position,
             payload: JSON.stringify(row.payload),
@@ -1052,10 +1087,17 @@ export class SearchesService {
     };
   }
 
-  /** Amadeus offer id → `off_…` of the search, for a page whose rows name upsell offers. */
+  /**
+   * Amadeus offer id → `off_…` of the search, for a page whose rows name upsell offers; an offer without an Amadeus offer
+   * id (another supplier's, OBE-160) has no upsell link and is left out.
+   */
   private async offerIdsOf(trx: TenantTransaction, search: SearchRow): Promise<ReadonlyMap<string, string>> {
     const summaries = await this.repository.offerSummaries(trx, search.id);
-    return new Map(summaries.map((summary) => [summary.amadeusOfferId, summary.id]));
+    return new Map(
+      summaries.flatMap((summary) =>
+        summary.amadeusOfferId === null ? [] : [[summary.amadeusOfferId, summary.id] as const],
+      ),
+    );
   }
 
   /**
@@ -1122,7 +1164,11 @@ export class SearchesService {
           status,
           mode: request.mode,
           customerId: row.customerId,
-          criteria: searchCriteriaOf(request, velexis ? undefined : amadeusRequestOf(row)),
+          // OBE-160: a search that sent no Amadeus request (its row holds none) takes the same branch.
+          criteria: searchCriteriaOf(
+            request,
+            velexis || row.amadeusRequest === null ? undefined : amadeusRequestOf(row),
+          ),
           summary,
           currency,
           resultCount: completed ? row.resultCount : 0,
@@ -1314,7 +1360,10 @@ interface PreparedSearch {
   readonly query: SearchQuery;
   /** The engine's plan: what each source prepared. */
   readonly plan: Extract<SearchPlan, { kind: "planned" }>;
-  /** The request the search row stores (`flight_searches.amadeus_request`): the first prepared, or `null`. */
+  /**
+   * The request the search row stores (`flight_searches.amadeus_request`): the Amadeus source's prepared request, or
+   * `null` (OBE-160, `storedRequestOf`).
+   */
   readonly storedRequest: unknown;
   readonly currency: string;
   readonly minorUnits: number;
@@ -1408,6 +1457,38 @@ export function mergeLimitOf(query: SearchQuery): number {
   return Math.min(asked ?? bound, bound);
 }
 
+/**
+ * The request a search row stores in `flight_searches.amadeus_request` (OBE-160; point (3) (i) of its block's note of
+ * 2026-12-16, as the check of that day refined it): the preparation of the plan's source whose supplier is Amadeus, the
+ * column's own supplier; none when the plan calls other sources but not Amadeus's (a search that called no Amadeus source
+ * has no Amadeus request); and when no source is on, Amadeus's preparation as before, the plan's first (`prepareSearch`
+ * lists the sources that are on, then the others in the registry's order, Amadeus's first).
+ */
+function storedRequestOf(plan: Extract<SearchPlan, { kind: "planned" }>): unknown {
+  const amadeus = plan.sources.find(({ source }) => source.supplier === AMADEUS_SUPPLIER);
+  if (amadeus !== undefined) {
+    return isPrepared(amadeus.preparation) ? amadeus.preparation.request : null;
+  }
+  if (plan.sources.length > 0) {
+    return null;
+  }
+  const [first] = plan.preparations;
+  return first !== undefined && isPrepared(first) ? first.request : null;
+}
+
+/**
+ * The reference columns of a stored offer of `source` (OBE-160): an Amadeus offer's in `amadeus_offer_id`, another
+ * supplier's (PKFare's `solutionId`, kept whole: PKF-022) in `supplier_offer_ref`.
+ */
+function offerRefColumns(
+  source: SupplySource,
+  ref: string,
+): { amadeus_offer_id: string | null; supplier_offer_ref: string | null } {
+  return source.supplier === AMADEUS_SUPPLIER
+    ? { amadeus_offer_id: ref, supplier_offer_ref: null }
+    : { amadeus_offer_id: null, supplier_offer_ref: ref };
+}
+
 /** The source a stored row names (OBE-113): its supplier and supply id. */
 function sourceRefOf(source: SupplySource): SupplySourceRef {
   return { supplier: source.supplier, supplyId: source.supplyId };
@@ -1455,9 +1536,10 @@ function addMinutes(at: Date, minutes: number): Date {
 }
 
 /**
- * The Amadeus request of a search, which the criteria echo reads (`searchCriteriaOf`). Every search of this release
- * sent one; `flight_searches.amadeus_request` is nullable since tenant migration 0007 (OBE-113), and a search without
- * one is an internal error until OBE-160 answers it.
+ * The Amadeus request of a search, which the criteria echo reads (`searchCriteriaOf`). `flight_searches.amadeus_request`
+ * is nullable since tenant migration 0007 (OBE-113); since OBE-160 a search that called no Amadeus source stores none,
+ * and the echo asks this only of a row that holds one (`searchResponse`), so a row without one is still an internal
+ * error here.
  */
 export function amadeusRequestOf(row: Pick<SearchRow, "id" | "amadeusRequest">): AmadeusSearchRequest {
   if (row.amadeusRequest === null || row.amadeusRequest === undefined) {

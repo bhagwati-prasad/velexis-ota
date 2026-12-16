@@ -5,10 +5,17 @@
 // the mapper no longer exports `parseOffer`, so the test offers are read with the adapter's own reader. 2026-11-29
 // (OBE-115): `buildAmadeusSearch` became the Amadeus adapter's `prepare` step, and its tests moved unchanged to the
 // adapter's search-request.test.ts; the search defaults, the trip summary and the criteria echo stay here.
+// 2026-12-16 (OBE-160): the criteria echo of a search that sent no Amadeus request, and a stored PKFare offer read by
+// the look-up of src/supply/readers/ (the PKFare reader) into the API's FlightOffer; the stored payload is built from the
+// recorded Shopping answer of X-057's set by the PKFare adapter's copy (unit tests may import an adapter, X-060).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { FAKE_SUPPLIER } from "../../test/supply/fake-adapter";
+import { APP_DIR } from "../config";
 import { Money, type MoneyValue } from "../pricing/pricing.types";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
+import { shoppingIndexOf, storedSolutionOf } from "../supply/adapters/pkfare/offer-reader";
 import { buildAmadeusSearch } from "../supply/adapters/amadeus/search-request";
 import type { components } from "@velexis/api-types";
 import {
@@ -722,6 +729,23 @@ describe("search requests", () => {
       amadeusBody: expect.objectContaining({ originDestinations: expect.any(Array) }),
     });
   });
+
+  it("echoes no supplier request for a search that sent no Amadeus request, in both modes: the operation mirrors the mode [OBE-160]", () => {
+    // A search that called PKFare alone stores no Amadeus request (`flight_searches.amadeus_request` is null), and
+    // searches.service.ts passes none to the echo, as for a search a Velexis source took part in (OBE-150's branch).
+    for (const [request, operation] of [
+      [SIMPLE, "getFlightOffers"],
+      [ADVANCED, "searchFlightOffers"],
+    ] as const) {
+      expect(searchCriteriaOf(request, undefined)).toEqual({
+        mode: request.mode,
+        request: criteriaRequestOf(request),
+        amadeusOperationId: operation,
+        amadeusQuery: null,
+        amadeusBody: null,
+      });
+    }
+  });
 });
 
 describe("toFlightOffer supply members [OBE-148 AC1, AC2]", () => {
@@ -884,5 +908,60 @@ describe("the offer's content type (OBE-153)", () => {
       "customer",
     );
     expect(request).toMatchObject({ body: { sources: ["NDC"] } });
+  });
+});
+
+describe("a search without an Amadeus request and a PKFare offer (OBE-160)", () => {
+  /** The first solution of the recorded main Shopping answer, as the PKFare adapter stores it. */
+  function pkfarePayload(): Record<string, unknown> {
+    const file = join(APP_DIR, "..", "..", "tools", "pkfare-stub", "fixtures", "shopping", "success.json");
+    const data = (JSON.parse(readFileSync(file, "utf8")) as { body: { data: Record<string, unknown> } }).body
+      .data;
+    const payload = storedSolutionOf((data["solutions"] as unknown[])[0], shoppingIndexOf(data));
+    if (payload === undefined) {
+      throw new Error("the recorded solution cannot be stored");
+    }
+    return payload;
+  }
+
+  it("reads a stored PKFare offer through the PKFare reader, with no supplier payload in either scope [OBE-160]", () => {
+    const SUPPLY_ID = "sup_0123456789ABCDEF";
+    const VELEXIS: VelexisSupply = Object.freeze({
+      isVelexis: (row: SupplyRow) => row.supplyId === SUPPLY_ID,
+    });
+    const payload = pkfarePayload();
+    const row: StoredOffer = {
+      ...STORED,
+      supplier: "pkfare",
+      supplyId: SUPPLY_ID,
+      source: "OTHER",
+      payload,
+      currency: "USD",
+      netTotal: "72.87",
+      markupAmount: "7.29",
+      sellingTotal: "80.16",
+    };
+    for (const scope of ["customer", "console"] as const) {
+      const offer = toFlightOffer(row, context({ scope, supply: VELEXIS, highlights: null }));
+      expect(offer).toBeDefined();
+      expect(offer).not.toHaveProperty("amadeus");
+      expect(offer).toMatchObject({
+        id: STORED.id,
+        source: "OTHER",
+        supplyId: SUPPLY_ID,
+        validatingAirlineCodes: ["AK"],
+        lastTicketingDate: null,
+        upsellOfferIds: [],
+        price: { currency: "USD", total: { amount: "80.16", currency: "USD" } },
+      });
+      expect(offer?.itineraries).toHaveLength(1);
+      expect(offer?.itineraries[0]?.segments[0]).toMatchObject({ carrierCode: "AK", id: "1" });
+      expect(
+        offer?.travelerPricings?.map(({ travelerId, travelerType }) => [travelerId, travelerType]),
+      ).toEqual([["1", "ADULT"]]);
+      expect(offer?.summary).toMatchObject({ refundable: null, changeable: null, validatingCarrier: "AK" });
+      // Customer scope gets selling amounts only; console scope the net price too.
+      expect(offer?.netPrice === undefined).toBe(scope === "customer");
+    }
   });
 });

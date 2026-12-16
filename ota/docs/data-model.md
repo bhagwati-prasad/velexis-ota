@@ -205,6 +205,19 @@ erDiagram
 | `OffersRepository.searchOfferIds` (`upsellFlightOfferIds`) | `flight_offers.amadeus_offer_id` | internal error |
 | `OffersRepository.reusableUpsell` | `offer_upsells.amadeus_request` | never matches (`NULL = …` is not true): the upsell is called again |
 
+2026-12-16 (OBE-160, its step 6; the lead's ruling S12 and the owner's answers of 2026-12-16 on its Files): the readers serve a search or an offer without the column, PKFare's being the first. A PKFare offer is stored with its reference (`solutionId`, whole) in `supplier_offer_ref` and no `amadeus_offer_id`; an Amadeus offer keeps its id in `amadeus_offer_id` as before. A search that called no Amadeus source stores no `amadeus_request`: the column holds the Amadeus source's prepared request only. The treatment of each reader since then:
+
+| Reader | Column | Without it, since OBE-160 |
+|---|---|---|
+| `SearchesRepository.searchById` | `flight_searches.amadeus_request` | answers it as stored (`null`) |
+| `SearchesService.searchResponse` (the criteria echo) | `flight_searches.amadeus_request` | the echo without a supplier request (`searchCriteriaOf`: `amadeusQuery` and `amadeusBody` `null`, `amadeusOperationId` mirroring `mode`), as for a search a Velexis source took part in (OBE-150); `amadeusRequestOf` is asked only of a row that holds one |
+| `SearchesRepository.offerSummaries` (facets, `upsellOfferIds`) | `flight_offers.amadeus_offer_id` | the offer keeps its place in the facets with `amadeusOfferId` `null`, and has no upsell link (`upsellLinkIdOf`); a row that names neither reference is still an internal error |
+| `OffersRepository` `OFFER_COLUMNS` (`offersByIds`, `upsellOffers`) | `flight_offers.amadeus_offer_id` | the row's `amadeusOfferId` holds `supplier_offer_ref` (`requiredOfferRef`), the reference flights.price and flights.upsell send; a row that names neither is still an internal error |
+| `OffersRepository.searchOfferIds` (`upsellFlightOfferIds`) | `flight_offers.amadeus_offer_id` | left out: it has no upsell link (`upsellLinkIdOf`); a row that names neither is still an internal error |
+| `OffersRepository.reusableUpsell` | `offer_upsells.amadeus_request` | unchanged: never matches; a PKFare base offer's upsell is skipped by capability and stored without a request |
+
+The search writes its sources' `flight_search_sources` rows before the fan-out too (OBE-160; the block's note of 2026-12-03): one per source of the plan, in the transaction that inserts the pending search, `skipped` with its reason for a source its `prepare` skipped and `failed` with no offers and no duration for every other, which the answer's rows replace (`SearchesRepository.insertSearchSources` deletes the search's earlier rows in its transaction). A pending search, or one that failed in the engine before an answer, so tells which sources take part. No migration: the outcome's CHECK holds the five outcomes, and `duration_ms` is nullable.
+
 ### 3.11 The delta of `0008`: the actor `platform_staff` of `staff_actions`
 
 Tenant migration `0008_allow_platform_staff_actor.sql` (OBE-196, phase `expand`; [PADR-0021](../../platform/docs/adr/0021-reconciliation-role-ledger-and-cases.md) items 2, 4 and 5). The number follows OBE-113's `0007`; `0006` is reserved for OBE-105, and the runner orders the files by number and needs no unbroken sequence. No table and no column: two CHECKs of `staff_actions` are replaced, each added `NOT VALID`, the old one dropped and the new one validated in the schema's one transaction ([conventions §9](../../docs/mvp/conventions.md#9-database-migrations)).

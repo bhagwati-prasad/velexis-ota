@@ -19,6 +19,16 @@
 // older id after a rotation, which still names its source (`supplySourceOfId`). A row stored without one (an offer
 // before OBE-146, a priced offer before OBE-147) gives a row without one, which the batched job of
 // supply/backfill/supply-id-backfill.ts fills. Nothing is guessed: rows that name two supply ids give none.
+//
+// 2026-12-16 (OBE-160; step 6 and the owner's answers of 2026-12-16 on its Files): the readers serve the offers of
+// another supplier, PKFare's, which name their offer by `supplier_offer_ref` (kept whole: PKF-022) and have no Amadeus
+// offer id. A row read by id or as an upsold offer (`OFFER_COLUMNS`) answers its supplier offer reference in
+// `amadeusOfferId`, the name its callers already read it by (`supplierOfferRef` of flights.price's and flights.upsell's
+// offers): the Amadeus offer id of an Amadeus row, else `supplier_offer_ref` (`requiredOfferRef`). The map of Amadeus
+// offer ids to the upsell links of a search's offers (`searchOfferIds`) leaves out an offer without an Amadeus offer id
+// that names its own reference: it has no upsell link. A row that names neither is still an internal error, with the
+// message of before. flights.upsell refuses a set of offers of more than one source before any adapter call
+// (upsell.service.ts), as flights.price does.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase } from "@velexis/db";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
@@ -66,7 +76,7 @@ export type OfferInsert = Omit<Insertable<TenantDatabase["flight_offers"]>, "sup
 
 /**
  * The Amadeus offer id of a stored offer that a reader of Amadeus offers needs. A CHECK keeps it on every Amadeus row,
- * so a row without it is another supplier's, which these readers do not serve yet (OBE-160): an internal error.
+ * so a row without it is another supplier's: an internal error where an Amadeus offer id is required.
  */
 export function requiredAmadeusOfferId(row: {
   readonly id: string;
@@ -78,11 +88,35 @@ export function requiredAmadeusOfferId(row: {
   return row.amadeusOfferId;
 }
 
-/** A row read with `amadeus_offer_id`, with the id required (`requiredAmadeusOfferId`). */
-function withAmadeusOfferId<Row extends { readonly id: string; readonly amadeusOfferId: string | null }>(
-  row: Row,
-): Row & { readonly amadeusOfferId: string } {
-  return { ...row, amadeusOfferId: requiredAmadeusOfferId(row) };
+/** A stored offer's two reference columns (OBE-160): the Amadeus offer id, and another supplier's own reference. */
+interface OfferRefColumns {
+  readonly id: string;
+  readonly amadeusOfferId: string | null;
+  readonly supplierOfferRef: string | null;
+}
+
+/**
+ * A stored offer's supplier offer reference (OBE-160; see the file header): its Amadeus offer id, else its
+ * `supplier_offer_ref`; a row that names neither is an internal error (`requiredAmadeusOfferId`'s message).
+ */
+export function requiredOfferRef(row: OfferRefColumns): string {
+  return row.amadeusOfferId ?? row.supplierOfferRef ?? requiredAmadeusOfferId(row);
+}
+
+/**
+ * The Amadeus offer id of a stored offer for its upsell links (OBE-160): the id of an Amadeus row, `null` for another
+ * supplier's row that names its own reference, which has no upsell link; a row that names neither is an internal error.
+ */
+export function upsellLinkIdOf(row: OfferRefColumns): string | null {
+  if (row.amadeusOfferId === null && row.supplierOfferRef !== null) {
+    return null;
+  }
+  return requiredAmadeusOfferId(row);
+}
+
+/** A row read with its reference columns, with its supplier offer reference in `amadeusOfferId` (`requiredOfferRef`). */
+function withOfferRef<Row extends OfferRefColumns>(row: Row): Row & { readonly amadeusOfferId: string } {
+  return { ...row, amadeusOfferId: requiredOfferRef(row) };
 }
 
 /** A `flight_offers` row with what its answers need of its search and upsell. */
@@ -92,6 +126,10 @@ export interface OfferRow extends StoredOffer {
   readonly supplyId: string | null;
   /** `search` or `upsell` (`raw` console offers have no search and are never read here). */
   readonly origin: string;
+  /**
+   * The offer's supplier offer reference: the Amadeus offer id of an Amadeus row, `supplier_offer_ref` of another
+   * supplier's (OBE-160, `requiredOfferRef`), under the name its callers read it by.
+   */
   readonly amadeusOfferId: string;
   /** Rank in the supplier answer. */
   readonly position: number | null;
@@ -129,6 +167,7 @@ const OFFER_COLUMNS = [
   "o.environment as environment",
   "o.origin as origin",
   "o.amadeus_offer_id as amadeusOfferId",
+  "o.supplier_offer_ref as supplierOfferRef",
   "o.position as position",
   "o.upsell_id as upsellId",
   "u.base_offer_id as baseOfferId",
@@ -160,7 +199,7 @@ export class OffersRepository {
     const rows = await this.offers(trx)
       .where("o.id", "in", [...ids])
       .execute();
-    return rows.map(withAmadeusOfferId);
+    return rows.map(withOfferRef);
   }
 
   /** The upsold offers of an upsell, in the order of the Amadeus answer. */
@@ -171,21 +210,27 @@ export class OffersRepository {
       .orderBy("o.position")
       .orderBy("o.id")
       .execute();
-    return rows.map(withAmadeusOfferId);
+    return rows.map(withOfferRef);
   }
 
   /**
-   * Amadeus offer id → `off_…` of the offers a search returned (an offer's `upsellFlightOfferIds`); an offer without
-   * an Amadeus offer id is an internal error (`requiredAmadeusOfferId`).
+   * Amadeus offer id → `off_…` of the offers a search returned (an offer's `upsellFlightOfferIds`). Since OBE-160 an
+   * offer of another supplier, which names its own reference and no Amadeus offer id, is left out (`upsellLinkIdOf`); a
+   * row that names neither is an internal error.
    */
   async searchOfferIds(trx: TenantTransaction, searchId: string): Promise<Map<string, string>> {
     const rows = await trx
       .selectFrom("flight_offers")
-      .select(["id", "amadeus_offer_id as amadeusOfferId"])
+      .select(["id", "amadeus_offer_id as amadeusOfferId", "supplier_offer_ref as supplierOfferRef"])
       .where("search_id", "=", searchId)
       .where("origin", "=", "search")
       .execute();
-    return new Map(rows.map((row) => [requiredAmadeusOfferId(row), row.id]));
+    return new Map(
+      rows.flatMap((row) => {
+        const amadeusOfferId = upsellLinkIdOf(row);
+        return amadeusOfferId === null ? [] : [[amadeusOfferId, row.id] as const];
+      }),
+    );
   }
 
   /** `storefront_settings.features` (the upsell switch); `undefined` without a settings row. */

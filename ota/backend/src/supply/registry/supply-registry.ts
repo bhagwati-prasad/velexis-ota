@@ -47,11 +47,18 @@
 // the adapters that SupplyModule registers. Proposed (lead), made after the owner's go for wave 74 and named in the
 // wave's report, where the owner may change it: the export's name and form. 2026-11-29: accepted with the owner's go
 // for wave 75 ("keep the proposals").
+//
+// 2026-12-16 (OBE-160): the second adapter is registered, PKFare's (src/supply/adapters/pkfare/), after Amadeus's, and
+// `REGISTERED_SUPPLIERS` names both. Every tenant now has a source of each in `sources`: a tenant without a PKFare
+// connection gets `{ supplier: "pkfare", reason: "no_connection" }` in `notOn`, after Amadeus's entry (the resolver
+// reads every registered supplier, in this order). Nothing else changes here: no override for tests is added (the spies
+// of OBE-175 and OBE-176 on `adapter` stay, the block's note of 2026-12-01, point (3)).
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { PlatformCache } from "../../tenancy/platform-cache";
 import { PlatformReadRepository } from "../../tenancy/platform-read.repository";
 import type { TenantEnvironment } from "../../tenancy/tenant-context";
 import { AMADEUS_SUPPLIER } from "../adapters/amadeus/amadeus.adapter";
+import { PKFARE_SUPPLIER } from "../adapters/pkfare/supplier";
 import type { SupplierAdapter, SupplierCapabilities } from "../interface";
 import { SupplySourceResolver, type SourceRefusal } from "./supply-source-resolver";
 
@@ -59,10 +66,10 @@ import { SupplySourceResolver, type SourceRefusal } from "./supply-source-resolv
 export const SUPPLIER_ADAPTERS = "SUPPLIER_ADAPTERS";
 
 /**
- * The suppliers whose adapter supply.module.ts registers under `SUPPLIER_ADAPTERS`, as plain data: today Amadeus alone
- * (see the file header).
+ * The suppliers whose adapter supply.module.ts registers under `SUPPLIER_ADAPTERS`, as plain data, in the registry's
+ * order: Amadeus, and since OBE-160 PKFare (see the file header).
  */
-export const REGISTERED_SUPPLIERS: readonly string[] = Object.freeze([AMADEUS_SUPPLIER]);
+export const REGISTERED_SUPPLIERS: readonly string[] = Object.freeze([AMADEUS_SUPPLIER, PKFARE_SUPPLIER]);
 
 /**
  * What the registry holds of an adapter: the supplier it serves and its capability declaration. The readers and the

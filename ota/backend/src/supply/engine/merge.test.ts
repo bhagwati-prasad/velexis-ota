@@ -1007,6 +1007,7 @@ describe("SearchesService stores no losing duplicate [OBE-117 AC2]", () => {
     b.scriptSearch({ outcome: "ok", offers: [like("b", 1, "390.00")] });
     const answer = searched(await engine.search(fakeCallContext(), QUERY, undefined, 10));
     const inserted: Array<{ source: unknown; refs: string[] }> = [];
+    const amadeusIds: Array<string | null> = [];
     const records: unknown[] = [];
     let next = 0;
     const searches = new SearchesService(
@@ -1019,8 +1020,16 @@ describe("SearchesService stores no losing duplicate [OBE-117 AC2]", () => {
         airlines: () => Promise.resolve([]),
         aircraft: () => Promise.resolve([]),
         currencies: () => Promise.resolve([]),
-        insertOffers: (_trx: unknown, sourceRef: unknown, rows: Array<{ amadeus_offer_id: string }>) => {
-          inserted.push({ source: sourceRef, refs: rows.map((row) => row.amadeus_offer_id) });
+        // By design since OBE-160 (the owner's answer of 2026-12-16): an offer of a source other than Amadeus
+        // stores its reference in `supplier_offer_ref` and no `amadeus_offer_id` (tenant migration 0007's column
+        // comments): the fake sources' references are read from there, and their Amadeus column must stay empty.
+        insertOffers: (
+          _trx: unknown,
+          sourceRef: unknown,
+          rows: Array<{ amadeus_offer_id: string | null; supplier_offer_ref: string | null }>,
+        ) => {
+          inserted.push({ source: sourceRef, refs: rows.map((row) => row.supplier_offer_ref ?? "") });
+          amadeusIds.push(...rows.map((row) => row.amadeus_offer_id));
           return Promise.resolve();
         },
         insertSearchSources: (_trx: unknown, _searchId: string, given: unknown[]) => {
@@ -1050,6 +1059,7 @@ describe("SearchesService stores no losing duplicate [OBE-117 AC2]", () => {
       answer,
     );
     expect(inserted.flatMap(({ refs: stored }) => stored)).toEqual(["a-2", "b-1"]);
+    expect(amadeusIds).toEqual([null, null]);
     expect(records).toMatchObject([
       { outcome: "ok", offersReceived: 2, offersKept: 1, offersDropped: 1 },
       { outcome: "ok", offersReceived: 1, offersKept: 1, offersDropped: 0 },

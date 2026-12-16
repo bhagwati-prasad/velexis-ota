@@ -834,7 +834,11 @@ async function setStop(key: Key, sourceId: string, stopped: boolean): Promise<vo
   const registry = api.app.get(SupplyRegistry, { strict: false });
   await vi.waitFor(async () => {
     const { notOn } = await registry.sources(tenants[key], "test");
-    expect(notOn).toEqual(stopped ? [{ supplier: "amadeus", reason: "source_stopped" }] : []);
+    // OBE-160: PKFare is registered too, and the tenant has no PKFare connection (changed by design).
+    expect(notOn).toEqual([
+      ...(stopped ? [{ supplier: "amadeus", reason: "source_stopped" }] : []),
+      { supplier: "pkfare", reason: "no_connection" },
+    ]);
   }, INVALIDATION_WAIT);
 }
 

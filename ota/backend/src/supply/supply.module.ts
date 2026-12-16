@@ -87,28 +87,96 @@
 // src/supply/adapters/. Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the
 // owner may change it: the loader `amadeusPingCommand` in this file.
 // 2026-12-13: accepted with the owner's go for wave 85.
+//
+// 2026-12-16 (OBE-160; its block's notes of 2026-12-03 after OBE-159 and point (3) (f) of the go note of 2026-12-16):
+// both modules register the PKFare adapter (src/supply/adapters/pkfare/pkfare.adapter.ts) after Amadeus's
+// (`SUPPLIER_ADAPTERS`, the registry's order, the merged list's and that of `searchFailureOf`), and provide what it
+// calls with: `PkfareClient` (OBE-159) on the built-in `fetch` (`PKFARE_FETCH`) and the process's KEKs (`PKFARE_KEYS`,
+// as `AmadeusModule` loads its own), both provided from the adapter's folder (adapters/pkfare/providers.ts: only the
+// adapters make HTTP calls, X-060's rule 3), and the call log (`SupplierRequestsRepository`, which `AmadeusModule` provides but does
+// not export); `SupplierHostResolver` (src/supply/registry/supply-host-guard.ts, which no module provided before); and
+// the target of the adapter's calls (`PKFARE_TARGETS`, src/supply/adapters/pkfare/targets.ts), bound here to the
+// tenant's PKFare source that sells (`SupplySourceResolver.resolve`, which gives the source's `ssr_` id that the
+// registry's `SupplySource` drops) and that source's guarded host and Velexis account (`SupplierHostResolver.target`),
+// since X-060's rule 2 keeps the adapter's folder from the registry. The exports stay the registry and the Amadeus tools
+// class. The worker reads no PKFare override (`PKFARE_BASE_URL_*` are the API's variables), and no job calls PKFare yet.
+// Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
+// the provider's name `pkfareTargets` and both modules providing these providers.
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";
 import { AmadeusModule, AmadeusWorkerModule } from "./adapters/amadeus/amadeus.module";
 import { ConnectionResolver } from "./adapters/amadeus/connection-resolver";
+import { PkfareAdapter } from "./adapters/pkfare/pkfare.adapter";
+import { PkfareClient } from "./adapters/pkfare/pkfare.client";
+import { pkfareFetch, pkfareKeys } from "./adapters/pkfare/providers";
+import { PKFARE_SUPPLIER } from "./adapters/pkfare/supplier";
+import { PKFARE_TARGETS, type PkfareTargetInput, type PkfareTargets } from "./adapters/pkfare/targets";
+import { SupplierHostResolver } from "./registry/supply-host-guard";
 import { SUPPLIER_ADAPTERS, SupplyRegistry, type RegisteredAdapter } from "./registry/supply-registry";
 import { SupplySourceResolver } from "./registry/supply-source-resolver";
+import { SupplierRequestsRepository } from "./supplier-requests.repository";
 import { AmadeusToolCalls } from "./tools/amadeus-tool-calls";
 import type * as AmadeusPingCommand from "./adapters/amadeus/amadeus-ping.command";
 
-/** The registered adapters, one per supplier. */
+/** The registered adapters, one per supplier, in the registry's order: Amadeus, then PKFare (OBE-160). */
 export const supplierAdapters: FactoryProvider<readonly RegisteredAdapter[]> = {
   provide: SUPPLIER_ADAPTERS,
-  inject: [AmadeusAdapter],
-  useFactory: (amadeus: AmadeusAdapter): readonly RegisteredAdapter[] => Object.freeze([amadeus]),
+  inject: [AmadeusAdapter, PkfareAdapter],
+  useFactory: (amadeus: AmadeusAdapter, pkfare: PkfareAdapter): readonly RegisteredAdapter[] =>
+    Object.freeze([amadeus, pkfare]),
+};
+
+/**
+ * The target of the PKFare adapter's calls (OBE-160; see the file header): the tenant's PKFare source that sells, read
+ * by the supply source resolver, and its guarded host and Velexis account, read by `SupplierHostResolver`.
+ */
+export const pkfareTargets: FactoryProvider<PkfareTargets> = {
+  provide: PKFARE_TARGETS,
+  inject: [SupplySourceResolver, SupplierHostResolver],
+  useFactory: (sources: SupplySourceResolver, hosts: SupplierHostResolver): PkfareTargets =>
+    Object.freeze({
+      async target({ tenantId, environment }: PkfareTargetInput) {
+        const resolved = await sources.resolve(tenantId, environment, PKFARE_SUPPLIER, "sell");
+        if (!resolved.ok) {
+          return { ok: false as const, reason: resolved.reason };
+        }
+        const { supplySourceId, supplyId } = resolved.source;
+        if (supplySourceId === null) {
+          return { ok: false as const, reason: "no_supply_source" };
+        }
+        const target = await hosts.target({
+          supplier: PKFARE_SUPPLIER,
+          environment,
+          supplySourceId,
+          supplyId,
+        });
+        return target.ok
+          ? { ok: true as const, target: target.target }
+          : { ok: false as const, reason: target.reason };
+      },
+    }),
 };
 
 /**
  * The providers of both modules: the adapters, the supply source resolver, the registry and the Amadeus tools class
- * (OBE-138), on the process's tenancy module and client.
+ * (OBE-138), on the process's tenancy module and client; since OBE-160 the PKFare adapter with its client, the client's
+ * `fetch`, keys and call log, the host resolver and the target of its calls.
  */
-const PROVIDERS = [AmadeusAdapter, supplierAdapters, SupplySourceResolver, SupplyRegistry, AmadeusToolCalls];
+const PROVIDERS = [
+  AmadeusAdapter,
+  PkfareAdapter,
+  supplierAdapters,
+  SupplySourceResolver,
+  SupplyRegistry,
+  AmadeusToolCalls,
+  pkfareFetch,
+  pkfareKeys,
+  SupplierRequestsRepository,
+  PkfareClient,
+  SupplierHostResolver,
+  pkfareTargets,
+];
 
 /** What both modules export: the registry and the Amadeus tools class (OBE-138). */
 const EXPORTS = [SupplyRegistry, AmadeusToolCalls];

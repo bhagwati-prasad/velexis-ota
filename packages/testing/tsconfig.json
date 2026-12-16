@@ -13,6 +13,7 @@
     { "path": "../api-types" },
     { "path": "../config" },
     { "path": "../db" },
-    { "path": "../../tools/amadeus-stub" }
+    { "path": "../../tools/amadeus-stub" },
+    { "path": "../../tools/pkfare-stub" }
   ]
 }

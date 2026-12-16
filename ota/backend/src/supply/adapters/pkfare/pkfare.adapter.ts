@@ -1,0 +1,98 @@
+// The PKFare adapter (OBE-160; multi-supplier plan §4.1, §4.2 and §4.10, plan key BM6-03; ADR-0030 items 1, 2 and 13;
+// OADR-0019 items 1, 3 and 9; OADR-0020): the class that implements the supplier interface of src/supply/interface/ for
+// PKFare, the second supplier the registry holds (src/supply/registry/supply-registry.ts; supply.module.ts registers it
+// after Amadeus's). It has its declaration, its search call (search-call.ts) and, until OBE-162, a price call that
+// answers `unavailable` (price-call.ts); the booking actions join it with the later blocks of the plan's phase BM6.
+// Like every file of the folder it imports no business module (X-060's rule 2): the client of OBE-159
+// (pkfare.client.ts) and the target of its calls (targets.ts), which supply.module.ts binds.
+//
+// The declaration, one value per row of plan §4.2, by the facts of ota/docs/suppliers/pkfare-facts.md and the lead's
+// readings of point (3) (i) of the block's note of 2026-12-16 (pkfare.adapter.test.ts pins them):
+//
+//   Row                         Value              Why
+//   searchLimits.maxJourneys    2                  PKF-015 (B066)
+//   searchLimits.maxTravellers  9                  PKF-015 (P004): travellers with a seat
+//   searchLimits.currencies     USD                PKF-016; the sandbox's one currency, PKF-017 assumed (Q17):
+//                                                  search-request.ts
+//   extras                      none               no extras step yet (AncillaryPricing is a later block's)
+//   findOrder                   none               OrderDetail reads an order by PKFare's order number only (PKF-047),
+//                                                  no other way is known (PKF-048, assumed): a lost answer goes to
+//                                                  staff (plan §4.10). The block that makes the review closure refuse
+//                                                  such a booking first is OBE-179, with OBE-198 (named for the lead)
+//   ticketing.issuance          later              Ticketing asks PKFare to pay; ticket numbers come later (PKF-055)
+//   ticketing.payment           supplier_balance   PKFare deducts the order from the buyer's credit (PKF-055; OADR-0020)
+//   ticketing.ticketNumbersMayBeAbsent false       the low-cost exception of plan §4.11 waits for ADR-0030 question 6
+//   servicing.*                 request            every after-sales operation is a request for staff (plan §4.12)
+//   upsell                      false              PKFare offers no other fare families through Velexis: an upsell of a
+//                                                  PKFare offer is skipped (`no_upsell`), and one that names offers of
+//                                                  two sources is refused (shopping/upsell.service.ts)
+//   cardFeeQuote                false              no card fee is quoted: a supplier fee of zero
+//   paymentMethods.collected    true               the OTA collects the traveller's payment
+//   paymentMethods.airlineCard  false              no card is paid to the airline
+//   updateOrder                 false              no change of an order's details is sent
+//
+// The rows that no step of this task reads take the value that skips or refuses their step; the later blocks set them.
+// The adapter declares the members it has: `supplier`, `capabilities`, `search` and `price`. The registry holds the
+// declaration (`RegisteredAdapter`), and the engine refuses an action whose member an adapter lacks; no PKFare booking
+// can exist before PKFare's offers can be priced (OBE-162), and no deployed environment turns PKFare on before then
+// (named for the lead).
+//
+// Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
+// the class's and file's names, and each value of the table above.
+import { Inject, Injectable } from "@nestjs/common";
+import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
+import { PkfareClient } from "./pkfare.client";
+import { PkfarePriceCall } from "./price-call";
+import { PkfareSearchCall } from "./search-call";
+import {
+  PKFARE_MAX_JOURNEYS,
+  PKFARE_MAX_SEATED_TRAVELLERS,
+  PKFARE_SEARCH_CURRENCIES,
+  type PkfareShoppingRequest,
+} from "./search-request";
+import { PKFARE_SUPPLIER } from "./supplier";
+import { PKFARE_TARGETS, type PkfareTargets } from "./targets";
+
+/** The supplier this adapter serves (supplier.ts). */
+export { PKFARE_SUPPLIER };
+
+/** What PKFare does through Velexis today, one value per row of plan §4.2 (see the file header). */
+export const PKFARE_CAPABILITIES: SupplierCapabilities = Object.freeze({
+  searchLimits: Object.freeze({
+    maxJourneys: PKFARE_MAX_JOURNEYS,
+    maxTravellers: PKFARE_MAX_SEATED_TRAVELLERS,
+    currencies: PKFARE_SEARCH_CURRENCIES,
+  }),
+  extras: Object.freeze({ bags: false, seats: false, afterBooking: false }),
+  findOrder: "none",
+  ticketing: Object.freeze({
+    issuance: "later",
+    payment: "supplier_balance",
+    ticketNumbersMayBeAbsent: false,
+  }),
+  servicing: Object.freeze({ cancel: "request", void: "request", refund: "request", change: "request" }),
+  upsell: false,
+  cardFeeQuote: false,
+  paymentMethods: Object.freeze({ collected: true, airlineCard: false }),
+  updateOrder: false,
+});
+
+/** The PKFare adapter: its declaration, its search call and its price call (see the file header). */
+@Injectable()
+export class PkfareAdapter implements Pick<
+  SupplierAdapter<PkfareShoppingRequest>,
+  "supplier" | "capabilities" | "search" | "price"
+> {
+  readonly supplier = PKFARE_SUPPLIER;
+  readonly capabilities = PKFARE_CAPABILITIES;
+  readonly search: PkfareSearchCall;
+  readonly price: PkfarePriceCall;
+
+  constructor(
+    private readonly client: PkfareClient,
+    @Inject(PKFARE_TARGETS) private readonly targets: PkfareTargets,
+  ) {
+    this.search = new PkfareSearchCall(this.client, this.targets);
+    this.price = new PkfarePriceCall();
+  }
+}

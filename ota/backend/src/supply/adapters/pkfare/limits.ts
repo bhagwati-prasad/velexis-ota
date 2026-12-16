@@ -6,7 +6,9 @@
 // The operations are those whose version rows of ota/docs/suppliers/pkfare-facts.md name OBE-159 (section 12: PKF-113
 // to PKF-119, PKF-121 and PKF-122). The table holds no path: which version set Velexis calls is ADR-0030 question 21
 // ((46a), PKF-124), which this task leaves open, so the caller of an operation (OBE-160 onward) names its path, and the
-// client accepts only a path under `/json/` of plain segments (pkfare.client.ts).
+// client accepts only a path under `/json/` of plain segments (pkfare.client.ts). 2026-12-16: the owner answered (46a)
+// with the go for wave 87: Velexis builds on the recorded set (tools/pkfare-stub/fixtures/manifest.json, "versionSet"),
+// so OBE-160's search call names Shopping's `/json/shoppingV10` (search-request.ts); the table still holds no path.
 //
 // The time-outs are Velexis's choice, not a PKFare number: no successful sandbox answer has been timed yet
 // (pkfare-facts.md §14.1), and the search deadline that waits for OBE-108's section 14 is OBE-160's. They follow the

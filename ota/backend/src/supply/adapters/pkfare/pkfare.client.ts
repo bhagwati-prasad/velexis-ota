@@ -98,7 +98,11 @@ export interface PkfareCallContext {
 /** One PKFare request. */
 export interface PkfareRequest {
   readonly operation: PkfareOperationName;
-  /** The operation's path of the version set its caller calls (ADR-0030 question 21 stays open; limits.ts). */
+  /**
+   * The operation's path of the version set its caller calls (limits.ts). 2026-12-16: the owner answered ADR-0030
+   * question 21 ((46a)): Velexis builds on the recorded set, so a caller names that set's path (Shopping's
+   * `/json/shoppingV10`, OBE-160).
+   */
   readonly path: string;
   /** The body without `authentication`, which the client adds. */
   readonly body: Readonly<Record<string, unknown>>;
@@ -193,6 +197,14 @@ export class PkfareClient {
     @Optional() @Inject(PKFARE_LIMITS) limits?: PkfareLimits,
   ) {
     this.limits = limits ?? DEFAULT_PKFARE_LIMITS;
+  }
+
+  /**
+   * The time-out of `operation` (milliseconds): the limits the client was given (OBE-160: the PKFare search's deadline is
+   * never later than Shopping's).
+   */
+  timeoutMsOf(operation: PkfareOperationName): number {
+    return this.limits.timeoutMs[operation];
   }
 
   /** Sends `request` to `target` once (see the file header). */
