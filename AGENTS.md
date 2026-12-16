@@ -174,6 +174,8 @@ The root scripts below exist; the M0 foundation tasks created them. If a script 
 | `pnpm db:seed:reference` | Load the vendored reference data (airports, airlines, countries, currencies) into `reference` |
 | `pnpm dev:keys` | Create local key files in `.local/keys/` |
 | `pnpm stub:amadeus` | Start the Amadeus stub on `127.0.0.1:4900` |
+| `pnpm stub:pkfare` | Start the PKFare fake on `127.0.0.1:4950`: it answers from the recorded fixtures of `tools/pkfare-stub` and never runs in production |
+| `pnpm pkfare:record <operation> …` | Record one answer of PKFare's sandbox as a scrubbed fixture in `tools/pkfare-stub/fixtures/`: it calls PKFare's sandbox host only, with a developer's own sandbox credentials from the shell or a git-ignored `.env.local`, and refuses to run when `CI` is set, in production, without a credential or off that host ([`tools/pkfare-stub/README.md`](tools/pkfare-stub/README.md)) |
 | `node tools/plan-lint/plan-lint.mjs` (or `pnpm plan:lint`) | Validate the task plans and print the critical path (`--graph` for a Mermaid graph) |
 | `node guidebook/tools/build.mjs` | Validate the guidebook's content and rebuild its bundle `guidebook/dist/content.js` (`--check --strict` only checks that the bundle is up to date, with no error and no warning; [`guidebook/README.md`](guidebook/README.md)) |
 | `node --test guidebook/tools/guidebook.test.mjs` | The guidebook's tests, as CI's `build-test` runs them: they fail on a stale bundle or a broken reference |

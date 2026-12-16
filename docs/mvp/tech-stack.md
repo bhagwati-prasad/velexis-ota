@@ -168,7 +168,9 @@ Related: [`architecture.md`](architecture.md) (where each piece runs), [`convent
 |---|---|
 | `tools/amadeus-stub` | Node `http` server, fixtures in JSON, request validation with Ajv against `docs/amadeus-api/*.json`. Port 4900. |
 | `tools/e2e` | Playwright projects for the portal, OTA admin and storefront against a locally started stack. |
+| `tools/pkfare-stub` | The PKFare fake: a Node `http` server that answers from fixtures in JSON, recorded from PKFare's sandbox by the package's recorder (`pnpm pkfare:record`), and checks the legacy `sign` with its own synthetic partner id and key. Port 4950. devDependency only ([ADR-0022](adr/0022-shared-test-support-package.md)). |
 | `tools/plan-lint` | Plain Node script, no dependencies ([ADR-0020](adr/0020-ai-agent-development-workflow.md)). |
+| `tools/reference-data` | Vendored CSV snapshots of the reference datasets (OpenTravelData, Unicode CLDR), plain Node fetch and validation scripts, and a TypeScript loader on `pg` (`pnpm db:seed:reference`, [ADR-0024](adr/0024-reference-data-sources-and-loader.md)). |
 
 ## 4. Deliberately not used
 
