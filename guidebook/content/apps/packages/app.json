@@ -8,7 +8,7 @@
     "Owner hunting bugs (DB migrations, reference data, error codes, redaction, test harness)",
     "Backend developers (tenantTx, platformDb, envelope encryption, error catalogue)",
     "Frontend developers (error codes, API types)",
-    "Test authors (template databases, Mailpit, Amadeus stub, Stripe events, Playwright)",
+    "Test authors (template databases, Mailpit, Amadeus stub, PKFare fake, Stripe events, Playwright)",
     "Operator on the VM (migrate.js, reference loader, KEK rotation)"
   ],
   "repoPath": "packages",
@@ -28,7 +28,7 @@
     "url": "http://127.0.0.1:4900",
     "port": 4900,
     "command": "pnpm build && pnpm db:migrate && pnpm db:seed:reference && pnpm stub:amadeus",
-    "notes": "Libraries: nothing to start except the Amadeus stub (127.0.0.1:4900), for PKFare work the PKFare fake (pnpm stub:pkfare, 127.0.0.1:4950; nothing calls PKFare before OBE-160) and, for tests, Mailpit (SMTP 127.0.0.1:1025, UI/API http://127.0.0.1:8025). Prerequisites: deploy/scripts/dev-setup.sh, pnpm dev:keys, cp .env.example .env.local (development values only). Tests: pnpm test, pnpm test:int, pnpm test:e2e."
+    "notes": "Libraries: nothing to start except the Amadeus stub (127.0.0.1:4900), for PKFare work the PKFare fake (pnpm stub:pkfare, 127.0.0.1:4950; since OBE-160 the OTA API searches PKFare only for a tenant whose PKFare source sells, and PKFare's switch is off by default) and, for tests, Mailpit (SMTP 127.0.0.1:1025, UI/API http://127.0.0.1:8025). Prerequisites: deploy/scripts/dev-setup.sh, pnpm dev:keys, cp .env.example .env.local (development values only). Tests: pnpm test, pnpm test:int, pnpm test:e2e."
   },
   "production": {
     "host": "No host of its own: the runtime packages ship inside the backends' releases; on the VM velexis-deploy runs db/dist/cli/migrate.js (platform, reference, tenants) and reference-data/dist/cli/load.js before switching releases. Test packages, the Amadeus stub, the PKFare fake and recorder and tools/e2e never reach the VM."
@@ -41,7 +41,7 @@
     },
     {
       "app": "ota-api",
-      "how": "Imported at run time: tenantTx for every tenant query, migrateTenantSchema for provisioning, envelope encryption of tenant columns, redactPayload, storage adapter, job validation; @velexis/testing and the Amadeus stub in its tests"
+      "how": "Imported at run time: tenantTx for every tenant query, migrateTenantSchema for provisioning, envelope encryption of tenant columns, redactPayload, storage adapter, job validation; @velexis/testing, the Amadeus stub and, since OBE-160, the PKFare fake (through @velexis/testing/pkfare) in its tests"
     },
     {
       "app": "portal",

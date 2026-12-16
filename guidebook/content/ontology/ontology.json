@@ -3846,7 +3846,7 @@
     },
     {
       "id": "svc-pkfare",
-      "label": "PKFare (flight supplier; only its sandbox recorded so far)",
+      "label": "PKFare (flight supplier; searched by the OTA API since OBE-160, its switch off by default; only its sandbox recorded so far)",
       "class": "Supplier"
     },
     {
@@ -6122,6 +6122,11 @@
       "subject": "app-ota-api",
       "property": "integratesWith",
       "object": "svc-amadeus"
+    },
+    {
+      "subject": "app-ota-api",
+      "property": "integratesWith",
+      "object": "svc-pkfare"
     },
     {
       "subject": "app-ota-api",
@@ -8522,6 +8527,11 @@
       "subject": "eg-ota-flight-search",
       "property": "integratesWith",
       "object": "svc-amadeus"
+    },
+    {
+      "subject": "eg-ota-flight-search",
+      "property": "integratesWith",
+      "object": "svc-pkfare"
     },
     {
       "subject": "eg-ota-flight-search",
@@ -12965,6 +12975,11 @@
     },
     {
       "subject": "pkg-testing",
+      "property": "dependsOn",
+      "object": "tool-pkfare-stub"
+    },
+    {
+      "subject": "pkg-testing",
       "property": "provides",
       "object": "db-test-template"
     },
@@ -13207,6 +13222,11 @@
       "subject": "proc-ota-api",
       "property": "integratesWith",
       "object": "svc-amadeus"
+    },
+    {
+      "subject": "proc-ota-api",
+      "property": "integratesWith",
+      "object": "svc-pkfare"
     },
     {
       "subject": "proc-ota-api",

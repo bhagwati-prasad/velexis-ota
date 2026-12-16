@@ -194,8 +194,11 @@ never invents a PKFare answer.
 | Another path or version | `404` `unknown-path`, naming the path and the four it serves |
 | Scripted refusals, slow answers, time-outs, dropped connections | For tests that start it in-process (`createPkfareFake`), on a clock they move |
 
-Start it for PKFare work only: nothing calls PKFare until OBE-160 binds the client, and no seed writes a PKFare
-account, so a local account must hold the fake's two constants to be answered. With `E2E_WITH_OTA=1` the end-to-end
+Start it for PKFare work only. Since OBE-160 (2026-12-16) the OTA API searches PKFare through the
+[[ingestion-engine]] (Shopping at `/json/shoppingV10`, the recorded set, by the owner's answer to (46a)), but only for a
+tenant whose PKFare source sells: PKFare's global switch is off by default (platform migration `0005`) and no seed
+writes a PKFare account, so a local account must hold the fake's two constants to be answered, and a PKFare offer's
+price answers `503 SUPPLIER_UNAVAILABLE` until OBE-162. With `E2E_WITH_OTA=1` the end-to-end
 stack starts its own fake on 4950, so stop yours before a run. The [[pkfare-recorder]] `pnpm pkfare:record` (X-056)
 records fixtures from PKFare's sandbox with your own sandbox credentials; running the stack never needs it.
 

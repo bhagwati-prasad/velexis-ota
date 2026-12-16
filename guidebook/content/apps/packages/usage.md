@@ -37,7 +37,7 @@ neighbours
 | `@velexis/db` | `repo:packages/db` | Pools, `platformDb`, `tenantTx`, migration runner + `migrate.js`, storage, table types | Inside both backends; `migrate.js` at deploy |
 | `@velexis/errors` | `repo:packages/errors` | Generated error catalogue, `AppError`, `toErrorEnvelope` | Inside backends and Next.js apps |
 | `@velexis/api-types` | `repo:packages/api-types` | Types generated from both OpenAPI documents, operations index, queue messages | Inside every app (types erased) |
-| `@velexis/testing` | `repo:packages/testing` | Test databases, Redis, clock, builders, response check, Mailpit, stub, Stripe | Never (devDependency only) |
+| `@velexis/testing` | `repo:packages/testing` | Test databases, Redis, clock, builders, response check, Mailpit, stub, PKFare fake (since OBE-160), Stripe | Never (devDependency only) |
 | `@velexis/amadeus-stub` | `repo:tools/amadeus-stub` | Amadeus OAuth + 12 operations from fixtures, scenarios | Never (refuses production) |
 | `@velexis/pkfare-stub` | `repo:tools/pkfare-stub` | The PKFare fake `pnpm stub:pkfare` on 127.0.0.1:4950, which answers search, pricing, fare rules and extras pricing from the recorded fixtures (X-058); the PKFare sandbox recorder `pnpm pkfare:record` (X-056) and its committed fixtures with their manifest (X-057) | Never (the fake refuses production; the recorder refuses CI and production) |
 | `@velexis/e2e` | `repo:tools/e2e` | Playwright journeys against the built stack | Never |
@@ -167,7 +167,8 @@ The catalogue is generated: 74 OTA codes plus 29 platform-only codes (52 in the 
 
 Helpers you will meet in every backend test: [[test-roles]] (`db.urlFor("ota")`), [[use-redis]] (Redis database
 `1 + VITEST_POOL_ID % 15`), [[fake-clock]], `defineBuilder`, [[expect-response-to-match]], [[mailpit]]
-(`waitForMessage`, `uniqueEmail`), `startAmadeusStub` + `stubScenario`, [[signed-stripe-event]], and since X-075 the
+(`waitForMessage`, `uniqueEmail`), `startAmadeusStub` + `stubScenario`, since OBE-160 `startPkfareFake` +
+`withAddedFixtures` (`@velexis/testing/pkfare`, the [[pkfare-fake]] below), [[signed-stripe-event]], and since X-075 the
 supply rows (`insertVelexisAmadeusAccount`, `insertConnectionWithSource`, `switchConnectionSource`,
 `insertSupplySource`, and since OBE-159 `insertVelexisSupplierAccount` for Velexis's PKFare account): no test or end-to-end harness file writes `platform.amadeus_accounts` or
 `platform.supplier_connections` inline any more, so each such row gets its [[supply-source]] and supply id as the
@@ -210,13 +211,30 @@ Shopping, PrecisePricing, Penalty and AncillaryPricing from the fixture set of t
 for tests, which start it in-process (`createPkfareFake`), and, with `E2E_WITH_OTA=1`, for the end-to-end stack, which
 starts its build on port 4950, takes its own 404 on `/health/ready` as ready and points `PKFARE_BASE_URL_TEST` and
 `_LIVE` of every process at it. It never invents a PKFare answer. It serves each file at the path the file recorded
-(the recorder's defaults of 2026-12-15, the manifest's `versionSet`) and holds no path or version table of its own:
-which version set Velexis certifies on stays ADR-0030 question 21 (46a), open, and another answer means recording the
-set again. A request must carry, in its body, the legacy `authentication` object (`partnerId` and `sign`) of the
-package's synthetic partner id and key (`FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY`, no PKFare values; give them to the
-client under test as its account's partner id and key); the fake reads nothing else of the body, so a recorded answer
-comes back whatever was asked. In
-daily work start it for PKFare work only: nothing calls PKFare before OBE-160's adapter, which waits for (46a).
+(the recorder's defaults of 2026-12-15, the manifest's `versionSet`) and holds no path or version table of its own.
+Which version set Velexis builds on was ADR-0030 question 21, (46a): 2026-12-16, the owner answered it with the go for
+wave 87, "build on the recorded set", so the fake's set is that set and nothing is recorded again (whether PKFare is
+asked Q37 in parallel, and by whom, stays open; the manifest's own sentence that calls (46a) open predates the answer,
+and the next recording rewrites it). A request must carry, in its body, the legacy `authentication` object
+(`partnerId` and `sign`) of the package's synthetic partner id and key (`FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY`, no
+PKFare values; give them to the client under test as its account's partner id and key); the fake reads nothing else of
+the body, so a recorded answer comes back whatever was asked. In daily work start it for PKFare work only: since
+OBE-160 (2026-12-16) the OTA API searches PKFare through the engine, but only for a tenant whose PKFare source sells;
+PKFare's global switch is off by default (platform migration `0005`), and no seed writes a PKFare account.
+
+**In a test: `@velexis/testing/pkfare` (OBE-160).** A test of another package starts the fake through
+`@velexis/testing/pkfare`, as `@velexis/testing/amadeus` starts the Amadeus stub: `startPkfareFake()` listens on a free
+port of `127.0.0.1` and answers `url` (the value of `PKFARE_BASE_URL_TEST` for the code under test), `requests()`,
+`script()`, `clearScripts()` and `stop()`; `withAddedFixtures(set, answers)` serves answers that a test derives at run
+time from the recorded ones (an answer without solutions, a solution without a member a reader needs) beside the
+recorded set, each under a scenario of its own on its operation's recorded path, never the default answer and never
+written under `fixtures/`, and the test names them as derived. `@velexis/pkfare-stub` is a devDependency of
+`@velexis/testing` (with a project reference), so a package that uses the module does not list the fake, and no app
+names the fake's package (`[X-058 AC4]` of `cli.test.ts`). The OTA backend's PKFare search is proven this way
+(`repo:ota/backend/test/integration/supply/pkfare-search.int.test.ts`), and the module's own test is
+`repo:packages/testing/test/integration/pkfare.int.test.ts`. Proposed (lead), made after the owner's go for wave 87 and
+named in the wave's report, where the owner may change it: the names of the module's exports, `withAddedFixtures` and
+its checks, and the re-exports beside those OBE-160's block lists.
 
 | Path (POST only) | Default answer | A test may pick instead |
 |---|---|---|
@@ -231,7 +249,8 @@ daily work start it for PKFare work only: nothing calls PKFare before OBE-160's 
 manifest lists the entry "AncillaryPricing" as missing, so no answer with extras exists: no test of the fake prices a
 bag or a seat, and OBE-180's readers wait for a later recording, after PKFare enables the API (who asks PKFare and
 who records afterwards is open). R1 is the lead's reading of X-058, Proposed (lead), kept by the owner's go for wave
-86, which the owner may still change.
+86. 2026-12-16: accepted with the owner's go for wave 87, as one of the proposals the wave-86 report named ("R1
+kept").
 
 **A test's script** (`fake.script(operation, script, { times })`, for the four operations; `times` plays it for that
 many requests, else until `clearScripts`). A request that the fake refuses first (a wrong path, method, body or `sign`)
@@ -267,7 +286,8 @@ owner, option (a); under option (b), recorded refusals only, OBE-162's `sold_out
 recorded PrecisePricing refusal); port 4950 on the loopback, the stack's entry under `E2E_WITH_OTA=1` and the base URLs
 it sets on every process; the error envelope, codes and statuses; the script kinds and `times`, a refused request
 using up no script, the 90 s hold and the clock's interface, the `Date` header and the request log on the fake's clock;
-the request log's fields and the terminal line; the export names and the root script `stub:pkfare`.
+the request log's fields and the terminal line; the export names and the root script `stub:pkfare`. 2026-12-16:
+accepted with the owner's go for wave 87, which kept the wave's question 5 at option (a).
 
 ```diagram
 flow-drive-pkfare-fake
@@ -302,10 +322,13 @@ of an id list only when it equals an id defined in the same answer ("Exempt, cro
 default OrderDetail path is `/json/orderDetail/v14`, since the page's `V14` answered HTTP 404 ("Fix it now"). Which
 file records which entry, rows PKF-126 to PKF-132 and the two numbers are Proposed (lead), made after the owner's
 message of 2026-12-15 and named in the lead's report, where the owner may change it. 2026-12-15: accepted with the
-owner's go for wave 86, the two numbers as proposals (whether they are adopted stays open). Since X-058 the
-[[pkfare-fake]] (above) serves this set. The tests need no credentials and make no call off the machine: the
-recorder's run against a server of the test on `127.0.0.1`, and the fake's loopback test only tries the machine's own
-other addresses, expecting none to connect: each refuses or gives no answer within 1.5 s (FIX-W86-PKFARE-LOOPBACK).
+owner's go for wave 86, the two numbers as proposals (whether they are adopted stays open). 2026-12-16: OBE-160 did
+not start from 8041 ms, whose adoption the go for wave 87 left open: its search deadline starts from the engine's
+default, 30 000 ms, and OBE-167 fixes the number. Since X-058 the [[pkfare-fake]] (above) serves this set. The tests
+need no credentials and make no call off the machine: the recorder's run against a server of the test on
+`127.0.0.1`, and the fake's loopback test only tries the machine's own other addresses, expecting none to connect: each
+refuses or gives no answer within 1.5 s (FIX-W86-PKFARE-LOOPBACK, Proposed (lead); 2026-12-16: accepted with the
+owner's go for wave 87, and the test passed on GitHub's runner in CI run 49704062896).
 
 2026-12-15 (X-059, merged in wave 86): section 15 of the facts file (`repo:ota/docs/suppliers/pkfare-facts.md`), "Exit
 of P1", checks the plan's assumptions A6, A8 and A9 against this set and decides nothing. Of the 21 facts they rest
@@ -316,16 +339,33 @@ with extras (B069) and a reliable mark for low-cost content. A8's "holds" rests 
 paid (B042). Its list of what is still assumed (15.5) holds the 37 rows whose status says `assumed`, 15 of them on the
 money path, each with its question to PKFare in section 13. It answers no open question: whether PKFare's production
 answers as the sandbox did is not shown; the fixtures show no reliable mark for low-cost content, which stays the
-owner's question (OADR-0020 question 1, ADR-0030 question 6); (46a) stays open and no version set is picked; and the
-owner's own parts of A6 (ADR-0030 items 5, 23 and 27) and decision 12 are not checked. With X-058 and X-059, phase C
-(P1) of the multi-supplier plan is done. The section's place and layout, the parts of each assumption, the wording
-of the verdicts, naming fields of the fixtures that no row records, and resting A8's verdict on the plan's own reading
-of "unticketed" are Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the
-owner may change it.
+owner's question (OADR-0020 question 1, ADR-0030 question 6); (46a) stays open and no version set is picked (2026-12-16:
+the owner answered (46a) with the go for wave 87, "build on the recorded set"; row PKF-124 keeps its status, since an
+answer of the owner is neither a page nor a fixture, and PKFare's own word on the set is Q37, whose sending stays
+open); and the owner's own parts of A6 (ADR-0030 items 5, 23 and 27) and decision 12 are not checked. With X-058 and
+X-059, phase C (P1) of the multi-supplier plan is done. The section's place and layout, the parts of each assumption,
+the wording of the verdicts, naming fields of the fixtures that no row records, and resting A8's verdict on the plan's
+own reading of "unticketed" are Proposed (lead), made after the owner's go for wave 86 and named in the wave's report,
+where the owner may change it. 2026-12-16: accepted with the owner's go for wave 87.
+
+2026-12-16 (wave 87, two fix tasks outside the plan's hours): FIX-W87-BOOKING-CODE added a dated paragraph at the end
+of section 14.4 of the facts file: the offer that the set's three orders booked (solution 1 of the AK search, AK892
+from KUL to DMK, one `solutionId`; PKF-132) has booking code X in Shopping's answer and in both PrecisePricing answers,
+and booking code Y in the three PreciseBooking answers, in OrderPricing's and in the five OrderDetail answers. That is
+observed, in the sandbox only; why the code changed, and which of the two the airline holds, is not known, and the
+paragraph says neither. It is a paragraph, not a row, because a row that names a fixture must be listed in that
+file's manifest entry (`manifest.test.ts`), and the manifest is never edited; the `fareType` split in the same answers
+(PUBLIC priced, PRIVATE booked) is not recorded. FIX-W87-FACTS-QUESTIONS added Q39 to Q52 to section 13, each in the
+group of its topic: they ask PKFare about what its sandbox showed and its pages do not explain (rows PKF-126 to PKF-132,
+Penalty's one text, the values of the ContentSource tags, `fareType`, `category`, `platingCarrier` and OrderDetail's
+`permitVoid` that no row records, and the booking code of 14.4), and answer nothing; whether and by whom they, and
+Q37, are sent to PKFare stays open. Both changes are Proposed (lead), made after the owner's go for wave 87 and named
+in the wave's report, where the owner may change it: the paragraph in place of a row and its place, and the fourteen
+questions, their numbers, groups and wording.
 
 | What to try | Command | What should happen |
 |---|---|---|
-| The tests | `pnpm --filter @velexis/pkfare-stub test` | 7 files, 83 tests: the recorder against a server of the test on `127.0.0.1`, with made-up ids and keys, the scrubber, the fixture checks and, since X-058, the fake; no real call |
+| The tests | `pnpm --filter @velexis/pkfare-stub test` | 7 files, 83 tests: the recorder against a server of the test on `127.0.0.1`, with made-up ids and keys, the scrubber, the fixture checks and, since X-058, the fake; no real call. Since FIX-W87-TURBO-INPUTS (2026-12-16) `repo:turbo.json` lists the files outside the package that they read as inputs of `@velexis/pkfare-stub#test` (the facts file, the root `package.json` and `.env.example`, the Amadeus scrubber, and every app's `package.json` and sources), so `pnpm test` re-runs them after such a change instead of replaying a cached pass |
 | The fixture checks | `pnpm --filter @velexis/pkfare-stub test fixtures-scan manifest` | No unscrubbed value in any fixture; every file has a manifest entry and a fact that cites it |
 | Without credentials | `pnpm pkfare:record WalletBalance` | Exit 1, naming every missing `PKFARE_RECORD_*` variable and never a value |
 | In CI | `CI=1 pnpm pkfare:record WalletBalance` | Refused at once (also when `APP_ENV` or `NODE_ENV` is `production`) |
@@ -603,6 +643,7 @@ any extra query parameter — always the same `403`, never a hint of why.
 | PKFare fake `401` `signature-refused` | The client's partner id and key are not the fake's | Give the client `FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY` of `@velexis/pkfare-stub` as its account's partner id and key |
 | PKFare fake `404` `unknown-path` on a PKFare path | Another version's path, or a path no file of the set recorded | Call the recorded path the message names; another version set means recording again |
 | `port 4950 (pkfare-stub) is in use` (e2e with `E2E_WITH_OTA=1`) | A `pnpm stub:pkfare` of your own | Stop it; the stack starts its own fake |
+| `[X-058 AC4]` of `tools/pkfare-stub/test/cli.test.ts` fails after a change to an app | A file of an app (its `package.json`, or a source or test file, a comment included) names `@velexis/pkfare-stub`; since FIX-W87-TURBO-INPUTS every app change re-runs the check instead of replaying a cached pass | Start the fake through `@velexis/testing/pkfare` and never name the fake's package in an app |
 | `pkfare-stub: tools/pkfare-stub/dist/cli.js` among the apps that are not built (e2e) | `E2E_WITH_OTA=1` needs the fake's build, which `pnpm test:e2e`'s `build:tools` does not make | `pnpm --filter @velexis/pkfare-stub build` (or `pnpm build`) |
 | `reference.load_failed` with `42501` | Loader ran as `velexis_ota_app` | `DATABASE_URL` must be the platform role |
 | `fetch.mjs --check` fails on SHA-256 | A CSV was edited by hand | Revert; use `data/overrides.csv` |

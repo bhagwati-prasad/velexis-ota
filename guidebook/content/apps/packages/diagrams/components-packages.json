@@ -238,11 +238,11 @@
     },
     {
       "id": "tmail",
-      "label": "mailpit.ts, amadeus.ts, stripe.ts",
+      "label": "mailpit.ts, amadeus.ts, pkfare.ts, stripe.ts",
       "group": "testing",
       "kind": "lib",
       "term": "mailpit",
-      "detail": "`waitForMessage`, `startAmadeusStub`, `signedStripeEvent`."
+      "detail": "`waitForMessage`, `startAmadeusStub`, since OBE-160 `startPkfareFake` and `withAddedFixtures` (`@velexis/testing/pkfare`), `signedStripeEvent`."
     },
     {
       "id": "env",

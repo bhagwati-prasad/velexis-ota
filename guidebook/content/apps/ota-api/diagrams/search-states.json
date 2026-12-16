@@ -8,7 +8,7 @@
       "id": "pending",
       "label": "pending",
       "kind": "initial",
-      "detail": "Row written before the sources are called (since OBE-115 through the ingestion engine, each source within its own deadline)."
+      "detail": "Row written before the sources are called (since OBE-115 through the ingestion engine, each source within its own deadline). Since OBE-160 the same transaction writes one `flight_search_sources` row per source of the plan (`skipped` with its reason, or `failed` until the answer's rows replace it), so a pending search tells which sources take part."
     },
     {
       "id": "completed",
@@ -20,7 +20,7 @@
       "id": "failed",
       "label": "failed",
       "kind": "error",
-      "detail": "No called source answered: the first failing source's timeout / 5xx / refusal (`error_code`), or `SUPPLIER_NOT_CONFIGURED` when no source was on (since OBE-190 also when a Velexis rule removed every source, each such row `skipped` with `rule:<rule id>@<version>`), or `SERVICE_UNAVAILABLE` when Velexis's rules could not be read (no source called). One `flight_search_sources` row per source the engine called or skipped (OBE-115)."
+      "detail": "No called source answered: the first failing source's timeout / 5xx / refusal (`error_code`), or `SUPPLIER_NOT_CONFIGURED` when no source was on (since OBE-190 also when a Velexis rule removed every source, each such row `skipped` with `rule:<rule id>@<version>`), or `SERVICE_UNAVAILABLE` when Velexis's rules could not be read (no source called). One `flight_search_sources` row per source the engine called or skipped (OBE-115); since OBE-160 they replace the rows written before the fan-out, and when PKFare's is the first failure in the registry's order (Amadeus's comes first), its error is the search's (B009 and PKFare's other offline, time-out and limit codes `503 SUPPLIER_UNAVAILABLE`, any other code `502 SUPPLIER_ERROR`, past its deadline `504 SUPPLIER_TIMEOUT`)."
     },
     {
       "id": "purged",

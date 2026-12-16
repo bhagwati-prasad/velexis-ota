@@ -22,6 +22,7 @@
     "jose (EdDSA JWTs), argon2 (customer passwords)",
     "stripe 18 (PaymentIntents, manual capture, webhooks)",
     "Amadeus Enterprise over fetch (12 operations)",
+    "PKFare over fetch since OBE-160 (Shopping only, behind its switch, off by default)",
     "nodemailer + Handlebars (safe subset) e-mail, pdfmake PDFs",
     "decimal.js money",
     "Vitest 4 (unit, contract, integration, cross-backend)"
@@ -67,7 +68,7 @@
     },
     {
       "app": "tools",
-      "how": "Amadeus stub (tools/amadeus-stub, :4900) in development, CI and e2e; e2e harness starts the built API and worker"
+      "how": "Amadeus stub (tools/amadeus-stub, :4900) in development, CI and e2e; since OBE-160 the PKFare fake (tools/pkfare-stub, :4950) in its tests through @velexis/testing/pkfare and, with E2E_WITH_OTA=1, in the e2e stack; e2e harness starts the built API and worker"
     }
   ],
   "data": [
