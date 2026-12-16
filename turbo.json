@@ -69,6 +69,20 @@
       ],
       "outputs": ["coverage/**"]
     },
+    "@velexis/pkfare-stub#test": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!.env*",
+        "$TURBO_ROOT$/ota/docs/suppliers/pkfare-facts.md",
+        "$TURBO_ROOT$/package.json",
+        "$TURBO_ROOT$/.env.example",
+        "$TURBO_ROOT$/tools/amadeus-stub/src/scrub.ts",
+        "$TURBO_ROOT$/{platform,ota}/*/package.json",
+        "$TURBO_ROOT$/{platform,ota}/*/{src,test,app,lib}/**/*.{js,jsx,ts,tsx,cjs,mjs,cts,mts}"
+      ],
+      "outputs": ["coverage/**"]
+    },
     "@velexis/amadeus-stub#test": {
       "dependsOn": ["^build"],
       "inputs": [
