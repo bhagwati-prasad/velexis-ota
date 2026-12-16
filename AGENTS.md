@@ -190,7 +190,7 @@ Local services: PostgreSQL `127.0.0.1:5432`, Redis `127.0.0.1:6379`, Mailpit SMT
 | `ota/backend`, `ota/frontend`, `ota/admin`, `ota/sdk` | OTA API (NestJS), hosted storefront (vanilla), OTA admin (Next.js), JS SDK |
 | `packages/*` | `config`, `logger`, `db`, `crypto`, `errors`, `api-types`, `testing` (devDependency only) |
 | `deploy/` | Caddyfile, systemd units, VM, deploy and backup scripts, env templates |
-| `tools/` | `plan-lint`, `reference-data`, `amadeus-stub`, `e2e`, `ci` (the CI checks and their tests), `dev` (local development helpers), `perf` (performance smoke tests and their helpers) |
+| `tools/` | `plan-lint`, `reference-data`, `amadeus-stub`, `pkfare-stub` (PKFare's sandbox recorder, the recorded fixtures and the PKFare fake), `e2e`, `ci` (the CI checks and their tests), `dev` (local development helpers), `perf` (performance smoke tests and their helpers) |
 | `guidebook/` | The Velexis guidebook: a static HTML guide to every app (usage and architecture, journeys, known issues, glossary), its content in `guidebook/content` ([`guidebook/README.md`](guidebook/README.md)) |
 | `docs/mvp/` | Decisions, architecture, conventions, tech stack, ADRs, plans, runbooks |
 | `docs/velexis-sdk/`, `docs/amadeus-api/` | Reference contracts and designs (reuse, do not redo, do not edit) |
