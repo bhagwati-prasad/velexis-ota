@@ -305,7 +305,7 @@ message of 2026-12-15 and named in the lead's report, where the owner may change
 owner's go for wave 86, the two numbers as proposals (whether they are adopted stays open). Since X-058 the
 [[pkfare-fake]] (above) serves this set. The tests need no credentials and make no call off the machine: the
 recorder's run against a server of the test on `127.0.0.1`, and the fake's loopback test only tries the machine's own
-other addresses, expecting each to refuse.
+other addresses, expecting none to connect: each refuses or gives no answer within 1.5 s (FIX-W86-PKFARE-LOOPBACK).
 
 2026-12-15 (X-059, merged in wave 86): section 15 of the facts file (`repo:ota/docs/suppliers/pkfare-facts.md`), "Exit
 of P1", checks the plan's assumptions A6, A8 and A9 against this set and decides nothing. Of the 21 facts they rest
