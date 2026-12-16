@@ -2,7 +2,7 @@
   "id": "seq-e2e-stack",
   "type": "sequence",
   "title": "Playwright global setup: the end-to-end stack",
-  "caption": "tools/e2e/support/stack.ts. One run at a time per machine (fixed ports). With E2E_WITH_OTA=1 eleven processes and two seeds start in 15–30 s.",
+  "caption": "tools/e2e/support/stack.ts. One run at a time per machine (fixed ports). With E2E_WITH_OTA=1 twelve processes (since X-058 the PKFare fake among them, on 4950) and two seeds start in 15–30 s.",
   "actors": [
     {
       "id": "pw",
@@ -21,7 +21,7 @@
     },
     {
       "id": "apps",
-      "label": "Built apps + stub + previews",
+      "label": "Built apps + Amadeus stub + PKFare fake + previews",
       "kind": "api"
     },
     {
@@ -42,7 +42,7 @@
       "to": "stack",
       "label": "settings from env / .env.local; every app built? every port free?",
       "kind": "self",
-      "note": "Fails at once with the command to run."
+      "note": "Fails at once with the command to run (with E2E_WITH_OTA=1 the PKFare fake's build too, which build:tools does not make)."
     },
     {
       "from": "stack",
@@ -53,13 +53,13 @@
     {
       "from": "stack",
       "to": "apps",
-      "label": "spawn with APP_ENV=test, own role DSN, 127.0.0.1 URLs (+ Stripe CLI forwarders when asked)",
+      "label": "spawn with APP_ENV=test, own role DSN, 127.0.0.1 URLs, AMADEUS_ and PKFARE_BASE_URL_TEST/_LIVE at the stub and the fake (+ Stripe CLI forwarders when asked)",
       "kind": "async"
     },
     {
       "from": "stack",
       "to": "apps",
-      "label": "wait for GET /health/ready = 200 (60 s each; stub's 404 counts)",
+      "label": "wait for GET /health/ready = 200 (60 s each; the Amadeus stub's 404 and the PKFare fake's own 404 unknown-path count)",
       "kind": "call"
     },
     {

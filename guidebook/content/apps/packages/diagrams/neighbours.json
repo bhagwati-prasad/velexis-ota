@@ -2,7 +2,7 @@
   "id": "neighbours",
   "type": "component",
   "title": "Who uses which shared package and tool",
-  "caption": "Runtime packages ship inside the backends' releases; @velexis/testing, the Amadeus stub and tools/e2e are dev-only. Edges are imports (counted with grep over each app's src/ and test/ at a68a8cd8) or commands.",
+  "caption": "Runtime packages ship inside the backends' releases; @velexis/testing, the Amadeus stub, the PKFare fake and recorder and tools/e2e are dev-only. Edges are imports (counted with grep over each app's src/ and test/ at a68a8cd8) or commands.",
   "groups": [
     {
       "id": "apps",
@@ -148,11 +148,11 @@
     },
     {
       "id": "pkfarestub",
-      "label": "@velexis/pkfare-stub (pnpm pkfare:record)",
+      "label": "@velexis/pkfare-stub (port 4950, pnpm pkfare:record)",
       "group": "devonly",
       "kind": "external",
-      "term": "pkfare-recorder",
-      "detail": "The PKFare sandbox recorder (X-056): one signed request with a person's own sandbox credentials, allow-list scrubbing, never in CI. Since X-057 the fixtures it recorded on 2026-12-15 (search, pricing, Penalty, the order operations and Ticketing, with AncillaryPricing and WalletBalance still refused) and the Shopping refusal of 2026-12-02, 27 in all, with their manifest. X-058 adds the fake server."
+      "term": "pkfare-fake",
+      "detail": "The PKFare fake (X-058, `pnpm stub:pkfare`): 127.0.0.1:4950, Shopping, PrecisePricing, Penalty and AncillaryPricing (its recorded refusal B069 only) from the recorded fixtures, signed with the package's synthetic partner id and key; no app imports it, and the e2e stack starts its build with E2E_WITH_OTA=1. The PKFare sandbox recorder (X-056): one signed request with a person's own sandbox credentials, allow-list scrubbing, never in CI. Since X-057 the fixtures it recorded on 2026-12-15 (search, pricing, Penalty, the order operations and Ticketing, with AncillaryPricing and WalletBalance still refused) and the Shopping refusal of 2026-12-02, 27 in all, with their manifest."
     },
     {
       "id": "refdata",
@@ -331,6 +331,12 @@
     {
       "from": "e2e",
       "to": "stub",
+      "label": "starts dist/cli.js",
+      "kind": "async"
+    },
+    {
+      "from": "e2e",
+      "to": "pkfarestub",
       "label": "starts dist/cli.js",
       "kind": "async"
     },

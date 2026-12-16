@@ -837,7 +837,7 @@
     "term": "Check package json",
     "aliases": ["check-package-json.mjs"],
     "category": "process",
-    "definition": "The CI check `tools/ci/check-package-json.mjs` that fails on a dependency that is not an exact version (or `workspace:*`), on `@velexis/testing` or `@velexis/amadeus-stub` outside devDependencies, on a package under `packages/` that depends on an app, and on a GitHub Action not pinned to a full commit SHA with its tag in a comment.",
+    "definition": "The CI check `tools/ci/check-package-json.mjs` that fails on a dependency that is not an exact version (or `workspace:*`), on `@velexis/testing`, `@velexis/amadeus-stub` or (since X-058) `@velexis/pkfare-stub` outside devDependencies, on a package under `packages/` that depends on an app, and on a GitHub Action not pinned to a full commit SHA with its tag in a comment.",
     "apps": ["packages", "deploy"],
     "related": ["action-pinning", "check-no-hardcoded-hosts", "repository-guards", "ci-workflow"],
     "see": ["tools/ci/check-package-json.mjs"],
@@ -1489,7 +1489,7 @@
     "term": "E2e stack",
     "aliases": ["E2E_WITH_OTA", "support/stack.ts"],
     "category": "engineering",
-    "definition": "Playwright's global setup `tools/e2e/support/stack.ts`: it creates a fresh database `velexis_e2e_<runId>`, migrates it and loads reference data, starts the built apps (with `E2E_WITH_OTA=1` also the Amadeus stub, OTA API, OTA worker, OTA admin and three storefront previews), runs both dev seeds, and tears everything down afterwards.",
+    "definition": "Playwright's global setup `tools/e2e/support/stack.ts`: it creates a fresh database `velexis_e2e_<runId>`, migrates it and loads reference data, starts the built apps (with `E2E_WITH_OTA=1` also the Amadeus stub, the PKFare fake (since X-058, on 4950, with `PKFARE_BASE_URL_TEST` and `_LIVE` of every process pointing at it), OTA API, OTA worker, OTA admin and three storefront previews), runs both dev seeds, and tears everything down afterwards.",
     "apps": ["packages", "portal", "platform-admin", "platform-api", "storefront", "ota-admin", "ota-api"],
     "related": [
       "dev-seed",
@@ -3131,13 +3131,37 @@
     "see": ["ota/frontend/scripts/check-budgets.mjs", "ota/docs/storefront-accessibility.md"]
   },
   {
+    "id": "pkfare-fake",
+    "term": "PKFare fake",
+    "aliases": [
+      "pnpm stub:pkfare",
+      "stub:pkfare",
+      "@velexis/pkfare-stub",
+      "tools/pkfare-stub",
+      "PKFARE_STUB_PORT",
+      "createPkfareFake"
+    ],
+    "category": "engineering",
+    "definition": "The fake server of `tools/pkfare-stub` (X-058, `pnpm stub:pkfare`): a local Node HTTP double of PKFare on `127.0.0.1:4950` (`PKFARE_STUB_PORT`) for tests, which start it in-process (`createPkfareFake`), and for the e2e stack, which starts its build with `E2E_WITH_OTA=1` and points `PKFARE_BASE_URL_TEST` and `_LIVE` of every process at it. It answers Shopping, PrecisePricing, Penalty and AncillaryPricing only from the fixtures X-057 recorded in PKFare's sandbox, at the paths those files recorded (`fixtures/manifest.json`; no path or version table of its own, so (46a) stays open), to requests that carry the legacy `sign` of its synthetic partner id and key (`FAKE_PARTNER_ID`, `FAKE_PARTNER_KEY`; no PKFare values); a test may script another recorded file, a refusal by code in PKFare's recorded envelope, a slow answer, a time-out or a dropped connection on the fake's clock (`ManualClock`). It never invents a PKFare answer: AncillaryPricing answers only its recorded refusal B069 (R1, the lead's reading, kept by the owner's go for wave 86, which the owner may still change), and another path or version, the order operations' recorded paths (X-064's) or a wrong `sign` get the fake's own error, which has no PKFare `errorCode`; it never runs on the VM (`pnpm stub:pkfare` refuses production) and keeps no header, body, partner id or sign in its log. Its routing, error envelope and codes, script kinds, synthetic id and key, port and export names are Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may change it.",
+    "apps": ["packages", "ota-api"],
+    "related": ["pkfare-recorder", "amadeus-stub", "e2e-stack"],
+    "see": [
+      "tools/pkfare-stub/README.md",
+      "tools/pkfare-stub/src/fake.ts",
+      "tools/pkfare-stub/src/fixture-set.ts",
+      "tools/pkfare-stub/src/sign-check.ts",
+      "docs/mvp/local-development.md"
+    ],
+    "classOf": "Tool"
+  },
+  {
     "id": "pkfare-recorder",
     "term": "PKFare recorder",
-    "aliases": ["pkfare:record", "@velexis/pkfare-stub", "tools/pkfare-stub", "PKFARE_RECORD_*"],
+    "aliases": ["pkfare:record", "PKFARE_RECORD_*"],
     "category": "engineering",
-    "definition": "The developer-only `pnpm pkfare:record <operation>` of `tools/pkfare-stub` (X-056): it sends one signed request to PKFare's sandbox with a person's own sandbox credentials (`PKFARE_RECORD_*`, in `.env.local` only), with synthetic travellers in place of the request's, scrubs the answer by an allow-list per operation and writes it as a fixture after searching it for every credential, signature, document number and card number. It refuses to run when `CI` is set, in production and off the sandbox host. X-057 committed the set recorded with it on 2026-12-02 (two refusals, B009 on Shopping and B207 on WalletBalance) and, on 2026-12-15, the set of the lead's second run (`tools/pkfare-stub/fixtures/`: 27 fixtures, among them Shopping, PrecisePricing, Penalty, PreciseBooking, OrderPricing, Ticketing, OrderDetail, CancelOrder and ModifyOrderStatus, with the refusals B069 of AncillaryPricing and B207 of WalletBalance, and `manifest.json`, which names 13 entries still missing with their reasons), checked by the tests `fixtures-scan.test.ts` and `manifest.test.ts`; X-058 adds the fake server. The manifest's fields, the scan's rules and the facts file's citation form are Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it. 2026-12-02: accepted with the owner's go for wave 80. The owner's answers of 2026-12-15: the scan leaves PKFare's flight and segment ids alone, an item of an id list only when it equals an id defined in the same answer (\"Exempt, cross-checked\"), and the default path of OrderDetail is `/json/orderDetail/v14`, since `/json/orderDetail/V14` answered HTTP 404 (\"Fix it now\"). Which file records which entry of the set of 2026-12-15 is Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it.",
+    "definition": "The developer-only `pnpm pkfare:record <operation>` of `tools/pkfare-stub` (X-056): it sends one signed request to PKFare's sandbox with a person's own sandbox credentials (`PKFARE_RECORD_*`, in `.env.local` only), with synthetic travellers in place of the request's, scrubs the answer by an allow-list per operation and writes it as a fixture after searching it for every credential, signature, document number and card number. It refuses to run when `CI` is set, in production and off the sandbox host. X-057 committed the set recorded with it on 2026-12-02 (two refusals, B009 on Shopping and B207 on WalletBalance) and, on 2026-12-15, the set of the lead's second run (`tools/pkfare-stub/fixtures/`: 27 fixtures, among them Shopping, PrecisePricing, Penalty, PreciseBooking, OrderPricing, Ticketing, OrderDetail, CancelOrder and ModifyOrderStatus, with the refusals B069 of AncillaryPricing and B207 of WalletBalance, and `manifest.json`, which names 13 entries still missing with their reasons), checked by the tests `fixtures-scan.test.ts` and `manifest.test.ts`; since X-058 the package's [[pkfare-fake]] serves that set. The manifest's fields, the scan's rules and the facts file's citation form are Proposed (lead), made after the owner's go for wave 79 and named in the wave's report, where the owner may change it. 2026-12-02: accepted with the owner's go for wave 80. The owner's answers of 2026-12-15: the scan leaves PKFare's flight and segment ids alone, an item of an id list only when it equals an id defined in the same answer (\"Exempt, cross-checked\"), and the default path of OrderDetail is `/json/orderDetail/v14`, since `/json/orderDetail/V14` answered HTTP 404 (\"Fix it now\"). Which file records which entry of the set of 2026-12-15 is Proposed (lead), made after the owner's message of 2026-12-15 and named in the lead's report, where the owner may change it. 2026-12-15: accepted with the owner's go for wave 86.",
     "apps": ["packages"],
-    "related": ["fixture-recording", "amadeus-stub"],
+    "related": ["fixture-recording", "amadeus-stub", "pkfare-fake"],
     "see": [
       "tools/pkfare-stub/README.md",
       "tools/pkfare-stub/src/record.ts",

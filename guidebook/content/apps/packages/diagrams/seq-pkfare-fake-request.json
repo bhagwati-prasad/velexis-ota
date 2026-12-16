@@ -1,0 +1,91 @@
+{
+  "id": "seq-pkfare-fake-request",
+  "type": "sequence",
+  "title": "How the PKFare fake answers a request",
+  "caption": "tools/pkfare-stub/src/fake.ts (X-058). The route comes first and the sign before a test's script, so a path no file recorded, or a request without the fake's sign, gets the fake's own error whatever the test scripted. Every answer is a recorded file, a refusal in PKFare's recorded envelope or the fake's own error: never an invented PKFare answer.",
+  "actors": [
+    {
+      "id": "client",
+      "label": "Client under test / curl",
+      "kind": "api"
+    },
+    {
+      "id": "fake",
+      "label": "fake.ts",
+      "kind": "api"
+    },
+    {
+      "id": "set",
+      "label": "fixture-set.ts (manifest + files)",
+      "kind": "lib"
+    },
+    {
+      "id": "sign",
+      "label": "sign-check.ts",
+      "kind": "lib"
+    },
+    {
+      "id": "clock",
+      "label": "clock.ts (system clock or ManualClock)",
+      "kind": "lib"
+    }
+  ],
+  "steps": [
+    {
+      "from": "client",
+      "to": "fake",
+      "label": "POST /json/shoppingV10 { authentication: { partnerId, sign }, … }",
+      "kind": "call"
+    },
+    {
+      "from": "fake",
+      "to": "set",
+      "label": "route by the path a recorded file holds (fixture.path)",
+      "kind": "call",
+      "note": "No file recorded it (another version's path, /health/ready): 404 unknown-path. An order operation's recorded path: 501 not-served (X-064's)."
+    },
+    {
+      "from": "fake",
+      "to": "fake",
+      "label": "POST only (405, Allow: POST); body at most 1 MiB (413); a JSON object (400 invalid-json)",
+      "kind": "self"
+    },
+    {
+      "from": "fake",
+      "to": "sign",
+      "label": "legacy sign of FAKE_PARTNER_ID and FAKE_PARTNER_KEY, compared in constant time",
+      "kind": "call",
+      "note": "Missing or wrong: 401 signature-refused, the fake's own error, never PKFare's B003; nothing sent is quoted."
+    },
+    {
+      "from": "fake",
+      "to": "fake",
+      "label": "the operation's script, if a test set one: fixture, refusal, slow, timeout or drop (times counts down)",
+      "kind": "self"
+    },
+    {
+      "from": "fake",
+      "to": "set",
+      "label": "otherwise the default file: the manifest entry of the operation's name, else its one file (AncillaryPricing: the B069 refusal), else 501 no-fixture",
+      "kind": "call"
+    },
+    {
+      "from": "fake",
+      "to": "clock",
+      "label": "a slow answer or a time-out waits on the fake's clock (a test moves a ManualClock); a time-out drops after 90 s by default",
+      "kind": "call"
+    },
+    {
+      "from": "fake",
+      "to": "client",
+      "label": "the recorded status and body as JSON, or the refusal envelope 200 { errorCode, errorMsg }; Date header from the fake's clock",
+      "kind": "return"
+    },
+    {
+      "from": "fake",
+      "to": "fake",
+      "label": "request log: method, path (13+ digit runs masked), operation, outcome, scenario, code, status, times; never a header or a body",
+      "kind": "self"
+    }
+  ]
+}

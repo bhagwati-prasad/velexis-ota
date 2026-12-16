@@ -61,7 +61,8 @@ Velexis has no support mailbox (answer 9). §14's technical sentences about supp
 SDK's README §9 and its changelog as they were (no method or type changes). This answers ADR-0030 question 19 in its
 integrator-wording part only. The place of both sentences, §14.4's number and title, its technical line's words, the
 §14 introduction's clause that names §14.4 and leaving the README and the changelog as they are are Proposed (lead),
-made after the owner's go for wave 85 and named in the wave's report, where the owner may change it. Open points, named in the wave's report,
+made after the owner's go for wave 85 and named in the wave's report, where the owner may change it. 2026-12-15:
+accepted with the owner's go for wave 86. Open points, named in the wave's report,
 for the owner: the support address; how an OTA asks, "over an email" as counsel's sentence says or on the portal's
 Suppliers page as the multi-supplier plan's §4.14, PADR-0021 item 10, the privacy pack's disclosure procedure and the
 platform task PBE-100 (not built) say; which id, counsel's "booking ID" against the technical line's `reference` and

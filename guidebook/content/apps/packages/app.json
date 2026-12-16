@@ -3,7 +3,7 @@
   "name": "Shared packages and tools",
   "kind": "library",
   "product": "shared",
-  "summary": "The foundation every Velexis app builds on: seven shared TypeScript packages (config, logger, crypto, db, errors, api-types, testing) and the tools around them (Amadeus stub, PKFare sandbox recorder, Playwright e2e harness, reference-data loader, CI checks, plan linter, perf smoke test, dev key script). Half A of this guide covers packages/*, half B covers tools/*.",
+  "summary": "The foundation every Velexis app builds on: seven shared TypeScript packages (config, logger, crypto, db, errors, api-types, testing) and the tools around them (Amadeus stub, PKFare fake and sandbox recorder, Playwright e2e harness, reference-data loader, CI checks, plan linter, perf smoke test, dev key script). Half A of this guide covers packages/*, half B covers tools/*.",
   "audience": [
     "Owner hunting bugs (DB migrations, reference data, error codes, redaction, test harness)",
     "Backend developers (tenantTx, platformDb, envelope encryption, error catalogue)",
@@ -22,16 +22,16 @@
     "openapi-typescript 7.13.0, Redocly CLI 2.82.0, Ajv 8.20.0 + ajv-formats 3.0.1, yaml 2.9.1",
     "Vitest 4.1.12, ioredis 5.11.1, nodemailer 10.6.0 (tests), stripe 18.5.0 (tests)",
     "Playwright 1.65.1, @axe-core/playwright 4.14.0, otplib 12.0.1",
-    "Amadeus stub: Node http, no framework; reference data: OpenTravelData (CC BY 4.0) + Unicode CLDR 48.2.0"
+    "Amadeus stub and PKFare fake: Node http, no framework; reference data: OpenTravelData (CC BY 4.0) + Unicode CLDR 48.2.0"
   ],
   "local": {
     "url": "http://127.0.0.1:4900",
     "port": 4900,
     "command": "pnpm build && pnpm db:migrate && pnpm db:seed:reference && pnpm stub:amadeus",
-    "notes": "Libraries: nothing to start except the Amadeus stub (127.0.0.1:4900) and, for tests, Mailpit (SMTP 127.0.0.1:1025, UI/API http://127.0.0.1:8025). Prerequisites: deploy/scripts/dev-setup.sh, pnpm dev:keys, cp .env.example .env.local (development values only). Tests: pnpm test, pnpm test:int, pnpm test:e2e."
+    "notes": "Libraries: nothing to start except the Amadeus stub (127.0.0.1:4900), for PKFare work the PKFare fake (pnpm stub:pkfare, 127.0.0.1:4950; nothing calls PKFare before OBE-160) and, for tests, Mailpit (SMTP 127.0.0.1:1025, UI/API http://127.0.0.1:8025). Prerequisites: deploy/scripts/dev-setup.sh, pnpm dev:keys, cp .env.example .env.local (development values only). Tests: pnpm test, pnpm test:int, pnpm test:e2e."
   },
   "production": {
-    "host": "No host of its own: the runtime packages ship inside the backends' releases; on the VM velexis-deploy runs db/dist/cli/migrate.js (platform, reference, tenants) and reference-data/dist/cli/load.js before switching releases. Test packages, the stub and tools/e2e never reach the VM."
+    "host": "No host of its own: the runtime packages ship inside the backends' releases; on the VM velexis-deploy runs db/dist/cli/migrate.js (platform, reference, tenants) and reference-data/dist/cli/load.js before switching releases. Test packages, the Amadeus stub, the PKFare fake and recorder and tools/e2e never reach the VM."
   },
   "dependsOn": [],
   "talksTo": [
@@ -211,6 +211,30 @@
       "path": "/v1/office/queues/{queue-id}",
       "operationId": "listQueue",
       "purpose": "Stub: queue placements of active orders"
+    },
+    {
+      "method": "POST",
+      "path": "/json/shoppingV10",
+      "operationId": "Shopping",
+      "purpose": "PKFare fake (127.0.0.1:4950): shopping/success.json by default; a test may pick tg-bkk-sin, uo-hkg-bkk-return, family-ak-kul-sin or the refusal B009"
+    },
+    {
+      "method": "POST",
+      "path": "/json/precisePricing_V12",
+      "operationId": "PrecisePricing",
+      "purpose": "PKFare fake: precise-pricing/success.json by default; a test may pick order-c"
+    },
+    {
+      "method": "POST",
+      "path": "/json/penaltyV4",
+      "operationId": "Penalty",
+      "purpose": "PKFare fake: penalty/success.json"
+    },
+    {
+      "method": "POST",
+      "path": "/json/ancillaryPricingV7",
+      "operationId": "AncillaryPricing",
+      "purpose": "PKFare fake: only the recorded refusal B069 (R1); no answer with extras is recorded"
     }
   ],
   "tags": [

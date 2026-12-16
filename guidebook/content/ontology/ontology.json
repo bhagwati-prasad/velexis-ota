@@ -3845,6 +3845,11 @@
       "term": "amadeus-enterprise"
     },
     {
+      "id": "svc-pkfare",
+      "label": "PKFare (flight supplier; only its sandbox recorded so far)",
+      "class": "Supplier"
+    },
+    {
       "id": "svc-stripe",
       "label": "Stripe (PaymentIntents, Connect, Billing)",
       "class": "PaymentProvider",
@@ -5716,10 +5721,10 @@
     },
     {
       "id": "tool-pkfare-stub",
-      "label": "PKFare recorder @velexis/pkfare-stub (pnpm pkfare:record)",
+      "label": "PKFare fake and recorder @velexis/pkfare-stub (127.0.0.1:4950; pnpm stub:pkfare, pnpm pkfare:record)",
       "class": "Tool",
       "app": "packages",
-      "term": "pkfare-recorder"
+      "term": "pkfare-fake"
     }
   ],
   "assertions": [
@@ -17132,6 +17137,11 @@
       "subject": "tool-pkfare-stub",
       "property": "importsLibrary",
       "object": "pkg-logger"
+    },
+    {
+      "subject": "tool-pkfare-stub",
+      "property": "standsInFor",
+      "object": "svc-pkfare"
     },
     {
       "subject": "table-tenant-flight-search-sources",

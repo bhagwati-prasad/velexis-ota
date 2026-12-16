@@ -2,7 +2,7 @@
   "id": "components-tools",
   "type": "component",
   "title": "Inside the tools (tools/*)",
-  "caption": "Workspace packages: amadeus-stub, pkfare-stub (the PKFare recorder, X-056), e2e, reference-data. Plain Node folders without package.json: ci, perf, plan-lint, dev.",
+  "caption": "Workspace packages: amadeus-stub, pkfare-stub (the PKFare fake, X-058, and the PKFare recorder, X-056), e2e, reference-data. Plain Node folders without package.json: ci, perf, plan-lint, dev.",
   "groups": [
     {
       "id": "stub",
@@ -91,6 +91,28 @@
       "detail": "JSON fixtures per API and scenario."
     },
     {
+      "id": "pkfake",
+      "label": "fake.ts (pnpm stub:pkfare, 127.0.0.1:4950)",
+      "group": "pkfare",
+      "kind": "api",
+      "term": "pkfare-fake",
+      "detail": "Node `http`, 127.0.0.1 only (`PKFARE_STUB_PORT`, default 4950; refused in production). Answers Shopping, PrecisePricing, Penalty and AncillaryPricing (its recorded refusal B069 only, R1) at the paths the files recorded; a test's script (a recorded file, a refusal by code, slow, time-out, drop); its own errors without an `errorCode`; a request log without headers or bodies. Never invents a PKFare answer."
+    },
+    {
+      "id": "pkset",
+      "label": "fixture-set.ts",
+      "group": "pkfare",
+      "kind": "lib",
+      "detail": "Loads `manifest.json` and every file it lists; serves each file at its recorded `fixture.path`, one path per served operation; the default answer is the manifest entry of the operation's name, else its one file. No path or version table of its own."
+    },
+    {
+      "id": "pksign",
+      "label": "sign-check.ts, clock.ts",
+      "group": "pkfare",
+      "kind": "lib",
+      "detail": "The legacy `sign` of the synthetic `FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY`, compared in constant time (missing or wrong: the fake's own 401). The system clock, or a test's `ManualClock` for held answers."
+    },
+    {
       "id": "pkrecord",
       "label": "record.ts / scrub.ts (pnpm pkfare:record)",
       "group": "pkfare",
@@ -103,7 +125,7 @@
       "label": "fixtures/",
       "group": "pkfare",
       "kind": "db",
-      "detail": "`fixtures/<folder>/<scenario>.json` and `manifest.json` (X-057): the 27 fixtures of the sets of 2026-12-02 and 2026-12-15 (Shopping, PrecisePricing, Penalty, PreciseBooking, OrderPricing, Ticketing, OrderDetail, CancelOrder and ModifyOrderStatus; among the refusals Shopping B009 of 2026-12-02, AncillaryPricing B069 and WalletBalance B207), 13 entries still missing with their reasons; X-058 adds the fake server."
+      "detail": "`fixtures/<folder>/<scenario>.json` and `manifest.json` (X-057): the 27 fixtures of the sets of 2026-12-02 and 2026-12-15 (Shopping, PrecisePricing, Penalty, PreciseBooking, OrderPricing, Ticketing, OrderDetail, CancelOrder and ModifyOrderStatus; among the refusals Shopping B009 of 2026-12-02, AncillaryPricing B069 and WalletBalance B207), 13 entries still missing with their reasons; since X-058 the fake serves the files of Shopping, PrecisePricing, Penalty and AncillaryPricing."
     },
     {
       "id": "pwcfg",
@@ -138,7 +160,7 @@
     },
     {
       "id": "specs",
-      "label": "specs/**/*.e2e.ts (44 files)",
+      "label": "specs/**/*.e2e.ts (50 files)",
       "group": "e2e",
       "kind": "ui",
       "detail": "Portal, platform admin, storefront, OTA admin journeys."
@@ -240,7 +262,7 @@
       "label": "PKFare sandbox (api.pkfare.com)",
       "group": "ext",
       "kind": "external",
-      "detail": "Only `pkfare:record` calls it, by hand: one POST, no retry, no redirect, within 60 s."
+      "detail": "Only `pkfare:record` calls it, by hand: one POST, no retry, no redirect, within 60 s. The fake never does."
     },
     {
       "id": "optd",
@@ -319,6 +341,24 @@
       "kind": "data"
     },
     {
+      "from": "pkfake",
+      "to": "pkset",
+      "label": "route by recorded path",
+      "kind": "sync"
+    },
+    {
+      "from": "pkfake",
+      "to": "pksign",
+      "label": "sign check, clock",
+      "kind": "sync"
+    },
+    {
+      "from": "pkset",
+      "to": "pkfixtures",
+      "label": "reads manifest + files",
+      "kind": "data"
+    },
+    {
       "from": "pwcfg",
       "to": "stack",
       "label": "globalSetup",
@@ -346,6 +386,12 @@
       "from": "stack",
       "to": "server",
       "label": "spawn dist/cli.js",
+      "kind": "async"
+    },
+    {
+      "from": "stack",
+      "to": "pkfake",
+      "label": "spawn dist/cli.js (E2E_WITH_OTA=1)",
       "kind": "async"
     },
     {

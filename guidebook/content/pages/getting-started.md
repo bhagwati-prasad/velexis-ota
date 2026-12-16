@@ -1,7 +1,7 @@
 ---
 id: getting-started
 title: Getting started locally
-summary: From a fresh clone to the whole Velexis stack running on your machine, with seeded data, the Amadeus stub, Mailpit and (optionally) the Stripe CLI.
+summary: From a fresh clone to the whole Velexis stack running on your machine, with seeded data, the Amadeus stub, Mailpit, (optionally) the Stripe CLI and, for PKFare work, the PKFare fake.
 order: 20
 ---
 
@@ -121,6 +121,7 @@ Daily, in separate terminals (or `pnpm dev` for all apps at once through Turbore
 |---|---|---|---|
 | Mailpit | `mailpit --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025` | <http://localhost:8025> | the UI loads |
 | Amadeus stub | `pnpm stub:amadeus` (`tsc -b && node dist/cli.js`) | `127.0.0.1:4900` | no health route; any path answers an Amadeus-style 404 |
+| PKFare fake (PKFare work only) | `pnpm stub:pkfare` (`tsc -b && node dist/cli.js`) | `127.0.0.1:4950` | no health route; a path no fixture recorded answers the fake's own 404 `unknown-path` |
 | Platform API + worker | `pnpm --filter @velexis/platform-backend dev` | API `:3100`, worker health `:3101` | `curl -s 127.0.0.1:3100/health/ready`, `curl -s 127.0.0.1:3101/health/ready` |
 | OTA API + worker | `pnpm --filter @velexis/ota-backend dev` | API `:4000`, worker health `:4001` | `curl -s 127.0.0.1:4000/health/ready` (loopback only), `curl -s 127.0.0.1:4001/health/ready` |
 | Portal | `pnpm --filter @velexis/platform-frontend dev` | <http://localhost:3000> | `/health/ready` |
@@ -175,12 +176,28 @@ Since OBE-128 checkout completion creates its order through the [[ingestion-engi
 the stub is still the only place Create order has been proven (`create-order-engine.int.test.ts`). A run on Amadeus's
 real test environment waits on an office id for the test application, which the owner has been asked for.
 
-PKFare has no stub yet. `repo:tools/pkfare-stub` holds the [[pkfare-recorder]] `pnpm pkfare:record` (X-056), which
-records fixtures from PKFare's sandbox with your own sandbox credentials, and the fixtures X-057 committed (27 fixtures:
-the set of 2026-12-15 and one refusal kept from 2026-12-02, with their manifest); running the stack never needs them,
-and X-058 adds the fake server.
-Since OBE-159 `PKFARE_BASE_URL_TEST` and `PKFARE_BASE_URL_LIVE` in both `.env.example` files point at that fake's
-address, `http://127.0.0.1:4950`. Nothing listens there yet, and nothing calls PKFare until OBE-160 binds the client.
+## The PKFare fake
+
+Since X-058 (2026-12-15, wave 86) `repo:tools/pkfare-stub` holds the [[pkfare-fake]], PKFare's counterpart of the
+Amadeus stub: `pnpm stub:pkfare` starts it on `127.0.0.1:4950` (`PKFARE_STUB_PORT`), the address that
+`PKFARE_BASE_URL_TEST` and `PKFARE_BASE_URL_LIVE` of both `.env.example` files have named since OBE-159. It answers
+PKFare's Shopping, PrecisePricing, Penalty and AncillaryPricing from the fixtures X-057 committed (27 fixtures: the set
+of 2026-12-15 and one refusal kept from 2026-12-02, with their manifest), at the paths those fixtures recorded, and
+never invents a PKFare answer.
+
+| Behaviour | Value |
+|---|---|
+| Every search, pricing and fare-rules request | Its recorded answer, whatever was asked: the fake reads nothing of the body but the `sign` |
+| AncillaryPricing (extras) | Only the sandbox's recorded refusal B069 "AncillaryPricing is offline-1": no answer with extras is recorded yet (R1) |
+| Signature | The legacy `sign` of the package's synthetic partner id and key (`FAKE_PARTNER_ID`, `FAKE_PARTNER_KEY`; no PKFare values); a missing or wrong one gets the fake's own `401` |
+| The order operations (PreciseBooking, OrderPricing, OrderDetail, CancelOrder, Ticketing, WalletBalance, ModifyOrderStatus) | `501` `not-served`: they are X-064's |
+| Another path or version | `404` `unknown-path`, naming the path and the four it serves |
+| Scripted refusals, slow answers, time-outs, dropped connections | For tests that start it in-process (`createPkfareFake`), on a clock they move |
+
+Start it for PKFare work only: nothing calls PKFare until OBE-160 binds the client, and no seed writes a PKFare
+account, so a local account must hold the fake's two constants to be answered. With `E2E_WITH_OTA=1` the end-to-end
+stack starts its own fake on 4950, so stop yours before a run. The [[pkfare-recorder]] `pnpm pkfare:record` (X-056)
+records fixtures from PKFare's sandbox with your own sandbox credentials; running the stack never needs it.
 
 ## Mailpit
 
@@ -273,5 +290,5 @@ credentials, MFA secrets, payout details) becomes undecryptable.
 | Cookies missing, endless redirects to sign-in | Mixed `localhost` / `127.0.0.1`, or Safari | Use `localhost` and Chromium or Firefox |
 | No card payment on the storefront | No Stripe test keys: the committed `…_replace_me` dummies count as unset | Real test keys + Stripe CLI, or use the airline card |
 | `OOM command not allowed` from Redis | A cache key without TTL | `redis-cli --bigkeys`; every cache key needs a TTL (a bug) |
-| Port already in use | Another stack (for example an e2e run) holds 3000–4001 | Stop it; the e2e harness refuses to start on busy ports too |
+| Port already in use | Another stack (for example an e2e run) holds 3000–4001 (with `E2E_WITH_OTA=1` also 4173–4175, 4900 and 4950) | Stop it; the e2e harness refuses to start on busy ports too |
 | Stale types after a contract or migration change | Generated files not rebuilt | `pnpm contracts:generate`, `pnpm db:codegen`, `pnpm build` |

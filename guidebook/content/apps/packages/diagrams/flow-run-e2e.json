@@ -26,7 +26,7 @@
       "title": "Everything with the OTA",
       "actor": "Developer",
       "body": "`E2E_WITH_OTA=1 pnpm test:e2e -- --project=portal --project=platform-admin --project=storefront --project=ota-admin`.",
-      "expect": "11 processes, demo OTA `tenant_demo` seeded; ports 3000-3002, 3100-3101, 4000-4001, 4173-4175, 4900."
+      "expect": "12 processes, the PKFare fake among them (X-058; build it with `pnpm --filter @velexis/pkfare-stub build` if `pnpm build` was not run), demo OTA `tenant_demo` seeded; ports 3000-3002, 3100-3101, 4000-4001, 4173-4175, 4900 and 4950."
     },
     {
       "title": "After a failure",

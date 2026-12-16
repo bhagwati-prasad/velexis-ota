@@ -1,7 +1,7 @@
 ---
 id: usage
 title: Shared packages and tools — usage guide
-summary: How to use and test the foundation of every Velexis app — config, logging and redaction, envelope encryption, tenantTx and migrations, the error catalogue, the API contract types, the test harness — and the tools around it (Amadeus stub, Playwright stack, reference data, CI checks, plan-lint, perf, dev keys), with what to check in PostgreSQL, Redis and Mailpit.
+summary: How to use and test the foundation of every Velexis app — config, logging and redaction, envelope encryption, tenantTx and migrations, the error catalogue, the API contract types, the test harness — and the tools around it (Amadeus stub, PKFare fake and recorder, Playwright stack, reference data, CI checks, plan-lint, perf, dev keys), with what to check in PostgreSQL, Redis and Mailpit.
 ---
 
 ## What it is
@@ -14,7 +14,8 @@ Two halves, one guide:
   ([[tenant-tx]], [[platform-db]]) and migrations ([[migration-runner]]), one error model ([[error-catalogue]],
   [[app-error]], [[error-envelope]]), the API contract types ([[operations-index]], [[job-envelope]]) and test support
   ([[test-template-database]]).
-- **Half B — tools (`repo:tools`).** The [[amadeus-stub]] (a fake Amadeus on port 4900), the [[pkfare-recorder]]
+- **Half B — tools (`repo:tools`).** The [[amadeus-stub]] (a fake Amadeus on port 4900), the [[pkfare-fake]] (a
+  fake PKFare on port 4950 that answers from recorded fixtures, `pnpm stub:pkfare`, X-058), the [[pkfare-recorder]]
   (`pnpm pkfare:record`, PKFare's sandbox, X-056), the Playwright
   [[e2e-stack]], the [[reference-data-snapshot]] and its [[reference-loader]], CI's own checks
   ([[check-package-json]], [[check-no-hardcoded-hosts]], [[repository-guards]], [[pci-refs-checker]]),
@@ -38,7 +39,7 @@ neighbours
 | `@velexis/api-types` | `repo:packages/api-types` | Types generated from both OpenAPI documents, operations index, queue messages | Inside every app (types erased) |
 | `@velexis/testing` | `repo:packages/testing` | Test databases, Redis, clock, builders, response check, Mailpit, stub, Stripe | Never (devDependency only) |
 | `@velexis/amadeus-stub` | `repo:tools/amadeus-stub` | Amadeus OAuth + 12 operations from fixtures, scenarios | Never (refuses production) |
-| `@velexis/pkfare-stub` | `repo:tools/pkfare-stub` | The PKFare sandbox recorder `pnpm pkfare:record` (X-056) and its committed fixtures with their manifest (X-057); X-058 adds the fake server | Never (refuses CI and production) |
+| `@velexis/pkfare-stub` | `repo:tools/pkfare-stub` | The PKFare fake `pnpm stub:pkfare` on 127.0.0.1:4950, which answers search, pricing, fare rules and extras pricing from the recorded fixtures (X-058); the PKFare sandbox recorder `pnpm pkfare:record` (X-056) and its committed fixtures with their manifest (X-057) | Never (the fake refuses production; the recorder refuses CI and production) |
 | `@velexis/e2e` | `repo:tools/e2e` | Playwright journeys against the built stack | Never |
 | `@velexis/reference-data` | `repo:tools/reference-data` | Vendored airports/airlines/… CSVs + loader | Loader runs at deploy |
 | `tools/ci`, `tools/plan-lint` | `repo:tools/ci`, `repo:tools/plan-lint` | CI checks, plan validation and progress | Never |
@@ -63,6 +64,12 @@ expect: one JSON line per applied migration file (none on a second run), then on
 command: pnpm stub:amadeus
 url: http://127.0.0.1:4900
 expect: "amadeus-stub: listening on http://127.0.0.1:4900 (ready in … ms …"; GET / answers 404 code 38196 (no route) — that is normal
+```
+
+```try
+command: pnpm stub:pkfare
+url: http://127.0.0.1:4950
+expect: "pkfare-stub: listening on http://127.0.0.1:4950 (27 recorded files; serves Shopping /json/shoppingV10, …"; GET /health/ready answers the fake's own 404 unknown-path (no health route) — that is normal; start it for PKFare work only
 ```
 
 ```try
@@ -196,6 +203,73 @@ Every route of the stub, what to try and what should happen (fixtures under `rep
 flow-drive-stub
 ```
 
+#### PKFare fake (`pnpm stub:pkfare`, port 4950)
+
+The [[pkfare-fake]] (`repo:tools/pkfare-stub/README.md`, X-058, merged on 2026-12-15 in wave 86) answers PKFare's
+Shopping, PrecisePricing, Penalty and AncillaryPricing from the fixture set of the next section, on `127.0.0.1` only:
+for tests, which start it in-process (`createPkfareFake`), and, with `E2E_WITH_OTA=1`, for the end-to-end stack, which
+starts its build on port 4950, takes its own 404 on `/health/ready` as ready and points `PKFARE_BASE_URL_TEST` and
+`_LIVE` of every process at it. It never invents a PKFare answer. It serves each file at the path the file recorded
+(the recorder's defaults of 2026-12-15, the manifest's `versionSet`) and holds no path or version table of its own:
+which version set Velexis certifies on stays ADR-0030 question 21 (46a), open, and another answer means recording the
+set again. A request must carry, in its body, the legacy `sign` of the package's synthetic partner id and key
+(`FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY`, no PKFare values; give them to the client under test as its account's
+partner id and key); the fake reads nothing else of the body, so a recorded answer comes back whatever was asked. In
+daily work start it for PKFare work only: nothing calls PKFare before OBE-160's adapter, which waits for (46a).
+
+| Path (POST only) | Default answer | A test may pick instead |
+|---|---|---|
+| `/json/shoppingV10` (Shopping) | `shopping/success.json` | `tg-bkk-sin`, `uo-hkg-bkk-return`, `family-ak-kul-sin`, and the recorded refusal B009 (`supplier-offline`) |
+| `/json/precisePricing_V12` (PrecisePricing) | `precise-pricing/success.json` | `order-c` |
+| `/json/penaltyV4` (Penalty) | `penalty/success.json`, with the one Penalty text "Be subjected to airline rules.;" | none |
+| `/json/ancillaryPricingV7` (AncillaryPricing) | `ancillary-pricing/ancillary-offline.json`: the recorded refusal B069 "AncillaryPricing is offline-1", HTTP 200 (PKF-126) | none |
+| The recorded paths of PreciseBooking, OrderPricing, OrderDetail, CancelOrder, Ticketing, WalletBalance and ModifyOrderStatus | `501` `not-served`, naming the operation: the order operations are X-064's | none |
+| Any other path (another version's, such as `/json/shoppingV4`, or `/health/ready`) | `404` `unknown-path`, naming the path and the four paths served | none |
+
+**What it builds without (R1).** PKFare's sandbox refused every AncillaryPricing call with B069 on 2026-12-15, and the
+manifest lists the entry "AncillaryPricing" as missing, so no answer with extras exists: no test of the fake prices a
+bag or a seat, and OBE-180's readers wait for a later recording, after PKFare enables the API (who asks PKFare and
+who records afterwards is open). R1 is the lead's reading of X-058, Proposed (lead), kept by the owner's go for wave
+86, which the owner may still change.
+
+**A test's script** (`fake.script(operation, script, { times })`, for the four operations; `times` plays it for that
+many requests, else until `clearScripts`). A request that the fake refuses first (a wrong path, method, body or `sign`)
+uses up no script.
+
+| Script | What the fake does |
+|---|---|
+| `fixture` | Answers another recorded file of the operation, by its scenario |
+| `refusal` | Answers PKFare's refusal envelope as the set recorded it, HTTP 200 with `errorCode` and `errorMsg`: the recorded file where the set holds that code for the operation (B009 for Shopping, B069 for AncillaryPricing), otherwise the test's code (capital letters and digits, never `0`, a success) with the test's message or `pkfare-stub: refusal <code> scripted by the test` |
+| `slow` | The default answer, held `delayMs` on the fake's clock |
+| `timeout` | No answer: the connection is held, then dropped after `holdMs` (default 90 s, longer than every time-out of OBE-159's client) |
+| `drop` | The connection is dropped as soon as the request is read, with no answer |
+
+Held answers wait on the fake's clock: a test passes a `ManualClock` and moves it (`set`, `advance`), so it never
+waits. The fake's own errors answer `{ "pkfareStub": { "error", "message" } }` and never an `errorCode`, so a client
+cannot take one for PKFare's answer: `400` `invalid-target` or `invalid-json`, `401` `signature-refused`, `404`
+`unknown-path`, `405` `method-not-allowed` (with `Allow: POST`), `413` `payload-too-large` (over 1 MiB), `500`
+`internal-error`, `501` `not-served` or `no-fixture` (an operation with no default file; it names the operation).
+
+**What it never does.** It never invents a PKFare answer or a success and never calls PKFare. It never binds an
+address but `127.0.0.1`, and `pnpm stub:pkfare` refuses to start with `APP_ENV` or `NODE_ENV` `production`, so it
+never runs on the VM. It does not answer Signature V2
+(not built), and it answers a wrong `sign` with its own 401, never PKFare's B003 (no fact gives PKFare's answer to a
+wrong legacy `sign`). It does not replay a recorded `durationMs` (a slow answer is a test's script), never quotes what
+was sent, and keeps no header, body, partner id or sign in its request log (`fake.requests()`) or its terminal lines
+(a run of 13 or more digits in a path is masked to its last 4).
+
+Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may change it:
+the routing by the recorded paths, one path per served operation, and each operation's default answer; the legacy
+`sign` with synthetic constants and the fake's own 401; a scripted refusal by any code (the wave's question 5 for the
+owner, option (a); under option (b), recorded refusals only, OBE-162's `sold_out` and `refused` would wait for a
+recorded PrecisePricing refusal); port 4950 on the loopback, the stack's entry under `E2E_WITH_OTA=1` and the base URLs
+it sets on every process; the error envelope, codes and statuses; the script kinds and `times`, the 90 s hold and the
+clock's interface; the request log's fields and the terminal line; the export names and the root script `stub:pkfare`.
+
+```diagram
+flow-drive-pkfare-fake
+```
+
 #### PKFare recorder (`pnpm pkfare:record`)
 
 The [[pkfare-recorder]] (`repo:tools/pkfare-stub/README.md`, X-056) records one answer of PKFare's sandbox as a
@@ -224,12 +298,30 @@ read, not measured. The owner's answers of 2026-12-15: the scan leaves PKFare's 
 of an id list only when it equals an id defined in the same answer ("Exempt, cross-checked"), and the recorder's
 default OrderDetail path is `/json/orderDetail/v14`, since the page's `V14` answered HTTP 404 ("Fix it now"). Which
 file records which entry, rows PKF-126 to PKF-132 and the two numbers are Proposed (lead), made after the owner's
-message of 2026-12-15 and named in the lead's report, where the owner may change it; whether the two numbers are
-adopted is open. No fake server exists yet (X-058); the tests need no credentials and no network beyond the loopback.
+message of 2026-12-15 and named in the lead's report, where the owner may change it. 2026-12-15: accepted with the
+owner's go for wave 86, the two numbers as proposals (whether they are adopted stays open). Since X-058 the
+[[pkfare-fake]] (above) serves this set. The tests need no credentials and make no call off the machine: the
+recorder's run against a server of the test on `127.0.0.1`, and the fake's loopback test only tries the machine's own
+other addresses, expecting each to refuse.
+
+2026-12-15 (X-059, merged in wave 86): section 15 of the facts file (`repo:ota/docs/suppliers/pkfare-facts.md`), "Exit
+of P1", checks the plan's assumptions A6, A8 and A9 against this set and decides nothing. Of the 21 facts they rest
+on, 7 hold, in the sandbox only, none does not hold and 14 are still assumed, among them the wallet's balance and the
+refusal B022, which balance Ticketing debits, reimbursements, voids and refunds, the hold, an AncillaryPricing answer
+with extras (B069) and a reliable mark for low-cost content. A8's "holds" rests on the plan's own reading of
+"unticketed" (no Ticketing request sent): CancelOrder released an unpaid order, and refused one that Ticketing had
+paid (B042). Its list of what is still assumed (15.5) holds the 37 rows whose status says `assumed`, 15 of them on the
+money path, each with its question to PKFare in section 13. It answers no open question: whether PKFare's production
+answers as the sandbox did is not shown; the fixtures show no reliable mark for low-cost content, which stays the
+owner's question (OADR-0020 question 1, ADR-0030 question 6); (46a) stays open and no version set is picked; and the
+owner's own parts of A6 (ADR-0030 items 5, 23 and 27) and decision 12 are not checked. With X-058 and X-059, phase C
+(P1) of the multi-supplier plan is done. The section's place and layout, the parts of each assumption and the wording
+of the verdicts are Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the
+owner may change it.
 
 | What to try | Command | What should happen |
 |---|---|---|
-| The tests | `pnpm --filter @velexis/pkfare-stub test` | The recorder against a server of the test on `127.0.0.1`, with made-up ids and keys; no real call |
+| The tests | `pnpm --filter @velexis/pkfare-stub test` | 7 files, 83 tests: the recorder against a server of the test on `127.0.0.1`, with made-up ids and keys, the scrubber, the fixture checks and, since X-058, the fake; no real call |
 | The fixture checks | `pnpm --filter @velexis/pkfare-stub test fixtures-scan manifest` | No unscrubbed value in any fixture; every file has a manifest entry and a fact that cites it |
 | Without credentials | `pnpm pkfare:record WalletBalance` | Exit 1, naming every missing `PKFARE_RECORD_*` variable and never a value |
 | In CI | `CI=1 pnpm pkfare:record WalletBalance` | Refused at once (also when `APP_ENV` or `NODE_ENV` is `production`) |
@@ -504,5 +596,9 @@ any extra query parameter — always the same `403`, never a hint of why.
 | `Project(s) "storefront" not found` | Project needs the OTA stack | `E2E_WITH_OTA=1 pnpm test:e2e -- --project=storefront` |
 | Stub `401` 38190 | Token from another/restarted stub | Request a new token |
 | Stub `400` 90001 | Misspelt `X-Stub-Scenario` | Use a name from the list above |
+| PKFare fake `401` `signature-refused` | The client's partner id and key are not the fake's | Give the client `FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY` of `@velexis/pkfare-stub` as its account's partner id and key |
+| PKFare fake `404` `unknown-path` on a PKFare path | Another version's path, or a path no file of the set recorded | Call the recorded path the message names; another version set means recording again |
+| `port 4950 (pkfare-stub) is in use` (e2e with `E2E_WITH_OTA=1`) | A `pnpm stub:pkfare` of your own | Stop it; the stack starts its own fake |
+| `pkfare-stub: tools/pkfare-stub/dist/cli.js` among the apps that are not built (e2e) | `E2E_WITH_OTA=1` needs the fake's build, which `pnpm test:e2e`'s `build:tools` does not make | `pnpm --filter @velexis/pkfare-stub build` (or `pnpm build`) |
 | `reference.load_failed` with `42501` | Loader ran as `velexis_ota_app` | `DATABASE_URL` must be the platform role |
 | `fetch.mjs --check` fails on SHA-256 | A CSV was edited by hand | Revert; use `data/overrides.csv` |

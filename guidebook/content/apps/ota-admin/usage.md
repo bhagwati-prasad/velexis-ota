@@ -156,6 +156,7 @@ code." (answer 11, option (a): the airline's code; what the API accepts is the s
 word. OBE-154's three other console files are closed. The Amadeus stub finds an order by its own locator only, so a
 closure by an airline's code is not proven on the stub. The texts and the dialog's hidden field `velexisSupplied` are
 Proposed (lead), made after the owner's go for wave 85 and named in the wave's report, where the owner may change it.
+2026-12-15: accepted with the owner's go for wave 86.
 Open points, named in the wave's report, for the owner: for such a booking two texts outside answer 11's list still
 name an office, the dialog's refusal of an order of another office ("This order belongs to an office outside this
 OTA's offices. Check the record locator.", `OFFICE_NOT_ALLOWED`) and the "Outcome unknown, reconciling" banner ("The
@@ -372,7 +373,7 @@ answers 2 and 12 of 2026-12-13): a case of `repo:ota/admin/src/app/(console)/set
 the list with `NotificationTemplateKey` in the OTA OpenAPI document and fails when either side adds or drops a key, or
 when their order differs (answer 12: the admin's list follows the API's order). The case's place, name and messages
 and reading the document as text are Proposed (lead), made after the owner's go for wave 85 and named in the wave's
-report, where the owner may change it.
+report, where the owner may change it. 2026-12-15: accepted with the owner's go for wave 86.
 
 ### Supplier log `/supplier-log`
 

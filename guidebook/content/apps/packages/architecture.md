@@ -1,7 +1,7 @@
 ---
 id: architecture
 title: Shared packages and tools — architecture guide
-summary: How packages/* and tools/* are built — public APIs, the tenantTx and migration machinery, envelope encryption, the generated error catalogue and contract types, the template-database test harness, the Amadeus stub, the Playwright stack, the reference loader and CI's checks — with their data, flows, lifecycles and a map of where to change things.
+summary: How packages/* and tools/* are built — public APIs, the tenantTx and migration machinery, envelope encryption, the generated error catalogue and contract types, the template-database test harness, the Amadeus stub, the PKFare fake, the Playwright stack, the reference loader and CI's checks — with their data, flows, lifecycles and a map of where to change things.
 ---
 
 ## At a glance
@@ -32,7 +32,7 @@ Dependency direction: `db → config, logger`; `errors → api-types` (types onl
 | Tool | Kind | Entry point | Commands |
 |---|---|---|---|
 | `@velexis/amadeus-stub` | workspace package, Node `http` server | `repo:tools/amadeus-stub/src/cli.ts` (`dist/cli.js`), `createStubServer` | `pnpm stub:amadeus` (port 4900), `record`, `test` |
-| `@velexis/pkfare-stub` | workspace package, the recorder of PKFare's sandbox (X-056) and the fixture sets it recorded on 2026-12-02 and 2026-12-15 with their manifest (X-057); X-058 adds a fake server | `repo:tools/pkfare-stub/src/cli.ts` (`dist/cli.js`), `repo:tools/pkfare-stub/src/record.ts` | `pnpm pkfare:record <operation>`, `test` |
+| `@velexis/pkfare-stub` | workspace package: the [[pkfare-fake]] (X-058), a Node `http` server on `127.0.0.1` that answers from the recorded fixtures; the recorder of PKFare's sandbox (X-056); the fixture sets it recorded on 2026-12-02 and 2026-12-15 with their manifest (X-057) | `repo:tools/pkfare-stub/src/cli.ts` (`dist/cli.js`), `createPkfareFake` (`repo:tools/pkfare-stub/src/fake.ts`, exported by `repo:tools/pkfare-stub/src/index.ts`), `repo:tools/pkfare-stub/src/record.ts` | `pnpm stub:pkfare` (port 4950), `pnpm pkfare:record <operation>`, `test` |
 | `@velexis/e2e` | workspace package, Playwright 1.65.1 | `repo:tools/e2e/playwright.config.ts`, `repo:tools/e2e/support/stack.ts` | `pnpm test:e2e -- …`, `pnpm --filter @velexis/e2e test` |
 | `@velexis/reference-data` | workspace package + plain scripts | `repo:tools/reference-data/src/cli/load.ts`, `repo:tools/reference-data/scripts/fetch.mjs` | `pnpm db:seed:reference`, `check`, `fetch`, `validate`, `test:int` |
 | `tools/ci` | plain Node, no package.json | `repo:tools/ci/check-package-json.mjs`, `repo:tools/ci/check-no-hardcoded-hosts.mjs`, `repo:tools/ci/check-pci-refs.mjs`, `repo:tools/ci/fix-pci-refs.mjs` | `node --test tools/ci/*.test.mjs` |
@@ -79,6 +79,13 @@ components-tools
 
 - **amadeus-stub**: route table of 12 operations + OAuth, request validation against `docs/amadeus-api/`,
   [[stub-scenario]]s, in-memory [[stub-orders]], [[fixture-recording]] with scrubbing and a personal-data scan.
+- **pkfare-stub**: the [[pkfare-fake]] (since X-058, 2026-12-15): `fake.ts` routes a request only by the path a
+  recorded file holds (`fixture-set.ts` loads `fixtures/manifest.json` and every file it lists), checks the legacy
+  `sign` of the package's synthetic partner id and key (`sign-check.ts`), plays a test's script on its own clock
+  (`clock.ts`) and answers anything else with its own error, which carries no PKFare `errorCode`; and the
+  [[pkfare-recorder]] (X-056) with its allow-list scrubbing (`record.ts`, `scrub.ts`). The fake takes the operations'
+  names and fixture folders from the recorder's table (`PKFARE_OPERATIONS`) and its `legacySign`, never the table's
+  paths.
 - **e2e**: [[e2e-stack]] global setup, [[playwright-project]]s, fixtures that arrange data through the platform API
   (`support/fixtures.ts`) or `support/seed.ts`, [[storefront-guards]] and card-leak guards, 50 spec files (28 at the top, 10 for the OTA admin, 12 for the storefront; X-063 added two).
 - **reference-data**: [[reference-data-snapshot]] (7 CSVs, `SOURCES.md`, [[overrides-csv]]), offline validation,
@@ -189,6 +196,10 @@ seq-stub-request
 ```
 
 ```diagram
+seq-pkfare-fake-request
+```
+
+```diagram
 seq-reference-load
 ```
 
@@ -240,6 +251,7 @@ e2e-run-states
 | PostgreSQL 16 | `pg` 8.23.1 + Kysely | Roles of `repo:deploy/postgres/bootstrap.sql`; `repo:deploy/postgres/schemas.sql` is its in-database tail |
 | Redis 7 | BullMQ (in the apps), `ioredis` in tests | Names from `@velexis/api-types/jobs` |
 | Amadeus | The stub in dev/test/e2e; `record` against `https://test.travel.api.amadeus.com` by hand | Specifications in `docs/amadeus-api/`; the stub's route table equals the OTA document's `x-amadeus` entries |
+| PKFare | The [[pkfare-fake]] in tests and, with `E2E_WITH_OTA=1`, the e2e stack (X-058); `pkfare:record` against PKFare's sandbox by hand (X-056) | Facts in `repo:ota/docs/suppliers/pkfare-facts.md`, which cites PKFare's pages in `docs/pkfare/`; the fake serves the paths that the files of `repo:tools/pkfare-stub/fixtures/manifest.json` recorded and no table of its own |
 | Stripe | `signedStripeEvent` (tests); Stripe CLI forwarders (e2e nightly, `stripe-listen.sh` locally) | Fixtures of the ten webhook event types in `repo:packages/testing/fixtures/stripe` |
 | Mailpit | `@velexis/testing/mailpit` (API v1 over `fetch`) | SMTP 127.0.0.1:1025, API http://127.0.0.1:8025 |
 | OpenTravelData + Unicode CLDR | `scripts/fetch.mjs`, by hand | CC BY 4.0 attribution "Contains data from OpenTravelData (CC BY 4.0)"; licences re-checked on each snapshot |
@@ -265,9 +277,16 @@ e2e-run-states
 - **Logs.** One redaction list; `err` serializer drops bodies, headers and config; request and response objects are
   never bound to the logger; `/health*` not logged.
 - **Errors.** Envelopes never carry a stack, a cause or an echoed input value; unknown throws become 500.
-- **Test code stays out of releases.** `@velexis/testing` and `@velexis/amadeus-stub` must be devDependencies
-  ([[check-package-json]]); `pnpm deploy --prod` leaves them out anyway. The stub binds 127.0.0.1 and refuses
-  `APP_ENV`/`NODE_ENV=production`; `record` also refuses when `CI` is set and never prints the secret or token.
+- **Test code stays out of releases.** `@velexis/testing`, `@velexis/amadeus-stub` and, since X-058,
+  `@velexis/pkfare-stub` must be devDependencies ([[check-package-json]]); `pnpm deploy --prod` leaves them out anyway,
+  and no app lists or imports `@velexis/pkfare-stub` (its `cli.test.ts` checks the seven apps). The stub binds
+  127.0.0.1 and refuses `APP_ENV`/`NODE_ENV=production`; `record` also refuses when `CI` is set and never prints the
+  secret or token. The [[pkfare-fake]] binds 127.0.0.1 only (its test connects to every other address of the machine
+  and expects a refusal), and `pnpm stub:pkfare` refuses production too; it accepts only its own synthetic partner id
+  and key (`FAKE_PARTNER_ID`, `FAKE_PARTNER_KEY`, no PKFare values), compares the `sign` in constant time, and neither
+  its request log nor its terminal lines keep a header, a body, a partner id or a sign. `pkfare:record` refuses CI,
+  production and any host but PKFare's sandbox, and searches what it writes for every credential, signature, document
+  and card number.
 - **Supply chain.** Exact versions; GitHub Actions pinned to commit SHAs with a tag comment; [[check-no-hardcoded-hosts]]
   keeps service locations in configuration.
 - **e2e.** Stripe values must be test mode (live keys refused); seed stdout (passwords, keys) is discarded; Stripe CLI
@@ -290,6 +309,7 @@ e2e-run-states
 | `STORAGE_DRIVER`, `STORAGE_DIR` | OTA backend → `createStorage` | `local` only (`STORAGE_DRIVERS = ["local"]`): the configuration check refuses `s3` (`STORAGE_DRIVER must be one of local`); `s3` is a planned driver (`PLANNED_STORAGE_DRIVERS`) that `createStorage` refuses as not implemented yet (ADR-0017) |
 | `MIGRATE_TENANT_CONCURRENCY`, `MIGRATE_TENANT_MAX_FAILURE_RATIO` | `deploy.sh` (from `migrator.env`) | Fan-out defaults 4 and 0.1 |
 | `STUB_PORT` | stub CLI | default 4900 |
+| `PKFARE_STUB_PORT` | PKFare fake CLI (`pnpm stub:pkfare`; X-058) | default 4950, the port of `PKFARE_BASE_URL_TEST` and `_LIVE` in the `.env.example` files (listed, commented out, in the root one); change those two with it. The e2e stack sets it to 4950 and both base URLs of every process to the fake |
 | `AMADEUS_STUB_CLIENT_ID`, `AMADEUS_STUB_CLIENT_SECRET` | stub CLI | Optional, both or neither (listed, commented out, in the root `.env.example`): the only client credentials the token endpoint accepts (otherwise any non-empty pair); one alone exits 2 |
 | `AMADEUS_RECORD_CLIENT_ID`, `AMADEUS_RECORD_CLIENT_SECRET`, `AMADEUS_RECORD_BASE_URL` | `record` | Developer's own test credentials; never committed |
 | `PKFARE_RECORD_SIGNATURE`, `PKFARE_RECORD_PARTNER_ID`, `PKFARE_RECORD_BASE_URL`, `PKFARE_RECORD_KEY`, `PKFARE_RECORD_KEY_ID`, `PKFARE_RECORD_SECRET` | `pkfare:record` | A person's PKFare sandbox credentials; never committed, never in CI. The mode (`legacy` or `v2`) has no default; the base URL must be the sandbox host `https://api.pkfare.com` |
@@ -317,6 +337,7 @@ Values of secrets live in `.env.local` (dev, git-ignored) or `/etc/velexis/<app>
 | `repo:packages/testing/test/integration/test-database.int.test.ts` (+ parallel file) | Clones isolated in parallel, `drop()` with open connections | `pnpm --filter @velexis/testing test:int` |
 | `repo:tools/amadeus-stub/test/server.test.ts`, `orders.test.ts`, `shopping.test.ts`, `fixtures-scan.test.ts` | Routes, OAuth, validation, scenarios, orders, no personal data in fixtures | `pnpm --filter @velexis/amadeus-stub test` |
 | `repo:tools/pkfare-stub/test/record.test.ts`, `scrub.test.ts`, `fixtures-scan.test.ts`, `manifest.test.ts` | The PKFare recorder refuses in CI, without a credential and off the sandbox host; both signatures; synthetic travellers; allow-list scrubbing; no credential or signature in anything it prints or writes; no unscrubbed value in a committed fixture; the manifest, the fixtures and the facts file agree | `pnpm --filter @velexis/pkfare-stub test` |
+| `repo:tools/pkfare-stub/test/fake.test.ts`, `fixture-set.test.ts`, `cli.test.ts` (X-058) | The [[pkfare-fake]]: the four operations answer their recorded files at their recorded paths, AncillaryPricing only its refusal B069; a missing or wrong `sign` gets the fake's own 401 and nothing sent is echoed; each script (a recorded file, a refusal by code, slow, time-out, drop, `times`) on a `ManualClock`; other paths, the order operations' and other versions' among them, get the fake's own errors; the loopback bind; the request log keeps no header or body. The loader over the committed set and over broken copies. `pnpm stub:pkfare`'s port, production refusal and lines; the package's exports and files; no app lists or imports it. With the recorder's tests, 7 files and 83 tests. Open point (X-058's merged note): the loopback test ("[X-058 AC2] binds to 127.0.0.1 and to no other interface of the machine") timed out after 5 s in GitHub's "Build and test" of CI run 49671633550 on `dfe15981`, while it passed in every local run; its cause is not investigated, and a fix, which changes the test, is a fix task outside the plan, the lead's to propose and the owner's to approve | `pnpm --filter @velexis/pkfare-stub test -- fake` |
 | `repo:tools/reference-data/test/integration/load.int.test.ts` | Loader idempotent, codes moving between rows, never deletes | `pnpm --filter @velexis/reference-data test:int` |
 | `repo:tools/e2e/test/stack.test.ts` and siblings | The harness itself (settings, env of each app, ports, guards) | `pnpm --filter @velexis/e2e test` |
 | `repo:tools/ci/ci-workflow.test.mjs` and siblings | Workflow layout, pins, PCI refs, Node major (they read the workflows with `repo:tools/ci/workflow-reader.mjs`, no YAML package) | `node --test tools/ci/*.test.mjs` |
@@ -374,6 +395,11 @@ ADR-0015's levels: unit (`*.test.ts`), integration (`test/integration/**/*.int.t
 | Stub fixtures | `repo:tools/amadeus-stub/fixtures` (+ `repo:tools/amadeus-stub/fixtures/README.md`) |
 | Recording and scrubbing | `repo:tools/amadeus-stub/src/record.ts`, `repo:tools/amadeus-stub/src/scrub.ts` |
 | PKFare recording: operations, versions, signatures, travellers / allow-lists | `repo:tools/pkfare-stub/src/record.ts` / `repo:tools/pkfare-stub/src/scrub.ts` |
+| PKFare fake: the order of the checks, its own errors, the scripts, the request log | `repo:tools/pkfare-stub/src/fake.ts` |
+| PKFare fake: which file answers which path, each operation's default answer | `repo:tools/pkfare-stub/src/fixture-set.ts` (it reads `repo:tools/pkfare-stub/fixtures/manifest.json`; a new set is a new recording, never a table) |
+| PKFare fake: the synthetic partner id and key, the `sign` check | `repo:tools/pkfare-stub/src/sign-check.ts` |
+| PKFare fake: the clock of held answers | `repo:tools/pkfare-stub/src/clock.ts` |
+| PKFare fake: port, production refusal, terminal lines; its exports | `repo:tools/pkfare-stub/src/cli.ts`; `repo:tools/pkfare-stub/src/index.ts` |
 | e2e stack (ports, env of each app, seeds) | `repo:tools/e2e/support/stack.ts` |
 | e2e projects | `repo:tools/e2e/playwright.config.ts` |
 | e2e arrangements (platform rows) / OTA helpers | `repo:tools/e2e/support/seed.ts`, `repo:tools/e2e/support/ota.ts`, `repo:tools/e2e/support/fixtures.ts` |
@@ -396,7 +422,8 @@ ADR-0015's levels: unit (`*.test.ts`), integration (`test/integration/**/*.int.t
 - Packages: `repo:packages/README.md`, `repo:packages/config/README.md`, `repo:packages/logger/README.md`,
   `repo:packages/crypto/README.md`, `repo:packages/db/README.md`, `repo:packages/errors/README.md`,
   `repo:packages/api-types/README.md`, `repo:packages/testing/README.md`.
-- Tools: `repo:tools/amadeus-stub/README.md`, `repo:tools/e2e/README.md`, `repo:tools/reference-data/README.md`,
+- Tools: `repo:tools/amadeus-stub/README.md`, `repo:tools/pkfare-stub/README.md`, `repo:tools/e2e/README.md`,
+  `repo:tools/reference-data/README.md`,
   `repo:tools/reference-data/SOURCES.md`, `repo:tools/ci/README.md`, `repo:tools/perf/README.md`,
   `repo:tools/plan-lint/README.md`, `repo:tools/dev/README.md`.
 - ADRs: `repo:docs/mvp/adr/0002-monorepo-pnpm-turborepo.md`, `repo:docs/mvp/adr/0004-postgresql-schema-per-tenant.md`,

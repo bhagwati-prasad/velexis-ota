@@ -1,0 +1,44 @@
+{
+  "id": "flow-drive-pkfare-fake",
+  "type": "flow",
+  "title": "Drive the PKFare fake by hand",
+  "caption": "tools/pkfare-stub/README.md, \"The fake server\" (X-058). The fake binds 127.0.0.1 only, refuses to start in production and never invents a PKFare answer; the scripts (a refusal by code, a slow answer, a time-out, a dropped connection) are for tests that start it in-process.",
+  "steps": [
+    {
+      "title": "Start",
+      "actor": "Developer",
+      "body": "`pnpm stub:pkfare` (or `PKFARE_STUB_PORT=4951 pnpm stub:pkfare`, changing `PKFARE_BASE_URL_TEST` and `_LIVE` of `.env.local` with it). For PKFare work only: nothing calls PKFare before OBE-160's adapter.",
+      "expect": "`pkfare-stub: listening on http://127.0.0.1:4950 (27 recorded files; serves Shopping /json/shoppingV10, PrecisePricing /json/precisePricing_V12, Penalty /json/penaltyV4, AncillaryPricing /json/ancillaryPricingV7; signed with the fake's partner id and key only)`, then one line per request, such as `pkfare-stub: POST /json/penaltyV4 200 [Penalty, fixture, success, code 0] 5 ms`. With `APP_ENV=production`: `pkfare-stub: the PKFare fake never runs in production (ADR-0025 item 7)`, exit 1."
+    },
+    {
+      "title": "The sign",
+      "actor": "Developer",
+      "body": "From the repository root: `AUTH=$(node -e 'console.log(JSON.stringify(require(\"./tools/pkfare-stub/dist/index.js\").fakeAuthentication()))')`.",
+      "expect": "`{\"partnerId\":…,\"sign\":…}`: the legacy `authentication` object of the package's synthetic partner id and key (`FAKE_PARTNER_ID`, `FAKE_PARTNER_KEY`; no PKFare values), the `sign` being the lower-case hex MD5 of the partner id followed by the key (PKF-004)."
+    },
+    {
+      "title": "Fare rules",
+      "actor": "Developer",
+      "body": "`curl -s -X POST http://127.0.0.1:4950/json/penaltyV4 -H 'content-type: application/json' -d \"{\\\"authentication\\\":$AUTH}\"`",
+      "expect": "`200` with the recorded `penalty/success.json`: `errorCode` `\"0\"` and the one Penalty text \"Be subjected to airline rules.;\". The fake reads nothing of the body but the `sign`, so `/json/shoppingV10` and `/json/precisePricing_V12` answer their recorded successes whatever was asked."
+    },
+    {
+      "title": "Extras pricing",
+      "actor": "Developer",
+      "body": "The same request to `/json/ancillaryPricingV7`.",
+      "expect": "`200` `{\"errorCode\":\"B069\",\"errorMsg\":\"AncillaryPricing is offline-1\"}`, the sandbox's recorded refusal (PKF-126): no answer with extras is recorded (R1)."
+    },
+    {
+      "title": "What it does not serve",
+      "actor": "Developer",
+      "body": "The same request to `/json/orderDetail/v14` (an order operation) and to `/json/shoppingV4` (another version).",
+      "expect": "`501` `{\"pkfareStub\":{\"error\":\"not-served\",…}}` naming OrderDetail (the order operations are X-064's); `404` `unknown-path` naming the path and the four paths served. Neither carries an `errorCode`."
+    },
+    {
+      "title": "Refusals",
+      "actor": "Developer",
+      "body": "Drop the `authentication` object; send a GET; send a body that is not JSON.",
+      "expect": "`401` `signature-refused` (the fake's own error, never PKFare's B003); `405` `method-not-allowed` with `Allow: POST`; `400` `invalid-json`. No answer quotes what was sent, and the terminal line holds no header, body, partner id or sign."
+    }
+  ]
+}

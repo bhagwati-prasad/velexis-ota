@@ -569,7 +569,8 @@ The Amadeus stub finds an order by its own record locator only, so a closure by 
 stub (answer 11's limit, not faked: the end-to-end spec still types the stub's locator, which the API accepts). The
 masking rule, the stored closure event left as written, the candidates' pre-read, where each source is told, the
 walk's new area by tag and the texts of option (a) with the dialog's hidden `velexisSupplied` are Proposed (lead), made
-after the owner's go for wave 85 and named in the wave's report, where the owner may change it. Open points, named in
+after the owner's go for wave 85 and named in the wave's report, where the owner may change it. 2026-12-15: accepted
+with the owner's go for wave 86. Open points, named in
 the wave's report, for the owner: the candidates' pre-read leaves a short race (a Velexis booking whose record locator
 is written between the pre-read and the list, or whose `(supplier, supply_id)` pair no other matching booking holds,
 can be matched once by the supplier's record, while the answer stays masked; reading every distinct pair of the
@@ -835,7 +836,7 @@ The API and the worker validate separate schemas. Template: `repo:ota/backend/.e
 | `STRIPE_SECRET_KEY_TEST\|LIVE`, `STRIPE_PUBLISHABLE_KEY_TEST\|LIVE` | both | Velexis Stripe account per environment (empty: no card method) |
 | `STRIPE_WEBHOOK_SECRET_VELEXIS_TEST\|LIVE`, `STRIPE_WEBHOOK_SECRET_CONNECT_TEST\|LIVE` | API | Webhook signing secrets |
 | `AMADEUS_BASE_URL_TEST\|LIVE` | both | Override of the Amadeus host (the stub `http://127.0.0.1:4900` locally) |
-| `PKFARE_BASE_URL_TEST\|LIVE` | API | Since OBE-159: override of the PKFare host (both `.env.example` files name the fake `http://127.0.0.1:4950` that X-058 adds; empty in the deploy template, so the host of Velexis's PKFare account serves, then PKFare's official host); with `APP_ENV=production` the host guard passes only PKFare's official host |
+| `PKFARE_BASE_URL_TEST\|LIVE` | API | Since OBE-159: override of the PKFare host (both `.env.example` files name the [[pkfare-fake]] `http://127.0.0.1:4950`, `pnpm stub:pkfare` since X-058, and the e2e stack sets both to it with `E2E_WITH_OTA=1`; empty in the deploy template, so the host of Velexis's PKFare account serves, then PKFare's official host); with `APP_ENV=production` the host guard passes only PKFare's official host |
 | `AIRLINE_CARD_ENABLED` | both | Global kill switch of the airline card |
 | `STORAGE_DRIVER`, `STORAGE_DIR` | both | Document and image storage |
 | `SENTRY_DSN` | — | Not read: error tracking is not implemented yet (M6), and the env templates no longer list it (KI-043) |
@@ -976,7 +977,8 @@ credentials (`setUpCredentials()`) first, as `golden-shopping` (OBE-109) does, a
 proves that a card-shaped credential is named as a credential; the five checks and every existing assertion stay, and
 no golden file changes. The remedy (the credential check first, in place of drawing credentials that cannot hold such a
 run, OBE-153's option) is Proposed (lead), made after the owner's go for wave 85 and named in the wave's report, where
-the owner may change it. A watch item, named in the wave's report: `entry-points`' set-up takes 22 to 24 s of its 30 s
+the owner may change it. 2026-12-15: accepted with the owner's go for wave 86. A watch item, named in the wave's
+report: `entry-points`' set-up takes 22 to 24 s of its 30 s
 and timed out once under another run's load (no time-out was raised).
 
 Since X-063 two end-to-end specs check the same promise from the browser. `repo:tools/e2e/specs/ota-admin/no-supplier-crawl.e2e.ts`
