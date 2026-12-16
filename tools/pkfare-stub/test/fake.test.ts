@@ -410,21 +410,42 @@ describe("the loopback only (X-058 step 2)", () => {
     expect(fake.host).toBe("127.0.0.1");
     expect(fake.url).toBe(`http://127.0.0.1:${fake.port}`);
     expect((await post(fake, "/json/penaltyV4", signed())).status).toBe(200);
-    // Every other address of this machine refuses the fake's port (a container has at least its own one).
-    const others = Object.values(networkInterfaces())
-      .flatMap((addresses) => addresses ?? [])
-      .filter((address) => !address.internal)
-      .map((address) => address.address);
-    for (const address of others) {
-      const outcome = await new Promise<string>((resolve) => {
-        const socket = connect({ host: address, port: fake.port });
-        socket.once("connect", () => {
-          socket.destroy();
-          resolve("connected");
-        });
-        socket.once("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? error.message));
-      });
-      expect(outcome, address).not.toBe("connected");
+    // Every other address of this machine refuses the fake's port or leaves it unanswered (a container has at least
+    // its own one). An IPv6 link-local address (fe80::/10) is tried with its interface's scope: without one, Linux
+    // refuses the connect at once (EINVAL) and the address is never really tried.
+    const others = Object.entries(networkInterfaces()).flatMap(([name, addresses]) =>
+      (addresses ?? [])
+        .filter((address) => !address.internal)
+        .map((address) =>
+          address.family === "IPv6" && /^fe[89ab][0-9a-f]:/i.test(address.address)
+            ? `${address.address}%${name}`
+            : address.address,
+        ),
+    );
+    // All at once, each for a bounded time: an address that neither answers nor refuses (a CI runner has more
+    // interfaces than a container) would otherwise hold the case for the system's TCP connect time-out, about two
+    // minutes. Not connected by then is not reachable: the fake's port on an address of this machine itself, were it
+    // bound beyond the loopback, connects within milliseconds. A bound that runs out waits one turn of the event loop,
+    // so a connect that finished while the loop was busy still counts as connected.
+    const NO_ANSWER_MS = 1500;
+    const outcomes = await Promise.all(
+      others.map(
+        (address) =>
+          new Promise<{ address: string; outcome: string; ms: number }>((resolve) => {
+            const started = performance.now();
+            const socket = connect({ host: address, port: fake.port });
+            const settle = (outcome: string): void => {
+              socket.destroy();
+              resolve({ address, outcome, ms: Math.round(performance.now() - started) });
+            };
+            socket.setTimeout(NO_ANSWER_MS, () => setImmediate(() => settle("no-answer")));
+            socket.once("connect", () => settle("connected"));
+            socket.on("error", (error: NodeJS.ErrnoException) => settle(error.code ?? error.message));
+          }),
+      ),
+    );
+    for (const { address, outcome, ms } of outcomes) {
+      expect(outcome, `${address}: ${outcome} after ${ms} ms`).not.toBe("connected");
     }
   });
 });
