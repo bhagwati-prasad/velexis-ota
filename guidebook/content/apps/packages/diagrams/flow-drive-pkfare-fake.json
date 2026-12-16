@@ -20,7 +20,7 @@
       "title": "Fare rules",
       "actor": "Developer",
       "body": "`curl -s -X POST http://127.0.0.1:4950/json/penaltyV4 -H 'content-type: application/json' -d \"{\\\"authentication\\\":$AUTH}\"`",
-      "expect": "`200` with the recorded `penalty/success.json`: `errorCode` `\"0\"` and the one Penalty text \"Be subjected to airline rules.;\". The fake reads nothing of the body but the `sign`, so `/json/shoppingV10` and `/json/precisePricing_V12` answer their recorded successes whatever was asked."
+      "expect": "`200` with the recorded `penalty/success.json`: `errorCode` `\"0\"` and the one Penalty text \"Be subjected to airline rules.;\". The fake reads nothing of the body but its `authentication` object (the partner id and the `sign`), so `/json/shoppingV10` and `/json/precisePricing_V12` answer their recorded successes whatever was asked."
     },
     {
       "title": "Extras pricing",

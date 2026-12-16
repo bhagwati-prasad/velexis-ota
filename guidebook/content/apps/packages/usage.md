@@ -212,9 +212,10 @@ starts its build on port 4950, takes its own 404 on `/health/ready` as ready and
 `_LIVE` of every process at it. It never invents a PKFare answer. It serves each file at the path the file recorded
 (the recorder's defaults of 2026-12-15, the manifest's `versionSet`) and holds no path or version table of its own:
 which version set Velexis certifies on stays ADR-0030 question 21 (46a), open, and another answer means recording the
-set again. A request must carry, in its body, the legacy `sign` of the package's synthetic partner id and key
-(`FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY`, no PKFare values; give them to the client under test as its account's
-partner id and key); the fake reads nothing else of the body, so a recorded answer comes back whatever was asked. In
+set again. A request must carry, in its body, the legacy `authentication` object (`partnerId` and `sign`) of the
+package's synthetic partner id and key (`FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY`, no PKFare values; give them to the
+client under test as its account's partner id and key); the fake reads nothing else of the body, so a recorded answer
+comes back whatever was asked. In
 daily work start it for PKFare work only: nothing calls PKFare before OBE-160's adapter, which waits for (46a).
 
 | Path (POST only) | Default answer | A test may pick instead |
@@ -254,17 +255,19 @@ cannot take one for PKFare's answer: `400` `invalid-target` or `invalid-json`, `
 address but `127.0.0.1`, and `pnpm stub:pkfare` refuses to start with `APP_ENV` or `NODE_ENV` `production`, so it
 never runs on the VM. It does not answer Signature V2
 (not built), and it answers a wrong `sign` with its own 401, never PKFare's B003 (no fact gives PKFare's answer to a
-wrong legacy `sign`). It does not replay a recorded `durationMs` (a slow answer is a test's script), never quotes what
-was sent, and keeps no header, body, partner id or sign in its request log (`fake.requests()`) or its terminal lines
-(a run of 13 or more digits in a path is masked to its last 4).
+wrong legacy `sign`). It does not replay a recorded `durationMs` (a slow answer is a test's script). Of a request, its
+answers name the path at most (the 404 `unknown-path` and the 501 `not-served`; a plain path only, a run of 13 or more
+digits masked to its last 4), never a header, a body, a partner id or a sign, and its request log (`fake.requests()`)
+and its terminal lines keep none of these either.
 
 Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may change it:
 the routing by the recorded paths, one path per served operation, and each operation's default answer; the legacy
 `sign` with synthetic constants and the fake's own 401; a scripted refusal by any code (the wave's question 5 for the
 owner, option (a); under option (b), recorded refusals only, OBE-162's `sold_out` and `refused` would wait for a
 recorded PrecisePricing refusal); port 4950 on the loopback, the stack's entry under `E2E_WITH_OTA=1` and the base URLs
-it sets on every process; the error envelope, codes and statuses; the script kinds and `times`, the 90 s hold and the
-clock's interface; the request log's fields and the terminal line; the export names and the root script `stub:pkfare`.
+it sets on every process; the error envelope, codes and statuses; the script kinds and `times`, a refused request
+using up no script, the 90 s hold and the clock's interface, the `Date` header and the request log on the fake's clock;
+the request log's fields and the terminal line; the export names and the root script `stub:pkfare`.
 
 ```diagram
 flow-drive-pkfare-fake
@@ -315,8 +318,9 @@ money path, each with its question to PKFare in section 13. It answers no open q
 answers as the sandbox did is not shown; the fixtures show no reliable mark for low-cost content, which stays the
 owner's question (OADR-0020 question 1, ADR-0030 question 6); (46a) stays open and no version set is picked; and the
 owner's own parts of A6 (ADR-0030 items 5, 23 and 27) and decision 12 are not checked. With X-058 and X-059, phase C
-(P1) of the multi-supplier plan is done. The section's place and layout, the parts of each assumption and the wording
-of the verdicts are Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the
+(P1) of the multi-supplier plan is done. The section's place and layout, the parts of each assumption, the wording
+of the verdicts, naming fields of the fixtures that no row records, and resting A8's verdict on the plan's own reading
+of "unticketed" are Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the
 owner may change it.
 
 | What to try | Command | What should happen |

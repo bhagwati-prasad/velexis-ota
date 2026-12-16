@@ -187,7 +187,7 @@ never invents a PKFare answer.
 
 | Behaviour | Value |
 |---|---|
-| Every search, pricing and fare-rules request | Its recorded answer, whatever was asked: the fake reads nothing of the body but the `sign` |
+| Every search, pricing and fare-rules request | Its recorded answer, whatever was asked: the fake reads nothing of the body but its `authentication` object (the partner id and the `sign`) |
 | AncillaryPricing (extras) | Only the sandbox's recorded refusal B069 "AncillaryPricing is offline-1": no answer with extras is recorded yet (R1) |
 | Signature | The legacy `sign` of the package's synthetic partner id and key (`FAKE_PARTNER_ID`, `FAKE_PARTNER_KEY`; no PKFare values); a missing or wrong one gets the fake's own `401` |
 | The order operations (PreciseBooking, OrderPricing, OrderDetail, CancelOrder, Ticketing, WalletBalance, ModifyOrderStatus) | `501` `not-served`: they are X-064's |
