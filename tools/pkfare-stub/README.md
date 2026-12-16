@@ -207,5 +207,5 @@ An entry names one leaf by its path from the answer's root: keys joined by dots,
 | `pnpm stub:pkfare` | Start the fake on `127.0.0.1:4950` (root script; = `pnpm --filter @velexis/pkfare-stub run start`) |
 | `pnpm pkfare:record <operation> …` | Record a fixture (root script; = `pnpm --filter @velexis/pkfare-stub run record …`) |
 | `pnpm --filter @velexis/pkfare-stub build` | Build to `dist/` |
-| `pnpm --filter @velexis/pkfare-stub test` | The tests: no credentials, no network beyond the loopback |
+| `pnpm --filter @velexis/pkfare-stub test` | The tests: no credentials, no database, and nothing they send leaves the machine |
 | `pnpm --filter @velexis/pkfare-stub typecheck` / `lint` | Type check and lint |
