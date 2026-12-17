@@ -49,8 +49,9 @@
 // from this answer only. The source's supplier account is read through `PlatformCache`, whose `supply:src:` entry can
 // keep `supplierAccountId: null` for up to 60 s after the account appears (OBE-177's note): the resolver then answers
 // `no_supplier_account`. The resolver checks no account status: which source sells or serves stays
-// supply-source-resolver.ts's. Nothing provides the class yet (supply.module.ts is not in OBE-159's files): OBE-160
-// registers the PKFare adapter. Proposed (lead), made after the owner's go for wave 80 and named in the wave's report,
+// supply-source-resolver.ts's. OBE-159 provided the class in no module (supply.module.ts was not in its files); since
+// OBE-160 both supply modules provide it, for the target of the PKFare adapter's calls (`pkfareTargets`,
+// supply.module.ts). Proposed (lead), made after the owner's go for wave 80 and named in the wave's report,
 // where the owner may change it: the names `SupplierHostResolver`, `SupplierCallTarget`, `SupplierTargetInput`,
 // `TargetResolution`, `SUPPLIER_HOST_OVERRIDES` and the refusals `no_supply_source`, `no_supplier_account` and
 // `account_mismatch`. 2026-12-03: accepted with the owner's go for wave 81.

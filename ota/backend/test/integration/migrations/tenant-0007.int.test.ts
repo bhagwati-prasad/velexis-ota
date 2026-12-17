@@ -1025,7 +1025,8 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
       expect(read.ids.get("21")).toBe(amadeusOffer.id);
       expect(read.summaries).toContain("21");
 
-      // Another supplier's offer has no Amadeus offer id: these readers do not serve it yet (OBE-160).
+      // Another supplier's row with neither an Amadeus offer id nor a supplier_offer_ref: since OBE-160 these readers
+      // serve another supplier's offer that names its supplier_offer_ref, and a row that names neither stays an error.
       const other = helperOffer(searchId, null);
       await tenantTx(app, schema, (trx) => searches.insertOffers(trx, OWN, [other]));
       const message = `the stored offer ${other.id} has no Amadeus offer id`;
