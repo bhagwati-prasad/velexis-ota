@@ -360,6 +360,14 @@
 // with the resolver's name; and a rule's deadline in place of the declared one, not the shorter of the two.
 // 2026-12-08: accepted with the owner's go for wave 82.
 //
+// 2026-12-17 (FIX-W88-ENGINE-DEADLINE; the owner's go for wave 88, its fix N3): a deadline above MAX_SEARCH_DEADLINE_MS,
+// 2^31 - 1 ms, the longest delay Node's `setTimeout` keeps (a longer one fires at once), counts as no deadline at
+// `deadlineOf`: a rule's deadline falls to the one the source's search call declares, a declared one to
+// DEFAULT_SEARCH_DEADLINE_MS, so the source no longer times out at once. A resolver's answer keeps its shape: such a
+// deadline is a positive number, so the search goes on with the deadline it falls to. Proposed (lead), made after the
+// owner's go for wave 88 and named in the wave's report, where the owner may change it: the name and place of
+// MAX_SEARCH_DEADLINE_MS, and the bound applied at `deadlineOf` and not in the resolver's shape.
+//
 // The ticketing policy by capability (OBE-144; plan §4.9, its last bullet, plan key BM3-03; OADR-0019 open question 2,
 // confirmed by the owner on 2026-12-09): `search` takes the OTA's ticketing policy (`SearchOptions.ticketingPolicy`,
 // which the search reads from `storefront_settings`), and its pre-action point first leaves out every source that the
@@ -525,6 +533,12 @@ export interface SearchOptions {
 
 /** The deadline of a source's search that declares none (see the file header). */
 export const DEFAULT_SEARCH_DEADLINE_MS = 30_000;
+
+/**
+ * The longest deadline the engine applies (milliseconds): 2^31 - 1, the longest delay Node's `setTimeout` keeps. A
+ * longer one counts as no deadline (FIX-W88-ENGINE-DEADLINE; see the file header).
+ */
+export const MAX_SEARCH_DEADLINE_MS = 2 ** 31 - 1;
 
 /** A search call as the engine reads it: the interface's, with the deadline it may declare (milliseconds). */
 export type TimedSearchCall = SearchCall<unknown> & { readonly deadlineMs?: number };
@@ -2178,20 +2192,24 @@ function closedSearch(
   };
 }
 
-/** True for a deadline the engine applies: a finite number of milliseconds above 0. */
+/** True for a deadline in a resolver's answer (OBE-193): a finite number of milliseconds above 0. */
 const isDeadline = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value > 0;
 
+/** True for a deadline the engine applies: one of `isDeadline` that a timer keeps, at most MAX_SEARCH_DEADLINE_MS. */
+const isTimerDeadline = (value: unknown): value is number =>
+  isDeadline(value) && value <= MAX_SEARCH_DEADLINE_MS;
+
 /**
  * The deadline of a source's search: a rule's (`ruled`, OBE-193), else the one its search call declares, else
- * DEFAULT_SEARCH_DEADLINE_MS.
+ * DEFAULT_SEARCH_DEADLINE_MS; one above MAX_SEARCH_DEADLINE_MS counts as none (FIX-W88-ENGINE-DEADLINE).
  */
 function deadlineOf(search: TimedSearchCall, ruled: number | null = null): number {
-  if (isDeadline(ruled)) {
+  if (isTimerDeadline(ruled)) {
     return ruled;
   }
   const declared = search.deadlineMs;
-  return isDeadline(declared) ? declared : DEFAULT_SEARCH_DEADLINE_MS;
+  return isTimerDeadline(declared) ? declared : DEFAULT_SEARCH_DEADLINE_MS;
 }
 
 /**

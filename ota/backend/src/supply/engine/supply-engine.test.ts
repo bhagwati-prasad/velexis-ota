@@ -21,6 +21,8 @@
 // 2026-12-09 (OBE-137): Update order, an optional member beyond the plan's table, goes to the row's source only, with
 // its observing hooks that see the order's references and the names of the changed elements only, and the five outcomes
 // of the adapter as they came ("Update order through the engine"); `hook-failure-never-blocks-servicing` covers it.
+// 2026-12-17 (FIX-W88-ENGINE-DEADLINE): a search deadline above 2^31 - 1 ms, declared or a rule's, counts as none, so
+// the source gets the next deadline instead of a timer that fires at once ("a search deadline above 2^31 - 1 ms").
 import { AppError } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
@@ -66,16 +68,19 @@ import type {
   SearchPreActionInput,
   SearchPreActionResult,
 } from "./hooks";
+import { DEFAULT_MERGE_SETTINGS } from "./merge";
 import { UnknownSourceError, type SourceDirectory } from "./routing";
 import {
   CREATE_ORDER_UNKNOWN_EVENT,
   DEFAULT_SEARCH_DEADLINE_MS,
   HOOK_FAILED_EVENT,
+  MAX_SEARCH_DEADLINE_MS,
   NOTIFICATION_DROPPED_EVENT,
   searchFailureOf,
   SupplyEngine,
   type NotifiedBooking,
   type SearchAnswer,
+  type SearchSettingsResolver,
   type SearchSourceAnswer,
 } from "./supply-engine";
 
@@ -138,7 +143,7 @@ function priceQuery(adapter: FakeAdapter, offers: NeutralOffer[]): PriceQuery {
  * The engine over two fake sources, A and B, both on, and the bindings given. `off` is a third fake with an adapter
  * whose source is not on.
  */
-function harness(bindings: readonly HookBinding[] = []) {
+function harness(bindings: readonly HookBinding[] = [], settings?: SearchSettingsResolver) {
   const a = new FakeAdapter({ supplier: A });
   const b = new FakeAdapter({ supplier: B });
   const off = new FakeAdapter({ supplier: "fake-off" });
@@ -159,7 +164,7 @@ function harness(bindings: readonly HookBinding[] = []) {
     },
   };
   const logger = { setContext: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
-  const engine = new SupplyEngine(directory, bindings, logger as unknown as PinoLogger);
+  const engine = new SupplyEngine(directory, bindings, logger as unknown as PinoLogger, settings);
   return { engine, a, b, off, logger };
 }
 
@@ -1526,6 +1531,94 @@ describe("search through the engine [OBE-115]", () => {
     } as never);
     const emptied = searched(await h.engine.search(fakeCallContext(), QUERY));
     expect(emptied.sources[0]).toMatchObject({ outcome: "empty", dropped: 1, ...supplement });
+  });
+});
+
+describe("a search deadline above 2^31 - 1 ms [FIX-W88-ENGINE-DEADLINE]", () => {
+  /** The two sources' sends held until their deadline: neither answers by itself. */
+  function holdBoth(h: ReturnType<typeof harness>): void {
+    const held = new Promise<never>(() => undefined);
+    vi.spyOn(h.a.search, "send").mockReturnValue(held);
+    vi.spyOn(h.b.search, "send").mockReturnValue(held);
+  }
+
+  it("[FIX-W88-ENGINE-DEADLINE] a declared deadline above it counts as none: the default deadline applies, not a timer that fires at once", async () => {
+    expect(MAX_SEARCH_DEADLINE_MS).toBe(2_147_483_647);
+    vi.useFakeTimers();
+    try {
+      const h = harness();
+      withDeadline(h.a, MAX_SEARCH_DEADLINE_MS + 1);
+      withDeadline(h.b, Number.MAX_SAFE_INTEGER);
+      holdBoth(h);
+      let settled = false;
+      const pending = h.engine.search(fakeCallContext(), QUERY).finally(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(DEFAULT_SEARCH_DEADLINE_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const answer = searched(await pending);
+      expect(answer.sources.map(({ outcome }) => outcome)).toEqual(["timed_out", "timed_out"]);
+      const late = answer.sources as Extract<SearchSourceAnswer, { outcome: "failed" | "timed_out" }>[];
+      expect(late.map(({ elapsedMs }) => elapsedMs)).toEqual([
+        DEFAULT_SEARCH_DEADLINE_MS,
+        DEFAULT_SEARCH_DEADLINE_MS,
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("[FIX-W88-ENGINE-DEADLINE] a declared deadline of exactly 2^31 - 1 ms is kept", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness();
+      withDeadline(h.a, MAX_SEARCH_DEADLINE_MS);
+      withDeadline(h.b, MAX_SEARCH_DEADLINE_MS);
+      holdBoth(h);
+      let settled = false;
+      const pending = h.engine.search(fakeCallContext(), QUERY).finally(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(DEFAULT_SEARCH_DEADLINE_MS);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(MAX_SEARCH_DEADLINE_MS - DEFAULT_SEARCH_DEADLINE_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(searched(await pending).sources.map(({ outcome }) => outcome)).toEqual([
+        "timed_out",
+        "timed_out",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("[FIX-W88-ENGINE-DEADLINE] a rule's deadline above it counts as none: the declared deadline applies, else the default, and the search goes on", async () => {
+    vi.useFakeTimers();
+    try {
+      const resolver: SearchSettingsResolver = {
+        name: "stub settings",
+        searchSettings: () =>
+          Promise.resolve({
+            deadlines: [MAX_SEARCH_DEADLINE_MS + 1, MAX_SEARCH_DEADLINE_MS + 1],
+            merge: DEFAULT_MERGE_SETTINGS,
+          }),
+      };
+      const h = harness([], resolver);
+      // Source a declares 5 000 ms; b declares none, so its deadline is the default.
+      withDeadline(h.a, 5_000);
+      vi.spyOn(h.a.search, "send").mockReturnValue(new Promise<never>(() => undefined));
+      h.b.scriptSearch({ outcome: "ok", offers: [fakeOffer()], delayMs: 20_000 });
+      let settled = false;
+      const pending = h.engine.search(fakeCallContext(), QUERY).finally(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(15_001);
+      const answer = searched(await pending);
+      expect(answer.sources.map(({ outcome }) => outcome)).toEqual(["timed_out", "ok"]);
+      const late = answer.sources[0] as Extract<SearchSourceAnswer, { outcome: "failed" | "timed_out" }>;
+      expect(late.elapsedMs).toBe(5_000);
+      expect(h.logger.error).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
