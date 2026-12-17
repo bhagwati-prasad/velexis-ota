@@ -87,6 +87,7 @@ import {
   PKFARE_LIMITS,
   type PkfareLimits,
 } from "../../../src/supply/adapters/pkfare/limits";
+import { PKFARE_SEARCH_DEADLINE_MS } from "../../../src/supply/adapters/pkfare/search-call";
 import type { OtaPool } from "../../../src/tenancy/tenancy.module";
 import {
   insertAmadeusAccountRow,
@@ -1060,4 +1061,81 @@ describe("the search module's boundary [OBE-160 AC5]", () => {
     expect(specifiers.length).toBeGreaterThan(0);
     expect(specifiers.filter((specifier) => specifier?.includes("supply/adapters"))).toEqual([]);
   });
+});
+
+// ---- The engine's deadline below the client's time-out (FIX-W88-DEADLINE-INT) -------------------------------------
+//
+// Everywhere above, the client's time-out of Shopping (2 s) is also the PKFare source's deadline (search-call.ts: the
+// smaller of PKFARE_SEARCH_DEADLINE_MS and that time-out), so a held answer ends at the same time whichever of the two
+// ends it, and a `deadlineMs` broken on its own (an unbounded one, say) still passes there. This block builds a second
+// API whose client waits PKFARE_SEARCH_DEADLINE_MS + 10 s for Shopping: the source's deadline is then the constant, and
+// only the engine's deadline can end a held call before the client does. The search waits that deadline in real time
+// (30 s today; OBE-167 fixes the number, and this block follows it). Proposed (lead), made after the owner's go for
+// wave 88 and named in the wave's report, where the owner may change it: a second API in this file, the held answer
+// (`timeout`) and the bound of the client's time-out minus 5 s.
+describe("the engine's deadline below the client's time-out of Shopping [FIX-W88-DEADLINE-INT]", () => {
+  /** The client's time-out of Shopping in this block: longer than the adapter's deadline constant. */
+  const LONG_SHOPPING_TIMEOUT_MS = PKFARE_SEARCH_DEADLINE_MS + 10_000;
+  let longApi: TestApp | undefined;
+
+  beforeAll(async () => {
+    @Global()
+    @Module({})
+    class LongShoppingLimitsModule {}
+    const pkfare: PkfareLimits = Object.freeze({
+      timeoutMs: Object.freeze({ ...DEFAULT_PKFARE_LIMITS.timeoutMs, Shopping: LONG_SHOPPING_TIMEOUT_MS }),
+    });
+    longApi = await createTestApp({
+      database: db,
+      redis,
+      env: { AMADEUS_BASE_URL_TEST: relay.url, PKFARE_BASE_URL_TEST: fake.url },
+      imports: [
+        {
+          module: LongShoppingLimitsModule,
+          providers: [
+            { provide: AMADEUS_LIMITS, useValue: AMADEUS },
+            { provide: PKFARE_LIMITS, useValue: pkfare },
+          ],
+          exports: [AMADEUS_LIMITS, PKFARE_LIMITS],
+          global: true,
+        },
+      ],
+    });
+  }, OPENAPI_SETUP_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await longApi?.close();
+  });
+
+  it(
+    "[FIX-W88-DEADLINE-INT] a held answer times out at the source's deadline, before the client's longer time-out, and the search answers the other source's offers",
+    async () => {
+      if (longApi === undefined) {
+        throw new Error("the second API did not start");
+      }
+      fake.script("Shopping", { kind: "timeout" }, { times: 1 });
+      const started = performance.now();
+      const res = await request(longApi.server)
+        .post("/v1/flight-searches")
+        .set({ "X-Api-Key": keysOf.alpha.sk, "Idempotency-Key": randomBytes(16).toString("hex") })
+        .send(simple());
+      const elapsed = performance.now() - started;
+      expect(res.status).toBe(201);
+      expectResponseToMatch("createFlightSearch", res);
+      // The source's deadline, the constant, and not the client's time-out 10 s later.
+      expect(elapsed).toBeGreaterThanOrEqual(PKFARE_SEARCH_DEADLINE_MS - 50);
+      expect(elapsed).toBeLessThan(LONG_SHOPPING_TIMEOUT_MS - 5_000);
+      const rows = await stored("tenant_alpha", (res.body as { id: string }).id);
+      const pkfare = rows.sources.find((entry) => entry.supplier === "pkfare");
+      expect(pkfare).toMatchObject({ outcome: "timed_out", offers_received: 0 });
+      expect(pkfare?.duration_ms ?? 0).toBeGreaterThanOrEqual(PKFARE_SEARCH_DEADLINE_MS - 50);
+      expect(pkfare?.duration_ms ?? Infinity).toBeLessThan(LONG_SHOPPING_TIMEOUT_MS - 5_000);
+      expect(sourceRow(rows, "amadeus")).toMatchObject({ outcome: "ok" });
+      expect(rows.search).toMatchObject({ status: "completed" });
+      expect((res.body as { offers: unknown[] }).offers.length).toBeGreaterThan(0);
+      // One Shopping request, never sent again.
+      expect(shoppingCalls()).toHaveLength(1);
+    },
+    LONG_SHOPPING_TIMEOUT_MS + 15_000,
+  );
 });
