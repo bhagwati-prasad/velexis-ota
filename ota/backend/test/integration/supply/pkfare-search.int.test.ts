@@ -9,7 +9,12 @@
 // pages and the criteria echo without a supplier request in both scopes, every answer matching the OTA document (4),
 // the plan's source rows written before the fan-out, the upsell links of the Amadeus offers kept, an upsell or a price
 // of offers of both sources refused with `different_source` before any adapter call, and a PKFare offer's price
-// answered `503` until OBE-162.
+// answered `503` until OBE-162. 2026-12-17 (OBE-161, the reader completed; the owner's "Yes, all of them" of 2026-12-17
+// puts this file in its Files for updated expectations): each PKFare offer's `supplier_offer_ref` is its complete price
+// reference, read back to the recorded solution's `solutionId` (whole) and the other members by which PrecisePricing
+// names it, also after a drop; and the recorded TG search (`tg-bkk-sin`) is stored and answered as `GDS` (its one
+// ContentSource tag), with its references and its included bags, and no PKFare value in any answer. The fake's
+// default answer (the AK search, untagged) still answers `OTHER`, and no count of dropped offers changes.
 //
 // The sources are X-075's and OBE-159's rows (test/builders/platform-rows.ts): Velexis's Amadeus account with the
 // stub's credentials, Velexis's PKFare account with the fake's synthetic partner id and its partner key sealed as the
@@ -87,6 +92,11 @@ import {
   PKFARE_LIMITS,
   type PkfareLimits,
 } from "../../../src/supply/adapters/pkfare/limits";
+import { readPkfareOffer } from "../../../src/supply/adapters/pkfare/offer-reader";
+import {
+  decodePkfarePriceReference,
+  type PkfarePriceReference,
+} from "../../../src/supply/adapters/pkfare/price-reference";
 import { PKFARE_SEARCH_DEADLINE_MS } from "../../../src/supply/adapters/pkfare/search-call";
 import type { OtaPool } from "../../../src/tenancy/tenancy.module";
 import {
@@ -230,10 +240,61 @@ function derivedShopping(scenario: string, change: (data: { solutions: Record<st
   } satisfies RecordedFixture;
 }
 
-/** The solutions of the recorded main Shopping answer, in its order. */
-function recordedSolutions(): Array<{ solutionId: string }> {
-  const recorded = loadFixtureSet().defaultOf("Shopping");
-  return (recorded?.body as { data: { solutions: Array<{ solutionId: string }> } }).data.solutions;
+type JsonObject = Record<string, unknown>;
+
+/**
+ * What PrecisePricing names each solution of a recorded Shopping answer by (the main search's, or `scenario`'s), in the
+ * answer's order, read from the recorded file the test's own way: the expected complete price reference (OBE-161).
+ */
+function recordedReferences(scenario?: string): PkfarePriceReference[] {
+  const set = loadFixtureSet();
+  const recorded =
+    scenario === undefined
+      ? set.defaultOf("Shopping")
+      : set.fixturesOf("Shopping").find((fixture) => fixture.scenario === scenario);
+  const data = (recorded?.body as { data: JsonObject }).data;
+  const flights = data["flights"] as JsonObject[];
+  const segments = data["segments"] as JsonObject[];
+  return (data["solutions"] as JsonObject[]).map((solution) => {
+    const journeys = Object.entries(solution["journeys"] as Record<string, string[]>)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, flightIds]) => [
+        name,
+        flightIds
+          .flatMap(
+            (flightId) =>
+              flights.find((flight) => flight["flightId"] === flightId)?.["segmengtIds"] as string[],
+          )
+          .map((segmentId) => segments.find((segment) => segment["segmentId"] === segmentId) ?? {})
+          .map((segment) => ({
+            airline: segment["airline"],
+            flightNum: segment["flightNum"],
+            arrival: segment["arrival"],
+            arrivalDate: segment["strArrivalDate"],
+            arrivalTime: segment["strArrivalTime"],
+            departure: segment["departure"],
+            departureDate: segment["strDepartureDate"],
+            departureTime: segment["strDepartureTime"],
+            bookingCode: segment["bookingCode"],
+          })),
+      ]);
+    const tags = solution["multiTags"] as Record<string, Array<{ tagCode: string }>> | null;
+    return {
+      solutionId: solution["solutionId"] as string,
+      solutionKey: solution["solutionKey"] as string,
+      adults: solution["adults"] as number,
+      children: solution["children"] as number,
+      infants: solution["infants"] as number,
+      journeys: Object.fromEntries(journeys) as PkfarePriceReference["journeys"],
+      ...(tags === null
+        ? {}
+        : {
+            multiTags: Object.fromEntries(
+              Object.entries(tags).map(([type, entries]) => [type, entries.map((tag) => tag.tagCode)]),
+            ),
+          }),
+    };
+  });
 }
 
 // ---- The platform rows, the app and the requests -------------------------------------------------------------------
@@ -616,13 +677,17 @@ describe("a search of both sources [OBE-160]", () => {
       offers_dropped: 0,
     });
     const pkfareOffers = rows.offers.filter((offer) => offer.supplier === "pkfare");
-    // Each PKFare solution, in the answer's order, with its solutionId whole in supplier_offer_ref.
-    expect(pkfareOffers.map((offer) => [offer.supplier_offer_ref, offer.position])).toEqual(
-      recordedSolutions().map((solution, position) => [solution.solutionId, position]),
-    );
+    // Each PKFare solution, in the answer's order, with its complete price reference in supplier_offer_ref (OBE-161):
+    // read back, its solutionId whole and the other members by which PrecisePricing names the solution.
+    expect(
+      pkfareOffers.map((offer) => [decodePkfarePriceReference(offer.supplier_offer_ref), offer.position]),
+    ).toEqual(recordedReferences().map((reference, position) => [reference, position]));
     for (const offer of pkfareOffers) {
       expect(offer).toMatchObject({ supply_id: pkfareSupplyId, amadeus_offer_id: null, source: "OTHER" });
-      expect(offer.payload).toMatchObject({ solutionId: offer.supplier_offer_ref, currency: "USD" });
+      expect(offer.payload).toMatchObject({
+        solutionId: decodePkfarePriceReference(offer.supplier_offer_ref)?.solutionId,
+        currency: "USD",
+      });
       expect(offer.payload).not.toHaveProperty("miniRuleMap");
     }
     for (const offer of rows.offers.filter((entry) => entry.supplier === "amadeus")) {
@@ -683,10 +748,13 @@ describe("a search of both sources [OBE-160]", () => {
       offers_kept: 7,
       offers_dropped: 1,
     });
-    const solutions = recordedSolutions();
+    // The references of the offers kept, read back (OBE-161): every solution's but the fourth's.
+    const references = recordedReferences();
     expect(
-      rows.offers.filter((offer) => offer.supplier === "pkfare").map((offer) => offer.supplier_offer_ref),
-    ).toEqual(solutions.filter((_, index) => index !== 3).map((solution) => solution.solutionId));
+      rows.offers
+        .filter((offer) => offer.supplier === "pkfare")
+        .map((offer) => decodePkfarePriceReference(offer.supplier_offer_ref)),
+    ).toEqual(references.filter((_, index) => index !== 3));
   });
 
   it("empty: an answer without solutions (derived) leaves the PKFare source empty, the search answers Amadeus's offers", async () => {
@@ -1049,6 +1117,118 @@ describe("a search served by PKFare alone, the OTA's Amadeus source off [OBE-160
       amadeus_request: null,
     });
     expect(rows.sources.map((row) => [row.supplier, row.outcome])).toEqual([["pkfare", "failed"]]);
+  });
+});
+
+describe("the recorded TG search read whole: content type, reference and bags [OBE-161]", () => {
+  it("[OBE-161 AC2] [OBE-161 AC3] stores and answers each TG offer as GDS, with its complete price reference and its included bags, and no PKFare value in any answer", async () => {
+    fake.script("Shopping", { kind: "fixture", scenario: "tg-bkk-sin" }, { times: 1 });
+    const created = await search(
+      keysOf.beta.sk,
+      simple({ originLocationCode: "BKK", destinationLocationCode: "SIN" }),
+    );
+    expect(created.status).toBe(201);
+    expectResponseToMatch("createFlightSearch", created);
+    expect(shoppingCalls()).toEqual([
+      expect.objectContaining({
+        operation: "Shopping",
+        outcome: "fixture",
+        scenario: "tg-bkk-sin",
+        status: 200,
+      }),
+    ]);
+    const id = (created.body as { id: string }).id;
+    const rows = await stored("tenant_beta", id);
+    // Nothing dropped for a mark: the 8 solutions are kept.
+    expect(sourceRow(rows, "pkfare")).toEqual({
+      supplier: "pkfare",
+      supply_id: pkfareSupplyId,
+      outcome: "ok",
+      skip_reason: null,
+      offers_received: 8,
+      offers_kept: 8,
+      offers_dropped: 0,
+    });
+    // Each stored row: the content type of its one ContentSource tag, GDS (never LCC), and its complete reference.
+    const references = recordedReferences("tg-bkk-sin");
+    expect(
+      rows.offers.map((offer) => [
+        offer.source,
+        decodePkfarePriceReference(offer.supplier_offer_ref),
+        offer.position,
+      ]),
+    ).toEqual(references.map((reference, position) => ["GDS", reference, position]));
+    for (const reference of references) {
+      expect(reference.multiTags?.["ContentSource"]).toEqual(["GDS"]);
+    }
+    // The payload as PostgreSQL's jsonb gives it back (its members in jsonb's order, not the answer's) is read to the
+    // same reference text as its column: a stored row and its reading on a page name one offer.
+    expect(rows.offers.map((offer) => readPkfareOffer(offer.payload)?.supplierOfferRef)).toEqual(
+      rows.offers.map((offer) => offer.supplier_offer_ref),
+    );
+
+    /** The included bags of a stored row's offer: a connection (positions 4 and 7, plated by EK) has two checked bags. */
+    const expectedOf = (offerId: string) => {
+      const row = rows.offers.find((offer) => offer.id === offerId);
+      const connection = row?.position === 4 || row?.position === 7;
+      return {
+        validating: connection ? "EK" : "TG",
+        segments: connection ? 2 : 1,
+        checked: { quantity: connection ? 2 : 1, weight: null, weightUnit: null },
+        cabin: { quantity: 1, weight: 7, weightUnit: "KG" },
+        reference: references[row?.position ?? -1],
+      };
+    };
+    type Answered = {
+      id: string;
+      source: string;
+      validatingAirlineCodes: string[];
+      summary: { includedCheckedBags: unknown; includedCabinBags: unknown };
+      travelerPricings?: Array<{ travelerType: string; segments: unknown[] }>;
+    };
+    const checkOffer = (offer: Answered) => {
+      const want = expectedOf(offer.id);
+      expect(offer).toMatchObject({
+        source: "GDS",
+        validatingAirlineCodes: [want.validating],
+        summary: { includedCheckedBags: want.checked, includedCabinBags: want.cabin },
+      });
+      expect(offer.travelerPricings).toEqual([
+        expect.objectContaining({
+          travelerType: "ADULT",
+          segments: Array.from({ length: want.segments }, () =>
+            expect.objectContaining({
+              cabin: "ECONOMY",
+              includedCheckedBags: want.checked,
+              includedCabinBags: want.cabin,
+            }),
+          ),
+        }),
+      ]);
+      // No PKFare value reaches an answer: neither the reference nor its solutionId or solutionKey.
+      const text = JSON.stringify(offer);
+      expect(want.reference).toBeDefined();
+      expect(text).not.toContain(want.reference?.solutionId ?? "");
+      expect(text).not.toContain(want.reference?.solutionKey ?? "");
+      expect(text).not.toContain("multiTags");
+      expect(text).not.toContain("ContentSource");
+    };
+
+    for (const [key, headers] of [
+      [keysOf.beta.sk, {}],
+      [keysOf.beta.console, CONSOLE],
+    ] as const) {
+      const page = await get(`/v1/flight-searches/${id}/offers?view=full&limit=50`, key, headers);
+      expect(page.status).toBe(200);
+      expectResponseToMatch("listFlightSearchResults", page);
+      const offers = (page.body as { data: Answered[] }).data;
+      expect(offers.map((offer) => offer.id).sort()).toEqual(rows.offers.map((offer) => offer.id).sort());
+      offers.forEach(checkOffer);
+      const one = await get(`/v1/flight-offers/${offers[0]?.id ?? ""}`, key, headers);
+      expect(one.status).toBe(200);
+      expectResponseToMatch("getFlightOffer", one);
+      checkOffer(one.body as Answered);
+    }
   });
 });
 

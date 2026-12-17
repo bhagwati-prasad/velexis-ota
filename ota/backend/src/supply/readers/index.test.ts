@@ -7,7 +7,9 @@
 // (`orderSnapshotReaderOf`), so the module imports the Amadeus order reader too (ruling T again). OBE-160 (the owner's
 // word on its Files gap, wave 87): the PKFare offer reader joins the look-up of stored offers, so the module imports it
 // and `pkfare` leaves the list of suppliers without an offer reader, by design; it stays in the lists of the priced-offer
-// and snapshot look-ups, which have no PKFare reader yet.
+// and snapshot look-ups, which have no PKFare reader yet. 2026-12-17 (OBE-161): the PKFare reader is complete, so a
+// stored PKFare row read through the look-up names its offer by the complete price reference its column holds, and an
+// Amadeus row's payload or offer id is no PKFare offer or reference.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -17,7 +19,13 @@ import { buildCreatedOrderBody } from "../../../test/builders/bookings";
 import { AMADEUS_OFFER_READER } from "../adapters/amadeus/offer-reader";
 import { AMADEUS_ORDER_SNAPSHOT_READER } from "../adapters/amadeus/order-reader";
 import { AMADEUS_PRICED_OFFER_READER } from "../adapters/amadeus/priced-offer-reader";
-import { PKFARE_OFFER_READER, PKFARE_SUPPLIER } from "../adapters/pkfare/offer-reader";
+import {
+  PKFARE_OFFER_READER,
+  PKFARE_SUPPLIER,
+  shoppingIndexOf,
+  storedSolutionOf,
+} from "../adapters/pkfare/offer-reader";
+import { decodePkfarePriceReference } from "../adapters/pkfare/price-reference";
 import {
   AMADEUS_SUPPLIER,
   amadeusOfferReader,
@@ -50,6 +58,37 @@ describe("the look-up from a row's supplier to its offer reader", () => {
     expect(PKFARE_SUPPLIER).toBe("pkfare");
     expect(offerReaderOf(PKFARE_SUPPLIER)).toBe(PKFARE_OFFER_READER);
     expect(readStoredOffer({ supplier: PKFARE_SUPPLIER, payload: AMADEUS_PAYLOAD })).toBeUndefined();
+  });
+
+  it("reads a stored PKFare row by its supplier into the offer its column names, and no Amadeus row as PKFare's [OBE-161 AC4]", () => {
+    const data = (
+      JSON.parse(
+        readFileSync(
+          join(APP_DIR, "..", "..", "tools", "pkfare-stub", "fixtures", "shopping", "tg-bkk-sin.json"),
+          "utf8",
+        ),
+      ) as { body: { data: Record<string, unknown> } }
+    ).body.data;
+    const [solution] = data["solutions"] as Array<Record<string, unknown>>;
+    const payload = storedSolutionOf(solution, shoppingIndexOf(data));
+    const reference = PKFARE_OFFER_READER.readOffer(payload)?.supplierOfferRef;
+    // The row as the search stores it, through the columns' JSON.
+    const row = JSON.parse(
+      JSON.stringify({ supplier: PKFARE_SUPPLIER, supplier_offer_ref: reference, payload }),
+    ) as {
+      supplier: string;
+      supplier_offer_ref: string;
+      payload: unknown;
+    };
+    const offer = readStoredOffer(row);
+    expect(offer?.supplierOfferRef).toBe(row.supplier_offer_ref);
+    expect(offer?.source).toBe("GDS");
+    expect(decodePkfarePriceReference(row.supplier_offer_ref)?.solutionId).toBe(solution?.["solutionId"]);
+    // Another supplier's row: its payload is no PKFare offer, its offer id no PKFare reference.
+    expect(readStoredOffer({ supplier: PKFARE_SUPPLIER, payload: AMADEUS_PAYLOAD })).toBeUndefined();
+    expect(decodePkfarePriceReference(AMADEUS_PAYLOAD?.id)).toBeUndefined();
+    // And the Amadeus reader reads no PKFare payload.
+    expect(readStoredOffer({ supplier: AMADEUS_SUPPLIER, payload: row.payload })).toBeUndefined();
   });
 
   it("refuses a supplier without a reader, whatever the payload: never another supplier's reader [OBE-118 AC1]", () => {

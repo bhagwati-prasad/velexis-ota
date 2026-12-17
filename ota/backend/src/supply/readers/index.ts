@@ -21,7 +21,9 @@
 //
 // OBE-160 (the owner's word on its Files gap, wave 87): the PKFare adapter's offer reader joins the look-up of stored
 // offers under `pkfare`, so the pages of a search that PKFare answered read its offers (OBE-161, its step 2, completes
-// that reader); PKFare has no priced-offer or snapshot reader yet, so those look-ups refuse it as before.
+// that reader); PKFare has no priced-offer or snapshot reader yet, so those look-ups refuse it as before. 2026-12-17
+// (OBE-161): the reader is complete (the complete price reference, the content type and the bags); the look-up and its
+// imports do not change.
 //
 // 2026-11-29 (OBE-119): the priced-offer readers joined. A priced offer's answer (`priced_offers.response`, or a fresh
 // pricing answer for a priced offer) is read by the priced-offer reader of the priced offer's supplier

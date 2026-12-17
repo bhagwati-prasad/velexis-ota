@@ -2,7 +2,10 @@
 // Shopping through the client with the call's ids and signal, each outcome by the file header's table (`ok`, `empty`,
 // `failed`, `timed_out`) with its public error, an unreadable offer dropped and counted, the copy the call log keeps,
 // and the source's deadline, the engine's default. The client and the targets are fakes; the answers are the recorded
-// Shopping files of X-057's set, and the answers derived from them here are named as derived.
+// Shopping files of X-057's set, and the answers derived from them here are named as derived. 2026-12-17 (OBE-161): an
+// offer's reference is the complete price reference (price-reference.ts), so the `ok` case reads each reference back
+// to its solution's `solutionId` and `solutionKey` (an updated expectation that checks no less), and a solution without
+// a member PrecisePricing requires is dropped and counted.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AppError } from "@velexis/errors";
@@ -21,6 +24,7 @@ import {
   type PkfareRequest,
   type PkfareTarget,
 } from "./pkfare.client";
+import { decodePkfarePriceReference } from "./price-reference";
 import { PKFARE_SEARCH_DEADLINE_MS, PKFARE_UNAVAILABLE_CODES, PkfareSearchCall } from "./search-call";
 import type { PkfareShoppingRequest } from "./search-request";
 import type { PkfareTargetResolution, PkfareTargets } from "./targets";
@@ -170,8 +174,14 @@ describe("the PKFare search call: the outcomes [OBE-160]", () => {
       return;
     }
     const solutions = data["solutions"] as JsonObject[];
-    expect(answer.offers.map(({ offer, position }) => [offer.supplierOfferRef, position])).toEqual(
-      solutions.map((solution, position) => [solution["solutionId"], position]),
+    // Each offer's reference, read back: its solution's solutionId whole and solutionKey, in the answer's order (OBE-161).
+    expect(
+      answer.offers.map(({ offer, position }) => {
+        const reference = decodePkfarePriceReference(offer.supplierOfferRef);
+        return [reference?.solutionId, reference?.solutionKey, position];
+      }),
+    ).toEqual(
+      solutions.map((solution, position) => [solution["solutionId"], solution["solutionKey"], position]),
     );
     expect(answer.unreadable).toBe(0);
     expect(answer.cityOfAirport).toEqual({});
@@ -186,6 +196,23 @@ describe("the PKFare search call: the outcomes [OBE-160]", () => {
     expect(answer).toMatchObject({ outcome: "ok", unreadable: 1 });
     expect(answer.outcome === "ok" ? answer.offers.map(({ position }) => position) : []).toEqual([
       0, 1, 2, 4, 5, 6, 7,
+    ]);
+  });
+
+  it("drops and counts a solution without a booking code (derived), which has no complete price reference [OBE-161 AC1]", async () => {
+    const data = recordedBody("success").data as JsonObject;
+    const solutions = data["solutions"] as JsonObject[];
+    // The segment of the solution at position 2 only: its flight names it, and no other solution's flight does.
+    const [flightId] = (solutions[2]?.["journeys"] as Record<string, string[]>)["journey_0"] ?? [];
+    const flight = (data["flights"] as JsonObject[]).find((entry) => entry["flightId"] === flightId);
+    const [segmentId] = (flight?.["segmengtIds"] as string[] | undefined) ?? [];
+    const segment = (data["segments"] as JsonObject[]).find((entry) => entry["segmentId"] === segmentId);
+    expect(segment).toBeDefined();
+    delete segment?.["bookingCode"];
+    const answer = await harness(answered("0", data)).call.send(fakeCallContext(), REQUEST);
+    expect(answer).toMatchObject({ outcome: "ok", unreadable: 1 });
+    expect(answer.outcome === "ok" ? answer.offers.map(({ position }) => position) : []).toEqual([
+      0, 1, 3, 4, 5, 6, 7,
     ]);
   });
 

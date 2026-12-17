@@ -32,13 +32,14 @@
 // The reading (`readPkfareOffer`):
 //   - the offer's reference is `solutionId`; its content type `OTHER` (PKFare names no content type of the recorded
 //     kinds: OBE-153's mapping, src/supply/registry/content-type.ts); its validating carrier `platingCarrier`;
+//     2026-12-17 (OBE-161): the reference and the content type are now those of the paragraph "OBE-161" below;
 //   - the price, in the solution's currency, by PKF-056: per traveller fare plus tax, and for the offer that times the
 //     travellers of each type, plus `tktFee` per traveller, `platformServiceFee` and `merchantFee`, which the offer's
 //     fees name (`TICKETING`, `SUPPLIER`, `FORM_OF_PAYMENT`) when not zero; `qCharge` is for reference only. The base is
 //     the fares. Decimal strings, never a JavaScript number;
 //   - the travellers: the adults (`ADULT`), children (`CHILD`) and infants (`HELD_INFANT`, without a seat, each with an
 //     adult), numbered from 1 in that order, each with its fare details per segment: the cabin, fare basis and booking
-//     code of the segment; no branded fare, bags or amenities (OBE-161);
+//     code of the segment; no branded fare, bags or amenities (OBE-161; 2026-12-17: the bags of the paragraph below);
 //   - the itineraries: one per journey, its segments numbered inside the offer from 1, never PKFare's `segmentId` (a
 //     hash; OBE-161's note of 2026-12-09), each with its airports, local times (`strDepartureDate`, `strDepartureTime`),
 //     terminals, carrier, flight number, operating carrier, aircraft and duration;
@@ -53,18 +54,46 @@
 // Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
 // the file's name, `PKFARE_OFFER_READER`, `storedSolutionOf`, `readPkfareOffer`, the members the copy keeps, the price's
 // fees and their types, the travellers' order and ids, `OTHER` as the offer's content type, and the cabins read.
+//
+// OBE-161 (2026-12-17; plan key BM6-04; the owner's answer to ADR-0030 question 6 of 2026-12-17, "First release without
+// low-cost"; the lead's rulings in the block's note of 2026-12-17, point 3) completes the reader; the stored copy, its
+// members and `storedSolutionOf` and `shoppingIndexOf` stay as they are:
+//   - the reference (`supplierOfferRef`, stored in `flight_offers.supplier_offer_ref`) is the complete price reference
+//     of price-reference.ts, built from the stored copy alone: `solutionId` whole among the members by which PrecisePricing
+//     names the offer. A solution without a member PrecisePricing requires (a segment's booking code among them) is
+//     unreadable: dropped and counted, never guessed;
+//   - the content type (`source`) is OBE-153's mapping of the supplier's value (ADR-0030 Annex A rule 2.4): exactly one
+//     `ContentSource` tag (`multiTags`) whose code is `GDS` or `NDC` gives that value; any other code, several tags or
+//     none give `OTHER`. Never `LCC`, `LTC`, `PYTON` or `EAC`: under the owner's answer no offer is flagged low-cost, so
+//     the neutral offer has no low-cost flag in this release, and no offer is dropped for lacking a mark. What the tags
+//     mean is PKFare's question Q45, open: the reading takes the tag's name only;
+//   - the included bags, for reference only (Shopping's `baggageMap`, PKF-018; whether they bind is PKF-019, Q18): per
+//     traveller type (`ADT`, `CHD`, `INF`), the one entry whose `segmentIndexList` names the segment (counted from 1
+//     across the offer's journeys, the segments' own numbering) gives the checked bags (`baggageAmount` "nPC" the
+//     quantity n, `baggageWeight` "nKG" or "nLB" the weight) and the cabin bags (`carryOnAmount`, `carryOnWeight`). A
+//     null or any other value leaves that member `null`, and no entry or several leave the bags `null`: never guessed,
+//     and never making the offer unreadable;
+//   - the change and refund conditions stay `null` (Shopping's mini rules are for reference only, and the copy leaves
+//     `miniRuleMap` out), so the like-for-like key of OBE-117 stays `null` and the merge removes no PKFare offer; every
+//     other value the key compares (each segment's carrier, number, airports and local times, each traveller's cabin
+//     and checked bags) is read.
+// Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it:
+// each of these readings, the bags' forms read (a whole number of pieces or of kilograms or pounds), and the names.
 import { Decimal } from "decimal.js";
 import type {
   CabinClass,
+  NeutralBags,
   NeutralFareDetail,
   NeutralFee,
   NeutralItinerary,
   NeutralOffer,
   NeutralSegment,
   NeutralTravellerPricing,
+  OfferContentType,
   StoredOfferReader,
   TravellerType,
 } from "../../interface";
+import { encodePkfarePriceReference, priceReferenceOf } from "./price-reference";
 import { PKFARE_SUPPLIER } from "./supplier";
 
 /** The supplier whose rows this reader reads (supplier.ts). */
@@ -296,12 +325,64 @@ const CABINS: Readonly<Record<string, CabinClass>> = Object.freeze({
   FIRST: "FIRST",
 });
 
-/** The traveller types of a solution: PKFare's prefix of its amounts, the contract's type, and the count's member. */
+/**
+ * The traveller types of a solution: PKFare's prefix of its amounts, the contract's type, the count's member, and the
+ * type's key in `baggageMap`.
+ */
 const TRAVELLER_TYPES = Object.freeze([
-  { prefix: "adt", type: "ADULT", count: "adults" },
-  { prefix: "chd", type: "CHILD", count: "children" },
-  { prefix: "inf", type: "HELD_INFANT", count: "infants" },
-] as const satisfies ReadonlyArray<{ prefix: string; type: TravellerType; count: string }>);
+  { prefix: "adt", type: "ADULT", count: "adults", bags: "ADT" },
+  { prefix: "chd", type: "CHILD", count: "children", bags: "CHD" },
+  { prefix: "inf", type: "HELD_INFANT", count: "infants", bags: "INF" },
+] as const satisfies ReadonlyArray<{ prefix: string; type: TravellerType; count: string; bags: string }>);
+
+/** A number of pieces (`baggageAmount`, `carryOnAmount`): "nPC". */
+const PIECES = /^(\d{1,3})PC$/;
+/** A weight (`baggageWeight`, `carryOnWeight`): a whole number of kilograms or pounds. */
+const WEIGHT = /^(\d{1,4})(KG|LB)$/;
+
+/** The bags of a pieces value and a weight value: `null` when neither is of a form read (see the file header). */
+function allowanceOf(pieces: unknown, weight: unknown): NeutralBags | null {
+  const quantity = typeof pieces === "string" ? PIECES.exec(pieces) : null;
+  const weighed = typeof weight === "string" ? WEIGHT.exec(weight) : null;
+  if (quantity === null && weighed === null) {
+    return null;
+  }
+  return {
+    quantity: quantity === null ? null : Number(quantity[1]),
+    weight: weighed === null ? null : Number(weighed[1]),
+    weightUnit: weighed?.[2] ?? null,
+  };
+}
+
+/** The checked and cabin bags of a traveller type on the segment numbered `segment` (from 1), by `baggageMap`. */
+function bagsOf(
+  baggageMap: unknown,
+  type: string,
+  segment: number,
+): { checkedBags: NeutralBags | null; cabinBags: NeutralBags | null } {
+  const entries = isRecord(baggageMap) ? records(baggageMap[type]) : [];
+  const named = entries.filter(
+    (entry) => Array.isArray(entry["segmentIndexList"]) && entry["segmentIndexList"].includes(segment),
+  );
+  const [entry] = named;
+  if (named.length !== 1 || entry === undefined) {
+    return { checkedBags: null, cabinBags: null };
+  }
+  return {
+    checkedBags: allowanceOf(entry["baggageAmount"], entry["baggageWeight"]),
+    cabinBags: allowanceOf(entry["carryOnAmount"], entry["carryOnWeight"]),
+  };
+}
+
+/** The content type of the supplier's value: the one `ContentSource` tag `GDS` or `NDC`, else `OTHER`. */
+function contentTypeOf(multiTags: unknown): Extract<OfferContentType, "GDS" | "NDC" | "OTHER"> {
+  const tags = isRecord(multiTags) ? multiTags["ContentSource"] : undefined;
+  if (!Array.isArray(tags) || tags.length !== 1 || !isRecord(tags[0])) {
+    return "OTHER";
+  }
+  const code = tags[0]["tagCode"];
+  return code === "GDS" || code === "NDC" ? code : "OTHER";
+}
 
 /** A local date-time of a segment (`YYYY-MM-DDTHH:MM:00`), from its date and time members, or `undefined`. */
 function localAt(date: unknown, time: unknown): string | undefined {
@@ -366,8 +447,12 @@ function readSegment(value: JsonObject, id: string): NeutralSegment | undefined 
   };
 }
 
-/** A segment's fare detail of each traveller: its cabin, fare basis and booking code. */
-function fareDetailOf(segment: NeutralSegment, stored: JsonObject): NeutralFareDetail {
+/** A segment's fare detail of a traveller: its cabin, fare basis and booking code, and the type's bags. */
+function fareDetailOf(
+  segment: NeutralSegment,
+  stored: JsonObject,
+  bags: { checkedBags: NeutralBags | null; cabinBags: NeutralBags | null },
+): NeutralFareDetail {
   const cabin = text(stored["cabinClass"])?.toUpperCase().replaceAll(" ", "");
   return {
     segmentId: segment.id,
@@ -377,8 +462,8 @@ function fareDetailOf(segment: NeutralSegment, stored: JsonObject): NeutralFareD
     brandedFareLabel: null,
     bookingClass: text(stored["bookingCode"]) ?? null,
     isAllotment: undefined,
-    checkedBags: null,
-    cabinBags: null,
+    checkedBags: bags.checkedBags,
+    cabinBags: bags.cabinBags,
     amenities: [],
   };
 }
@@ -434,11 +519,13 @@ export function readPkfareOffer(payload: unknown): NeutralOffer | undefined {
   if (!isRecord(payload)) {
     return undefined;
   }
-  const supplierOfferRef = text(payload["solutionId"]);
+  // The complete price reference (price-reference.ts): a solution without it is unreadable (OBE-161).
+  const reference = priceReferenceOf(payload);
   const currency = text(payload["currency"]);
-  if (supplierOfferRef === undefined || currency === undefined || !CURRENCY.test(currency)) {
+  if (reference === undefined || currency === undefined || !CURRENCY.test(currency)) {
     return undefined;
   }
+  const supplierOfferRef = encodePkfarePriceReference(reference);
   const read = readJourneys(payload["journeys"]);
   const tktFee = amount(payload["tktFee"]);
   const platformServiceFee = amount(payload["platformServiceFee"]);
@@ -452,8 +539,9 @@ export function readPkfareOffer(payload: unknown): NeutralOffer | undefined {
     return undefined;
   }
   // The travellers of each type, with the type's fare and tax; a type it counts without them is unreadable.
-  const types: Array<{ type: TravellerType; travellers: number; fare: Decimal; tax: Decimal }> = [];
-  for (const { prefix, type, count: member } of TRAVELLER_TYPES) {
+  const types: Array<{ type: TravellerType; bags: string; travellers: number; fare: Decimal; tax: Decimal }> =
+    [];
+  for (const { prefix, type, count: member, bags } of TRAVELLER_TYPES) {
     const travellers = count(payload[member]);
     if (travellers === undefined) {
       return undefined;
@@ -466,7 +554,7 @@ export function readPkfareOffer(payload: unknown): NeutralOffer | undefined {
     if (fare === undefined || tax === undefined) {
       return undefined;
     }
-    types.push({ type, travellers, fare, tax });
+    types.push({ type, bags, travellers, fare, tax });
   }
   const adults = types.find(({ type }) => type === "ADULT")?.travellers ?? 0;
   const infants = types.find(({ type }) => type === "HELD_INFANT")?.travellers ?? 0;
@@ -477,7 +565,11 @@ export function readPkfareOffer(payload: unknown): NeutralOffer | undefined {
   let base = new Decimal(0);
   let fares = new Decimal(0);
   let travellers = 0;
-  for (const { type, travellers: of, fare, tax } of types) {
+  for (const { type, bags, travellers: of, fare, tax } of types) {
+    // The type's bags per segment (each segment's number inside the offer is its id, from 1).
+    const bagsBySegment = read.segments.map(([segment]) =>
+      bagsOf(payload["baggageMap"], bags, Number(segment.id)),
+    );
     for (let index = 0; index < of; index += 1) {
       travellers += 1;
       travelerPricings.push({
@@ -489,7 +581,9 @@ export function readPkfareOffer(payload: unknown): NeutralOffer | undefined {
         total: decimalText(fare.plus(tax)),
         base: decimalText(fare),
         taxes: [],
-        fareDetails: read.segments.map(([segment, stored]) => fareDetailOf(segment, stored)),
+        fareDetails: read.segments.map(([segment, stored], position) =>
+          fareDetailOf(segment, stored, bagsBySegment[position] ?? { checkedBags: null, cabinBags: null }),
+        ),
       });
       base = base.plus(fare);
       fares = fares.plus(fare).plus(tax);
@@ -507,7 +601,7 @@ export function readPkfareOffer(payload: unknown): NeutralOffer | undefined {
   const plating = text(payload["platingCarrier"]);
   return {
     supplierOfferRef,
-    source: "OTHER",
+    source: contentTypeOf(payload["multiTags"]),
     itineraries: read.itineraries,
     travelerPricings,
     price: { currency, total, base: decimalText(base), grandTotal: total, fees },

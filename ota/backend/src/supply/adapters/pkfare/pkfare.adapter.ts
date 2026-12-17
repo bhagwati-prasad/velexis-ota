@@ -21,7 +21,12 @@
 //                                                  such a booking first is OBE-179, with OBE-198 (named for the lead)
 //   ticketing.issuance          later              Ticketing asks PKFare to pay; ticket numbers come later (PKF-055)
 //   ticketing.payment           supplier_balance   PKFare deducts the order from the buyer's credit (PKF-055; OADR-0020)
-//   ticketing.ticketNumbersMayBeAbsent false       the low-cost exception of plan §4.11 waits for ADR-0030 question 6
+//   ticketing.ticketNumbersMayBeAbsent false       the low-cost exception of plan §4.11 waits for ADR-0030 question 6.
+//                                                  2026-12-17 (OBE-161): the owner answered it ("First release without
+//                                                  low-cost"), so the value stays false: no PKFare booking without
+//                                                  ticket numbers in the first release; the exception waits for the
+//                                                  later release (plan §4.11; OADR-0020 item 12; OBE-181's note of
+//                                                  2026-12-17)
 //   servicing.*                 request            every after-sales operation is a request for staff (plan §4.12)
 //   upsell                      false              PKFare offers no other fare families through Velexis: an upsell of a
 //                                                  PKFare offer is skipped (`no_upsell`), and one that names offers of

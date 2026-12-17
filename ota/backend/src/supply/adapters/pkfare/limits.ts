@@ -10,10 +10,13 @@
 // with the go for wave 87: Velexis builds on the recorded set (tools/pkfare-stub/fixtures/manifest.json, "versionSet"),
 // so OBE-160's search call names Shopping's `/json/shoppingV10` (search-request.ts); the table still holds no path.
 //
-// The time-outs are Velexis's choice, not a PKFare number: no successful sandbox answer has been timed yet
-// (pkfare-facts.md §14.1), and the search deadline that waits for OBE-108's section 14 is OBE-160's. They follow the
-// Amadeus client's classes (limits.ts of the Amadeus adapter): a search 30 s, a price or a read 20 s or 15 s, a write
-// that creates or pays an order 60 s, a cancellation 30 s.
+// The time-outs are Velexis's choice, not a PKFare number. 2026-12-17 (OBE-161, N2): the lead's sandbox run of
+// 2026-12-15 timed every operation that answered a success (pkfare-facts.md §14.1; AncillaryPricing answered none, B069),
+// and each slowest success came within its time-out below; the search deadline is the adapter's own
+// `PKFARE_SEARCH_DEADLINE_MS` (search-call.ts), the engine's default until OBE-167 fixes the number (the adoption of
+// 8041 ms stays open). No time-out changed. They follow the Amadeus client's classes (limits.ts of the Amadeus
+// adapter): a search 30 s, a price or a read 20 s or 15 s, a write that creates or pays an order 60 s, a cancellation
+// 30 s.
 //
 //   Operation          Kind   Time-out   Fact
 //   Shopping           read   30 s       PKF-113
