@@ -8,9 +8,18 @@
         "$TURBO_ROOT$/.env.example",
         "$TURBO_ROOT$/deploy/env/ota-backend.env.example",
         "$TURBO_ROOT$/deploy/env/ota-worker.env.example",
+        "$TURBO_ROOT$/deploy/env/platform-backend.env.example",
         "$TURBO_ROOT$/deploy/systemd/velexis-ota-api.service",
+        "$TURBO_ROOT$/docs/mvp/plans/multi-supplier-plan.md",
+        "$TURBO_ROOT$/docs/velexis-sdk/openapi/velexis-ota-booking-api.openapi.yaml",
+        "$TURBO_ROOT$/ota/docs/api-changes-console-and-internal.md",
         "$TURBO_ROOT$/ota/docs/data-model-migration-0002.md",
-        "$TURBO_ROOT$/ota/docs/plans/agent-tasks.md"
+        "$TURBO_ROOT$/ota/docs/plans/agent-tasks.md",
+        "$TURBO_ROOT$/ota/docs/scope.md",
+        "$TURBO_ROOT$/ota/frontend/src/styles/fonts.css",
+        "$TURBO_ROOT$/ota/sdk/docs/extensions.md",
+        "$TURBO_ROOT$/ota/sdk/src/**/*.js",
+        "$TURBO_ROOT$/ota/sdk/test/contract/pending-namespaces.js"
       ]
     }
   }
