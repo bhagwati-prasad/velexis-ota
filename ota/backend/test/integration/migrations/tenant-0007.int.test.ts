@@ -389,8 +389,8 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
       const result = await provisioned;
       expect(result.created).toBe(true);
       // The release's folder also holds 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168), 0012
-      // (OBE-149), 0013 (OBE-159) and 0014 (OBE-153), which follow 0007.
-      expect(result.applied.map((file) => [file.id, file.phase, file.status]).slice(-8)).toEqual([
+      // (OBE-149), 0013 (OBE-159), 0014 (OBE-153) and 0015 (OBE-162), which follow 0007.
+      expect(result.applied.map((file) => [file.id, file.phase, file.status]).slice(-9)).toEqual([
         [MIGRATION_ID, "expand", "applied"],
         ["0008_allow_platform_staff_actor", "expand", "applied"],
         ["0009_add_booking_source_columns", "expand", "applied"],
@@ -399,6 +399,7 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
         ["0012_add_supplier_request_supply_id", "expand", "applied"],
         ["0013_allow_pkfare_supplier_requests", "expand", "applied"],
         ["0014_allow_offer_content_types", "expand", "applied"],
+        ["0015_add_priced_offer_reference_columns", "expand", "applied"],
       ]);
       expect(await ledgerIds(schema)).toContain(MIGRATION_ID);
 
@@ -507,8 +508,8 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
 
       expect(fanOut.exitCode).toBe(0);
       expect(fanOut.report?.failed).toEqual([]);
-      // 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168), 0012 (OBE-149), 0013 (OBE-159) and 0014
-      // (OBE-153) follow 0007 in the release.
+      // 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168), 0012 (OBE-149), 0013 (OBE-159), 0014
+      // (OBE-153) and 0015 (OBE-162) follow 0007 in the release.
       expect(
         fanOut.report?.applied.find((entry) => entry.schema === schema)?.files.map((file) => file.id),
       ).toEqual([
@@ -520,16 +521,25 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
         "0012_add_supplier_request_supply_id",
         "0013_allow_pkfare_supplier_requests",
         "0014_allow_offer_content_types",
+        "0015_add_priced_offer_reference_columns",
       ]);
       // No table was rewritten, and no row either: each keeps its file node and its xmin, and only gains the new
-      // columns, the source of an Amadeus row (DEFAULT 'amadeus') and no supply id or reference.
+      // columns, the source of an Amadeus row (DEFAULT 'amadeus') and no supply id or reference. 2026-12-17 (OBE-162):
+      // a priced offer also gains 0015's two columns, empty (no validity of a price reference, never consumed).
       expect(await fileNodes(schema)).toEqual(nodesBefore);
       const after = await shoppingRows(schema);
       expect(after.flight_searches).toEqual(before.flight_searches);
       expect(after.offer_upsells).toEqual(before.offer_upsells);
       const source = { supplier: "amadeus", supply_id: null, supplier_offer_ref: null };
       expect(after.flight_offers).toEqual((before.flight_offers ?? []).map((row) => ({ ...row, ...source })));
-      expect(after.priced_offers).toEqual((before.priced_offers ?? []).map((row) => ({ ...row, ...source })));
+      expect(after.priced_offers).toEqual(
+        (before.priced_offers ?? []).map((row) => ({
+          ...row,
+          ...source,
+          supplier_valid_until: null,
+          consumed_at: null,
+        })),
+      );
       const checks = await checksOf(schema, "flight_offers");
       expect(checks["flight_offers_amadeus_offer_id_ck"]?.validated).toBe(true);
       expect((await checksOf(schema, "priced_offers"))["priced_offers_amadeus_request_ck"]?.validated).toBe(

@@ -71,6 +71,8 @@ const SUPPLY_ID_COLUMN_ID = "0012_add_supplier_request_supply_id";
 const PKFARE_REQUESTS_ID = "0013_allow_pkfare_supplier_requests";
 /** OBE-153's file after that: the content types of the offers, which does not touch bookings either. */
 const OFFER_CONTENT_TYPES_ID = "0014_allow_offer_content_types";
+/** OBE-162's file after that: the price reference columns of the priced offers, which does not touch bookings either. */
+const PRICE_REFERENCE_ID = "0015_add_priced_offer_reference_columns";
 /** The files of a schema at 0009, before OBE-145's 0010: the previous release's and 0009. */
 const FILES_UP_TO_0009 = [...PREVIOUS_RELEASE_FILES, MIGRATION_FILE];
 /** SQLSTATE check_violation. */
@@ -375,6 +377,7 @@ describe("tenant migration 0009 on PostgreSQL (OBE-125)", () => {
         SUPPLY_ID_COLUMN_ID,
         PKFARE_REQUESTS_ID,
         OFFER_CONTENT_TYPES_ID,
+        PRICE_REFERENCE_ID,
       ]);
       // No table was rewritten and no row either: the file node and every row's xmin are kept.
       expect(await fileNode(schema)).toBe(nodeBefore);

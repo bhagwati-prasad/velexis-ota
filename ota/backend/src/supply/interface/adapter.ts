@@ -207,6 +207,14 @@
 // `CarriedExtra`, and what a reader without them answers.
 // 2026-12-13: accepted with the owner's go for wave 85.
 //
+// 2026-12-17 (OBE-162; plan §4.10, money rule 1, plan key BM6-05): Price's query may name when the caller asked
+// (`askedAt`, the caller's `Clock`), and a priced answer may name until when the source's price reference holds
+// (`supplierValidUntil`), both optional: a source whose reference is used once (OBE-162's source, PKF-024) counts its
+// validity from the time asked (PKF-025), the priced offer stores it, and the atomic step that uses the reference
+// (shopping/priced-offers.repository.ts) never uses one without it. An adapter that answers no validity is unchanged.
+// Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it:
+// the names `askedAt` and `supplierValidUntil`, and the time read by the caller before the call.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -455,6 +463,12 @@ export interface PriceQuery {
   /** What the answer includes (bags, other services, card fees, detailed fare rules). */
   readonly include: readonly Schemas["PricingInclude"][];
   readonly forceClass: boolean;
+  /**
+   * When the caller asked (its `Clock`, read before the call), for a pricing whose answer is stored as a priced offer
+   * (OBE-162): a source whose price reference holds for a time counts it from then. Absent for a load, whose answer is
+   * not stored as a priced offer; the source then answers no validity.
+   */
+  readonly askedAt?: Date | undefined;
 }
 
 /** The answer of Price. */
@@ -465,6 +479,12 @@ export type PriceCallResult =
       /** The answer to store (`priced_offers.response`), redacted: the priced-offer reader reads it again. */
       readonly response: unknown;
       readonly call: SupplyCallRecord;
+      /**
+       * Until when the source's price reference of the answer holds, for a source whose reference is used once
+       * (OBE-162), which the priced offer stores (`priced_offers.supplier_valid_until`). Absent for a source whose
+       * reference holds no such time, or when the query named no `askedAt`: such a reference is never consumed.
+       */
+      readonly supplierValidUntil?: Date | undefined;
     }
   | {
       readonly outcome: Extract<PriceOutcome, "sold_out" | "refused" | "unavailable">;

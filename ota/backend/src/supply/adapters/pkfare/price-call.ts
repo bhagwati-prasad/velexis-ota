@@ -5,16 +5,332 @@
 // `503 SUPPLIER_UNAVAILABLE`, a code flights.price lists, and sends nothing, rather than the engine's internal error for
 // an action an adapter lacks. Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where
 // the owner may change it: this answer and the class's name.
-import { AppError } from "@velexis/errors";
-import type { PriceCall, PriceCallResult } from "../../interface";
+//
+// 2026-12-17 (OBE-162 steps 3, 4 and 7; multi-supplier plan §4.1 and §4.10, plan key BM6-05; ADR-0030 items 4 and 13;
+// OADR-0019 item 8): the call prices with PrecisePricing V12, and the `503` answer of before is gone. Price, a re-price
+// and a load of a PKFare priced offer go through it (the engine routes by the rows' supplier, and gives Price no deadline
+// of its own: the client's time-out of PrecisePricing applies, limits.ts). `send`, in order:
+//   1. the request (price-request.ts), from the stored offer's complete price reference alone: two offers are refused
+//      `422 OFFER_COMBINATION_INVALID` with `details.reason` `not_combinable` before any call (PrecisePricing prices one
+//      solution), and a reference that cannot be read back is an internal error, never guessed;
+//   2. the target (targets.ts): none answers `unavailable` with `424 SUPPLIER_NOT_CONFIGURED`, nothing sent;
+//   3. PrecisePricing (`/json/precisePricing_V12`, the recorded set's path) through `PkfareClient.call`, once, with the
+//      call's ids (the use case, the request, the search of flights.price or the booking of a re-price) and the
+//      engine's signal: the client signs it, sends it once and writes its `supplier_requests` row (PKFare's
+//      `PrecisePricing`, the request as sent, which holds no traveller, and of the answer its code, its `solutionId` and
+//      `solutionKey` and the number of its flights and segments: no amount). No retry with "direct pricing" (PKF-027):
+//      its answer is a new offer the traveller must see first, which a price of this offer cannot answer; calls of two
+//      requests at the same time are not serialised (PKF-029): PKFare's B035 is classified as any code;
+//   4. the outcome, by the table below; on `priced` the answer's allow-list copy (priced-offer-reader.ts), the confirmed
+//      offer, and until when its price reference holds (`supplierValidUntil`).
+//
+//   What happened                                                         Outcome      Public error
+//   no target; the client refused before sending for the host or the key  unavailable  424 SUPPLIER_NOT_CONFIGURED
+//   code 0 with a readable solution that confirms the offer               priced       —
+//   B016 (near take-off), B019 (no supplier), B020 (no price), B021 (no   sold_out     409 SOLD_OUT
+//     seat in the booking code), B026 (the last ticketing time not enough)
+//   B002, B003 (the account), P001, P002, P004, P005, P009 (the request),  refused      502 SUPPLIER_ERROR
+//     B015 (pricing failed), B018 (an airline or flight restriction), B039,
+//     B068 (the segments differ from the solutionId's)
+//   S001, B013, B024 (PKFare's time-out), B035, B046, B121, any other      unavailable  503 SUPPLIER_UNAVAILABLE
+//     code, an answer without a code; a network error, a dropped
+//     connection; HTTP 502, 503 or 429
+//   the client's time-out; HTTP 504                                       unavailable  504 SUPPLIER_TIMEOUT
+//   code 0 without a solution that can be read or that confirms the       unavailable  502 SUPPLIER_ERROR
+//     offer; another HTTP error, a redirect, an answer that is not JSON
+// The codes are those of PrecisePricing V12's Error Code List (`API Docs/API Reference/Air ticket booking
+// APIs/PrecisePricing V12.md`, the page PKF-114 names; no facts row lists them). No PKFare code or text leaves the
+// adapter: every error is the catalogue's, without a supplier issue (a PKFare source is Velexis's, OBE-151). A refusal
+// that the client cannot have caused (an operation or path outside its table) is a defect and is thrown, as is any
+// error that is not the client's.
+//
+// The validity (step 7): PrecisePricing gives no validity time for its price (PKF-026), and PreciseBooking must follow it
+// within 30 minutes (PKF-025), so a PKFare priced offer's reference holds PKFARE_REFERENCE_VALIDITY_MS from the time
+// the caller asked (`PriceQuery.askedAt`, read before PrecisePricing was sent), never later than the earliest latest
+// ticketing time (`latestTktTime`, GMT) of the answer's flights when one comes (none came in the recorded answers,
+// PKF-131; Q42 open). No margin: OBE-169 prices again before every order. A `latestTktTime` that cannot be read leaves
+// the validity unknown, and a query without `askedAt` (a load, whose answer is not stored as a priced offer) answers
+// none: a reference without a validity is never consumed, so never sent.
+//
+// Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it:
+// the table above (unknown codes and an answer without a code `503`), no direct-pricing retry, no serialisation across
+// requests, `not_combinable` for two offers, the 30 minutes from the time asked with no margin, the validity left unknown
+// by a `latestTktTime` that cannot be read, the copy the call log keeps, and the names of this file.
+import { AppError, type ErrorCode } from "@velexis/errors";
+import type {
+  PriceCall,
+  PriceCallResult,
+  PriceQuery,
+  RequestedOffer,
+  SupplyCallContext,
+  SupplyCallRecord,
+} from "../../interface";
+import {
+  PkfareCallError,
+  PkfareRequestRefused,
+  type PkfareAnswer,
+  type PkfareClient,
+  type PkfareRequest,
+} from "./pkfare.client";
+import {
+  confirmedPkfareOffersOf,
+  readPkfarePricingReply,
+  storedPricingAnswerOf,
+} from "./priced-offer-reader";
+import { PKFARE_PRECISE_PRICING_PATH, preparePkfarePricing } from "./price-request";
+import type { PkfareTargets } from "./targets";
 
-/** Price of a PKFare offer before OBE-162: `unavailable`, nothing sent, no call log row. */
-export class PkfarePriceCall implements PriceCall {
-  send(): Promise<PriceCallResult> {
-    return Promise.resolve({
-      outcome: "unavailable",
-      error: new AppError("SUPPLIER_UNAVAILABLE"),
-      call: null,
-    });
+/** How long a PKFare price reference holds from the time asked: PreciseBooking within 30 minutes (PKF-025). */
+export const PKFARE_REFERENCE_VALIDITY_MS = 30 * 60_000;
+
+/** PrecisePricing's codes of a fare that is gone (see the file header): `409 SOLD_OUT`. */
+export const PKFARE_PRICE_SOLD_OUT_CODES: ReadonlySet<string> = new Set([
+  "B016",
+  "B019",
+  "B020",
+  "B021",
+  "B026",
+]);
+
+/** PrecisePricing's codes of a refusal of the account or the request (see the file header): `502 SUPPLIER_ERROR`. */
+export const PKFARE_PRICE_REFUSED_CODES: ReadonlySet<string> = new Set([
+  "B002",
+  "B003",
+  "P001",
+  "P002",
+  "P004",
+  "P005",
+  "P009",
+  "B015",
+  "B018",
+  "B039",
+  "B068",
+]);
+
+/**
+ * PrecisePricing's codes of a supplier unavailable for now (see the file header): `503 SUPPLIER_UNAVAILABLE`, as any
+ * other code and an answer without a code.
+ */
+export const PKFARE_PRICE_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
+  "S001",
+  "B013",
+  "B024",
+  "B035",
+  "B046",
+  "B121",
+]);
+
+/** The context of a PKFare Price call: the interface's ids, and the booking a re-price belongs to (the call log's). */
+export type PkfarePriceContext = SupplyCallContext & { readonly bookingId?: string | undefined };
+
+type NotPriced = Exclude<PriceCallResult, { outcome: "priced" }>;
+type JsonObject = Record<string, unknown>;
+
+const isRecord = (value: unknown): value is JsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** `latestTktTime` as the page gives it (`yyyy-MM-dd HH:mm:ss`, GMT; the seconds optional). */
+const TICKETING_TIME = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2})?$/;
+
+/** The outcome of PKFare's refusal code (`null`: an answer without a code), by the table of the file header. */
+export function pricingRefusalOf(code: string | null): NotPriced {
+  if (code !== null && PKFARE_PRICE_SOLD_OUT_CODES.has(code)) {
+    return { outcome: "sold_out", error: new AppError("SOLD_OUT"), call: null };
   }
+  if (code !== null && PKFARE_PRICE_REFUSED_CODES.has(code)) {
+    return { outcome: "refused", error: new AppError("SUPPLIER_ERROR"), call: null };
+  }
+  return { outcome: "unavailable", error: new AppError("SUPPLIER_UNAVAILABLE"), call: null };
+}
+
+/** The outcome of a call the client sent and that failed (see the file header). */
+function callFailure(error: PkfareCallError, call: SupplyCallRecord | null): NotPriced {
+  let code: ErrorCode;
+  if (error.kind === "timeout" || (error.kind === "http" && error.status === 504)) {
+    code = "SUPPLIER_TIMEOUT";
+  } else if (
+    error.kind === "network" ||
+    (error.kind === "http" && (error.status === 502 || error.status === 503 || error.status === 429))
+  ) {
+    code = "SUPPLIER_UNAVAILABLE";
+  } else {
+    code = "SUPPLIER_ERROR";
+  }
+  return { outcome: "unavailable", error: new AppError(code), call };
+}
+
+/** An answer that came but cannot be read or does not confirm the offer: `unavailable`, `502 SUPPLIER_ERROR`. */
+function unreadableAnswer(call: SupplyCallRecord): NotPriced {
+  return {
+    outcome: "unavailable",
+    error: new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." }),
+    call,
+  };
+}
+
+/** The copy of an answer's `data` that the call log keeps: the solution's references and counts, no amount. */
+export function recordedPricingData(data: unknown): unknown {
+  if (!isRecord(data)) {
+    return {};
+  }
+  const solution = isRecord(data["solution"]) ? data["solution"] : {};
+  const references: JsonObject = {};
+  for (const member of ["solutionId", "solutionKey"]) {
+    if (typeof solution[member] === "string") {
+      references[member] = solution[member];
+    }
+  }
+  return {
+    ...references,
+    flights: Array.isArray(data["flights"]) ? data["flights"].length : 0,
+    segments: Array.isArray(data["segments"]) ? data["segments"].length : 0,
+  };
+}
+
+/**
+ * The earliest `latestTktTime` of the answer's flights: `null` when none names one, `undefined` when one cannot be read
+ * (the validity is then unknown; see the file header).
+ */
+export function earliestTicketingTimeOf(data: JsonObject): Date | null | undefined {
+  let earliest: Date | null = null;
+  for (const flight of Array.isArray(data["flights"]) ? data["flights"] : []) {
+    const value: unknown = isRecord(flight) ? flight["latestTktTime"] : undefined;
+    if (value === undefined || value === null || value === "") {
+      continue;
+    }
+    const match = typeof value === "string" ? TICKETING_TIME.exec(value) : null;
+    const at = match === null ? Number.NaN : Date.parse(`${match[1]}T${match[2]}${match[3] ?? ":00"}Z`);
+    if (Number.isNaN(at)) {
+      return undefined;
+    }
+    if (earliest === null || at < earliest.getTime()) {
+      earliest = new Date(at);
+    }
+  }
+  return earliest;
+}
+
+/** Until when the answer's price reference holds (see the file header), or `undefined` when it is unknown. */
+export function supplierValidUntilOf(askedAt: Date | undefined, data: JsonObject): Date | undefined {
+  const latest = earliestTicketingTimeOf(data);
+  if (askedAt === undefined || latest === undefined) {
+    return undefined;
+  }
+  const until = askedAt.getTime() + PKFARE_REFERENCE_VALIDITY_MS;
+  return new Date(latest === null ? until : Math.min(until, latest.getTime()));
+}
+
+/** The PKFare price call (see the file header): PrecisePricing for the offer of a price query. */
+export class PkfarePriceCall implements PriceCall {
+  constructor(
+    private readonly client: PkfareClient,
+    private readonly targets: PkfareTargets,
+  ) {}
+
+  /** PrecisePricing for the query's offer, its answer read by the adapter's priced-offer reader. */
+  async send(context: PkfarePriceContext, query: PriceQuery): Promise<PriceCallResult> {
+    const preparation = preparePkfarePricing(query.offers);
+    if (preparation.kind === "not_combinable") {
+      return {
+        outcome: "refused",
+        error: new AppError("OFFER_COMBINATION_INVALID", {
+          message: "These offers cannot be priced together.",
+          details: { offerIds: query.offers.map((offer) => offer.id), reason: "not_combinable" },
+        }),
+        call: null,
+      };
+    }
+    if (preparation.kind === "unreadable_reference") {
+      throw new Error("a stored offer of the source has no price reference that can be read");
+    }
+    let resolution: Awaited<ReturnType<PkfareTargets["target"]>>;
+    try {
+      resolution = await this.targets.target({
+        tenantId: context.tenantId,
+        environment: context.environment,
+      });
+    } catch (error) {
+      if (error instanceof AppError) {
+        return { outcome: "unavailable", error, call: null };
+      }
+      throw error;
+    }
+    if (!resolution.ok) {
+      return { outcome: "unavailable", error: new AppError("SUPPLIER_NOT_CONFIGURED"), call: null };
+    }
+    const pricing: PkfareRequest = {
+      operation: "PrecisePricing",
+      path: PKFARE_PRECISE_PRICING_PATH,
+      body: { pricing: preparation.request.pricing },
+      // The request as sent: the offer's names and the options, no traveller.
+      recordedRequest: preparation.request,
+      recordData: recordedPricingData,
+    };
+    const started = performance.now();
+    let answer: PkfareAnswer;
+    try {
+      answer = await this.client.call(resolution.target, pricing, {
+        operation: context.operation,
+        requestId: context.requestId,
+        bookingId: context.bookingId ?? null,
+        searchId: context.searchId ?? null,
+        staffId: context.staffId ?? null,
+        signal: context.signal,
+      });
+    } catch (error) {
+      if (error instanceof PkfareRequestRefused) {
+        if (error.reason === "unknown_operation" || error.reason === "bad_path") {
+          throw error;
+        }
+        return { outcome: "unavailable", error: new AppError("SUPPLIER_NOT_CONFIGURED"), call: null };
+      }
+      if (error instanceof PkfareCallError) {
+        const call =
+          error.supplierRequestId === null
+            ? null
+            : {
+                supplierRequestId: error.supplierRequestId,
+                durationMs: Math.round(performance.now() - started),
+              };
+        return callFailure(error, call);
+      }
+      throw error;
+    }
+    return answerOf(answer, query);
+  }
+}
+
+/** The answer of a call that came: its outcome by the table of the file header. */
+function answerOf(answer: PkfareAnswer, query: PriceQuery): PriceCallResult {
+  const call: SupplyCallRecord = {
+    supplierRequestId: answer.supplierRequestId,
+    durationMs: answer.durationMs,
+  };
+  if (answer.errorCode !== "0") {
+    return { ...pricingRefusalOf(answer.errorCode), call };
+  }
+  const data = answer.data;
+  const stored = storedPricingAnswerOf(data);
+  if (stored === undefined || !isRecord(data)) {
+    return unreadableAnswer(call);
+  }
+  const reply = readPkfarePricingReply(stored);
+  const requested: RequestedOffer[] = query.offers.map((offer) => ({
+    id: offer.id,
+    supplierOfferRef: offer.supplierOfferRef,
+    currency: offer.currency,
+  }));
+  const offers = confirmedPkfareOffersOf(requested, reply.flightOffers);
+  if (offers === undefined) {
+    return unreadableAnswer(call);
+  }
+  const supplierValidUntil = supplierValidUntilOf(query.askedAt, data);
+  return {
+    outcome: "priced",
+    pricedOffer: { offers, reply },
+    // The answer's allow-list copy (priced-offer-reader.ts): no traveller, document or card is in it.
+    response: stored,
+    call,
+    ...(supplierValidUntil === undefined ? {} : { supplierValidUntil }),
+  };
 }

@@ -933,13 +933,13 @@
                     }
                   ],
                   "markupRuleId": "<mkr-1>",
-                  "amadeusOfferId": "2",
-                  "markupRuleName": "Ten percent"
+                  "markupRuleName": "Ten percent",
+                  "supplierOfferRef": "2"
                 }
               ],
               "channel": "storefront",
               "include": ["credit-card-fees", "bags", "other-services", "detailed-fare-rules"],
-              "version": 1,
+              "version": 2,
               "feeLines": [
                 {
                   "label": "Booking service fee",

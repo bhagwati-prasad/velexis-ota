@@ -3,7 +3,10 @@
 // (the stored answer by the row's supplier; a fresh answer by the supplier of the priced offer it re-prices, or of the
 // offers it prices), and the writer still stores version 1 of the pricing snapshot, whatever version the priced offer
 // it re-prices holds. The flows themselves, against PostgreSQL and the Amadeus stub, are in test/integration/shopping
-// and test/integration/supply/pricing-snapshot.int.test.ts.
+// and test/integration/supply/pricing-snapshot.int.test.ts. 2026-12-17 (OBE-162 step 1; the owner's "Yes, all of them"
+// of 2026-12-17 puts this file in its Files for updated expectations): the writer stores version 2, each offer named by
+// its supplier offer reference, whatever version the priced offer it re-prices holds, so the three cases of the writes
+// expect version 2; both fixtures of a stored snapshot (one per version) stay, as the reader still reads both.
 //
 // The look-up is spied: every ask for a priced-offer reader is recorded, and the made-up supplier `other` is answered
 // with the Amadeus readers, so a priced offer of a supplier that is not `amadeus` is read through, and a site that
@@ -379,7 +382,7 @@ describe("the reads of a stored priced offer", () => {
 });
 
 describe("the writes of a new priced offer", () => {
-  it("reads flights.price's answer by the supplier of the offers it prices, and writes version 1 [OBE-119 AC1, AC2, OBE-120 AC1]", async () => {
+  it("reads flights.price's answer by the supplier of the offers it prices, and writes version 2 [OBE-119 AC1, AC2, OBE-120 AC1, OBE-162 AC2]", async () => {
     const { service, insert, quoteAirOffers, routed } = harness(pricedRow(OTHER, snapshotV1([])));
 
     await expect(service.price({ body: { offerIds: [OFFER_ID] } })).rejects.toBeInstanceOf(StopAtInsert);
@@ -389,15 +392,15 @@ describe("the writes of a new priced offer", () => {
     expect(quoteAirOffers).toHaveBeenCalledOnce();
     expect(lookUp.asked).toEqual([]);
     expect(writtenSnapshot(insert)).toMatchObject({
-      version: 1,
-      offers: [{ offerId: OFFER_ID, amadeusOfferId: String(PAYLOAD["id"]) }],
+      version: 2,
+      offers: [{ offerId: OFFER_ID, supplierOfferRef: String(PAYLOAD["id"]) }],
     });
-    expect((writtenSnapshot(insert) as { offers: object[] }).offers[0]).not.toHaveProperty(
-      "supplierOfferRef",
-    );
+    expect((writtenSnapshot(insert) as { offers: object[] }).offers[0]).not.toHaveProperty("amadeusOfferId");
+    // OBE-162: the Amadeus adapter names no validity of its reference, so the row has none (never consumed).
+    expect(insert.mock.calls[0]?.[2]).toMatchObject({ supplier_valid_until: null });
   });
 
-  it("reads a re-price's answer and warnings by the priced offer's supplier, and writes version 1 [OBE-119 AC1, AC2, OBE-120 AC1]", async () => {
+  it("reads a re-price's answer and warnings by the priced offer's supplier, and writes version 2 [OBE-119 AC1, AC2, OBE-120 AC1, OBE-162 AC2]", async () => {
     const { service, insert, quoteAirOffers, routed } = harness(pricedRow(OTHER, snapshotV2([])));
 
     await expect(
@@ -417,12 +420,13 @@ describe("the writes of a new priced offer", () => {
       expect.anything(),
     );
     expect(writtenSnapshot(insert)).toMatchObject({
-      version: 1,
-      offers: [{ offerId: OFFER_ID, amadeusOfferId: String(PAYLOAD["id"]) }],
+      version: 2,
+      offers: [{ offerId: OFFER_ID, supplierOfferRef: String(PAYLOAD["id"]) }],
     });
+    expect((writtenSnapshot(insert) as { offers: object[] }).offers[0]).not.toHaveProperty("amadeusOfferId");
   });
 
-  it("reads checkout.setAncillaries' answer by the base's supplier, and writes the child in version 1 [OBE-119 AC1, AC2]", async () => {
+  it("reads checkout.setAncillaries' answer by the base's supplier, and writes the child in version 2 [OBE-119 AC1, AC2, OBE-162 AC2]", async () => {
     const base = pricedRow(OTHER, snapshotV2([]));
     const { service, insert } = harness(base);
 
@@ -444,12 +448,13 @@ describe("the writes of a new priced offer", () => {
 
     // The base's stored answer, then the answer the child is stored from.
     expect(lookUp.asked).toEqual([OTHER, OTHER]);
-    // The base's version 2 entries are written back in version 1.
+    // The base's version 2 entries are written again in version 2.
     expect(writtenSnapshot(insert)).toMatchObject({
-      version: 1,
-      offers: [{ offerId: OFFER_ID, amadeusOfferId: String(PAYLOAD["id"]) }],
+      version: 2,
+      offers: [{ offerId: OFFER_ID, supplierOfferRef: String(PAYLOAD["id"]) }],
       extras: { extras: [], feeLines: [] },
     });
+    expect((writtenSnapshot(insert) as { offers: object[] }).offers[0]).not.toHaveProperty("amadeusOfferId");
   });
 });
 

@@ -1174,8 +1174,8 @@
                     }
                   ],
                   "markupRuleId": "<mkr-1>",
-                  "amadeusOfferId": "2",
-                  "markupRuleName": "Ten percent"
+                  "markupRuleName": "Ten percent",
+                  "supplierOfferRef": "2"
                 },
                 {
                   "net": "109.32",
@@ -1195,13 +1195,13 @@
                     }
                   ],
                   "markupRuleId": "<mkr-1>",
-                  "amadeusOfferId": "3",
-                  "markupRuleName": "Ten percent"
+                  "markupRuleName": "Ten percent",
+                  "supplierOfferRef": "3"
                 }
               ],
               "channel": "storefront",
               "include": [],
-              "version": 1,
+              "version": 2,
               "feeLines": [
                 {
                   "label": "Booking service fee",

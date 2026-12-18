@@ -3,6 +3,8 @@
 // PKFare, the second supplier the registry holds (src/supply/registry/supply-registry.ts; supply.module.ts registers it
 // after Amadeus's). It has its declaration, its search call (search-call.ts) and, until OBE-162, a price call that
 // answers `unavailable` (price-call.ts); the booking actions join it with the later blocks of the plan's phase BM6.
+// 2026-12-17 (OBE-162): the price call prices with PrecisePricing (price-call.ts), and until OBE-169 a Create order whose
+// placement refuses every order with `422 offer_not_bookable` before anything is sent (create-order-call.ts).
 // Like every file of the folder it imports no business module (X-060's rule 2): the client of OBE-159
 // (pkfare.client.ts) and the target of its calls (targets.ts), which supply.module.ts binds.
 //
@@ -40,12 +42,16 @@
 // The adapter declares the members it has: `supplier`, `capabilities`, `search` and `price`. The registry holds the
 // declaration (`RegisteredAdapter`), and the engine refuses an action whose member an adapter lacks; no PKFare booking
 // can exist before PKFare's offers can be priced (OBE-162), and no deployed environment turns PKFare on before then
-// (named for the lead).
+// (named for the lead). 2026-12-17 (OBE-162): the members are `supplier`, `capabilities`, `search`, `price` and
+// `createOrder`, whose placement refuses every order until OBE-169 (point 3 (k) of OBE-162's note of 2026-12-17), so no
+// PKFare booking can exist before OBE-169, PKFare's PreciseBooking; PKFare stays off in every deployed environment (when
+// staff switch it on is the owner's).
 //
 // Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
 // the class's and file's names, and each value of the table above.
 import { Inject, Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
+import { PkfareCreateOrderCall } from "./create-order-call";
 import { PkfareClient } from "./pkfare.client";
 import { PkfarePriceCall } from "./price-call";
 import { PkfareSearchCall } from "./search-call";
@@ -82,22 +88,27 @@ export const PKFARE_CAPABILITIES: SupplierCapabilities = Object.freeze({
   updateOrder: false,
 });
 
-/** The PKFare adapter: its declaration, its search call and its price call (see the file header). */
+/**
+ * The PKFare adapter: its declaration, its search call, its price call and, until OBE-169, a Create order that refuses
+ * every order (see the file header).
+ */
 @Injectable()
 export class PkfareAdapter implements Pick<
   SupplierAdapter<PkfareShoppingRequest>,
-  "supplier" | "capabilities" | "search" | "price"
+  "supplier" | "capabilities" | "search" | "price" | "createOrder"
 > {
   readonly supplier = PKFARE_SUPPLIER;
   readonly capabilities = PKFARE_CAPABILITIES;
   readonly search: PkfareSearchCall;
   readonly price: PkfarePriceCall;
+  readonly createOrder: PkfareCreateOrderCall;
 
   constructor(
     private readonly client: PkfareClient,
     @Inject(PKFARE_TARGETS) private readonly targets: PkfareTargets,
   ) {
     this.search = new PkfareSearchCall(this.client, this.targets);
-    this.price = new PkfarePriceCall();
+    this.price = new PkfarePriceCall(this.client, this.targets);
+    this.createOrder = new PkfareCreateOrderCall();
   }
 }

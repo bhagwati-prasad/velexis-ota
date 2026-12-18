@@ -15,6 +15,12 @@
 // names it, also after a drop; and the recorded TG search (`tg-bkk-sin`) is stored and answered as `GDS` (its one
 // ContentSource tag), with its references and its included bags, and no PKFare value in any answer. The fake's
 // default answer (the AK search, untagged) still answers `OTHER`, and no count of dropped offers changes.
+// 2026-12-17 (OBE-162; the owner's "Yes, all of them" of 2026-12-17 puts this file in its Files for updated
+// expectations): a PKFare offer's price is answered no longer `503` but priced with PrecisePricing: the case "until
+// OBE-162" becomes the priced answer (`201`, the fake's one PrecisePricing request, its row in the call log, the stored
+// priced offer with its supplier, supply id, reference validity and version 2 snapshot, no PKFare value in the answer),
+// and `priceFlightOffers` is checked against the document for `201` too. The outcomes of PrecisePricing, two callers of
+// the atomic step and an expired reference are pkfare-pricing.int.test.ts's; every other case stays.
 //
 // The sources are X-075's and OBE-159's rows (test/builders/platform-rows.ts): Velexis's Amadeus account with the
 // stub's credentials, Velexis's PKFare account with the fake's synthetic partner id and its partner key sealed as the
@@ -573,7 +579,7 @@ beforeAll(async () => {
     ["getFlightSearch", [200]],
     ["listFlightSearchResults", [200]],
     ["getFlightOffer", [200]],
-    ["priceFlightOffers", [422, 503]],
+    ["priceFlightOffers", [201, 422, 503]],
     ["upsellFlightOffer", [200, 201, 422]],
   ] as const) {
     for (const status of statuses) {
@@ -1080,16 +1086,118 @@ describe("a search served by PKFare alone, the OTA's Amadeus source off [OBE-160
     }
   });
 
-  it("answers the price of a PKFare offer 503 SUPPLIER_UNAVAILABLE and sends nothing, until OBE-162", async () => {
+  it("[OBE-162 AC1] prices a PKFare offer with PrecisePricing: 201, the priced offer stored with its source, validity and version 2 snapshot, no PKFare value answered", async () => {
     const created = await search(keysOf.beta.sk, simple());
     expect(created.status).toBe(201);
-    const rows = await stored("tenant_beta", (created.body as { id: string }).id);
+    const searchId = (created.body as { id: string }).id;
+    const rows = await stored("tenant_beta", searchId);
+    // The fake answers PrecisePricing with the recorded precise-pricing/success.json, which prices solution 1 of the
+    // recorded AK search (AK892): the stored offer whose reference names that solutionId.
+    const recorded = loadFixtureSet().defaultOf("PrecisePricing");
+    const pricedSolution = (
+      recorded?.body as { data: { solution: { solutionId: string; solutionKey: string } } }
+    ).data.solution;
+    const offer = rows.offers.find(
+      (entry) =>
+        decodePkfarePriceReference(entry.supplier_offer_ref)?.solutionId === pricedSolution.solutionId,
+    );
+    expect(offer?.position).toBe(1);
     fake.clearRequests();
-    const res = await post("/v1/priced-offers", keysOf.beta.sk, { offerIds: [rows.offers[0]?.id] });
-    expect(res.status).toBe(503);
+    const before = Date.now();
+
+    const res = await post("/v1/priced-offers", keysOf.beta.sk, { offerIds: [offer?.id] });
+
+    expect(res.status).toBe(201);
     expectResponseToMatch("priceFlightOffers", res);
-    expect(res.body).toMatchObject({ error: { code: "SUPPLIER_UNAVAILABLE" } });
-    expect(fake.requests()).toEqual([]);
+    const body = res.body as {
+      id: string;
+      offerIds: string[];
+      price: { total: { amount: string; currency: string } };
+      offers: Array<{ id: string; source: string }>;
+    };
+    expect(body).toMatchObject({ offerIds: [offer?.id], offers: [{ id: offer?.id, source: "OTHER" }] });
+    expect(body.price.total.currency).toBe("USD");
+    expect(body).not.toHaveProperty("amadeus");
+    // No PKFare name, code or payload reaches the answer: neither the reference nor the answer's own members.
+    const text = JSON.stringify(res.body);
+    for (const value of [
+      pricedSolution.solutionId,
+      pricedSolution.solutionKey,
+      offer?.supplier_offer_ref ?? "",
+    ]) {
+      expect(text).not.toContain(value);
+    }
+    for (const word of ["pkfare", "PKFare", "PrecisePricing", "solutionId", "multiTags", "baggageMap"]) {
+      expect(text).not.toContain(word);
+    }
+    // One PrecisePricing request to the fake, answered by the recorded file.
+    expect(fake.requests()).toEqual([
+      expect.objectContaining({
+        method: "POST",
+        path: "/json/precisePricing_V12",
+        operation: "PrecisePricing",
+        outcome: "fixture",
+        scenario: "success",
+        status: 200,
+      }),
+    ]);
+    // The call log: the request as sent (the offer's names, no traveller) and of the answer its code and references.
+    const call = (await stored("tenant_beta", searchId)).calls.find(
+      (entry) => entry.supplier_operation === "PrecisePricing",
+    );
+    expect(call).toMatchObject({
+      provider: "pkfare",
+      operation: "flights.price",
+      path: "/json/precisePricing_V12",
+      http_status: 200,
+      outcome: "success",
+      supply_id: pkfareSupplyId,
+      request_body: {
+        pricing: {
+          ...decodePkfarePriceReference(offer?.supplier_offer_ref),
+          cabin: "",
+        },
+      },
+      response_body: {
+        errorCode: "0",
+        data: {
+          solutionId: pricedSolution.solutionId,
+          solutionKey: pricedSolution.solutionKey,
+          flights: 1,
+          segments: 1,
+        },
+      },
+    });
+    expect(JSON.stringify(call)).not.toContain(FAKE_PARTNER_KEY);
+    // The stored priced offer: its source, the validity of its reference (30 minutes from before the call) and a
+    // version 2 snapshot, beside the answer's copy with its solutionId whole.
+    const priced = await tenantTx(tenantDb, "tenant_beta", (trx) =>
+      trx
+        .selectFrom("priced_offers")
+        .select([
+          "supplier",
+          "supply_id",
+          "supplier_valid_until",
+          "consumed_at",
+          "amadeus_request",
+          "response",
+        ])
+        .where("id", "=", body.id)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(priced).toMatchObject({
+      supplier: "pkfare",
+      supply_id: pkfareSupplyId,
+      consumed_at: null,
+      amadeus_request: null,
+    });
+    const validUntil = priced.supplier_valid_until?.getTime() ?? 0;
+    expect(validUntil).toBeGreaterThanOrEqual(before + 30 * 60_000 - 1_000);
+    expect(validUntil).toBeLessThanOrEqual(Date.now() + 30 * 60_000);
+    expect(priced.response).toMatchObject({
+      solution: { solutionId: pricedSolution.solutionId },
+      velexis: { version: 2, offers: [{ offerId: offer?.id, supplierOfferRef: offer?.supplier_offer_ref }] },
+    });
   });
 
   it("answers the upsell of a PKFare offer no_upsell, skipped by capability with no adapter call", async () => {

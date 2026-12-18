@@ -338,6 +338,11 @@ const TENANT_MIGRATION_0014 = {
   id: "0014_allow_offer_content_types",
   file: "0014_allow_offer_content_types.sql",
 };
+/** Tenant migration 0015 (OBE-162): `priced_offers.supplier_valid_until` and `consumed_at`, no table. */
+const TENANT_MIGRATION_0015 = {
+  id: "0015_add_priced_offer_reference_columns",
+  file: "0015_add_priced_offer_reference_columns.sql",
+};
 /** ADR-0004: the only platform.accounts columns velexis_ota_app may read, in table order. */
 const OTA_READABLE_ACCOUNT_COLUMNS = [
   "id",
@@ -922,6 +927,12 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       {
         id: TENANT_MIGRATION_0014.id,
         checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0014.file)),
+        phase: "expand",
+        status: "applied",
+      },
+      {
+        id: TENANT_MIGRATION_0015.id,
+        checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0015.file)),
         phase: "expand",
         status: "applied",
       },

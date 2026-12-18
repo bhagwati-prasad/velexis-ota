@@ -1016,6 +1016,10 @@ export interface PricedOffers {
    */
   amadeus_request: Json | null;
   booking_requirements: Json | null;
+  /**
+   * When the source's price reference was used for an order: set once, only while NULL and before supplier_valid_until, by the atomic step of PricedOffersRepository (one caller gets it); NULL while unused.
+   */
+  consumed_at: Timestamp | null;
   created_at: Generated<Timestamp>;
   currency: string;
   environment: string;
@@ -1045,6 +1049,10 @@ export interface PricedOffers {
    * The supplier's own reference of the priced offer, opaque and kept whole (no length limit, no pattern); NULL for an Amadeus priced offer.
    */
   supplier_offer_ref: string | null;
+  /**
+   * Until when the source's price reference of this priced offer holds (a PKFare solutionId: 30 minutes from before PrecisePricing was sent, never later than its latest ticketing time); NULL for a source whose reference holds no such time (Amadeus) and on a row written before the column: such a reference is never consumed.
+   */
+  supplier_valid_until: Timestamp | null;
   /**
    * Supply id (sup_) of the source that priced the offers, by value; NULL until the writers set it and a batched job fills the old rows.
    */

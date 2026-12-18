@@ -8,6 +8,19 @@
 // Since OBE-113 (tenant migration 0007) a priced offer names the supply source that priced it: `insert` takes the
 // source as an argument of its own and writes `supplier` and `supply_id` from it (offers.repository.ts
 // `sourceColumns`). `amadeus_request` is nullable since 0007; a CHECK keeps it on every Amadeus row.
+//
+// 2026-12-17 (OBE-162 step 7; multi-supplier plan §4.10, money rule 1, plan key BM6-05; OADR-0020 item 5; tenant
+// migration 0015): a priced offer may name until when its source's price reference holds (`supplier_valid_until`, which
+// its writer gives in the row) and when the reference was used (`consumed_at`). `consumePriceReference` is the one atomic
+// step that uses a reference: one `UPDATE` sets `consumed_at` (and `updated_at`) to the caller's time only where the
+// row's id matches, `consumed_at` is null and `supplier_valid_until` is later than that time, and answers whether this
+// caller set it, as `storeLoad` does. Of two callers one gets it (the second waits for the first's row lock and then
+// finds `consumed_at` set); a consumed or expired reference is refused, and a row without `supplier_valid_until` (every
+// Amadeus priced offer, and every row stored before 0015) is never consumed, so a reference whose validity is unknown is
+// never sent. The order of OBE-169 calls it before sending a reference; no caller exists before then. Single use is per
+// priced offer: a later pricing that answers an equal reference (PKF-132) makes another priced offer with its own
+// validity. Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may
+// change it: the name `consumePriceReference`, `updated_at` set with `consumed_at`, and the caller's time as an argument.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase } from "@velexis/db";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
@@ -127,6 +140,22 @@ export class PricedOffersRepository {
       })
       .where("id", "=", id)
       .where(sql<boolean>`response #> ${path}::text[] IS NULL`)
+      .executeTakeFirst();
+    return result.numUpdatedRows > 0n;
+  }
+
+  /**
+   * Uses the price reference of priced offer `id` once (see the file header): sets `consumed_at` to `now` only where it
+   * is null and `supplier_valid_until` is later than `now`, in the caller's transaction. Answers whether this caller set
+   * it: `false` for a reference already used, expired, without a validity, or of no such priced offer.
+   */
+  async consumePriceReference(trx: TenantTransaction, id: string, now: Date): Promise<boolean> {
+    const result = await trx
+      .updateTable("priced_offers")
+      .set({ consumed_at: now, updated_at: now })
+      .where("id", "=", id)
+      .where("consumed_at", "is", null)
+      .where("supplier_valid_until", ">", now)
       .executeTakeFirst();
     return result.numUpdatedRows > 0n;
   }

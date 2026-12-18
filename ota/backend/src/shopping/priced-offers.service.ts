@@ -112,6 +112,17 @@
 // is made for every answer now (no platform read for a priced offer without a supply id; the registry reads' cache
 // otherwise). `ancillariesForCheckout` keeps the whole catalogue, which checkout.setAncillaries plans from (an
 // ExtraOption has the id of its option, so a selection by either id finds it) and never answers.
+//
+// 2026-12-17 (OBE-162; multi-supplier plan §4.1 and §4.10, plan key BM6-05; ADR-0030 items 4 and 13): every new priced
+// offer, an Amadeus one included, stores its pricing snapshot in version 2 (priced-offers.mapper.ts `storedSnapshotOf`;
+// the lead's ruling S12), and a PKFare offer is priced through the engine as any offer is: the PKFare adapter's price
+// call (PrecisePricing) answers the confirmed offer and the allow-list copy of its answer, stored beside the snapshot
+// as an Amadeus answer is, read back by the PKFare priced-offer reader (the adapter's priced-offer-reader.ts, which the
+// look-up of src/supply/readers/ answers under `pkfare`). flights.price and the re-price name the time they asked
+// (`PriceQuery.askedAt`, this file's Clock, read before the call), and `store` writes until when the source's price
+// reference holds (`supplier_valid_until`, null for an Amadeus priced offer); the atomic step that uses the reference
+// once is PricedOffersRepository's (`consumePriceReference`), which OBE-169's order calls. The outcomes of the PKFare
+// call use only the errors flights.price lists today, and no PKFare name, code or payload reaches an answer.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -176,7 +187,7 @@ import {
   type PricingReply,
   type PricingRequest,
   type PricingSnapshot,
-  type PricingSnapshotV1,
+  type PricingSnapshotV2,
   type StoredPricedOffer,
 } from "./priced-offers.mapper";
 import { PricedOffersRepository, type PricedOfferRow } from "./priced-offers.repository";
@@ -512,6 +523,9 @@ export class PricedOffersService {
         },
         include,
         forceClass,
+        // OBE-162: when this pricing was asked, before the call; a source whose price reference holds for a time counts
+        // it from then.
+        askedAt: now,
       },
       include,
       forceClass,
@@ -584,6 +598,9 @@ export class PricedOffersService {
       // The request as the source sent it, redacted there (db README §8: travellers' documents and loyalty or discount
       // numbers masked, the card hints are brand and BIN); `null` for a source that stores none.
       amadeus_request: priced.storedRequest === undefined ? null : JSON.stringify(priced.storedRequest),
+      // OBE-162: until when the source's price reference holds (a PKFare `solutionId`); `null` for a source that names
+      // no such time (Amadeus), whose reference is never consumed.
+      supplier_valid_until: priced.supplierValidUntil ?? null,
       // The answer as received, redacted by the source's adapter (the redactor changes nothing in offers and only
       // guards against an answer that would echo a traveller's document or a card), with the pricing snapshot.
       response: JSON.stringify({
@@ -1005,7 +1022,7 @@ export class PricedOffersService {
     const lastTicketingDate = earliestTicketingDate(confirmed);
     const bagsOrServices = input.include.includes("bags") || input.include.includes("other-services");
     const earlier = catalogueSourceOf(base, snapshot, priced.reply.included);
-    const childSnapshot: PricingSnapshotV1 & { readonly extras: ServicesExtras } = {
+    const childSnapshot: PricingSnapshotV2 & { readonly extras: ServicesExtras } = {
       ...storedSnapshotOf({
         searchId: snapshot.searchId,
         customerId: snapshot.customerId,
@@ -1137,6 +1154,8 @@ export class PricedOffersService {
           },
           include: priced.snapshot.include,
           forceClass: row.forceClass,
+          // OBE-162: when the re-price was asked, before the call (see `prepare`).
+          askedAt: this.clock.now(),
         },
         include: priced.snapshot.include,
         forceClass: row.forceClass,

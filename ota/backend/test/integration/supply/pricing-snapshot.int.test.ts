@@ -1,16 +1,20 @@
 // The pricing snapshot in version 1 and version 2, against PostgreSQL 16, Redis 7 and the Amadeus stub (OBE-119;
 // multi-supplier plan §4.1 and §4.2, plan key E2-12; OADR-0005 point 8, dated note of 2026-11-29; conventions §9).
-// This release still writes version 1 (`response.velexis`, each offer named by its Amadeus offer id) and reads version 1
-// and version 2 (each offer entry and the fare-rules load named by the supplier offer reference) alike; OBE-162 is the
-// first writer of version 2, in a later release. The file proves it through the API:
-//   - a priced offer as today's code writes it (flights.price), and a copy of the same row whose snapshot is stored in
-//     version 2 (the same offers, the entries renamed), are answered alike by flights.getPricedOffer,
+// This release writes version 2 (`response.velexis`, each offer entry and the fare-rules load named by the supplier
+// offer reference; OBE-162, its first writer) and reads version 1 (each offer named by its Amadeus offer id, as the
+// releases before OBE-162 wrote it) and version 2 alike. The file proves it through the API:
+//   - a priced offer as today's code writes it (flights.price, version 2), and a copy of the same row whose snapshot is
+//     stored in version 1 (the same offers, the entries renamed back), are answered alike by flights.getPricedOffer,
 //     flights.getAncillaries, flights.getFareRules (both load from the stub, then read their load), checkout.get of a
 //     checkout opened on each, and the re-price of checkout.setAncillaries with a bag;
 //   - the loads are stored without rewriting the snapshot: each row keeps its version, and the fare-rules load is keyed
 //     by the offer's reference;
-//   - the child priced offer of each re-price holds version 1;
+//   - the child priced offer of each re-price holds version 2;
 //   - a snapshot of an unknown version is refused (`500 INTERNAL_ERROR`).
+// 2026-12-17 (OBE-162 step 1; the owner's "Yes, all of them" of 2026-12-17 puts this file in its Files for updated
+// expectations): the writer switched to version 2, so the row the API writes is the version 2 one and its copy is
+// rewritten into version 1 (`asVersion1`, the inverse of the earlier `asVersion2`); both versions are still read alike
+// through every operation of the file, and each row keeps its version.
 // The set-up is that of test/integration/checkout/ancillaries.int.test.ts: the template clone, alpha on the Velexis
 // test Amadeus account with a secret key, its storefront settings and default markup rule, and the stub's Madrid–Paris
 // Orly offer 2 moved to a day 60 days from today, priced without `include` members so that the ancillaries and the fare
@@ -223,13 +227,16 @@ async function copyWithSnapshot(
   return id;
 }
 
-/** Version 1's snapshot as version 2 stores it: each offer entry named by its supplier offer reference. */
-function asVersion2(snapshot: JsonObject): JsonObject {
+/**
+ * Version 2's snapshot as version 1 stored it (the releases before OBE-162): each offer entry named by its Amadeus offer
+ * id, the supplier offer reference of an Amadeus offer.
+ */
+function asVersion1(snapshot: JsonObject): JsonObject {
   const offers = snapshot["offers"] as Array<JsonObject>;
   return {
     ...snapshot,
-    version: 2,
-    offers: offers.map(({ amadeusOfferId, ...entry }) => ({ ...entry, supplierOfferRef: amadeusOfferId })),
+    version: 1,
+    offers: offers.map(({ supplierOfferRef, ...entry }) => ({ ...entry, amadeusOfferId: supplierOfferRef })),
   };
 }
 
@@ -318,9 +325,9 @@ beforeEach(async () => {
 });
 
 describe("a priced offer stored with a version 1 or a version 2 pricing snapshot (OBE-119)", () => {
-  /** The priced offer as written, and its copy whose snapshot is stored in version 2. */
+  /** The priced offer as written (version 2), and its copy whose snapshot is stored in version 1. */
   let written: string;
-  let version2: string;
+  let version1: string;
   /** The checkouts opened on each. */
   const checkouts = new Map<string, { id: string; version: number }>();
   /** The bag option of each priced offer's loaded catalogue. */
@@ -328,23 +335,23 @@ describe("a priced offer stored with a version 1 or a version 2 pricing snapshot
 
   beforeAll(async () => {
     written = await pricedAsWritten();
-    version2 = await copyWithSnapshot(written, asVersion2);
+    version1 = await copyWithSnapshot(written, asVersion1);
   }, 30_000);
 
-  it("is written in version 1 by today's code, each offer named by its Amadeus offer id [OBE-119 AC2]", async () => {
+  it("is written in version 2 by today's code, each offer named by its supplier offer reference [OBE-119 AC2] [OBE-162 AC2]", async () => {
     const snapshot = await storedSnapshot(written);
-    expect(snapshot["version"]).toBe(1);
-    expect(snapshot["offers"]).toEqual([expect.objectContaining({ amadeusOfferId: "2" })]);
-    expect((snapshot["offers"] as JsonObject[])[0]).not.toHaveProperty("supplierOfferRef");
-    const copy = await storedSnapshot(version2);
-    expect(copy["version"]).toBe(2);
-    expect(copy["offers"]).toEqual([expect.objectContaining({ supplierOfferRef: "2" })]);
-    expect((copy["offers"] as JsonObject[])[0]).not.toHaveProperty("amadeusOfferId");
+    expect(snapshot["version"]).toBe(2);
+    expect(snapshot["offers"]).toEqual([expect.objectContaining({ supplierOfferRef: "2" })]);
+    expect((snapshot["offers"] as JsonObject[])[0]).not.toHaveProperty("amadeusOfferId");
+    const copy = await storedSnapshot(version1);
+    expect(copy["version"]).toBe(1);
+    expect(copy["offers"]).toEqual([expect.objectContaining({ amadeusOfferId: "2" })]);
+    expect((copy["offers"] as JsonObject[])[0]).not.toHaveProperty("supplierOfferRef");
   });
 
   it("answers flights.getPricedOffer alike for both versions [OBE-119 AC2, AC3]", async () => {
     const answers = [];
-    for (const id of [written, version2]) {
+    for (const id of [written, version1]) {
       const res = await request(api.server).get(`/v1/priced-offers/${id}`).set(alpha());
       expect(res.status, id).toBe(200);
       expectResponseToMatch("getPricedOffer", res);
@@ -357,7 +364,7 @@ describe("a priced offer stored with a version 1 or a version 2 pricing snapshot
   it("loads flights.getAncillaries alike for both and stores the load without rewriting the version [OBE-119 AC2, AC3]", async () => {
     const calls = pricingCalls();
     const answers = [];
-    for (const id of [written, version2]) {
+    for (const id of [written, version1]) {
       const loaded = await request(api.server).get(`/v1/priced-offers/${id}/ancillaries`).set(alpha());
       expect(loaded.status, id).toBe(200);
       expectResponseToMatch("getPricedOfferAncillaries", loaded);
@@ -380,10 +387,10 @@ describe("a priced offer stored with a version 1 or a version 2 pricing snapshot
     }
     expect(pricingCalls()).toBe(calls + 2);
     expect(answers[1]).toEqual(answers[0]);
-    expect((await storedSnapshot(written))["version"]).toBe(1);
-    const copy = await storedSnapshot(version2);
-    expect(copy["version"]).toBe(2);
-    expect(copy["offers"]).toEqual([expect.objectContaining({ supplierOfferRef: "2" })]);
+    expect((await storedSnapshot(written))["version"]).toBe(2);
+    const copy = await storedSnapshot(version1);
+    expect(copy["version"]).toBe(1);
+    expect(copy["offers"]).toEqual([expect.objectContaining({ amadeusOfferId: "2" })]);
     expect(copy["loads"]).toEqual({
       ancillaries: expect.objectContaining({ optionIds: expect.any(Object) }),
     });
@@ -392,7 +399,7 @@ describe("a priced offer stored with a version 1 or a version 2 pricing snapshot
   it("loads flights.getFareRules alike for both, the load keyed by the offer's reference [OBE-119 AC2, AC3]", async () => {
     const calls = pricingCalls();
     const answers = [];
-    for (const id of [written, version2]) {
+    for (const id of [written, version1]) {
       const loaded = await request(api.server).get(`/v1/priced-offers/${id}/fare-rules`).set(alpha());
       expect(loaded.status, id).toBe(200);
       expectResponseToMatch("getPricedOfferFareRules", loaded);
@@ -404,8 +411,8 @@ describe("a priced offer stored with a version 1 or a version 2 pricing snapshot
     expect(pricingCalls()).toBe(calls + 2);
     expect(answers[1]).toEqual(answers[0]);
     for (const [id, version] of [
-      [written, 1],
-      [version2, 2],
+      [written, 2],
+      [version1, 1],
     ] as const) {
       const snapshot = await storedSnapshot(id);
       expect(snapshot["version"], id).toBe(version);
@@ -429,7 +436,7 @@ describe("a priced offer stored with a version 1 or a version 2 pricing snapshot
     const answers = [];
     for (const id of [
       await copyWithSnapshot(written, withRules),
-      await copyWithSnapshot(version2, withRules),
+      await copyWithSnapshot(version1, withRules),
     ]) {
       const res = await request(api.server).get(`/v1/priced-offers/${id}/fare-rules`).set(alpha());
       expect(res.status, id).toBe(200);
@@ -444,7 +451,7 @@ describe("a priced offer stored with a version 1 or a version 2 pricing snapshot
 
   it("answers checkout.get alike for a checkout opened on each [OBE-119 AC2, AC3]", async () => {
     const answers = [];
-    for (const id of [written, version2]) {
+    for (const id of [written, version1]) {
       const created = await request(api.server)
         .post("/v1/checkouts")
         .set(alpha({ "Idempotency-Key": idempotencyKey() }))
@@ -460,9 +467,9 @@ describe("a priced offer stored with a version 1 or a version 2 pricing snapshot
     expect(answers[1]).toEqual(answers[0]);
   });
 
-  it("re-prices both alike with a bag (checkout.setAncillaries), each child written in version 1 [OBE-119 AC2, AC3]", async () => {
+  it("re-prices both alike with a bag (checkout.setAncillaries), each child written in version 2 [OBE-119 AC2, AC3] [OBE-162 AC2]", async () => {
     const answers = [];
-    for (const id of [written, version2]) {
+    for (const id of [written, version1]) {
       const checkout = checkouts.get(id);
       expect(checkout, id).toBeDefined();
       const res = await request(api.server)
@@ -475,19 +482,20 @@ describe("a priced offer stored with a version 1 or a version 2 pricing snapshot
       expect(body.basePricedOfferId).toBe(id);
       expect(body.pricedOfferId).not.toBe(id);
       const child = await storedSnapshot(body.pricedOfferId);
-      expect(child["version"], id).toBe(1);
-      expect(child["offers"], id).toEqual([expect.objectContaining({ amadeusOfferId: "2" })]);
-      expect((child["offers"] as JsonObject[])[0], id).not.toHaveProperty("supplierOfferRef");
+      expect(child["version"], id).toBe(2);
+      expect(child["offers"], id).toEqual([expect.objectContaining({ supplierOfferRef: "2" })]);
+      expect((child["offers"] as JsonObject[])[0], id).not.toHaveProperty("amadeusOfferId");
       answers.push(comparable(res.body));
     }
     expect(answers[1]).toEqual(answers[0]);
     // The base priced offers keep the version they were stored with.
-    expect((await storedSnapshot(written))["version"]).toBe(1);
-    expect((await storedSnapshot(version2))["version"]).toBe(2);
+    expect((await storedSnapshot(written))["version"]).toBe(2);
+    expect((await storedSnapshot(version1))["version"]).toBe(1);
   });
 
   it("refuses a priced offer whose snapshot has an unknown version [OBE-119 AC2]", async () => {
-    const unknown = await copyWithSnapshot(written, (snapshot) => ({ ...asVersion2(snapshot), version: 3 }));
+    // Today's version 2 entries under a version no release writes.
+    const unknown = await copyWithSnapshot(written, (snapshot) => ({ ...snapshot, version: 3 }));
 
     const res = await request(api.server).get(`/v1/priced-offers/${unknown}`).set(alpha());
 

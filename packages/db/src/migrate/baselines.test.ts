@@ -162,6 +162,9 @@ describe("the baseline migrations", () => {
               // flight_offers.source takes the content types LCC and OTHER (OBE-153): its CHECK replaced, added NOT VALID
               // and then validated.
               ["0014_allow_offer_content_types", "numbered", "expand", false],
+              // priced_offers.supplier_valid_until and consumed_at (OBE-162): until when a supplier's price reference
+              // holds and when it was used, two nullable columns.
+              ["0015_add_priced_offer_reference_columns", "numbered", "expand", false],
             ]
           : []),
       ]);

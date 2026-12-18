@@ -23,7 +23,9 @@
 // offers under `pkfare`, so the pages of a search that PKFare answered read its offers (OBE-161, its step 2, completes
 // that reader); PKFare has no priced-offer or snapshot reader yet, so those look-ups refuse it as before. 2026-12-17
 // (OBE-161): the reader is complete (the complete price reference, the content type and the bags); the look-up and its
-// imports do not change.
+// imports do not change. 2026-12-17 (OBE-162): the PKFare adapter's priced-offer reader (its priced-offer-reader.ts, the
+// copy of a PrecisePricing answer that a priced offer stores) joins the look-up of priced offers under `pkfare`; PKFare
+// still has no snapshot reader (PKFare bookings are OBE-169's), so that look-up refuses it as before.
 //
 // 2026-11-29 (OBE-119): the priced-offer readers joined. A priced offer's answer (`priced_offers.response`, or a fresh
 // pricing answer for a priced offer) is read by the priced-offer reader of the priced offer's supplier
@@ -46,6 +48,7 @@ import { AMADEUS_OFFER_READER } from "../adapters/amadeus/offer-reader";
 import { AMADEUS_ORDER_SNAPSHOT_READER } from "../adapters/amadeus/order-reader";
 import { AMADEUS_PRICED_OFFER_READER } from "../adapters/amadeus/priced-offer-reader";
 import { PKFARE_OFFER_READER, PKFARE_SUPPLIER } from "../adapters/pkfare/offer-reader";
+import { PKFARE_PRICED_OFFER_READER } from "../adapters/pkfare/priced-offer-reader";
 import type {
   NeutralOffer,
   StoredOfferReader,
@@ -65,6 +68,7 @@ const OFFER_READERS: ReadonlyMap<string, StoredOfferReader> = new Map([
 /** Supplier → the pure reader of its priced offers' answers. */
 const PRICED_OFFER_READERS: ReadonlyMap<string, StoredPricedOfferReader> = new Map([
   [AMADEUS_SUPPLIER, AMADEUS_PRICED_OFFER_READER],
+  [PKFARE_SUPPLIER, PKFARE_PRICED_OFFER_READER],
 ]);
 
 /** Supplier → the pure reader of its bookings' stored order snapshots. */

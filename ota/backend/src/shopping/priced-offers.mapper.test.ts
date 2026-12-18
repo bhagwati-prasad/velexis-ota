@@ -5,7 +5,10 @@
 // (OBE-119); the answers here are read with that reader, and the offers of a priced offer are named by their supplier
 // offer reference. The pricing snapshot is read in version 1 and version 2 and written in version 1 (OBE-119). The
 // tests of `buildPricingRequest` moved with it to the adapter's price-request.test.ts, their assertions unchanged
-// (OBE-120); the request's `include` and query stay here.
+// (OBE-120); the request's `include` and query stay here. 2026-12-17 (OBE-162 step 1; the owner's "Yes, all of them" of
+// 2026-12-17 puts this file in its Files for updated expectations): the snapshot is written in version 2, so the case of
+// the writer expects version 2, each offer named by its supplier offer reference, whichever version it was read from;
+// the fixture stays a version 1 row as a release before OBE-162 wrote it, and every case that reads version 1 stays.
 import { describe, expect, it } from "vitest";
 import { Money, type FeeLine } from "../pricing/pricing.types";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
@@ -871,7 +874,7 @@ describe("the fare rules", () => {
 describe("the priced offer answer", () => {
   const payload = amadeusOffer();
   const parts: PricedOfferPart[] = [{ ...confirmed(payload), markup: "30.00" }];
-  // As this release writes it: version 1, the offer named by its Amadeus offer id.
+  // As a release before OBE-162 wrote it: version 1, the offer named by its Amadeus offer id (still read, OBE-119).
   const snapshot: PricingSnapshotV1 = {
     version: 1,
     searchId: "srch_01JA4C8Q0D5N7R2T6V9X3Z1B4F",
@@ -1217,16 +1220,20 @@ describe("the priced offer answer", () => {
     expect(snapshotOf(withOffer(entry)).offers).toEqual([entry]);
   });
 
-  it("writes version 1, each offer named by its Amadeus offer id, as this release still writes it [OBE-119 AC2]", () => {
+  it("writes version 2, each offer named by its supplier offer reference, as this release writes it [OBE-119 AC2] [OBE-162 AC2]", () => {
     const { version: _version, ...members } = snapshotOf({ ...response, [SNAPSHOT_KEY]: version2() });
     const written = storedSnapshotOf({ ...members, loads: {} });
 
-    expect(written).toEqual(snapshot);
-    expect(written.offers[0]).not.toHaveProperty("supplierOfferRef");
-    expect(snapshotOf({ [SNAPSHOT_KEY]: written })).toEqual(snapshotOf(response));
-    // Whatever version it was read from, the snapshot is written in version 1.
+    expect(written).toEqual({ ...version2(), loads: {} });
+    expect(written.offers[0]).not.toHaveProperty("amadeusOfferId");
+    expect(written.offers[0]?.supplierOfferRef).toBe("1");
+    expect(snapshotOf({ [SNAPSHOT_KEY]: written })).toEqual({ ...snapshotOf(response), version: 2 });
+    // Whatever version it was read from, the snapshot is written in version 2, with the same entries.
     const read: PricingSnapshot = snapshotOf({ ...response, [SNAPSHOT_KEY]: version2() });
-    expect(storedSnapshotOf(read).version).toBe(1);
+    expect(storedSnapshotOf(read).version).toBe(2);
+    const first: PricingSnapshot = snapshotOf(response);
+    expect(first.version).toBe(1);
+    expect(storedSnapshotOf(first)).toEqual({ ...version2(), loads: {} });
   });
 
   it("answers a priced offer with a version 2 snapshot as one with version 1: no answer changes [OBE-119 AC3]", () => {

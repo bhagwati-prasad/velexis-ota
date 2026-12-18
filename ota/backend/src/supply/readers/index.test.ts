@@ -9,7 +9,10 @@
 // and `pkfare` leaves the list of suppliers without an offer reader, by design; it stays in the lists of the priced-offer
 // and snapshot look-ups, which have no PKFare reader yet. 2026-12-17 (OBE-161): the PKFare reader is complete, so a
 // stored PKFare row read through the look-up names its offer by the complete price reference its column holds, and an
-// Amadeus row's payload or offer id is no PKFare offer or reference.
+// Amadeus row's payload or offer id is no PKFare offer or reference. 2026-12-17 (OBE-162): the PKFare priced-offer
+// reader joins the look-up of priced offers, so the module imports it and `pkfare` leaves the list of suppliers without
+// a priced-offer reader, by design (ruling T); it stays in the list of the snapshot look-up, which has no PKFare reader
+// yet.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -26,6 +29,7 @@ import {
   storedSolutionOf,
 } from "../adapters/pkfare/offer-reader";
 import { decodePkfarePriceReference } from "../adapters/pkfare/price-reference";
+import { PKFARE_PRICED_OFFER_READER, storedPricingAnswerOf } from "../adapters/pkfare/priced-offer-reader";
 import {
   AMADEUS_SUPPLIER,
   amadeusOfferReader,
@@ -115,8 +119,29 @@ describe("the look-up from a priced offer's supplier to its priced-offer reader"
     ).toEqual(expect.objectContaining({ flightOffers: [AMADEUS_PAYLOAD] }));
   });
 
+  it("answers the PKFare priced-offer reader for a PKFare priced offer, which reads no Amadeus answer [OBE-162 AC1]", () => {
+    expect(pricedOfferReaderOf(PKFARE_SUPPLIER)).toBe(PKFARE_PRICED_OFFER_READER);
+    const data = (
+      JSON.parse(
+        readFileSync(
+          join(APP_DIR, "..", "..", "tools", "pkfare-stub", "fixtures", "precise-pricing", "success.json"),
+          "utf8",
+        ),
+      ) as { body: { data: Record<string, unknown> } }
+    ).body.data;
+    const stored = storedPricingAnswerOf(data);
+    expect(pricedOfferReaderOf("pkfare").readPricingReply(stored).flightOffers).toEqual([stored?.solution]);
+    // Each reader reads its own supplier's answer only: an Amadeus answer holds no PKFare solution, and the reverse.
+    expect(
+      pricedOfferReaderOf(PKFARE_SUPPLIER).readPricingReply({ data: { flightOffers: [AMADEUS_PAYLOAD] } })
+        .flightOffers,
+    ).toEqual([]);
+    expect(pricedOfferReaderOf(AMADEUS_SUPPLIER).readPricingReply(stored).flightOffers).toEqual([]);
+  });
+
   it("refuses a supplier without a priced-offer reader: never another supplier's reader [OBE-119 AC1]", () => {
-    for (const supplier of [FAKE_SUPPLIER, "pkfare", "", "Amadeus"]) {
+    // OBE-162: `pkfare` has its priced-offer reader now (the case above); "PKFare" in another case still has none.
+    for (const supplier of [FAKE_SUPPLIER, "PKFare", "", "Amadeus"]) {
       expect(() => pricedOfferReaderOf(supplier)).toThrow(
         `no priced-offer reader reads the supplier ${JSON.stringify(supplier)}`,
       );
@@ -191,6 +216,7 @@ describe("the module", () => {
       ["value", "../adapters/amadeus/order-reader"],
       ["value", "../adapters/amadeus/priced-offer-reader"],
       ["value", "../adapters/pkfare/offer-reader"],
+      ["value", "../adapters/pkfare/priced-offer-reader"],
       ["type", "../interface"],
     ]);
   });

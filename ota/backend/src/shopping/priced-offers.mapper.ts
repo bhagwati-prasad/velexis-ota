@@ -66,6 +66,16 @@
 // entry, the refusal of a version 2 entry without a text `offerId` and `supplierOfferRef`, and the refusal of an
 // unknown version with the message of a missing snapshot. 2026-11-29: accepted with the owner's go for wave 75 ("keep
 // the proposals").
+//
+// 2026-12-17 (OBE-162 step 1; the lead's ruling S12, plan key BM6-05; conventions §9): the writer switches to version 2.
+// Every new priced offer, an Amadeus one included, stores its snapshot in version 2 (`storedSnapshotOf`), each offer
+// entry named by its supplier offer reference (`supplierOfferRef`, for an Amadeus offer its Amadeus id, so the value of
+// each entry is the same); `snapshotOf` still reads both versions, so every priced offer stored in version 1 is read as
+// before and is never rewritten. No release lies between OBE-119's reader of both versions (f03a905a) and this writer,
+// as none has been deployed (point 3 (a) of OBE-162's note of 2026-12-17, the lead's reading of the rule; Proposed
+// (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it); from
+// the first deploy on, the rule binds later writers as written. A PKFare priced offer's answer is stored beside its
+// snapshot as the adapter's reader reads it (supply/adapters/pkfare/priced-offer-reader.ts).
 import { supplyMembersOf } from "../supply/registry/supply-label";
 import { isDeepStrictEqual } from "node:util";
 import type { components } from "@velexis/api-types";
@@ -351,7 +361,7 @@ interface PricingSnapshotMembers {
 
 /**
  * The pricing snapshot as version 1 stores it (`response.velexis`): an Amadeus priced offer's, each offer named by its
- * Amadeus offer id. This release still writes it (`storedSnapshotOf`).
+ * Amadeus offer id. Read, no longer written: since OBE-162 `storedSnapshotOf` writes version 2.
  */
 export interface PricingSnapshotV1 extends PricingSnapshotMembers {
   readonly version: 1;
@@ -360,7 +370,7 @@ export interface PricingSnapshotV1 extends PricingSnapshotMembers {
 
 /**
  * The pricing snapshot as version 2 stores it: each offer entry and the fare-rules load name an offer by its supplier
- * offer reference. Read, not written yet: OBE-162 is its first writer, in a release after this reader's.
+ * offer reference. Written for every new priced offer since OBE-162 (`storedSnapshotOf`).
  */
 export interface PricingSnapshotV2 extends PricingSnapshotMembers {
   readonly version: 2;
@@ -419,18 +429,18 @@ export function snapshotOf(response: unknown): PricingSnapshot {
 }
 
 /**
- * The snapshot to store, in the version this release writes: version 1, each offer named by its Amadeus offer id (the
- * supplier offer reference of an Amadeus offer). A row never gets its new reader and its new writer in one release
- * (conventions §9): OBE-162 switches this writer to version 2 in a release after the one that reads version 2.
+ * The snapshot to store, in the version this release writes: version 2 since OBE-162, each offer named by its supplier
+ * offer reference (for an Amadeus offer its Amadeus id), whatever the supplier. `snapshotOf` reads version 1 too, so a
+ * priced offer stored before is read as before (conventions §9; see the file header).
  */
-export function storedSnapshotOf(snapshot: Omit<PricingSnapshot, "version">): PricingSnapshotV1 {
+export function storedSnapshotOf(snapshot: Omit<PricingSnapshot, "version">): PricingSnapshotV2 {
   const { offers, ...members } = snapshot;
   return {
     ...members,
-    version: 1,
-    offers: offers.map((offer): OfferPricingSnapshotV1 => ({
+    version: 2,
+    offers: offers.map((offer): OfferPricingSnapshot => ({
       offerId: offer.offerId,
-      amadeusOfferId: offer.supplierOfferRef,
+      supplierOfferRef: offer.supplierOfferRef,
       net: offer.net,
       markup: offer.markup,
       selling: offer.selling,

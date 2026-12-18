@@ -24,6 +24,9 @@
 // 2026-12-02 (OBE-191; ruling T): the API's engine also binds the carrier rules at the post-action points of Search and
 // of Price; this file writes no rule, so every carrier is on, the handler changes no answer, and every assertion holds
 // as before. Only the first test's expected bindings change by design again.
+// 2026-12-17 (OBE-162; ruling T; its step 1, the lead's ruling S12): every new priced offer, an Amadeus one included,
+// holds a pricing snapshot in version 2, so the stored answer's snapshot version is 2; every other assertion holds as
+// before.
 import { randomBytes } from "node:crypto";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
 import {
@@ -337,7 +340,7 @@ describe("flights.price through the engine", () => {
     expect(row?.amadeus_request).toEqual(sent);
     // The supplier's answer, with the pricing snapshot beside it, and the supplier's price: nothing adjusted it.
     expect(row?.response).toMatchObject({ data: { flightOffers: [{ price: { grandTotal: NET } }] } });
-    expect(row?.response).toHaveProperty("velexis.version", 1);
+    expect(row?.response).toHaveProperty("velexis.version", 2);
     expect(row?.net_total).toBe(NET);
     const [logged] = await callsOf("flights.price");
     expect(logged).toMatchObject({
