@@ -11,6 +11,7 @@
 // Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it:
 // this answer before OBE-169 (the alternative, no Create order and the `500`, is not taken), its words (those of
 // checkout.complete's refusal of an offer the OTA cannot book), and the names of this file.
+// 2026-12-18: accepted with the owner's go for wave 89.
 import { AppError } from "@velexis/errors";
 import type { CreateOrderCall, CreateOrderCallResult, OrderPlacement } from "../../interface";
 

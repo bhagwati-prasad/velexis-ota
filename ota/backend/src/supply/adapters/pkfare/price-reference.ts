@@ -35,6 +35,7 @@
 // the file's and the names' wording, the members' order in the text (the tag types' in the order of their names), a
 // tag without its code making the reference incomplete, and the decoder's refusal of every text the encoder would not
 // write.
+// 2026-12-18: accepted with the owner's go for wave 89.
 
 type JsonObject = Record<string, unknown>;
 

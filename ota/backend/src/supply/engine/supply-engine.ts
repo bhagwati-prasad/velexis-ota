@@ -367,6 +367,7 @@
 // deadline is a positive number, so the search goes on with the deadline it falls to. Proposed (lead), made after the
 // owner's go for wave 88 and named in the wave's report, where the owner may change it: the name and place of
 // MAX_SEARCH_DEADLINE_MS, and the bound applied at `deadlineOf` and not in the resolver's shape.
+// 2026-12-18: accepted with the owner's go for wave 89.
 //
 // The ticketing policy by capability (OBE-144; plan §4.9, its last bullet, plan key BM3-03; OADR-0019 open question 2,
 // confirmed by the owner on 2026-12-09): `search` takes the OTA's ticketing policy (`SearchOptions.ticketingPolicy`,

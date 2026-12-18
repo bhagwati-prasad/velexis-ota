@@ -76,6 +76,7 @@
 // (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it); from
 // the first deploy on, the rule binds later writers as written. A PKFare priced offer's answer is stored beside its
 // snapshot as the adapter's reader reads it (supply/adapters/pkfare/priced-offer-reader.ts).
+// 2026-12-18: accepted with the owner's go for wave 89.
 import { supplyMembersOf } from "../supply/registry/supply-label";
 import { isDeepStrictEqual } from "node:util";
 import type { components } from "@velexis/api-types";

@@ -60,6 +60,7 @@
 // the table above (unknown codes and an answer without a code `503`), no direct-pricing retry, no serialisation across
 // requests, `not_combinable` for two offers, the 30 minutes from the time asked with no margin, the validity left unknown
 // by a `latestTktTime` that cannot be read, the copy the call log keeps, and the names of this file.
+// 2026-12-18: accepted with the owner's go for wave 89.
 //
 // 2026-12-18 (OBE-165 steps 2 and 5; multi-supplier plan §4.10, plan key BM6-08; OADR-0020 items 1 and 2): the expected
 // debit. PKFare is paid from Velexis's wallet (PKF-055), so a pricing stored as a priced offer (a query with `askedAt`:

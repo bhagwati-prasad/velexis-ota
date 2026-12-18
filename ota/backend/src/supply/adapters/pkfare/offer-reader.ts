@@ -80,6 +80,7 @@
 //     and checked bags) is read.
 // Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it:
 // each of these readings, the bags' forms read (a whole number of pieces or of kilograms or pounds), and the names.
+// 2026-12-18: accepted with the owner's go for wave 89.
 import { Decimal } from "decimal.js";
 import type {
   CabinClass,

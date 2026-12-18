@@ -214,6 +214,7 @@
 // (shopping/priced-offers.repository.ts) never uses one without it. An adapter that answers no validity is unchanged.
 // Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it:
 // the names `askedAt` and `supplierValidUntil`, and the time read by the caller before the call.
+// 2026-12-18: accepted with the owner's go for wave 89.
 //
 // 2026-12-18 (OBE-165; plan §4.10, plan key BM6-08; OADR-0020 items 1 and 2): a priced answer may name the expected
 // debit (`expectedDebit`, optional): what a source paid from a supplier balance (the declaration `ticketing.payment`

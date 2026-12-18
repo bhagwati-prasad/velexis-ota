@@ -57,6 +57,7 @@
 // three traveller flags for every traveller and the document whatever `bookingWithoutCard` says, the contact flags
 // `false`, no 3-D Secure requirement, the ids built from the counts, the four requirements carried to OBE-169, and the
 // file's and the names' wording.
+// 2026-12-18: accepted with the owner's go for wave 89.
 import type { components } from "@velexis/api-types";
 import type { TravellerType } from "../../interface";
 

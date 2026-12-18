@@ -36,6 +36,7 @@
 // Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it:
 // the file's and the names' wording, the stored copy `{ solution }` beside the version 2 snapshot, the confirmation by
 // segments, counts and currency rather than by an equal `solutionId`, and the reply's empty members.
+// 2026-12-18: accepted with the owner's go for wave 89.
 //
 // OBE-163 (2026-12-18; plan key BM6-06; the lead's rulings in the block's note of 2026-12-17, point 3): the reply's
 // `bookingRequirements` are what PreciseBooking needs of the travellers and contacts of the copy's solution, in the
@@ -47,6 +48,7 @@
 // checkout's shape cannot express are not among them (booking-requirements.ts names them): a stop point carried to
 // OBE-169, the owner's open question. Proposed (lead), made after the owner's go for wave 88 and named in the wave's
 // report, where the owner may change it: these requirements through this reader.
+// 2026-12-18: accepted with the owner's go for wave 89.
 import type {
   NeutralConfirmedOffer,
   NeutralPricingReply,

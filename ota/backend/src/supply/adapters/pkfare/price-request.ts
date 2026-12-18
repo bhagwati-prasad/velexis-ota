@@ -26,6 +26,7 @@
 // Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it:
 // the options above (`cabin` "", no `brandFare`, `constraintType` 1, no `returnMultiTagPrice`), the refusal of two offers,
 // and the names of this file.
+// 2026-12-18: accepted with the owner's go for wave 89.
 import {
   decodePkfarePriceReference,
   type PkfarePriceReference,

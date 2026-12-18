@@ -1362,6 +1362,7 @@ describe("the search module's boundary [OBE-160 AC5]", () => {
 // (30 s today; OBE-167 fixes the number, and this block follows it). Proposed (lead), made after the owner's go for
 // wave 88 and named in the wave's report, where the owner may change it: a second API in this file, the held answer
 // (`timeout`) and the bound of the client's time-out minus 5 s.
+// 2026-12-18: accepted with the owner's go for wave 89.
 describe("the engine's deadline below the client's time-out of Shopping [FIX-W88-DEADLINE-INT]", () => {
   /** The client's time-out of Shopping in this block: longer than the adapter's deadline constant. */
   const LONG_SHOPPING_TIMEOUT_MS = PKFARE_SEARCH_DEADLINE_MS + 10_000;
