@@ -5,6 +5,7 @@
 // `503 SUPPLIER_UNAVAILABLE`, a code flights.price lists, and sends nothing, rather than the engine's internal error for
 // an action an adapter lacks. Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where
 // the owner may change it: this answer and the class's name.
+// 2026-12-17: accepted with the owner's go for wave 88.
 //
 // 2026-12-17 (OBE-162 steps 3, 4 and 7; multi-supplier plan §4.1 and §4.10, plan key BM6-05; ADR-0030 items 4 and 13;
 // OADR-0019 item 8): the call prices with PrecisePricing V12, and the `503` answer of before is gone. Price, a re-price

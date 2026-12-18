@@ -21,6 +21,7 @@
 // Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
 // the names of this module's exports, `withAddedFixtures` and its checks, and the re-exports beside those the block
 // lists (`fakeAuthentication`, `loadFixtureSet`, `FIXTURE_DIR` and the set's types).
+// 2026-12-17: accepted with the owner's go for wave 88.
 import {
   createPkfareFake,
   FAKE_PARTNER_ID,

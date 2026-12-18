@@ -49,6 +49,7 @@
 //
 // Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
 // the class's and file's names, and each value of the table above.
+// 2026-12-17: accepted with the owner's go for wave 88.
 import { Inject, Injectable } from "@nestjs/common";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
 import { PkfareCreateOrderCall } from "./create-order-call";

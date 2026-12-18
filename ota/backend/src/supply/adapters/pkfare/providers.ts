@@ -5,6 +5,7 @@
 // adapters make HTTP calls (X-060's rule 3: no `fetch` elsewhere in the OTA backend's code). Proposed (lead), made after
 // the owner's go for wave 87 and named in the wave's report, where the owner may change it: the file's and the providers'
 // names.
+// 2026-12-17: accepted with the owner's go for wave 88.
 import type { FactoryProvider } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { LocalFileKeyProvider, type KeyProvider } from "@velexis/crypto";

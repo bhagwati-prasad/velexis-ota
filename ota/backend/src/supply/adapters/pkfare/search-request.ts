@@ -34,6 +34,7 @@
 // the currency `USD` (the sandbox's), the SIMPLE search that excludes airlines skipped `unsupported_query`, the cabin's
 // default `Economy`, `nonstop` and `airline` always sent (the page lists them as required), `solutions` as the merge's
 // limit, and the names of this file.
+// 2026-12-17: accepted with the owner's go for wave 88.
 import type { components } from "@velexis/api-types";
 import type { SearchPreparation, SearchQuery } from "../../interface";
 

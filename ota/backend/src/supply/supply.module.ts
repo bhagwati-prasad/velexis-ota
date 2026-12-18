@@ -102,6 +102,7 @@
 // class. The worker reads no PKFare override (`PKFARE_BASE_URL_*` are the API's variables), and no job calls PKFare yet.
 // Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
 // the provider's name `pkfareTargets` and both modules providing these providers.
+// 2026-12-17: accepted with the owner's go for wave 88.
 import { Module, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { AmadeusAdapter } from "./adapters/amadeus/amadeus.adapter";

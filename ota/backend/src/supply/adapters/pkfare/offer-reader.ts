@@ -54,6 +54,7 @@
 // Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
 // the file's name, `PKFARE_OFFER_READER`, `storedSolutionOf`, `readPkfareOffer`, the members the copy keeps, the price's
 // fees and their types, the travellers' order and ids, `OTHER` as the offer's content type, and the cabins read.
+// 2026-12-17: accepted with the owner's go for wave 88.
 //
 // OBE-161 (2026-12-17; plan key BM6-04; the owner's answer to ADR-0030 question 6 of 2026-12-17, "First release without
 // low-cost"; the lead's rulings in the block's note of 2026-12-17, point 3) completes the reader; the stored copy, its

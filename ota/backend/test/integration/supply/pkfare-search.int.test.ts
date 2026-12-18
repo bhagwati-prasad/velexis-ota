@@ -46,6 +46,7 @@
 // Offers Search offers in the currency the request asked for (Proposed (lead), made after the owner's go for wave 87 and
 // named in the wave's report, where the owner may change it): a search in USD then holds the offers of both sources.
 // The stub and its fixtures are unchanged, and every other request and answer passes through as it is.
+// 2026-12-17: accepted with the owner's go for wave 88.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { randomBytes } from "node:crypto";

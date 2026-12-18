@@ -45,6 +45,7 @@
 // Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
 // the class `PkfareSearchCall`, the table above, the copy of the answer the call log keeps, the deadline as the smaller of
 // the constant and the client's time-out, and the names of this file.
+// 2026-12-17: accepted with the owner's go for wave 88.
 import { AppError, type ErrorCode } from "@velexis/errors";
 import type {
   SearchCall,
