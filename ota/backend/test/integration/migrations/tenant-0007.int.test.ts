@@ -389,8 +389,8 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
       const result = await provisioned;
       expect(result.created).toBe(true);
       // The release's folder also holds 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168), 0012
-      // (OBE-149), 0013 (OBE-159), 0014 (OBE-153) and 0015 (OBE-162), which follow 0007.
-      expect(result.applied.map((file) => [file.id, file.phase, file.status]).slice(-9)).toEqual([
+      // (OBE-149), 0013 (OBE-159), 0014 (OBE-153), 0015 (OBE-162) and 0016 (OBE-165), which follow 0007.
+      expect(result.applied.map((file) => [file.id, file.phase, file.status]).slice(-10)).toEqual([
         [MIGRATION_ID, "expand", "applied"],
         ["0008_allow_platform_staff_actor", "expand", "applied"],
         ["0009_add_booking_source_columns", "expand", "applied"],
@@ -400,6 +400,7 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
         ["0013_allow_pkfare_supplier_requests", "expand", "applied"],
         ["0014_allow_offer_content_types", "expand", "applied"],
         ["0015_add_priced_offer_reference_columns", "expand", "applied"],
+        ["0016_add_priced_offer_expected_debit", "expand", "applied"],
       ]);
       expect(await ledgerIds(schema)).toContain(MIGRATION_ID);
 
@@ -509,7 +510,7 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
       expect(fanOut.exitCode).toBe(0);
       expect(fanOut.report?.failed).toEqual([]);
       // 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168), 0012 (OBE-149), 0013 (OBE-159), 0014
-      // (OBE-153) and 0015 (OBE-162) follow 0007 in the release.
+      // (OBE-153), 0015 (OBE-162) and 0016 (OBE-165) follow 0007 in the release.
       expect(
         fanOut.report?.applied.find((entry) => entry.schema === schema)?.files.map((file) => file.id),
       ).toEqual([
@@ -522,10 +523,12 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
         "0013_allow_pkfare_supplier_requests",
         "0014_allow_offer_content_types",
         "0015_add_priced_offer_reference_columns",
+        "0016_add_priced_offer_expected_debit",
       ]);
       // No table was rewritten, and no row either: each keeps its file node and its xmin, and only gains the new
       // columns, the source of an Amadeus row (DEFAULT 'amadeus') and no supply id or reference. 2026-12-17 (OBE-162):
       // a priced offer also gains 0015's two columns, empty (no validity of a price reference, never consumed).
+      // 2026-12-18 (OBE-165): and 0016's three, empty (no expected debit: an Amadeus priced offer).
       expect(await fileNodes(schema)).toEqual(nodesBefore);
       const after = await shoppingRows(schema);
       expect(after.flight_searches).toEqual(before.flight_searches);
@@ -538,6 +541,9 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
           ...source,
           supplier_valid_until: null,
           consumed_at: null,
+          expected_debit_amount: null,
+          expected_debit_currency: null,
+          supplier_fee_amount: null,
         })),
       );
       const checks = await checksOf(schema, "flight_offers");
@@ -857,6 +863,8 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
     const offers = new OffersRepository();
     const pricedOffers = new PricedOffersRepository();
     const OWN: SupplySourceRef = { supplier: "fake", supplyId: SUPPLY_ID };
+    /** OBE-165: how the two sources are paid, for the priced offers' insert: by the agency, not from a balance. */
+    const AGENCY_PAID = { paidFromSupplierBalance: false } as const;
     let setUp: Promise<string>;
 
     beforeAll(async () => {
@@ -917,8 +925,9 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
           expires_at: EXPIRES_AT,
         });
         await offers.insertOffers(trx, OWN, [fakeUpsold]);
-        await pricedOffers.insert(trx, AMADEUS_SOURCE, priced);
-        await pricedOffers.insert(trx, OWN, fakePriced);
+        // OBE-165: neither source is paid from a supplier balance, so neither row needs an expected debit.
+        await pricedOffers.insert(trx, AMADEUS_SOURCE, priced, AGENCY_PAID);
+        await pricedOffers.insert(trx, OWN, fakePriced, AGENCY_PAID);
         await searches.insertSearchSources(
           trx,
           searchId,

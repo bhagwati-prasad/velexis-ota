@@ -1023,6 +1023,14 @@ export interface PricedOffers {
   created_at: Generated<Timestamp>;
   currency: string;
   environment: string;
+  /**
+   * What the supplier is expected to debit from Velexis's wallet for this priced offer (the order amount plus the supplier's fee), in expected_debit_currency: written at Price for a source paid from a supplier balance, from its price call's answer, never converted; never returned by the API. NULL for a source the agency pays (Amadeus) and on a row written before the column.
+   */
+  expected_debit_amount: Numeric | null;
+  /**
+   * The currency of expected_debit_amount and supplier_fee_amount: the wallet's currency of Velexis's supplier account, which is the priced offer's currency (a pricing in another currency is refused before it is sent; nothing is converted); written at Price with expected_debit_amount for a source paid from a supplier balance, from its price call's answer; never returned by the API. NULL for a source the agency pays (Amadeus) and on a row written before the column.
+   */
+  expected_debit_currency: string | null;
   expires_at: Timestamp;
   fee_amount: Generated<Numeric>;
   force_class: Generated<boolean>;
@@ -1045,6 +1053,10 @@ export interface PricedOffers {
    * Supplier of the supply source that priced the offers (the adapter's name); no CHECK lists the suppliers. The default amadeus serves the inserts of the release before the column; every writer since names it.
    */
   supplier: Generated<string>;
+  /**
+   * The supplier's fee inside expected_debit_amount (PKFare's merchant fee), in expected_debit_currency, kept as its own amount: written at Price with expected_debit_amount for a source paid from a supplier balance, from its price call's answer; never returned by the API. NULL for a source the agency pays (Amadeus) and on a row written before the column.
+   */
+  supplier_fee_amount: Numeric | null;
   /**
    * The supplier's own reference of the priced offer, opaque and kept whole (no length limit, no pattern); NULL for an Amadeus priced offer.
    */

@@ -165,6 +165,9 @@ describe("the baseline migrations", () => {
               // priced_offers.supplier_valid_until and consumed_at (OBE-162): until when a supplier's price reference
               // holds and when it was used, two nullable columns.
               ["0015_add_priced_offer_reference_columns", "numbered", "expand", false],
+              // priced_offers.expected_debit_amount, expected_debit_currency and supplier_fee_amount (OBE-165): the
+              // expected debit of a source paid from a supplier balance, its currency and the fee, three nullable columns.
+              ["0016_add_priced_offer_expected_debit", "numbered", "expand", false],
             ]
           : []),
       ]);

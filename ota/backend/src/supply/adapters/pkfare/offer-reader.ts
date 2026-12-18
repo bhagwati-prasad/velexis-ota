@@ -622,3 +622,9 @@ export function readPkfareOffer(payload: unknown): NeutralOffer | undefined {
 
 /** The pure reader of a stored PKFare offer (`flight_offers.payload`): `readPkfareOffer`. */
 export const PKFARE_OFFER_READER: StoredOfferReader = Object.freeze({ readOffer: readPkfareOffer });
+
+/**
+ * The reader's rules of an amount and of a count, and its traveller types, by which the price call computes a priced
+ * offer's expected debit apart from the price (OBE-165, price-call.ts `expectedDebitOf`).
+ */
+export { amount as pkfareAmount, count as pkfareCount, TRAVELLER_TYPES as PKFARE_TRAVELLER_TYPES };

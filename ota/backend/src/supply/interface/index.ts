@@ -14,6 +14,7 @@ export {
   type CancelOrReleaseCallResult,
   type CancelOrReleaseContext,
   type CancelOrReleaseQuery,
+  type ExpectedDebit,
   type ExtraCharge,
   type ExtrasCall,
   type ExtrasCatalogueQuery,

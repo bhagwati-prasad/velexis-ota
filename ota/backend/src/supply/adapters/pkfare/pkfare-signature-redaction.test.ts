@@ -40,6 +40,8 @@ async function testTarget(keys: KeyProvider, host = "http://127.0.0.1:4950"): Pr
       id: TEST_ACCOUNT_ID,
       partnerId: TEST_PARTNER_ID,
       partnerKeyCiphertext: ciphertext.toString("base64"),
+      // OBE-165: the account's wallet currency, which the target declares (the client never reads it).
+      walletCurrency: "USD",
     },
   };
 }

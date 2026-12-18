@@ -343,6 +343,11 @@ const TENANT_MIGRATION_0015 = {
   id: "0015_add_priced_offer_reference_columns",
   file: "0015_add_priced_offer_reference_columns.sql",
 };
+/** Tenant migration 0016 (OBE-165): the expected debit, its currency and the fee of `priced_offers`, no table. */
+const TENANT_MIGRATION_0016 = {
+  id: "0016_add_priced_offer_expected_debit",
+  file: "0016_add_priced_offer_expected_debit.sql",
+};
 /** ADR-0004: the only platform.accounts columns velexis_ota_app may read, in table order. */
 const OTA_READABLE_ACCOUNT_COLUMNS = [
   "id",
@@ -933,6 +938,12 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       {
         id: TENANT_MIGRATION_0015.id,
         checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0015.file)),
+        phase: "expand",
+        status: "applied",
+      },
+      {
+        id: TENANT_MIGRATION_0016.id,
+        checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0016.file)),
         phase: "expand",
         status: "applied",
       },

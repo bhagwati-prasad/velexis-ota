@@ -16,15 +16,16 @@
 // after 0002, since FIX-W28-CANCEL 0004 (`payments.card_fee_lines`), since FIX-W31-OTA 0005
 // (`bookings.cancellation_claimed_at` and the calling-code CHECKs of one to three digits) and since OBE-113 0007 (the
 // source columns of the offers and the table `flight_search_sources`; 0006 is reserved for OBE-105): provisioning and
-// the deploy fan-out apply them all, so the tests above expect the release's files (0002 to 0005 and 0007 to 0015),
+// the deploy fan-out apply them all, so the tests above expect the release's files (0002 to 0005 and 0007 to 0016),
 // and one test each checks the changes of 0003, of 0004 and of 0005 themselves; tenant-0007.int.test.ts checks those of
 // 0007, tenant-0008.int.test.ts those of 0008 (OBE-196, the staff_actions actor platform_staff),
 // tenant-0009.int.test.ts those of 0009 (OBE-125, the source columns of the bookings), tenant-0010.int.test.ts those
 // of 0010 (OBE-145, the supplier fence of the bookings), tenant-0011.int.test.ts those of 0011 (OBE-168, the table
 // booking_supplier_orders), tenant-0012.int.test.ts those of 0012 (OBE-149, the supply id of the supplier calls),
 // tenant-0013.int.test.ts those of 0013 (OBE-159, the PKFare calls of the call log), tenant-0014.int.test.ts those
-// of 0014 (OBE-153, the content types of the offers) and tenant-0015.int.test.ts those of 0015 (OBE-162, the validity
-// and use of a priced offer's price reference).
+// of 0014 (OBE-153, the content types of the offers), tenant-0015.int.test.ts those of 0015 (OBE-162, the validity
+// and use of a priced offer's price reference) and tenant-0016.int.test.ts those of 0016 (OBE-165, the expected debit
+// of a priced offer).
 // The file runs on its own clone of the @velexis/testing template. Tenant rows are written and read as
 // velexis_ota_app through tenantTx, the application's path; the catalogue is read as velexis_migrator, a member of
 // the schemas' owner (test code may name a schema, application code never). Every test uses schemas of its own.
@@ -77,12 +78,12 @@ const CARD_FEE_LINES_FILE = `${CARD_FEE_LINES_ID}.sql`;
 const CANCELLATION_CLAIM_ID = "0005_add_cancellation_claim_tighten_calling_codes";
 const CANCELLATION_CLAIM_FILE = `${CANCELLATION_CLAIM_ID}.sql`;
 /**
- * The release's last file (OBE-162): the validity and use of a priced offer's price reference. 0006 is reserved for
- * OBE-105, 0007 is OBE-113's (PREVIOUS_ID), 0008 OBE-196's (STAFF_ACTOR_ID), 0009 OBE-125's (BOOKING_SOURCE_ID), 0010
- * OBE-145's (SUPPLIER_FENCE_ID), 0011 OBE-168's (SUPPLIER_ORDERS_ID), 0012 OBE-149's (SUPPLY_ID_COLUMN_ID), 0013
- * OBE-159's (PKFARE_REQUESTS_ID) and 0014 OBE-153's (OFFER_CONTENT_TYPES_ID); the runner orders the files by number.
- * The tests of 0005 below run the release's folder, so 0007, 0008, 0009, 0010, 0011, 0012, 0013, 0014 and then 0015
- * follow 0005 there too.
+ * The release's last file (OBE-165): the expected debit of a priced offer. 0006 is reserved for OBE-105, 0007 is
+ * OBE-113's (PREVIOUS_ID), 0008 OBE-196's (STAFF_ACTOR_ID), 0009 OBE-125's (BOOKING_SOURCE_ID), 0010 OBE-145's
+ * (SUPPLIER_FENCE_ID), 0011 OBE-168's (SUPPLIER_ORDERS_ID), 0012 OBE-149's (SUPPLY_ID_COLUMN_ID), 0013 OBE-159's
+ * (PKFARE_REQUESTS_ID), 0014 OBE-153's (OFFER_CONTENT_TYPES_ID) and 0015 OBE-162's (PRICE_REFERENCE_ID); the runner
+ * orders the files by number. The tests of 0005 below run the release's folder, so 0007, 0008, 0009, 0010, 0011, 0012,
+ * 0013, 0014, 0015 and then 0016 follow 0005 there too.
  */
 /** OBE-113's file; 0006 is reserved for OBE-105. */
 const PREVIOUS_ID = "0007_add_offer_source_columns";
@@ -105,10 +106,13 @@ const SUPPLY_ID_COLUMN_FILE = `${SUPPLY_ID_COLUMN_ID}.sql`;
 /** OBE-159's file: the PKFare calls of the call log. */
 const PKFARE_REQUESTS_ID = "0013_allow_pkfare_supplier_requests";
 const PKFARE_REQUESTS_FILE = `${PKFARE_REQUESTS_ID}.sql`;
-/** OBE-153's file, the one before the release's last: the content types of the offers. */
+/** OBE-153's file: the content types of the offers. */
 const OFFER_CONTENT_TYPES_ID = "0014_allow_offer_content_types";
 const OFFER_CONTENT_TYPES_FILE = `${OFFER_CONTENT_TYPES_ID}.sql`;
-const LATEST_ID = "0015_add_priced_offer_reference_columns";
+/** OBE-162's file, the one before the release's last: the validity and use of a priced offer's price reference. */
+const PRICE_REFERENCE_ID = "0015_add_priced_offer_reference_columns";
+const PRICE_REFERENCE_FILE = `${PRICE_REFERENCE_ID}.sql`;
+const LATEST_ID = "0016_add_priced_offer_expected_debit";
 const LATEST_FILE = `${LATEST_ID}.sql`;
 const GENERATED_TYPES = join(APP_DIR, "..", "..", "packages", "db", "src", "generated", "tenant.ts");
 /** The privileges of velexis_ota_app on every tenant table: exactly DML (OADR-0007 item 3). */
@@ -570,13 +574,14 @@ describe("tenant migration 0002 on PostgreSQL", () => {
         [SUPPLY_ID_COLUMN_ID, "expand", true, "applied"],
         [PKFARE_REQUESTS_ID, "expand", true, "applied"],
         [OFFER_CONTENT_TYPES_ID, "expand", true, "applied"],
+        [PRICE_REFERENCE_ID, "expand", true, "applied"],
         [LATEST_ID, "expand", true, "applied"],
       ]);
       // Every ledger row comes from the one provisioning transaction.
       expect(new Set((await ledgerOf(schema)).map((row) => row.xid)).size).toBe(1);
       const tables = await tablesOf(schema);
       // The baseline's 42, the 2 of 0002, the one of 0007 (OBE-113) and the one of 0011 (OBE-168); 0012 (OBE-149),
-      // 0013 (OBE-159), 0014 (OBE-153) and 0015 (OBE-162) add none.
+      // 0013 (OBE-159), 0014 (OBE-153), 0015 (OBE-162) and 0016 (OBE-165) add none.
       expect(tables).toHaveLength(46);
       expect(tables).toEqual(
         expect.arrayContaining([
@@ -666,6 +671,7 @@ describe("tenant migration 0002 on PostgreSQL", () => {
         [SUPPLY_ID_COLUMN_ID, "applied"],
         [PKFARE_REQUESTS_ID, "applied"],
         [OFFER_CONTENT_TYPES_ID, "applied"],
+        [PRICE_REFERENCE_ID, "applied"],
         [LATEST_ID, "applied"],
       ]);
 
@@ -1002,6 +1008,7 @@ describe("tenant migration 0002 on PostgreSQL", () => {
       [SUPPLY_ID_COLUMN_ID, await migrationChecksum(SUPPLY_ID_COLUMN_FILE)],
       [PKFARE_REQUESTS_ID, await migrationChecksum(PKFARE_REQUESTS_FILE)],
       [OFFER_CONTENT_TYPES_ID, await migrationChecksum(OFFER_CONTENT_TYPES_FILE)],
+      [PRICE_REFERENCE_ID, await migrationChecksum(PRICE_REFERENCE_FILE)],
       [LATEST_ID, await migrationChecksum(LATEST_FILE)],
     ]);
     const ledger = await ledgerOf(schema);
@@ -1079,6 +1086,12 @@ describe("tenant migration 0002 on PostgreSQL", () => {
         phase: "expand",
         status: "applied",
       },
+      {
+        id: PRICE_REFERENCE_ID,
+        checksum: await migrationChecksum(PRICE_REFERENCE_FILE),
+        phase: "expand",
+        status: "applied",
+      },
       { id: LATEST_ID, checksum: await migrationChecksum(LATEST_FILE), phase: "expand", status: "applied" },
     ]);
     expect(ledger[1]?.execution_ms).toEqual(expect.any(Number));
@@ -1090,13 +1103,13 @@ describe("tenant migration 0002 on PostgreSQL", () => {
     expect(rows).toEqual([{ xid: ledger[1]?.xid }]);
     expect(ledger[1]?.xid).not.toBe(ledger[0]?.xid);
 
-    // A second run applies nothing (every file of the release up to date, 0015 of OBE-162 included).
+    // A second run applies nothing (every file of the release up to date, 0016 of OBE-165 included).
     const again = await migrateTenantSchema({
       schema,
       dir: TENANT_MIGRATIONS_DIR,
       url: db.urlFor("migrator"),
     });
-    expect(again).toMatchObject({ applied: [], upToDate: 14 });
+    expect(again).toMatchObject({ applied: [], upToDate: 15 });
   });
 
   it("provisions a new tenant with 0002 in its ledger; velexis_ota_app writes storefront_assets and storefront_pages through the default privileges [OBE-008 AC2]", async () => {
@@ -1124,6 +1137,7 @@ describe("tenant migration 0002 on PostgreSQL", () => {
       [SUPPLY_ID_COLUMN_ID, "expand"],
       [PKFARE_REQUESTS_ID, "expand"],
       [OFFER_CONTENT_TYPES_ID, "expand"],
+      [PRICE_REFERENCE_ID, "expand"],
       [LATEST_ID, "expand"],
     ]);
     const ledger = await ledgerOf(schema);
@@ -1419,7 +1433,7 @@ describe("tenant migration 0005 on PostgreSQL (FIX-W31-OTA)", () => {
   }
 
   /**
-   * The release's 0005, and the files after it (0007 to 0015), on `schema`, as `migrate.js tenant` and the deploy
+   * The release's 0005, and the files after it (0007 to 0016), on `schema`, as `migrate.js tenant` and the deploy
    * fan-out run it (velexis_migrator).
    */
   const migrateTo0005 = (schema: string) =>
@@ -1450,6 +1464,7 @@ describe("tenant migration 0005 on PostgreSQL (FIX-W31-OTA)", () => {
       [SUPPLY_ID_COLUMN_ID, "expand", "applied"],
       [PKFARE_REQUESTS_ID, "expand", "applied"],
       [OFFER_CONTENT_TYPES_ID, "expand", "applied"],
+      [PRICE_REFERENCE_ID, "expand", "applied"],
       [LATEST_ID, "expand", "applied"],
     ]);
     expect(await phoneCodes(schema)).toEqual(before);
@@ -1589,6 +1604,7 @@ describe("tenant migration 0005 on PostgreSQL (FIX-W31-OTA)", () => {
       SUPPLY_ID_COLUMN_ID,
       PKFARE_REQUESTS_ID,
       OFFER_CONTENT_TYPES_ID,
+      PRICE_REFERENCE_ID,
       LATEST_ID,
     ]);
     expect(

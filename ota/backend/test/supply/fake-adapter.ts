@@ -111,7 +111,15 @@
 // The search deadline (OBE-193): the fake's search call declares no deadline by default, so the engine gives it
 // `DEFAULT_SEARCH_DEADLINE_MS`; a test that passes `searchDeadlineMs` has it declare that deadline (`deadlineMs`), as the
 // Amadeus search call declares its client's timeout, to prove that a rule's deadline replaces the declared one.
+//
+// The expected debit (2026-12-18, OBE-165, src/supply/interface/adapter.ts `ExpectedDebit`): a source whose declaration
+// says `ticketing.payment` `supplier_balance` (FAKE_BALANCE_TICKETING) answers, to a Price query with `askedAt` (a
+// pricing stored as a priced offer), the expected debit of its priced answer, as the PKFare adapter does: by default the
+// sum of the confirmed offers' `price.grandTotal`, added as decimals, in their currency, with a fee of 0. A scripted
+// `priced` step may name its own (`expectedDebit`), or `null` for none: a source that breaks the rule, which the
+// repository refuses. The default fake (`agency`) answers none, so every test of it answers as before.
 import { AppError, type FieldError } from "@velexis/errors";
+import { Decimal } from "decimal.js";
 import type { BookingAction } from "../../src/supply/engine/actions";
 import type { BookingRequest } from "../../src/supply/engine/hooks";
 import type { BookingAnswer, BookingSteps } from "../../src/supply/engine/supply-engine";
@@ -121,6 +129,7 @@ import type {
   CancelOrReleaseCallResult,
   CancelOrReleaseContext,
   CancelOrReleaseQuery,
+  ExpectedDebit,
   ExtrasCall,
   ExtrasCatalogueQuery,
   ExtrasPriceCallResult,
@@ -253,6 +262,11 @@ export type FakePriceStep = Delayed &
         /** How the supplier confirms each offer (a changed price, say); as it was asked by default. */
         readonly confirm?: (offer: NeutralOffer) => NeutralOffer;
         readonly warnings?: unknown;
+        /**
+         * The expected debit a source paid from a supplier balance answers (OBE-165; see the file header): the
+         * confirmed offers' total with a fee of 0 by default, this one when given, none when `null`.
+         */
+        readonly expectedDebit?: ExpectedDebit | null;
       }
     | { readonly outcome: "sold_out" | "refused" | "unavailable"; readonly error?: AppError }
   );
@@ -1488,7 +1502,33 @@ export class FakeAdapter implements SupplierAdapter<FakePreparedSearch, FakePrep
     if (offers === undefined) {
       return { outcome: "refused", error: new AppError(DEFAULT_ERRORS.refused), call };
     }
-    return { outcome: "priced", pricedOffer: { offers, reply }, response, call };
+    const expectedDebit = this.expectedDebitOf(query, step, offers);
+    return {
+      outcome: "priced",
+      pricedOffer: { offers, reply },
+      response,
+      call,
+      ...(expectedDebit === undefined ? {} : { expectedDebit }),
+    };
+  }
+
+  /**
+   * The expected debit of a priced answer (OBE-165; see the file header): only a source paid from a supplier balance
+   * answers one, to a query with `askedAt`; the step's own, else the confirmed offers' total with a fee of 0.
+   */
+  private expectedDebitOf(
+    query: PriceQuery,
+    step: Extract<FakePriceStep, { outcome: "priced" }>,
+    offers: readonly NeutralConfirmedOffer[],
+  ): ExpectedDebit | undefined {
+    if (this.declaration.ticketing.payment !== "supplier_balance" || query.askedAt === undefined) {
+      return undefined;
+    }
+    if (step.expectedDebit !== undefined) {
+      return step.expectedDebit ?? undefined;
+    }
+    const total = offers.reduce((sum, offer) => sum.plus(offer.parsed.price.grandTotal), new Decimal(0));
+    return { amount: total.toFixed(), currency: offers[0]?.parsed.price.currency ?? "", fee: "0" };
   }
 }
 

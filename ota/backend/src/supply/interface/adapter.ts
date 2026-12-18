@@ -215,6 +215,17 @@
 // Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it:
 // the names `askedAt` and `supplierValidUntil`, and the time read by the caller before the call.
 //
+// 2026-12-18 (OBE-165; plan §4.10, plan key BM6-08; OADR-0020 items 1 and 2): a priced answer may name the expected
+// debit (`expectedDebit`, optional): what a source paid from a supplier balance (the declaration `ticketing.payment`
+// `supplier_balance`) expects that balance to be debited for the priced offer, the order amount plus the supplier's fee,
+// in the wallet's currency, and that fee on its own, as exact decimal strings, never converted. Such a source answers it
+// to a query with `askedAt` (a pricing stored as a priced offer), and the priced offer stores it
+// (`priced_offers.expected_debit_amount`, `expected_debit_currency`, `supplier_fee_amount`; tenant migration 0016); the
+// repository refuses a priced offer of such a source without it. No answer of the API carries it. A source the agency
+// pays answers none, and an adapter that answers none is unchanged. Proposed (lead), made after the owner's go for wave 89
+// and named in the wave's report, where the owner may change it: the names `expectedDebit` and `ExpectedDebit` and its
+// members, and the member answered only to a query with `askedAt`.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -471,6 +482,19 @@ export interface PriceQuery {
   readonly askedAt?: Date | undefined;
 }
 
+/**
+ * What a source paid from a supplier balance expects that balance to be debited for a priced offer (OBE-165; plan §4.10):
+ * exact decimal strings in the wallet's currency, never converted and never rounded.
+ */
+export interface ExpectedDebit {
+  /** The order amount plus the supplier's fee. */
+  readonly amount: string;
+  /** The wallet's currency (ISO 4217), which is the priced offer's currency. */
+  readonly currency: string;
+  /** The supplier's fee inside `amount` (the plan's merchant fee), kept as its own amount. */
+  readonly fee: string;
+}
+
 /** The answer of Price. */
 export type PriceCallResult =
   | {
@@ -485,6 +509,11 @@ export type PriceCallResult =
        * reference holds no such time, or when the query named no `askedAt`: such a reference is never consumed.
        */
       readonly supplierValidUntil?: Date | undefined;
+      /**
+       * The expected debit of a source paid from a supplier balance (OBE-165), which the priced offer stores and no
+       * answer returns. Absent for a source the agency pays, and when the query named no `askedAt`.
+       */
+      readonly expectedDebit?: ExpectedDebit | undefined;
     }
   | {
       readonly outcome: Extract<PriceOutcome, "sold_out" | "refused" | "unavailable">;

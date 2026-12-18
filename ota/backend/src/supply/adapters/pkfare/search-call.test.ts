@@ -44,7 +44,8 @@ const TARGET: PkfareTarget = {
   environment: "test",
   host: "http://127.0.0.1:4950",
   supplyId: "sup_0000000000000001",
-  account: { id: "sac_1", partnerId: "partner", partnerKeyCiphertext: "c2VhbGVk" },
+  // OBE-165: the wallet's currency of Velexis's account, the currency of the recorded answers.
+  account: { id: "sac_1", partnerId: "partner", partnerKeyCiphertext: "c2VhbGVk", walletCurrency: "USD" },
 };
 
 const REQUEST: PkfareShoppingRequest = {

@@ -27,6 +27,9 @@
 //
 //   What happened                                                         Outcome      Public error
 //   no target; the client refused before sending for the host or the key  unavailable  424 SUPPLIER_NOT_CONFIGURED
+//   (OBE-165) a pricing stored as a priced offer (`askedAt`) while the     unavailable  424 SUPPLIER_NOT_CONFIGURED
+//     account has no wallet currency or the offers' is another; nothing
+//     sent
 //   code 0 with a readable solution that confirms the offer               priced       —
 //   B016 (near take-off), B019 (no supplier), B020 (no price), B021 (no   sold_out     409 SOLD_OUT
 //     seat in the booking code), B026 (the last ticketing time not enough)
@@ -57,21 +60,53 @@
 // the table above (unknown codes and an answer without a code `503`), no direct-pricing retry, no serialisation across
 // requests, `not_combinable` for two offers, the 30 minutes from the time asked with no margin, the validity left unknown
 // by a `latestTktTime` that cannot be read, the copy the call log keeps, and the names of this file.
+//
+// 2026-12-18 (OBE-165 steps 2 and 5; multi-supplier plan §4.10, plan key BM6-08; OADR-0020 items 1 and 2): the expected
+// debit. PKFare is paid from Velexis's wallet (PKF-055), so a pricing stored as a priced offer (a query with `askedAt`:
+// flights.price and the checkout's re-price) answers, beside the confirmed offer, what PKFare is expected to debit for
+// it (`expectedDebit`, src/supply/interface/adapter.ts), which the priced offer stores and no answer returns:
+//   - the fee is the solution's `merchantFee` (the plan's "merchant fee"; Ticketing's `transactionExpense`, PKF-057);
+//   - the order amount is the rest of PKF-056's total: for each traveller type the solution counts (`adults` with
+//     `adtFare` and `adtTax`, `children` with `chdFare` and `chdTax`, `infants` with `infFare` and `infTax`), fare plus
+//     tax plus `tktFee`, times the count, summed, plus `platformServiceFee`;
+//   - the debit is the order amount plus the fee (PKF-056's total, Ticketing's `payAmount`, PKF-057), in the solution's
+//     currency.
+// `expectedDebitOf` computes both with decimal.js from the confirmed answer's allow-list copy (priced-offer-reader.ts
+// `storedPricingAnswerOf`), each member read by the offer reader's rules (offer-reader.ts `pkfareAmount`,
+// `pkfareCount`), exactly and never rounded: so the debit equals the confirmed offer's `grandTotal`, but is computed
+// apart from it, and a later post-action hook of the engine (OBE-192) cannot move it. A member that cannot be read
+// already made the answer unreadable (`502 SUPPLIER_ERROR`) before. Nothing is converted: before sending, such a pricing
+// is refused `unavailable` with `424 SUPPLIER_NOT_CONFIGURED`, nothing sent and no call-log row, as a source without a
+// target, when Velexis's account names no wallet currency (`walletCurrency`, PBE-079's column, read through OBE-146;
+// `null` until a verification reads a balance, PBE-084) or the offers are in another currency; the answer's currency
+// must equal the offers' (priced-offer-reader.ts), so the debit is in the wallet's currency. A load (no `askedAt`), whose
+// answer is not stored as a priced offer, answers no debit and is not refused. Every recorded answer has fees of 0
+// (65.42 and 64.09 USD, each with a fee of 0, the debits Ticketing recorded for the same orders). A fee above 0 stays in
+// the offer's price, as the offer reader puts it, until PKFare answers whether a prepaid buyer pays one (the owner's
+// answer of 2026-12-18, "Ask PKFare about fee": this is built meanwhile, and the choice stays open until PKFare answers).
+// Proposed (lead), made after the owner's go for wave 89 and named in the wave's report, where the owner may change it:
+// the fee as `merchantFee` and the order amount as the rest of PKF-056's total, the debit computed apart from the price,
+// the refusal before sending and its `424`, no debit for a load, and the name `expectedDebitOf`.
 import { AppError, type ErrorCode } from "@velexis/errors";
+import type { Decimal } from "decimal.js";
 import type {
+  ExpectedDebit,
   PriceCall,
   PriceCallResult,
+  PriceOffer,
   PriceQuery,
   RequestedOffer,
   SupplyCallContext,
   SupplyCallRecord,
 } from "../../interface";
+import { PKFARE_TRAVELLER_TYPES, pkfareAmount, pkfareCount } from "./offer-reader";
 import {
   PkfareCallError,
   PkfareRequestRefused,
   type PkfareAnswer,
   type PkfareClient,
   type PkfareRequest,
+  type PkfareTarget,
 } from "./pkfare.client";
 import {
   confirmedPkfareOffersOf,
@@ -221,6 +256,52 @@ export function supplierValidUntilOf(askedAt: Date | undefined, data: JsonObject
   return new Date(latest === null ? until : Math.min(until, latest.getTime()));
 }
 
+/**
+ * The expected debit of a confirmed solution (see the file header, OBE-165): the order amount (fare plus tax plus `tktFee`
+ * per traveller of each type the solution counts, plus `platformServiceFee`) plus the fee (`merchantFee`), and the fee,
+ * in the solution's currency, exact; `undefined` when a member cannot be read by the offer reader's rules.
+ */
+export function expectedDebitOf(solution: unknown): ExpectedDebit | undefined {
+  if (!isRecord(solution)) {
+    return undefined;
+  }
+  const currency = solution["currency"];
+  const ticketing = pkfareAmount(solution["tktFee"]);
+  const platform = pkfareAmount(solution["platformServiceFee"]);
+  const fee = pkfareAmount(solution["merchantFee"]);
+  if (
+    typeof currency !== "string" ||
+    ticketing === undefined ||
+    platform === undefined ||
+    fee === undefined
+  ) {
+    return undefined;
+  }
+  let order: Decimal = platform;
+  for (const { prefix, count: member } of PKFARE_TRAVELLER_TYPES) {
+    const travellers = pkfareCount(solution[member]);
+    if (travellers === undefined) {
+      return undefined;
+    }
+    if (travellers === 0) {
+      continue;
+    }
+    const fare = pkfareAmount(solution[`${prefix}Fare`]);
+    const tax = pkfareAmount(solution[`${prefix}Tax`]);
+    if (fare === undefined || tax === undefined) {
+      return undefined;
+    }
+    order = order.plus(fare.plus(tax).plus(ticketing).times(travellers));
+  }
+  return { amount: order.plus(fee).toFixed(), currency, fee: fee.toFixed() };
+}
+
+/** Whether `offers` are priced in the wallet's currency of the target's account (see the file header, OBE-165). */
+function inWalletCurrency(target: PkfareTarget, offers: readonly PriceOffer[]): boolean {
+  const wallet = target.account.walletCurrency;
+  return wallet !== null && offers.every((offer) => offer.currency === wallet);
+}
+
 /** The PKFare price call (see the file header): PrecisePricing for the offer of a price query. */
 export class PkfarePriceCall implements PriceCall {
   constructor(
@@ -257,6 +338,10 @@ export class PkfarePriceCall implements PriceCall {
       throw error;
     }
     if (!resolution.ok) {
+      return { outcome: "unavailable", error: new AppError("SUPPLIER_NOT_CONFIGURED"), call: null };
+    }
+    // OBE-165: a pricing stored as a priced offer is priced in the wallet's currency only, nothing converted.
+    if (query.askedAt !== undefined && !inWalletCurrency(resolution.target, query.offers)) {
       return { outcome: "unavailable", error: new AppError("SUPPLIER_NOT_CONFIGURED"), call: null };
     }
     const pricing: PkfareRequest = {
@@ -326,6 +411,11 @@ function answerOf(answer: PkfareAnswer, query: PriceQuery): PriceCallResult {
     return unreadableAnswer(call);
   }
   const supplierValidUntil = supplierValidUntilOf(query.askedAt, data);
+  // OBE-165: the expected debit of a pricing stored as a priced offer, from the confirmed solution's copy.
+  const expectedDebit = query.askedAt === undefined ? undefined : expectedDebitOf(stored.solution);
+  if (query.askedAt !== undefined && expectedDebit === undefined) {
+    return unreadableAnswer(call);
+  }
   return {
     outcome: "priced",
     pricedOffer: { offers, reply },
@@ -333,5 +423,6 @@ function answerOf(answer: PkfareAnswer, query: PriceQuery): PriceCallResult {
     response: stored,
     call,
     ...(supplierValidUntil === undefined ? {} : { supplierValidUntil }),
+    ...(expectedDebit === undefined ? {} : { expectedDebit }),
   };
 }

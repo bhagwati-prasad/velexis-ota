@@ -21,6 +21,18 @@
 // priced offer: a later pricing that answers an equal reference (PKF-132) makes another priced offer with its own
 // validity. Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may
 // change it: the name `consumePriceReference`, `updated_at` set with `consumed_at`, and the caller's time as an argument.
+//
+// 2026-12-18 (OBE-165 step 5; multi-supplier plan §4.10, plan key BM6-08; OADR-0020 items 1, 2 and 9; tenant migration
+// 0016): a priced offer of a source paid from a supplier balance stores the expected debit, its currency and the
+// supplier's fee (`expected_debit_amount`, `expected_debit_currency`, `supplier_fee_amount`), which its writer gives in
+// the row from the source's priced answer. `insert` takes a fourth argument, required, that says whether the source is
+// paid from a supplier balance (by its declaration `ticketing.payment`, never by the supplier's name:
+// supply/engine/ticketing-policy.ts `paidFromSupplierBalance`), and when it is, refuses a row without any of the three
+// by throwing before any statement: a defect (the source's adapter answered no debit), never a public error. A row of a
+// source the agency pays (Amadeus) names none and is not refused, as every row stored before 0016. No read of this
+// file selects the three columns (`byId` names its own), so no mapper can answer them. Proposed (lead), made after the
+// owner's go for wave 89 and named in the wave's report, where the owner may change it: the argument
+// `PricedOfferPayment`, its member `paidFromSupplierBalance`, the refusal as a thrown `Error` and its message.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase } from "@velexis/db";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
@@ -28,6 +40,27 @@ import { sourceColumns, type SupplySourceRef } from "./offers.repository";
 
 /** A `priced_offers` row as a writer gives it: every column but the source's, which `insert` writes. */
 export type PricedOfferInsert = Omit<Insertable<TenantDatabase["priced_offers"]>, "supplier" | "supply_id">;
+
+/**
+ * How the source of a priced offer is paid (OBE-165; see the file header): a source paid from a supplier balance needs
+ * the expected debit, its currency and the supplier's fee in the row.
+ */
+export interface PricedOfferPayment {
+  /** The source's declaration says `ticketing.payment` `supplier_balance` (supply/engine `paidFromSupplierBalance`). */
+  readonly paidFromSupplierBalance: boolean;
+}
+
+/** Whether `row` lacks the expected debit, its currency or the supplier's fee (OBE-165). */
+function lacksExpectedDebit(row: PricedOfferInsert): boolean {
+  return (
+    row.expected_debit_amount === undefined ||
+    row.expected_debit_amount === null ||
+    row.expected_debit_currency === undefined ||
+    row.expected_debit_currency === null ||
+    row.supplier_fee_amount === undefined ||
+    row.supplier_fee_amount === null
+  );
+}
 
 /** What a pricing reads of `storefront_settings`. */
 export interface PricingSettingsRow {
@@ -78,9 +111,20 @@ export class PricedOffersRepository {
 
   /**
    * Inserts a priced offer with the source that priced it (its offers exist: `offer_id` references the first of
-   * them).
+   * them). A source paid from a supplier balance (`payment`) needs the expected debit, its currency and the fee in the
+   * row: without any of them nothing is written and it throws (OBE-165, see the file header).
    */
-  async insert(trx: TenantTransaction, source: SupplySourceRef, row: PricedOfferInsert): Promise<void> {
+  async insert(
+    trx: TenantTransaction,
+    source: SupplySourceRef,
+    row: PricedOfferInsert,
+    payment: PricedOfferPayment,
+  ): Promise<void> {
+    if (payment.paidFromSupplierBalance && lacksExpectedDebit(row)) {
+      throw new Error(
+        "a priced offer of a source paid from a supplier balance needs its expected debit, its currency and the fee",
+      );
+    }
     await trx
       .insertInto("priced_offers")
       .values({ ...row, ...sourceColumns(source) })

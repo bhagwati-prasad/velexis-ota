@@ -32,10 +32,17 @@
 // (`SupplyEngine.capabilitiesOf`), which routes by the row, so the two catalogue reads below expect one more routing:
 // `[OTHER]` where an embedded catalogue routed nothing, `[OTHER, OTHER]` where a later load routed once (expected answers
 // that change by design, the lead's ruling T). Neither makes another adapter call.
+//
+// 2026-12-18 (OBE-165 step 5; the owner's yes of 2026-12-18 puts this file in its Files, gap A): `store` asks the
+// capability of the priced offer's source (`SupplyEngine.capabilitiesOf`, routed by the row) before its insert, so that
+// the repository can refuse a priced offer of a source paid from a supplier balance without its expected debit; so
+// flights.price and the re-price below expect one more routing, `[OTHER, OTHER]` where the pricing alone routed (expected
+// answers that change by design), and the insert gets a fourth argument. No adapter call is added. The cases of the
+// expected debit (the columns written, the payment passed, an answer that cannot be stored) are at the end.
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import { amadeusFixtureBody } from "../../test/builders/bookings";
-import { FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
+import { FAKE_BALANCE_TICKETING, FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
 import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
 import { NO_HOOK_BINDINGS, SupplyEngine, UnknownSourceError } from "../supply/engine";
 import type { StoredOfferReader } from "../supply/interface";
@@ -210,8 +217,9 @@ function harness(
   } = {},
 ) {
   lookUp.asked.length = 0;
-  const insert = vi.fn((_trx: unknown, _source: unknown, _values: Record<string, unknown>) =>
-    Promise.reject(new StopAtInsert("stop at the insert")),
+  const insert = vi.fn(
+    (_trx: unknown, _source: unknown, _values: Record<string, unknown>, _payment: unknown) =>
+      Promise.reject(new StopAtInsert("stop at the insert")),
   );
   const storeLoad = vi.fn(() => Promise.resolve(true));
   const quoteAirOffers = vi.fn(() =>
@@ -388,7 +396,9 @@ describe("the writes of a new priced offer", () => {
     await expect(service.price({ body: { offerIds: [OFFER_ID] } })).rejects.toBeInstanceOf(StopAtInsert);
 
     // The answer is read by the adapter of the offers' source, the engine's routing (OBE-120), not through the look-up.
-    expect(routed).toEqual([OTHER]);
+    // OBE-165 (an expected answer that changes by design): then the capability of that source, routed by the row once
+    // more, for the repository's refusal of a priced offer of a source paid from a balance without its debit.
+    expect(routed).toEqual([OTHER, OTHER]);
     expect(quoteAirOffers).toHaveBeenCalledOnce();
     expect(lookUp.asked).toEqual([]);
     expect(writtenSnapshot(insert)).toMatchObject({
@@ -410,7 +420,8 @@ describe("the writes of a new priced offer", () => {
     // The stored priced offer through the look-up; the answer, its warnings and what the new priced offer is stored
     // from by the adapter of the priced offer's source, the engine's routing (OBE-120).
     expect(lookUp.asked).toEqual([OTHER]);
-    expect(routed).toEqual([OTHER]);
+    // OBE-165 (an expected answer that changes by design): the capability of the source once more, before the insert.
+    expect(routed).toEqual([OTHER, OTHER]);
     // The call log row of the re-price names the booking, as before the engine.
     expect(quoteAirOffers).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -704,5 +715,161 @@ describe("raw Amadeus offers in flights.price (OBE-149 step 3)", () => {
 
     await expect(service.price({ body: { offerIds: [OFFER_ID] } })).rejects.toBeInstanceOf(StopAtInsert);
     expect(assertOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe("the expected debit of a new priced offer (OBE-165)", () => {
+  /** The values and the payment the refused insert would have written. */
+  const written = (insert: ReturnType<typeof harness>["insert"]) => {
+    const [, , values, payment] = insert.mock.calls[0] ?? [];
+    return {
+      columns: {
+        expected_debit_amount: values?.["expected_debit_amount"],
+        expected_debit_currency: values?.["expected_debit_currency"],
+        supplier_fee_amount: values?.["supplier_fee_amount"],
+      },
+      payment,
+    };
+  };
+  const NONE = { expected_debit_amount: null, expected_debit_currency: null, supplier_fee_amount: null };
+
+  /** A source paid from a supplier balance (FAKE_BALANCE_TICKETING) and its stored offer, the fake's 400.00 EUR. */
+  function balanceSource() {
+    const adapter = new FakeAdapter({
+      supplier: "fake-a",
+      capabilities: { ticketing: FAKE_BALANCE_TICKETING },
+    });
+    const offer = fakeOffer();
+    const row: OfferRow = {
+      ...offerRow(adapter.supplier),
+      payload: adapter.payloadOf(offer),
+      amadeusOfferId: offer.supplierOfferRef,
+    };
+    return { adapter, row };
+  }
+
+  /** flights.price of the balance source's offer, stopped at the insert or refused before it. */
+  async function priceOnBalanceSource(step?: Parameters<FakeAdapter["scriptPrice"]>[0]) {
+    const { adapter, row } = balanceSource();
+    lookUp.fakeOffers.set(adapter.supplier, adapter.readers.offer);
+    try {
+      if (step !== undefined) {
+        adapter.scriptPrice(step);
+      }
+      const h = harness(pricedRow(OTHER, snapshotV1([])), ANSWER, { offers: [row], adapters: [adapter] });
+      const outcome = await h.service.price({ body: { offerIds: [row.id] } }).then(
+        () => "stored",
+        (error: unknown) => error,
+      );
+      return { ...h, adapter, outcome };
+    } finally {
+      lookUp.fakeOffers.clear();
+    }
+  }
+
+  it("[OBE-165 AC1] writes the source's debit, its currency and the fee in the currency's minor units, and says the source is paid from a balance", async () => {
+    const { insert, outcome, adapter, routed } = await priceOnBalanceSource();
+
+    expect(outcome).toBeInstanceOf(StopAtInsert);
+    // The fake answered the confirmed offer's total with a fee of 0 to the query with the time asked.
+    expect(adapter.calls).toMatchObject([
+      { action: "price.send", outcome: "priced", query: { askedAt: NOW } },
+    ]);
+    expect(written(insert)).toEqual({
+      columns: {
+        expected_debit_amount: "400.00",
+        expected_debit_currency: "EUR",
+        supplier_fee_amount: "0.00",
+      },
+      payment: { paidFromSupplierBalance: true },
+    });
+    // The pricing, then the capability before the insert: both routed by the offers' source.
+    expect(routed).toEqual([adapter.supplier, adapter.supplier]);
+  });
+
+  it("[OBE-165 AC1] writes a scripted debit and fee exactly, at the currency's minor units", async () => {
+    const { insert, outcome } = await priceOnBalanceSource({
+      outcome: "priced",
+      expectedDebit: { amount: "402.5", currency: "EUR", fee: "2.5" },
+    });
+
+    expect(outcome).toBeInstanceOf(StopAtInsert);
+    expect(written(insert).columns).toEqual({
+      expected_debit_amount: "402.50",
+      expected_debit_currency: "EUR",
+      supplier_fee_amount: "2.50",
+    });
+  });
+
+  it("[OBE-165] answers 502 SUPPLIER_ERROR and stores nothing for a debit it cannot store: finer than the minor units, negative, too large, not a decimal, or in another currency", async () => {
+    for (const expectedDebit of [
+      { amount: "400.005", currency: "EUR", fee: "0" },
+      { amount: "400.00", currency: "EUR", fee: "0.001" },
+      { amount: "-1", currency: "EUR", fee: "0" },
+      { amount: "10000000000", currency: "EUR", fee: "0" },
+      { amount: "four hundred", currency: "EUR", fee: "0" },
+      { amount: "Infinity", currency: "EUR", fee: "0" },
+      { amount: "400.00", currency: "USD", fee: "0" },
+    ]) {
+      const { insert, outcome } = await priceOnBalanceSource({ outcome: "priced", expectedDebit });
+
+      expect(outcome, JSON.stringify(expectedDebit)).toMatchObject({ code: "SUPPLIER_ERROR", status: 502 });
+      expect(insert, JSON.stringify(expectedDebit)).not.toHaveBeenCalled();
+    }
+  });
+
+  it("[OBE-165 AC3] passes the repository a balance source's answer without a debit as it is, so the repository refuses it", async () => {
+    const { insert, outcome } = await priceOnBalanceSource({ outcome: "priced", expectedDebit: null });
+
+    expect(outcome).toBeInstanceOf(StopAtInsert);
+    expect(written(insert)).toEqual({ columns: NONE, payment: { paidFromSupplierBalance: true } });
+  });
+
+  it("[OBE-165] writes no debit for a source the agency pays, on flights.price, a re-price and the child of checkout.setAncillaries", async () => {
+    const base = pricedRow(OTHER, snapshotV2([]));
+    for (const call of ["price", "reprice", "services"] as const) {
+      const { service, insert } = harness(base);
+      const asked =
+        call === "price"
+          ? service.price({ body: { offerIds: [OFFER_ID] } })
+          : call === "reprice"
+            ? service.repriceForCheckout({
+                pricedOfferId: PRICED_ID,
+                bookingId: "bkg_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+              })
+            : service.storeServicesPricing({} as never, {
+                base,
+                request: { data: { type: "flight-offers-pricing", flightOffers: [PAYLOAD] } },
+                include: [],
+                reply: { body: ANSWER, call: { durationMs: 1 } } as never,
+                extras: [],
+              });
+
+      await expect(asked, call).rejects.toBeInstanceOf(StopAtInsert);
+      expect(written(insert), call).toEqual({ columns: NONE, payment: { paidFromSupplierBalance: false } });
+    }
+  });
+
+  it("[OBE-165] passes the base's balance source and no debit for the child of checkout.setAncillaries, which the repository refuses until OBE-180", async () => {
+    // The base's source `other` declares that it is paid from a supplier balance; the child's answer is the stub's
+    // (read with the Amadeus readers, as above). The child is priced by its caller, so the engine is asked the
+    // capability alone.
+    const balance = new FakeAdapter({ supplier: OTHER, capabilities: { ticketing: FAKE_BALANCE_TICKETING } });
+    const base = pricedRow(OTHER, snapshotV2([]));
+    const { service, insert, routed } = harness(base, ANSWER, { adapters: [balance] });
+
+    await expect(
+      service.storeServicesPricing({} as never, {
+        base,
+        request: { data: { type: "flight-offers-pricing", flightOffers: [PAYLOAD] } },
+        include: [],
+        reply: { body: ANSWER, call: { durationMs: 1 } } as never,
+        extras: [],
+      }),
+    ).rejects.toBeInstanceOf(StopAtInsert);
+
+    expect(written(insert)).toEqual({ columns: NONE, payment: { paidFromSupplierBalance: true } });
+    expect(routed).toEqual([OTHER]);
+    expect(balance.calls).toEqual([]);
   });
 });

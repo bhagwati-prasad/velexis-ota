@@ -146,7 +146,8 @@ describe("createTestDatabase", () => {
     // staff_actions actor platform_staff of 0008 (OBE-196), the source columns of the bookings of 0009 (OBE-125), the
     // supplier fence of the bookings of 0010 (OBE-145), the table booking_supplier_orders of 0011 (OBE-168), the
     // supply id of the supplier calls of 0012 (OBE-149), the PKFare calls of 0013 (OBE-159), the content types of the
-    // offers of 0014 (OBE-153) and the validity and use of a priced offer's price reference of 0015 (OBE-162).
+    // offers of 0014 (OBE-153), the validity and use of a priced offer's price reference of 0015 (OBE-162) and the
+    // expected debit of a priced offer of 0016 (OBE-165).
     const ledgers: Record<string, string[]> = {
       platform: [
         "0001_baseline",
@@ -177,6 +178,7 @@ describe("createTestDatabase", () => {
         "0013_allow_pkfare_supplier_requests",
         "0014_allow_offer_content_types",
         "0015_add_priced_offer_reference_columns",
+        "0016_add_priced_offer_expected_debit",
       ],
       tenant_beta: [
         "0001_baseline",
@@ -193,6 +195,7 @@ describe("createTestDatabase", () => {
         "0013_allow_pkfare_supplier_requests",
         "0014_allow_offer_content_types",
         "0015_add_priced_offer_reference_columns",
+        "0016_add_priced_offer_expected_debit",
       ],
     };
     for (const [schema, ids] of Object.entries(ledgers)) {

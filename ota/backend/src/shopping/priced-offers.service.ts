@@ -123,6 +123,22 @@
 // reference holds (`supplier_valid_until`, null for an Amadeus priced offer); the atomic step that uses the reference
 // once is PricedOffersRepository's (`consumePriceReference`), which OBE-169's order calls. The outcomes of the PKFare
 // call use only the errors flights.price lists today, and no PKFare name, code or payload reaches an answer.
+//
+// 2026-12-18 (OBE-165 steps 3 and 5; multi-supplier plan §4.10, plan key BM6-08; OADR-0020 items 1, 2 and 9; tenant
+// migration 0016): `store` writes the expected debit of the source's priced answer (`expectedDebit`, which a source paid
+// from a supplier balance answers: the PKFare adapter's price call) into the priced offer, its amount and fee in the
+// priced offer's minor units (`expected_debit_amount`, `supplier_fee_amount`) and its currency
+// (`expected_debit_currency`), each `null` when the source answered none (an Amadeus priced offer). An amount with more
+// decimal places than the currency's minor units, a negative or too large one, or a debit in another currency than the
+// priced offer's cannot be stored: `502 SUPPLIER_ERROR`, as a net total that cannot (`netTotalOf`), never rounded, and
+// nothing is stored. Both inserts pass the repository whether the source is paid from a supplier balance, by its
+// declaration (`SupplyEngine.capabilitiesOf`, `paidFromSupplierBalance`), and the repository refuses such a priced
+// offer without its debit (priced-offers.repository.ts). `storeServicesPricing` passes the base's source and no debit:
+// a child priced offer with extras of a source paid from a balance is refused until OBE-180 prices its debit with the
+// extras (none is reached: such a source sells no extras through Velexis today). The cost price stays `net_total`, which
+// console scope answers as `netPrice` (OBE-152); no answer reads the three columns. Proposed (lead), made after the
+// owner's go for wave 89 and named in the wave's report, where the owner may change it: a debit in another currency
+// answered as unreadable, the check before the pricing engine runs, and the child's refusal until OBE-180.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -190,7 +206,11 @@ import {
   type PricingSnapshotV2,
   type StoredPricedOffer,
 } from "./priced-offers.mapper";
-import { PricedOffersRepository, type PricedOfferRow } from "./priced-offers.repository";
+import {
+  PricedOffersRepository,
+  type PricedOfferInsert,
+  type PricedOfferRow,
+} from "./priced-offers.repository";
 import {
   addOfferCodes,
   amadeusDictionaries,
@@ -198,8 +218,15 @@ import {
   SearchesService,
   type AmadeusDictionaries,
 } from "./searches.service";
-import { sellsExtras, SupplyEngine, type PriceAnswer, type PriceCallContext } from "../supply/engine";
+import {
+  paidFromSupplierBalance,
+  sellsExtras,
+  SupplyEngine,
+  type PriceAnswer,
+  type PriceCallContext,
+} from "../supply/engine";
 import type {
+  ExpectedDebit,
   NeutralPricedOffer,
   NeutralPricingReply,
   PriceOffer,
@@ -282,6 +309,57 @@ function pricedOf(result: PriceAnswer): Priced {
     throw result.error;
   }
   return result;
+}
+
+/** The amounts `priced_offers` stores (`numeric(12,2)`) stay below this, as `netTotalOf`'s (offers.mapper.ts). */
+const MAX_STORED_AMOUNT = new Money("1e10");
+
+/** The expected-debit columns of a priced offer (OBE-165): all `null` for a source that answered no debit. */
+interface ExpectedDebitColumns {
+  readonly expected_debit_amount: string | null;
+  readonly expected_debit_currency: string | null;
+  readonly supplier_fee_amount: string | null;
+}
+
+const NO_EXPECTED_DEBIT: ExpectedDebitColumns = Object.freeze({
+  expected_debit_amount: null,
+  expected_debit_currency: null,
+  supplier_fee_amount: null,
+});
+
+/** `value` in `minorUnits`, or `undefined` if it is no decimal, finer, negative or too large (never rounded). */
+function storedAmountOf(value: string, minorUnits: number): string | undefined {
+  let amount: MoneyValue;
+  try {
+    amount = new Money(value);
+  } catch {
+    return undefined;
+  }
+  return !amount.isFinite() ||
+    amount.decimalPlaces() > minorUnits ||
+    amount.isNegative() ||
+    amount.gte(MAX_STORED_AMOUNT)
+    ? undefined
+    : amount.toFixed(minorUnits);
+}
+
+/**
+ * The columns of the source's expected debit (OBE-165; see the file header) in the priced offer's currency and minor
+ * units, or `undefined` when they cannot be stored.
+ */
+function expectedDebitColumnsOf(
+  debit: ExpectedDebit | undefined,
+  currency: string,
+  minorUnits: number,
+): ExpectedDebitColumns | undefined {
+  if (debit === undefined) {
+    return NO_EXPECTED_DEBIT;
+  }
+  const amount = storedAmountOf(debit.amount, minorUnits);
+  const fee = storedAmountOf(debit.fee, minorUnits);
+  return debit.currency !== currency || amount === undefined || fee === undefined
+    ? undefined
+    : { expected_debit_amount: amount, expected_debit_currency: debit.currency, supplier_fee_amount: fee };
 }
 
 /** A stored offer as the engine's Price action takes it: its id, reference, payload, travellers and currency. */
@@ -555,6 +633,11 @@ export class PricedOffersService {
     const answer = priced.pricedOffer.reply;
     const confirmed = priced.pricedOffer.offers;
     const now = this.clock.now();
+    // OBE-165: the source's expected debit as the priced offer stores it, or the answer cannot be stored.
+    const debit = expectedDebitColumnsOf(priced.expectedDebit, prepared.currency, prepared.minorUnits);
+    if (debit === undefined) {
+      throw new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." });
+    }
     const dictionaries = mergeDictionaries(
       offerDictionaries(prepared.offers),
       amadeusDictionaries(answer.dictionaries),
@@ -583,8 +666,13 @@ export class PricedOffersService {
       loads: {},
     });
     const oldPrice = new Money(resultsTotal).plus(outcome.fees.feeTotal);
-    // The source of the offers it priced: their supplier and supply id (OBE-147).
-    await this.repository.insert(trx, sourceOfRows(prepared.offers), {
+    // OBE-165: whether the source is paid from a supplier balance, by its declaration, for the repository's refusal.
+    const payment = {
+      paidFromSupplierBalance: paidFromSupplierBalance(
+        this.engine.capabilitiesOf({ supplier: prepared.supplier }).ticketing,
+      ),
+    };
+    const values: PricedOfferInsert = {
       id,
       environment: tenant.environment,
       offer_id: (prepared.offers[0] as OfferRow).id,
@@ -601,6 +689,8 @@ export class PricedOffersService {
       // OBE-162: until when the source's price reference holds (a PKFare `solutionId`); `null` for a source that names
       // no such time (Amadeus), whose reference is never consumed.
       supplier_valid_until: priced.supplierValidUntil ?? null,
+      // OBE-165: the expected debit, its currency and the supplier's fee; `null` each for a source the agency pays.
+      ...debit,
       // The answer as received, redacted by the source's adapter (the redactor changes nothing in offers and only
       // guards against an answer that would echo a traveller's document or a card), with the pricing snapshot.
       response: JSON.stringify({
@@ -621,7 +711,9 @@ export class PricedOffersService {
       expires_at: pricedOfferExpiry(now, prepared.offerTtlMinutes, lastTicketingDate),
       created_at: now,
       updated_at: now,
-    });
+    };
+    // The source of the offers it priced: their supplier and supply id (OBE-147).
+    await this.repository.insert(trx, sourceOfRows(prepared.offers), values, payment);
     const row = await this.repository.byId(trx, id);
     if (row === undefined) {
       throw new Error("a stored priced offer is not readable in its own tenant");
@@ -1042,8 +1134,14 @@ export class PricedOffersService {
       }),
       extras: { extras: input.extras, feeLines: extraFeeLines },
     };
-    // The source of the base's offers that the child prices again: their supplier and supply id (OBE-147).
-    await this.repository.insert(trx, sourceOfRows(priced.offerRows), {
+    // OBE-165: the base's source, by its declaration; the child names no debit, so a source paid from a supplier
+    // balance is refused here until OBE-180 prices the debit with the extras (see the file header).
+    const payment = {
+      paidFromSupplierBalance: paidFromSupplierBalance(
+        this.engine.capabilitiesOf({ supplier: base.supplier }).ticketing,
+      ),
+    };
+    const values: PricedOfferInsert = {
       id,
       environment: tenant.environment,
       offer_id: base.offerId,
@@ -1055,6 +1153,7 @@ export class PricedOffersService {
       include_detailed_fare_rules: input.include.includes("detailed-fare-rules"),
       force_class: base.forceClass,
       amadeus_request: JSON.stringify(redactPayload(input.request)),
+      ...NO_EXPECTED_DEBIT,
       response: JSON.stringify({
         ...redactPayload(isRecord(input.reply.body) ? input.reply.body : {}),
         [SNAPSHOT_KEY]: childSnapshot,
@@ -1073,7 +1172,9 @@ export class PricedOffersService {
       expires_at: pricedOfferExpiry(now, settings.offerTtlMinutes, lastTicketingDate),
       created_at: now,
       updated_at: now,
-    });
+    };
+    // The source of the base's offers that the child prices again: their supplier and supply id (OBE-147).
+    await this.repository.insert(trx, sourceOfRows(priced.offerRows), values, payment);
     const child = await this.forCheckout(trx, id, input.acceptLanguage);
     if (child === undefined) {
       throw new Error("a stored priced offer is not readable in its own tenant");

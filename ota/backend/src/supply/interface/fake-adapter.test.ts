@@ -1,13 +1,15 @@
 // The fake adapter (test/supply/fake-adapter.ts; OBE-110) implements the supplier interface, a test scripts its
 // outcomes, delays, offers and capabilities and reads its calls, and no build ships it: the build's TypeScript
 // configuration compiles `src` only, and no file that ships imports the test folder (multi-supplier plan §9.1,
-// ADR-0025 item 7).
+// ADR-0025 item 7). 2026-12-18 (OBE-165): a source paid from a supplier balance answers the expected debit of its
+// priced answer to a query with the time asked; the default fake answers none.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { AppError } from "@velexis/errors";
 import ts from "typescript";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
+  FAKE_BALANCE_TICKETING,
   FAKE_CAPABILITIES,
   FAKE_SUPPLIER,
   FakeAdapter,
@@ -842,5 +844,53 @@ describe("the fake's payment methods (OBE-129)", () => {
     });
     expect(adapter.capabilities.paymentMethods).toEqual({ collected: true, airlineCard: true });
     expect("sendWithAirlineCard" in adapter.createOrder).toBe(false);
+  });
+});
+
+describe("the fake's expected debit (OBE-165)", () => {
+  const ASKED_AT = new Date("2027-01-10T08:00:00Z");
+  /** Two offers of 400.00 and 123.45 EUR, priced together as asked at ASKED_AT. */
+  const twoOffers = (adapter: FakeAdapter): PriceQuery => ({
+    ...priceQuery(adapter, [
+      fakeOffer(),
+      fakeOffer({ price: { ...fakeOffer().price, total: "123.45", grandTotal: "123.45" } }),
+    ]),
+    askedAt: ASKED_AT,
+  });
+
+  it("[OBE-165] answers none for the default fake, which the agency pays", async () => {
+    const adapter = new FakeAdapter();
+    expect(adapter.capabilities.ticketing.payment).toBe("agency");
+    const result = await adapter.price.send(fakeCallContext(), twoOffers(adapter));
+    expect(result.outcome).toBe("priced");
+    expect(result).not.toHaveProperty("expectedDebit");
+  });
+
+  it("[OBE-165] answers the confirmed offers' total with a fee of 0 for a source paid from a supplier balance, to a query with the time asked", async () => {
+    const adapter = new FakeAdapter({ capabilities: { ticketing: FAKE_BALANCE_TICKETING } });
+
+    const result = await adapter.price.send(fakeCallContext(), twoOffers(adapter));
+
+    expect(result).toMatchObject({
+      outcome: "priced",
+      expectedDebit: { amount: "523.45", currency: "EUR", fee: "0" },
+    });
+    // A load (no time asked) answers none.
+    const load = await adapter.price.send(fakeCallContext(), { ...twoOffers(adapter), askedAt: undefined });
+    expect(load).not.toHaveProperty("expectedDebit");
+  });
+
+  it("[OBE-165] answers a scripted debit, and none when the step says null", async () => {
+    const adapter = new FakeAdapter({ capabilities: { ticketing: FAKE_BALANCE_TICKETING } }).scriptPrice(
+      { outcome: "priced", expectedDebit: { amount: "525.80", currency: "EUR", fee: "2.35" } },
+      { outcome: "priced", expectedDebit: null },
+    );
+
+    expect(await adapter.price.send(fakeCallContext(), twoOffers(adapter))).toMatchObject({
+      expectedDebit: { amount: "525.80", currency: "EUR", fee: "2.35" },
+    });
+    const none = await adapter.price.send(fakeCallContext(), twoOffers(adapter));
+    expect(none.outcome).toBe("priced");
+    expect(none).not.toHaveProperty("expectedDebit");
   });
 });

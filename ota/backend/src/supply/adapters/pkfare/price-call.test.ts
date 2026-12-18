@@ -5,6 +5,11 @@
 // changed price), the validity of the price reference (30 minutes from the time asked, capped by a latest ticketing
 // time), the copy the call log keeps, and no PKFare code or text in any answer. The client and the targets are fakes;
 // the answers derived here from the recorded ones are named as derived; the recorded files are read, never written.
+// 2026-12-18 (OBE-165 steps 2 and 5): the expected debit of a pricing stored as a priced offer (the order amount plus
+// the merchant fee, and the fee, exact, in the wallet's currency) for both recorded answers (65.42 and 64.09 USD, each
+// with a fee of 0) and for an answer derived here with fees above 0; the refusal before sending when Velexis's account
+// has no wallet currency or the offers are in another one; and a load, which answers no debit and is not refused. The
+// target's account names its wallet currency (`walletCurrency`, USD as the recorded answers): an updated set-up.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AppError, type ErrorCode } from "@velexis/errors";
@@ -26,6 +31,7 @@ import {
 } from "./pkfare.client";
 import {
   earliestTicketingTimeOf,
+  expectedDebitOf,
   PKFARE_PRICE_REFUSED_CODES,
   PKFARE_PRICE_SOLD_OUT_CODES,
   PKFARE_PRICE_UNAVAILABLE_CODES,
@@ -91,7 +97,8 @@ const TARGET: PkfareTarget = {
   environment: "test",
   host: "http://127.0.0.1:4950",
   supplyId: "sup_0000000000000001",
-  account: { id: "sac_1", partnerId: "partner", partnerKeyCiphertext: "c2VhbGVk" },
+  // OBE-165: the wallet's currency of Velexis's account, the currency of the recorded answers.
+  account: { id: "sac_1", partnerId: "partner", partnerKeyCiphertext: "c2VhbGVk", walletCurrency: "USD" },
 };
 
 /** An answer of the client: PKFare's code and data, with the call's row and duration. */
@@ -454,6 +461,133 @@ describe("the PKFare price call: the client's failures [OBE-162 AC3]", () => {
       error: new AppError("SUPPLIER_UNAVAILABLE"),
       call: null,
     });
+  });
+});
+
+describe("the PKFare price call: the expected debit [OBE-165 AC1]", () => {
+  it.each([
+    ["success", "65.42"],
+    ["order-c", "64.09"],
+  ] as const)(
+    "[OBE-165 AC1] %s: answers the debit %s USD with a fee of 0, the order amount plus the fee, equal to the confirmed total",
+    async (scenario, debit) => {
+      const h = harness(answered("0", recordedBody("precise-pricing", scenario).data));
+
+      const answer = await h.call.send(fakeCallContext({ operation: "flights.price" }), query());
+
+      expect(answer.outcome).toBe("priced");
+      if (answer.outcome !== "priced") {
+        throw new Error("not priced");
+      }
+      expect(answer.expectedDebit).toEqual({ amount: debit, currency: "USD", fee: "0" });
+      // Computed apart from the price, it equals the confirmed offer's total (until OBE-192 adjusts a price).
+      expect(answer.pricedOffer.offers[0]?.parsed.price.grandTotal).toBe(debit);
+    },
+  );
+
+  it("[OBE-165 AC1] answers a derived answer's debit with its fees: the order amount with tktFee and platformServiceFee, plus merchantFee as the fee", async () => {
+    // Derived here from success.json: fees above 0 and different from each other (every recorded fee is 0).
+    const data = recordedBody("precise-pricing", "success").data;
+    const solution = data["solution"] as JsonObject;
+    const derived = {
+      ...data,
+      solution: { ...solution, tktFee: 1.11, platformServiceFee: 0.37, merchantFee: 2.29 },
+    };
+
+    const answer = await harness(answered("0", derived)).call.send(fakeCallContext(), query());
+
+    expect(answer).toMatchObject({
+      outcome: "priced",
+      // 13.8 + 51.62 + 1.11 (one adult) + 0.37 = 66.90 for the order, + 2.29 = 69.19.
+      expectedDebit: { amount: "69.19", currency: "USD", fee: "2.29" },
+    });
+    if (answer.outcome !== "priced") {
+      throw new Error("not priced");
+    }
+    // The offer reader keeps the fee in the offer's price, as before, while PKFare is asked about it (the owner's answer
+    // of 2026-12-18, "Ask PKFare about fee"; the choice stays open until PKFare answers).
+    expect(answer.pricedOffer.offers[0]?.parsed.price).toMatchObject({
+      grandTotal: "69.19",
+      fees: [
+        { type: "TICKETING", amount: "1.11" },
+        { type: "SUPPLIER", amount: "0.37" },
+        { type: "FORM_OF_PAYMENT", amount: "2.29" },
+      ],
+    });
+  });
+
+  it("[OBE-165 AC1] computes the debit exactly for each counted traveller type, from numbers or decimal strings", () => {
+    const solution = {
+      currency: "USD",
+      adults: 2,
+      children: 1,
+      infants: 1,
+      adtFare: "100.10",
+      adtTax: 20.2,
+      chdFare: 75,
+      chdTax: "15.05",
+      infFare: 10,
+      infTax: 0.1,
+      tktFee: "1.5",
+      platformServiceFee: 0.3,
+      merchantFee: "0.07",
+    };
+    // Adults 2 × (100.10 + 20.20 + 1.50) = 243.60; child 75 + 15.05 + 1.50 = 91.55; infant 10 + 0.10 + 1.50 = 11.60;
+    // plus 0.30: 347.05 for the order, plus 0.07: 347.12.
+    expect(expectedDebitOf(solution)).toEqual({ amount: "347.12", currency: "USD", fee: "0.07" });
+    // A type the solution does not count needs no amounts: 243.60 + 0.30 + 0.07.
+    expect(
+      expectedDebitOf({ ...solution, children: 0, infants: 0, chdFare: undefined, infTax: undefined }),
+    ).toEqual({ amount: "243.97", currency: "USD", fee: "0.07" });
+  });
+
+  it("[OBE-165] answers no debit for a solution it cannot read by the offer reader's rules", () => {
+    const solution = recordedBody("precise-pricing", "success").data["solution"] as JsonObject;
+    expect(expectedDebitOf(solution)).toEqual({ amount: "65.42", currency: "USD", fee: "0" });
+    for (const broken of [
+      undefined,
+      [],
+      { ...solution, merchantFee: undefined },
+      { ...solution, tktFee: -1 },
+      { ...solution, platformServiceFee: "1,5" },
+      { ...solution, adults: undefined },
+      { ...solution, adults: 1.5 },
+      { ...solution, adtTax: undefined },
+      { ...solution, currency: undefined },
+    ]) {
+      expect(expectedDebitOf(broken), JSON.stringify(broken)).toBeUndefined();
+    }
+  });
+
+  it("[OBE-165] refuses a stored pricing 424 SUPPLIER_NOT_CONFIGURED before sending when the account has no wallet currency or the offers are in another", async () => {
+    for (const walletCurrency of [null, "EUR"]) {
+      const target = { ...TARGET, account: { ...TARGET.account, walletCurrency } };
+      const h = harness(answered("0", recordedBody("precise-pricing", "success").data), { ok: true, target });
+
+      const answer = await h.call.send(fakeCallContext(), query());
+
+      expect(answer, String(walletCurrency)).toEqual({
+        outcome: "unavailable",
+        error: new AppError("SUPPLIER_NOT_CONFIGURED"),
+        call: null,
+      });
+      expect(h.targets.target).toHaveBeenCalledOnce();
+      expect(h.client.call).not.toHaveBeenCalled();
+      if (answer.outcome !== "priced") {
+        expectNoPkfareText(answer.error);
+      }
+    }
+  });
+
+  it("[OBE-165] answers no debit for a load (no time asked), and does not refuse it without a wallet currency", async () => {
+    const target = { ...TARGET, account: { ...TARGET.account, walletCurrency: null } };
+    const h = harness(answered("0", recordedBody("precise-pricing", "success").data), { ok: true, target });
+
+    const answer = await h.call.send(fakeCallContext(), query({ askedAt: undefined }));
+
+    expect(answer.outcome).toBe("priced");
+    expect(answer).not.toHaveProperty("expectedDebit");
+    expect(h.client.call).toHaveBeenCalledOnce();
   });
 });
 

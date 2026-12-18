@@ -56,6 +56,8 @@ const PKFARE_REQUESTS_ID = "0013_allow_pkfare_supplier_requests";
 const OFFER_CONTENT_TYPES_ID = "0014_allow_offer_content_types";
 /** OBE-162's file after that: the price reference columns of the priced offers, which does not touch bookings either. */
 const PRICE_REFERENCE_ID = "0015_add_priced_offer_reference_columns";
+/** OBE-165's file after that: the expected debit of the priced offers, which does not touch bookings either. */
+const EXPECTED_DEBIT_ID = "0016_add_priced_offer_expected_debit";
 const CONSTRAINT = "bookings_supplier_fence_ck";
 /** SQLSTATE check_violation. */
 const CHECK_VIOLATION = "23514";
@@ -256,22 +258,23 @@ describe("tenant migration 0010 on PostgreSQL (OBE-145)", () => {
     const result = await provision(schema);
 
     expect(result.created).toBe(true);
-    // The release's folder also holds 0011 (OBE-168), 0012 (OBE-149), 0013 (OBE-159), 0014 (OBE-153) and 0015
-    // (OBE-162), which follow 0010 and do not touch bookings.
-    expect(result.applied.slice(-6).map((file) => [file.id, file.phase, file.status])).toEqual([
+    // The release's folder also holds 0011 (OBE-168), 0012 (OBE-149), 0013 (OBE-159), 0014 (OBE-153), 0015 (OBE-162)
+    // and 0016 (OBE-165), which follow 0010 and do not touch bookings.
+    expect(result.applied.slice(-7).map((file) => [file.id, file.phase, file.status])).toEqual([
       [MIGRATION_ID, "expand", "applied"],
       [NEXT_ID, "expand", "applied"],
       [SUPPLY_ID_COLUMN_ID, "expand", "applied"],
       [PKFARE_REQUESTS_ID, "expand", "applied"],
       [OFFER_CONTENT_TYPES_ID, "expand", "applied"],
       [PRICE_REFERENCE_ID, "expand", "applied"],
+      [EXPECTED_DEBIT_ID, "expand", "applied"],
     ]);
-    expect(result.applied.at(-6)?.checksum).toBe(
+    expect(result.applied.at(-7)?.checksum).toBe(
       createHash("sha256")
         .update(await readFile(join(TENANT_MIGRATIONS_DIR, MIGRATION_FILE)))
         .digest("hex"),
     );
-    expect((await ledgerIds(schema)).slice(-7)).toEqual([
+    expect((await ledgerIds(schema)).slice(-8)).toEqual([
       PREVIOUS_VERSION,
       MIGRATION_ID,
       NEXT_ID,
@@ -279,6 +282,7 @@ describe("tenant migration 0010 on PostgreSQL (OBE-145)", () => {
       PKFARE_REQUESTS_ID,
       OFFER_CONTENT_TYPES_ID,
       PRICE_REFERENCE_ID,
+      EXPECTED_DEBIT_ID,
     ]);
 
     const check = await fence(schema);
@@ -332,6 +336,7 @@ describe("tenant migration 0010 on PostgreSQL (OBE-145)", () => {
         PKFARE_REQUESTS_ID,
         OFFER_CONTENT_TYPES_ID,
         PRICE_REFERENCE_ID,
+        EXPECTED_DEBIT_ID,
       ]);
       // The validation read the rows and rewrote none: the file node and every row's xmin are kept.
       expect(await fileNode(schema)).toBe(nodeBefore);

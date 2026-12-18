@@ -79,6 +79,11 @@ export interface PkfareTarget {
     readonly id: string;
     readonly partnerId: string;
     readonly partnerKeyCiphertext: string | null;
+    /**
+     * The wallet's currency (PBE-079's non-secret column, read through OBE-146), or `null` until a verification read
+     * a balance: the price call prices only in it (OBE-165, price-call.ts).
+     */
+    readonly walletCurrency: string | null;
   };
 }
 
