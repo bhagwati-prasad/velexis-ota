@@ -383,13 +383,13 @@ wording. 2026-12-17: accepted with the owner's go for wave 88.
 
 2026-12-18 (the wave-88 records): the facts file gained two rows, both `stated` from PKFare's pages: PKF-133,
 PrecisePricing V12's request members (the nine of each segment, the counts, `solutionId`, and the options `cabin`,
-`solutionKey`, `brandFare`, `multiTags` and `returnMultiTagPrice`) and its Error Code List, which OBE-161 stores as an
-offer's complete price reference and OBE-162 sends; and PKF-134, PreciseBooking V8's required passenger members (date of
-birth, names, nationality, traveller type, sex M or F), the document's condition (blank when PrecisePricing answers
-`bookingWithoutCard` 1; an expiry six months after the last flight), B062, B064, B065 and a contact with no required
-member, which OBE-163 answers in the checkout's form. The observed part, `bookingWithoutCard` 1 in both recorded
-PrecisePricing answers, is a dated sentence of PKF-114, whose fixtures the manifest already lists for it, since a new
-row citing them would need a manifest change, which is never made.
+`solutionKey`, `brandFare`, `multiTags` and `returnMultiTagPrice`) and its Error Code List: OBE-161 stores the members
+that name an offer as its complete price reference, from which OBE-162 builds the request; and PKF-134, PreciseBooking
+V8's required passenger members (date of birth, names, nationality, traveller type, sex M or F), the document's
+condition (blank when PrecisePricing answers `bookingWithoutCard` 1; an expiry six months after the last flight), B062,
+B064, B065 and a contact with no required member, which OBE-163 answers in the checkout's form. The observed part,
+`bookingWithoutCard` 1 in both recorded PrecisePricing answers, is a dated sentence of PKF-114, whose fixtures the
+manifest already lists for it, since a new row citing them would need a manifest change, which is never made.
 
 | What to try | Command | What should happen |
 |---|---|---|
