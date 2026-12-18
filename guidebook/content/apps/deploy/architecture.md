@@ -29,7 +29,7 @@ components
 | Folder / file | Job |
 |---|---|
 | `repo:deploy/scripts/provision-vm.sh` | Idempotent provisioning in steps (`packages node harden users postgres redis caddy keys database envfiles scripts caddyconf summary`; `ssh` and `egress` by name). Generates secrets once into `/etc/velexis/.provision-secrets`, never overwrites a key or env file, records steps in `/var/lib/velexis/provision/steps/`, re-baselines AIDE once. Lockout guard for SSH changes |
-| `repo:deploy/scripts/apt-signing-key.sh` | Not installed as a command (FIX-W89-REDIS-KEY, 2026-12-18): `apt-signing-key.sh <https-url> <fingerprint> <keyring>` downloads a vendor's apt signing key over HTTPS into a private temporary folder, reads it in a throwaway GnuPG home (nothing is imported into root's keyrings) and only when the file holds exactly one primary key with that fingerprint (40 hexadecimal digits in capitals) writes it, dearmored, to the keyring that the apt source's `signed-by=` names (`install -m 0644`); anything else stops it with exit 1 and a message naming the expected and the found fingerprints, the keyring left as it was. `provision-vm.sh`'s step `packages`, the `dev-setup` job of `repo:.github/workflows/ci.yml` and box B2 of `repo:deploy/demo-deployment.html` take Redis's key through it (Security) |
+| `repo:deploy/scripts/apt-signing-key.sh` | Not installed as a command (FIX-W89-REDIS-KEY, 2026-12-18): `apt-signing-key.sh <https-url> <fingerprint> <keyring>` downloads a vendor's apt signing key over HTTPS into a private temporary folder, reads it in a throwaway GnuPG home (nothing is imported into root's keyrings) and only when the file holds exactly one primary key with that fingerprint (40 hexadecimal digits in capitals) writes it, dearmored, to the keyring that the apt source's `signed-by=` names (`install -m 0644`); anything else (another key, more than one primary key or none, a failed download, a malformed argument) stops it with exit 1 and the keyring left as it was, a refused key with a message naming the expected and the found fingerprints. `provision-vm.sh`'s step `packages`, the `dev-setup` job of `repo:.github/workflows/ci.yml` and box B2 of `repo:deploy/demo-deployment.html` take Redis's key through it (Security) |
 | `repo:deploy/scripts/check-vm.sh` | Read-only verifier, one `PASS`/`FAIL` per item, groups `system services audit firewall ssh database redis caddy users files envfiles`; prints no value |
 | `repo:deploy/scripts/deploy.sh` | [[velexis-deploy]]: verify, snapshot, stage, migrate, report, switch, restart, [[automatic-rollback]], activate Caddy, prune |
 | `repo:deploy/scripts/pack-release.sh` | Builds the [[release-folder]] in CI with `RELEASE.json`, [[sha256sums]] and `caddy/bin/caddy` |
@@ -235,9 +235,10 @@ aide-baseline-states
 - **PCI**: the whole VM is the [[cardholder-data-environment]]; the [[pci-evidence-pack]]
   (`repo:ota/docs/pci/README.md`) maps controls to this folder. Live [[airline-card]] payments stay off
   (`AIRLINE_CARD_ENABLED=false`) until `repo:ota/docs/runbooks/airline-card-go-live.md` is signed off.
-- **Vendor packages** (ADR-0007): the step `packages` of `provision-vm.sh` installs Node.js (NodeSource), PostgreSQL
-  (PGDG), Redis (packages.redis.io, pinned to 7.4) and Caddy from their apt repositories, each source naming its own
-  keyring in `/etc/apt/keyrings/` with `signed-by=`. Redis replaced the key that signs packages.redis.io on 2026-12-16
+- **Vendor packages** (ADR-0007): the step `packages` of `provision-vm.sh` adds the apt repositories of Node.js
+  (NodeSource), PostgreSQL (PGDG), Redis (packages.redis.io, pinned to 7.4) and Caddy (pinned to 2.8), each source
+  naming its own keyring in `/etc/apt/keyrings/` with `signed-by=`, and the steps `node`, `postgres`, `redis` and
+  `caddy` install the packages from them. Redis replaced the key that signs packages.redis.io on 2026-12-16
   and revoked the old one (fingerprint `54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C`, downloaded from
   `https://packages.redis.io/gpg`, an address that now answers `403` and so failed CI's Local development setup job on
   2026-12-18). Since FIX-W89-REDIS-KEY (2026-12-18; the owner's go for wave 89, which was also the owner's yes under

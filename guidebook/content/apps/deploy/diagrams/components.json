@@ -14,7 +14,7 @@
       "label": "scripts/*.sh",
       "group": "repo",
       "kind": "lib",
-      "detail": "deploy, backup, restore, alert, run-as, healthcheck, ship-logs, log-review, egress, provision-vm, check-vm, pack-release, dev-setup."
+      "detail": "deploy, backup, restore, alert, run-as, healthcheck, ship-logs, log-review, egress, provision-vm, check-vm, pack-release, dev-setup, apt-signing-key (since FIX-W89-REDIS-KEY: a vendor's apt signing key only with its fingerprint)."
     },
     {
       "id": "units",
