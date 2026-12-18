@@ -200,7 +200,10 @@ tenant whose PKFare source sells: PKFare's global switch is off by default (plat
 writes a PKFare account, so a local account must hold the fake's two constants to be answered. Since OBE-162
 (2026-12-18) a PKFare offer is priced with PrecisePricing at `/json/precisePricing_V12` (before, its price answered
 `503 SUPPLIER_UNAVAILABLE`), and until OBE-169 a checkout on it cannot complete: PKFare's Create order refuses every
-order with `422 UNPROCESSABLE` `offer_not_bookable` before anything is sent. With `E2E_WITH_OTA=1` the end-to-end
+order with `422 UNPROCESSABLE` `offer_not_bookable` before anything is sent. Since OBE-165 (2026-12-18) that price is
+sent only when the account also names the offers' currency as its wallet currency (`wallet_currency`, `USD` for the
+fake's recorded answers), else it answers `424 SUPPLIER_NOT_CONFIGURED` with nothing sent, and the priced offer stores
+PKFare's expected debit, which no answer returns. With `E2E_WITH_OTA=1` the end-to-end
 stack starts its own fake on 4950, so stop yours before a run. The [[pkfare-recorder]] `pnpm pkfare:record` (X-056)
 records fixtures from PKFare's sandbox with your own sandbox credentials; running the stack never needs it.
 

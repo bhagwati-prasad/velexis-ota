@@ -223,7 +223,9 @@ sent, nothing is sent, and who records after PKFare answers stays open). A reque
 reads nothing else of the body, so a recorded answer comes back whatever was asked. In daily work start it for PKFare
 work only: since OBE-160 (2026-12-16) the OTA API searches PKFare through the engine, and since OBE-162 (2026-12-18)
 prices its offers with PrecisePricing (`/json/precisePricing_V12`), but only for a tenant whose PKFare source sells;
-PKFare's global switch is off by default (platform migration `0005`), and no seed writes a PKFare account.
+PKFare's global switch is off by default (platform migration `0005`), and no seed writes a PKFare account. Since
+OBE-165 (2026-12-18) flights.price sends PrecisePricing only when that account's wallet currency is the offers'
+(`USD` for every recorded answer), and otherwise answers `424 SUPPLIER_NOT_CONFIGURED` with nothing sent.
 
 **In a test: `@velexis/testing/pkfare` (OBE-160).** A test of another package starts the fake through
 `@velexis/testing/pkfare`, as `@velexis/testing/amadeus` starts the Amadeus stub: `startPkfareFake()` listens on a free
@@ -236,8 +238,11 @@ written under `fixtures/`, and the test names them as derived. `@velexis/pkfare-
 names the fake's package (`[X-058 AC4]` of `cli.test.ts`). The OTA backend's PKFare search is proven this way
 (`repo:ota/backend/test/integration/supply/pkfare-search.int.test.ts`), since OBE-162 its price
 (`repo:ota/backend/test/integration/supply/pkfare-pricing.int.test.ts`) and since OBE-163 a checkout's requirements on a
-PKFare priced offer (`repo:ota/backend/test/integration/supply/pkfare-checkout-requirements.int.test.ts`), and the
-module's own test is `repo:packages/testing/test/integration/pkfare.int.test.ts`. Proposed (lead), made after the
+PKFare priced offer (`repo:ota/backend/test/integration/supply/pkfare-checkout-requirements.int.test.ts`), since
+OBE-165 the expected debit a PKFare priced offer stores
+(`repo:ota/backend/test/integration/supply/pkfare-expected-debit.int.test.ts`, with an answer derived from the recorded
+`precise-pricing/success.json` with fees under the scenario `derived-fees`, named as derived), and the module's own
+test is `repo:packages/testing/test/integration/pkfare.int.test.ts`. Proposed (lead), made after the
 owner's go for wave 87 and named in the wave's report, where the owner may change it: the names of the module's exports,
 `withAddedFixtures` and its checks, and the re-exports beside those OBE-160's block lists. 2026-12-17: accepted with the
 owner's go for wave 88.
@@ -376,7 +381,8 @@ what its sandbox showed and its pages do not explain (rows PKF-126 to PKF-132, P
 ContentSource tags, `fareType`, `category`, `platingCarrier` and OrderDetail's `permitVoid` that no row records, and the
 booking code of 14.4), and answer nothing; whether and by whom they, and Q37, are sent to PKFare stays open (2026-12-17:
 the owner's answer "Draft it, I will send it": the lead drafted one plain message to PKFare and the owner sends it from
-their own account; until the owner says it is sent, nothing is sent, and who records after PKFare answers stays open).
+their own account; until the owner says it is sent, nothing is sent, and who records after PKFare answers stays open;
+2026-12-18: the draft also holds Q53, below).
 Both changes are Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner
 may change it: the paragraph in place of a row and its place, and the fourteen questions, their numbers, groups and
 wording. 2026-12-17: accepted with the owner's go for wave 88.
@@ -390,6 +396,20 @@ condition (blank when PrecisePricing answers `bookingWithoutCard` 1; an expiry s
 B064, B065 and a contact with no required member, which OBE-163 answers in the checkout's form. The observed part,
 `bookingWithoutCard` 1 in both recorded PrecisePricing answers, is a dated sentence of PKF-114, whose fixtures the
 manifest already lists for it, since a new row citing them would need a manifest change, which is never made.
+
+2026-12-18 (the wave-89 records): section 13 gained Q53, in "Wallet and key" after Q51 and beside Q25 (the wallet's
+debit), after the owner's answer of that day to the lead's question on PKFare's merchant fee, "Ask PKFare about fee". It
+asks whether a prepaid buyer's PrecisePricing V12 answer can carry a `merchantFee` other than 0, whether Ticketing's
+`orderAmount` then includes it or it comes as `transactionExpense`, whether it is debited from the wallet, and whether
+`orderAmount` includes `tktFee` and `platformServiceFee`; the recorded fees are all 0, so the set cannot show it. Like
+Q38 to Q52 it is no `assumed` row's question: it asks what the pages leave open about PKF-056 and PKF-057, answers
+nothing and changes no row; row PKF-056 and the section's opening gained a dated sentence naming it. The lead's draft of
+the message to PKFare on the wallet (B207), AncillaryPricing (B069) and the open questions also holds Q53, so it covers
+Q12 to Q14, Q37 and Q39 to Q53. The owner sends it; until the owner says it is sent, nothing is sent, and who records
+after PKFare answers stays open. OBE-165 built option (A) meanwhile (the merchant fee stays in a PKFare offer's price,
+as the offer reader puts it); the choice of (A) or (B) waits for PKFare's answer. The question's wording, its group and
+its number are Proposed (lead), made after the owner's go for wave 89 and named in the wave's report, where the owner
+may change it.
 
 | What to try | Command | What should happen |
 |---|---|---|

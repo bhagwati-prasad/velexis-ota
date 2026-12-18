@@ -56,6 +56,7 @@ flow-local-setup
 | Caddyfile end to end | `bash deploy/caddy/test/caddy-smoke.sh` | the Caddy build in `/tmp/caddy-build`, Node 24 |
 | Release folder | `RELEASE_SHA=$(git rev-parse HEAD) bash deploy/scripts/pack-release.sh /tmp/release` | a built workspace |
 | Shell lint | `shellcheck -S style deploy/scripts/*.sh deploy/scripts/test/*.sh deploy/systemd/test/*.sh deploy/caddy/test/*.sh deploy/caddy/build/*.sh` | shellcheck |
+| Apt signing key (`apt-signing-key.sh`, FIX-W89-REDIS-KEY) | `node --test tools/ci/apt-signing-key.test.mjs` (no root, no network: a stand-in `curl` serves two committed public keys) | Node 24, `gpg` (the test fails, rather than skips, without it) |
 
 ```warning
 `sudo bash deploy/scripts/test/check-vm.test.sh` and `deploy/systemd/test/units-smoke.sh` need root, systemd as PID 1,
@@ -86,7 +87,7 @@ should happen.
 | `sudo velexis-logreview --status` / `--summary` (`repo:deploy/scripts/log-review.sh`) | Each review check's state; a summary now | `--summary` | one `security log review <date>` e-mail |
 | `sudo velexis-egress refresh` / `validate <file>` (`repo:deploy/scripts/egress.sh`) | Load/refresh the nftables table; validate a list | `validate /etc/velexis/egress/allowed-hosts.conf` | exit 0, no output |
 | `sudo bash …/check-vm.sh [--only g1,g2] [--templates dir]` (`repo:deploy/scripts/check-vm.sh`) | Read-only `PASS`/`FAIL` per hardening item, groups `system services audit firewall ssh database redis caddy users files envfiles` | `--only envfiles` | all `PASS`, exit 0; never a value |
-| `sudo bash …/provision-vm.sh [--steps …]` (`repo:deploy/scripts/provision-vm.sh`) | Idempotent provisioning; steps `packages node harden users postgres redis caddy keys database envfiles scripts caddyconf summary`, plus `ssh`, `egress` by name | `--steps envfiles` on a provisioned VM | lists missing env variables; never rewrites an env file or key |
+| `sudo bash …/provision-vm.sh [--steps …]` (`repo:deploy/scripts/provision-vm.sh`) | Idempotent provisioning; steps `packages node harden users postgres redis caddy keys database envfiles scripts caddyconf summary`, plus `ssh`, `egress` by name. Since FIX-W89-REDIS-KEY (2026-12-18) the step `packages` takes Redis's apt signing key from `https://packages.redis.io/keys/deb` through `apt-signing-key.sh`, only when its fingerprint is `7D18B3118601AE8E7164060C1DAFBC586C45B649`, else the run stops there naming both fingerprints | `--steps envfiles` on a provisioned VM | lists missing env variables; never rewrites an env file or key |
 
 ### Timers (all `velexis-*.timer`, root-owned services)
 
@@ -347,4 +348,6 @@ flow-ci-pull-request
 | "Operation not permitted" to Stripe/Amadeus/SMTP/bucket | `journalctl -k -g VELEXIS-EGRESS-DENY --since -1h` | allow-list PR + `--steps egress`; emergency opening for an outage |
 | Backup alert | `journalctl -u velexis-backup -n 50` | fix credentials/space; `systemctl start velexis-backup` |
 | No admin SSH login works | backup key or TOTP scratch code; provider console | `repo:docs/mvp/runbooks/ssh-access.md` §4–§5 |
+| `apt-signing-key.sh: refused the key of https://packages.redis.io/keys/deb` or `could not download …` (provision-vm.sh's step `packages`, the `dev-setup` job, box B2) | the message names the expected and the found fingerprints; the keyring was not changed | Stop and do not install Redis from that source (box B2 says the same); the expected fingerprint is the one Redis's APT page names. A failed download is a network question: on the VM packages.redis.io is on the outbound allow-list |
+| `apt-get update` refuses Redis's repository with `NO_PUBKEY 1DAFBC586C45B649` | the machine installed Redis from packages.redis.io before 2026-12-16 and holds the revoked key (`54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C`) | Redis's APT page says how to find and remove every file that holds the old key (the loop is quoted in `repo:docs/mvp/local-development.md` §1), then to proceed with the installation, which that runbook reads, for a development machine, as the install step of the `dev-setup` job (box B2 of the demo page). On a VM the step `packages` stops at its first `apt-get update`, before it writes the new key, and what such a VM must do beyond Redis's page is not settled yet (`repo:docs/mvp/deployment-single-vm.md`, Redis) |
 | `dev-setup.sh` summary shows `FAILED` and ends `ERROR: a check failed (see FAILED above)` | the row names the role, or `password required FAILED` for Redis | another PostgreSQL on 5432, or a role password changed by hand: re-run the script (it resets the four role passwords); Redis with another password shows `other` and needs `REDIS_URL` in `.env.local` |

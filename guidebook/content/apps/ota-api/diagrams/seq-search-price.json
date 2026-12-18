@@ -112,7 +112,7 @@
     {
       "from": "api",
       "to": "pkf",
-      "label": "since OBE-162, for a PKFare offer: PrecisePricing V12 (/json/precisePricing_V12, the recorded set) built from the stored complete price reference alone, sent once through the PKFare client within its 20 s; two PKFare offers together: 422 OFFER_COMBINATION_INVALID, not_combinable, before any call; no PKFare source that sells: 424",
+      "label": "since OBE-162, for a PKFare offer: PrecisePricing V12 (/json/precisePricing_V12, the recorded set) built from the stored complete price reference alone, sent once through the PKFare client within its 20 s; two PKFare offers together: 422 OFFER_COMBINATION_INVALID, not_combinable, before any call; no PKFare source that sells, or, since OBE-165, an account without the offers' currency as its wallet currency: 424, nothing sent",
       "kind": "call"
     },
     {
@@ -124,7 +124,7 @@
     {
       "from": "api",
       "to": "pg",
-      "label": "priced_offers (price_changed, selling_total = net + markup + fees, expires_at = min(now + offer_ttl_minutes, lastTicketingDate); since OBE-162 the pricing snapshot in version 2 for every new priced offer, and for a PKFare one supplier_valid_until = 30 min from before the call, never after its latestTktTime, with consumed_at empty: the reference is used once, by OBE-169's order)",
+      "label": "priced_offers (price_changed, selling_total = net + markup + fees, expires_at = min(now + offer_ttl_minutes, lastTicketingDate); since OBE-162 the pricing snapshot in version 2 for every new priced offer, and for a PKFare one supplier_valid_until = 30 min from before the call, never after its latestTktTime, with consumed_at empty: the reference is used once, by OBE-169's order; since OBE-165 a PKFare one also stores its expected debit, that currency and PKFare's fee, which no answer returns)",
       "kind": "call"
     },
     {
