@@ -2,7 +2,7 @@
   "id": "er-shopping-booking",
   "type": "er",
   "title": "Tenant schema: search → checkout → booking → money",
-  "caption": "The core of every tenant_<key> schema (ota/backend/migrations/tenant/0001_baseline.sql + 0002-0005, 0007, 0009, the CHECK bookings_supplier_fence_ck of 0010, booking_supplier_orders of 0011 and supplier_requests.supply_id of 0012). Searches and offers are purged when they expire unless a checkout still references a priced offer (RESTRICT); bookings, payments, refunds and events are kept. Only key columns are shown.",
+  "caption": "The core of every tenant_<key> schema (ota/backend/migrations/tenant/0001_baseline.sql + 0002-0005, 0007, 0009, the CHECK bookings_supplier_fence_ck of 0010, booking_supplier_orders of 0011, supplier_requests.supply_id of 0012 and priced_offers.supplier_valid_until and consumed_at of 0015). Searches and offers are purged when they expire unless a checkout still references a priced offer (RESTRICT); bookings, payments, refunds and events are kept. Only key columns are shown.",
   "entities": [
     {
       "id": "flight_searches",
@@ -75,7 +75,8 @@
         { "name": "offer_id", "type": "text", "key": "fk" },
         { "name": "parent_priced_offer_id", "type": "text", "key": "fk" },
         { "name": "supplier / supply_id", "type": "text (0007)" },
-        { "name": "response", "type": "jsonb (Flight Offers Price)" },
+        { "name": "response", "type": "jsonb (Flight Offers Price; since OBE-162 PKFare's { solution })" },
+        { "name": "supplier_valid_until / consumed_at", "type": "timestamptz (0015)" },
         { "name": "price_changed", "type": "bool" },
         { "name": "net_total / markup_amount / fee_amount", "type": "numeric" },
         { "name": "selling_total", "type": "numeric(12,2)" },

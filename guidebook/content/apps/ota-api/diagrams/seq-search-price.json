@@ -2,7 +2,7 @@
   "id": "seq-search-price",
   "type": "sequence",
   "title": "Search, list, upsell and price",
-  "caption": "flights.search → flights.listResults → flights.getOffer → flights.upsell → flights.price (ota/docs/flows/search-and-price.md, src/shopping). Since OBE-115 the search, since OBE-120 the price and since OBE-121 the upsell go through the ingestion engine (src/supply/engine) to the Amadeus adapter, and since OBE-160 the search also to PKFare's adapter for a tenant whose PKFare source sells (PKFare's global switch is off by default; a PKFare offer's price answers 503 until OBE-162); a source that does not declare upsell as a capability is not called and its upsell has no alternatives (`no_upsell`). Selling prices come from the pricing engine; customer scope never sees net amounts.",
+  "caption": "flights.search → flights.listResults → flights.getOffer → flights.upsell → flights.price (ota/docs/flows/search-and-price.md, src/shopping). Since OBE-115 the search, since OBE-120 the price and since OBE-121 the upsell go through the ingestion engine (src/supply/engine) to the Amadeus adapter, and since OBE-160 the search, and since OBE-162 the price of a PKFare offer (PrecisePricing), also to PKFare's adapter for a tenant whose PKFare source sells (PKFare's global switch is off by default; until OBE-162 a PKFare offer's price answered 503); a source that does not declare upsell as a capability is not called and its upsell has no alternatives (`no_upsell`). Selling prices come from the pricing engine; customer scope never sees net amounts.",
   "actors": [
     { "id": "c", "label": "Storefront / SDK", "kind": "user" },
     { "id": "api", "label": "OTA API (shopping)", "kind": "api" },
@@ -45,7 +45,7 @@
     {
       "from": "pkf",
       "to": "api",
-      "label": "solutions → neutral offers (solutionId kept as the reference, conditions unknown, content type OTHER; an unreadable one dropped and counted); B009, S001, B024, B034, B035, B046, B013, B059 or B060: failed (503), any other code: failed (502); past the deadline: timed_out; no solution: empty",
+      "label": "solutions → neutral offers (since OBE-161 the complete price reference, solutionId whole among the members by which PrecisePricing names the offer; the content type GDS or NDC from the one ContentSource tag, else OTHER, never LCC; the included bags for reference only; conditions unknown; an unreadable one dropped and counted); B009, S001, B024, B034, B035, B046, B013, B059 or B060: failed (503), any other code: failed (502); past the deadline: timed_out; no solution: empty",
       "kind": "return"
     },
     {
@@ -57,7 +57,7 @@
     {
       "from": "api",
       "to": "pg",
-      "label": "supplier_requests rows (one per call; since OBE-160 also PKFare's, provider pkfare); markup_rules + fee_rules → flight_searches (completed) + one flight_search_sources row per source + flight_offers (supplier, net, markup, selling; a PKFare offer's reference in supplier_offer_ref, an Amadeus offer's in amadeus_offer_id)",
+      "label": "supplier_requests rows (one per call; since OBE-160 also PKFare's, provider pkfare); markup_rules + fee_rules → flight_searches (completed) + one flight_search_sources row per source + flight_offers (supplier, net, markup, selling; a PKFare offer's complete price reference in supplier_offer_ref, an Amadeus offer's id in amadeus_offer_id)",
       "kind": "call"
     },
     {
@@ -106,13 +106,25 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "Flight Offers Price through the engine's Price action, to the source the offers' rows name (offers of two sources: 422 OFFER_COMBINATION_INVALID, different_source, before any call); since OBE-191 a carrier that a Velexis rule blocks: 409 SOLD_OUT, nothing stored; since OBE-160 a PKFare offer: 503 SUPPLIER_UNAVAILABLE, nothing sent, until OBE-162",
+      "label": "Flight Offers Price through the engine's Price action, to the source the offers' rows name (offers of two sources: 422 OFFER_COMBINATION_INVALID, different_source, before any call); since OBE-191 a carrier that a Velexis rule blocks: 409 SOLD_OUT, nothing stored; a PKFare offer goes to PKFare instead (below; until OBE-162 it answered 503 SUPPLIER_UNAVAILABLE, nothing sent)",
       "kind": "call"
     },
     {
       "from": "api",
+      "to": "pkf",
+      "label": "since OBE-162, for a PKFare offer: PrecisePricing V12 (/json/precisePricing_V12, the recorded set) built from the stored complete price reference alone, sent once through the PKFare client within its 20 s; two PKFare offers together: 422 OFFER_COMBINATION_INVALID, not_combinable, before any call; no PKFare source that sells: 424",
+      "kind": "call"
+    },
+    {
+      "from": "pkf",
+      "to": "api",
+      "label": "code 0 with a solution that confirms the offer (same segments, journeys, traveller counts and currency): priced, with the answer's allow-list copy { solution } and, since OBE-163, the booking requirements (date of birth, gender and identity document of every traveller); B016, B019, B020, B021, B026: 409 SOLD_OUT; B002, B003, P001, P002, P004, P005, P009, B015, B018, B039, B068 or an unconfirmed success: 502; S001, B013, B024, B035, B046, B121, any other code or none: 503; the client's time-out: 504; no PKFare code or text reaches the answer",
+      "kind": "return"
+    },
+    {
+      "from": "api",
       "to": "pg",
-      "label": "priced_offers (price_changed, selling_total = net + markup + fees, expires_at = min(now + offer_ttl_minutes, lastTicketingDate))",
+      "label": "priced_offers (price_changed, selling_total = net + markup + fees, expires_at = min(now + offer_ttl_minutes, lastTicketingDate); since OBE-162 the pricing snapshot in version 2 for every new priced offer, and for a PKFare one supplier_valid_until = 30 min from before the call, never after its latestTktTime, with consumed_at empty: the reference is used once, by OBE-169's order)",
       "kind": "call"
     },
     {

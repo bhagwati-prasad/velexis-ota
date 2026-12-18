@@ -210,16 +210,19 @@ The [[pkfare-fake]] (`repo:tools/pkfare-stub/README.md`, X-058, merged on 2026-1
 Shopping, PrecisePricing, Penalty and AncillaryPricing from the fixture set of the next section, on `127.0.0.1` only:
 for tests, which start it in-process (`createPkfareFake`), and, with `E2E_WITH_OTA=1`, for the end-to-end stack, which
 starts its build on port 4950, takes its own 404 on `/health/ready` as ready and points `PKFARE_BASE_URL_TEST` and
-`_LIVE` of every process at it. It never invents a PKFare answer. It serves each file at the path the file recorded
-(the recorder's defaults of 2026-12-15, the manifest's `versionSet`) and holds no path or version table of its own.
-Which version set Velexis builds on was ADR-0030 question 21, (46a): 2026-12-16, the owner answered it with the go for
-wave 87, "build on the recorded set", so the fake's set is that set and nothing is recorded again (whether PKFare is
-asked Q37 in parallel, and by whom, stays open; the manifest's own sentence that calls (46a) open predates the answer,
-and the next recording rewrites it). A request must carry, in its body, the legacy `authentication` object
-(`partnerId` and `sign`) of the package's synthetic partner id and key (`FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY`, no
-PKFare values; give them to the client under test as its account's partner id and key); the fake reads nothing else of
-the body, so a recorded answer comes back whatever was asked. In daily work start it for PKFare work only: since
-OBE-160 (2026-12-16) the OTA API searches PKFare through the engine, but only for a tenant whose PKFare source sells;
+`_LIVE` of every process at it. It never invents a PKFare answer. It serves each file at the path the file recorded (the
+recorder's defaults of 2026-12-15, the manifest's `versionSet`) and holds no path or version table of its own. Which
+version set Velexis builds on was ADR-0030 question 21, (46a): 2026-12-16, the owner answered it with the go for wave
+87, "build on the recorded set", so the fake's set is that set and nothing is recorded again (whether PKFare is asked
+Q37 in parallel, and by whom, stays open; the manifest's own sentence that calls (46a) open predates the answer, and the
+next recording rewrites it; 2026-12-17: the owner's answer "Draft it, I will send it": the lead drafted one plain
+message to PKFare, Q37 among its questions, and the owner sends it from their own account; until the owner says it is
+sent, nothing is sent, and who records after PKFare answers stays open). A request must carry, in its body, the legacy
+`authentication` object (`partnerId` and `sign`) of the package's synthetic partner id and key (`FAKE_PARTNER_ID` and
+`FAKE_PARTNER_KEY`, no PKFare values; give them to the client under test as its account's partner id and key); the fake
+reads nothing else of the body, so a recorded answer comes back whatever was asked. In daily work start it for PKFare
+work only: since OBE-160 (2026-12-16) the OTA API searches PKFare through the engine, and since OBE-162 (2026-12-18)
+prices its offers with PrecisePricing (`/json/precisePricing_V12`), but only for a tenant whose PKFare source sells;
 PKFare's global switch is off by default (platform migration `0005`), and no seed writes a PKFare account.
 
 **In a test: `@velexis/testing/pkfare` (OBE-160).** A test of another package starts the fake through
@@ -231,10 +234,13 @@ recorded set, each under a scenario of its own on its operation's recorded path,
 written under `fixtures/`, and the test names them as derived. `@velexis/pkfare-stub` is a devDependency of
 `@velexis/testing` (with a project reference), so a package that uses the module does not list the fake, and no app
 names the fake's package (`[X-058 AC4]` of `cli.test.ts`). The OTA backend's PKFare search is proven this way
-(`repo:ota/backend/test/integration/supply/pkfare-search.int.test.ts`), and the module's own test is
-`repo:packages/testing/test/integration/pkfare.int.test.ts`. Proposed (lead), made after the owner's go for wave 87 and
-named in the wave's report, where the owner may change it: the names of the module's exports, `withAddedFixtures` and
-its checks, and the re-exports beside those OBE-160's block lists.
+(`repo:ota/backend/test/integration/supply/pkfare-search.int.test.ts`), since OBE-162 its price
+(`repo:ota/backend/test/integration/supply/pkfare-pricing.int.test.ts`) and since OBE-163 a checkout's requirements on a
+PKFare priced offer (`repo:ota/backend/test/integration/supply/pkfare-checkout-requirements.int.test.ts`), and the
+module's own test is `repo:packages/testing/test/integration/pkfare.int.test.ts`. Proposed (lead), made after the
+owner's go for wave 87 and named in the wave's report, where the owner may change it: the names of the module's exports,
+`withAddedFixtures` and its checks, and the re-exports beside those OBE-160's block lists. 2026-12-17: accepted with the
+owner's go for wave 88.
 
 | Path (POST only) | Default answer | A test may pick instead |
 |---|---|---|
@@ -247,9 +253,11 @@ its checks, and the re-exports beside those OBE-160's block lists.
 
 **What it builds without (R1).** PKFare's sandbox refused every AncillaryPricing call with B069 on 2026-12-15, and the
 manifest lists the entry "AncillaryPricing" as missing, so no answer with extras exists: no test of the fake prices a
-bag or a seat, and OBE-180's readers wait for a later recording, after PKFare enables the API (who asks PKFare and
-who records afterwards is open). R1 is the lead's reading of X-058, Proposed (lead), kept by the owner's go for wave
-86. 2026-12-16: accepted with the owner's go for wave 87, as one of the proposals the wave-86 report named ("R1
+bag or a seat, and OBE-180's readers wait for a later recording, after PKFare enables the API (who asks PKFare and who
+records afterwards is open; 2026-12-17: the owner's answer "Draft it, I will send it": the lead drafted one plain
+message to PKFare and the owner sends it from their own account; until the owner says it is sent, nothing is sent, and
+who records after PKFare answers stays open). R1 is the lead's reading of X-058, Proposed (lead), kept by the owner's go
+for wave 86. 2026-12-16: accepted with the owner's go for wave 87, as one of the proposals the wave-86 report named ("R1
 kept").
 
 **A test's script** (`fake.script(operation, script, { times })`, for the four operations; `times` plays it for that
@@ -280,14 +288,16 @@ digits masked to its last 4), never a header, a body, a partner id or a sign, an
 and its terminal lines keep none of these either.
 
 Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may change it:
-the routing by the recorded paths, one path per served operation, and each operation's default answer; the legacy
-`sign` with synthetic constants and the fake's own 401; a scripted refusal by any code (the wave's question 5 for the
-owner, option (a); under option (b), recorded refusals only, OBE-162's `sold_out` and `refused` would wait for a
-recorded PrecisePricing refusal); port 4950 on the loopback, the stack's entry under `E2E_WITH_OTA=1` and the base URLs
-it sets on every process; the error envelope, codes and statuses; the script kinds and `times`, a refused request
-using up no script, the 90 s hold and the clock's interface, the `Date` header and the request log on the fake's clock;
-the request log's fields and the terminal line; the export names and the root script `stub:pkfare`. 2026-12-16:
-accepted with the owner's go for wave 87, which kept the wave's question 5 at option (a).
+the routing by the recorded paths, one path per served operation, and each operation's default answer; the legacy `sign`
+with synthetic constants and the fake's own 401; a scripted refusal by any code (the wave's question 5 for the owner,
+option (a); under option (b), recorded refusals only, OBE-162's `sold_out` and `refused` would wait for a recorded
+PrecisePricing refusal; 2026-12-18: OBE-162 proves them, and `unavailable`, with refusals that
+`pkfare-pricing.int.test.ts` scripts by code, no PrecisePricing refusal being recorded); port 4950 on the loopback, the
+stack's entry under `E2E_WITH_OTA=1` and the base URLs it sets on every process; the error envelope, codes and statuses;
+the script kinds and `times`, a refused request using up no script, the 90 s hold and the clock's interface, the `Date`
+header and the request log on the fake's clock; the request log's fields and the terminal line; the export names and the
+root script `stub:pkfare`. 2026-12-16: accepted with the owner's go for wave 87, which kept the wave's question 5 at
+option (a).
 
 ```diagram
 flow-drive-pkfare-fake
@@ -331,22 +341,27 @@ refuses or gives no answer within 1.5 s (FIX-W86-PKFARE-LOOPBACK, Proposed (lead
 owner's go for wave 87, and the test passed on GitHub's runner in CI run 49704062896).
 
 2026-12-15 (X-059, merged in wave 86): section 15 of the facts file (`repo:ota/docs/suppliers/pkfare-facts.md`), "Exit
-of P1", checks the plan's assumptions A6, A8 and A9 against this set and decides nothing. Of the 21 facts they rest
-on, 7 hold, in the sandbox only, none does not hold and 14 are still assumed, among them the wallet's balance and the
+of P1", checks the plan's assumptions A6, A8 and A9 against this set and decides nothing. Of the 21 facts they rest on,
+7 hold, in the sandbox only, none does not hold and 14 are still assumed, among them the wallet's balance and the
 refusal B022, which balance Ticketing debits, reimbursements, voids and refunds, the hold, an AncillaryPricing answer
-with extras (B069) and a reliable mark for low-cost content. A8's "holds" rests on the plan's own reading of
-"unticketed" (no Ticketing request sent): CancelOrder released an unpaid order, and refused one that Ticketing had
-paid (B042). Its list of what is still assumed (15.5) holds the 37 rows whose status says `assumed`, 15 of them on the
-money path, each with its question to PKFare in section 13. It answers no open question: whether PKFare's production
-answers as the sandbox did is not shown; the fixtures show no reliable mark for low-cost content, which stays the
-owner's question (OADR-0020 question 1, ADR-0030 question 6); (46a) stays open and no version set is picked (2026-12-16:
-the owner answered (46a) with the go for wave 87, "build on the recorded set"; row PKF-124 keeps its status, since an
-answer of the owner is neither a page nor a fixture, and PKFare's own word on the set is Q37, whose sending stays
-open); and the owner's own parts of A6 (ADR-0030 items 5, 23 and 27) and decision 12 are not checked. With X-058 and
-X-059, phase C (P1) of the multi-supplier plan is done. The section's place and layout, the parts of each assumption,
-the wording of the verdicts, naming fields of the fixtures that no row records, and resting A8's verdict on the plan's
-own reading of "unticketed" are Proposed (lead), made after the owner's go for wave 86 and named in the wave's report,
-where the owner may change it. 2026-12-16: accepted with the owner's go for wave 87.
+with extras (B069) and a reliable mark for low-cost content (2026-12-17: the owner answered question 6, "First release
+without low-cost": low-cost content comes in a later release, no offer is flagged low-cost and none is dropped for
+lacking a mark; whether AirAsia-type orders get ticket numbers, Q14, stays open for PKFare). A8's "holds" rests on the
+plan's own reading of "unticketed" (no Ticketing request sent): CancelOrder released an unpaid order, and refused one
+that Ticketing had paid (B042). Its list of what is still assumed (15.5) holds the 37 rows whose status says `assumed`,
+15 of them on the money path, each with its question to PKFare in section 13. It answers no open question: whether
+PKFare's production answers as the sandbox did is not shown; the fixtures show no reliable mark for low-cost content,
+which stays the owner's question (OADR-0020 question 1, ADR-0030 question 6; 2026-12-17: answered, above); (46a) stays
+open and no version set is picked (2026-12-16: the owner answered (46a) with the go for wave 87, "build on the recorded
+set"; row PKF-124 keeps its status, since an answer of the owner is neither a page nor a fixture, and PKFare's own word
+on the set is Q37, whose sending stays open; 2026-12-17: the owner's answer "Draft it, I will send it": the lead drafted
+one plain message to PKFare and the owner sends it from their own account; until the owner says it is sent, nothing is
+sent, and who records after PKFare answers stays open); and the owner's own parts of A6 (ADR-0030 items 5, 23 and 27)
+and decision 12 are not checked. With X-058 and X-059, phase C (P1) of the multi-supplier plan is done. The section's
+place and layout, the parts of each assumption, the wording of the verdicts, naming fields of the fixtures that no row
+records, and resting A8's verdict on the plan's own reading of "unticketed" are Proposed (lead), made after the owner's
+go for wave 86 and named in the wave's report, where the owner may change it. 2026-12-16: accepted with the owner's go
+for wave 87.
 
 2026-12-16 (wave 87, two fix tasks outside the plan's hours): FIX-W87-BOOKING-CODE added a dated paragraph at the end of
 section 14.4 of the facts file: the offer that the set's three orders booked (solution 1 of the AK search, AK892 from
@@ -359,9 +374,22 @@ in Shopping's and both PrecisePricing answers, PRIVATE in the three PreciseBooki
 recorded. FIX-W87-FACTS-QUESTIONS added Q39 to Q52 to section 13, each in the group of its topic: they ask PKFare about
 what its sandbox showed and its pages do not explain (rows PKF-126 to PKF-132, Penalty's one text, the values of the
 ContentSource tags, `fareType`, `category`, `platingCarrier` and OrderDetail's `permitVoid` that no row records, and the
-booking code of 14.4), and answer nothing; whether and by whom they, and Q37, are sent to PKFare stays open. Both
-changes are Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may
-change it: the paragraph in place of a row and its place, and the fourteen questions, their numbers, groups and wording.
+booking code of 14.4), and answer nothing; whether and by whom they, and Q37, are sent to PKFare stays open (2026-12-17:
+the owner's answer "Draft it, I will send it": the lead drafted one plain message to PKFare and the owner sends it from
+their own account; until the owner says it is sent, nothing is sent, and who records after PKFare answers stays open).
+Both changes are Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner
+may change it: the paragraph in place of a row and its place, and the fourteen questions, their numbers, groups and
+wording. 2026-12-17: accepted with the owner's go for wave 88.
+
+2026-12-18 (the wave-88 records): the facts file gained two rows, both `stated` from PKFare's pages: PKF-133,
+PrecisePricing V12's request members (the nine of each segment, the counts, `solutionId`, and the options `cabin`,
+`solutionKey`, `brandFare`, `multiTags` and `returnMultiTagPrice`) and its Error Code List, which OBE-161 stores as an
+offer's complete price reference and OBE-162 sends; and PKF-134, PreciseBooking V8's required passenger members (date of
+birth, names, nationality, traveller type, sex M or F), the document's condition (blank when PrecisePricing answers
+`bookingWithoutCard` 1; an expiry six months after the last flight), B062, B064, B065 and a contact with no required
+member, which OBE-163 answers in the checkout's form. The observed part, `bookingWithoutCard` 1 in both recorded
+PrecisePricing answers, is a dated sentence of PKF-114, whose fixtures the manifest already lists for it, since a new
+row citing them would need a manifest change, which is never made.
 
 | What to try | Command | What should happen |
 |---|---|---|

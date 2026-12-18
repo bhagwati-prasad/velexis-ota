@@ -319,6 +319,8 @@ shared by TEST and LIVE and apply from the next search (no cache to clear). The 
 content types, whatever the supplier ("The offer's content type, whatever the supplier."): GDS, LTC, PYTON, EAC, NDC,
 **Low-cost** (`LCC`) and **Other** (`OTHER`), on both forms (OBE-153). An offer of a Velexis source is GDS, NDC,
 Low-cost or Other, so a rule scoped to LTC, PYTON or EAC matches only the offers of an OTA's own Amadeus account.
+2026-12-17: in the first release no offer of a Velexis source is Low-cost (the owner's answer to ADR-0030 question 6:
+low-cost content comes in a later release), so a rule scoped to Low-cost matches none of them yet.
 
 ### Settings: storefront and images
 

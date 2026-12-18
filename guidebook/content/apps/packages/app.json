@@ -28,7 +28,7 @@
     "url": "http://127.0.0.1:4900",
     "port": 4900,
     "command": "pnpm build && pnpm db:migrate && pnpm db:seed:reference && pnpm stub:amadeus",
-    "notes": "Libraries: nothing to start except the Amadeus stub (127.0.0.1:4900), for PKFare work the PKFare fake (pnpm stub:pkfare, 127.0.0.1:4950; since OBE-160 the OTA API searches PKFare only for a tenant whose PKFare source sells, and PKFare's switch is off by default) and, for tests, Mailpit (SMTP 127.0.0.1:1025, UI/API http://127.0.0.1:8025). Prerequisites: deploy/scripts/dev-setup.sh, pnpm dev:keys, cp .env.example .env.local (development values only). Tests: pnpm test, pnpm test:int, pnpm test:e2e."
+    "notes": "Libraries: nothing to start except the Amadeus stub (127.0.0.1:4900), for PKFare work the PKFare fake (pnpm stub:pkfare, 127.0.0.1:4950; since OBE-160 the OTA API searches PKFare, and since OBE-162 prices its offers, only for a tenant whose PKFare source sells, and PKFare's switch is off by default) and, for tests, Mailpit (SMTP 127.0.0.1:1025, UI/API http://127.0.0.1:8025). Prerequisites: deploy/scripts/dev-setup.sh, pnpm dev:keys, cp .env.example .env.local (development values only). Tests: pnpm test, pnpm test:int, pnpm test:e2e."
   },
   "production": {
     "host": "No host of its own: the runtime packages ship inside the backends' releases; on the VM velexis-deploy runs db/dist/cli/migrate.js (platform, reference, tenants) and reference-data/dist/cli/load.js before switching releases. Test packages, the Amadeus stub, the PKFare fake and recorder and tools/e2e never reach the VM."

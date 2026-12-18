@@ -3846,7 +3846,7 @@
     },
     {
       "id": "svc-pkfare",
-      "label": "PKFare (flight supplier; searched by the OTA API since OBE-160, its switch off by default; only its sandbox recorded so far)",
+      "label": "PKFare (flight supplier; searched by the OTA API since OBE-160 and priced since OBE-162, not booked before OBE-169, its switch off by default; only its sandbox recorded so far)",
       "class": "Supplier"
     },
     {
@@ -8492,6 +8492,11 @@
       "subject": "eg-ota-flight-pricing",
       "property": "integratesWith",
       "object": "svc-amadeus"
+    },
+    {
+      "subject": "eg-ota-flight-pricing",
+      "property": "integratesWith",
+      "object": "svc-pkfare"
     },
     {
       "subject": "eg-ota-flight-pricing",
