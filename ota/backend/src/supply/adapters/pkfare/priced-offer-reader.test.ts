@@ -6,6 +6,8 @@
 // ticketing date), the lenient reply, and the confirmation of the requested offer: by its segments, its travellers and
 // its currency, with the booking code and the price free to change. The answers derived here (another flight, another
 // currency, another booking code, two solutions) are named as derived; the recorded files are read, never written.
+// 2026-12-18 (OBE-163): the reply's case pins PreciseBooking's requirements in place of OBE-162's none (an updated
+// expectation); booking-requirements.test.ts tests the requirements themselves.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -133,12 +135,20 @@ describe("the copy a PKFare priced offer stores [OBE-162]", () => {
 });
 
 describe("the reply of a stored copy [OBE-162]", () => {
-  it("reads the copy's solution as its one confirmed payload, with no dictionaries, warnings, requirements or extras", () => {
+  // 2026-12-18 (OBE-163): the reply carries PreciseBooking's requirements (booking-requirements.ts), where OBE-162's
+  // reply had none; its other members are as before.
+  it("reads the copy's solution as its one confirmed payload, with PreciseBooking's requirements and no dictionaries, warnings or extras [OBE-163]", () => {
     const copy = storedCopy("success");
     expect(readPkfarePricingReply({ ...copy, velexis: { version: 2 } })).toEqual({
       data: { solution: copy.solution },
       flightOffers: [copy.solution],
-      bookingRequirements: undefined,
+      bookingRequirements: {
+        emailAddressRequired: false,
+        mobilePhoneNumberRequired: false,
+        travelerRequirements: [
+          { travelerId: "1", dateOfBirthRequired: true, genderRequired: true, documentRequired: true },
+        ],
+      },
       included: {},
       dictionaries: undefined,
       warnings: undefined,

@@ -134,6 +134,14 @@ export interface NeutralPricingReply {
   readonly data: JsonObject;
   /** The confirmed offers' payloads, opaque: the adapter's reader reads them. */
   readonly flightOffers: readonly unknown[];
+  /**
+   * What the source needs of the travellers and contacts at booking: the contact flags and the flags per traveller (by
+   * its id in the confirmed offers) in the member names of the public contract's `PricingBookingRequirements`, and any
+   * 3-D Secure requirement as `{ flightOfferIds, is3dsAuthenticationRequired }`, its offers named by their supplier
+   * offer references (the contract's `offerIds` are the OTA's ids). The answer's own when it carries them so, else
+   * built by the adapter's reader from the answer (2026-12-18, OBE-163); `undefined` when there are none. The checkout
+   * copies only the contract's members (shopping/priced-offers.mapper.ts `bookingRequirementsOf`).
+   */
   readonly bookingRequirements: unknown;
   /** Data of the answer beside its offers (extras, fare rules), `{}` when absent. */
   readonly included: JsonObject;

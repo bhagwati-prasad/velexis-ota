@@ -19,7 +19,7 @@
 // The reading:
 //   - `readPricingReply` reads a stored copy (or a fresh one) leniently: its solution is the one confirmed payload, and
 //     the reply has no dictionaries, no warnings, no `bookingRequirements` (OBE-163 answers PKFare's requirements through
-//     this reader) and an empty `included`;
+//     this reader; 2026-12-18: it does, see the paragraph "OBE-163" below) and an empty `included`;
 //   - `confirmedOffers` answers the requested offer's confirmation, or `undefined` when the answer cannot be read or
 //     confirms another offer: one requested offer and one solution, readable by the PKFare offer reader, in the offer's
 //     currency, that flies the same segments in the same journeys (each segment's carrier, flight number, airports and
@@ -36,12 +36,24 @@
 // Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may change it:
 // the file's and the names' wording, the stored copy `{ solution }` beside the version 2 snapshot, the confirmation by
 // segments, counts and currency rather than by an equal `solutionId`, and the reply's empty members.
+//
+// OBE-163 (2026-12-18; plan key BM6-06; the lead's rulings in the block's note of 2026-12-17, point 3): the reply's
+// `bookingRequirements` are what PreciseBooking needs of the travellers and contacts of the copy's solution, in the
+// member names of the public contract's `PricingBookingRequirements` (booking-requirements.ts
+// `pkfareBookingRequirementsOf`: every traveller's date of birth, gender and identity document, no contact field, no
+// 3-D Secure requirement, each traveller by the offer reader's id), and `undefined` for a copy without a solution or
+// whose travellers cannot be read. flights.price's answer and the stored `priced_offers.booking_requirements` carry the
+// same, since the price call builds its reply through this reader. Four requirements of PreciseBooking that the
+// checkout's shape cannot express are not among them (booking-requirements.ts names them): a stop point carried to
+// OBE-169, the owner's open question. Proposed (lead), made after the owner's go for wave 88 and named in the wave's
+// report, where the owner may change it: these requirements through this reader.
 import type {
   NeutralConfirmedOffer,
   NeutralPricingReply,
   RequestedOffer,
   StoredPricedOfferReader,
 } from "../../interface";
+import { pkfareBookingRequirementsOf } from "./booking-requirements";
 import { readPkfareOffer, shoppingIndexOf, storedSolutionOf } from "./offer-reader";
 import { decodePkfarePriceReference, priceReferenceOf, type PkfarePriceReference } from "./price-reference";
 
@@ -62,13 +74,16 @@ export function storedPricingAnswerOf(data: unknown): { readonly solution: JsonO
   return solution === undefined ? undefined : { solution };
 }
 
-/** A stored (or fresh) copy, read leniently: never throws, and a copy without a solution confirms nothing. */
+/**
+ * A stored (or fresh) copy, read leniently: never throws, and a copy without a solution confirms nothing. Its booking
+ * requirements are PreciseBooking's (booking-requirements.ts; OBE-163).
+ */
 export function readPkfarePricingReply(body: unknown): NeutralPricingReply {
   const solution = isRecord(body) ? body["solution"] : undefined;
   return {
     data: isRecord(solution) ? { solution } : {},
     flightOffers: isRecord(solution) ? [solution] : [],
-    bookingRequirements: undefined,
+    bookingRequirements: pkfareBookingRequirementsOf(solution),
     included: {},
     dictionaries: undefined,
     warnings: undefined,
