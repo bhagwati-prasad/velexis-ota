@@ -254,8 +254,8 @@ step_packages() {
   curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor --yes -o /etc/apt/keyrings/pgdg.gpg
   echo "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${CODENAME}-pgdg main" \
     > /etc/apt/sources.list.d/pgdg.list
-  # Redis (packages.redis.io), pinned to 7.4
-  curl -fsSL https://packages.redis.io/gpg | gpg --dearmor --yes -o /etc/apt/keyrings/redis.gpg
+  # Redis (packages.redis.io), pinned to 7.4. Its signing key only if it is the one of Redis's APT page (FIX-W89-REDIS-KEY)
+  bash "$DEPLOY_DIR/scripts/apt-signing-key.sh" https://packages.redis.io/keys/deb 7D18B3118601AE8E7164060C1DAFBC586C45B649 /etc/apt/keyrings/redis.gpg
   echo "deb [signed-by=/etc/apt/keyrings/redis.gpg] https://packages.redis.io/deb ${CODENAME} main" \
     > /etc/apt/sources.list.d/redis.list
   printf 'Package: redis redis-server redis-tools\nPin: version %s\nPin-Priority: 1001\n' "$REDIS_PIN" \

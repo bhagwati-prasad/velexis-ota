@@ -914,15 +914,19 @@ pnpm -v</code></pre>
             The database and the queue store, from their makers' package sources. These are the same commands
             the project's own checks run on a clean Ubuntu 24.04 machine
             (<code>.github/workflows/ci.yml</code>, job
-            <code>dev-setup</code>).
+            <code>dev-setup</code>). Redis replaced the key that signs its packages on 16 December 2026: the
+            line with <code>apt-signing-key.sh</code> downloads Redis's new key and keeps it only if its
+            fingerprint is <code>7D18B3118601AE8E7164060C1DAFBC586C45B649</code>, the one that Redis's APT
+            page names (redis.io, "Install Redis Open Source on Linux").
           </p>
-          <pre class="cmd" data-where="cs"><code>. /etc/os-release
+          <pre class="cmd" data-where="cs"><code>cd /workspaces/velexis-ota
+. /etc/os-release
 { sudo grep -rlE 'apt\.postgresql\.org|packages\.redis\.io' /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
 sudo install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --yes -o /etc/apt/keyrings/pgdg.gpg
 echo "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
   | sudo tee /etc/apt/sources.list.d/pgdg.list
-curl -fsSL https://packages.redis.io/gpg | sudo gpg --dearmor --yes -o /etc/apt/keyrings/redis.gpg
+sudo bash deploy/scripts/apt-signing-key.sh https://packages.redis.io/keys/deb 7D18B3118601AE8E7164060C1DAFBC586C45B649 /etc/apt/keyrings/redis.gpg
 echo "deb [signed-by=/etc/apt/keyrings/redis.gpg] https://packages.redis.io/deb ${VERSION_CODENAME} main" \
   | sudo tee /etc/apt/sources.list.d/redis.list
 printf 'Package: redis redis-server redis-tools\nPin: version %s\nPin-Priority: 1001\n' '6:7.4*' \
@@ -946,6 +950,8 @@ pg_lsclusters</code></pre>
               <strong>If it fails:</strong> <code>apt-get update</code> complains about a key or a list that
               is not PostgreSQL or Redis (for example <code>NO_PUBKEY</code> for Yarn): see
               <a href="#trouble-apt">Part H</a>, then run the box again.
+              <code>apt-signing-key.sh: refused the key</code>: the key at Redis's address is not the one
+              named above. Stop here and tell the developer; do not install Redis from that source.
             </p>
           </div>
 

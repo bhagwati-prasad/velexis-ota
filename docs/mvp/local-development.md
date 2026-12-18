@@ -11,13 +11,29 @@ Related: [`AGENTS.md`](../../AGENTS.md) §10 (command cheat sheet), [`architectu
 | Node.js | 24 LTS (`.nvmrc`; [ADR-0029](adr/0029-nodejs-24-runtime.md)) | `nvm install` in the repository root (`brew install nvm`), then `nvm alias default 24`; moving between majors: [`runbooks/node-upgrade.md`](runbooks/node-upgrade.md) §4 |
 | pnpm | 9 (exact version in `package.json` → `packageManager`) | `corepack enable` (corepack ships with Node 24) |
 | PostgreSQL | 16 | PGDG apt repository: `sudo apt install postgresql-16` (`brew install postgresql@16`; keg-only, `dev-setup.sh` finds its `psql` itself) |
-| Redis | 7.4 | packages.redis.io apt repository, pinned to 7.4: `sudo apt install redis-server redis-tools` (`brew install redis`) |
+| Redis | 7.4 | packages.redis.io apt repository, pinned to 7.4, with its signing key from `https://packages.redis.io/keys/deb` (fingerprint `7D18B3118601AE8E7164060C1DAFBC586C45B649`, below): `sudo apt install redis-server redis-tools` (`brew install redis`) |
 | Mailpit | 1.2x | `sudo bash < <(curl -sL https://raw.githubusercontent.com/axllent/mailpit/develop/install.sh)` (`brew install mailpit`) |
 | Stripe CLI | 1.x | Stripe's apt repository or the release binary (`brew install stripe/stripe-cli/stripe`); only from M3 |
 | age, jq | any | `sudo apt install age jq` (`brew install age jq`); age only for backup work |
 | Caddy | 2.8 (optional) | Only to try the Caddyfile locally |
 
 The exact commands for the vendor repositories are the same as in [`provision-vm.sh`](../../deploy/scripts/provision-vm.sh) (`step_packages`); the `dev-setup` job of [`ci.yml`](../../.github/workflows/ci.yml) runs them on a clean `ubuntu-24.04` runner.
+
+**Redis's signing key (since 2026-12-16; FIX-W89-REDIS-KEY).** Redis replaced the key that signs packages.redis.io and revoked the old one: fingerprint `54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C` (key id `5F4349D6BF53AA0C`), downloaded from `https://packages.redis.io/gpg`, an address that now answers `403` ([Redis's APT page](https://redis.io/docs/latest/operate/oss_and_stack/install/install-stack/apt/), "Signing key change"; [Redis's notice](https://redis.io/blog/security-incident-redis-development-systems-122026/)). The new key is at `https://packages.redis.io/keys/deb` and has the fingerprint `7D18B3118601AE8E7164060C1DAFBC586C45B649`. This repository installs it with [`apt-signing-key.sh`](../../deploy/scripts/apt-signing-key.sh), which writes it to `/etc/apt/keyrings/redis.gpg` (the file that `/etc/apt/sources.list.d/redis.list` names) only when the downloaded key has that fingerprint, and otherwise stops, naming the expected and the found fingerprints:
+
+```bash
+sudo bash deploy/scripts/apt-signing-key.sh https://packages.redis.io/keys/deb 7D18B3118601AE8E7164060C1DAFBC586C45B649 /etc/apt/keyrings/redis.gpg
+```
+
+The `dev-setup` job, `provision-vm.sh`'s step `packages` and box B2 of the demo page ([`deploy/demo-deployment.html`](../../deploy/demo-deployment.html)) run the same script with the same address, fingerprint and keyring. If you installed Redis from packages.redis.io before 2026-12-16, your machine still holds the revoked key, and `apt-get update` refuses Redis's repository with `NO_PUBKEY 1DAFBC586C45B649` until the new key is installed. Redis's APT page says to find every file that holds the old key:
+
+```bash
+for f in /usr/share/keyrings/* /etc/apt/keyrings/* /etc/apt/trusted.gpg /etc/apt/trusted.gpg.d/*; do
+  gpg --show-keys "$f" 2>/dev/null | grep -q 54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C && echo "$f"
+done
+```
+
+and to "Remove each file it prints, except `/etc/apt/trusted.gpg`: for that one, run `sudo apt-key del 5F4349D6BF53AA0C`", then to proceed with the installation, which "installs the new key and replaces the old source file". Here the installation is the step "Install PostgreSQL 16 and Redis 7.4" of the `dev-setup` job (box B2 of the demo page): it first removes every source file of `/etc/apt/sources.list.d/` that names packages.redis.io or apt.postgresql.org, then writes the key above and the source.
 
 ## 2. One-time setup
 
