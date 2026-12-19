@@ -248,9 +248,13 @@ describe("the places that take Redis's key", () => {
       {
         cwd: ROOT,
         encoding: "utf8",
+        // A hit prints its whole line, and some tracked files hold lines of megabytes (guidebook/dist/content.js, the
+        // pages of docs/ota-build): past spawnSync's default 1 MiB, Node kills git (ENOBUFS, status null).
+        maxBuffer: 64 * 1024 * 1024,
         env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
       },
     );
+    assert.equal(grep.error, undefined, `git grep: ${grep.error?.message}`);
     assert.ok(grep.status === 0 || grep.status === 1, grep.stderr);
     const hits = grep.stdout.split("\n").filter(Boolean);
     // A download: curl or wget with the address in the same command (no backtick or pipe between them). Prose that
