@@ -24,6 +24,10 @@
 // 2026-12-02 (OBE-191; ruling T): the API's engine also binds the carrier rules at the post-action points of Search and
 // of Price; this file writes no rule, so every carrier is on, the handler changes no answer, and every assertion holds
 // as before. Only the first test's expected bindings change by design again.
+// 2026-12-19 (OBE-192; ruling T; the owner's yes of 2026-12-19 puts this file in its Files, gap A): the API's engine
+// also binds the price rules after the carrier rules, at the post-action points of Search and of Price; this file
+// writes no rule, so no price is adjusted, the stored answer and its snapshot (version 2) are as before, and every
+// assertion holds. Only the first test's two expected lists of bindings change by design.
 // 2026-12-17 (OBE-162; ruling T; its step 1, the lead's ruling S12): every new priced offer, an Amadeus one included,
 // holds a pricing snapshot in version 2, so the stored answer's snapshot version is 2; every other assertion holds as
 // before.
@@ -308,13 +312,16 @@ describe("flights.price through the engine", () => {
     // (OBE-190's note of 2026-12-02): until OBE-190 the API bound no handler at all; it now binds the supplier
     // selection, at Search's pre-action alone, and this file writes no rule. Ruling T (OBE-191's note of 2026-12-02):
     // since OBE-191 the carrier rules are bound at Price's post-action too; with no rule they change no answer, so the
-    // adapter's answer is still passed on as it came (the assertions below).
+    // adapter's answer is still passed on as it came (the assertions below). Ruling T (OBE-192, 2026-12-19): and the
+    // price rules after them, at the post-action points of Search and of Price; with no rule they change no price.
     const bindings = api.app.get<readonly HookBinding[]>(SUPPLY_HOOK_BINDINGS, { strict: false });
     expect(
       bindings.filter(({ action }) => action === "price").map(({ name, hook }) => `${name} ${hook}`),
-    ).toEqual(["carrier rules post-action"]);
+    ).toEqual(["carrier rules post-action", "price rules post-action"]);
     expect(bindings.map(({ hook, action }) => `${action} ${hook}`)).toEqual([
       "search pre-action",
+      "search post-action",
+      "price post-action",
       "search post-action",
       "price post-action",
     ]);

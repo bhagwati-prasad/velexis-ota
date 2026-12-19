@@ -29,6 +29,10 @@
 // that names its own reference: it has no upsell link. A row that names neither is still an internal error, with the
 // message of before. flights.upsell refuses a set of offers of more than one source before any adapter call
 // (upsell.service.ts), as flights.price does.
+//
+// 2026-12-19 (OBE-192; tenant migration 0017): a stored offer is read with the adjustment of Velexis's price rules that
+// its search or upsell stored (`priceAdjustment`, `flight_offers.price_adjustment`, null without one), which the mapper
+// folds into the answer's price with the markup; the upsell's `insertOffers` writes it. No answer returns it.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase } from "@velexis/db";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
@@ -319,6 +323,8 @@ export class OffersRepository {
         sql<string>`o.net_total::text`.as("netTotal"),
         sql<string>`o.markup_amount::text`.as("markupAmount"),
         sql<string>`o.selling_total::text`.as("sellingTotal"),
+        // OBE-192: the adjustment of Velexis's price rules, which the mapper folds with the markup; null without one.
+        sql<string | null>`o.price_adjustment::text`.as("priceAdjustment"),
       ]);
   }
 }

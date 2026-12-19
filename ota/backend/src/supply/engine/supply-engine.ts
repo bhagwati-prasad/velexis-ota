@@ -246,6 +246,26 @@
 // the two loads of a priced offer (flights.getAncillaries, flights.getFareRules) as they are. The engine itself does
 // not change.
 //
+// The price rules at the post-action points of Search and Price (OBE-192; plan §3, A15 and A20, §4.3, plan key E8-06):
+// the API's engine binds a third handler, the price rules of Velexis's rules (src/supply/rules/price-rules.ts), after
+// the carrier rules. At Search's post-action, and at Price's for flights.price, the re-price of checkout.complete, the
+// upsell and the extras catalogue, it adjusts the fare of each offer of a Velexis source that a rule with the effect
+// `adjust_price` matches: the offer's `price` (`base`, `total`, `grandTotal`) gains the adjustment, so the services'
+// net total is the OTA's cost price (the supplier's net plus the adjustment). Its result names the rule applied to each
+// offer it changed (hooks.ts, `rules`); the engine keeps them for the offers the hooks changed and answers each such
+// offer with `priceRule` (`OfferPriceRule`: the rule's id and version and the source's own `grandTotal` before the
+// hooks), on a search's and an upsell's offers (`SearchedOffer`, `RankedOffer`) and on a priced answer's confirmed
+// offers (`NeutralConfirmedOffer`). The services store the adjustment as the offer's net total less that `grandTotal`
+// and a priced offer's pins from the rules; no answer returns either. The stored supplier payload stays the source's:
+// the engine keeps it and puts the hooks' reading beside it, as before. The price with selections (`priceWithExtras`)
+// still runs no post-action point (OBE-130): the child priced offer with extras keeps its base's adjustment
+// (shopping/priced-offers.service.ts `storeServicesPricing`), and the card-fee quote runs none either. The expected
+// debit of a source paid from a supplier balance is computed by its price call before the post-action point and passed
+// on unchanged (`{ ...result, pricedOffer }`), so no rule moves it (OBE-165). Proposed (lead), made after the owner's go
+// for wave 90 and named in the wave's report, where the owner may change it: `priceRule` answered only for an offer
+// whose price the hooks changed and whose rule a handler named, and the rules of later handlers added to those of
+// earlier ones by the offer's reference.
+//
 // Create order through the engine (OBE-128; plan §4.1, the row "Create order", plan key E3-05; OADR-0003 point 9,
 // OADR-0004): Create order joined the adapter interface (`createOrder`), and two methods here run it for
 // checkout.complete and checkout.completeWithAirlineCard (bookings/booking-orchestrator.service.ts), routed by the
@@ -380,6 +400,7 @@
 // after the owner's go for wave 83 and named in the wave's report, where the owner may change it: `SearchOptions` as
 // `search`'s fifth parameter, and the leaving out before the handlers.
 // 2026-12-10: accepted with the owner's go for wave 84.
+import { isDeepStrictEqual } from "node:util";
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { AppError } from "@velexis/errors";
 import { PinoLogger } from "nestjs-pino";
@@ -409,6 +430,7 @@ import type {
   FindOrderQuery,
   NeutralOffer,
   NeutralPricedOffer,
+  OfferPriceRule,
   NotificationCall,
   NotificationTrigger,
   OrderPlacement,
@@ -460,10 +482,12 @@ import {
   checkSearchPreAction,
   readOnlyCopy,
   type Checked,
+  type KeptOffers,
 } from "./checks";
 import {
   checkBindings,
   SUPPLY_HOOK_BINDINGS,
+  type AppliedPriceRule,
   type BookingRequest,
   type DeepReadonly,
   type HookBinding,
@@ -842,6 +866,30 @@ const pointKey = (action: SupplyAction, hook: Hook): string => `${action}:${hook
 /** A neutral offer's frozen copy, as an offer the engine answers (the copy has the offer's members). */
 const asOffer = (offer: DeepReadonly<NeutralOffer>): NeutralOffer => offer as NeutralOffer;
 
+/**
+ * The price rule a post-action handler applied to `kept`, the hooks' reading of the source's offer `original`, with the
+ * source's own `grandTotal` (OBE-192; see the file header): only for an offer whose price the hooks changed and whose
+ * rule a handler named; `undefined` otherwise.
+ */
+function priceRuleOf(
+  original: NeutralOffer,
+  kept: DeepReadonly<NeutralOffer>,
+  rules: ReadonlyMap<string, AppliedPriceRule>,
+): OfferPriceRule | undefined {
+  const rule = rules.get(kept.supplierOfferRef);
+  return rule === undefined || isDeepStrictEqual(original.price, kept.price)
+    ? undefined
+    : Object.freeze({ rule, sourceGrandTotal: original.price.grandTotal });
+}
+
+/** The rules a checked post-action result named, added to those of the handlers before it (OBE-192). */
+function withAppliedRules(
+  rules: ReadonlyMap<string, AppliedPriceRule>,
+  checked: KeptOffers,
+): ReadonlyMap<string, AppliedPriceRule> {
+  return checked.rules.size === 0 ? rules : new Map([...rules, ...checked.rules]);
+}
+
 /** The ids of a call, for the hooks and the log. */
 function hookCall(context: SupplyCallContext): HookCall {
   return Object.freeze({
@@ -864,13 +912,17 @@ function priceView(query: PriceQuery): PriceRequestView {
   });
 }
 
-/** The upsell's offers and card hints as the hooks of Price see a pricing request (see the file header). */
+/**
+ * The upsell's offers and card hints as the hooks of Price see a pricing request (see the file header), with the minor
+ * units of their currency when the query names them (OBE-192).
+ */
 function upsellView(query: UpsellQuery): PriceRequestView {
   return priceView({
     offers: query.offers,
     body: query.payments === undefined ? {} : { payments: [...query.payments] },
     include: [],
     forceClass: false,
+    ...(query.minorUnits === undefined ? {} : { minorUnits: query.minorUnits }),
   });
 }
 
@@ -1288,6 +1340,7 @@ export class SupplyEngine {
     const view = sourceView(source);
     const given = Object.freeze(result.offers.map(({ offer }) => readOnlyCopy(offer)));
     let current: readonly DeepReadonly<NeutralOffer>[] = given;
+    let rules: ReadonlyMap<string, AppliedPriceRule> = new Map();
     for (const binding of bindings) {
       const input = Object.freeze({ call, query: query(), source: view, offers: current });
       const ran = await this.runHandler(binding, call, view, input);
@@ -1297,7 +1350,8 @@ export class SupplyEngine {
         return { kind: "closed", closing };
       }
       if (checked?.kind === "changed") {
-        current = Object.freeze([...checked.value]);
+        current = Object.freeze([...checked.value.offers]);
+        rules = withAppliedRules(rules, checked.value);
       }
     }
     // Back to the source's offers: the same payload, and the hooks' reading where they changed a price.
@@ -1309,8 +1363,14 @@ export class SupplyEngine {
         next += 1;
       }
       const original = result.offers[next] as RankedOffer;
-      // The source's offer with the hooks' reading: its payload and rank stay.
-      offers.push(kept === given[next] ? original : { ...original, offer: asOffer(kept) });
+      // The source's offer with the hooks' reading: its payload and rank stay. 2026-12-19 (OBE-192): with the price
+      // rule a handler applied to it, when one changed its price.
+      const priceRule = kept === given[next] ? undefined : priceRuleOf(original.offer, kept, rules);
+      offers.push(
+        kept === given[next]
+          ? original
+          : { ...original, offer: asOffer(kept), ...(priceRule === undefined ? {} : { priceRule }) },
+      );
       next += 1;
     }
     const dropped = result.offers.length - offers.length;
@@ -1422,6 +1482,7 @@ export class SupplyEngine {
     }
     const given = Object.freeze(result.pricedOffer.offers.map(({ parsed }) => readOnlyCopy(parsed)));
     let current: readonly DeepReadonly<NeutralOffer>[] = given;
+    let rules: ReadonlyMap<string, AppliedPriceRule> = new Map();
     for (const binding of bindings) {
       const input = Object.freeze({ call, source, query: queryView(), offers: current });
       const ran = await this.runHandler(binding, call, source, input);
@@ -1431,19 +1492,24 @@ export class SupplyEngine {
         return { outcome: closedPrice(closing.kind), error: closing.error, call: result.call };
       }
       if (checked?.kind === "changed") {
-        current = Object.freeze([...checked.value]);
+        current = Object.freeze([...checked.value.offers]);
+        rules = withAppliedRules(rules, checked.value);
       }
     }
     if (current.every((offer, index) => offer === given[index])) {
       return result;
     }
+    // 2026-12-19 (OBE-192): each changed offer with the price rule a handler applied to it, when one changed its price.
     const pricedOffer: NeutralPricedOffer = {
       ...result.pricedOffer,
-      offers: result.pricedOffer.offers.map((offer, index) =>
-        current[index] === given[index]
-          ? offer
-          : { ...offer, parsed: asOffer(current[index] as NeutralOffer) },
-      ),
+      offers: result.pricedOffer.offers.map((offer, index) => {
+        const kept = current[index] as DeepReadonly<NeutralOffer>;
+        if (kept === given[index]) {
+          return offer;
+        }
+        const priceRule = priceRuleOf(offer.parsed, kept, rules);
+        return { ...offer, parsed: asOffer(kept), ...(priceRule === undefined ? {} : { priceRule }) };
+      }),
     };
     return { ...result, pricedOffer };
   }
@@ -1461,7 +1527,13 @@ export class SupplyEngine {
   ): Promise<PriceAnswer> {
     const { source, call: extras } = this.extrasCallOf(row);
     const view = once(() =>
-      priceView({ offers: query.offers, body: {}, include: [], forceClass: query.forceClass }),
+      priceView({
+        offers: query.offers,
+        body: {},
+        include: [],
+        forceClass: query.forceClass,
+        ...(query.minorUnits === undefined ? {} : { minorUnits: query.minorUnits }),
+      }),
     );
     return await this.pricePoints(context, source, view, "extras catalogue", () =>
       extras.catalogue(context, query),
@@ -1559,6 +1631,7 @@ export class SupplyEngine {
     }
     const given = Object.freeze(result.offers.map(({ offer }) => readOnlyCopy(offer)));
     let current: readonly DeepReadonly<NeutralOffer>[] = given;
+    let rules: ReadonlyMap<string, AppliedPriceRule> = new Map();
     for (const binding of bindings) {
       const input = Object.freeze({ call, source, query: queryView(), offers: current });
       const ran = await this.runHandler(binding, call, source, input);
@@ -1568,16 +1641,23 @@ export class SupplyEngine {
         return { outcome: closedPrice(closing.kind), error: closing.error, call: result.call };
       }
       if (checked?.kind === "changed") {
-        current = Object.freeze([...checked.value]);
+        current = Object.freeze([...checked.value.offers]);
+        rules = withAppliedRules(rules, checked.value);
       }
     }
     if (current.every((offer, index) => offer === given[index])) {
       return result;
     }
-    // The source's offers with the hooks' reading: each keeps its payload and rank.
-    const offers = result.offers.map((offer, index) =>
-      current[index] === given[index] ? offer : { ...offer, offer: asOffer(current[index] as NeutralOffer) },
-    );
+    // The source's offers with the hooks' reading: each keeps its payload and rank. 2026-12-19 (OBE-192): with the
+    // price rule a handler applied to it, when one changed its price.
+    const offers = result.offers.map((offer, index) => {
+      const kept = current[index] as DeepReadonly<NeutralOffer>;
+      if (kept === given[index]) {
+        return offer;
+      }
+      const priceRule = priceRuleOf(offer.offer, kept, rules);
+      return { ...offer, offer: asOffer(kept), ...(priceRule === undefined ? {} : { priceRule }) };
+    });
     return { ...result, offers };
   }
 

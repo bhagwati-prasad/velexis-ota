@@ -23,6 +23,13 @@
 //
 // 2026-12-09 (OBE-144): the engine's folder gains ticketing-policy.ts, the ticketing policy by capability, so the list
 // of the engine's files gains it; it imports the interface's types only, and the boundary test holds for it too.
+//
+// 2026-12-19 (OBE-192; ruling T): the API's module also binds the price rules, after the carrier rules, at the
+// post-action points of Search and of Price (the engine's hook policy, plan §4.3: price rules on Search and Price
+// only), and provides the handler. So the API's module's providers gain it, its bindings gain the handler's two, and a
+// search or a price with no rule reads the tenant's rules once more, at each post-action point that runs (the price
+// rules read them as the carrier rules do); each changed test says so, every other assertion kept. The worker twin
+// still binds no handler.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { Module, type Provider } from "@nestjs/common";
@@ -38,6 +45,7 @@ import { TenancyModule } from "../../tenancy/tenancy.module";
 import { SUPPLY_ACTIONS, type SearchQuery } from "../interface";
 import { SupplyRegistry, type SupplySource } from "../registry/supply-registry";
 import { CARRIER_RULES, CarrierRules } from "../rules/carrier-rules";
+import { PRICE_RULES, PriceRules } from "../rules/price-rules";
 import { SearchSettingsRules } from "../rules/search-settings";
 import { SUPPLIER_SELECTION, SupplierSelection } from "../rules/supplier-selection";
 import { VelexisSupplyRulesReader } from "../rules/velexis-rules.reader";
@@ -133,10 +141,12 @@ describe("SupplyEngineModule", () => {
     // Ruling T (OBE-191's note of 2026-12-02): the API's module provides the carrier rules beside the selection.
     // Ruling T (OBE-193, 2026-12-08): and the settings resolver with its token, before the engine; no binding is added,
     // so the binding pin "[OBE-190] [OBE-191 AC3]" stays as the block's note of 2026-12-03 asks.
+    // Ruling T (OBE-192, 2026-12-19): and the price rules after the carrier rules.
     expect(Reflect.getMetadata("providers", SupplyEngineModule)).toEqual([
       VelexisSupplyRulesReader,
       SupplierSelection,
       CarrierRules,
+      PriceRules,
       apiHookBindings,
       SearchSettingsRules,
       apiSearchSettings,
@@ -167,17 +177,23 @@ describe("SupplyEngineModule", () => {
 
   // Ruling T (OBE-191's note of 2026-12-02): until OBE-191 the API's module bound the supplier selection alone; it now
   // binds the carrier rules after it, at the post-action points of Search and of Price, and still nothing else.
-  it("[OBE-190] [OBE-191 AC3] the API's module binds the supplier selection at Search's pre-action and the carrier rules at the post-action points of Search and Price, and nothing else", async () => {
+  // Ruling T (OBE-192, 2026-12-19): and the price rules after the carrier rules, at the same two points, third of plan
+  // §4.3's fixed order.
+  it("[OBE-190] [OBE-191 AC3] [OBE-192 AC4] the API's module binds the supplier selection at Search's pre-action, then the carrier rules and the price rules at the post-action points of Search and Price, and nothing else", async () => {
     const { app } = await contextOfEngineProviders([]);
     try {
       const bindings = app.get<readonly HookBinding[]>(SUPPLY_HOOK_BINDINGS);
-      expect(bindings).toEqual([app.get(SupplierSelection).binding, ...app.get(CarrierRules).bindings]);
+      expect(bindings).toEqual([
+        app.get(SupplierSelection).binding,
+        ...app.get(CarrierRules).bindings,
+        ...app.get(PriceRules).bindings,
+      ]);
       expect(Object.isFrozen(bindings)).toBe(true);
       const engine = app.get(SupplyEngine);
       const expected: Readonly<Record<string, readonly string[]>> = {
         "search pre-action": [SUPPLIER_SELECTION],
-        "search post-action": [CARRIER_RULES],
-        "price post-action": [CARRIER_RULES],
+        "search post-action": [CARRIER_RULES, PRICE_RULES],
+        "price post-action": [CARRIER_RULES, PRICE_RULES],
       };
       for (const action of SUPPLY_ACTIONS) {
         for (const hook of HOOKS) {
@@ -195,7 +211,9 @@ describe("SupplyEngineModule", () => {
   // Ruling T (OBE-193, 2026-12-08; the block's note of 2026-12-03 allows at most one more cached rules read per
   // search): and once by the settings resolver, after the pre-action point and before the fan-out; with no rule it
   // answers the defaults and reads no owner.
-  it("[OBE-190] [OBE-191 AC1] with no rule, the API's engine changes no request and no answer, and reads the tenant's rules once per bound point", async () => {
+  // Ruling T (OBE-192, 2026-12-19): and once more at each post-action point that runs, by the price rules after the
+  // carrier rules: four reads for the search of one source, two for a price.
+  it("[OBE-190] [OBE-191 AC1] [OBE-192 AC5] with no rule, the API's engine changes no request and no answer, and reads the tenant's rules once per bound handler", async () => {
     const a = new FakeAdapter({ supplier: "fake-a" });
     const { app, logger, platform } = await contextOfEngineProviders([a]);
     try {
@@ -214,9 +232,11 @@ describe("SupplyEngineModule", () => {
         ["ten_fake", "test"],
         ["ten_fake", "test"],
         ["ten_fake", "test"],
+        ["ten_fake", "test"],
       ]);
       platform.velexisSupplyRules.mockClear();
-      // Price: the adapter's answer comes back as it came, after one read of the rules at the post-action point.
+      // Price: the adapter's answer comes back as it came, after one read of the rules by each handler of the
+      // post-action point (ruling T, OBE-192: the carrier rules', then the price rules').
       const sent = vi.spyOn(a.price, "send");
       const offer = fakeOffer();
       const query = {
@@ -240,7 +260,10 @@ describe("SupplyEngineModule", () => {
       );
       expect(priced).toBe(await sent.mock.results[0]?.value);
       expect(priced.outcome).toBe("priced");
-      expect(platform.velexisSupplyRules).toHaveBeenCalledExactlyOnceWith("ten_fake", "test");
+      expect(platform.velexisSupplyRules.mock.calls).toEqual([
+        ["ten_fake", "test"],
+        ["ten_fake", "test"],
+      ]);
       // No rule to apply: no owner is read.
       expect(platform.supplySourceOfId).not.toHaveBeenCalled();
       expect(logger.error).not.toHaveBeenCalled();

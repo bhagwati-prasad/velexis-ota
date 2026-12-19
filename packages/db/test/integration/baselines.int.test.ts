@@ -348,6 +348,14 @@ const TENANT_MIGRATION_0016 = {
   id: "0016_add_priced_offer_expected_debit",
   file: "0016_add_priced_offer_expected_debit.sql",
 };
+/**
+ * Tenant migration 0017 (OBE-192): the adjustment of Velexis's price rules of `flight_offers` and `priced_offers` and
+ * the pinned rules of `priced_offers`, no table.
+ */
+const TENANT_MIGRATION_0017 = {
+  id: "0017_add_offer_price_adjustment",
+  file: "0017_add_offer_price_adjustment.sql",
+};
 /** ADR-0004: the only platform.accounts columns velexis_ota_app may read, in table order. */
 const OTA_READABLE_ACCOUNT_COLUMNS = [
   "id",
@@ -944,6 +952,12 @@ describe("the baselines and the OTA read grants on PostgreSQL", () => {
       {
         id: TENANT_MIGRATION_0016.id,
         checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0016.file)),
+        phase: "expand",
+        status: "applied",
+      },
+      {
+        id: TENANT_MIGRATION_0017.id,
+        checksum: await sha256(join(TENANT_DIR, TENANT_MIGRATION_0017.file)),
         phase: "expand",
         status: "applied",
       },

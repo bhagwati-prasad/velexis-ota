@@ -11,6 +11,10 @@
 // post-action points of Search and of Price, after the selection; OBE-192 and OBE-193 follow.
 // 2026-12-08 (OBE-193): the settings resolver (search-settings.ts) applies `set_deadline`, `set_share` and
 // `prefer_source`: the API's engine asks it once per search, before the fan-out; it is no hook binding.
+// 2026-12-19 (OBE-192): the price rules (price-rules.ts) apply `adjust_price` at the post-action points of Search and of
+// Price, after the carrier rules: the first matching rule that applies to an offer adjusts its fare (no stacking), and a
+// priced offer pins the id and version of each rule applied (`version` below). So every effect of the list has its
+// handler.
 //
 //   Effect           Fits the hook  Its values
 //   exclude_source   pre-action     none: it removes the source the conditions match (OBE-190)

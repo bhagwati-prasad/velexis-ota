@@ -50,9 +50,17 @@
 // for wave 81 and named in the wave's report, where the owner may change it: the resolver provided here (unexported)
 // and bound to the token with `useExisting`.
 // 2026-12-08: accepted with the owner's go for wave 82.
+//
+// 2026-12-19 (OBE-192): the API's module binds the price rules (src/supply/rules/price-rules.ts) after the carrier
+// rules, at the post-action points of Search and of Price, third of plan §4.3's fixed order, and provides the handler
+// beside the others, with what it reads (the same reader, cache and clock). The worker twin still keeps
+// `NO_HOOK_BINDINGS`: Search, Price and the upsell run in the API only. Proposed (lead), made after the owner's go for
+// wave 90 and named in the wave's report, where the owner may change it: the handler provided here (unexported) and its
+// bindings spread after the carrier rules' in `apiHookBindings`.
 import { Module, type ExistingProvider, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../../tenancy/tenancy.module";
 import { CarrierRules } from "../rules/carrier-rules";
+import { PriceRules } from "../rules/price-rules";
 import { SearchSettingsRules } from "../rules/search-settings";
 import { SupplierSelection } from "../rules/supplier-selection";
 import { VelexisSupplyRulesReader } from "../rules/velexis-rules.reader";
@@ -62,13 +70,17 @@ import { SEARCH_SETTINGS_RESOLVER, SupplyEngine } from "./supply-engine";
 
 /**
  * The API's bound handlers, in the fixed order of plan §4.3: the supplier selection at the pre-action point of Search
- * (OBE-190), then the carrier rules at the post-action points of Search and of Price (OBE-191).
+ * (OBE-190), then the carrier rules at the post-action points of Search and of Price (OBE-191), then the price rules at
+ * the same two points (OBE-192).
  */
 export const apiHookBindings: FactoryProvider<readonly HookBinding[]> = {
   provide: SUPPLY_HOOK_BINDINGS,
-  inject: [SupplierSelection, CarrierRules],
-  useFactory: (selection: SupplierSelection, carriers: CarrierRules): readonly HookBinding[] =>
-    Object.freeze([selection.binding, ...carriers.bindings]),
+  inject: [SupplierSelection, CarrierRules, PriceRules],
+  useFactory: (
+    selection: SupplierSelection,
+    carriers: CarrierRules,
+    prices: PriceRules,
+  ): readonly HookBinding[] => Object.freeze([selection.binding, ...carriers.bindings, ...prices.bindings]),
 };
 
 /** The API's settings resolver (OBE-193), the engine's optional fourth constructor parameter. */
@@ -83,6 +95,7 @@ export const apiSearchSettings: ExistingProvider<SearchSettingsRules> = {
     VelexisSupplyRulesReader,
     SupplierSelection,
     CarrierRules,
+    PriceRules,
     apiHookBindings,
     SearchSettingsRules,
     apiSearchSettings,

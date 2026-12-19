@@ -146,8 +146,9 @@ describe("createTestDatabase", () => {
     // staff_actions actor platform_staff of 0008 (OBE-196), the source columns of the bookings of 0009 (OBE-125), the
     // supplier fence of the bookings of 0010 (OBE-145), the table booking_supplier_orders of 0011 (OBE-168), the
     // supply id of the supplier calls of 0012 (OBE-149), the PKFare calls of 0013 (OBE-159), the content types of the
-    // offers of 0014 (OBE-153), the validity and use of a priced offer's price reference of 0015 (OBE-162) and the
-    // expected debit of a priced offer of 0016 (OBE-165).
+    // offers of 0014 (OBE-153), the validity and use of a priced offer's price reference of 0015 (OBE-162), the
+    // expected debit of a priced offer of 0016 (OBE-165) and the adjustment of Velexis's price rules of the offers and
+    // the priced offers with a priced offer's pinned rules of 0017 (OBE-192).
     const ledgers: Record<string, string[]> = {
       platform: [
         "0001_baseline",
@@ -179,6 +180,7 @@ describe("createTestDatabase", () => {
         "0014_allow_offer_content_types",
         "0015_add_priced_offer_reference_columns",
         "0016_add_priced_offer_expected_debit",
+        "0017_add_offer_price_adjustment",
       ],
       tenant_beta: [
         "0001_baseline",
@@ -196,6 +198,7 @@ describe("createTestDatabase", () => {
         "0014_allow_offer_content_types",
         "0015_add_priced_offer_reference_columns",
         "0016_add_priced_offer_expected_debit",
+        "0017_add_offer_price_adjustment",
       ],
     };
     for (const [schema, ids] of Object.entries(ledgers)) {

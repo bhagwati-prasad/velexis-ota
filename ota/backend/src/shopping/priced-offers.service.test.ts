@@ -39,12 +39,20 @@
 // flights.price and the re-price below expect one more routing, `[OTHER, OTHER]` where the pricing alone routed (expected
 // answers that change by design), and the insert gets a fourth argument. No adapter call is added. The cases of the
 // expected debit (the columns written, the payment passed, an answer that cannot be stored) are at the end.
+//
+// 2026-12-19 (OBE-192 steps 2 to 4): the harness may bind hook handlers (`world.bindings`; none by default, so every
+// case above runs as before) and answer the pins of a stored priced offer (`world.pins`). The cases of Velexis's price
+// rules, with the real handler on doubles of its reader and cache, are at the end: what flights.price, the re-price and
+// the child of checkout.setAncillaries write (the cost price, the adjustment and the pins, nothing without a rule) and
+// what the reads of an adjusted priced offer answer (the stored amounts folded, no rule read).
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import { amadeusFixtureBody } from "../../test/builders/bookings";
 import { FAKE_BALANCE_TICKETING, FakeAdapter, fakeOffer } from "../../test/supply/fake-adapter";
 import { AmadeusAdapter } from "../supply/adapters/amadeus/amadeus.adapter";
-import { NO_HOOK_BINDINGS, SupplyEngine, UnknownSourceError } from "../supply/engine";
+import { NO_HOOK_BINDINGS, SupplyEngine, UnknownSourceError, type HookBinding } from "../supply/engine";
+import { PriceRules } from "../supply/rules/price-rules";
+import type { SupplyRule } from "../supply/rules/supply-rules.types";
 import type { StoredOfferReader } from "../supply/interface";
 import { UnknownSupplierError, type RegisteredAdapter } from "../supply/registry/supply-registry";
 import type * as Readers from "../supply/readers";
@@ -214,6 +222,10 @@ function harness(
     readonly toolsOpen?: boolean;
     /** The tenant's markup rules (none by default). */
     readonly markupRules?: readonly unknown[];
+    /** The engine's bound hook handlers (OBE-192; none by default). */
+    readonly bindings?: readonly HookBinding[];
+    /** The pins the repository answers for a stored priced offer (OBE-192; none by default). */
+    readonly pins?: unknown;
   } = {},
 ) {
   lookUp.asked.length = 0;
@@ -242,7 +254,7 @@ function harness(
         return adapter;
       },
     },
-    NO_HOOK_BINDINGS,
+    world.bindings ?? NO_HOOK_BINDINGS,
     { setContext: vi.fn(), error: vi.fn() } as never,
   );
   const offers = world.offers ?? [offerRow(row.supplier)];
@@ -276,6 +288,7 @@ function harness(
       settings: () => Promise.resolve({ offerTtlMinutes: 30, features: {} }),
       insert,
       storeLoad,
+      priceRuleVersions: vi.fn(() => Promise.resolve(world.pins ?? null)),
     } as never,
     {
       names: () =>
@@ -871,5 +884,263 @@ describe("the expected debit of a new priced offer (OBE-165)", () => {
     expect(written(insert)).toEqual({ columns: NONE, payment: { paidFromSupplierBalance: true } });
     expect(routed).toEqual([OTHER]);
     expect(balance.calls).toEqual([]);
+  });
+});
+
+describe("Velexis's price rules on a priced offer (OBE-192)", () => {
+  const RULE_ID = "rul_01M4TAC3D4E5F6G7H8J9K0M1N1";
+  /** The supply source of the stored offers (`other`, SUPPLY_ID), Velexis's own. */
+  const VELEXIS_SOURCE = "ssr_01M4TAAN1P2Q3R4S5T6V7W8X9A";
+
+  /** The rules read by the handlers of `priceRules` (OBE-192). */
+  const ruleReads = vi.fn();
+
+  /** The API's price rules, on doubles: one rule (version 3) that adds 987.6543 % to IB's fares of Velexis's source. */
+  function priceRules(): readonly HookBinding[] {
+    const rule: SupplyRule = {
+      id: RULE_ID,
+      version: 3,
+      hook: "post-action",
+      conditions: { carriers: ["IB"] },
+      effect: { kind: "adjust_price", percentage: "987.6543", amount: null },
+      priority: 1,
+      activeFrom: null,
+      activeUntil: null,
+    };
+    ruleReads.mockReset();
+    const reader = {
+      rules: vi.fn(() => {
+        ruleReads();
+        return Promise.resolve({ rules: [rule], refused: [] });
+      }),
+    };
+    const cache = {
+      supplySourceOfId: vi.fn(() =>
+        Promise.resolve({ supplyId: SUPPLY_ID, supplySourceId: VELEXIS_SOURCE, current: true }),
+      ),
+      supplySource: vi.fn(() =>
+        Promise.resolve({
+          id: VELEXIS_SOURCE,
+          supplier: OTHER,
+          environment: "test",
+          credentialSource: "velexis",
+          tenantId: null,
+          salesStop: null,
+          supplyId: SUPPLY_ID,
+          supplierAccountId: null,
+        }),
+      ),
+    };
+    return new PriceRules(reader as never, cache as never, { now: () => NOW } as never).bindings;
+  }
+
+  /** The stored priced offer the rule adjusted: the stub's 98.47 at a cost price of 1071.01, no markup. */
+  function adjustedRow(): PricedOfferRow {
+    const snapshot = snapshotV2([]);
+    return {
+      ...pricedRow(OTHER, {
+        ...snapshot,
+        resultsTotal: "1071.01",
+        offers: snapshot.offers.map((entry) => ({ ...entry, net: "1071.01", selling: "1071.01" })),
+      }),
+      supplyId: SUPPLY_ID,
+      netTotal: "1071.01",
+      sellingTotal: "1071.01",
+      priceAdjustment: "972.54",
+    };
+  }
+
+  /** The stored offer the rule adjusted at Search: the stub's 98.47 at a cost price of 1071.01, no markup. */
+  const adjustedOffer = (): OfferRow => ({
+    ...offerRow(OTHER),
+    netTotal: "1071.01",
+    sellingTotal: "1071.01",
+    priceAdjustment: "972.54",
+  });
+
+  /** The columns of Velexis's price rules and the amounts the refused insert would have written. */
+  const written = (insert: ReturnType<typeof harness>["insert"]) => {
+    const [, , values] = insert.mock.calls[0] ?? [];
+    return {
+      net_total: values?.["net_total"],
+      selling_total: values?.["selling_total"],
+      price_changed: values?.["price_changed"],
+      price_adjustment: values?.["price_adjustment"],
+      price_rule_versions:
+        typeof values?.["price_rule_versions"] === "string"
+          ? JSON.parse(values["price_rule_versions"])
+          : values?.["price_rule_versions"],
+    };
+  };
+
+  it("[OBE-192 AC2] [OBE-192 AC3] flights.price stores the cost price as net_total, the adjustment as its own amount and pins the rule; the snapshot gains no member", async () => {
+    const { service, insert } = harness(pricedRow(OTHER, snapshotV1([])), ANSWER, {
+      bindings: priceRules(),
+      offers: [adjustedOffer()],
+    });
+
+    await expect(service.price({ body: { offerIds: [OFFER_ID] } })).rejects.toBeInstanceOf(StopAtInsert);
+
+    expect(written(insert)).toEqual({
+      net_total: "1071.01",
+      selling_total: "1071.01",
+      price_changed: false,
+      price_adjustment: "972.54",
+      price_rule_versions: [{ id: RULE_ID, version: 3 }],
+    });
+    const snapshot = writtenSnapshot(insert) as { offers: Array<Record<string, unknown>> };
+    expect(snapshot).toMatchObject({ version: 2, offers: [{ offerId: OFFER_ID, net: "1071.01" }] });
+    expect(Object.keys(snapshot.offers[0] ?? {}).sort()).toEqual(
+      Object.keys(snapshotV2([]).offers[0] ?? {}).sort(),
+    );
+    // 2026-12-19 (OBE-192 review): the same pricing without a rule writes a snapshot of the same members, at its top
+    // level and in each entry, and the snapshot holds neither the adjustment nor the rule.
+    const plain = harness(pricedRow(OTHER, snapshotV1([])));
+    await expect(plain.service.price({ body: { offerIds: [OFFER_ID] } })).rejects.toBeInstanceOf(
+      StopAtInsert,
+    );
+    const unadjusted = writtenSnapshot(plain.insert) as { offers: Array<Record<string, unknown>> };
+    expect(Object.keys(snapshot).sort()).toEqual(Object.keys(unadjusted).sort());
+    expect(snapshot.offers.map((entry) => Object.keys(entry).sort())).toEqual(
+      unadjusted.offers.map((entry) => Object.keys(entry).sort()),
+    );
+    expect(JSON.stringify(snapshot)).not.toContain("972.54");
+    expect(JSON.stringify(snapshot)).not.toContain(RULE_ID);
+    // The stored answer stays the supplier's: its offer's grandTotal is 98.47.
+    const response = JSON.parse(String(insert.mock.calls[0]?.[2]?.["response"])) as {
+      data: { flightOffers: Array<{ price: { grandTotal: string } }> };
+    };
+    expect(response.data.flightOffers[0]?.price.grandTotal).toBe("98.47");
+  });
+
+  it("[OBE-192 AC5] without a rule, flights.price, the re-price and the child of checkout.setAncillaries write no adjustment and pin nothing", async () => {
+    const base = pricedRow(OTHER, snapshotV2([]));
+    for (const call of ["price", "reprice", "services"] as const) {
+      const { service, insert } = harness(base);
+      const asked =
+        call === "price"
+          ? service.price({ body: { offerIds: [OFFER_ID] } })
+          : call === "reprice"
+            ? service.repriceForCheckout({
+                pricedOfferId: PRICED_ID,
+                bookingId: "bkg_01JA4CE5H8K1M4P7R0T3V6Y9B2",
+              })
+            : service.storeServicesPricing({} as never, {
+                base,
+                request: { data: { type: "flight-offers-pricing", flightOffers: [PAYLOAD] } },
+                include: [],
+                reply: { body: ANSWER, call: { durationMs: 1 } } as never,
+                extras: [],
+              });
+
+      await expect(asked, call).rejects.toBeInstanceOf(StopAtInsert);
+      expect(written(insert), call).toMatchObject({
+        net_total: "98.47",
+        price_adjustment: null,
+        price_rule_versions: null,
+      });
+    }
+  });
+
+  it("[OBE-192 AC3] the re-price of checkout.complete is a new pricing with the rules of that moment, named with the minor units", async () => {
+    const { service, insert, quoteAirOffers } = harness(adjustedRow(), ANSWER, {
+      bindings: priceRules(),
+      offers: [adjustedOffer()],
+    });
+
+    await expect(
+      service.repriceForCheckout({ pricedOfferId: PRICED_ID, bookingId: "bkg_01JA4CE5H8K1M4P7R0T3V6Y9B2" }),
+    ).rejects.toBeInstanceOf(StopAtInsert);
+
+    expect(quoteAirOffers).toHaveBeenCalledOnce();
+    expect(written(insert)).toEqual({
+      net_total: "1071.01",
+      selling_total: "1071.01",
+      price_changed: false,
+      price_adjustment: "972.54",
+      price_rule_versions: [{ id: RULE_ID, version: 3 }],
+    });
+  });
+
+  it("[OBE-192 AC3] the child of checkout.setAncillaries keeps its base's adjustment and pins, reads no rule, and keeps the fare when the supplier's is unchanged", async () => {
+    const base = adjustedRow();
+    const pins = [{ id: RULE_ID, version: 3 }];
+    const { service, insert } = harness(base, ANSWER, { pins, offers: [adjustedOffer()] });
+
+    await expect(
+      service.storeServicesPricing({} as never, {
+        base,
+        request: { data: { type: "flight-offers-pricing", flightOffers: [PAYLOAD] } },
+        include: [],
+        reply: { body: ANSWER, call: { durationMs: 1 } } as never,
+        extras: [],
+      }),
+    ).rejects.toBeInstanceOf(StopAtInsert);
+
+    // The supplier's fare (98.47) plus the base's adjustment is the base's cost price: the fare is kept.
+    expect(written(insert)).toEqual({
+      net_total: "1071.01",
+      selling_total: "1071.01",
+      price_changed: false,
+      price_adjustment: "972.54",
+      price_rule_versions: pins,
+    });
+    expect(writtenSnapshot(insert)).toMatchObject({ offers: [{ net: "1071.01", selling: "1071.01" }] });
+  });
+
+  it("[OBE-192 AC3] the child of an adjusted base whose supplier's fare moved is priced at the new fare plus the base's adjustment", async () => {
+    const base = adjustedRow();
+    const pins = [{ id: RULE_ID, version: 3 }];
+    const moved = structuredClone(ANSWER) as {
+      data: { flightOffers: Array<{ price: Record<string, unknown> }> };
+    };
+    const price = moved.data.flightOffers[0]?.price as Record<string, unknown>;
+    Object.assign(price, { total: "100.47", base: "58.00", grandTotal: "100.47" });
+    const { service, insert } = harness(base, ANSWER, { pins, offers: [adjustedOffer()] });
+
+    await expect(
+      service.storeServicesPricing({} as never, {
+        base,
+        request: { data: { type: "flight-offers-pricing", flightOffers: [PAYLOAD] } },
+        include: [],
+        reply: { body: moved, call: { durationMs: 1 } } as never,
+        extras: [],
+      }),
+    ).rejects.toBeInstanceOf(StopAtInsert);
+
+    expect(written(insert)).toEqual({
+      net_total: "1073.01",
+      selling_total: "1073.01",
+      price_changed: true,
+      price_adjustment: "972.54",
+      price_rule_versions: pins,
+    });
+  });
+
+  it("[OBE-192 AC1] [OBE-192 AC3] a read of an adjusted priced offer folds the stored adjustment with the markup: its amounts add up to the selling total, none is the supplier's own, and no rule is read", async () => {
+    const bindings = priceRules();
+    const { service } = harness(adjustedRow(), ANSWER, { bindings, offers: [adjustedOffer()] });
+
+    const priced = await service.forCheckout({} as never, PRICED_ID);
+
+    const price = priced?.pricedOffer.price;
+    expect(price).toMatchObject({
+      total: { amount: "1071.01", currency: "EUR" },
+      base: { amount: "1028.54", currency: "EUR" },
+      taxes: { amount: "42.47", currency: "EUR" },
+      perAdult: { amount: "1071.01", currency: "EUR" },
+    });
+    expect(price?.breakdown?.travelers.map((traveler) => traveler.total.amount)).toEqual(["1071.01"]);
+    const [offer] = priced?.pricedOffer.offers ?? [];
+    expect(offer?.price).toMatchObject({
+      total: { amount: "1071.01", currency: "EUR" },
+      base: { amount: "1028.54", currency: "EUR" },
+      perAdult: { amount: "1071.01", currency: "EUR" },
+    });
+    for (const member of [price, offer?.price]) {
+      expect(JSON.stringify(member)).not.toContain("98.47");
+      expect(JSON.stringify(member)).not.toContain("972.54");
+    }
+    expect(ruleReads).not.toHaveBeenCalled();
   });
 });

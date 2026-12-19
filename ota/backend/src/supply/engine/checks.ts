@@ -16,11 +16,19 @@
 // after the owner's go for wave 74 and named in the wave's report, where the owner may change it: the frozen copies of
 // a handler's offers, and a result that throws when the engine reads it as outside its row (supply-engine.ts).
 // 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
+//
+// 2026-12-19 (OBE-192): the price rules change the `price` member alone (its `base`, `total` and `grandTotal`), so "a
+// price" stays the `price` member and the check is not widened to the travellers' amounts: the services fold the
+// adjustment into the answers instead (shopping/offers.mapper.ts). A post-action result of Search and of Price may name
+// the rule applied to each offer whose price it changed (`rules`, hooks.ts), each a kept offer by its supplier offer
+// reference whose price differs from the one it was given, none twice, each rule of `PRE_ACTION_SKIP_REASON`'s
+// pattern; anything else in it is outside the row. The checked value carries them (`KeptOffers`).
 import { AppError } from "@velexis/errors";
 import { isDeepStrictEqual } from "node:util";
 import type { NeutralOffer, NeutralPrice } from "../interface";
 import {
   PRE_ACTION_SKIP_REASON,
+  type AppliedPriceRule,
   type DeepReadonly,
   type HookSource,
   type MergedHookOffer,
@@ -189,22 +197,98 @@ export function checkRefusal(result: unknown): Checked<never> {
 // ---- Post-action ---------------------------------------------------------------------------------------------------
 
 /**
+ * What the engine keeps of a post-action result of Search or Price: the offers, and the rule applied to each offer
+ * whose price the result changed, by its supplier offer reference (OBE-192; empty when the result names none).
+ * Proposed (lead), made after the owner's go for wave 90 and named in the wave's report, where the owner may change it:
+ * the name `KeptOffers` and its members.
+ */
+export interface KeptOffers {
+  readonly offers: readonly DeepReadonly<NeutralOffer>[];
+  readonly rules: ReadonlyMap<string, AppliedPriceRule>;
+}
+
+/** The offers of a post-action result, read once and copied, and its `rules` member when it has one. */
+function postActionListsOf(
+  result: unknown,
+): { readonly listed: readonly unknown[]; readonly rules: unknown } | undefined {
+  if (hasExactly(result, "offers", "rules")) {
+    const listed = copyOfList(result["offers"]);
+    return listed === undefined ? undefined : { listed, rules: result["rules"] };
+  }
+  const listed = listOf(result, "offers");
+  return listed === undefined ? undefined : { listed, rules: [] };
+}
+
+/**
+ * The rules of a post-action result (read once): each names, by its supplier offer reference, a kept offer whose price
+ * differs from the offer it was given (`changed`), none twice, with a rule of `PRE_ACTION_SKIP_REASON`'s pattern;
+ * `undefined` when one does not.
+ */
+function appliedRulesOf(
+  changed: ReadonlySet<string>,
+  value: unknown,
+): ReadonlyMap<string, AppliedPriceRule> | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const rules = new Map<string, AppliedPriceRule>();
+  for (const item of [...(value as unknown[])]) {
+    if (!hasExactly(item, "supplierOfferRef", "rule")) {
+      return undefined;
+    }
+    const { supplierOfferRef: ref, rule } = item;
+    if (
+      typeof ref !== "string" ||
+      !changed.has(ref) ||
+      rules.has(ref) ||
+      typeof rule !== "string" ||
+      !PRE_ACTION_SKIP_REASON.test(rule)
+    ) {
+      return undefined;
+    }
+    rules.set(ref, rule as AppliedPriceRule);
+  }
+  return rules;
+}
+
+/** The kept value of a post-action result, or outside the row when its rules are not of the row (OBE-192). */
+function keptOffersOf(
+  pairs: ReadonlyArray<readonly [DeepReadonly<NeutralOffer>, unknown]>,
+  kept: readonly unknown[],
+  value: unknown,
+): Checked<KeptOffers> {
+  const changed = new Set(
+    pairs
+      .filter(
+        ([before, after]) => !isDeepStrictEqual(before.price, (after as DeepReadonly<NeutralOffer>).price),
+      )
+      .map(([before]) => before.supplierOfferRef),
+  );
+  const rules = appliedRulesOf(changed, value);
+  return rules === undefined
+    ? OUTSIDE_ROW
+    : { kind: "changed", value: { offers: kept as readonly DeepReadonly<NeutralOffer>[], rules } };
+}
+
+/**
  * Search's post-action: nothing, or `{ offers }`, some of `given` in their order, each the same offer as given but
  * for its price. A new offer, a changed flight or another order is outside the row. The changed value holds the
- * engine's own frozen copies of the offers that are not given ones.
+ * engine's own frozen copies of the offers that are not given ones. 2026-12-19 (OBE-192): the result may also hold
+ * `rules` (see the file header).
  */
 export function checkSearchPostAction(
   given: readonly DeepReadonly<NeutralOffer>[],
   result: unknown,
-): Checked<readonly DeepReadonly<NeutralOffer>[]> {
+): Checked<KeptOffers> {
   if (result === undefined) {
     return UNCHANGED;
   }
-  const listed = listOf(result, "offers");
-  if (listed === undefined) {
+  const lists = postActionListsOf(result);
+  if (lists === undefined) {
     return OUTSIDE_ROW;
   }
-  const kept = ownCopies(given, listed);
+  const kept = ownCopies(given, lists.listed);
+  const pairs: Array<readonly [DeepReadonly<NeutralOffer>, unknown]> = [];
   let next = 0;
   for (const offer of kept) {
     // Each kept offer is the next given offer with its reference: dropping keeps the order, and nothing is added.
@@ -216,20 +300,22 @@ export function checkSearchPostAction(
     if (before === undefined || !sameButPrice(before, offer)) {
       return OUTSIDE_ROW;
     }
+    pairs.push([before, offer]);
     next += 1;
   }
-  return { kind: "changed", value: kept as readonly DeepReadonly<NeutralOffer>[] };
+  return keptOffersOf(pairs, kept, lists.rules);
 }
 
 /**
  * Price's post-action: nothing, every offer of `given` in its order with at most another price, or a refusal. An
  * offer left out is outside the row: Price drops an offer by refusing. The changed value holds the engine's own
- * frozen copies of the offers that are not given ones.
+ * frozen copies of the offers that are not given ones. 2026-12-19 (OBE-192): the result may also hold `rules` (see the
+ * file header).
  */
 export function checkPricePostAction(
   given: readonly DeepReadonly<NeutralOffer>[],
   result: unknown,
-): Checked<readonly DeepReadonly<NeutralOffer>[]> {
+): Checked<KeptOffers> {
   if (result === undefined) {
     return UNCHANGED;
   }
@@ -237,15 +323,19 @@ export function checkPricePostAction(
   if (refusal !== undefined) {
     return { kind: "refused", error: refusal };
   }
-  const listed = listOf(result, "offers");
-  if (listed === undefined) {
+  const lists = postActionListsOf(result);
+  if (lists === undefined) {
     return OUTSIDE_ROW;
   }
-  const offers = ownCopies(given, listed);
+  const offers = ownCopies(given, lists.listed);
   if (offers.length !== given.length || given.some((before, index) => !sameButPrice(before, offers[index]))) {
     return OUTSIDE_ROW;
   }
-  return { kind: "changed", value: offers as readonly DeepReadonly<NeutralOffer>[] };
+  return keptOffersOf(
+    given.map((before, index) => [before, offers[index]] as const),
+    offers,
+    lists.rules,
+  );
 }
 
 // ---- Post-merge ----------------------------------------------------------------------------------------------------

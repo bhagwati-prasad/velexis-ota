@@ -17,6 +17,14 @@
 // MAD, alpha's Velexis source) now removes alpha's one source from a search from MAD, which then answers `424`. The
 // AC3 test's search, which must succeed to be priced, departs from BCN instead: no rule of the file matches it, and its
 // assertions stay as they were.
+//
+// 2026-12-19 (OBE-192; header only, the lead's reading of the go for wave 90, gap B): two sentences above no longer
+// hold. The rules are applied: since OBE-190 and OBE-193 the rules `exclude`, `deadline` and `prefer` of this file, and
+// since OBE-192 the price rules at the post-action points of Search and Price apply its rule `adjust` (the carrier IB,
+// alpha's Velexis source). So AC3's search from BCN is matched by the rule `adjust`, which raises the stub's IB offer to
+// a cost price of its own; the test prices the search's first stored offer, which the rule does not adjust. No answer
+// holds a rule's id, a marker or an effect's code all the same (the adjustment, an amount the rule computes, is no
+// marker), and every assertion, case and set-up of the file stays as it was.
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { Global, Module, type DynamicModule } from "@nestjs/common";
 import { INVALIDATION_CHANNEL, type InvalidationEvent } from "@velexis/api-types/jobs";

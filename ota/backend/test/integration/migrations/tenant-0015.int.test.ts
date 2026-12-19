@@ -9,7 +9,8 @@
 //   - upgrade: a schema at the previous version (0001 to 0005 and 0007 to 0014) with priced offers written by the
 //     previous release's writer (an Amadeus one, with its request); the deploy fan-out (`migrateTenants` as
 //     velexis_migrator) applies 0015 (and, since OBE-165, 0016, three nullable columns of the same table without a
-//     default), rewrites no row (the table keeps its file node and every row its xmin), the old rows have neither
+//     default, and since OBE-192, 0017, two more and one of flight_offers), rewrites no row (the table keeps its file
+//     node and every row its xmin), the old rows have neither
 //     column, so their reference is never consumed, the previous release's writer still inserts during the fan-out
 //     (schema versions N-1 and N), and the table ends with the catalogue of a fresh schema.
 // 0006 is reserved for OBE-105. The file runs on its own clone of the @velexis/testing template. Tenant rows are written
@@ -43,6 +44,8 @@ const MIGRATION_FILE = `${MIGRATION_ID}.sql`;
 const PREVIOUS_VERSION = "0014_allow_offer_content_types";
 /** The release's file after 0015: OBE-165's expected debit columns, which provisioning and the fan-out apply too. */
 const EXPECTED_DEBIT_ID = "0016_add_priced_offer_expected_debit";
+/** The release's file after 0016: OBE-192's price adjustment columns, which provisioning and the fan-out apply too. */
+const PRICE_ADJUSTMENT_ID = "0017_add_offer_price_adjustment";
 const TABLE = "priced_offers";
 const NOW = new Date("2027-01-10T08:00:00Z");
 /** 30 minutes after NOW: a PKFare reference's validity (PKF-025). */
@@ -292,14 +295,19 @@ describe("tenant migration 0015 on PostgreSQL (OBE-162)", () => {
     const result = await provision(schema);
 
     expect(result.created).toBe(true);
-    // The release's folder also holds 0016 (OBE-165), which follows 0015.
-    expect(result.applied.at(-2)).toMatchObject({ id: MIGRATION_ID, phase: "expand", status: "applied" });
-    expect(result.applied.at(-1)).toMatchObject({
+    // The release's folder also holds 0016 (OBE-165) and 0017 (OBE-192), which follow 0015.
+    expect(result.applied.at(-3)).toMatchObject({ id: MIGRATION_ID, phase: "expand", status: "applied" });
+    expect(result.applied.at(-2)).toMatchObject({
       id: EXPECTED_DEBIT_ID,
       phase: "expand",
       status: "applied",
     });
-    expect(result.applied.at(-2)?.checksum).toBe(
+    expect(result.applied.at(-1)).toMatchObject({
+      id: PRICE_ADJUSTMENT_ID,
+      phase: "expand",
+      status: "applied",
+    });
+    expect(result.applied.at(-3)?.checksum).toBe(
       createHash("sha256")
         .update(await readFile(join(TENANT_MIGRATIONS_DIR, MIGRATION_FILE)))
         .digest("hex"),
@@ -312,7 +320,12 @@ describe("tenant migration 0015 on PostgreSQL (OBE-162)", () => {
       `COMMENT ON COLUMN ${TABLE}.supplier_valid_until IS '…'`,
       `COMMENT ON COLUMN ${TABLE}.consumed_at IS '…'`,
     ]);
-    expect((await ledgerIds(schema)).slice(-3)).toEqual([PREVIOUS_VERSION, MIGRATION_ID, EXPECTED_DEBIT_ID]);
+    expect((await ledgerIds(schema)).slice(-4)).toEqual([
+      PREVIOUS_VERSION,
+      MIGRATION_ID,
+      EXPECTED_DEBIT_ID,
+      PRICE_ADJUSTMENT_ID,
+    ]);
     expect(await referenceColumns(schema)).toEqual([
       "supplier_valid_until timestamp with time zone true none true",
       "consumed_at timestamp with time zone true none true",
@@ -420,7 +433,7 @@ describe("tenant migration 0015 on PostgreSQL (OBE-162)", () => {
       expect(await referenceColumns(schema)).toEqual([]);
     });
 
-    it("[OBE-162 AC5] upgrades it with the deploy fan-out: 0015 (then 0016 of OBE-165), no row rewritten, the old rows without a validity, the previous writer still inserting, the catalogue of a fresh schema", async () => {
+    it("[OBE-162 AC5] upgrades it with the deploy fan-out: 0015 (then 0016 of OBE-165 and 0017 of OBE-192), no row rewritten, the old rows without a validity, the previous writer still inserting, the catalogue of a fresh schema", async () => {
       expect((await ledgerIds(schema)).at(-1)).toBe(PREVIOUS_VERSION);
       const before = await xmins(schema);
       const nodeBefore = await fileNode(schema);
@@ -430,12 +443,12 @@ describe("tenant migration 0015 on PostgreSQL (OBE-162)", () => {
 
       expect(fanOut.exitCode).toBe(0);
       expect(fanOut.report?.failed).toEqual([]);
-      expect(fanOut.report?.target).toBe(EXPECTED_DEBIT_ID);
+      expect(fanOut.report?.target).toBe(PRICE_ADJUSTMENT_ID);
       expect(
         fanOut.report?.applied.find((entry) => entry.schema === schema)?.files.map((file) => file.id),
-      ).toEqual([MIGRATION_ID, EXPECTED_DEBIT_ID]);
-      // Two nullable columns without a default (and 0016's three): the table keeps its file node and every row its
-      // xmin.
+      ).toEqual([MIGRATION_ID, EXPECTED_DEBIT_ID, PRICE_ADJUSTMENT_ID]);
+      // Two nullable columns without a default (and 0016's three, and 0017's two): the table keeps its file node and
+      // every row its xmin.
       expect(await fileNode(schema)).toBe(nodeBefore);
       expect(await xmins(schema)).toEqual(before);
       // The old rows have neither column, so their reference is never consumed.

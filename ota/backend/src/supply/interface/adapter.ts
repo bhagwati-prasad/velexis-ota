@@ -227,6 +227,17 @@
 // and named in the wave's report, where the owner may change it: the names `expectedDebit` and `ExpectedDebit` and its
 // members, and the member answered only to a query with `askedAt`.
 //
+// 2026-12-19 (OBE-192; plan A15 and A20; ADR-0030 items 13 and 20; OADR-0019 item 13 in its Velexis part): the queries
+// of Search, Price, the upsell and the extras catalogue may name the minor units of their currency (`minorUnits`,
+// optional, set by flights.search, flights.price, the re-price of checkout.complete, flights.upsell and the catalogue
+// from `reference.currencies`, as the card-fee query has them), which the price rules at the post-action points read to
+// round an adjustment; no adapter reads them, and a builder that sets none is unchanged. An offer of a search or an
+// upsell answer (`SearchedOffer`) and a confirmed offer (`NeutralConfirmedOffer`, offers.ts) may carry the price rule
+// that changed its price there (`priceRule`, `OfferPriceRule`: the rule's id and version and the source's own
+// `grandTotal`), which only the engine answers and an adapter never sets. Proposed (lead), made after the owner's go for
+// wave 90 and named in the wave's report, where the owner may change it: the names `minorUnits`, `priceRule`,
+// `OfferPriceRule` and its members.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -242,6 +253,7 @@ import type {
   NeutralOffer,
   NeutralPricedOffer,
   NeutralPricingReply,
+  OfferPriceRule,
 } from "./offers";
 import type { NeutralOrder, NeutralOrderWarning } from "./orders";
 import type {
@@ -400,6 +412,11 @@ export interface SearchQuery {
   readonly currency: string;
   readonly defaults: SearchDefaults;
   readonly scope: SearchScope;
+  /**
+   * The minor units of `currency` (`reference.currencies`), which flights.search names (OBE-192): the price rules at
+   * Search's post-action point round an adjustment to them. No adapter reads it; absent where no service set it.
+   */
+  readonly minorUnits?: number | undefined;
 }
 
 /** Why a source is not called for a query, as `prepare` answers it. */
@@ -431,6 +448,11 @@ export type SearchPreparation<Prepared> =
 export interface SearchedOffer {
   readonly payload: unknown;
   readonly offer: NeutralOffer;
+  /**
+   * The price rule that changed `offer`'s price at a post-action point (OBE-192), which the engine answers; an adapter
+   * never sets it, and it is absent when no rule changed the price.
+   */
+  readonly priceRule?: OfferPriceRule | undefined;
 }
 
 /** The answer of `send`: one of the search outcomes but `skipped`, which `prepare` answers. */
@@ -481,6 +503,12 @@ export interface PriceQuery {
    * not stored as a priced offer; the source then answers no validity.
    */
   readonly askedAt?: Date | undefined;
+  /**
+   * The minor units of the offers' currency (`reference.currencies`), which flights.price and the re-price of
+   * checkout.complete name (OBE-192): the price rules at Price's post-action point round an adjustment to them. No
+   * adapter reads it; absent for a load, whose fare price nothing stores.
+   */
+  readonly minorUnits?: number | undefined;
 }
 
 /**
@@ -546,6 +574,11 @@ export interface UpsellQuery {
   readonly offers: readonly PriceOffer[];
   /** The card hints as the API received them (`UpsellRequest.payments`); none when absent. */
   readonly payments?: readonly Schemas["OfferPaymentCard"][] | undefined;
+  /**
+   * The minor units of the offers' currency (`reference.currencies`), which flights.upsell names (OBE-192), for the
+   * price rules at Price's post-action point. No adapter reads it.
+   */
+  readonly minorUnits?: number | undefined;
 }
 
 /** Why the offers cannot be upsold together: a field error of the body, or offers the source cannot combine. */
@@ -593,6 +626,11 @@ export interface UpsellCall<Prepared> {
 export interface ExtrasCatalogueQuery {
   readonly offers: readonly PriceOffer[];
   readonly forceClass: boolean;
+  /**
+   * The minor units of the offers' currency (`reference.currencies`), for the price rules at Price's post-action point
+   * (OBE-192). No adapter reads it.
+   */
+  readonly minorUnits?: number | undefined;
 }
 
 /** One extra selected for the price with selections (OBE-130): a traveller's extra on segments of one offer. */

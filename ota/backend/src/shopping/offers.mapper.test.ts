@@ -8,6 +8,10 @@
 // 2026-12-16 (OBE-160): the criteria echo of a search that sent no Amadeus request, and a stored PKFare offer read by
 // the look-up of src/supply/readers/ (the PKFare reader) into the API's FlightOffer; the stored payload is built from the
 // recorded Shopping answer of X-057's set by the PKFare adapter's copy (unit tests may import an adapter, X-060).
+// 2026-12-19 (OBE-192; the owner's answer of 2026-12-19 on its Files, gap E): a stored offer of a Velexis source that a
+// Velexis price rule adjusted carries the adjustment (`priceAdjustment`), which the selling price folds with the markup
+// over the supplier's reading, so its amounts add up to the selling total and none is the supplier's own; console
+// scope's `netPrice` is the cost price and its `markup` the OTA's markup; without an adjustment the answer is equal.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -33,6 +37,7 @@ import {
   pricingInputOf,
   searchCriteriaOf,
   searchSummaryOf,
+  sellingPriceOf,
   toFlightOffer,
   type DisplayNames,
   type FlightSearchAdvancedRequest,
@@ -834,6 +839,105 @@ describe("toFlightOffer in console scope, for both kinds of source [OBE-152]", (
 
     expect(own?.amadeus).toEqual(ROUND_TRIP);
     expect(own?.netPrice).toEqual({ amount: STORED.netTotal, currency: STORED.currency });
+  });
+});
+
+describe("an offer adjusted by a Velexis price rule (OBE-192, gap E)", () => {
+  const SUPPLY_ID = "sup_0123456789ABCDEF";
+  const VELEXIS: VelexisSupply = Object.freeze({ isVelexis: (row: SupplyRow) => row.supplyId === SUPPLY_ID });
+  /** The round trip (the supplier's net 900.00) at a cost price of 1023.45 (an adjustment of 123.45), 50.00 markup. */
+  const ADJUSTED: StoredOffer = Object.freeze({
+    ...STORED,
+    supplyId: SUPPLY_ID,
+    netTotal: "1023.45",
+    priceAdjustment: "123.45",
+    markupAmount: "50.00",
+    sellingTotal: "1073.45",
+  });
+  /** Every string of a JSON value. */
+  const strings = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.flatMap(strings)
+      : value !== null && typeof value === "object"
+        ? Object.values(value).flatMap(strings)
+        : typeof value === "string"
+          ? [value]
+          : [];
+
+  it("[OBE-192 AC1] folds the adjustment with the markup into the base fare: every amount adds up to the selling total, and none is the supplier's own price or the adjustment", () => {
+    const offer = toFlightOffer(ADJUSTED, context({ supply: VELEXIS }));
+
+    expect(offer?.price).toEqual({
+      currency: "EUR",
+      total: { amount: "1073.45", currency: "EUR" },
+      base: { amount: "773.45", currency: "EUR" },
+      taxes: { amount: "295.00", currency: "EUR" },
+      fees: { amount: "5.00", currency: "EUR" },
+      additionalServices: null,
+      perAdult: { amount: "715.63", currency: "EUR" },
+      breakdown: {
+        travelers: [
+          {
+            travelerId: "1",
+            travelerType: "ADULT",
+            base: { amount: "515.63", currency: "EUR" },
+            taxes: { amount: "200.00", currency: "EUR" },
+            fees: { amount: "0.00", currency: "EUR" },
+            total: { amount: "715.63", currency: "EUR" },
+            taxDetails: [{ code: "FR", amount: { amount: "150.00", currency: "EUR" } }],
+          },
+          {
+            travelerId: "2",
+            travelerType: "CHILD",
+            base: { amount: "257.82", currency: "EUR" },
+            taxes: { amount: "100.00", currency: "EUR" },
+            fees: { amount: "0.00", currency: "EUR" },
+            total: { amount: "357.82", currency: "EUR" },
+            taxDetails: [],
+          },
+        ],
+        fees: [{ type: "ticketing", amount: { amount: "5.00", currency: "EUR" }, description: null }],
+      },
+    });
+    const price = offer?.price;
+    const sum = (...amounts: Array<{ amount: string } | null | undefined>): string =>
+      amounts.reduce((total, amount) => total.plus(amount?.amount ?? 0), new Money(0)).toFixed(2);
+    expect(sum(price?.base, price?.taxes, price?.fees, price?.additionalServices)).toBe(price?.total.amount);
+    expect(sum(...(price?.breakdown?.travelers ?? []).map((traveler) => traveler.total))).toBe(
+      price?.total.amount,
+    );
+    // The supplier's net price (900.00, a traveller's 600.00 and 300.00, the base 600.00) and the adjustment (123.45)
+    // are in no member; no `amadeus` member for a Velexis source.
+    expect(offer).not.toHaveProperty("amadeus");
+    for (const amount of ["900.00", "600.00", "300.00", "123.45", "1023.45"]) {
+      expect(strings(offer), amount).not.toContain(amount);
+    }
+  });
+
+  it("[OBE-192 AC1] console scope answers the cost price as netPrice and the OTA's markup as markup, the price as customer scope's", () => {
+    const offer = toFlightOffer(ADJUSTED, context({ scope: "console", supply: VELEXIS }));
+    const customer = toFlightOffer(ADJUSTED, context({ supply: VELEXIS }));
+
+    expect(offer?.netPrice).toEqual({ amount: "1023.45", currency: "EUR" });
+    expect(offer?.markup?.amount).toEqual({ amount: "50.00", currency: "EUR" });
+    expect(offer?.price).toEqual(customer?.price);
+    expect(strings(offer)).not.toContain("123.45");
+    expect(strings(offer)).not.toContain("900.00");
+  });
+
+  it("[OBE-192 AC5] without an adjustment (null or absent) the selling price and the answer are those of before", () => {
+    const offer = parsed();
+    for (const priceAdjustment of [null, undefined]) {
+      expect(sellingPriceOf(offer, { ...STORED, priceAdjustment }, 2, true)).toEqual(
+        sellingPriceOf(offer, STORED, 2, true),
+      );
+      for (const scope of ["customer", "console"] as const) {
+        expect(toFlightOffer({ ...STORED, priceAdjustment }, context({ scope }))).toEqual(
+          toFlightOffer(STORED, context({ scope })),
+        );
+      }
+    }
+    expect(sellingPriceOf(offer, STORED, 2, false).base).toEqual({ amount: "690.00", currency: "EUR" });
   });
 });
 

@@ -734,6 +734,10 @@ export interface FlightOffers {
   origin_iata: string | null;
   payload: Json;
   position: number | null;
+  /**
+   * The adjustment of Velexis's price rule applied to this offer of a Velexis source, in the offer's currency: net_total is the supplier's net plus it, the OTA's cost price. Written at Search and in the upsell, from the post-action point of the supply engine; never returned by the API. NULL on a row written before the column, on a row of an OTA's own source and on an offer no rule adjusted.
+   */
+  price_adjustment: Numeric | null;
   refundable: boolean | null;
   search_id: string | null;
   selling_total: Numeric;
@@ -1046,7 +1050,15 @@ export interface PricedOffers {
   offer_id: string;
   offer_ids: string[];
   parent_priced_offer_id: string | null;
+  /**
+   * The adjustment of Velexis's price rules applied to the offers of this priced offer of a Velexis source, summed, in the priced offer's currency: net_total is the supplier's net plus it, the OTA's cost price. Written at Price (flights.price, the re-price of checkout.complete) from the post-action point of the supply engine, and copied from its base by a child priced offer with extras; kept as stored, never computed again; never returned by the API. NULL on a row written before the column, on a row of an OTA's own source and on a priced offer no rule adjusted.
+   */
+  price_adjustment: Numeric | null;
   price_changed: Generated<boolean>;
+  /**
+   * The price rules this priced offer applied, pinned: a list of {"id", "version"} of Velexis's price rules, in the order of its offers, none twice. Written at Price with price_adjustment and copied from its base by a child priced offer with extras; a later change of a rule does not change it; never returned by the API. NULL on a row written before the column, on a row of an OTA's own source and on a priced offer no rule adjusted.
+   */
+  price_rule_versions: Json | null;
   response: Json;
   selling_total: Numeric;
   /**

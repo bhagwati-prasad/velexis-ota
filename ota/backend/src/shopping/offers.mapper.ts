@@ -27,8 +27,13 @@
 //   (`searchCriteriaOf` without the request), in both scopes.
 //   2026-12-10 (OBE-152; ADR-0030 item 17 and Annex A rules 1.1 and 3.2, multi-supplier plan §4.7, plan key OS-07):
 //   console scope leaves `amadeus` out for such an offer too, so no scope answers its verbatim payload. `netPrice` is
-//   the row's net total, the OTA's cost price: until Velexis's price rules exist (OBE-192) the price Velexis sets equals
-//   the supplier's net, so the stored net total is that cost price. An offer of an OTA's own source answers as before.
+//   the row's net total, the OTA's cost price. An offer of an OTA's own source answers as before.
+//   2026-12-19 (OBE-192): Velexis's price rules exist: a rule's adjustment makes the stored net total the supplier's net
+//   plus it (the cost price, which console scope's `netPrice` answers), and the row carries the adjustment
+//   (`priceAdjustment`, `flight_offers.price_adjustment`). The stored payload stays the supplier's, so the selling price
+//   folds the adjustment with the markup over the supplier's reading (`sellingPriceOf`): every amount of the answer adds
+//   up to the selling total, and none is the supplier's own price. Console scope's `markup` stays the OTA's markup. An
+//   offer without an adjustment answers as before.
 import type { components } from "@velexis/api-types";
 import {
   Money,
@@ -531,15 +536,24 @@ function feesTotal(price: ParsedPrice): MoneyValue {
   return price.fees.reduce((sum, fee) => sum.plus(fee.amount), new Money(0));
 }
 
-/** The selling price of an offer (SellingPrice): the markup folded into the base fare. */
+/**
+ * The selling price of an offer (SellingPrice): the markup folded into the base fare. 2026-12-19 (OBE-192): with the
+ * adjustment of Velexis's price rules (`priceAdjustment`), which the supplier's reading does not hold, folded the same
+ * way, so the amounts add up to the selling total and none is the supplier's own; without one, as before.
+ */
 export function sellingPriceOf(
   offer: ParsedOffer,
-  stored: { readonly markupAmount: string; readonly sellingTotal: string; readonly currency: string },
+  stored: {
+    readonly markupAmount: string;
+    readonly priceAdjustment?: string | null | undefined;
+    readonly sellingTotal: string;
+    readonly currency: string;
+  },
   minorUnits: number,
   withBreakdown: boolean,
 ): SellingPrice {
   const { currency } = stored;
-  const markup = new Money(stored.markupAmount);
+  const markup = new Money(stored.markupAmount).plus(stored.priceAdjustment ?? 0);
   const price = offer.price;
   const fees = feesTotal(price);
   const taxes = new Money(price.total).minus(price.base).minus(fees);
@@ -911,6 +925,11 @@ export interface StoredOffer {
   readonly currency: string;
   readonly netTotal: string;
   readonly markupAmount: string;
+  /**
+   * The adjustment of Velexis's price rules inside `netTotal` (OBE-192: `net_total` is the supplier's net plus it, the
+   * OTA's cost price); `null` or absent for an offer that no rule adjusted.
+   */
+  readonly priceAdjustment?: string | null | undefined;
   readonly sellingTotal: string;
   readonly markupRuleId: string | null;
   readonly markupRuleName: string | null;

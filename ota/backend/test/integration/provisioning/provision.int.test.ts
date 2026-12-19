@@ -48,8 +48,9 @@ const DML = ["SELECT", "INSERT", "UPDATE", "DELETE"];
 /** SQLSTATE admin_shutdown: the provisioning connection was terminated. */
 const ADMIN_SHUTDOWN = "57P01";
 /**
- * The last file of migrations/tenant: the version a new schema reaches (0016_add_priced_offer_expected_debit, OBE-165,
- * after 0015_add_priced_offer_reference_columns of OBE-162, 0014_allow_offer_content_types of OBE-153,
+ * The last file of migrations/tenant: the version a new schema reaches (0017_add_offer_price_adjustment, OBE-192, after
+ * 0016_add_priced_offer_expected_debit of OBE-165, 0015_add_priced_offer_reference_columns of OBE-162,
+ * 0014_allow_offer_content_types of OBE-153,
  * 0013_allow_pkfare_supplier_requests of OBE-159, 0012_add_supplier_request_supply_id of OBE-149,
  * 0011_add_booking_supplier_orders of OBE-168, 0010_add_booking_supplier_fence of OBE-145,
  * 0009_add_booking_source_columns of OBE-125, 0008_allow_platform_staff_actor of OBE-196,
@@ -57,12 +58,12 @@ const ADMIN_SHUTDOWN = "57P01";
  * 0005_add_cancellation_claim_tighten_calling_codes of FIX-W31-OTA, 0004_add_payment_card_fee_lines of FIX-W28-CANCEL,
  * 0003_add_booking_sync_claim of FIX-W27-SYNC and 0002_add_mvp_tenant_deltas of OBE-008; 0006 is reserved for OBE-105).
  */
-const SCHEMA_VERSION = "0016_add_priced_offer_expected_debit";
+const SCHEMA_VERSION = "0017_add_offer_price_adjustment";
 /**
  * The tables of a complete tenant schema: the 42 of the baseline, the 2 that migration 0002 adds (OBE-008), the one of
  * 0007 (`flight_search_sources`, OBE-113) and the one of 0011 (`booking_supplier_orders`, OBE-168); 0008 (OBE-196),
- * 0009 (OBE-125), 0010 (OBE-145), 0012 (OBE-149), 0013 (OBE-159), 0014 (OBE-153), 0015 (OBE-162) and 0016 (OBE-165)
- * add none.
+ * 0009 (OBE-125), 0010 (OBE-145), 0012 (OBE-149), 0013 (OBE-159), 0014 (OBE-153), 0015 (OBE-162), 0016 (OBE-165) and
+ * 0017 (OBE-192) add none.
  */
 const TENANT_TABLE_COUNT = 46;
 

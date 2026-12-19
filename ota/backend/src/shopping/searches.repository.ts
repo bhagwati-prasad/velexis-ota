@@ -21,6 +21,10 @@
 // `null`: it keeps its place in the facets and has no upsell link; a row that names neither is still an internal error.
 // `insertSearchSources` replaces the search's earlier rows in its transaction: the search writes the plan's sources
 // before the fan-out, and the answer's replace them (a call with no rows writes and removes nothing).
+//
+// 2026-12-19 (OBE-192; tenant migration 0017): `insertOffers` writes the adjustment of Velexis's price rules that the
+// search gives an offer (`price_adjustment`, null without one), and `listOffers` reads it as `priceAdjustment`, which
+// the mapper folds into the answer's price with the markup (offers.mapper.ts `sellingPriceOf`); no answer returns it.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase, type Transaction } from "@velexis/db";
 import type { SearchOutcome } from "../supply/interface";
@@ -539,6 +543,7 @@ export class SearchesRepository {
       net_total: string;
       markup_amount: string;
       selling_total: string;
+      price_adjustment: string | null;
       markup_rule_id: string | null;
       markup_rule_name: string | null;
       expires_at: Date;
@@ -550,7 +555,8 @@ export class SearchesRepository {
     }>`
       SELECT o.id, o.search_id, o.supplier, o.supply_id, o.source, o.payload, o.currency::text AS currency,
              ${AMOUNTS_AS_TEXT.netTotal} AS net_total, ${AMOUNTS_AS_TEXT.markupAmount} AS markup_amount,
-             ${AMOUNTS_AS_TEXT.sellingTotal} AS selling_total, o.markup_rule_id, r.name AS markup_rule_name,
+             ${AMOUNTS_AS_TEXT.sellingTotal} AS selling_total, o.price_adjustment::text AS price_adjustment,
+             o.markup_rule_id, r.name AS markup_rule_name,
              o.expires_at, o.created_at, o.best_score::text AS best_score, o.total_duration_minutes,
              to_char(o.first_departure_local, 'YYYY-MM-DD"T"HH24:MI:SS') AS first_departure_local,
              to_char(o.last_arrival_local, 'YYYY-MM-DD"T"HH24:MI:SS') AS last_arrival_local
@@ -571,6 +577,7 @@ export class SearchesRepository {
       netTotal: row.net_total,
       markupAmount: row.markup_amount,
       sellingTotal: row.selling_total,
+      priceAdjustment: row.price_adjustment,
       markupRuleId: row.markup_rule_id,
       markupRuleName: row.markup_rule_name,
       expiresAt: row.expires_at,

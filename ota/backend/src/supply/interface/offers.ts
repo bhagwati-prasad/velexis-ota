@@ -12,6 +12,8 @@
 // answers (src/supply/readers/, each adapter's `priced-offer-reader.ts`), and a confirmed offer is named by its
 // supplier offer reference. Types only. Codes are those of the public contract (`@velexis/api-types`),
 // not a supplier's.
+// 2026-12-19 (OBE-192): a confirmed offer may carry the Velexis price rule that changed its price at Price's
+// post-action point (`priceRule`, `OfferPriceRule`), which only the engine answers; a reader never does.
 import type { components } from "@velexis/api-types";
 
 type Schemas = components["schemas"];
@@ -149,6 +151,17 @@ export interface NeutralPricingReply {
   readonly warnings: unknown;
 }
 
+/**
+ * The Velexis price rule that changed an offer's price at a post-action point of Search or Price (OBE-192), as the
+ * engine answers it beside the offer: the rule's id and version (`rule:<id>@<version>`, the text of OBE-190's reasons)
+ * and the source's own `grandTotal` before the hooks. The services store the adjustment (the offer's net total less
+ * that `grandTotal`) and a priced offer's pins from it; no answer of the API returns it.
+ */
+export interface OfferPriceRule {
+  readonly rule: `rule:${string}@${number}`;
+  readonly sourceGrandTotal: string;
+}
+
 /** One offer of a priced offer, as its supplier confirmed it. */
 export interface NeutralConfirmedOffer {
   /** `off_…`: the stored offer that was priced. */
@@ -157,6 +170,11 @@ export interface NeutralConfirmedOffer {
   /** The confirmed payload, opaque: only the adapter's reader opens it. */
   readonly payload: unknown;
   readonly parsed: NeutralOffer;
+  /**
+   * The price rule that changed `parsed`'s price at Price's post-action point (OBE-192), which the engine answers;
+   * absent when no rule changed it, and in every reader's answer.
+   */
+  readonly priceRule?: OfferPriceRule | undefined;
 }
 
 /** A priced offer: the confirmed offers in the order of the request, and the answer they came in. */

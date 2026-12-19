@@ -389,8 +389,9 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
       const result = await provisioned;
       expect(result.created).toBe(true);
       // The release's folder also holds 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168), 0012
-      // (OBE-149), 0013 (OBE-159), 0014 (OBE-153), 0015 (OBE-162) and 0016 (OBE-165), which follow 0007.
-      expect(result.applied.map((file) => [file.id, file.phase, file.status]).slice(-10)).toEqual([
+      // (OBE-149), 0013 (OBE-159), 0014 (OBE-153), 0015 (OBE-162), 0016 (OBE-165) and 0017 (OBE-192), which follow
+      // 0007.
+      expect(result.applied.map((file) => [file.id, file.phase, file.status]).slice(-11)).toEqual([
         [MIGRATION_ID, "expand", "applied"],
         ["0008_allow_platform_staff_actor", "expand", "applied"],
         ["0009_add_booking_source_columns", "expand", "applied"],
@@ -401,6 +402,7 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
         ["0014_allow_offer_content_types", "expand", "applied"],
         ["0015_add_priced_offer_reference_columns", "expand", "applied"],
         ["0016_add_priced_offer_expected_debit", "expand", "applied"],
+        ["0017_add_offer_price_adjustment", "expand", "applied"],
       ]);
       expect(await ledgerIds(schema)).toContain(MIGRATION_ID);
 
@@ -510,7 +512,7 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
       expect(fanOut.exitCode).toBe(0);
       expect(fanOut.report?.failed).toEqual([]);
       // 0008 (OBE-196), 0009 (OBE-125), 0010 (OBE-145), 0011 (OBE-168), 0012 (OBE-149), 0013 (OBE-159), 0014
-      // (OBE-153), 0015 (OBE-162) and 0016 (OBE-165) follow 0007 in the release.
+      // (OBE-153), 0015 (OBE-162), 0016 (OBE-165) and 0017 (OBE-192) follow 0007 in the release.
       expect(
         fanOut.report?.applied.find((entry) => entry.schema === schema)?.files.map((file) => file.id),
       ).toEqual([
@@ -524,17 +526,22 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
         "0014_allow_offer_content_types",
         "0015_add_priced_offer_reference_columns",
         "0016_add_priced_offer_expected_debit",
+        "0017_add_offer_price_adjustment",
       ]);
       // No table was rewritten, and no row either: each keeps its file node and its xmin, and only gains the new
       // columns, the source of an Amadeus row (DEFAULT 'amadeus') and no supply id or reference. 2026-12-17 (OBE-162):
       // a priced offer also gains 0015's two columns, empty (no validity of a price reference, never consumed).
       // 2026-12-18 (OBE-165): and 0016's three, empty (no expected debit: an Amadeus priced offer).
+      // 2026-12-19 (OBE-192): an offer and a priced offer also gain 0017's columns, empty (no adjustment of a Velexis
+      // price rule, no pinned rule).
       expect(await fileNodes(schema)).toEqual(nodesBefore);
       const after = await shoppingRows(schema);
       expect(after.flight_searches).toEqual(before.flight_searches);
       expect(after.offer_upsells).toEqual(before.offer_upsells);
       const source = { supplier: "amadeus", supply_id: null, supplier_offer_ref: null };
-      expect(after.flight_offers).toEqual((before.flight_offers ?? []).map((row) => ({ ...row, ...source })));
+      expect(after.flight_offers).toEqual(
+        (before.flight_offers ?? []).map((row) => ({ ...row, ...source, price_adjustment: null })),
+      );
       expect(after.priced_offers).toEqual(
         (before.priced_offers ?? []).map((row) => ({
           ...row,
@@ -544,6 +551,8 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
           expected_debit_amount: null,
           expected_debit_currency: null,
           supplier_fee_amount: null,
+          price_adjustment: null,
+          price_rule_versions: null,
         })),
       );
       const checks = await checksOf(schema, "flight_offers");

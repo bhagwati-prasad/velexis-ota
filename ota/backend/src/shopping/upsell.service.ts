@@ -56,6 +56,14 @@
 // before the capability is asked or any adapter called, as flights.price refuses it (OBE-120): no offer of one source
 // reaches another source's adapter. The contract's description says so (the catalogue's `OFFER_COMBINATION_INVALID` no
 // longer limits `different_source` to pricing). A PKFare base offer alone is skipped by capability (`no_upsell`).
+//
+// 2026-12-19 (OBE-192; the lead's ruling S14; tenant migration 0017): the upsell runs the hooks of the Price row, so
+// the price rules at Price's post-action point adjust the fare of each readable upsold offer of a Velexis source as a
+// search result's, and nothing more; a rule read that fails fails the upsell closed, as Price. The query names the
+// minor units of the offers' currency (`UpsellQuery.minorUnits`) for them; the adapter's `prepare` reads none, so the
+// stored request and its reuse are unchanged. `store` writes the cost price as `net_total` (`netTotalOf` of the hooks'
+// reading), which the markup engine takes as net, and the adjustment as `flight_offers.price_adjustment`
+// (`storedPriceAdjustment`, null without a rule); an upsold offer pins no rule. No answer returns either.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -81,7 +89,7 @@ import {
   type ParsedOffer,
 } from "./offers.mapper";
 import { SupplyEngine, type UpsellAnswer } from "../supply/engine";
-import type { PriceOffer, SupplyCallContext, UpsellQuery } from "../supply/interface";
+import type { OfferPriceRule, PriceOffer, SupplyCallContext, UpsellQuery } from "../supply/interface";
 import { withContentType } from "../supply/registry/content-type";
 import { supplySourceLabelOf, type SupplySourceLabel } from "../supply/registry/supply-label";
 import { PlatformCache } from "../tenancy/platform-cache";
@@ -99,6 +107,7 @@ import {
   amadeusDictionaries,
   emptyCodes,
   SearchesService,
+  storedPriceAdjustment,
   warningsOf,
   type AmadeusDictionaries,
 } from "./searches.service";
@@ -449,6 +458,8 @@ interface UpsellCandidate {
   readonly position: number;
   readonly columns: OfferColumns;
   readonly result: PricingResult;
+  /** The Velexis price rule that adjusted its price at Price's post-action point (OBE-192); none without one. */
+  readonly priceRule: OfferPriceRule | undefined;
 }
 
 /** A stored offer as the engine's Upsell action takes it, as Price takes it: id, reference, payload, travellers, currency. */
@@ -604,7 +615,13 @@ export class UpsellService {
         result: await this.storeSkipped(trx, inputs, { scope, language, minorUnits, now }),
       };
     }
-    const query: UpsellQuery = { offers: inputs.map(upsellOfferOf), payments: input.body?.payments };
+    const minorUnits = await this.offers.minorUnits(trx, base.currency);
+    // OBE-192: with the currency's minor units, for the price rules at Price's post-action point.
+    const query: UpsellQuery = {
+      offers: inputs.map(upsellOfferOf),
+      payments: input.body?.payments,
+      minorUnits,
+    };
     const preparation = this.engine.prepareUpsell({ supplier: base.supplier }, query);
     if (preparation.kind === "problem") {
       const { problem } = preparation;
@@ -616,7 +633,6 @@ export class UpsellService {
       });
     }
     const request = preparation.request;
-    const minorUnits = await this.offers.minorUnits(trx, base.currency);
     const requestJson = JSON.stringify(request);
     const reusable = await this.repository.reusableUpsell(trx, base.id, requestJson, now);
     if (reusable !== undefined) {
@@ -704,16 +720,17 @@ export class UpsellService {
       readonly payload: unknown;
       readonly parsed: ParsedOffer;
       readonly position: number;
+      readonly priceRule: OfferPriceRule | undefined;
     }> = [];
     // The offers of the answer that the adapter could not read are skipped, as before the engine.
     let skipped = answer.unreadable;
-    for (const { payload, offer: parsed, position } of answer.offers) {
+    for (const { payload, offer: parsed, position, priceRule } of answer.offers) {
       if (seen.has(parsed.supplierOfferRef) || parsed.price.currency !== base.currency) {
         skipped += 1;
         continue;
       }
       seen.add(parsed.supplierOfferRef);
-      readable.push({ payload, parsed: withContentType(parsed, owner), position });
+      readable.push({ payload, parsed: withContentType(parsed, owner), position, priceRule });
     }
     const now = this.clock.now();
     const rules = await this.rules.loadActiveRules(trx);
@@ -732,7 +749,7 @@ export class UpsellService {
     const countryOf = (code: string): string | null => countries.names.location(code)?.countryCode ?? null;
     const channel = base.searchChannel === "console" ? "console" : "storefront";
     const candidates: UpsellCandidate[] = [];
-    for (const { payload, parsed, position } of readable) {
+    for (const { payload, parsed, position, priceRule } of readable) {
       const columns = offerColumns(parsed, cityOf);
       const netTotal = netTotalOf(parsed, prepared.minorUnits);
       if (netTotal === undefined) {
@@ -752,7 +769,7 @@ export class UpsellService {
           rules.feeRules,
           { kind: "search" },
         );
-        candidates.push({ id: this.ids.newId("off"), payload, parsed, position, columns, result });
+        candidates.push({ id: this.ids.newId("off"), payload, parsed, position, columns, result, priceRule });
       } catch (error) {
         if (!(error instanceof PricingInputError)) {
           throw error;
@@ -810,6 +827,8 @@ export class UpsellService {
         net_total: row.result.net,
         markup_amount: row.result.markupTotal,
         selling_total: row.result.selling,
+        // OBE-192: the adjustment of a Velexis price rule inside `net_total`, null without one.
+        price_adjustment: storedPriceAdjustment(row.result.net, row.priceRule, prepared.minorUnits),
         markup_rule_id: row.result.markupRuleId,
         validating_carrier: row.columns.validatingCarrier,
         marketing_carriers: [...row.columns.marketingCarriers],

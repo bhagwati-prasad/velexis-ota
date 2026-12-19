@@ -145,6 +145,7 @@ export type {
   NeutralSegment,
   NeutralTravellerPricing,
   OfferContentType,
+  OfferPriceRule,
   TravellerType,
 } from "./offers";
 export type {

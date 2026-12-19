@@ -5,7 +5,8 @@
 // token, with the shares rules set (merge.ts). 2026-12-09 (OBE-137, OBE-218's points): and Create order's unknown event
 // CREATE_ORDER_UNKNOWN_EVENT with its type `CreateOrderUnknownFailure`, which OBE-218 added to supply-engine.ts.
 // 2026-12-09 (OBE-144): and the ticketing policy by capability (ticketing-policy.ts), the one pure rule the search
-// and the booking flow apply.
+// and the booking flow apply. 2026-12-19 (OBE-192): and the rule a post-action result names for an offer whose price
+// it changed (`HookPriceRule`, `AppliedPriceRule`).
 export {
   ACTION_POLICIES,
   BOOKING_ACTIONS,
@@ -22,12 +23,14 @@ export {
 export {
   NO_HOOK_BINDINGS,
   SUPPLY_HOOK_BINDINGS,
+  type AppliedPriceRule,
   type BookingHookInput,
   type BookingPostActionInput,
   type BookingRequest,
   type DeepReadonly,
   type HookBinding,
   type HookCall,
+  type HookPriceRule,
   type HookRefusal,
   type HookSource,
   type MergedHookOffer,

@@ -168,6 +168,10 @@ describe("the baseline migrations", () => {
               // priced_offers.expected_debit_amount, expected_debit_currency and supplier_fee_amount (OBE-165): the
               // expected debit of a source paid from a supplier balance, its currency and the fee, three nullable columns.
               ["0016_add_priced_offer_expected_debit", "numbered", "expand", false],
+              // flight_offers.price_adjustment, priced_offers.price_adjustment and price_rule_versions (OBE-192): the
+              // adjustment of Velexis's price rules as its own amount and the rules a priced offer pins, three nullable
+              // columns.
+              ["0017_add_offer_price_adjustment", "numbered", "expand", false],
             ]
           : []),
       ]);

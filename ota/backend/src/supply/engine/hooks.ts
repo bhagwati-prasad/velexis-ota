@@ -55,6 +55,17 @@
 // binding either: the engine's optional settings resolver (`SearchSettingsResolver`, supply-engine.ts) answers them once
 // per search, before the fan-out, and the merge applies the shares and the preferred source at the post-merge point,
 // before the handlers bound there. No point, input or result here changes.
+//
+// 2026-12-19 (OBE-192): the third handler is bound. `SupplyEngineModule` binds the price rules of
+// src/supply/rules/price-rules.ts after the carrier rules, at the post-action points of Search and of Price (so for the
+// upsell and the extras catalogue too). A post-action result of Search and of Price may name, beside `offers`, the rule
+// applied to each offer whose price it changed (`rules`, a list of `{ supplierOfferRef, rule }`), in the text of
+// OBE-190's reasons (`rule:<id>@<version>`, `AppliedPriceRule`), checked as the pre-action reasons are (checks.ts): an
+// offer not kept, one whose price the result did not change, one named twice or a rule of another text is outside the
+// row. The engine answers the rule, with the source's own `grandTotal`, beside each such offer (`priceRule`), and the
+// services store the adjustment and the pins from it; neither the rule nor the amount reaches an answer. Proposed
+// (lead), made after the owner's go for wave 90 and named in the wave's report, where the owner may change it: the
+// member `rules`, `HookPriceRule` and `AppliedPriceRule`.
 import type { AppError } from "@velexis/errors";
 import type { TenantEnvironment } from "../../tenancy/tenant-context";
 import type {
@@ -139,6 +150,18 @@ export interface HookSkip {
 }
 
 /**
+ * The rule a post-action handler of Search or Price applied to an offer whose price it changed (OBE-192; see the file
+ * header): its id and version, in the text and pattern of `PreActionSkipReason`.
+ */
+export type AppliedPriceRule = PreActionSkipReason;
+
+/** An offer whose price a post-action handler changed, by its supplier offer reference, with the rule applied. */
+export interface HookPriceRule {
+  readonly supplierOfferRef: string;
+  readonly rule: AppliedPriceRule;
+}
+
+/**
  * Nothing (no change), the sources to keep (some of the input's, the same objects) with the reason of each source it
  * removes (`reasons`, optional: a removed source without one keeps the engine's `pre_action`), or a refusal.
  */
@@ -154,8 +177,13 @@ export interface SearchPostActionInput {
   /** The source's offers in the order of its answer. */
   readonly offers: readonly DeepReadonly<NeutralOffer>[];
 }
-/** Nothing, or the offers to keep in their order, each the same offer with at most another `price`. */
-export type SearchPostActionResult = undefined | { readonly offers: readonly DeepReadonly<NeutralOffer>[] };
+/**
+ * Nothing, or the offers to keep in their order, each the same offer with at most another `price`, with the rule
+ * applied to each offer whose price it changed (`rules`, optional; OBE-192).
+ */
+export type SearchPostActionResult =
+  | undefined
+  | { readonly offers: readonly DeepReadonly<NeutralOffer>[]; readonly rules?: readonly HookPriceRule[] };
 
 /** One offer of the merged list, with its source. */
 export interface MergedHookOffer {
@@ -187,9 +215,14 @@ export interface PricePostActionInput {
   /** The confirmed offers, in the order of the request. */
   readonly offers: readonly DeepReadonly<NeutralOffer>[];
 }
-/** Nothing, every offer in its order with at most another `price`, or a refusal (an offer that may not be sold). */
+/**
+ * Nothing, every offer in its order with at most another `price` (with the rule applied to each offer whose price it
+ * changed, `rules`, optional; OBE-192), or a refusal (an offer that may not be sold).
+ */
 export type PricePostActionResult =
-  undefined | { readonly offers: readonly DeepReadonly<NeutralOffer>[] } | HookRefusal;
+  | undefined
+  | { readonly offers: readonly DeepReadonly<NeutralOffer>[]; readonly rules?: readonly HookPriceRule[] }
+  | HookRefusal;
 
 export interface BookingHookInput<A extends BookingAction> {
   readonly call: HookCall;
@@ -237,7 +270,7 @@ export const SUPPLY_HOOK_BINDINGS = "SUPPLY_HOOK_BINDINGS";
 /**
  * The handlers this task binds: none (step 6), so no request changes. 2026-12-02 (OBE-190): the worker's engine module
  * binds these; the API's binds the supplier selection (supply-engine.module.ts). 2026-12-02 (OBE-191): and the carrier
- * rules after it.
+ * rules after it. 2026-12-19 (OBE-192): and the price rules after those.
  */
 export const NO_HOOK_BINDINGS: readonly HookBinding[] = Object.freeze([]);
 

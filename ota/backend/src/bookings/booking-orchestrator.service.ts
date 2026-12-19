@@ -3401,12 +3401,17 @@ export function confirmedPayloadsOf(priced: CheckoutPricedOffer): unknown[] {
   return confirmedOffersOf(priced).map((entry) => entry.payload);
 }
 
-/** Σ of the confirmed offers' Amadeus base fares, fees and taxes (`total − base − fees`), in minor units. */
+/**
+ * Σ of the confirmed offers' Amadeus base fares, fees and taxes (`total − base − fees`), in minor units. 2026-12-19
+ * (OBE-192): the base is the cost price's, the supplier's base fares plus the priced offer's adjustment of Velexis's
+ * price rules (`priced_offers.price_adjustment`, none before tenant migration 0017), so the booking's net amounts add up
+ * to its `net_amount` and no answer shows the supplier's own base.
+ */
 export function netAmountsOf(
   priced: CheckoutPricedOffer,
   minorUnits: number,
 ): { readonly base: string; readonly fees: string; readonly taxes: string } {
-  let base = new Money(0);
+  let base = new Money(priced.row.priceAdjustment ?? 0);
   let fees = new Money(0);
   let taxes = new Money(0);
   for (const { parsed } of confirmedOffersOf(priced)) {

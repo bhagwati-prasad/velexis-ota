@@ -34,6 +34,15 @@
 // file selects the three columns (`byId` names its own), so no mapper can answer them. Proposed (lead), made after the
 // owner's go for wave 89 and named in the wave's report, where the owner may change it: the argument
 // `PricedOfferPayment`, its member `paidFromSupplierBalance`, the refusal as a thrown `Error` and its message.
+//
+// 2026-12-19 (OBE-192; plan A15 and A20; tenant migration 0017): a priced offer of a Velexis source that a Velexis
+// price rule adjusted stores the adjustment as its own amount (`price_adjustment`, summed over its offers) and pins the
+// id and version of each rule applied (`price_rule_versions`), which its writer gives in the row; both are null without
+// a rule. `byId` reads the adjustment (`priceAdjustment`), which the service folds into the answers with the markup and
+// the booking adds to its net base, and no pin; `priceRuleVersions` reads a priced offer's pins for its child with
+// extras alone, which copies them. No answer returns either. Proposed (lead), made after the owner's go for wave 90 and
+// named in the wave's report, where the owner may change it: the members `priceAdjustment` and the method
+// `priceRuleVersions`.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase } from "@velexis/db";
 import type { TenantTransaction } from "../tenancy/tenant-tx";
@@ -87,6 +96,11 @@ export interface PricedOfferRow {
   readonly markupAmount: string;
   readonly feeAmount: string;
   readonly sellingTotal: string;
+  /**
+   * The adjustment of Velexis's price rules inside `netTotal` (OBE-192, `price_adjustment`): `netTotal` is the
+   * supplier's net plus it, the OTA's cost price; `null` or absent for a priced offer that no rule adjusted.
+   */
+  readonly priceAdjustment?: string | null | undefined;
   readonly markupRuleId: string | null;
   /** `YYYY-MM-DD`. */
   readonly lastTicketingDate: string | null;
@@ -158,10 +172,24 @@ export class PricedOffersRepository {
         sql<string>`p.markup_amount::text`.as("markupAmount"),
         sql<string>`p.fee_amount::text`.as("feeAmount"),
         sql<string>`p.selling_total::text`.as("sellingTotal"),
+        sql<string | null>`p.price_adjustment::text`.as("priceAdjustment"),
         sql<string | null>`to_char(p.last_ticketing_date, 'YYYY-MM-DD')`.as("lastTicketingDate"),
       ])
       .where("p.id", "=", id)
       .executeTakeFirst();
+  }
+
+  /**
+   * The price rules priced offer `id` pinned (OBE-192, `price_rule_versions`), as stored; `null` for one that pins none
+   * or an unknown id. Only the child priced offer with extras reads them, to copy them (see the file header).
+   */
+  async priceRuleVersions(trx: TenantTransaction, id: string): Promise<unknown> {
+    const row = await trx
+      .selectFrom("priced_offers")
+      .select("price_rule_versions as priceRuleVersions")
+      .where("id", "=", id)
+      .executeTakeFirst();
+    return row?.priceRuleVersions ?? null;
   }
 
   /**

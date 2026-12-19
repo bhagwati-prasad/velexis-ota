@@ -139,6 +139,28 @@
 // console scope answers as `netPrice` (OBE-152); no answer reads the three columns. Proposed (lead), made after the
 // owner's go for wave 89 and named in the wave's report, where the owner may change it: a debit in another currency
 // answered as unreadable, the check before the pricing engine runs, and the child's refusal until OBE-180.
+//
+// 2026-12-19 (OBE-192 steps 2 to 4; plan A15 and A20, plan key E8-06; tenant migration 0017): the price rules at
+// Price's post-action point adjust the fare of each confirmed offer of a Velexis source that a Velexis rule matches, so
+// the confirmed offers come with the hooks' reading (the supplier's net plus the adjustment) and the rule
+// (`priceRule`). `priceConfirmed` takes the cost price from that reading (`netTotalOf`), as `net_total` and each
+// snapshot entry's `net` hold it, and gives it to the markup engine as net: `priceOffer` is unchanged and both selling
+// CHECKs hold. `store` writes the adjustment as its own amount (`price_adjustment`, each adjusted offer's `net` less the
+// source's own `grandTotal`, summed) and pins the id and version of each rule applied (`price_rule_versions`), null
+// both without a rule (`priceRuleColumnsOf`); the snapshot gains no member and keeps version 2. flights.price and the
+// re-price name the currency's minor units (`PriceQuery.minorUnits`) for the rules, and so does the extras catalogue;
+// the two loads of a priced offer name none and the rules leave them as they are. A priced offer keeps its adjustment
+// and its pins: its reads fold the stored amounts (`pricedParts` hands each part the markup plus its offer's
+// adjustment, the snapshot entry's `net` less the supplier's fare net, `offerAdjustmentsOf`, so the answered prices add
+// up to the selling total and none is the supplier's own) and read no rule, also after a rule changed; a re-price of
+// checkout.complete is a new pricing with the rules of that moment. The child priced offer with extras
+// (`storeServicesPricing`) runs no post-action point (OBE-130): it adds its base's adjustment of each offer to the
+// offer's fare net before it compares the fare and prices it, and stores the base's adjustment and pins; no rule is read
+// again. The expected debit stays the supplier's amount (OBE-165): it is computed by the source's price call before the
+// post-action point, and the cost price differs from it by the adjustment. No answer returns the adjustment or a pin.
+// Proposed (lead), made after the owner's go for wave 90 and named in the wave's report, where the owner may change it:
+// `priceRuleColumnsOf`, `offerAdjustmentsOf` and the fold through the parts' `markup`, the pins as the distinct rules
+// in the order of the offers, and the child copying its base's pins.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -587,6 +609,7 @@ export class PricedOffersService {
     }
     const include = pricingIncludeOf(body, scope === "console" || ancillariesEnabled(settings.features));
     const forceClass = body.forceClass ?? false;
+    const minorUnits = await this.offers.minorUnits(trx, first.currency);
     return {
       offers,
       supplier: first.supplier,
@@ -604,12 +627,14 @@ export class PricedOffersService {
         // OBE-162: when this pricing was asked, before the call; a source whose price reference holds for a time counts
         // it from then.
         askedAt: now,
+        // OBE-192: the currency's minor units, for the price rules at Price's post-action point.
+        minorUnits,
       },
       include,
       forceClass,
       fareRules: body.fareRules ?? true,
       currency: first.currency,
-      minorUnits: await this.offers.minorUnits(trx, first.currency),
+      minorUnits,
       offerTtlMinutes: settings.offerTtlMinutes,
       channel: first.searchChannel === "console" ? "console" : "storefront",
       customerId: tenant.actor.type === "customer" ? tenant.actor.id : first.searchCustomerId,
@@ -643,6 +668,8 @@ export class PricedOffersService {
       amadeusDictionaries(answer.dictionaries),
     );
     const outcome = await this.priceConfirmed(trx, prepared, confirmed, dictionaries, now);
+    // OBE-192: the adjustment of Velexis's price rules and the rules applied, null both without a rule.
+    const priceRules = priceRuleColumnsOf(confirmed, outcome.offers, prepared.minorUnits);
     const id = this.ids.newId("prc");
     const lastTicketingDate = earliestTicketingDate(confirmed);
     const bagsOrServices = prepared.include.includes("bags") || prepared.include.includes("other-services");
@@ -691,6 +718,7 @@ export class PricedOffersService {
       supplier_valid_until: priced.supplierValidUntil ?? null,
       // OBE-165: the expected debit, its currency and the supplier's fee; `null` each for a source the agency pays.
       ...debit,
+      ...priceRules,
       // The answer as received, redacted by the source's adapter (the redactor changes nothing in offers and only
       // guards against an answer that would echo a traveller's document or a card), with the pricing snapshot.
       response: JSON.stringify({
@@ -911,7 +939,12 @@ export class PricedOffersService {
       return { row: first.row, catalogue: first.catalogue };
     }
     // The answer as the priced offer's source read it (OBE-130: the engine's extras catalogue).
-    const answer = await this.loadCatalogue(first.row, first.priced.offerRows, options.operation);
+    const answer = await this.loadCatalogue(
+      first.row,
+      first.priced.offerRows,
+      options.operation,
+      first.priced.snapshot.minorUnits,
+    );
     return await this.tx.run(async (trx) => {
       const now = this.clock.now();
       const included: JsonObject = {};
@@ -1068,13 +1101,17 @@ export class PricedOffersService {
     if (confirmed === undefined) {
       throw unreadable();
     }
-    // The flights as the engine prices them: the net without the extras.
+    // The flights as the engine prices them: the net without the extras. 2026-12-19 (OBE-192): plus the base's
+    // adjustment of each offer by Velexis's price rules, so the fare net is the cost price, as the base's `net` holds it
+    // (no post-action point runs here, and no rule is read again).
     const flights = confirmed.map((offer): ConfirmedOffer => {
       const net = flightNetOf(offer, units, reader);
       if (net === undefined) {
         throw unreadable();
       }
-      return { ...offer, parsed: { ...offer.parsed, price: { ...offer.parsed.price, grandTotal: net } } };
+      const adjustment = priced.adjustments.get(offer.offerId);
+      const cost = adjustment === undefined ? net : new Money(net).plus(adjustment).toFixed(units);
+      return { ...offer, parsed: { ...offer.parsed, price: { ...offer.parsed.price, grandTotal: cost } } };
     });
     const fareKept = flights.every((offer) => {
       const before = snapshot.offers.find((entry) => entry.offerId === offer.offerId);
@@ -1141,6 +1178,11 @@ export class PricedOffersService {
         this.engine.capabilitiesOf({ supplier: base.supplier }).ticketing,
       ),
     };
+    // OBE-192: the rules the base pinned, which the child copies; read only for a base that a rule adjusted.
+    const basePins =
+      base.priceAdjustment === null || base.priceAdjustment === undefined
+        ? null
+        : await this.repository.priceRuleVersions(trx, base.id);
     const values: PricedOfferInsert = {
       id,
       environment: tenant.environment,
@@ -1154,6 +1196,9 @@ export class PricedOffersService {
       force_class: base.forceClass,
       amadeus_request: JSON.stringify(redactPayload(input.request)),
       ...NO_EXPECTED_DEBIT,
+      // OBE-192: the base's adjustment and pins, which the child's flights keep (see above); none without them.
+      price_adjustment: base.priceAdjustment ?? null,
+      price_rule_versions: basePins === null ? null : JSON.stringify(basePins),
       response: JSON.stringify({
         ...redactPayload(isRecord(input.reply.body) ? input.reply.body : {}),
         [SNAPSHOT_KEY]: childSnapshot,
@@ -1257,6 +1302,8 @@ export class PricedOffersService {
           forceClass: row.forceClass,
           // OBE-162: when the re-price was asked, before the call (see `prepare`).
           askedAt: this.clock.now(),
+          // OBE-192: the currency's minor units, for the price rules (see `prepare`).
+          minorUnits: priced.snapshot.minorUnits,
         },
         include: priced.snapshot.include,
         forceClass: row.forceClass,
@@ -1354,14 +1401,25 @@ export class PricedOffersService {
     if (confirmed === undefined) {
       throw new Error("a stored priced offer cannot be read");
     }
+    const adjustments = offerAdjustmentsOf(row, snapshot, confirmed, reader);
     const parts = confirmed.map((offer): PricedOfferPart => {
       const pricing = snapshot.offers.find((entry) => entry.offerId === offer.offerId);
       if (pricing === undefined) {
         throw new Error("a stored priced offer has no pricing of one of its offers");
       }
-      return { ...offer, markup: pricing.markup };
+      // OBE-192: the amount the mapper folds over the supplier's reading (priced-offers.mapper.ts reads a part's
+      // `markup` only to fold it): the markup plus the offer's adjustment of Velexis's price rules, so the answered
+      // amounts add up to the selling total; the markup alone for an offer without one.
+      const adjustment = adjustments.get(offer.offerId);
+      return {
+        ...offer,
+        markup:
+          adjustment === undefined
+            ? pricing.markup
+            : new Money(pricing.markup).plus(adjustment).toFixed(snapshot.minorUnits),
+      };
     });
-    return { snapshot, reply, offerRows, confirmed, parts };
+    return { snapshot, reply, offerRows, confirmed, parts, adjustments };
   }
 
   /**
@@ -1399,6 +1457,8 @@ export class PricedOffersService {
             payload: (confirmed[index] as ConfirmedOffer).payload,
             netTotal: pricing.net,
             markupAmount: pricing.markup,
+            // OBE-192: the offer's adjustment of Velexis's price rules inside `netTotal`, folded with the markup.
+            priceAdjustment: priced.adjustments.get(offerRow.id) ?? null,
             sellingTotal: pricing.selling,
             markupRuleId: pricing.markupRuleId,
             markupRuleName: pricing.markupRuleName,
@@ -1488,12 +1548,14 @@ export class PricedOffersService {
     row: PricedOfferRow,
     offerRows: readonly OfferRow[],
     operation: string,
+    minorUnits: number,
   ): Promise<NeutralPricingReply> {
     const tenant = this.tenants.require();
     const result = await this.engine.extrasCatalogue(
       this.callContext(tenant, operation, { searchId: row.searchId }),
       { supplier: row.supplier, supplyId: row.supplyId ?? null },
-      { offers: offerRows.map(priceOfferOf), forceClass: row.forceClass },
+      // OBE-192: with the currency's minor units, for the price rules at Price's post-action point.
+      { offers: offerRows.map(priceOfferOf), forceClass: row.forceClass, minorUnits },
     );
     if (result.outcome === "sold_out") {
       throw new AppError("OFFER_EXPIRED", {
@@ -1553,6 +1615,72 @@ interface PricedParts {
   readonly offerRows: readonly OfferRow[];
   readonly confirmed: readonly ConfirmedOffer[];
   readonly parts: readonly PricedOfferPart[];
+  /** Each offer's adjustment of Velexis's price rules, by offer id (OBE-192, `offerAdjustmentsOf`); empty without one. */
+  readonly adjustments: ReadonlyMap<string, string>;
+}
+
+/**
+ * What a priced offer stores of Velexis's price rules (OBE-192, tenant migration 0017): the adjustment inside its net
+ * total (each adjusted offer's snapshot `net`, the cost price, less the source's own `grandTotal`, summed) and the pins
+ * (the distinct rules of its offers in their order, as `[{ id, version }]`); both null when no rule adjusted an offer.
+ */
+export function priceRuleColumnsOf(
+  confirmed: readonly ConfirmedOffer[],
+  offers: readonly OfferPricingSnapshot[],
+  minorUnits: number,
+): { readonly price_adjustment: string | null; readonly price_rule_versions: string | null } {
+  let adjustment: MoneyValue | undefined;
+  const pins: Array<{ readonly id: string; readonly version: number }> = [];
+  for (const offer of confirmed) {
+    const { priceRule } = offer;
+    const entry = offers.find((candidate) => candidate.offerId === offer.offerId);
+    if (priceRule === undefined || entry === undefined) {
+      continue;
+    }
+    adjustment = (adjustment ?? new Money(0)).plus(entry.net).minus(priceRule.sourceGrandTotal);
+    const at = priceRule.rule.lastIndexOf("@");
+    const pin = {
+      id: priceRule.rule.slice("rule:".length, at),
+      version: Number(priceRule.rule.slice(at + 1)),
+    };
+    if (!pins.some((known) => known.id === pin.id && known.version === pin.version)) {
+      pins.push(pin);
+    }
+  }
+  return adjustment === undefined
+    ? { price_adjustment: null, price_rule_versions: null }
+    : { price_adjustment: adjustment.toFixed(minorUnits), price_rule_versions: JSON.stringify(pins) };
+}
+
+/**
+ * Each offer's adjustment of Velexis's price rules inside its snapshot `net` of a stored priced offer (OBE-192), by
+ * offer id: the entry's `net` (the cost price) less the supplier's fare net of its confirmed offer (`flightNetOf`: the
+ * reading's `grandTotal` without the extras a child priced offer bought, so the reading's `grandTotal` itself for a
+ * priced offer without extras). Empty for a priced offer that stores no adjustment (`price_adjustment` null), which
+ * answers as before; an offer whose adjustment is 0 has none.
+ */
+function offerAdjustmentsOf(
+  row: Pick<PricedOfferRow, "priceAdjustment">,
+  snapshot: PricingSnapshot,
+  confirmed: readonly ConfirmedOffer[],
+  reader: Pick<StoredPricedOfferReader, "extraChargesOf">,
+): ReadonlyMap<string, string> {
+  const adjustments = new Map<string, string>();
+  if (row.priceAdjustment === null || row.priceAdjustment === undefined) {
+    return adjustments;
+  }
+  for (const offer of confirmed) {
+    const entry = snapshot.offers.find((candidate) => candidate.offerId === offer.offerId);
+    const fareNet = flightNetOf(offer, snapshot.minorUnits, reader);
+    if (entry === undefined || fareNet === undefined) {
+      throw new Error("a stored priced offer has no adjustment of one of its offers");
+    }
+    const adjustment = new Money(entry.net).minus(fareNet);
+    if (!adjustment.isZero()) {
+      adjustments.set(offer.offerId, adjustment.toFixed(snapshot.minorUnits));
+    }
+  }
+  return adjustments;
 }
 
 /**

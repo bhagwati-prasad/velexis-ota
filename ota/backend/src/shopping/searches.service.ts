@@ -64,6 +64,15 @@
 // prepared request carries it, as Amadeus's carries `max` (the block's note of 2026-11-30, point (1)). The two points of
 // the note of 2026-12-10 stay as they are: the key gains no ticketing policy, and a search that a hook or the settings
 // resolver closes answers `failed` for every source, `fail`'s rows replacing the plan's.
+//
+// 2026-12-19 (OBE-192; plan A15 and A20; tenant migration 0017): the search's query names the minor units of its
+// currency (`SearchQuery.minorUnits`), which the price rules at Search's post-action point round an adjustment to. An
+// offer that a Velexis price rule adjusted comes with its hooks' reading (the supplier's net plus the adjustment) and
+// the rule (`priceRule`, supply/engine): `netTotalOf` gives the cost price, which `net_total` stores and the markup
+// engine takes as net (`priceOffer` is unchanged, and both selling CHECKs hold), and the offer stores the adjustment as
+// its own amount (`price_adjustment`, the net total less the source's own `grandTotal`: `storedPriceAdjustment`), null
+// without a rule. The stored payload stays the supplier's. The single-flight key is unchanged (the plan's
+// preparations): two identical searches price with the same rules. No answer returns the adjustment or the rule.
 import { createHash } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
@@ -132,7 +141,12 @@ import {
   type SearchSourceAnswer,
   type TicketingPolicy,
 } from "../supply/engine";
-import type { SearchQuery, SearchRequestProblem, SupplyCallContext } from "../supply/interface";
+import type {
+  OfferPriceRule,
+  SearchQuery,
+  SearchRequestProblem,
+  SupplyCallContext,
+} from "../supply/interface";
 import { AMADEUS_SUPPLIER, readStoredOffer } from "../supply/readers";
 import { sourceOwnersOf, withContentType } from "../supply/registry/content-type";
 import type { SupplySource } from "../supply/registry/supply-registry";
@@ -419,7 +433,8 @@ export class SearchesService {
       });
     }
     const defaults = parseSearchDefaults(settings.searchDefaults);
-    const query: SearchQuery = { request: body, currency, defaults, scope };
+    // OBE-192: with the currency's minor units, for the price rules at Search's post-action point.
+    const query: SearchQuery = { request: body, currency, defaults, scope, minorUnits };
     const plan = await this.engine.prepareSearch(tenant, query);
     if (plan.kind === "problem") {
       throw problemError(plan.problem);
@@ -693,6 +708,7 @@ export class SearchesService {
       readonly parsed: ParsedOffer;
       readonly position: number | null;
       readonly source: SupplySource;
+      readonly priceRule: OfferPriceRule | undefined;
     }> = [];
     // Offers that could not be read, that came twice from one source, or in another currency (no conversion). Since
     // OBE-116 the engine's merge drops an offer in another currency and counts it for its source (`answer.merge`), so
@@ -713,6 +729,7 @@ export class SearchesService {
         parsed: withContentType(offer.offer, owners.get(offer.source) ?? null),
         position: offer.position ?? null,
         source: offer.source,
+        priceRule: offer.priceRule,
       });
     }
     const received = answering.reduce(
@@ -739,7 +756,7 @@ export class SearchesService {
       const countryOf = (code: string): string | null => nameSet.names.location(code)?.countryCode ?? null;
       const rows: StoredCandidate[] = [];
       let unpriced = 0;
-      for (const { payload, parsed, position, source } of offers) {
+      for (const { payload, parsed, position, source, priceRule } of offers) {
         const cityOfAirport = cities.get(source) ?? {};
         const columns = offerColumns(parsed, (code) => cityOfAirport[code] ?? null);
         const netTotal = netTotalOf(parsed, prepared.minorUnits);
@@ -768,10 +785,27 @@ export class SearchesService {
           unpriced += 1;
           continue;
         }
-        if (prepared.maxPrice !== undefined && exceedsMaxPrice(parsed, result, prepared)) {
+        if (
+          prepared.maxPrice !== undefined &&
+          exceedsMaxPrice(
+            parsed,
+            result,
+            prepared,
+            storedPriceAdjustment(result.net, priceRule, prepared.minorUnits),
+          )
+        ) {
           continue;
         }
-        rows.push({ id: this.ids.newId("off"), payload, parsed, position, source, columns, result });
+        rows.push({
+          id: this.ids.newId("off"),
+          payload,
+          parsed,
+          position,
+          source,
+          columns,
+          result,
+          priceRule,
+        });
         if (rows.length === MAX_OFFERS_PER_SEARCH) {
           break;
         }
@@ -831,6 +865,8 @@ export class SearchesService {
             net_total: row.result.net,
             markup_amount: row.result.markupTotal,
             selling_total: row.result.selling,
+            // OBE-192: the adjustment of a Velexis price rule inside `net_total`, null without one.
+            price_adjustment: storedPriceAdjustment(row.result.net, row.priceRule, prepared.minorUnits),
             markup_rule_id: row.result.markupRuleId,
             validating_carrier: row.columns.validatingCarrier,
             marketing_carriers: [...row.columns.marketingCarriers],
@@ -1387,6 +1423,23 @@ interface StoredCandidate {
   readonly source: SupplySource;
   readonly columns: ReturnType<typeof offerColumns>;
   readonly result: PricingResult;
+  /** The Velexis price rule that adjusted its price at Search's post-action point (OBE-192); none without one. */
+  readonly priceRule: OfferPriceRule | undefined;
+}
+
+/**
+ * The adjustment of a Velexis price rule inside an offer's stored net total (OBE-192, tenant migration 0017): the net
+ * total (the cost price) less the source's own `grandTotal`, in the currency's minor units; `null` for an offer no rule
+ * adjusted, which stores none.
+ */
+export function storedPriceAdjustment(
+  netTotal: string,
+  priceRule: OfferPriceRule | undefined,
+  minorUnits: number,
+): string | null {
+  return priceRule === undefined
+    ? null
+    : new Money(netTotal).minus(priceRule.sourceGrandTotal).toFixed(minorUnits);
 }
 
 /** The offer counts of a source the search did not call, or that answered no offer. */
@@ -1570,9 +1623,20 @@ function facetRowOf(row: StoredCandidate): FacetRow {
  * True when a traveller's selling price is above the SIMPLE `maxPrice` (whole units per traveller): Amadeus applied it
  * to the net fare, Velexis also drops offers whose selling price per traveller exceeds it.
  */
-function exceedsMaxPrice(offer: ParsedOffer, result: PricingResult, prepared: PreparedSearch): boolean {
+function exceedsMaxPrice(
+  offer: ParsedOffer,
+  result: PricingResult,
+  prepared: PreparedSearch,
+  adjustment: string | null,
+): boolean {
   const limit = new Money(prepared.maxPrice ?? 0);
-  const shares = travelerMarkupShares(offer, new Money(result.markupTotal), prepared.minorUnits);
+  // OBE-192: the travellers' amounts stay the supplier's, so a Velexis price rule's adjustment is shared out with the
+  // markup, as the answer folds it (offers.mapper.ts `sellingPriceOf`).
+  const shares = travelerMarkupShares(
+    offer,
+    new Money(result.markupTotal).plus(adjustment ?? 0),
+    prepared.minorUnits,
+  );
   if (offer.travelerPricings.length === 0) {
     return new Money(result.selling).gt(limit);
   }

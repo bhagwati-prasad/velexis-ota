@@ -75,6 +75,8 @@ const OFFER_CONTENT_TYPES_ID = "0014_allow_offer_content_types";
 const PRICE_REFERENCE_ID = "0015_add_priced_offer_reference_columns";
 /** OBE-165's file after that: the expected debit of the priced offers, which does not touch bookings either. */
 const EXPECTED_DEBIT_ID = "0016_add_priced_offer_expected_debit";
+/** OBE-192's file after that: the adjustment of Velexis's price rules, which does not touch bookings either. */
+const PRICE_ADJUSTMENT_ID = "0017_add_offer_price_adjustment";
 /** The files of a schema at 0009, before OBE-145's 0010: the previous release's and 0009. */
 const FILES_UP_TO_0009 = [...PREVIOUS_RELEASE_FILES, MIGRATION_FILE];
 /** SQLSTATE check_violation. */
@@ -381,6 +383,7 @@ describe("tenant migration 0009 on PostgreSQL (OBE-125)", () => {
         OFFER_CONTENT_TYPES_ID,
         PRICE_REFERENCE_ID,
         EXPECTED_DEBIT_ID,
+        PRICE_ADJUSTMENT_ID,
       ]);
       // No table was rewritten and no row either: the file node and every row's xmin are kept.
       expect(await fileNode(schema)).toBe(nodeBefore);

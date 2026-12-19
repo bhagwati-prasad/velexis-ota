@@ -11,6 +11,9 @@
 // 2026-12-02 (OBE-191; ruling T): the API's engine also binds the carrier rules after the selection, at the post-action
 // points of Search and of Price; this file writes no rule, so every carrier is on and every assertion holds as before.
 // Only the first test's expected bindings change by design again.
+// 2026-12-19 (OBE-192; ruling T; the owner's yes of 2026-12-19 puts this file in its Files, gap A): the API's engine
+// also binds the price rules after the carrier rules, at the same two points; this file writes no rule, so no price is
+// adjusted and every assertion holds as before. Only the first test's title and expected bindings change by design.
 // 2026-12-10 (OBE-152; ruling T, class 1): console scope answers no verbatim offer for a source Velexis supplies, so
 // the test of the stored price, which reads the console answer's `amadeus` member to tie each offer to the supplier's
 // answer, runs on alpha's own connection (`withOwnConnection`), every assertion kept.
@@ -368,12 +371,16 @@ describe("flights.search through the engine [OBE-115]", () => {
   // selection at Search's pre-action alone, and without a rule it changes no request and no answer (the tests below).
   // Ruling T (OBE-191's note of 2026-12-02): and since OBE-191 the carrier rules after it, at the post-action points of
   // Search and Price; without a rule they change no answer either.
-  it("binds no hook handler but the supplier selection at Search's pre-action and the carrier rules at the post-action points of Search and Price: without a rule the engine changes no request and no answer", () => {
+  // Ruling T (OBE-192, 2026-12-19): and since OBE-192 the price rules after the carrier rules, at the same two points;
+  // without a rule they change no price.
+  it("binds no hook handler but the supplier selection at Search's pre-action and the carrier rules and the price rules at the post-action points of Search and Price: without a rule the engine changes no request and no answer", () => {
     const bindings = api.app.get<readonly HookBinding[]>(SUPPLY_HOOK_BINDINGS);
     expect(bindings.map(({ name, hook, action }) => ({ name, hook, action }))).toEqual([
       { name: "supplier selection", hook: "pre-action", action: "search" },
       { name: "carrier rules", hook: "post-action", action: "search" },
       { name: "carrier rules", hook: "post-action", action: "price" },
+      { name: "price rules", hook: "post-action", action: "search" },
+      { name: "price rules", hook: "post-action", action: "price" },
     ]);
     expect(NO_HOOK_BINDINGS).toEqual([]);
   });

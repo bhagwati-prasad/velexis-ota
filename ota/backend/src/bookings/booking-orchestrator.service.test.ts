@@ -42,6 +42,9 @@
 // staff recipients, a spy, to see the alert); the other unknown-path cases keep the harness's unreached recipients and
 // their assertions, so their alert is refused inside the transaction, which the orchestrator logs and the `504` answers
 // all the same. The unknown source's case (not sent) stays equal.
+// 2026-12-19 (OBE-192; the owner's answer of 2026-12-19 on its Files, gap F): a booking's net base is the cost price's,
+// the supplier's base fares plus the priced offer's adjustment of Velexis's price rules (`netAmountsOf`), so the net
+// amounts add up to the priced offer's net total; a priced offer without an adjustment gives the amounts of before.
 import { redactPayload } from "@velexis/logger";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
@@ -68,6 +71,7 @@ import {
   NOT_SEARCHABLE_REVIEW,
   confirmedOffersOf,
   isAirlineCard,
+  netAmountsOf,
   notSentAnswer,
   PAYMENT_JOBS,
   reconciledFailure,
@@ -367,6 +371,63 @@ describe("the confirmed offers of a priced offer", () => {
       },
     } as unknown as CheckoutPricedOffer;
     expect(confirmedOffersOf(v1)).toEqual(confirmedOffersOf(v2));
+  });
+});
+
+describe("the net amounts of a booking (OBE-192, gap F)", () => {
+  /** The recorded pricing answer's one offer as a stored priced offer, with `priceAdjustment` on its row. */
+  function pricedWith(priceAdjustment: string | null | undefined): CheckoutPricedOffer {
+    const answer = amadeusFixtureBody("flight-offers-price");
+    const [offer] = (answer["data"] as { flightOffers: Array<{ id: string }> }).flightOffers;
+    const response = {
+      ...answer,
+      velexis: {
+        version: 2,
+        searchId: "srch_01JA4C8Q0D5N7R2T6V9X3Z1B4F",
+        resultsTotal: "100.00",
+        minorUnits: 2,
+        offers: [{ offerId: "off_01JA4C8Q2H6K9M3P5S8U1W4Y7A", supplierOfferRef: offer?.id }],
+        feeLines: [],
+        optionIds: {},
+        loads: {},
+      },
+    };
+    return {
+      row: {
+        supplier: AMADEUS_SUPPLIER,
+        response,
+        ...(priceAdjustment === undefined ? {} : { priceAdjustment }),
+      },
+    } as unknown as CheckoutPricedOffer;
+  }
+
+  it("[OBE-192 AC2] without an adjustment, the supplier's base fares, fees and taxes, as before", () => {
+    const parsed = confirmedOffersOf(pricedWith(undefined))[0]?.parsed as ParsedOffer;
+    const fees = parsed.price.fees.reduce((sum, fee) => sum + Number(fee.amount), 0);
+    const expected = {
+      base: Number(parsed.price.base).toFixed(2),
+      fees: fees.toFixed(2),
+      taxes: (Number(parsed.price.total) - Number(parsed.price.base) - fees).toFixed(2),
+    };
+    expect(netAmountsOf(pricedWith(undefined), 2)).toEqual(expected);
+    expect(netAmountsOf(pricedWith(null), 2)).toEqual(expected);
+  });
+
+  it("[OBE-192 AC2] with an adjustment of Velexis's price rules, the base gains it, so the net amounts add up to the cost price", () => {
+    const before = netAmountsOf(pricedWith(null), 2);
+    const parsed = confirmedOffersOf(pricedWith(null))[0]?.parsed as ParsedOffer;
+    for (const adjustment of ["972.54", "-10.25", "0.00"]) {
+      const after = netAmountsOf(pricedWith(adjustment), 2);
+      expect(after).toEqual({
+        base: (Number(before.base) + Number(adjustment)).toFixed(2),
+        fees: before.fees,
+        taxes: before.taxes,
+      });
+      // The parts add up to the supplier's net total plus the adjustment: the priced offer's `net_total`.
+      expect((Number(after.base) + Number(after.fees) + Number(after.taxes)).toFixed(2)).toBe(
+        (Number(parsed.price.total) + Number(adjustment)).toFixed(2),
+      );
+    }
   });
 });
 
