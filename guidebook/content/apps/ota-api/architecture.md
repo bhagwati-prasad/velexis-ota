@@ -1330,23 +1330,26 @@ report: `entry-points`' set-up takes 22 to 24 s of its 30 s
 and timed out once under another run's load (no time-out was raised).
 
 Since OBE-192 (2026-12-19) `repo:ota/backend/src/supply/rules/price-rules.test.ts` proves the price rules (the amount,
-the order with no stacking, the sources and their owner, the currency, the rounding and the floor, the loads left
-alone, a failing read, the engine with the fake source, the debit unchanged and the checks of a result's rules), and
-`repo:ota/backend/test/integration/supply/supply-net-leak.int.test.ts` proves them end to end for two tenants on
-Velexis sources, one on Velexis's test Amadeus account with a percentage rule on one carrier and a second matching rule
-of a lower priority, one on Velexis's PKFare account with a fixed amount in USD: no answer of search, results, offer,
-upsell, price, priced offer and checkout, in customer or console scope, holds the supplier's net price of an adjusted
-offer, an adjustment or a rule; console `netPrice` is the cost price and every answered price adds up; the offer and
-the priced offer store the adjustment and the cost price, the PKFare debit stays the supplier's (65.42 USD, `net_total`
-73.19), a priced offer keeps its amounts and pins after a new version of its rule, and an upsold offer carries the
-adjustment. `repo:ota/backend/test/integration/migrations/tenant-0017.int.test.ts` proves migration `0017` on an empty
-and a populated schema, and `priced-offers.service.test.ts`, `offers.mapper.test.ts` and
-`booking-orchestrator.service.test.ts` gain the cases of the stored and folded amounts. Without a rule every earlier
-test passes unchanged, the golden files of OBE-109 included. Since FIX-W90-RULES-MEMO (2026-12-20)
+the order with no stacking, the sources and their owner, the currency, the rounding and the floor, the loads left alone,
+a failing read, the engine with the fake source, the debit unchanged and the checks of a result's rules), and
+`repo:ota/backend/test/integration/supply/supply-net-leak.int.test.ts` proves them end to end for two tenants on Velexis
+sources, one on Velexis's test Amadeus account with a percentage rule on one carrier and a second matching rule of a
+lower priority, one on Velexis's PKFare account with a fixed amount in USD: no answer of search, results, offer, upsell,
+price, priced offer and checkout, in customer or console scope, holds the supplier's net price of an adjusted offer, an
+adjustment or a rule; console `netPrice` is the cost price and every answered price adds up; the offer and the priced
+offer store the adjustment and the cost price, the PKFare debit stays the supplier's (65.42 USD, `net_total` 73.19), a
+priced offer keeps its amounts and pins after a new version of its rule, and an upsold offer carries the adjustment.
+`repo:ota/backend/test/integration/migrations/tenant-0017.int.test.ts` proves migration `0017` on an empty and a
+populated schema, and `priced-offers.service.test.ts`, `offers.mapper.test.ts` and
+`booking-orchestrator.service.test.ts` gain the cases of the stored and folded amounts. Without a rule no price changes,
+and the golden files of OBE-109 stay equal; beyond those cases, the earlier tests that OBE-192 changed took updated
+expectations only (the bound handlers and the rule reads of `supply-engine.module.test.ts`, the bound handlers of
+`search-engine.int.test.ts` and `price-engine.int.test.ts`, the lists of tenant migrations and of their columns, and the
+header of `velexis-rules-read.int.test.ts`), none deleted, skipped or weakened. Since FIX-W90-RULES-MEMO (2026-12-20)
 `repo:ota/backend/src/supply/rules/velexis-rules.reader.test.ts` proves one look-up of each source per read (100 rules
-naming one source; two sources in the rules' order; a refused source shared by three rules; a failing look-up that
-fails the read and is looked up again on the next one). Since OBE-194 (2026-12-20; plan key E8-08; merged by the
-owner's answer "Merge tests, time later") two files prove the rules with rules stored as the platform writes them:
+naming one source; two sources in the rules' order; a refused source shared by three rules; a failing look-up that fails
+the read and is looked up again on the next one). Since OBE-194 (2026-12-20; plan key E8-08; merged by the owner's
+answer "Merge tests, time later") two files prove the rules with rules stored as the platform writes them:
 `repo:ota/backend/test/integration/supply/rule-ownership.int.test.ts` (Velexis's rules apply to the OTAs they are for
 and to Velexis sources only: one OTA's rules of the effects an answer shows remove, block and adjust that OTA's answers
 alone, a rule row naming an OTA's own source is refused by the reader, logged by its id and reason, and applies to no
@@ -1354,27 +1357,27 @@ one, and no answer of either scope holds a rule's id, conditions, effect or amou
 rules, is milestone M8's, named as pending for OBE-207 with no skipped test) and
 `repo:ota/backend/test/integration/supply/hooks-with-stored-rules.int.test.ts` (OBE-114's three tests with stored rules
 and the API's real bindings: rules that match a booked offer, written after its price was stored, change none of the
-booking's amounts, and every binding is at Search or Price, none at a money action; a rule read that fails fails
-Search, Price and the upsell closed with `503`, nothing stored and one `supply.hook_failed`; and a failing read never
-blocks a servicing action (Check payable inside the completion, Read order, Update order, Request ticketing, Cancel or
-release), which reads no rule and writes no event or staff alert of its own). Run them with
+booking's amounts, and every binding is at Search or Price, none at a money action; a rule read that fails fails Search,
+Price and the upsell closed with `503`, nothing stored and one `supply.hook_failed`; and a failing read never blocks a
+servicing action (Check payable inside the completion, Read order, Update order, Request ticketing, Cancel or release),
+which reads no rule and writes no event or staff alert of its own). Run them with
 `pnpm --filter @velexis/ota-backend test:int rule-ownership hooks-with-stored-rules supply-net-leak`. The load test's
 `--rules <n>` (OBE-194) writes the rules a run measures; the timed proof that `flights.search` stays within its 500 ms
-budget with rules is OBE-220's (todo; it needs a go) and is not met: both of wave 90's rounds missed the budget at 100
-rules (8 of 10 timed runs in the first, before FIX-W90-RULES-MEMO; all three of the second's series and its review's
+budget with rules is OBE-220's (todo; it needs a go) and is not met: both of OBE-194's timed rounds missed the budget at
+100 rules (8 of 10 timed runs in the first, before FIX-W90-RULES-MEMO; all three of the second's series and its review's
 run, after it, on a machine whose runs without rules were also slower), the budget is unchanged, and
-`repo:ota/docs/performance.md` holds no run with rules yet. Proposed (lead), made after the owner's go
-for wave 90 and named in the wave's report, where the owner may change it: `supply-net-leak`'s tenants, rules, walks and
-sums; OBE-194's go-note rulings as built (the tenants of `rule-ownership`, its rules and the walk's words and markers;
-the M8 direction named pending with no test; the hook tests on the API's bindings, reader and cache, with failures by
-spies and the servicing event on an engine the file builds; `--rules` from 0 to 1000 with the six effects in turn,
-naming the run's source and matching no search; the series' method, now OBE-220's) and its builders' and reviewers'
-own; and, for FIX-W90-RULES-MEMO, the tests' shapes beyond its brief. Open points, named in the wave's report: the
-deadline marker `27913` of `rule-ownership`'s walk is digits only and could match an answer by chance (well under 1 %
-a run); where the rest of the cost of 100 rules goes and why the machine was slower stay open (OBE-220's); and in
-OBE-194's first round `[OBE-140 AC1]` of the Amadeus conformance suite failed once in a full run (`expectNoCardNumber`
-found a Luhn-valid run of digits in the stub's random data) and passed three re-runs at once: a weakness of that test
-that predates the wave, whose change needs the owner's yes (OBE-140's note of 2026-12-20).
+`repo:ota/docs/performance.md` holds no run with rules yet. Proposed (lead), made after the owner's go for wave 90 and
+named in the wave's report, where the owner may change it: `supply-net-leak`'s tenants, rules, walks and sums; OBE-194's
+go-note rulings as built (the tenants of `rule-ownership`, its rules and the walk's words and markers; the M8 direction
+named pending with no test; the hook tests on the API's bindings, reader and cache, with failures by spies and the
+servicing event on an engine the file builds; `--rules` from 0 to 1000 with the six effects in turn, naming the run's
+source and matching no search; the series' method, now OBE-220's) and its builders' and reviewers' own; and, for
+FIX-W90-RULES-MEMO, the tests' shapes beyond its brief. Open points, named in the wave's report: the deadline marker
+`27913` of `rule-ownership`'s walk is digits only and could match an answer by chance (well under 1 % a run); where the
+rest of the cost of 100 rules goes and why the machine was slower stay open (OBE-220's); and in OBE-194's first round
+`[OBE-140 AC1]` of the Amadeus conformance suite failed once in a full run (`expectNoCardNumber` found a Luhn-valid run
+of digits in the stub's random data) and passed three re-runs at once: a weakness of that test that predates the wave,
+whose change needs the owner's yes (OBE-140's note of 2026-12-20).
 
 Since X-063 two end-to-end specs check the same promise from the browser. `repo:tools/e2e/specs/ota-admin/no-supplier-crawl.e2e.ts`
 crawls the OTA admin of an OTA on Velexis supply (every menu entry and link, each page once, up to 150 pages), opens
