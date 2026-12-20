@@ -226,6 +226,7 @@
 // pays answers none, and an adapter that answers none is unchanged. Proposed (lead), made after the owner's go for wave 89
 // and named in the wave's report, where the owner may change it: the names `expectedDebit` and `ExpectedDebit` and its
 // members, and the member answered only to a query with `askedAt`.
+// 2026-12-19: accepted with the owner's go for wave 90.
 //
 // 2026-12-19 (OBE-192; plan A15 and A20; ADR-0030 items 13 and 20; OADR-0019 item 13 in its Velexis part): the queries
 // of Search, Price, the upsell and the extras catalogue may name the minor units of their currency (`minorUnits`,

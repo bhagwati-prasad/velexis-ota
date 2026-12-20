@@ -139,6 +139,7 @@
 // console scope answers as `netPrice` (OBE-152); no answer reads the three columns. Proposed (lead), made after the
 // owner's go for wave 89 and named in the wave's report, where the owner may change it: a debit in another currency
 // answered as unreadable, the check before the pricing engine runs, and the child's refusal until OBE-180.
+// 2026-12-19: accepted with the owner's go for wave 90.
 //
 // 2026-12-19 (OBE-192 steps 2 to 4; plan A15 and A20, plan key E8-06; tenant migration 0017): the price rules at
 // Price's post-action point adjust the fare of each confirmed offer of a Velexis source that a Velexis rule matches, so

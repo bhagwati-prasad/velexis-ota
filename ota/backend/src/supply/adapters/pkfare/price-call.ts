@@ -88,6 +88,7 @@
 // Proposed (lead), made after the owner's go for wave 89 and named in the wave's report, where the owner may change it:
 // the fee as `merchantFee` and the order amount as the rest of PKF-056's total, the debit computed apart from the price,
 // the refusal before sending and its `424`, no debit for a load, and the name `expectedDebitOf`.
+// 2026-12-19: accepted with the owner's go for wave 90.
 import { AppError, type ErrorCode } from "@velexis/errors";
 import type { Decimal } from "decimal.js";
 import type {

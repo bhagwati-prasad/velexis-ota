@@ -395,7 +395,7 @@ These days get no week numbers. Without agents one developer builds M7 phase by 
 | Phase | Tasks | Days | Calendar weeks | Example dates | In the same weeks |
 |---|---|---|---|---|---|
 | F. Platform: registry, switches, Velexis accounts, wallet, Suppliers page | PBE-078, PBE-079, PBE-080, PBE-081, PBE-082, PBE-083, PBE-084, PBE-085, PBE-086, PBE-087, PBE-105, PFE-032, PFE-033, PAD-018, PAD-019, PAD-020, PAD-025 | 19 | C97–C102 | 16 Oct 2028 – 24 Nov 2028 | Foundation X-061, X-062, X-075 (4 days); OTA OBE-146, OBE-147 (3 days) |
-| J. Rules at the hooks and the platform screen | PBE-088, PBE-089, PAD-021 | 5 | C115–C117 | 5 Mar 2029 – 23 Mar 2029 | OTA OBE-189 … OBE-194 (6.5 days) |
+| J. Rules at the hooks and the platform screen | PBE-088, PBE-089, PAD-021 | 5 | C115–C117 | 5 Mar 2029 – 23 Mar 2029 | OTA OBE-189 … OBE-194 and, since 2026-12-20, OBE-220 (7 days; 6.5 before OBE-220) |
 | K. Reconciliation | PBE-090, PBE-091, PBE-092, PBE-093, PBE-094, PBE-095, PBE-096, PBE-097, PBE-098, PBE-099, PBE-100, PAD-022, PAD-023, PAD-024 | 17 | C117–C123 | 19 Mar 2029 – 4 May 2029 | Foundation X-067, X-068 (3 days); OTA OBE-195 … OBE-200, OAD-028 (11 days) |
 | L. Proof and launch readiness | PBE-101 | 1 | C123–C125 | 30 Apr 2029 – 18 May 2029 | Foundation X-069 … X-074 (4.5 days); OTA OBE-201 … OBE-206 (4.5 days) |
 | **M7** | | **42** | C87–C133 | 24 Jul 2028 – 13 Jul 2029 | Phases A to E and G to I hold no platform task; C125–C133 hold M7's 41 days of buffer and the launch |

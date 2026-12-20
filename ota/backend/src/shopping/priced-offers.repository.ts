@@ -34,6 +34,7 @@
 // file selects the three columns (`byId` names its own), so no mapper can answer them. Proposed (lead), made after the
 // owner's go for wave 89 and named in the wave's report, where the owner may change it: the argument
 // `PricedOfferPayment`, its member `paidFromSupplierBalance`, the refusal as a thrown `Error` and its message.
+// 2026-12-19: accepted with the owner's go for wave 90.
 //
 // 2026-12-19 (OBE-192; plan A15 and A20; tenant migration 0017): a priced offer of a Velexis source that a Velexis
 // price rule adjusted stores the adjustment as its own amount (`price_adjustment`, summed over its offers) and pins the
