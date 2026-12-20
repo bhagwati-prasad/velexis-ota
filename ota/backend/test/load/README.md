@@ -7,6 +7,7 @@ Two load tests of the OTA backend. The figures of each recorded run and what was
 - OBE-103 measured both on Node.js 22 and 24 with the units' flags ([ADR-0029](../../../../docs/mvp/adr/0029-nodejs-24-runtime.md) items 3 and 5; [`performance.md`](../../../docs/performance.md) §10), and added the time each process spends in garbage collection and the headroom under its unit's `MemoryMax` to their reports ([below](#nodejs-22-and-24-obe-103)).
 - OBE-104 ran `booking-load.mjs` for three hours on Node.js 24 and added the memory over time to its report: every heap figure of `process.memoryUsage()` in the samples, a table per 30 minutes, the least-squares slopes and whether each process's memory settles ([`performance.md`](../../../docs/performance.md) §11; [below](#three-hours-on-nodejs-24-obe-104)). Since lead decision (30b) of 2026-11-19 the verdict judges the JS heap by its floor after the collections, the least heap used of each 5 minutes (FIX-W61-MEMORY).
 - OBE-141 ran `booking-load.mjs` before and after phase E of the multi-supplier work, one build each, to show that the booking flow through the ingestion engine keeps every budget of the 30-minute run ([`performance.md`](../../../docs/performance.md) §13; [below](#before-and-after-phase-e-obe-141)).
+- OBE-194 added `--rules <n>` to `search-load.mjs`, which writes n of Velexis's supply rules before the run, to measure the cost of rules with 0, 10 and 100 rules against the 500 ms budget ([below](#the-cost-of-rules-obe-194)).
 
 Both:
 
@@ -42,6 +43,7 @@ The runtime is the `node` that runs the test: it starts the API (and `booking-lo
 | `--warmup <n>` | 1 | Warm-up journeys per visitor, run at the measured concurrency and not counted. |
 | `--p95-budget-ms <n>` | 500 | The budget of the `flights.search` p95 without the stub delay. This is the bound of OBE-028. |
 | `--redis-db <n>` | 14 | The Redis database of the run. It is emptied before and after the run. Never 0 (`pnpm dev`) and not 15 (the end-to-end stack). Use another number or a Redis of your own when an integration run could be using 14. |
+| `--rules <n>` | — | Writes n of Velexis's supply rules (0 to 1000) before the run, for every tenant, each naming the run's Velexis source and matching no search or offer of the run (OBE-194; [below](#the-cost-of-rules-obe-194)). After the warm-up the run checks that the API read them, so it needs `--warmup` 1 or more. The report's `load` line and the JSON's `load` name them. Without it no rule is written and the run is as before. |
 | `--app-env <env>` | `production` | `APP_ENV` of the API. `production` is how the VM runs it. `test` adds the development checks, such as the `search_path` leak guard's query in every tenant transaction. |
 | `--json <file>` | — | Also writes the figures as JSON, with every attempt of the measured phase (operation, tenant, status, code, start, duration). |
 
@@ -56,7 +58,7 @@ Exit codes:
 
 The header of `search-load.mjs` describes each step. In short:
 
-1. **A database for the run.** It builds `velexis_test_tpl_load_<runId>` like the integration tests' template, with the `@velexis/testing` helper. Then it writes each tenant's rows as the platform and provisioning write them: the tenant on its storefront sub-domain (`alpha.ota.example.com`, …), the shared Velexis test Amadeus account, the tenant's own connection with one office, its storefront settings and default markup rule, and one markup rule of its own.
+1. **A database for the run.** It builds `velexis_test_tpl_load_<runId>` like the integration tests' template, with the `@velexis/testing` helper. Then it writes each tenant's rows as the platform and provisioning write them: the tenant on its storefront sub-domain (`alpha.ota.example.com`, …), the shared Velexis test Amadeus account, the tenant's own connection with one office, its storefront settings and default markup rule, and one markup rule of its own. With `--rules n` it then writes n of Velexis's supply rules as the platform admin's service stores them ([below](#the-cost-of-rules-obe-194)).
 2. **The Amadeus side.** A child process runs the stub (`@velexis/testing/amadeus`) behind a small proxy. The proxy holds every answer for `--stub-delay-ms`, answers each search with `--offers` offers, moves the last ticketing day 60 days ahead, and counts the calls the buckets let through.
    - **Never more offers than asked for.** As Amadeus does, the proxy answers a search with at most the offers it asked for: `max` of a GET search (SIMPLE mode), `searchCriteria.maxFlightOffers` of a POST search (ADVANCED mode), and 250 when the search names neither. So a run measures what the API stores at its storefront limit, not `--offers` itself: with `--offers 250` and the default limit of 150 (175 until lead decision (15i) of 2026-11-11), each answer has 150 offers. This holds for `--offers 0` too: the stub's 5 offers are cut to a smaller `max`.
    - **The report shows it.** The Amadeus section gives the offers the searches asked for and the offers the proxy answered (p50 and maximum), and the answers with more offers than asked for. Such an answer is an unexpected answer: the run exits 1.
@@ -213,6 +215,28 @@ flock /path/to/e2e.lock bash -c '
 ```
 
 A figure of §6 that met its budget before and misses it after stops the task for the lead. OBE-141's two runs met every budget on both sides: the API's and the worker's RSS under half of their `MemoryMax`, no `ota-ticketing` or `ota-bookings` job waiting longer than 16 s, garbage collection under 1 %, 17 connections, 6 MiB of Redis and a search p95 without the stub delay of 106 and 109 ms ([`performance.md`](../../../docs/performance.md) §13).
+
+## The cost of rules (OBE-194)
+
+`--rules n` writes n of Velexis's supply rules into the platform's rule tables (PBE-089) as `velexis_migrator` before the API starts, each as the platform admin's service stores one: a `rul_` id, environment `test`, state `on`, version 1 with its version row and a reason, for every tenant, a priority of its own, no active window, and the run's one Velexis source (the shared account's) as its condition source. The effects come in turn over the six of `SUPPLY_EFFECTS` (`exclude_source`, `block_carrier`, `adjust_price`, `prefer_source`, `set_share`, `set_deadline`), each at its hook, with values inside the rule bounds and the origin `ZRH` in their conditions, which no search of the run (its routes and the warm-up's) and no offer of the stub (all from Madrid) has; `block_carrier` also names its carrier. So every journey answers and stores as without rules, and a run measures what the API spends reading, parsing and matching n rules wherever it reads them: the supplier selection, the settings resolver, the carrier rules and the price rules of each search, and the carrier rules and the price rules of each price (`src/supply/rules/`). Naming the source is the per-source case and the costlier one: every read looks the source up in the platform cache, and since FIX-W90-RULES-MEMO one read looks each source up at most once, every rule of that read that names it sharing that answer.
+
+The script parses each rule with the built backend's parser before writing it, so a rule the API would refuse stops the run. After the warm-up it reads each tenant's cached rule list (`supply:rules:<tenantId>:test` in the run's Redis database, the platform cache's stored form) and exits 1 before measuring when the list does not hold n rules (`--rules 0` included: then the list must be empty).
+
+The series of OBE-194's step 5, which OBE-220 now takes (the timed proof of the budget with rules is OBE-220's), is nine runs on one build, `--visitors 10 --searches 200 --offers 150 --rules n` with n = 0, 10 and 100 in turn, three of each, back to back, with the machine to itself: first a wait, without the locks, for a 1-minute load average below 1.0, then the whole series under the locks the agents' machine uses for timed runs, with `nproc` and `uptime` before, the load average sampled every 5 s beside it, and each run's report and JSON saved outside the repository:
+
+```bash
+pnpm build --filter=@velexis/ota-backend... --force
+nproc; uptime
+flock /path/to/root-tests.lock flock /path/to/e2e.lock bash -c '
+  for i in 1 2 3; do
+    for n in 0 10 100; do
+      node ota/backend/test/load/search-load.mjs --visitors 10 --searches 200 --offers 150 --rules "$n" \
+        --json "/path/to/rules-$n-$i.json" > "/path/to/rules-$n-$i.txt"
+    done
+  done'
+```
+
+`--offers 150` gives the answers of `--offers 250` (§10 and §12 of [`performance.md`](../../../docs/performance.md)), since the storefront default of 150 caps both. The series' own 0-rule runs are its baseline. A run with rules whose `flights.search` p95 without the stub delay misses the 500 ms budget stops OBE-220 for the lead; the budget is never raised.
 
 ## Extending them
 

@@ -15,7 +15,14 @@
 //      and the platform rows each tenant has in production: the tenant (active, reached on its storefront sub-domain),
 //      the Velexis test Amadeus account (one credential set shared by every tenant), the tenant's own test connection
 //      with one office; its storefront settings and default markup rule as provisioning seeds them, plus one markup
-//      rule of its own (net + 10 %, or net + 5.00 EUR per booking), so every offer is priced by a real rule;
+//      rule of its own (net + 10 %, or net + 5.00 EUR per booking), so every offer is priced by a real rule. With
+//      --rules n (OBE-194, the cost of rules) the run then writes n of Velexis's supply rules into the platform's rule
+//      tables (PBE-089) as velexis_migrator, each as the platform admin's service stores one: for every tenant, each
+//      naming the run's one Velexis source as its condition source, the six effects in turn, each at its hook, with
+//      conditions that no search and no offer of the run matches, so every journey answers and stores as without
+//      rules and the run measures reading, parsing and matching them wherever the API reads them (`writeRules`);
+//      after the warm-up it checks that the API read them (each tenant's cached list, `supply:rules:<tenantId>:test`,
+//      holds n), else it exits 1 before measuring. Without --rules nothing of this runs;
 //   2. a child process with the Amadeus stub (@velexis/testing/amadeus) behind a proxy that holds every answer for
 //      --stub-delay-ms (300 ms) and moves every last ticketing day 60 days ahead, as the M2 integration tests do, so no
 //      run depends on the fixture's calendar date. The stub answers every search with the 5 offers of its fixture;
@@ -99,6 +106,8 @@ export const BUILD_COMMAND = "pnpm build --filter=@velexis/ota-backend...";
 /** The built files the run needs, relative to the repository root. */
 export const BUILT_FILES = [
   "ota/backend/dist/main.js",
+  "ota/backend/dist/supply/rules/supply-rules.types.js",
+  "ota/backend/dist/supply/rules/supply-rule-parser.js",
   "packages/config/dist/index.js",
   "packages/crypto/dist/index.js",
   "packages/db/dist/index.js",
@@ -197,6 +206,8 @@ const USAGE = `Usage: node ota/backend/test/load/search-load.mjs [options]
   --warmup <n>         warm-up journeys per visitor, not counted (default 1)
   --p95-budget-ms <n>  budget of the flights.search p95 without the stub delay (default 500)
   --redis-db <n>       the Redis database of the run, 1 to 15, emptied before and after (default 14)
+  --rules <n>          write n of Velexis's supply rules before the run, 0 to 1000, each naming the run's
+                       source and matching no search or offer of it (default: none written)
   --app-env <env>      APP_ENV of the API: production (as on the VM) or test (default production)
   --json <file>        also write the figures as JSON
   -h, --help           this text
@@ -243,6 +254,7 @@ const INTEGER_OPTIONS = Object.freeze([
   ["warmup", 1, 0, 100],
   ["p95-budget-ms", 500, 1, 600_000],
   ["redis-db", 14, 1, 15],
+  ["rules", 0, 0, 1_000],
 ]);
 
 const camel = (name) => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
@@ -280,6 +292,14 @@ function parseOptions(argv) {
       throw new UsageError(`--${name} must be a whole number from ${min} to ${max}`);
     }
     options[camel(name)] = value;
+  }
+  // --rules (OBE-194): undefined when not given, so a run without it writes, checks and prints nothing of rules.
+  if (values.rules === undefined) {
+    options.rules = undefined;
+  } else if (options.warmup === 0) {
+    throw new UsageError(
+      "--rules needs a warm-up (--warmup 1 or more): after it the run checks that the API read them",
+    );
   }
   const appEnv = values["app-env"] ?? "production";
   if (appEnv !== "production" && appEnv !== "test") {
@@ -1312,6 +1332,138 @@ export async function seedTenants(packages, run, count, extra = {}) {
   }
 }
 
+// ---- Set-up: Velexis's supply rules (--rules, OBE-194) --------------------------------------------------------------
+
+/**
+ * The origin of every rule's conditions: no route of the run (`ROUTES`, `WARMUP_ROUTE`) departs from it, and no offer
+ * of the stub does (they all depart from Madrid), so no rule matches a search or an offer of the run.
+ */
+const RULES_ORIGIN = "ZRH";
+
+/**
+ * The conditions and values of a rule of each effect (src/supply/rules/supply-rules.types.ts), every value inside
+ * `RULE_BOUNDS`: `block_carrier` needs its carriers; `prefer_source` names the run's source as its preferred source too.
+ */
+const RULE_OF_EFFECT = Object.freeze({
+  exclude_source: { conditions: { origins: [RULES_ORIGIN] }, values: {} },
+  block_carrier: { conditions: { origins: [RULES_ORIGIN], carriers: ["TP"] }, values: {} },
+  adjust_price: { conditions: { origins: [RULES_ORIGIN] }, values: { percentage: "5" } },
+  prefer_source: {
+    conditions: { origins: [RULES_ORIGIN] },
+    values: { minimumSaving: "10", currency: "EUR" },
+    preferred: true,
+  },
+  set_share: { conditions: { origins: [RULES_ORIGIN] }, values: { percent: 50 } },
+  set_deadline: { conditions: { origins: [RULES_ORIGIN] }, values: { milliseconds: 20_000 } },
+});
+
+/**
+ * Writes `count` of Velexis's supply rules (--rules, OBE-194 step 5) into PBE-089's four tables as velexis_migrator, in
+ * their foreign-key order, as the platform admin's service stores one: a `rul_` id, environment `test` (the run's
+ * account and connections are `test`), state `on`, version 1 with its version row and a reason, for every tenant, a
+ * priority of its own, no active window, and the run's one Velexis source (the shared account's) as its condition
+ * source. The effects come in turn over the six of `SUPPLY_EFFECTS`, each at its hook (`EFFECT_HOOKS`), read from the
+ * built backend; each rule is first parsed as the API's reader will hand it over, so a rule the API would refuse stops
+ * the run.
+ */
+async function writeRules(packages, run, count) {
+  const { createPool } = packages.db;
+  const { newId } = packages.crypto;
+  const types = require(join(BACKEND_DIR, "dist", "supply", "rules", "supply-rules.types.js"));
+  const { parseSupplyRule } = require(join(BACKEND_DIR, "dist", "supply", "rules", "supply-rule-parser.js"));
+  const pool = createPool(run.migratorUrl, {
+    applicationName: "ota-load-rules",
+    logger: { error: () => undefined },
+    max: 1,
+  });
+  try {
+    const { rows: accounts } = await pool.query(
+      "SELECT supply_source_id FROM platform.amadeus_accounts WHERE environment = 'test'",
+    );
+    const sourceId = accounts.length === 1 ? accounts[0].supply_source_id : null;
+    if (typeof sourceId !== "string") {
+      throw new Error("--rules: the run has no one Velexis test Amadeus account with a supply source");
+    }
+    const { rows: ids } = await pool.query(
+      "SELECT supply_id FROM platform.supply_source_ids WHERE supply_source_id = $1 AND retired_at IS NULL",
+      [sourceId],
+    );
+    const supplyId = ids[0]?.supply_id;
+    for (let index = 0; index < count; index += 1) {
+      const effect = types.SUPPLY_EFFECTS[index % types.SUPPLY_EFFECTS.length];
+      const shape = RULE_OF_EFFECT[effect];
+      if (shape === undefined) {
+        throw new Error(`--rules: the script writes no rule of the effect ${effect}`);
+      }
+      const [hook] = types.EFFECT_HOOKS[effect];
+      const id = newId("rul");
+      const priority = 1_000 + index;
+      const conditions = JSON.stringify(shape.conditions);
+      const values = { [effect]: shape.values };
+      // The rule as the API's reader hands it to the parser: its sources written back as their current supply id.
+      const parsed = parseSupplyRule({
+        id,
+        version: 1,
+        hook,
+        conditions: { ...shape.conditions, supplyIds: [supplyId] },
+        effect: shape.preferred === true ? { [effect]: { ...shape.values, supplyId } } : values,
+        priority,
+        activeFrom: null,
+        activeUntil: null,
+      });
+      if (!parsed.ok) {
+        throw new Error(`--rules: the API would refuse the rule of ${effect}: ${parsed.reason}`);
+      }
+      const effectJson = JSON.stringify(values);
+      await pool.query(
+        `INSERT INTO platform.supply_rules (id, environment, state, version, hook, conditions, effect, priority,
+           all_tenants) VALUES ($1, 'test', 'on', 1, $2, $3::jsonb, $4::jsonb, $5, true)`,
+        [id, hook, conditions, effectJson, priority],
+      );
+      await pool.query(
+        `INSERT INTO platform.supply_rule_versions (supply_rule_id, version, hook, conditions, effect, priority,
+           all_tenants, reason) VALUES ($1, 1, $2, $3::jsonb, $4::jsonb, $5, true, $6)`,
+        [id, hook, conditions, effectJson, priority, "Written by the search load test (--rules)"],
+      );
+      for (const role of shape.preferred === true ? ["condition", "preferred"] : ["condition"]) {
+        await pool.query(
+          `INSERT INTO platform.supply_rule_sources (supply_rule_id, version, role, supply_source_id)
+             VALUES ($1, 1, $2, $3)`,
+          [id, role, sourceId],
+        );
+      }
+    }
+  } finally {
+    await pool.end();
+  }
+}
+
+/** The format of the platform cache's entries (src/tenancy/platform-cache.ts, `PLATFORM_CACHE_FORMAT`). */
+const PLATFORM_CACHE_FORMAT = 1;
+
+/**
+ * After the warm-up (--rules): each tenant's cached rule list (`supply:rules:<tenantId>:test`, src/common/redis/
+ * redis.keys.ts, in the platform cache's stored form) holds the `count` rules, so the API read them; else it throws and
+ * the run exits 1 before measuring.
+ */
+async function checkRulesRead(redis, tenants, count) {
+  for (const tenant of tenants) {
+    let held;
+    try {
+      const stored = JSON.parse((await redis.get(`supply:rules:${tenant.id}:test`)) ?? "null");
+      held =
+        stored?.v === PLATFORM_CACHE_FORMAT && Array.isArray(stored.value) ? stored.value.length : undefined;
+    } catch {
+      held = undefined;
+    }
+    if (held !== count) {
+      throw new Error(
+        `--rules: after the warm-up the API's rule list of ${tenant.key} holds ${held ?? "no entry"}, not ${count}`,
+      );
+    }
+  }
+}
+
 /** Rows and sizes of the measured tables (all tenants together), and each search's status and Amadeus time. */
 export async function databaseFigures(packages, run, tenants) {
   const { createPool, createTenantDb, sql, tenantTx } = packages.db;
@@ -1669,6 +1821,8 @@ function figuresOf({
       thinkMs: options.thinkMs,
       maxRetries: options.maxRetries,
       appEnv: options.appEnv,
+      // Only with --rules (OBE-194): the rules written before the run.
+      ...(options.rules === undefined ? {} : { rules: options.rules }),
     },
     phase: {
       seconds: round1(phaseMs / 1000),
@@ -1738,7 +1892,8 @@ function report(run, figures) {
     `  load      ${load.visitors} visitors, ${load.journeys} journeys on ${load.tenants.length} tenants, stub delay ` +
       `${load.stubDelayMs} ms, ${load.offersPerSearch} offers per search answer (at most what the search asks ` +
       `for), think time ${load.thinkMs} ms, ` +
-      `APP_ENV ${load.appEnv}\n`,
+      `APP_ENV ${load.appEnv}` +
+      `${load.rules === undefined ? "" : `, ${load.rules} of Velexis's rules (each naming the run's source, matching no search)`}\n`,
   );
   add(
     `  phase     ${phase.seconds} s: ${phase.journeys.completed} journeys completed, ${phase.journeys.refused} ` +
@@ -1903,6 +2058,10 @@ async function run(options) {
     };
     const tenants = await seedTenants(packages, run, options.tenants);
     throwIfInterrupted();
+    if (options.rules !== undefined) {
+      await writeRules(packages, run, options.rules);
+      throwIfInterrupted();
+    }
     const amadeus = await startAmadeus(options, runDir);
     cleanups.push(() => amadeus.stop());
     throwIfInterrupted();
@@ -1942,6 +2101,9 @@ async function run(options) {
           ...idle.map((t) => `${t.key}: none completed`),
         ];
         throw new Error(`the warm-up failed: ${details.join("; ")}\n${tail(api.logFile, LOG_TAIL_LINES)}`);
+      }
+      if (options.rules !== undefined) {
+        await checkRulesRead(redis, tenants, options.rules);
       }
       await pauseFor(BUCKET_REFILL_MS);
       throwIfInterrupted();
