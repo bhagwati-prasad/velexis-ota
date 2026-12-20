@@ -234,7 +234,9 @@ aide-baseline-states
   `unattended-upgrades` without reboots.
 - **PCI**: the whole VM is the [[cardholder-data-environment]]; the [[pci-evidence-pack]]
   (`repo:ota/docs/pci/README.md`) maps controls to this folder. Live [[airline-card]] payments stay off
-  (`AIRLINE_CARD_ENABLED=false`) until `repo:ota/docs/runbooks/airline-card-go-live.md` is signed off.
+  (`AIRLINE_CARD_ENABLED=false`) until `repo:ota/docs/runbooks/airline-card-go-live.md` is signed off; since
+  2026-12-19 its §2.1 also holds a condition to settle before then: how an offer that a Velexis price rule adjusted
+  (OBE-192) is paid by airline card (the owner's answer "Decide before go-live (Recommended)").
 - **Vendor packages** (ADR-0007): the step `packages` of `provision-vm.sh` adds the apt repositories of Node.js
   (NodeSource), PostgreSQL (PGDG), Redis (packages.redis.io, pinned to 7.4) and Caddy (pinned to 2.8), each source
   naming its own keyring in `/etc/apt/keyrings/` with `signed-by=`, and the steps `node`, `postgres`, `redis` and
@@ -255,7 +257,9 @@ aide-baseline-states
   fingerprint, the fingerprint written at each call site, one shared script with a test of two committed public keys,
   the docs' wording for machines set up before 2026-12-16, strict input, a subkey not refused, the keyring written only
   after the check, box B2's first line and its stop on a refusal, the whole script run as root) are Proposed (lead),
-  made after the owner's go for wave 89 and named in the wave's report, where the owner may change it.
+  made after the owner's go for wave 89 and named in the wave's report, where the owner may change it. 2026-12-19:
+  accepted with the owner's go for wave 90 (the lead's option for such a machine is not among them and stays a proposal,
+  not decided).
 
 ## Configuration
 
@@ -293,7 +297,7 @@ Error tracking is not implemented yet (M6): neither backend reads `SENTRY_DSN` a
 | dev-setup twice on a clean runner | `repo:deploy/scripts/dev-setup.sh` | Local development setup |
 | Release dry run | `repo:deploy/scripts/pack-release.sh` | Build and test |
 | Unit heap flags | `repo:tools/perf/unit-node-options.test.mjs` | Build and test |
-| `apt-signing-key.sh` (FIX-W89-REDIS-KEY): a stand-in `curl` serves two committed public keys, no network or root; Redis's key accepted, another key, the revoked fingerprint, two keys, an answer that is no key, a failed download and bad input refused with the keyring unchanged; the three call sites and both runbooks checked | `repo:tools/ci/apt-signing-key.test.mjs` (needs `gpg`) | Build and test |
+| `apt-signing-key.sh` (FIX-W89-REDIS-KEY): a stand-in `curl` serves two committed public keys, no network or root; Redis's key accepted, another key, the revoked fingerprint, two keys, an answer that is no key, a failed download and bad input refused with the keyring unchanged; the three call sites and both runbooks checked; no tracked file but the plans' records downloads from the revoked key's address, a search of the whole tree that since FIX-W90-GREP-BUFFER (2026-12-19) reads up to 64 MiB of `git grep`'s output, since the built guidebook is one line of about 5 MB, and names a spawn error (the size and the assertion are Proposed (lead), made after the owner's go for wave 90 and named in the wave's report, where the owner may change it) | `repo:tools/ci/apt-signing-key.test.mjs` (needs `gpg`) | Build and test |
 
 ## Where to change things
 

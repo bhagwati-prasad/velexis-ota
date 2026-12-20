@@ -2,7 +2,7 @@
   "id": "seq-search-price",
   "type": "sequence",
   "title": "Search, list, upsell and price",
-  "caption": "flights.search → flights.listResults → flights.getOffer → flights.upsell → flights.price (ota/docs/flows/search-and-price.md, src/shopping). Since OBE-115 the search, since OBE-120 the price and since OBE-121 the upsell go through the ingestion engine (src/supply/engine) to the Amadeus adapter, and since OBE-160 the search, and since OBE-162 the price of a PKFare offer (PrecisePricing), also to PKFare's adapter for a tenant whose PKFare source sells (PKFare's global switch is off by default; until OBE-162 a PKFare offer's price answered 503); a source that does not declare upsell as a capability is not called and its upsell has no alternatives (`no_upsell`). Selling prices come from the pricing engine; customer scope never sees net amounts.",
+  "caption": "flights.search → flights.listResults → flights.getOffer → flights.upsell → flights.price (ota/docs/flows/search-and-price.md, src/shopping). Since OBE-115 the search, since OBE-120 the price and since OBE-121 the upsell go through the ingestion engine (src/supply/engine) to the Amadeus adapter, and since OBE-160 the search, and since OBE-162 the price of a PKFare offer (PrecisePricing), also to PKFare's adapter for a tenant whose PKFare source sells (PKFare's global switch is off by default; until OBE-162 a PKFare offer's price answered 503); a source that does not declare upsell as a capability is not called and its upsell has no alternatives (`no_upsell`). Selling prices come from the pricing engine; customer scope never sees net amounts. Since OBE-192 the net a source's offer is stored and priced with is the OTA's cost price: the supplier's net plus the adjustment of a Velexis price rule, which no answer of either scope shows apart.",
   "actors": [
     { "id": "c", "label": "Storefront / SDK", "kind": "user" },
     { "id": "api", "label": "OTA API (shopping)", "kind": "api" },
@@ -51,13 +51,13 @@
     {
       "from": "ama",
       "to": "api",
-      "label": "offers + dictionaries; since OBE-191 the carrier rules first drop, from each Velexis source's answer, the offers that a Velexis rule with the effect \"block a carrier\" matches (counted in offers_dropped); since OBE-116 the engine merges the sources' answers: one currency (an offer in another currency is dropped), the limit shared equally among the sources that answered; since OBE-117 like-for-like duplicates across sources removed before the shares",
+      "label": "offers + dictionaries; since OBE-191 the carrier rules first drop, from each Velexis source's answer, the offers that a Velexis rule with the effect \"block a carrier\" matches (counted in offers_dropped), and since OBE-192 the price rules add to each kept offer of a Velexis source the amount of the first Velexis rule with the effect \"adjust the price\" that matches it (no stacking; a percentage of the fare's total or a fixed amount, half-up to the currency's minor units); since OBE-116 the engine merges the sources' answers: one currency (an offer in another currency is dropped), the limit shared equally among the sources that answered; since OBE-117 like-for-like duplicates across sources removed before the shares",
       "kind": "return"
     },
     {
       "from": "api",
       "to": "pg",
-      "label": "supplier_requests rows (one per call; since OBE-160 also PKFare's, provider pkfare); markup_rules + fee_rules → flight_searches (completed) + one flight_search_sources row per source + flight_offers (supplier, net, markup, selling; a PKFare offer's complete price reference in supplier_offer_ref, an Amadeus offer's id in amadeus_offer_id)",
+      "label": "supplier_requests rows (one per call; since OBE-160 also PKFare's, provider pkfare); markup_rules + fee_rules → flight_searches (completed) + one flight_search_sources row per source + flight_offers (supplier, net, markup, selling; a PKFare offer's complete price reference in supplier_offer_ref, an Amadeus offer's id in amadeus_offer_id; since OBE-192 net_total is the cost price, the supplier's net plus a price rule's adjustment, stored as its own amount in price_adjustment, which no answer returns)",
       "kind": "call"
     },
     {
@@ -88,7 +88,7 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "Branded Fares Upsell through the engine, with the hooks of Price (identical request reuses the stored upsell: cached: true; since OBE-191 a carrier that a Velexis rule blocks: 409 SOLD_OUT; since OBE-160 offers of more than one supply source: 422 OFFER_COMBINATION_INVALID, different_source, before any call; a PKFare base offer: no_upsell, no call)",
+      "label": "Branded Fares Upsell through the engine, with the hooks of Price (identical request reuses the stored upsell: cached: true; since OBE-191 a carrier that a Velexis rule blocks: 409 SOLD_OUT; since OBE-192 the price rules adjust the upsold offers it stores; since OBE-160 offers of more than one supply source: 422 OFFER_COMBINATION_INVALID, different_source, before any call; a PKFare base offer: no_upsell, no call)",
       "kind": "call"
     },
     {
@@ -106,7 +106,7 @@
     {
       "from": "api",
       "to": "ama",
-      "label": "Flight Offers Price through the engine's Price action, to the source the offers' rows name (offers of two sources: 422 OFFER_COMBINATION_INVALID, different_source, before any call); since OBE-191 a carrier that a Velexis rule blocks: 409 SOLD_OUT, nothing stored; a PKFare offer goes to PKFare instead (below; until OBE-162 it answered 503 SUPPLIER_UNAVAILABLE, nothing sent)",
+      "label": "Flight Offers Price through the engine's Price action, to the source the offers' rows name (offers of two sources: 422 OFFER_COMBINATION_INVALID, different_source, before any call); since OBE-191 a carrier that a Velexis rule blocks: 409 SOLD_OUT, nothing stored; since OBE-192 the price rules then adjust a Velexis source's confirmed offers; a PKFare offer goes to PKFare instead (below; until OBE-162 it answered 503 SUPPLIER_UNAVAILABLE, nothing sent)",
       "kind": "call"
     },
     {
@@ -124,7 +124,7 @@
     {
       "from": "api",
       "to": "pg",
-      "label": "priced_offers (price_changed, selling_total = net + markup + fees, expires_at = min(now + offer_ttl_minutes, lastTicketingDate); since OBE-162 the pricing snapshot in version 2 for every new priced offer, and for a PKFare one supplier_valid_until = 30 min from before the call, never after its latestTktTime, with consumed_at empty: the reference is used once, by OBE-169's order; since OBE-165 a PKFare one also stores its expected debit, that currency and PKFare's fee, which no answer returns)",
+      "label": "priced_offers (price_changed, selling_total = net + markup + fees, expires_at = min(now + offer_ttl_minutes, lastTicketingDate); since OBE-162 the pricing snapshot in version 2 for every new priced offer, and for a PKFare one supplier_valid_until = 30 min from before the call, never after its latestTktTime, with consumed_at empty: the reference is used once, by OBE-169's order; since OBE-165 a PKFare one also stores its expected debit, that currency and PKFare's fee, which no answer returns; since OBE-192 net_total is the cost price and an adjusted priced offer stores price_adjustment and pins its rules' ids and versions in price_rule_versions, while the pricing snapshot gains no member and the debit stays the supplier's; neither column is answered)",
       "kind": "call"
     },
     {

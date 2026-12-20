@@ -241,8 +241,10 @@ names the fake's package (`[X-058 AC4]` of `cli.test.ts`). The OTA backend's PKF
 PKFare priced offer (`repo:ota/backend/test/integration/supply/pkfare-checkout-requirements.int.test.ts`), since
 OBE-165 the expected debit a PKFare priced offer stores
 (`repo:ota/backend/test/integration/supply/pkfare-expected-debit.int.test.ts`, with an answer derived from the recorded
-`precise-pricing/success.json` with fees under the scenario `derived-fees`, named as derived), and the module's own
-test is `repo:packages/testing/test/integration/pkfare.int.test.ts`. Proposed (lead), made after the
+`precise-pricing/success.json` with fees under the scenario `derived-fees`, named as derived), since OBE-192 a Velexis
+price rule on Velexis's PKFare source, whose adjustment leaves that debit the supplier's
+(`repo:ota/backend/test/integration/supply/supply-net-leak.int.test.ts`, on the recorded answers only), and the
+module's own test is `repo:packages/testing/test/integration/pkfare.int.test.ts`. Proposed (lead), made after the
 owner's go for wave 87 and named in the wave's report, where the owner may change it: the names of the module's exports,
 `withAddedFixtures` and its checks, and the re-exports beside those OBE-160's block lists. 2026-12-17: accepted with the
 owner's go for wave 88.
@@ -409,7 +411,8 @@ Q12 to Q14, Q37 and Q39 to Q53. The owner sends it; until the owner says it is s
 after PKFare answers stays open. OBE-165 built option (A) meanwhile (the merchant fee stays in a PKFare offer's price,
 as the offer reader puts it); the choice of (A) or (B) waits for PKFare's answer. The question's wording, its group and
 its number are Proposed (lead), made after the owner's go for wave 89 and named in the wave's report, where the owner
-may change it.
+may change it. 2026-12-19: accepted with the owner's go for wave 90; the message is still the owner's to send, and
+nothing is sent until the owner says so.
 
 | What to try | Command | What should happen |
 |---|---|---|

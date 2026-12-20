@@ -167,7 +167,11 @@ Flights come from [[amadeus-enterprise]] (ADR-0012, `repo:docs/mvp/adr/0012-amad
   rule with the effect "block a carrier" drops that carrier's offers of a Velexis source from a search, and pricing
   such an offer answers `409 SOLD_OUT`; the OTA's own account is never touched. Since OBE-193 Velexis's stored rules
   can also set a Velexis source's search deadline, its share of a search's offers and a preferred source with its
-  minimum saving; a search that also calls the OTA's own account keeps the defaults.
+  minimum saving; a search that also calls the OTA's own account keeps the defaults. Since OBE-192 (2026-12-19) a
+  Velexis rule with the effect "adjust the price" adds an amount (a percentage of the fare or a fixed amount) to the
+  offers of a Velexis source it matches: the OTA's cost price is the supplier's net price plus that adjustment, which is
+  stored apart and never answered, and a priced offer keeps the rule's version it was priced with; the OTA's own account is
+  never adjusted, and without such a rule nothing changes.
 - **Tokens.** One OAuth token per credential set and environment, shared by every OTA on the shared account, cached
   encrypted in Redis `amadeus:token:<credId>:<env>` for `expires_in` − 60 s, with a 10 s refill lock
   ([[amadeus-token-cache]]).
