@@ -25,11 +25,16 @@
 // rules at the pre-action point of Search. The API's engine module provides the reader
 // (src/supply/engine/supply-engine.module.ts), where the process's `PlatformCache` and the logger resolve; before this
 // task no module provided it. `currentSupplyIdOf` still has no caller.
+//
+// 2026-12-20 (FIX-W90-RULES-MEMO): one read now looks each source up at most once (`PlatformCache.supplySource`), when
+// the first of its rules that needs the source asks, and its later rules that need it share that answer, since
+// OBE-194's step 5 found that a look-up per rule cost about 600 more `supply:src:` Redis reads per journey (a search
+// and its price) at 100 stored rules; nothing is kept across reads, so the next read sees a rotation's event.
 import { Injectable } from "@nestjs/common";
 import { PinoLogger } from "nestjs-pino";
 import type { KeyEnvironment } from "../../common/redis/redis.keys";
 import { PlatformCache } from "../../tenancy/platform-cache";
-import type { PlatformSupplyRule } from "../../tenancy/platform-read.types";
+import type { PlatformSupplyRule, PlatformSupplySource } from "../../tenancy/platform-read.types";
 import { parseSupplyRule, type ParsedSupplyRules } from "./supply-rule-parser";
 import {
   RULE_ID_PATTERN,
@@ -41,6 +46,12 @@ import {
 /** A stored rule as the parser takes it (supply-rules.types.ts, "A stored rule"), or why the reader refuses it. */
 type StoredRule =
   { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly reason: string };
+
+/**
+ * The source look-ups of one read, by source id (FIX-W90-RULES-MEMO): created in `rules()` for that call only, never
+ * kept on the reader, so a rotation's event (which deletes `supply:src:`) is seen by the next read.
+ */
+type SourceLookups = Map<string, Promise<PlatformSupplySource | null>>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -66,8 +77,9 @@ export class VelexisSupplyRulesReader {
     const rows = await this.cache.velexisSupplyRules(tenantId, environment);
     const rules: SupplyRule[] = [];
     const refused: RefusedSupplyRule[] = [];
+    const lookups: SourceLookups = new Map();
     for (const row of rows) {
-      const stored = await this.storedRule(row, environment);
+      const stored = await this.storedRule(row, environment, lookups);
       const parsed = stored.ok ? parseSupplyRule(stored.value) : stored;
       if (parsed.ok) {
         rules.push(parsed.rule);
@@ -96,8 +108,26 @@ export class VelexisSupplyRulesReader {
     return source?.supplyId ?? null;
   }
 
+  /**
+   * The source `sourceId` as this read's one look-up of it answers, made when the read's first rule that needs the
+   * source asks. The rules share the look-up's promise, never a value made of its error: a look-up that fails
+   * rejects `rules()`, as before.
+   */
+  private sourceOf(sourceId: string, lookups: SourceLookups): Promise<PlatformSupplySource | null> {
+    let lookup = lookups.get(sourceId);
+    if (lookup === undefined) {
+      lookup = this.cache.supplySource(sourceId);
+      lookups.set(sourceId, lookup);
+    }
+    return lookup;
+  }
+
   /** The row as the rule model stores a rule, its sources written back as their current supply ids. */
-  private async storedRule(row: PlatformSupplyRule, environment: KeyEnvironment): Promise<StoredRule> {
+  private async storedRule(
+    row: PlatformSupplyRule,
+    environment: KeyEnvironment,
+    lookups: SourceLookups,
+  ): Promise<StoredRule> {
     const { conditions, effect } = row;
     if (isRecord(conditions) && own(conditions, "supplyIds")) {
       return {
@@ -129,7 +159,7 @@ export class VelexisSupplyRulesReader {
     }
     const current = new Map<string, string>();
     for (const sourceId of new Set([...conditionIds, ...preferredIds])) {
-      const source = await this.cache.supplySource(sourceId);
+      const source = await this.sourceOf(sourceId, lookups);
       if (
         source === null ||
         source.environment !== environment ||
