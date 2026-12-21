@@ -1390,9 +1390,10 @@ changed after the results were known, as the chosen option's own text says. At 1
 budget: the nine of the series (165.2 to 408.2 ms) and both Verify runs at 100 rules (the builder's 200.6 ms and the
 reviewer's 197.3 ms), so OBE-220 is done under the count the owner chose. At 200 searches 3 of 9 runs, and 4 of 9 with
 the longer warm-up (2 of them with no rules), were above 500 ms: in all 18 runs at 200 searches every search at or above
-the p95 started in the first 2 s of the measured phase, so the ten searches that start at the same instant set that p95.
-At 100 rules against none, the medians of three rose by 12.1 to 15.9 ms of API CPU per journey (a search and its price)
-and by 13.8 to 15.7 ms at a search's p50. The budget is unchanged, and the load README's series command runs 1000
+the p95 started in the first 2 s of the measured phase, where the ten visitors' first searches start at the same
+instant, so the start of each run sets that p95. At 100 rules against none, the medians of three rose by 12.1 to
+15.9 ms of API CPU per journey (a search, its first results page and the price of its first offer) and by 13.8 to
+15.7 ms at a search's p50. The budget is unchanged, and the load README's series command runs 1000
 searches too (the owner's answer "Yes, widen to the README (Recommended)"). The lead's readings of the answers
 (OBE-220's step 1 at the Verify's count; the 1000-search series counted as step 1's series, so no new series was taken;
 two Verify runs, the builder's and the reviewer's, OBE-220 done only if both are within 500 ms) are Proposed (lead),
@@ -1405,12 +1406,12 @@ had slow searches mid-run, and why the machine was slower than on 2026-12-19; an
 200 searches without any rule (two of the three 0-rule runs with the longer warm-up were above it; no task is proposed).
 
 In OBE-194's first round (2026-12-19) `[OBE-140 AC1]` of the Amadeus conformance suite failed once in a full run
-(`expectNoCardNumber` found a Luhn-valid run of digits in the Request ticketing call's call-log row and log line, the
-line at the case's log mark plus 4: 336 or 337) and passed three re-runs at once, and GitHub's CI on wave 90's head
-(2026-12-20) failed `[OBE-122 AC1]` once the same way, in the `priced` Price call's row and line (its one re-run
-passed). OBE-140's note of 2026-12-20 put the run of digits in the stub's random data; it was the harness's random
+(`expectNoCardNumber` found a Luhn-valid run of digits in the Request ticketing call's call-log row and log line, line
+337 in that run: the case's log mark plus 4, 336 or 337 by run) and passed three re-runs at once, and GitHub's CI on
+wave 90's head (2026-12-20) failed `[OBE-122 AC1]` once the same way, in the `priced` Price call's row and line (its
+one re-run passed). OBE-140's note of 2026-12-20 put the run of digits in the stub's random data; it was the harness's random
 request id (traced, 99.8 %: the request id or, far less likely, the call's `sreq_` id): `conformance-` and 12 hex
-characters, which are all digits, start with 2 to 6 and pass the Luhn check in about 1 draw in 5,629. No card number
+characters, which in about 1 draw in 5,629 are all digits, start with 2 to 6 and pass the Luhn check. No card number
 reached a call-log row or a log line. Since FIX-W91-REQUEST-ID (2026-12-21; a fix task without a plan block, built with
 the owner's go for wave 91, which named the request-id test fix; one test file,
 `repo:ota/backend/test/integration/supply/conformance-amadeus.int.test.ts`) the harness writes its request ids as
