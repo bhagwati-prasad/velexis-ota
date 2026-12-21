@@ -238,6 +238,7 @@
 // `grandTotal`), which only the engine answers and an adapter never sets. Proposed (lead), made after the owner's go for
 // wave 90 and named in the wave's report, where the owner may change it: the names `minorUnits`, `priceRule`,
 // `OfferPriceRule` and its members.
+// 2026-12-21: accepted with the owner's go for wave 91.
 //
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that

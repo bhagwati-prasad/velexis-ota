@@ -41,6 +41,7 @@
 // the two tenants and their rules (a percentage marker on IB for alpha with a second matching rule of a lower priority,
 // a fixed amount in USD for beta), the operations walked, the price sums checked, and the rule changed by a new version
 // written as PBE-089's service writes one.
+// 2026-12-21: accepted with the owner's go for wave 91.
 //
 // 2026-12-19 (the review of OBE-192): the walk also reads, in both scopes, flights.getSearch and the results' full view
 // (`view=full`, with the travellers' breakdown) for both tenants and flights.getOffer for beta, and in console scope the

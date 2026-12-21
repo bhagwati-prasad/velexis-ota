@@ -57,6 +57,7 @@
 // `NO_HOOK_BINDINGS`: Search, Price and the upsell run in the API only. Proposed (lead), made after the owner's go for
 // wave 90 and named in the wave's report, where the owner may change it: the handler provided here (unexported) and its
 // bindings spread after the carrier rules' in `apiHookBindings`.
+// 2026-12-21: accepted with the owner's go for wave 91.
 import { Module, type ExistingProvider, type FactoryProvider } from "@nestjs/common";
 import { TenancyModule } from "../../tenancy/tenancy.module";
 import { CarrierRules } from "../rules/carrier-rules";

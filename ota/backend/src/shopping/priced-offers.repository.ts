@@ -44,6 +44,7 @@
 // extras alone, which copies them. No answer returns either. Proposed (lead), made after the owner's go for wave 90 and
 // named in the wave's report, where the owner may change it: the members `priceAdjustment` and the method
 // `priceRuleVersions`.
+// 2026-12-21: accepted with the owner's go for wave 91.
 import { Injectable } from "@nestjs/common";
 import { sql, type Insertable, type TenantDatabase } from "@velexis/db";
 import type { TenantTransaction } from "../tenancy/tenant-tx";

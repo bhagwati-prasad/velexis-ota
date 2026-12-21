@@ -162,6 +162,7 @@
 // Proposed (lead), made after the owner's go for wave 90 and named in the wave's report, where the owner may change it:
 // `priceRuleColumnsOf`, `offerAdjustmentsOf` and the fold through the parts' `markup`, the pins as the distinct rules
 // in the order of the offers, and the child copying its base's pins.
+// 2026-12-21: accepted with the owner's go for wave 91.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
