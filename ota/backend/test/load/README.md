@@ -222,7 +222,7 @@ A figure of §6 that met its budget before and misses it after stops the task fo
 
 The script parses each rule with the built backend's parser before writing it, so a rule the API would refuse stops the run. After the warm-up it reads each tenant's cached rule list (`supply:rules:<tenantId>:test` in the run's Redis database, the platform cache's stored form) and exits 1 before measuring when the list does not hold n rules (`--rules 0` included: then the list must be empty).
 
-The series of OBE-194's step 5, which OBE-220 now takes (the timed proof of the budget with rules is OBE-220's), is nine runs on one build, `--visitors 10 --searches 200 --offers 150 --rules n` with n = 0, 10 and 100 in turn, three of each, back to back, with the machine to itself: first a wait, without the locks, for a 1-minute load average below 1.0, then the whole series under the locks the agents' machine uses for timed runs, with `nproc` and `uptime` before, the load average sampled every 5 s beside it, and each run's report and JSON saved outside the repository:
+The series of OBE-194's step 5, which OBE-220 now takes (the timed proof of the budget with rules is OBE-220's), is nine runs on one build, `--visitors 10 --searches 1000 --offers 150 --rules n` with n = 0, 10 and 100 in turn, three of each, back to back, with the machine to itself. OBE-194's step 5 took it at `--searches 200`; it runs 1000 searches since the owner's answer of 2026-12-21 (option (D): every search counts, the start included), because at 200 the p95 is about the tenth slowest search, which the ten searches that start at the same instant set (§14 of [`performance.md`](../../../docs/performance.md)). It starts with a wait, without the locks, for a 1-minute load average below 1.0, then runs the whole series under the locks the agents' machine uses for timed runs, with `nproc` and `uptime` before, the load average sampled every 5 s beside it, and each run's report and JSON saved outside the repository:
 
 ```bash
 pnpm build --filter=@velexis/ota-backend... --force
@@ -230,7 +230,7 @@ nproc; uptime
 flock /path/to/root-tests.lock flock /path/to/e2e.lock bash -c '
   for i in 1 2 3; do
     for n in 0 10 100; do
-      node ota/backend/test/load/search-load.mjs --visitors 10 --searches 200 --offers 150 --rules "$n" \
+      node ota/backend/test/load/search-load.mjs --visitors 10 --searches 1000 --offers 150 --rules "$n" \
         --json "/path/to/rules-$n-$i.json" > "/path/to/rules-$n-$i.txt"
     done
   done'
