@@ -7,6 +7,12 @@
 // and `requirementsOf`, as checkout.create does; the reader is imported, as unit tests may (eslint.config.mjs, X-060's
 // rules). They pin none of PreciseBooking's four requirements that the checkout's shape cannot express (the adapter's
 // booking-requirements.ts names them) as accepted or refused. Every case before them is unchanged.
+// 2026-12-22 (OBE-221 step 6): the checkout refuses those four since OBE-221, by the owner's answer (d) of 2026-12-22.
+// The cases of "a source's traveller rules" pin each rule of the traveller checks' `sourceRules` refused with its code
+// and path, a traveller within the rules accepted, the same refused travellers accepted without rules, one error per
+// path with today's first, and the dates (`addMonths`, `lastDepartureDateOf`); the last case of "the requirements of a
+// PKFare priced offer" pins the four refused with the PKFare reader's rules on the recorded priced offer, through the
+// look-up checkout.setTravelers uses, and the Amadeus reader setting none. Every case before them is unchanged.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { components } from "@velexis/api-types";
@@ -18,12 +24,16 @@ import {
   PKFARE_PRICED_OFFER_READER,
   storedPricingAnswerOf,
 } from "../supply/adapters/pkfare/priced-offer-reader";
+import type { TravellerRules } from "../supply/interface";
+import { pricedOfferReaderOf } from "../supply/readers";
 import {
   acceptedDocumentTypes,
   addDays,
+  addMonths,
   addYears,
   contactErrors,
   dateOfBirthRange,
+  lastDepartureDateOf,
   LATEST_UTC_OFFSET_HOURS,
   latestCalendarDate,
   MAX_NAME_LENGTH,
@@ -977,5 +987,372 @@ describe("the requirements of a PKFare priced offer [OBE-163]", () => {
     expect(codes(travelerErrors([adult({ documents: [identityCard] })], checks))).toEqual([
       ["/travelers/0/documents/0/documentType", "DOCUMENT_TYPE_NOT_ACCEPTED"],
     ]);
+  });
+
+  it("[OBE-221 AC1] refuses the four with the PKFare reader's rules, read as checkout.setTravelers reads them, and accepts a traveller within them; the Amadeus reader sets none", () => {
+    const offer = pkfarePricedOffer(storedCopy("success"));
+    const requirements = requirementsForPricedOffer(offer);
+    // checkout.setTravelers reads the rules through the look-up by the priced offer's row's supplier.
+    const rules = pricedOfferReaderOf("pkfare").travellerRules;
+    expect(rules).toBe(PKFARE_PRICED_OFFER_READER.travellerRules);
+    expect(pricedOfferReaderOf("amadeus").travellerRules).toBeUndefined();
+    if (rules === undefined) {
+      throw new Error("the PKFare reader carries rules");
+    }
+    // Kuala Lumpur to Bangkok Don Mueang on 2027-02-16 (AK892): six months on is 2027-08-16.
+    expect(lastDepartureDateOf(offer)).toBe("2027-02-16");
+    const checks: TravelerCheckContext = {
+      requirements,
+      trip: { lastDate: tripOf(offer).lastDate },
+      today: TODAY,
+      latestToday: TODAY,
+      stored: [],
+      sourceRules: { rules, lastDepartureDate: lastDepartureDateOf(offer) },
+    };
+    const passport = adult().documents?.[0];
+    if (passport === undefined) {
+      throw new Error("the adult has a passport");
+    }
+    const { nationality: _nationality, ...withoutNationality } = passport;
+    const { expiryDate: _expiryDate, ...withoutExpiry } = passport;
+    // The ten travellers today's checks accept on this priced offer (the prep's trial of 2026-12-22).
+    const refused: ReadonlyArray<readonly [TravelerInput, string, string]> = [
+      [adult({ gender: "UNDISCLOSED" }), "/travelers/0/gender", "INVALID_FORMAT"],
+      [adult({ gender: "UNSPECIFIED" }), "/travelers/0/gender", "INVALID_FORMAT"],
+      [
+        adult({ name: { firstName: "ANNE-MARIE", lastName: "SAMPLE" } }),
+        "/travelers/0/name/firstName",
+        "INVALID_CHARACTERS",
+      ],
+      [
+        adult({ name: { firstName: "TESTA", lastName: "O'NEILL" } }),
+        "/travelers/0/name/lastName",
+        "INVALID_CHARACTERS",
+      ],
+      [
+        adult({ name: { firstName: "TESTA", lastName: "Q" } }),
+        "/travelers/0/name/lastName",
+        "INVALID_FORMAT",
+      ],
+      [
+        adult({ name: { firstName: "TESTA", lastName: "Q".repeat(31) } }),
+        "/travelers/0/name/lastName",
+        "NAME_TOO_LONG",
+      ],
+      [
+        adult({ name: { firstName: "T".repeat(39), lastName: "SAMPLE" } }),
+        "/travelers/0/name",
+        "NAME_TOO_LONG",
+      ],
+      [
+        adult({ name: { firstName: "T".repeat(27), lastName: "S".repeat(30) } }),
+        "/travelers/0/name",
+        "NAME_TOO_LONG",
+      ],
+      [adult({ documents: [withoutNationality] }), "/travelers/0/documents/0/nationality", "REQUIRED"],
+      [adult({ documents: [withoutExpiry] }), "/travelers/0/documents/0/expiryDate", "REQUIRED"],
+      [
+        adult({ documents: [{ ...passport, expiryDate: "2027-03-16" }] }),
+        "/travelers/0/documents/0/expiryDate",
+        "DOCUMENT_EXPIRES_BEFORE_RETURN",
+      ],
+      [
+        adult({ documents: [{ ...passport, expiryDate: "2027-08-15" }] }),
+        "/travelers/0/documents/0/expiryDate",
+        "DOCUMENT_EXPIRES_BEFORE_RETURN",
+      ],
+    ];
+    const { sourceRules: _sourceRules, ...withoutRules } = checks;
+    for (const [traveler, path, code] of refused) {
+      expect(codes(travelerErrors([traveler], withoutRules))).toEqual([]);
+      const errors = travelerErrors([traveler], checks);
+      expect(codes(errors), path).toEqual([[path, code]]);
+      const text = JSON.stringify(errors);
+      for (const word of ["pkfare", "PKFare", "PreciseBooking", "B062", "B064", "B065", "P008", "sex"]) {
+        expect(text, word).not.toContain(word);
+      }
+    }
+    // Within the rules: the bounds pass, and a complete traveller has a nationality and a document valid six months on.
+    expect(
+      travelerErrors(
+        [
+          adult({
+            gender: "MALE",
+            // "QX DER SAMPLE/TTTTTTTTTTTTTTTTTTTTTT VAN": 40 characters.
+            name: {
+              firstName: "T".repeat(22),
+              middleName: "VAN",
+              lastName: "QX",
+              secondLastName: "DER SAMPLE",
+            },
+            documents: [{ ...passport, expiryDate: "2027-08-16" }],
+          }),
+        ],
+        checks,
+      ),
+    ).toEqual([]);
+    expect(
+      travelerErrors([adult({ name: { firstName: "T".repeat(9), lastName: "S".repeat(30) } })], checks),
+    ).toEqual([]);
+    // A traveller sent with names and a date of birth only is still accepted (progress.missing reports the rest).
+    expect(
+      travelerErrors(
+        [{ travelerId: "1", name: { firstName: "TESTA", lastName: "SAMPLE" }, dateOfBirth: "1988-04-12" }],
+        checks,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("a source's traveller rules [OBE-221]", () => {
+  /** A source's rules, named by no source: the values the PKFare adapter sets, as any source could set them. */
+  const RULES: TravellerRules = {
+    genders: ["MALE", "FEMALE"],
+    nameCharacters: { pattern: /^[A-Za-z ]+$/, inWords: "the letters A to Z and spaces" },
+    lastNameLength: { min: 2, max: 30 },
+    wholeName: { separator: "/", maxLength: 40 },
+    identityDocumentMembers: ["nationality", "expiryDate"],
+    documentValidityMonths: 6,
+  };
+  // The document's example round trip: CDG 2026-11-20, back from JFK on 2026-11-27, arriving 2026-11-28.
+  const offer = pricedOffer({});
+  const requirements = requirementsForPricedOffer(offer);
+  /** The context of `context` with the rules: six months after 2026-11-27 is 2027-05-27. */
+  const withRules = (rules: TravellerRules = RULES): TravelerCheckContext => ({
+    ...context(requirements),
+    sourceRules: { rules, lastDepartureDate: lastDepartureDateOf(offer) },
+  });
+  const passport = adult().documents?.[0];
+  if (passport === undefined) {
+    throw new Error("the adult has a passport");
+  }
+  const { nationality: _nationality, ...withoutNationality } = passport;
+  const { expiryDate: _expiryDate, ...withoutExpiry } = passport;
+
+  /** Each refused traveller (synthetic data), its path and its code; today's checks accept every one of them. */
+  const REFUSED: ReadonlyArray<readonly [string, TravelerInput, string, string]> = [
+    ["the gender UNSPECIFIED", adult({ gender: "UNSPECIFIED" }), "/travelers/0/gender", "INVALID_FORMAT"],
+    ["the gender UNDISCLOSED", adult({ gender: "UNDISCLOSED" }), "/travelers/0/gender", "INVALID_FORMAT"],
+    [
+      "a hyphen in the first name",
+      adult({ name: { firstName: "ANNE-MARIE", lastName: "SAMPLE" } }),
+      "/travelers/0/name/firstName",
+      "INVALID_CHARACTERS",
+    ],
+    [
+      "an apostrophe in the last name",
+      adult({ name: { firstName: "TESTA", lastName: "O'NEILL" } }),
+      "/travelers/0/name/lastName",
+      "INVALID_CHARACTERS",
+    ],
+    [
+      "a hyphen in the middle name",
+      adult({ name: { firstName: "TESTA", middleName: "LOU-ANN", lastName: "SAMPLE" } }),
+      "/travelers/0/name/middleName",
+      "INVALID_CHARACTERS",
+    ],
+    [
+      "an apostrophe in the second last name",
+      adult({ name: { firstName: "TESTA", lastName: "SAMPLE", secondLastName: "D'ORS" } }),
+      "/travelers/0/name/secondLastName",
+      "INVALID_CHARACTERS",
+    ],
+    [
+      "a last name of one character",
+      adult({ name: { firstName: "TESTA", lastName: "Q" } }),
+      "/travelers/0/name/lastName",
+      "INVALID_FORMAT",
+    ],
+    [
+      "a last name of 31 characters",
+      adult({ name: { firstName: "TESTA", lastName: "Q".repeat(31) } }),
+      "/travelers/0/name/lastName",
+      "NAME_TOO_LONG",
+    ],
+    [
+      "a last name of 31 characters with its second last name after one space",
+      adult({ name: { firstName: "TESTA", lastName: "Q".repeat(20), secondLastName: "S".repeat(10) } }),
+      "/travelers/0/name/lastName",
+      "NAME_TOO_LONG",
+    ],
+    [
+      "a whole name of 41 characters with the separator",
+      adult({ name: { firstName: "T".repeat(34), lastName: "SAMPLE" } }),
+      "/travelers/0/name",
+      "NAME_TOO_LONG",
+    ],
+    [
+      "a whole name of 41 characters with the middle name after one space",
+      adult({ name: { firstName: "TESTA", middleName: "M".repeat(28), lastName: "SAMPLE" } }),
+      "/travelers/0/name",
+      "NAME_TOO_LONG",
+    ],
+    [
+      "a passport without its nationality",
+      adult({ documents: [withoutNationality] }),
+      "/travelers/0/documents/0/nationality",
+      "REQUIRED",
+    ],
+    [
+      "a passport without its expiry date",
+      adult({ documents: [withoutExpiry] }),
+      "/travelers/0/documents/0/expiryDate",
+      "REQUIRED",
+    ],
+    [
+      "a passport that expires the day before six months after the last flight's departure",
+      adult({ documents: [{ ...passport, expiryDate: "2027-05-26" }] }),
+      "/travelers/0/documents/0/expiryDate",
+      "DOCUMENT_EXPIRES_BEFORE_RETURN",
+    ],
+  ];
+
+  it.each(REFUSED)("[OBE-221 AC1] refuses %s with its code at its path", (_case, traveler, path, code) => {
+    expect(codes(travelerErrors([traveler], withRules()))).toEqual([[path, code]]);
+  });
+
+  it("[OBE-221 AC2] accepts the same travellers without the rules, as today", () => {
+    for (const [name, traveler] of REFUSED) {
+      expect(travelerErrors([traveler], context(requirements)), name).toEqual([]);
+    }
+  });
+
+  it("[OBE-221 AC1] accepts a traveller within the rules, at each bound, and one whose required data is still missing", () => {
+    for (const traveler of [
+      adult(),
+      adult({ gender: "MALE" }),
+      // A last name of 2 and of 30 characters, spaces counted; a whole name of 40 with the separator.
+      adult({ name: { firstName: "TESTA", lastName: "QX" } }),
+      adult({ name: { firstName: "TESTA", lastName: "VAN DER SAMPLE", secondLastName: "Q".repeat(15) } }),
+      adult({ name: { firstName: "T".repeat(33), lastName: "SAMPLE" } }),
+      adult({ name: { firstName: "TESTA", middleName: "M".repeat(27), lastName: "SAMPLE" } }),
+      // Valid on the date six months after the last flight's departure itself.
+      adult({ documents: [{ ...passport, expiryDate: "2027-05-27" }] }),
+      // No identity document: a visa needs neither member nor the six months.
+      adult({ documents: [{ ...withoutNationality, documentType: "VISA", expiryDate: "2026-12-31" }] }),
+      // Names and a date of birth only (progress.missing reports the rest); no gender, no document.
+      { travelerId: "1", name: { firstName: "TESTA", lastName: "SAMPLE" }, dateOfBirth: "1988-04-12" },
+      { travelerId: "2", name: { lastName: "SAMPLE" } },
+    ]) {
+      expect(travelerErrors([traveler], withRules()), JSON.stringify(traveler.name)).toEqual([]);
+    }
+  });
+
+  it("[OBE-221] counts the six months from the last flight's local departure date, not from its arrival", () => {
+    // The flight back leaves on 2026-11-27 and lands on 2026-11-28 (Trip.lastDate).
+    expect(lastDepartureDateOf(offer)).toBe("2026-11-27");
+    expect(tripOf(offer).lastDate).toBe("2026-11-28");
+    expect(
+      travelerErrors([adult({ documents: [{ ...passport, expiryDate: "2027-05-27" }] })], withRules()),
+    ).toEqual([]);
+    expect(
+      codes(travelerErrors([adult({ documents: [{ ...passport, expiryDate: "2027-05-26" }] })], withRules())),
+    ).toEqual([["/travelers/0/documents/0/expiryDate", "DOCUMENT_EXPIRES_BEFORE_RETURN"]]);
+  });
+
+  it("[OBE-221] keeps one error per path, today's first", () => {
+    const errors = travelerErrors(
+      [
+        adult({
+          // A digit: today's INVALID_CHARACTERS, not the rule's.
+          name: { firstName: "TESTA1", middleName: "LOU-ANN", lastName: `O'${"Q".repeat(31)}` },
+          documents: [
+            // Expired: today's DOCUMENT_EXPIRED only.
+            { ...passport, expiryDate: "2026-10-18" },
+            // Before the last flight: today's DOCUMENT_EXPIRES_BEFORE_RETURN, with today's message.
+            { ...passport, expiryDate: "2026-11-27" },
+            // A malformed nationality: today's INVALID_FORMAT, not REQUIRED.
+            { ...passport, nationality: "se" },
+          ],
+        }),
+        // Over 57 characters: today's NAME_TOO_LONG at the name, not the rule's.
+        { travelerId: "2", name: { firstName: "T".repeat(40), lastName: "S".repeat(20) } },
+      ],
+      withRules(),
+    );
+
+    expect(codes(errors)).toEqual([
+      ["/travelers/0/name/firstName", "INVALID_CHARACTERS"],
+      ["/travelers/0/documents/0/expiryDate", "DOCUMENT_EXPIRED"],
+      ["/travelers/0/documents/1/expiryDate", "DOCUMENT_EXPIRES_BEFORE_RETURN"],
+      ["/travelers/0/documents/2/nationality", "INVALID_FORMAT"],
+      // The rules' errors at paths today's checks left free: the middle name's hyphen, the last name's apostrophe (its
+      // length is then not judged at the same path), and the whole name.
+      ["/travelers/0/name/middleName", "INVALID_CHARACTERS"],
+      ["/travelers/0/name/lastName", "INVALID_CHARACTERS"],
+      ["/travelers/0/name", "NAME_TOO_LONG"],
+      ["/travelers/1/name", "NAME_TOO_LONG"],
+    ]);
+    const today = travelerErrors(
+      [adult({ documents: [{ ...passport, expiryDate: "2026-11-27" }] })],
+      context(requirements),
+    );
+    // Today's message stays at a path both judge.
+    expect(errors.find((entry) => entry.path === "/travelers/0/documents/1/expiryDate")?.message).toBe(
+      today[0]?.message,
+    );
+    expect(errors.find((entry) => entry.path === "/travelers/1/name")?.message).toContain("57");
+  });
+
+  it("[OBE-221] never puts a submitted value or a source's name into a message, and names the months", () => {
+    const errors = travelerErrors(
+      [
+        adult({
+          gender: "UNDISCLOSED",
+          name: { firstName: "ZOE-QUIXA", lastName: "Q" },
+          documents: [
+            { documentType: "PASSPORT", number: "SECRET99", expiryDate: "2027-01-02", issuanceCountry: "SE" },
+            { documentType: "IDENTITY_CARD", number: "SECRET98", nationality: "SE", issuanceCountry: "SE" },
+          ],
+        }),
+      ],
+      withRules(),
+    );
+    expect(codes(errors)).toEqual([
+      ["/travelers/0/documents/1/documentType", "DOCUMENT_TYPE_NOT_ACCEPTED"],
+      ["/travelers/0/gender", "INVALID_FORMAT"],
+      ["/travelers/0/name/firstName", "INVALID_CHARACTERS"],
+      ["/travelers/0/name/lastName", "INVALID_FORMAT"],
+      ["/travelers/0/documents/0/nationality", "REQUIRED"],
+      ["/travelers/0/documents/0/expiryDate", "DOCUMENT_EXPIRES_BEFORE_RETURN"],
+      ["/travelers/0/documents/1/expiryDate", "REQUIRED"],
+    ]);
+    const text = JSON.stringify(errors);
+    for (const value of ["ZOE", "QUIXA", "SECRET99", "SECRET98", "2027-01-02", "UNDISCLOSED"]) {
+      expect(text, value).not.toContain(value);
+    }
+    for (const name of ["pkfare", "amadeus", "duffel", "sabre", "travelport"]) {
+      expect(text.toLowerCase(), name).not.toContain(name);
+    }
+    expect(errors.find((entry) => entry.code === "DOCUMENT_EXPIRES_BEFORE_RETURN")?.message).toContain(
+      "6 months",
+    );
+  });
+
+  it("[OBE-221] applies only the rules a source sets", () => {
+    const traveler = adult({ gender: "UNSPECIFIED", name: { firstName: "ANNE-MARIE", lastName: "Q" } });
+    expect(codes(travelerErrors([traveler], withRules({ genders: ["MALE", "FEMALE"] })))).toEqual([
+      ["/travelers/0/gender", "INVALID_FORMAT"],
+    ]);
+    expect(codes(travelerErrors([traveler], withRules({ lastNameLength: { min: 2, max: 30 } })))).toEqual([
+      ["/travelers/0/name/lastName", "INVALID_FORMAT"],
+    ]);
+    expect(travelerErrors([traveler], withRules({}))).toEqual([]);
+  });
+
+  it("[OBE-221] moves dates by calendar months, the day kept or the month's last day, and reads the last flight's departure", () => {
+    expect(addMonths("2026-11-27", 6)).toBe("2027-05-27");
+    expect(addMonths("2027-02-16", 6)).toBe("2027-08-16");
+    expect(addMonths("2026-08-31", 6)).toBe("2027-02-28");
+    expect(addMonths("2027-08-31", 6)).toBe("2028-02-29");
+    expect(addMonths("2026-12-15", 1)).toBe("2027-01-15");
+    expect(addMonths("2026-07-31", 2)).toBe("2026-09-30");
+    expect(addMonths("2026-03-31", -1)).toBe("2026-02-28");
+    expect(addMonths("2026-07-15", 0)).toBe("2026-07-15");
+    expect(() => addMonths("2026-7-15", 1)).toThrow(RangeError);
+    // A one-way trip: its only departure; a round trip: the flight back's departure, whatever the order of offers.
+    expect(lastDepartureDateOf(pricedOffer({ segments: SCHENGEN_TRIP }))).toBe("2027-01-15");
+    expect(lastDepartureDateOf(offer)).toBe("2026-11-27");
+    expect(() => lastDepartureDateOf({ offers: [] })).toThrow("a priced offer without flights");
   });
 });

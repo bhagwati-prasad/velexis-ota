@@ -29,7 +29,27 @@
 // Contact checks (`contactErrors`) judge the whole list, which the request replaces: exactly one primary contact
 // (`isPrimary`, the first contact by default), of purpose STANDARD, with an e-mail; then the flags of the requirements.
 // The same function reports what a stored list (or none) still lacks, with paths into the checkout.
+//
+// 2026-12-22 (OBE-221; multi-supplier plan §4.2 and §4.9; the owner's answer (d) of 2026-12-22, "Checkout now, contract
+// later (Recommended)"): a source may set rules on the travellers of its offers beyond the requirements (the
+// interface's `TravellerRules`, carried by its priced-offer reader), which the traveller checks apply when their
+// context carries them with the local date of the last flight's departure (`sourceRules`; `lastDepartureDateOf`, never
+// `Trip`, whose `lastDate` is the last arrival). After today's checks of a traveller, and with one error per path
+// (today's, or an earlier rule's, first), they refuse with the contract's existing codes: a gender the rules do not
+// take (`INVALID_FORMAT`); a name part with a character they do not take (`INVALID_CHARACTERS`); a last name, with the
+// second last name after one space, shorter than their least (`INVALID_FORMAT`) or longer than their most
+// (`NAME_TOO_LONG`); a whole name (that last name, the separator, then the first name with the middle name after one
+// space) longer than their most (`NAME_TOO_LONG` at the name); an identity document sent without a member they require
+// (`REQUIRED` at the member); and one not expired that expires before the date their months after the last flight's
+// departure give (calendar months, `addMonths`; that date itself passes), `DOCUMENT_EXPIRES_BEFORE_RETURN`. Names are
+// judged as sent: the last name's length when it is sent, the whole name from the parts sent. Messages name no source
+// and hold no submitted value. Without the member every check is today's, and the requirements, `progress.missing`, the
+// missing fields and the completeness of createPayment and complete do not change: the rules are judged when a
+// traveller is stored. Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the
+// owner may change it: the names `sourceRules`, `SourceRulesContext`, `lastDepartureDateOf` and `addMonths`, the order
+// of the rules' checks, the messages, and the name judged as sent.
 import type { components } from "@velexis/api-types";
+import type { TravellerRules } from "../supply/interface";
 
 type Schemas = components["schemas"];
 export type CheckoutRequirements = Schemas["CheckoutRequirements"];
@@ -132,6 +152,19 @@ export function addYears(date: string, years: number): string {
   return `${pad(target, 4)}-${pad(month, 2)}-${pad(Math.min(day, lastDay), 2)}`;
 }
 
+/**
+ * `date` plus `months` calendar months: the day kept, or the month's last day when the month lacks it (the 31st of
+ * August plus six months is the 28th or 29th of February), as `addYears` does.
+ */
+export function addMonths(date: string, months: number): string {
+  const { year, month, day } = dateParts(date);
+  const index = year * 12 + (month - 1) + months;
+  const targetYear = Math.floor(index / 12);
+  const targetMonth = index - targetYear * 12 + 1;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+  return `${pad(targetYear, 4)}-${pad(targetMonth, 2)}-${pad(Math.min(day, lastDay), 2)}`;
+}
+
 /** `date` plus `days` days. */
 export function addDays(date: string, days: number): string {
   const { year, month, day } = dateParts(date);
@@ -201,6 +234,23 @@ export function tripOf(pricedOffer: Pick<PricedOffer, "offers">): Trip {
     throw new Error("a priced offer without flights");
   }
   return { firstDate, lastDate, countries };
+}
+
+/**
+ * The local date of the last flight's departure: the latest departure date over the priced offer's flights (OBE-221).
+ * `Trip.lastDate` is the last arrival, which a source's document validity does not count from.
+ */
+export function lastDepartureDateOf(pricedOffer: Pick<PricedOffer, "offers">): string {
+  const departures = pricedOffer.offers
+    .flatMap((offer) => offer.itineraries.flatMap((itinerary) => itinerary.segments))
+    .map((segment) => segment.departure.at.slice(0, 10))
+    .sort();
+  const last = departures.at(-1);
+  if (last === undefined) {
+    // A stored priced offer always has segments (parseOffer refused anything else at insert).
+    throw new Error("a priced offer without flights");
+  }
+  return last;
 }
 
 /** The travellers of a priced offer, each once, in the order the offers list them. */
@@ -386,6 +436,19 @@ export interface TravelerCheckContext {
   readonly latestToday: string;
   /** Every traveller of the checkout as stored, for duplicates and a held infant's adult. */
   readonly stored: readonly TravelerFacts[];
+  /**
+   * The rules the priced offer's source sets on its travellers beyond the requirements, and the local date of the last
+   * flight's departure (`lastDepartureDateOf`) that their document validity counts from (OBE-221; see the file header).
+   * Without it every check is today's.
+   */
+  readonly sourceRules?: SourceRulesContext;
+}
+
+/** A source's traveller rules as the traveller checks apply them (`TravelerCheckContext.sourceRules`; OBE-221). */
+export interface SourceRulesContext {
+  readonly rules: TravellerRules;
+  /** The local date of the last flight's departure (`YYYY-MM-DD`). */
+  readonly lastDepartureDate: string;
 }
 
 const factsOf = (input: TravelerInput): TravelerFacts => ({
@@ -599,6 +662,113 @@ function otherErrors(input: TravelerInput, base: string): FieldError[] {
   return errors;
 }
 
+/** The parts sent, joined by one space: a last name with its second last name, a first name with its middle name. */
+const joined = (...parts: ReadonlyArray<string | undefined>): string =>
+  parts.filter((part): part is string => part !== undefined).join(" ");
+
+/**
+ * The problems a source's traveller rules find in a traveller a setTravelers request sends (OBE-221; see the file
+ * header), in the order of the rules; `travelerErrors` keeps one error per path, today's first.
+ */
+function sourceRuleErrors(
+  input: TravelerInput,
+  source: SourceRulesContext,
+  today: string,
+  base: string,
+): FieldError[] {
+  const { rules } = source;
+  const errors: FieldError[] = [];
+  const genders = rules.genders;
+  if (genders !== undefined && input.gender !== undefined && !genders.includes(input.gender)) {
+    const taken = genders.map((gender) => gender.toLowerCase()).join(" or ");
+    errors.push(error(`${base}/gender`, "INVALID_FORMAT", `This trip takes the gender ${taken} only.`));
+  }
+  const name = input.name;
+  if (name !== undefined) {
+    const characters = rules.nameCharacters;
+    if (characters !== undefined) {
+      for (const part of ["firstName", "middleName", "lastName", "secondLastName"] as const) {
+        const value = name[part];
+        if (value !== undefined && !characters.pattern.test(value)) {
+          errors.push(
+            error(
+              `${base}/name/${part}`,
+              "INVALID_CHARACTERS",
+              `Use ${characters.inWords} only for this trip, as on the travel document.`,
+            ),
+          );
+        }
+      }
+    }
+    const lastName = joined(name.lastName, name.secondLastName);
+    const length = rules.lastNameLength;
+    if (length !== undefined && name.lastName !== undefined) {
+      if (lastName.length < length.min) {
+        errors.push(
+          error(
+            `${base}/name/lastName`,
+            "INVALID_FORMAT",
+            `The last name needs at least ${length.min} characters for this trip.`,
+          ),
+        );
+      } else if (lastName.length > length.max) {
+        errors.push(
+          error(
+            `${base}/name/lastName`,
+            "NAME_TOO_LONG",
+            `The last name, with the second last name, may have at most ${length.max} characters for this trip.`,
+          ),
+        );
+      }
+    }
+    const whole = rules.wholeName;
+    if (
+      whole !== undefined &&
+      `${lastName}${whole.separator}${joined(name.firstName, name.middleName)}`.length > whole.maxLength
+    ) {
+      errors.push(
+        error(
+          `${base}/name`,
+          "NAME_TOO_LONG",
+          `For this trip the names together, with one character between the last and the first name, may have at most ${whole.maxLength} characters.`,
+        ),
+      );
+    }
+  }
+  (input.documents ?? []).forEach((document, index) => {
+    if (!IDENTITY_DOCUMENTS.has(document.documentType)) {
+      return;
+    }
+    const path = `${base}/documents/${index}`;
+    for (const member of rules.identityDocumentMembers ?? []) {
+      if (document[member] === undefined) {
+        errors.push(
+          error(
+            `${path}/${member}`,
+            "REQUIRED",
+            member === "nationality"
+              ? "Enter the nationality of the identity document: this trip requires it."
+              : "Enter the expiry date of the identity document: this trip requires it.",
+          ),
+        );
+      }
+    }
+    const months = rules.documentValidityMonths;
+    if (months !== undefined && document.expiryDate !== undefined && document.expiryDate >= today) {
+      if (document.expiryDate < addMonths(source.lastDepartureDate, months)) {
+        errors.push(
+          error(
+            `${path}/expiryDate`,
+            "DOCUMENT_EXPIRES_BEFORE_RETURN",
+            `For this trip the document must stay valid at least ${months} months after the last flight's departure.`,
+          ),
+        );
+      }
+    }
+  });
+  return errors;
+}
+
 /** The key of the duplicate check: the name in capitals and the date of birth, or `undefined` when one is missing. */
 function identityKey(facts: TravelerFacts): string | undefined {
   return filled(facts.firstName) && filled(facts.lastName) && facts.dateOfBirth !== null
@@ -639,6 +809,7 @@ export function travelerErrors(
       return;
     }
     seen.add(input.travelerId);
+    const start = errors.length;
     if (input.savedTravelerId !== undefined) {
       errors.push(
         error(`${base}/savedTravelerId`, "SAVED_TRAVELER_NOT_FOUND", "No saved traveller with this id."),
@@ -684,6 +855,16 @@ export function travelerErrors(
       errors.push(
         error(`${base}/name`, "DUPLICATE_TRAVELER", "Another traveller has the same name and date of birth."),
       );
+    }
+    if (context.sourceRules !== undefined) {
+      // After today's checks, one error per path: a path that already holds one keeps it.
+      const taken = new Set(errors.slice(start).map((entry) => entry.path));
+      for (const entry of sourceRuleErrors(input, context.sourceRules, context.today, base)) {
+        if (!taken.has(entry.path)) {
+          taken.add(entry.path);
+          errors.push(entry);
+        }
+      }
     }
   });
   return errors.slice(0, MAX_FIELD_ERRORS);

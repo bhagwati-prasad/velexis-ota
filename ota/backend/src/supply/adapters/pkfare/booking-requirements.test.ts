@@ -6,11 +6,16 @@
 // document), the contact flags (`false`, nothing else), no 3-D Secure requirement, the traveller ids equal to the offer
 // reader's, the reply of the priced-offer reader carrying the same, and no PKFare name or member: only the contract's
 // members of `PricingBookingRequirements` and `PricingTravelerRequirement`. The recorded files are read, never written.
+// 2026-12-22 (OBE-221 step 6): the cases of "PreciseBooking's traveller rules" pin the values of
+// `PKFARE_TRAVELLER_RULES` (the genders, the name's characters and lengths, the identity document's members and its
+// six months), that the PKFare priced-offer reader carries them, and that every PKFare traveller still requires an
+// identity document, the checkout's only carrier of a nationality. Every case before them is unchanged.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { APP_DIR } from "../../../config";
 import {
+  PKFARE_TRAVELLER_RULES,
   pkfareBookingRequirementsOf,
   pkfareTravellersOf,
   type PkfareBookingRequirements,
@@ -233,4 +238,83 @@ describe("a solution whose travellers cannot be read [OBE-163]", () => {
       expect(readPkfareOffer({ ...solution, ...counts })).toBeUndefined();
     }
   });
+});
+
+describe("PreciseBooking's traveller rules [OBE-221]", () => {
+  it("pins the values the checkout refuses travellers by: the genders, the name's characters and lengths, the document's members and its six months", () => {
+    expect(PKFARE_TRAVELLER_RULES).toEqual({
+      // `sex`: M for male, F for female.
+      genders: ["MALE", "FEMALE"],
+      // English letters and spaces only (P008, PKF-105).
+      nameCharacters: { pattern: /^[A-Za-z ]+$/, inWords: "the letters A to Z and spaces" },
+      // B064: a last name of 2 to 30.
+      lastNameLength: { min: 2, max: 30 },
+      // B062: at most 40, the "/" between the last and the first name included.
+      wholeName: { separator: "/", maxLength: 40 },
+      // B065: the document's nationality and expiry date.
+      identityDocumentMembers: ["nationality", "expiryDate"],
+      // `cardExpiredDate`: at least six months after the last flight's departure.
+      documentValidityMonths: 6,
+    });
+    expect(Object.isFrozen(PKFARE_TRAVELLER_RULES)).toBe(true);
+    for (const member of [
+      "genders",
+      "nameCharacters",
+      "lastNameLength",
+      "wholeName",
+      "identityDocumentMembers",
+    ] as const) {
+      expect(Object.isFrozen(PKFARE_TRAVELLER_RULES[member]), member).toBe(true);
+    }
+    // The pattern takes a whole name part of English letters and spaces, and nothing else.
+    const characters = PKFARE_TRAVELLER_RULES.nameCharacters?.pattern;
+    for (const accepted of ["SAMPLE", "Testa", "VAN DER TESTA"]) {
+      expect(characters?.test(accepted), accepted).toBe(true);
+    }
+    for (const refused of ["ANNE-MARIE", "O'NEILL", "JOSÉ", "TESTA1", ""]) {
+      expect(characters?.test(refused), refused).toBe(false);
+    }
+  });
+
+  it("names no PKFare member: only the interface's members, and the contract's gender values and document members", () => {
+    expect(Object.keys(PKFARE_TRAVELLER_RULES).sort()).toEqual([
+      "documentValidityMonths",
+      "genders",
+      "identityDocumentMembers",
+      "lastNameLength",
+      "nameCharacters",
+      "wholeName",
+    ]);
+    const text = JSON.stringify(PKFARE_TRAVELLER_RULES);
+    for (const word of [
+      "pkfare",
+      "PKFare",
+      "sex",
+      "psgType",
+      "cardType",
+      "cardNum",
+      "cardExpiredDate",
+      '"M"',
+      '"F"',
+    ]) {
+      expect(text, word).not.toContain(word);
+    }
+  });
+
+  it.each(["success", "order-c"])(
+    "%s: the priced-offer reader carries the rules, and every traveller still requires an identity document",
+    (scenario) => {
+      expect(PKFARE_PRICED_OFFER_READER.travellerRules).toBe(PKFARE_TRAVELLER_RULES);
+      for (const solution of [storedSolution(scenario), derived(scenario, 3, 2, 2)]) {
+        const requirements = pkfareBookingRequirementsOf(solution);
+        expect(PKFARE_PRICED_OFFER_READER.readPricingReply({ solution }).bookingRequirements).toEqual(
+          requirements,
+        );
+        expect(requirements?.travelerRequirements.length).toBeGreaterThan(0);
+        for (const entry of requirements?.travelerRequirements ?? []) {
+          expect(entry.documentRequired, entry.travelerId).toBe(true);
+        }
+      }
+    },
+  );
 });

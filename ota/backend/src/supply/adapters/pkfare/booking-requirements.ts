@@ -48,6 +48,11 @@
 //      last flight.
 // They are neither expressed another way nor dropped: they are a stop point carried to OBE-169, the first task that sends
 // PreciseBooking, and how they are expressed is the owner's open question, to be answered before OBE-169 starts.
+// 2026-12-22 (OBE-221): the checkout refuses them since this task, by the owner's answer (d) of 2026-12-22, "Checkout
+// now, contract later (Recommended)": `PKFARE_TRAVELLER_RULES` below states them as the interface's neutral traveller
+// rules, which the PKFare priced-offer reader carries (`travellerRules`) and checkout.setTravelers applies with the
+// contract's existing field codes; these requirements still do not carry them, and the contract's part ("contract
+// later") waits for a later release.
 //
 // Pure: no I/O, no clock, no injection. It imports the contract's types and the interface's, never a business module
 // (X-060's rule 2).
@@ -58,8 +63,28 @@
 // `false`, no 3-D Secure requirement, the ids built from the counts, the four requirements carried to OBE-169, and the
 // file's and the names' wording.
 // 2026-12-18: accepted with the owner's go for wave 89.
+//
+// The traveller rules (OBE-221; the lead's rulings (3) (a), (c) to (f) of the block's note of 2026-12-22; PKF-134 and
+// PKF-105 of ota/docs/suppliers/pkfare-facts.md), from the same page and PKFare's booking-error instructions
+// (`docs/pkfare/Docs/Development Instructions/Booking errors explanation and suggestions.md`):
+//   - the genders `MALE` and `FEMALE` only: the page's `sex`, "M for male, F for female" (lines 106 to 108);
+//   - names of English letters and spaces only: P008 refuses "non-English character such as hyphen" and suggests
+//     "Include only English letters and space" (the instructions, lines 37 to 50; PKF-105);
+//   - a last name of 2 to 30 characters (B064, the error table, line 16) and a whole name of at most 40, the last name,
+//     "/" and the first name (B062, line 16: "40 English alphabet including / between last name and first name"),
+//     counted in characters, spaces included, the second last name after one space in the last name and the middle
+//     name after one space in the first name (ruling (d): the name as OBE-169 sends it);
+//   - an identity document with its nationality and its expiry date (B065, line 16; `nationality` required, lines 98
+//     to 100 and 135, "still a mandatory field even the ID is not mandatory", lines 1942 to 1944), on every identity
+//     document sent, whatever `bookingWithoutCard` says (ruling (f)): a document is the checkout's only carrier of a
+//     nationality, and these requirements ask every traveller for one;
+//   - valid at least six months after the last flight's departure: `cardExpiredDate`, "at least 6 months later before
+//     the departure date of the last flights" (lines 77 to 87), as calendar months from that flight's local departure
+//     date (ruling (e)).
+// Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
+// the name `PKFARE_TRAVELLER_RULES` and these values as the interface's members.
 import type { components } from "@velexis/api-types";
-import type { TravellerType } from "../../interface";
+import type { TravellerRules, TravellerType } from "../../interface";
 
 type JsonObject = Record<string, unknown>;
 
@@ -115,6 +140,19 @@ export function pkfareTravellersOf(solution: unknown): PkfareTraveller[] | undef
   }
   return travellers;
 }
+
+/**
+ * PreciseBooking's rules on the travellers beyond these requirements, as the interface's neutral traveller rules (see
+ * the file header; OBE-221): the PKFare priced-offer reader carries them, and checkout.setTravelers applies them.
+ */
+export const PKFARE_TRAVELLER_RULES: TravellerRules = Object.freeze({
+  genders: Object.freeze(["MALE", "FEMALE"] as const),
+  nameCharacters: Object.freeze({ pattern: /^[A-Za-z ]+$/, inWords: "the letters A to Z and spaces" }),
+  lastNameLength: Object.freeze({ min: 2, max: 30 }),
+  wholeName: Object.freeze({ separator: "/", maxLength: 40 }),
+  identityDocumentMembers: Object.freeze(["nationality", "expiryDate"] as const),
+  documentValidityMonths: 6,
+});
 
 /**
  * What PreciseBooking needs of the travellers and contacts of a stored PKFare solution, as the contract's booking

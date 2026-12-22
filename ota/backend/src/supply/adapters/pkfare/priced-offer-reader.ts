@@ -50,6 +50,12 @@
 // OBE-169, the owner's open question. Proposed (lead), made after the owner's go for wave 88 and named in the wave's
 // report, where the owner may change it: these requirements through this reader.
 // 2026-12-18: accepted with the owner's go for wave 89.
+// 2026-12-22 (OBE-221): the checkout refuses those four since this task, by the owner's answer (d) of 2026-12-22,
+// "Checkout now, contract later (Recommended)": this reader carries them as the interface's traveller rules
+// (`travellerRules`, booking-requirements.ts `PKFARE_TRAVELLER_RULES`), which checkout.setTravelers reads through the
+// look-up of src/supply/readers/ by the priced offer's row's supplier; the contract's part waits for a later release.
+// Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
+// the rules through this reader.
 //
 // 2026-12-22 (OBE-164 steps 2 and 3; multi-supplier plan §4.8 and §4.10, plan key BM6-07; the lead's rulings (d) and (e)
 // of the block's note of 2026-12-22): a pricing stored as a priced offer stores beside the solution's copy what Penalty
@@ -69,7 +75,7 @@ import type {
   RequestedOffer,
   StoredPricedOfferReader,
 } from "../../interface";
-import { pkfareBookingRequirementsOf } from "./booking-requirements";
+import { PKFARE_TRAVELLER_RULES, pkfareBookingRequirementsOf } from "./booking-requirements";
 import { readPkfareOffer, shoppingIndexOf, storedSolutionOf } from "./offer-reader";
 import { keptPenaltyTexts } from "./penalty";
 import { decodePkfarePriceReference, priceReferenceOf, type PkfarePriceReference } from "./price-reference";
@@ -195,4 +201,5 @@ export const PKFARE_PRICED_OFFER_READER: StoredPricedOfferReader = Object.freeze
   readPricingReply: readPkfarePricingReply,
   confirmedOffers: (requested: readonly RequestedOffer[], reply: NeutralPricingReply) =>
     confirmedPkfareOffersOf(requested, reply.flightOffers),
+  travellerRules: PKFARE_TRAVELLER_RULES,
 });

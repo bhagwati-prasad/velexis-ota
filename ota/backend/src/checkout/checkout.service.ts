@@ -45,6 +45,15 @@
 // priced offer's source, which the ingestion engine routes by the priced offer's row (`SupplyEngine.capabilitiesOf`;
 // a source that is not known takes no method). CheckoutModule imports PaymentGatewayModule for the gateway and the
 // limits (the owner's answer of 2026-12-09). No payment provider, supplier or Stripe call is made.
+//
+// 2026-12-22 (OBE-221; the owner's answer (d) of 2026-12-22, "Checkout now, contract later (Recommended)"):
+// checkout.setTravelers also passes the traveller checks the rules the priced offer's source sets on its travellers,
+// read from the priced-offer reader of the priced offer's row's supplier (src/supply/readers/ `pricedOfferReaderOf`,
+// as ancillaries.service.ts reads it), with the local date of the last flight's departure of its priced offer; a source
+// whose reader sets none is checked as before. No supplier's name is tested. checkout.create's `requirements`,
+// `progress.missing`, the missing fields and the completeness of checkout.createPayment and checkout.complete do not
+// change. Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may
+// change it: the rules read in setTravelers only (the lead's ruling (3) (b) of the block's note of 2026-12-22).
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AppError } from "@velexis/errors";
@@ -60,6 +69,7 @@ import { PAYMENT_GATEWAY, type GatewayAccount, type PaymentGateway } from "../pa
 import { PricedOffersService, type CheckoutPricedOffer } from "../shopping/priced-offers.service";
 import { SupplyEngine, UnknownSourceError } from "../supply/engine";
 import type { PaymentMethodsCapability } from "../supply/interface/capabilities";
+import { pricedOfferReaderOf } from "../supply/readers";
 import { CallerContext } from "../tenancy/caller-resolver";
 import { TenantContext, type RequestTenant } from "../tenancy/tenant-context";
 import { TenantTx, type TenantTransaction } from "../tenancy/tenant-tx";
@@ -85,6 +95,7 @@ import {
 } from "./checkout.repository";
 import {
   contactErrors,
+  lastDepartureDateOf,
   latestCalendarDate,
   MAX_FIELD_ERRORS,
   offerTravelersOf,
@@ -378,12 +389,20 @@ export class CheckoutService {
       const { checkout, tenant, requirements, now } = context;
       const rows = await this.repository.travelers(trx, checkout.id);
       const byTravelerId = new Map(rows.map((row) => [row.amadeusTravelerId, row]));
+      // The rules the priced offer's source sets on its travellers (OBE-221), by its row's supplier: none for a source
+      // whose priced-offer reader sets none.
+      const rules = pricedOfferReaderOf(context.priced.row.supplier).travellerRules;
       const errors = travelerErrors(input.body.travelers, {
         requirements,
         trip: tripOf(context.priced.pricedOffer),
         today: utcDate(now),
         latestToday: latestCalendarDate(now),
         stored: rows.map(factsOfRow),
+        ...(rules === undefined
+          ? {}
+          : {
+              sourceRules: { rules, lastDepartureDate: lastDepartureDateOf(context.priced.pricedOffer) },
+            }),
       });
       const plans: Array<{
         readonly row: CheckoutTravelerRow;

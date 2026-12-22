@@ -89,6 +89,7 @@ export {
   type SupplierReaders,
   type SupplyCallContext,
   type SupplyCallRecord,
+  type TravellerRules,
   type UpsellCall,
   type UpsellCallResult,
   type UpsellPreparation,

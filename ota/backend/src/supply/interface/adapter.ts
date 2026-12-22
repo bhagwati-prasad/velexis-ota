@@ -240,6 +240,18 @@
 // `OfferPriceRule` and its members.
 // 2026-12-21: accepted with the owner's go for wave 91.
 //
+// 2026-12-22 (OBE-221; multi-supplier plan §4.2 and §4.9; ADR-0030 items 1 and 4; OADR-0019 items 1, 2 and 9; the
+// owner's answer (d) of 2026-12-22, "Checkout now, contract later (Recommended)"): the priced-offer reader may carry
+// the rules its source sets on the travellers of its offers beyond the contract's booking requirements, as data
+// (`travellerRules`, optional, of the neutral type `TravellerRules`): the genders it takes, the characters its names
+// take, the least and the most characters of the last name and the most of the whole name with its separator, the
+// members an identity document must be sent with, and the months a document must stay valid after the last flight's
+// departure. checkout.setTravelers reads them by the priced offer's row's supplier and refuses a traveller who breaks
+// one, with the contract's existing field codes; no answer of the API carries them (the contract's part waits for a
+// later release). A reader without the member sets none, and a rule left out of the type is not set. Proposed (lead),
+// made after the owner's go for wave 92 and named in the wave's report, where the owner may change it: the names
+// `TravellerRules`, its members and their optionality, and the member `travellerRules` as a value, not a function.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -308,6 +320,43 @@ export interface CarriedExtra {
   readonly serviceName: string | null;
 }
 
+/**
+ * The rules a source sets on the travellers of its offers beyond the contract's booking requirements (OBE-221), as
+ * data: checkout.setTravelers refuses a traveller sent against one, with the contract's existing field codes. Each
+ * member is one rule; a member left out sets none.
+ */
+export interface TravellerRules {
+  /** The genders the source takes: a traveller sent with another is refused. */
+  readonly genders?: readonly NonNullable<Schemas["TravelerInput"]["gender"]>[];
+  /** The characters the source takes in a name. */
+  readonly nameCharacters?: {
+    /**
+     * A pattern a whole name part (first, middle, last or second last name) matches when it holds no other
+     * character.
+     */
+    readonly pattern: RegExp;
+    /** Those characters in words, for the refusal's message ("the letters A to Z and spaces"). */
+    readonly inWords: string;
+  };
+  /**
+   * The least and the most characters of the last name as the source receives it: the second last name after one
+   * space.
+   */
+  readonly lastNameLength?: { readonly min: number; readonly max: number };
+  /**
+   * The most characters of the whole name as the source receives it, its separator included: the last name (the second
+   * last name after one space), the separator, then the first name (the middle name after one space).
+   */
+  readonly wholeName?: { readonly separator: string; readonly maxLength: number };
+  /** The members an identity document (a passport or an identity card) must be sent with. */
+  readonly identityDocumentMembers?: readonly ("nationality" | "expiryDate")[];
+  /**
+   * The calendar months an identity document must stay valid after the local date of the last flight's departure: it
+   * may expire on the date those months give, not before.
+   */
+  readonly documentValidityMonths?: number;
+}
+
 /** Reads a stored or fresh pricing answer (`priced_offers.response`) back into the neutral priced offer. */
 export interface StoredPricedOfferReader {
   /** The answer, read leniently: never throws, and an unreadable answer gives empty members. */
@@ -330,6 +379,11 @@ export interface StoredPricedOfferReader {
    * traveller on each of its segments (OBE-141). A reader without this member carries none.
    */
   carriesExtra?(payload: unknown, extra: CarriedExtra): boolean;
+  /**
+   * The rules the source sets on the travellers of its offers beyond the booking requirements (OBE-221), which the
+   * checkout applies when it stores a traveller. A reader without this member sets none.
+   */
+  readonly travellerRules?: TravellerRules;
 }
 
 /** One offer of a stored order snapshot: the snapshot's own entry, and its reading. */

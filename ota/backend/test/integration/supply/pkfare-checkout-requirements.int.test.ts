@@ -19,6 +19,12 @@
 // traveller, the gender M or F only, names of English letters and spaces within PKFare's lengths, a document's expiry
 // margin and nationality) as accepted or refused: they are a stop point carried to OBE-169, the owner's open question
 // (booking-requirements.ts names them).
+// 2026-12-22 (OBE-221 step 6): the checkout refuses those four since OBE-221, by the owner's answer (d) of 2026-12-22,
+// "Checkout now, contract later (Recommended)". The cases of "PreciseBooking's four requirements" pin, on the same
+// priced offer (one adult, Kuala Lumpur to Bangkok Don Mueang, departing 2027-02-16), each refused by setTravelers with
+// `422 TRAVELER_DATA_INVALID` and its field code at its path, all or nothing (nothing stored, the version unchanged),
+// with no PKFare name, code or member and no submitted value in the answer, and a traveller within the rules accepted
+// and complete. The cases above are unchanged and run with the rules in force.
 //
 // The rows are those of pkfare-search.int.test.ts and pkfare-pricing.int.test.ts (X-075's and OBE-159's builders):
 // Velexis's PKFare account with the fake's synthetic partner id and its partner key sealed as the platform seals it,
@@ -63,7 +69,12 @@ import { seedDefaultMarkupRule } from "../../../src/provisioning/seeds/markup-ru
 import { seedStorefrontSettings } from "../../../src/provisioning/seeds/storefront-settings.seed";
 import { decodePkfarePriceReference } from "../../../src/supply/adapters/pkfare/price-reference";
 import type { OtaPool } from "../../../src/tenancy/tenancy.module";
-import { buildPassport, buildTravelerInput, newDocumentNumber } from "../../builders/checkouts";
+import {
+  buildPassport,
+  buildTravelerInput,
+  newDocumentNumber,
+  type TravelerInput,
+} from "../../builders/checkouts";
 import { insertSupplierAccountRow, insertSupplierConnectionRow } from "../../builders/platform-rows";
 import { newApiKey, testApiCredentials, testKeyProvider } from "../../helpers/api-env";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
@@ -498,5 +509,198 @@ describe("a checkout on a PKFare priced offer [OBE-163]", () => {
     const after = await request(api.server).get(`/v1/checkouts/${checkout.id}`).set({ "X-Api-Key": betaSk });
     expect(after.status).toBe(200);
     expect((after.body as CheckoutBody).version).toBe(checkout.version);
+  });
+});
+
+describe("PreciseBooking's four requirements, refused at the checkout of a PKFare priced offer [OBE-221]", () => {
+  /** The flights of a checkout answer (createCheckout's `itineraries`). */
+  interface CheckoutFlights {
+    readonly itineraries: Array<{ segments: Array<{ departure: { at: string } }> }>;
+  }
+
+  /** The local date of the last flight's departure, read from a checkout answer. */
+  const lastDeparture = (checkout: CheckoutBody): string | undefined =>
+    (checkout as unknown as CheckoutFlights).itineraries
+      .flatMap((itinerary) => itinerary.segments)
+      .map((segment) => segment.departure.at.slice(0, 10))
+      .sort()
+      .at(-1);
+
+  /** The traveller row as checkout.create left it: nothing stored. */
+  const EMPTY_ROW = {
+    amadeus_traveler_id: "1",
+    first_name: null,
+    last_name: null,
+    date_of_birth: null,
+    gender: null,
+    documents_ciphertext: null,
+  };
+
+  it("[OBE-221 AC1] refuses each with 422 TRAVELER_DATA_INVALID, its field code at its path and a neutral message, and stores nothing", async () => {
+    const { checkout, pkfareValues } = await openCheckout();
+    // The recorded answer's AK892 departs on 2027-02-16: a document must stay valid until 2027-08-16.
+    expect(lastDeparture(checkout)).toBe("2027-02-16");
+    // The search and the pricing that opened the checkout are the fake's last requests.
+    fake.clearRequests();
+    const passport = buildPassport();
+    const { nationality: _nationality, ...withoutNationality } = passport;
+    const { expiryDate: _expiryDate, ...withoutExpiry } = passport;
+    const cases: ReadonlyArray<readonly [TravelerInput, string, string, readonly string[]]> = [
+      // A nationality for every traveller: on its identity document.
+      [
+        buildTravelerInput({ documents: [withoutNationality] }),
+        "/travelers/0/documents/0/nationality",
+        "REQUIRED",
+        [],
+      ],
+      // The gender M or F only.
+      [
+        buildTravelerInput({ gender: "UNSPECIFIED" }),
+        "/travelers/0/gender",
+        "INVALID_FORMAT",
+        ["UNSPECIFIED"],
+      ],
+      [
+        buildTravelerInput({ gender: "UNDISCLOSED" }),
+        "/travelers/0/gender",
+        "INVALID_FORMAT",
+        ["UNDISCLOSED"],
+      ],
+      // Names of English letters and spaces within PKFare's lengths.
+      [
+        buildTravelerInput({ name: { firstName: "ANNE-MARIE", lastName: "SAMPLE" } }),
+        "/travelers/0/name/firstName",
+        "INVALID_CHARACTERS",
+        ["ANNE"],
+      ],
+      [
+        buildTravelerInput({ name: { firstName: "TESTA", lastName: "O'NEILL" } }),
+        "/travelers/0/name/lastName",
+        "INVALID_CHARACTERS",
+        ["NEILL"],
+      ],
+      [
+        buildTravelerInput({ name: { firstName: "TESTA", lastName: "Q" } }),
+        "/travelers/0/name/lastName",
+        "INVALID_FORMAT",
+        [],
+      ],
+      [
+        buildTravelerInput({ name: { firstName: "TESTA", lastName: "Q".repeat(31) } }),
+        "/travelers/0/name/lastName",
+        "NAME_TOO_LONG",
+        ["QQQQ"],
+      ],
+      [
+        buildTravelerInput({ name: { firstName: "T".repeat(34), lastName: "SAMPLE" } }),
+        "/travelers/0/name",
+        "NAME_TOO_LONG",
+        ["TTTT", "SAMPLE"],
+      ],
+      // A document's expiry at least six months after the last flight's departure, and the expiry itself.
+      [
+        buildTravelerInput({ documents: [withoutExpiry] }),
+        "/travelers/0/documents/0/expiryDate",
+        "REQUIRED",
+        [],
+      ],
+      [
+        buildTravelerInput({ documents: [{ ...passport, expiryDate: "2027-08-15" }] }),
+        "/travelers/0/documents/0/expiryDate",
+        "DOCUMENT_EXPIRES_BEFORE_RETURN",
+        ["2027-08-15"],
+      ],
+    ];
+
+    for (const [traveler, path, code, sent] of cases) {
+      const res = await put(`/v1/checkouts/${checkout.id}/travelers`, { travelers: [traveler] });
+
+      expect(res.status, path).toBe(422);
+      expectResponseToMatch("setCheckoutTravelers", res);
+      const error = (res.body as ErrorBody).error;
+      expect(error.code).toBe("TRAVELER_DATA_INVALID");
+      expect(error.fieldErrors?.map((entry) => [entry.path, entry.code])).toEqual([[path, code]]);
+      // No submitted value: the document's number, the names, the gender or the dates sent.
+      const text = JSON.stringify(res.body);
+      const values = [passport.number, traveler.name?.firstName, "1988-04-12", ...sent];
+      for (const value of values.filter((entry): entry is string => entry !== undefined && entry !== "")) {
+        expect(text, value).not.toContain(value);
+      }
+      expectNoPkfareValue(res.body, pkfareValues);
+      // Nor PreciseBooking's members behind these rules: the passenger's gender and its document's type, number and
+      // expiry.
+      for (const member of ["sex", "cardType", "cardNum", "cardExpiredDate"]) {
+        expect(text, member).not.toContain(member);
+      }
+    }
+    // All or nothing: the traveller row is as checkout.create left it, and the version did not move.
+    expect(await travelerRows(checkout.id)).toEqual([EMPTY_ROW]);
+    const after = await request(api.server).get(`/v1/checkouts/${checkout.id}`).set({ "X-Api-Key": betaSk });
+    expect(after.status).toBe(200);
+    expect((after.body as CheckoutBody).version).toBe(checkout.version);
+    // No refusal reached PKFare: the checkout calls no supplier.
+    expect(fake.requests()).toEqual([]);
+  });
+
+  it("[OBE-221 AC1] accepts a traveller within the rules, complete with a nationality and a document valid six months after the last flight; a later refusal keeps it", async () => {
+    const { checkout, pkfareValues } = await openCheckout();
+    expect(lastDeparture(checkout)).toBe("2027-02-16");
+    // At the bounds: a whole name of 40 characters with the "/", a passport valid on 2027-08-16 itself.
+    const traveler = buildTravelerInput({
+      gender: "MALE",
+      name: { firstName: "T".repeat(33), lastName: "SAMPLE" },
+      documents: [buildPassport({ expiryDate: "2027-08-16" })],
+    });
+
+    const travelers = await put(`/v1/checkouts/${checkout.id}/travelers`, { travelers: [traveler] });
+
+    expect(travelers.status).toBe(200);
+    expectResponseToMatch("setCheckoutTravelers", travelers);
+    const stored = travelers.body as CheckoutBody & {
+      travelers: Array<{ documents: Array<{ nationality?: string; expiryDate?: string }> }>;
+    };
+    expect(stored.travelers).toEqual([
+      expect.objectContaining({ travelerId: "1", complete: true, missingFields: [] }),
+    ]);
+    expect(stored.travelers[0]?.documents).toEqual([
+      expect.objectContaining({ documentType: "PASSPORT", nationality: "SE", expiryDate: "2027-08-16" }),
+    ]);
+    expect(stored.progress.travelersComplete).toBe(true);
+    expectNoPkfareValue(travelers.body, pkfareValues);
+    const contacts = await put(`/v1/checkouts/${checkout.id}/contacts`, {
+      contacts: [
+        {
+          purpose: "STANDARD",
+          isPrimary: true,
+          addresseeName: traveler.name,
+          emailAddress: "contact-obe-two-twenty-one@example.com",
+          language: "en",
+        },
+      ],
+    });
+    expect(contacts.status).toBe(200);
+    expect((contacts.body as CheckoutBody).progress).toMatchObject({
+      travelersComplete: true,
+      contactsComplete: true,
+      missing: [],
+    });
+
+    // A later request that breaks a rule stores nothing: the stored traveller and the version stay.
+    const rowsBefore = await travelerRows(checkout.id);
+    const version = (contacts.body as CheckoutBody).version;
+    const refused = await put(`/v1/checkouts/${checkout.id}/travelers`, {
+      travelers: [{ ...traveler, gender: "UNDISCLOSED" }],
+    });
+    expect(refused.status).toBe(422);
+    expectResponseToMatch("setCheckoutTravelers", refused);
+    expect((refused.body as ErrorBody).error.fieldErrors?.map((entry) => [entry.path, entry.code])).toEqual([
+      ["/travelers/0/gender", "INVALID_FORMAT"],
+    ]);
+    expect(JSON.stringify(refused.body)).not.toContain("UNDISCLOSED");
+    expectNoPkfareValue(refused.body, pkfareValues);
+    expect(await travelerRows(checkout.id)).toEqual(rowsBefore);
+    expect(rowsBefore[0]).toMatchObject({ gender: "MALE", last_name: "SAMPLE" });
+    const after = await request(api.server).get(`/v1/checkouts/${checkout.id}`).set({ "X-Api-Key": betaSk });
+    expect((after.body as CheckoutBody).version).toBe(version);
   });
 });
