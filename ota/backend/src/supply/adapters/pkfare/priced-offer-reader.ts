@@ -8,7 +8,8 @@
 // Pure: no I/O, no clock, no injection. It imports the interface's types and its own folder, never a business module
 // (X-060's rule 2).
 //
-// The stored copy (`storedPricingAnswerOf`) is an allow-list copy of the answer, `{ solution }`: the answer's
+// The stored copy (`storedPricingAnswerOf`) is an allow-list copy of the answer, `{ solution }` (since OBE-164 with
+// Penalty's kept texts beside it for a priced offer, the paragraph of 2026-12-22 below): the answer's
 // `data.solution` with the flights and segments of `data.flights` and `data.segments` that it names, built by the
 // function that builds the search's copy of a Shopping solution (offer-reader.ts `storedSolutionOf`, which reads
 // PrecisePricing's `segmentIds` as well as Shopping's `segmengtIds`), so the PKFare offer reader reads it as it reads a
@@ -49,6 +50,19 @@
 // OBE-169, the owner's open question. Proposed (lead), made after the owner's go for wave 88 and named in the wave's
 // report, where the owner may change it: these requirements through this reader.
 // 2026-12-18: accepted with the owner's go for wave 89.
+//
+// 2026-12-22 (OBE-164 steps 2 and 3; multi-supplier plan §4.8 and §4.10, plan key BM6-07; the lead's rulings (d) and (e)
+// of the block's note of 2026-12-22): a pricing stored as a priced offer stores beside the solution's copy what Penalty
+// answered and Velexis can read (penalty.ts), so the copy is `{ solution, penalty }` (`withStoredPenalty`), `penalty`
+// holding `penalties`, the kept texts in their order, and nothing else of the answer (no code, `remark` or request); a
+// load's copy stays `{ solution }`. `storedPricingAnswerOf` still answers the solution's copy alone, from a
+// PrecisePricing answer. The reply answers the kept texts as the fare rules' texts of the priced offer
+// (`NeutralPricingReply.fareRuleTexts`, read leniently with penalty.ts `keptPenaltyTexts`): none for a copy without
+// `penalty` (a priced offer stored before OBE-164, or a load), so a PKFare priced offer's fare rules are always those of
+// its stored copy, never loaded again (shopping/priced-offers.service.ts). The texts are the airline's rule text the owner's
+// answer of 2026-12-21 keeps ("(i) Readable, terms unknown (Recommended)"); no PKFare code or error text is in the copy.
+// Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
+// the name `withStoredPenalty`, and no texts (rather than none at all) for a copy without `penalty`.
 import type {
   NeutralConfirmedOffer,
   NeutralPricingReply,
@@ -57,6 +71,7 @@ import type {
 } from "../../interface";
 import { pkfareBookingRequirementsOf } from "./booking-requirements";
 import { readPkfareOffer, shoppingIndexOf, storedSolutionOf } from "./offer-reader";
+import { keptPenaltyTexts } from "./penalty";
 import { decodePkfarePriceReference, priceReferenceOf, type PkfarePriceReference } from "./price-reference";
 
 type JsonObject = Record<string, unknown>;
@@ -76,12 +91,30 @@ export function storedPricingAnswerOf(data: unknown): { readonly solution: JsonO
   return solution === undefined ? undefined : { solution };
 }
 
+/** What a priced offer stores of a Penalty answer that can be read (OBE-164): the kept texts, nothing else. */
+export interface StoredPenalty {
+  readonly penalties: readonly string[];
+}
+
+/**
+ * The copy a pricing stored as a priced offer stores (see the file header, OBE-164): the solution's copy and, beside it,
+ * Penalty's kept texts (penalty.ts `readablePenaltyTexts`).
+ */
+export function withStoredPenalty(
+  stored: { readonly solution: JsonObject },
+  texts: readonly string[],
+): { readonly solution: JsonObject; readonly penalty: StoredPenalty } {
+  return { solution: stored.solution, penalty: { penalties: [...texts] } };
+}
+
 /**
  * A stored (or fresh) copy, read leniently: never throws, and a copy without a solution confirms nothing. Its booking
- * requirements are PreciseBooking's (booking-requirements.ts; OBE-163).
+ * requirements are PreciseBooking's (booking-requirements.ts; OBE-163), and its fare rules' texts Penalty's kept texts,
+ * none for a copy without them (OBE-164).
  */
 export function readPkfarePricingReply(body: unknown): NeutralPricingReply {
   const solution = isRecord(body) ? body["solution"] : undefined;
+  const penalty = isRecord(body) ? body["penalty"] : undefined;
   return {
     data: isRecord(solution) ? { solution } : {},
     flightOffers: isRecord(solution) ? [solution] : [],
@@ -89,6 +122,7 @@ export function readPkfarePricingReply(body: unknown): NeutralPricingReply {
     included: {},
     dictionaries: undefined,
     warnings: undefined,
+    fareRuleTexts: keptPenaltyTexts(isRecord(penalty) ? penalty["penalties"] : undefined),
   };
 }
 

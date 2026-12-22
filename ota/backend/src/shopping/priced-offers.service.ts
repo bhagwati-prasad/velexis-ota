@@ -163,6 +163,20 @@
 // `priceRuleColumnsOf`, `offerAdjustmentsOf` and the fold through the parts' `markup`, the pins as the distinct rules
 // in the order of the offers, and the child copying its base's pins.
 // 2026-12-21: accepted with the owner's go for wave 91.
+//
+// 2026-12-22 (OBE-164 steps 2 to 4; multi-supplier plan §4.8, §4.10 and §4.11, plan key BM6-07; the lead's rulings (d)
+// and (g) of the block's note of 2026-12-22): a PKFare offer priced by flights.price (or re-priced) is priced only with
+// readable fare rules: its adapter asks Penalty after PrecisePricing and answers `refused` with `409 SOLD_OUT`, an error
+// flights.price lists today, when they cannot be read, and nothing is stored (`store` is not reached); otherwise the
+// stored answer holds Penalty's kept texts beside the solution's copy (`{ solution, penalty, velexis }`; no column, no
+// migration). flights.getFareRules answers a priced offer whose stored reply carries the texts of the fare rules its
+// source answered with it (`NeutralPricingReply.fareRuleTexts`, told by what the reply carries) from those texts alone
+// (`fareRulesSourceOf`), whatever the pricing's `include`, with no supplier call and no load stored; such a reply
+// without texts (a PKFare priced offer stored before OBE-164; none is deployed) answers `available: false` with the
+// summary unknown, also without a call. Every other priced offer's path (the pricing answer, an earlier load, else one
+// more call) is unchanged, and the service gains no constructor parameter. Proposed (lead), made after the owner's go
+// for wave 92 and named in the wave's report, where the owner may change it: the texts answered whatever the `include`,
+// and `available: false` without a call for a reply without texts.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";
@@ -990,7 +1004,10 @@ export class PricedOffersService {
 
   // ---- flights.getFareRules ------------------------------------------------------------------------------------------
 
-  /** The fare rules: from the pricing answer, an earlier load, or one more Flight Offers Price call. */
+  /**
+   * The fare rules: those its source answered with the priced offer (OBE-164), else from the pricing answer, an earlier
+   * load, or one more Flight Offers Price call.
+   */
   async fareRules(pricedOfferId: string): Promise<FareRuleSet> {
     const scope = this.offers.scope();
     const first = await this.tx.run(async (trx) => {
@@ -1776,18 +1793,30 @@ function catalogueOf(
 }
 
 /**
- * The fare-rule source of a priced offer without a call: the pricing answer when it asked for detailed fare rules and
- * `fareRules`, else what flights.getFareRules loaded earlier, else `undefined`.
+ * The fare-rule source of a priced offer without a call: the texts of the fare rules its source answered with the
+ * priced offer, when its stored reply carries them (OBE-164: whatever the pricing asked, and none when none was
+ * stored), else the pricing answer when it asked for detailed fare rules and `fareRules`, else what flights.getFareRules
+ * loaded earlier, else `undefined`.
  */
 function fareRulesSourceOf(row: PricedOfferRow, priced: PricedParts): FareRulesSource | undefined {
   const { snapshot, reply, parts } = priced;
+  const offers = parts.map((part) => ({
+    offerId: part.offerId,
+    fareRules: isRecord(part.payload) ? part.payload["fareRules"] : undefined,
+    parsed: part.parsed,
+  }));
+  if (reply.fareRuleTexts !== undefined) {
+    return {
+      offers,
+      detailedFareRules: undefined,
+      loadedAt: row.createdAt,
+      warnings: [],
+      fareRuleTexts: reply.fareRuleTexts,
+    };
+  }
   if (snapshot.include.includes("detailed-fare-rules") && snapshot.fareRules) {
     return {
-      offers: parts.map((part) => ({
-        offerId: part.offerId,
-        fareRules: isRecord(part.payload) ? part.payload["fareRules"] : undefined,
-        parsed: part.parsed,
-      })),
+      offers,
       detailedFareRules: reply.included["detailed-fare-rules"],
       loadedAt: row.createdAt,
       warnings: reply.warnings,

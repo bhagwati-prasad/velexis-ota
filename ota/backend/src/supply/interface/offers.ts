@@ -14,6 +14,11 @@
 // not a supplier's.
 // 2026-12-19 (OBE-192): a confirmed offer may carry the Velexis price rule that changed its price at Price's
 // post-action point (`priceRule`, `OfferPriceRule`), which only the engine answers; a reader never does.
+// 2026-12-22 (OBE-164; the lead's ruling (e) of the block's note of 2026-12-22): a pricing reply may carry the texts of
+// the fare rules that a source answers with its priced offer (`fareRuleTexts`), an optional member that only such a
+// source's priced-offer reader fills, so no other reader or adapter changes; the priced-offer mapper and service tell
+// such a reply by that member, never by a supplier's name. Proposed (lead), made after the owner's go for wave 92 and
+// named in the wave's report, where the owner may change it: the member's name and its meaning when it is empty.
 import type { components } from "@velexis/api-types";
 
 type Schemas = components["schemas"];
@@ -149,6 +154,13 @@ export interface NeutralPricingReply {
   readonly included: JsonObject;
   readonly dictionaries: unknown;
   readonly warnings: unknown;
+  /**
+   * The texts of the fare rules a source answers with its priced offer itself, from a call of its own after the price
+   * (2026-12-22, OBE-164), as the source gave them and in its order: the priced offer's fare rules are then those texts,
+   * whatever the answer's `included` holds, and none when the stored answer holds none. Only such a source's reader
+   * fills it; `undefined` for a source whose fare rules come from the pricing answer's own data or a later load.
+   */
+  readonly fareRuleTexts?: readonly string[] | undefined;
 }
 
 /**

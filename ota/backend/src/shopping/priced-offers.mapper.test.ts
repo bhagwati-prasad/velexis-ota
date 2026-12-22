@@ -9,10 +9,28 @@
 // 2026-12-17 puts this file in its Files for updated expectations): the snapshot is written in version 2, so the case of
 // the writer expects version 2, each offer named by its supplier offer reference, whichever version it was read from;
 // the fixture stays a version 1 row as a release before OBE-162 wrote it, and every case that reads version 1 stays.
+// 2026-12-22 (OBE-164 step 6): the fare rules of a reply that carries the texts of the fare rules its source answered
+// with the priced offer (`fareRuleTexts`), over X-057's recorded Penalty answer (tools/pkfare-stub/fixtures/penalty/
+// success.json, its one text "Be subjected to airline rules.;", PKF-115) read by the PKFare priced-offer reader from the
+// copy of the recorded PrecisePricing answer (precise-pricing/success.json): the set (the summary unknown, one fare
+// component per text, `raw` empty) checked against the OTA document, a text's wording never read into a condition, a
+// reply without texts, and the priced offer's `conditions` and embedded fare rules. The texts derived here are named so;
+// the recorded files are read, never written.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { responseChecker } from "@velexis/testing";
 import { describe, expect, it } from "vitest";
+import { APP_DIR } from "../config";
 import { Money, type FeeLine } from "../pricing/pricing.types";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
 import { readPricingReply } from "../supply/adapters/amadeus/priced-offer-reader";
+import { readPkfareOffer } from "../supply/adapters/pkfare/offer-reader";
+import { keptPenaltyTexts } from "../supply/adapters/pkfare/penalty";
+import {
+  readPkfarePricingReply,
+  storedPricingAnswerOf,
+  withStoredPenalty,
+} from "../supply/adapters/pkfare/priced-offer-reader";
 import type { ParsedOffer } from "./offers.mapper";
 import {
   ancillaryCatalogueOf,
@@ -1282,5 +1300,254 @@ describe("the priced offer answer", () => {
         offerId: "off_01JA4CA1Q8T1W4Z7C0F3J6M9P9",
       },
     ]);
+  });
+});
+
+describe("the fare rules a source answers with the priced offer [OBE-164]", () => {
+  const FIXTURES = join(APP_DIR, "..", "..", "tools", "pkfare-stub", "fixtures");
+  const PRICED_OFFER_ID = "prc_01JA4CB2E7G1J4L6N9Q2S5U8W7";
+  const OFFER_ID = "off_01JA4CA1Q8T1W4Z7C0F3J6M9P7";
+  const LOADED_AT = new Date("2027-01-09T10:00:00Z");
+
+  /** The `data` of a recorded answer (a fresh copy for each call). */
+  const recorded = (folder: string, scenario: string): Record<string, unknown> =>
+    (
+      JSON.parse(readFileSync(join(FIXTURES, folder, `${scenario}.json`), "utf8")) as {
+        body: { data: Record<string, unknown> };
+      }
+    ).body.data;
+
+  /** The recorded Penalty answer's texts, as the PKFare adapter keeps them: its one text. */
+  const TEXTS = keptPenaltyTexts(recorded("penalty", "success")["penalties"]);
+
+  /** The copy of the recorded PrecisePricing answer with `texts`, through JSON as the `jsonb` column gives it back. */
+  function storedAnswer(texts: readonly string[]): Record<string, unknown> {
+    const copy = storedPricingAnswerOf(recorded("precise-pricing", "success"));
+    if (copy === undefined) {
+      throw new Error("the recorded answer cannot be copied");
+    }
+    return JSON.parse(JSON.stringify(withStoredPenalty(copy, texts))) as Record<string, unknown>;
+  }
+
+  /** The reply the PKFare reader reads from that copy, and its confirmed offer as a part (no markup). */
+  function pricedOf(texts: readonly string[]) {
+    const answer = storedAnswer(texts);
+    const reply = readPkfarePricingReply(answer);
+    const payload = reply.flightOffers[0];
+    const offer = readPkfareOffer(payload);
+    if (offer === undefined) {
+      throw new Error("the recorded solution cannot be read");
+    }
+    const part: PricedOfferPart = {
+      offerId: OFFER_ID,
+      supplierOfferRef: offer.supplierOfferRef,
+      payload,
+      parsed: offer,
+      markup: "0.00",
+    };
+    return { answer, reply, part };
+  }
+
+  /** The fare-rule source of such a reply, as the service and `toPricedOffer` build it. */
+  function sourceOf(texts: readonly string[] | undefined): FareRulesSource {
+    const { part } = pricedOf([]);
+    return {
+      offers: [{ offerId: OFFER_ID, fareRules: undefined, parsed: part.parsed }],
+      detailedFareRules: undefined,
+      loadedAt: LOADED_AT,
+      warnings: [],
+      fareRuleTexts: texts,
+    };
+  }
+
+  const UNKNOWN = {
+    refundable: null,
+    changeable: null,
+    refundPenalty: null,
+    changePenalty: null,
+    source: "unknown",
+  };
+
+  it("[OBE-164 AC1] answers the recorded text as one fare component, the summary unknown, no category, raw empty, in the document's shape", () => {
+    const { reply } = pricedOf(TEXTS);
+    expect(reply.fareRuleTexts).toEqual(["Be subjected to airline rules.;"]);
+
+    const set = fareRuleSetOf(PRICED_OFFER_ID, "USD", sourceOf(reply.fareRuleTexts));
+
+    expect(set).toEqual({
+      pricedOfferId: PRICED_OFFER_ID,
+      currency: "USD",
+      available: true,
+      summary: UNKNOWN,
+      categories: [],
+      fareComponents: [
+        {
+          key: "1",
+          fareBasis: null,
+          name: null,
+          segmentId: null,
+          category: null,
+          notes: [{ descriptionType: null, text: "Be subjected to airline rules.;" }],
+        },
+      ],
+      raw: { fareRules: [], detailedFareRules: {} },
+      loadedAt: "2027-01-09T10:00:00.000Z",
+      warnings: [],
+    });
+    expect(hasFareRules(sourceOf(reply.fareRuleTexts))).toBe(true);
+    // The OTA document's answer of flights.getFareRules holds it; a broken set is seen.
+    const checker = responseChecker("ota");
+    expect(checker.check("getPricedOfferFareRules", { status: 200, body: set })).toEqual([]);
+    expect(
+      checker.check("getPricedOfferFareRules", {
+        status: 200,
+        body: { ...set, fareComponents: [{ key: 1, notes: [{ text: 1 }] }] },
+      }),
+    ).not.toEqual([]);
+  });
+
+  it("[OBE-164] keeps several texts in their order, each its own fare component (derived)", () => {
+    const texts = ["Refund: subject to the airline's rules.", "Change: permitted with a charge."];
+    const set = fareRuleSetOf(PRICED_OFFER_ID, "USD", sourceOf(texts));
+    expect(set.fareComponents.map((component) => [component.key, component.notes])).toEqual([
+      ["1", [{ descriptionType: null, text: texts[0] }]],
+      ["2", [{ descriptionType: null, text: texts[1] }]],
+    ]);
+  });
+
+  it("[OBE-164] never reads a text's wording into a condition: the summary stays unknown (derived)", () => {
+    // Derived here: a text that the detailed fare notes of an Amadeus answer would read as not refundable and not
+    // changeable (`notesVerdict`).
+    const text = "TICKET IS NON-REFUNDABLE. CHANGES NOT PERMITTED.";
+    expect(fareRuleSummaryOf(sourceOf([text]), "USD")).toEqual(UNKNOWN);
+    expect(fareRuleSetOf(PRICED_OFFER_ID, "USD", sourceOf([text])).summary).toEqual(UNKNOWN);
+    // The same words as an Amadeus detailed fare note are read, as before.
+    expect(
+      fareRuleSummaryOf(
+        {
+          ...sourceOf(undefined),
+          detailedFareRules: { "1": { fareNotes: { descriptions: [{ text }] } } },
+        },
+        "USD",
+      ),
+    ).toMatchObject({ refundable: false, changeable: false, source: "detailed_fare_rules" });
+  });
+
+  it("[OBE-164] answers a reply without texts with no fare rules: available false, the summary unknown", () => {
+    const { reply } = pricedOf([]);
+    expect(reply.fareRuleTexts).toEqual([]);
+    const source = sourceOf(reply.fareRuleTexts);
+
+    expect(hasFareRules(source)).toBe(false);
+    const set = fareRuleSetOf(PRICED_OFFER_ID, "USD", source);
+    expect(set).toMatchObject({
+      available: false,
+      summary: UNKNOWN,
+      categories: [],
+      fareComponents: [],
+      raw: { fareRules: [], detailedFareRules: {} },
+      warnings: [],
+    });
+    expect(responseChecker("ota").check("getPricedOfferFareRules", { status: 200, body: set })).toEqual([]);
+  });
+
+  describe("in the priced offer's answer", () => {
+    /** The stored priced offer of the copy with `texts`, asked with or without fare rules. */
+    function stored(
+      texts: readonly string[],
+      fareRules: boolean,
+    ): {
+      stored: StoredPricedOffer;
+      part: PricedOfferPart;
+    } {
+      const { answer, reply, part } = pricedOf(texts);
+      const snapshot: PricingSnapshotV2 = {
+        version: 2,
+        searchId: "srch_01JA4C8Q0D5N7R2T6V9X3Z1B4G",
+        customerId: null,
+        channel: "storefront",
+        include: [],
+        fareRules,
+        forceClass: false,
+        minorUnits: 2,
+        resultsTotal: "65.42",
+        offers: [
+          {
+            offerId: OFFER_ID,
+            supplierOfferRef: part.supplierOfferRef,
+            net: "65.42",
+            markup: "0.00",
+            selling: "65.42",
+            markupRuleId: null,
+            markupRuleName: null,
+            markupLines: [],
+          },
+        ],
+        feeLines: [],
+        optionIds: {},
+        loads: {},
+      };
+      return {
+        part,
+        stored: {
+          id: PRICED_OFFER_ID,
+          searchId: snapshot.searchId,
+          offerIds: [OFFER_ID],
+          currency: "USD",
+          netTotal: "65.42",
+          markupAmount: "0.00",
+          feeAmount: "0.00",
+          sellingTotal: "65.42",
+          markupRuleId: null,
+          lastTicketingDate: null,
+          expiresAt: new Date("2027-01-09T10:30:00Z"),
+          createdAt: LOADED_AT,
+          snapshot: snapshotOf({ ...answer, [SNAPSHOT_KEY]: snapshot }),
+          reply,
+        },
+      };
+    }
+
+    const contextOf = (part: PricedOfferPart, scope: "customer" | "console") => ({
+      scope,
+      velexisSource: true,
+      now: new Date("2027-01-09T10:05:00Z"),
+      parts: [part],
+      offers: [],
+      dictionaries: { locations: {}, carriers: {}, aircraft: {}, currencies: {} },
+    });
+
+    it("[OBE-164 AC1] embeds the set when fare rules were asked, in both scopes, with conditions unknown as before", () => {
+      for (const scope of ["customer", "console"] as const) {
+        const { stored: priced, part } = stored(TEXTS, true);
+
+        const answer = toPricedOffer(priced, contextOf(part, scope));
+
+        expect(answer.conditions, scope).toEqual(UNKNOWN);
+        expect(answer.fareRules, scope).toEqual(
+          fareRuleSetOf(PRICED_OFFER_ID, "USD", {
+            ...sourceOf(TEXTS),
+            offers: [{ offerId: OFFER_ID, fareRules: undefined, parsed: part.parsed }],
+          }),
+        );
+        expect(answer.fareRules?.fareComponents[0]?.notes).toEqual([
+          { descriptionType: null, text: "Be subjected to airline rules.;" },
+        ]);
+        expect(answer).not.toHaveProperty("amadeus");
+        expect(JSON.stringify(answer).toLowerCase()).not.toContain("pkfare");
+      }
+    });
+
+    it("[OBE-164] embeds none when fare rules were not asked, or when the stored answer holds no text; conditions unknown", () => {
+      for (const [texts, fareRules] of [
+        [TEXTS, false],
+        [[], true],
+      ] as const) {
+        const { stored: priced, part } = stored(texts, fareRules);
+        const answer = toPricedOffer(priced, contextOf(part, "customer"));
+        expect(answer.fareRules, JSON.stringify([texts, fareRules])).toBeNull();
+        expect(answer.conditions).toEqual(UNKNOWN);
+      }
+    });
   });
 });

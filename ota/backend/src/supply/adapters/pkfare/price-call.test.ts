@@ -10,6 +10,14 @@
 // with a fee of 0) and for an answer derived here with fees above 0; the refusal before sending when Velexis's account
 // has no wallet currency or the offers are in another one; and a load, which answers no debit and is not refused. The
 // target's account names its wallet currency (`walletCurrency`, USD as the recorded answers): an updated set-up.
+// 2026-12-22 (OBE-164 steps 2 to 4 and acceptance 2; the block's note of 2026-12-22, point (5), lists this folder's
+// tests as changed by design): a pricing stored as a priced offer asks Penalty after PrecisePricing,
+// so the fake client answers each operation its own answer (PrecisePricing the case's, Penalty the recorded
+// penalty/success.json unless the case gives another): an updated set-up, and the case of the request now also pins the
+// one Penalty request after the one PrecisePricing request. Added: Penalty's request from the confirmed copy (the
+// answered booking code, `brandFare` and the tags of answers derived here), the priced answer with Penalty's kept texts
+// stored and read, a load that asks no Penalty, and every Penalty refusal, unreadable answer and client failure answered
+// `refused` with `409 SOLD_OUT` (scripted codes and derived answers, named so; no Penalty refusal is recorded).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AppError, type ErrorCode } from "@velexis/errors";
@@ -43,7 +51,7 @@ import {
 } from "./price-call";
 import { decodePkfarePriceReference } from "./price-reference";
 import { precisePricingOf } from "./price-request";
-import { storedPricingAnswerOf } from "./priced-offer-reader";
+import { readPkfarePricingReply, storedPricingAnswerOf } from "./priced-offer-reader";
 import type { PkfareTargetResolution, PkfareTargets } from "./targets";
 
 const FIXTURES = join(APP_DIR, "..", "..", "tools", "pkfare-stub", "fixtures");
@@ -106,15 +114,34 @@ function answered(errorCode: string | null, data?: unknown): PkfareAnswer {
   return { status: 200, errorCode, data, durationMs: 1359, supplierRequestId: "sreq_1" };
 }
 
-/** The call on a fake client that answers `reply` (or throws it) and fake targets that answer `target`. */
+/** The one text of the recorded Penalty answer (penalty/success.json; PKF-115). */
+const RECORDED_PENALTY_TEXT = "Be subjected to airline rules.;";
+
+/** A Penalty answer of the client (OBE-164): its own call-log row and duration. */
+function penaltyAnswered(errorCode: string | null, data?: unknown): PkfareAnswer {
+  return { status: 200, errorCode, data, durationMs: 757, supplierRequestId: "sreq_2" };
+}
+
+/** The recorded Penalty answer, as the client answers it. */
+const recordedPenalty = (): PkfareAnswer => {
+  const body = recordedBody("penalty", "success");
+  return penaltyAnswered(body.errorCode, body.data);
+};
+
+/**
+ * The call on a fake client that answers `reply` to PrecisePricing and `penalty` to Penalty (or throws them; OBE-164),
+ * and fake targets that answer `target`.
+ */
 function harness(
   reply: PkfareAnswer | Error,
   target: PkfareTargetResolution | Error = { ok: true, target: TARGET },
+  penalty: PkfareAnswer | Error = recordedPenalty(),
 ) {
   const client = {
-    call: vi.fn((..._args: unknown[]) =>
-      reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply),
-    ),
+    call: vi.fn((_target: unknown, request: PkfareRequest, ..._rest: unknown[]) => {
+      const answer = request.operation === "Penalty" ? penalty : reply;
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+    }),
     timeoutMsOf: vi.fn((name: PkfareOperationName) => DEFAULT_PKFARE_LIMITS.timeoutMs[name]),
   };
   const targets: PkfareTargets = {
@@ -133,7 +160,7 @@ function expectNoPkfareText(error: AppError): void {
 }
 
 describe("the PKFare price call: the target and the request [OBE-162]", () => {
-  it("sends PrecisePricing to the tenant's target with the stored offer's request and the call's ids, once", async () => {
+  it("sends PrecisePricing to the tenant's target with the stored offer's request and the call's ids, once, then Penalty once [OBE-164]", async () => {
     const h = harness(answered("0", recordedBody("precise-pricing", "success").data));
     const signal = new AbortController().signal;
     const context = {
@@ -144,7 +171,8 @@ describe("the PKFare price call: the target and the request [OBE-162]", () => {
     await h.call.send(context, query());
 
     expect(h.targets.target).toHaveBeenCalledExactlyOnceWith({ tenantId: "ten_fake", environment: "test" });
-    expect(h.client.call).toHaveBeenCalledOnce();
+    // OBE-164: PrecisePricing once, then Penalty once (a pricing stored as a priced offer; its request is pinned below).
+    expect(h.client.call.mock.calls.map(([, sent]) => sent.operation)).toEqual(["PrecisePricing", "Penalty"]);
     const [target, request, callContext] = h.client.call.mock.calls[0] as [
       PkfareTarget,
       PkfareRequest,
@@ -245,9 +273,11 @@ describe("the PKFare price call: priced [OBE-162 AC1]", () => {
         throw new Error("not priced");
       }
       const stored = storedPricingAnswerOf(data);
-      expect(answer.response).toEqual(stored);
+      // OBE-164: the copy holds Penalty's kept texts beside the solution's (the recorded Penalty answer's one text).
+      expect(answer.response).toEqual({ ...stored, penalty: { penalties: [RECORDED_PENALTY_TEXT] } });
       expect(answer.call).toEqual({ supplierRequestId: "sreq_1", durationMs: 1359 });
       expect(answer.pricedOffer.reply.flightOffers).toEqual([stored?.solution]);
+      expect(answer.pricedOffer.reply.fareRuleTexts).toEqual([RECORDED_PENALTY_TEXT]);
       expect(answer.pricedOffer.offers).toEqual([
         {
           offerId: OFFER_ID,
@@ -270,6 +300,22 @@ describe("the PKFare price call: priced [OBE-162 AC1]", () => {
     const answer = await h.call.send(fakeCallContext(), query({ askedAt: undefined }));
     expect(answer.outcome).toBe("priced");
     expect(answer).not.toHaveProperty("supplierValidUntil");
+  });
+
+  it("[OBE-164] asks no Penalty for a load (no time asked): the solution's copy alone, no fare rules' texts", async () => {
+    const data = recordedBody("precise-pricing", "success").data;
+    // A Penalty that would refuse: a load never meets it.
+    const h = harness(answered("0", data), undefined, penaltyAnswered("B023"));
+
+    const answer = await h.call.send(fakeCallContext(), query({ askedAt: undefined }));
+
+    expect(h.client.call).toHaveBeenCalledOnce();
+    expect(h.client.call.mock.calls[0]?.[1].operation).toBe("PrecisePricing");
+    expect(answer).toMatchObject({ outcome: "priced", response: storedPricingAnswerOf(data) });
+    if (answer.outcome !== "priced") {
+      throw new Error("not priced");
+    }
+    expect(answer.pricedOffer.reply.fareRuleTexts).toEqual([]);
   });
 
   it("caps the validity by the earliest latestTktTime of the answer's flights (derived), and leaves it unknown when one cannot be read", async () => {
@@ -505,7 +551,8 @@ describe("the PKFare price call: the expected debit [OBE-165 AC1]", () => {
       throw new Error("not priced");
     }
     // The offer reader keeps the fee in the offer's price, as before, while PKFare is asked about it (the owner's answer
-    // of 2026-12-18, "Ask PKFare about fee"; the choice stays open until PKFare answers).
+    // of 2026-12-18, "Ask PKFare about fee"; the choice stays open until PKFare answers). 2026-12-22 (OBE-164, a rider):
+    // the question is Q53 of ota/docs/suppliers/pkfare-facts.md, in the message not sent until the owner says so.
     expect(answer.pricedOffer.offers[0]?.parsed.price).toMatchObject({
       grandTotal: "69.19",
       fees: [
@@ -588,6 +635,261 @@ describe("the PKFare price call: the expected debit [OBE-165 AC1]", () => {
     expect(answer.outcome).toBe("priced");
     expect(answer).not.toHaveProperty("expectedDebit");
     expect(h.client.call).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the PKFare price call: Penalty after PrecisePricing [OBE-164]", () => {
+  /** The `penalty` of the Penalty request a harness sent. */
+  function sentPenalty(h: ReturnType<typeof harness>): {
+    request: PkfareRequest;
+    context: Record<string, unknown>;
+  } {
+    const call = h.client.call.mock.calls.find(([, sent]) => sent.operation === "Penalty");
+    if (call === undefined) {
+      throw new Error("no Penalty request was sent");
+    }
+    return { request: call[1], context: call[2] as Record<string, unknown> };
+  }
+
+  it("[OBE-164] asks Penalty for the confirmed solution with the copy's solutionId and segments, the call's ids and signal, and no traveller", async () => {
+    const data = recordedBody("precise-pricing", "success").data;
+    const h = harness(answered("0", data));
+    const signal = new AbortController().signal;
+    const context = {
+      ...fakeCallContext({ operation: "flights.price", searchId: "srch_1", signal }),
+      bookingId: "bkg_1",
+    };
+
+    await h.call.send(context, query());
+
+    const { request, context: callContext } = sentPenalty(h);
+    const solution = data["solution"] as JsonObject;
+    const reference = decodePkfarePriceReference(shoppingReference(1)) ?? fail();
+    expect(request).toEqual({
+      operation: "Penalty",
+      path: "/json/penaltyV4",
+      body: {
+        penalty: { solutionId: solution["solutionId"], journeys: reference.journeys },
+      },
+      // The request as sent, which the call log keeps: the offer's names, no traveller.
+      recordedRequest: {
+        penalty: { solutionId: solution["solutionId"], journeys: reference.journeys },
+      },
+      recordData: expect.any(Function),
+    });
+    expect(JSON.stringify(request.body)).not.toMatch(/travel|passenger|document|card|brandFare|multiTags/i);
+    // Of the answer, the call log keeps the number of its texts, never a text.
+    expect(request.recordData?.(recordedBody("penalty", "success").data)).toEqual({ penalties: 1 });
+    expect(JSON.stringify(request.recordData?.(recordedBody("penalty", "success").data))).not.toContain(
+      RECORDED_PENALTY_TEXT,
+    );
+    expect(callContext).toEqual({
+      operation: "flights.price",
+      requestId: "req_fake",
+      bookingId: "bkg_1",
+      searchId: "srch_1",
+      staffId: null,
+      signal,
+    });
+  });
+
+  it("[OBE-164] asks with the booking code as PrecisePricing answered it, and with brandFare and the tags when the solution carries them (derived)", async () => {
+    const data = recordedBody("precise-pricing", "success").data;
+    const solution = data["solution"] as JsonObject;
+    // Derived here: the answer gives another booking code, a brand fare and a tag (no recorded answer carries either).
+    const derived = {
+      ...data,
+      segments: (data["segments"] as JsonObject[]).map((segment) => ({ ...segment, bookingCode: "Y" })),
+      solution: {
+        ...solution,
+        brandFare: "SAVER",
+        multiTags: { ContentSource: [{ tagCode: "GDS", tagName: "GDS" }] },
+      },
+    };
+    const h = harness(answered("0", derived));
+
+    expect((await h.call.send(fakeCallContext(), query())).outcome).toBe("priced");
+
+    const { penalty } = sentPenalty(h).request.body as {
+      penalty: { solutionId: string; journeys: Record<string, Array<Record<string, unknown>>> };
+    };
+    expect(penalty).toMatchObject({
+      solutionId: solution["solutionId"],
+      brandFare: "SAVER",
+      multiTags: { ContentSource: [{ tagCode: "GDS" }] },
+    });
+    expect(Object.keys(penalty)).toEqual(["solutionId", "journeys", "brandFare", "multiTags"]);
+    expect(penalty.journeys["journey_0"]?.map((segment) => segment["bookingCode"])).toEqual(["Y"]);
+    // An empty brand fare is not sent.
+    const empty = harness(answered("0", { ...data, solution: { ...solution, brandFare: "" } }));
+    await empty.call.send(fakeCallContext(), query());
+    expect(sentPenalty(empty).request.body).not.toHaveProperty("penalty.brandFare");
+  });
+
+  it("[OBE-164 AC1] prices with Penalty's kept texts, in their order, stored beside the solution's copy and read as the fare rules' texts", async () => {
+    const data = recordedBody("precise-pricing", "success").data;
+    // Derived here: several texts, one naming the supplier and one empty, which are left out.
+    const texts = [
+      "Refund: subject to the airline's rules.",
+      "",
+      "Changes via PKFARE only.",
+      "   ",
+      "Change: permitted with a charge.",
+    ];
+    const h = harness(answered("0", data), undefined, penaltyAnswered("0", { penalties: texts }));
+
+    const answer = await h.call.send(fakeCallContext({ operation: "flights.price" }), query());
+
+    expect(answer.outcome).toBe("priced");
+    if (answer.outcome !== "priced") {
+      throw new Error("not priced");
+    }
+    const kept = ["Refund: subject to the airline's rules.", "Change: permitted with a charge."];
+    expect(answer.response).toEqual({ ...storedPricingAnswerOf(data), penalty: { penalties: kept } });
+    expect(answer.pricedOffer.reply).toEqual(readPkfarePricingReply(answer.response));
+    expect(answer.pricedOffer.reply.fareRuleTexts).toEqual(kept);
+    // The priced call is PrecisePricing's row; the debit and the validity are as before.
+    expect(answer.call).toEqual({ supplierRequestId: "sreq_1", durationMs: 1359 });
+    expect(answer.expectedDebit).toEqual({ amount: "65.42", currency: "USD", fee: "0" });
+    expect(answer.supplierValidUntil).toEqual(new Date(ASKED_AT.getTime() + PKFARE_REFERENCE_VALIDITY_MS));
+    expect(JSON.stringify(answer.response).toLowerCase()).not.toContain("pkfare");
+    // A remark is never kept.
+    const remarked = await harness(
+      answered("0", data),
+      undefined,
+      penaltyAnswered("0", { penalties: [RECORDED_PENALTY_TEXT], remark: "a remark" }),
+    ).call.send(fakeCallContext(), query());
+    expect(remarked).toMatchObject({ response: { penalty: { penalties: [RECORDED_PENALTY_TEXT] } } });
+    expect(JSON.stringify(remarked)).not.toContain("a remark");
+  });
+
+  /** Every code of Penalty V4's Error Code List but 0, and codes the page does not list or none (scripted here). */
+  const REFUSALS: ReadonlyArray<string | null> = ["S001", "P001", "B002", "B003", "B023", "B020", "X1", null];
+
+  it.each(REFUSALS)(
+    "[OBE-164 AC2] a Penalty refusal %s answers refused 409 SOLD_OUT with Penalty's row, no PKFare code or text",
+    async (code) => {
+      const h = harness(
+        answered("0", recordedBody("precise-pricing", "success").data),
+        undefined,
+        // A text that could be read beside the refusal's code (derived): the code alone refuses.
+        penaltyAnswered(code, {
+          penalties: [RECORDED_PENALTY_TEXT],
+          message: `${String(code)} refused by the supplier`,
+        }),
+      );
+
+      const answer = await h.call.send(fakeCallContext(), query());
+
+      expect(answer).toEqual({
+        outcome: "refused",
+        error: new AppError("SOLD_OUT"),
+        call: { supplierRequestId: "sreq_2", durationMs: 757 },
+      });
+      if (answer.outcome !== "priced") {
+        expectNoPkfareText(answer.error);
+      }
+      expect(h.client.call.mock.calls.map(([, sent]) => sent.operation)).toEqual([
+        "PrecisePricing",
+        "Penalty",
+      ]);
+    },
+  );
+
+  it("[OBE-164 AC2] answers refused 409 SOLD_OUT for a code-0 answer without a text that can be read (derived)", async () => {
+    const pricing = recordedBody("precise-pricing", "success").data;
+    // Derived here from penalty/success.json: no data, no texts, empty texts, a remark alone, texts that are not text,
+    // and texts that only name the supplier.
+    for (const data of [
+      undefined,
+      "Be subjected to airline rules.;",
+      {},
+      { penalties: [] },
+      { penalties: "Be subjected to airline rules.;" },
+      { penalties: [""] },
+      { penalties: ["  ", "\n"] },
+      { penalties: [], remark: "Be subjected to airline rules." },
+      { remark: "Be subjected to airline rules." },
+      { penalties: [1, null, { text: "Be subjected to airline rules." }] },
+      { penalties: ["See PKFare's rules.", "pkfare"] },
+    ]) {
+      const answer = await harness(answered("0", pricing), undefined, penaltyAnswered("0", data)).call.send(
+        fakeCallContext(),
+        query(),
+      );
+      expect(answer, JSON.stringify(data)).toEqual({
+        outcome: "refused",
+        error: new AppError("SOLD_OUT"),
+        call: { supplierRequestId: "sreq_2", durationMs: 757 },
+      });
+    }
+  });
+
+  const FAILURES: ReadonlyArray<readonly [PkfareFailureKind, number | null]> = [
+    ["timeout", null],
+    ["network", null],
+    ["http", 504],
+    ["http", 503],
+    ["http", 500],
+    ["http", 400],
+    ["redirect", 302],
+    ["unreadable", 200],
+  ];
+
+  it.each(FAILURES)(
+    "[OBE-164 AC2] a Penalty that failed (%s, %s) answers refused 409 SOLD_OUT with its row",
+    async (kind, status) => {
+      const answer = await harness(
+        answered("0", recordedBody("precise-pricing", "success").data),
+        undefined,
+        new PkfareCallError(kind, "Penalty", status, "sreq_9"),
+      ).call.send(fakeCallContext(), query());
+
+      expect(answer).toEqual({
+        outcome: "refused",
+        error: new AppError("SOLD_OUT"),
+        call: { supplierRequestId: "sreq_9", durationMs: expect.any(Number) },
+      });
+    },
+  );
+
+  it("[OBE-164 AC2] answers refused 409 SOLD_OUT without a row for a failure whose row could not be written, or a request the client refused before sending; throws its defects", async () => {
+    const pricing = answered("0", recordedBody("precise-pricing", "success").data);
+    const failures: Error[] = [
+      new PkfareCallError("timeout", "Penalty", null, null),
+      new PkfareRequestRefused("bad_host"),
+      new PkfareRequestRefused("no_legacy_key"),
+      new PkfareRequestRefused("key_unreadable"),
+    ];
+    for (const failure of failures) {
+      expect(
+        await harness(pricing, undefined, failure).call.send(fakeCallContext(), query()),
+        failure.message,
+      ).toEqual({ outcome: "refused", error: new AppError("SOLD_OUT"), call: null });
+    }
+    for (const reason of ["unknown_operation", "bad_path"] as const satisfies PkfareRefusal[]) {
+      await expect(
+        harness(pricing, undefined, new PkfareRequestRefused(reason)).call.send(fakeCallContext(), query()),
+      ).rejects.toThrow(reason);
+    }
+    await expect(
+      harness(pricing, undefined, new TypeError("a defect")).call.send(fakeCallContext(), query()),
+    ).rejects.toThrow("a defect");
+  });
+
+  it("[OBE-164] sends no Penalty when PrecisePricing does not confirm the offer, refuses it, or no debit can be read", async () => {
+    const data = recordedBody("precise-pricing", "success").data;
+    const solution = data["solution"] as JsonObject;
+    for (const reply of [
+      answered("B020"),
+      answered("0", { ...data, solution: { ...solution, currency: "EUR" } }),
+      answered("0", { ...data, solution: { ...solution, merchantFee: undefined } }),
+      new PkfareCallError("timeout", "PrecisePricing", null, "sreq_9"),
+    ]) {
+      const h = harness(reply);
+      expect((await h.call.send(fakeCallContext(), query())).outcome).not.toBe("priced");
+      expect(h.client.call.mock.calls.map(([, sent]) => sent.operation)).toEqual(["PrecisePricing"]);
+    }
   });
 });
 

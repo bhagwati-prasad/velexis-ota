@@ -9,7 +9,8 @@
 // pages and the criteria echo without a supplier request in both scopes, every answer matching the OTA document (4),
 // the plan's source rows written before the fan-out, the upsell links of the Amadeus offers kept, an upsell or a price
 // of offers of both sources refused with `different_source` before any adapter call, and a PKFare offer's price
-// answered `503` until OBE-162. 2026-12-17 (OBE-161, the reader completed; the owner's "Yes, all of them" of 2026-12-17
+// answered `503` until OBE-162 (2026-12-22, OBE-164, a rider: since OBE-162 it is priced with PrecisePricing, the
+// paragraph of 2026-12-17 below). 2026-12-17 (OBE-161, the reader completed; the owner's "Yes, all of them" of 2026-12-17
 // puts this file in its Files for updated expectations): each PKFare offer's `supplier_offer_ref` is its complete price
 // reference, read back to the recorded solution's `solutionId` (whole) and the other members by which PrecisePricing
 // names it, also after a drop; and the recorded TG search (`tg-bkk-sin`) is stored and answered as `GDS` (its one
@@ -21,6 +22,10 @@
 // priced offer with its supplier, supply id, reference validity and version 2 snapshot, no PKFare value in the answer),
 // and `priceFlightOffers` is checked against the document for `201` too. The outcomes of PrecisePricing, two callers of
 // the atomic step and an expired reference are pkfare-pricing.int.test.ts's; every other case stays.
+// 2026-12-22 (OBE-164; the owner's answer of 2026-12-21, "Yes, widen both (Recommended)", puts this file in its Files
+// for what it pins of the new Penalty call): a PKFare offer's price asks Penalty right after PrecisePricing, so the priced
+// case's request list holds the one PrecisePricing request, then the one Penalty request (answered by the recorded
+// penalty/success.json), and its stored answer holds Penalty's kept text; nothing else of the file changes.
 //
 // The sources are X-075's and OBE-159's rows (test/builders/platform-rows.ts): Velexis's Amadeus account with the
 // stub's credentials, Velexis's PKFare account with the fake's synthetic partner id and its partner key sealed as the
@@ -1131,12 +1136,21 @@ describe("a search served by PKFare alone, the OTA's Amadeus source off [OBE-160
     for (const word of ["pkfare", "PKFare", "PrecisePricing", "solutionId", "multiTags", "baggageMap"]) {
       expect(text).not.toContain(word);
     }
-    // One PrecisePricing request to the fake, answered by the recorded file.
+    // One PrecisePricing request to the fake, answered by the recorded file; then (OBE-164) one Penalty request for the
+    // confirmed offer, answered by the recorded penalty/success.json.
     expect(fake.requests()).toEqual([
       expect.objectContaining({
         method: "POST",
         path: "/json/precisePricing_V12",
         operation: "PrecisePricing",
+        outcome: "fixture",
+        scenario: "success",
+        status: 200,
+      }),
+      expect.objectContaining({
+        method: "POST",
+        path: "/json/penaltyV4",
+        operation: "Penalty",
         outcome: "fixture",
         scenario: "success",
         status: 200,
@@ -1198,6 +1212,10 @@ describe("a search served by PKFare alone, the OTA's Amadeus source off [OBE-160
     expect(priced.response).toMatchObject({
       solution: { solutionId: pricedSolution.solutionId },
       velexis: { version: 2, offers: [{ offerId: offer?.id, supplierOfferRef: offer?.supplier_offer_ref }] },
+    });
+    // OBE-164: Penalty's kept text beside the solution's copy, nothing else of its answer.
+    expect((priced.response as { penalty?: unknown }).penalty).toEqual({
+      penalties: ["Be subjected to airline rules.;"],
     });
   });
 

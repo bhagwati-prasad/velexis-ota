@@ -35,11 +35,16 @@
 // (OBE-150): for a priced offer of a source Velexis supplies (`velexisSource`, told by OBE-148's helper after the
 // tenant transaction) customer scope answers no `amadeus` member and none of the supplier's warnings, in the priced
 // offer, its catalogue and its fare rules; the options keep their required `amadeus` mapping until OBE-185 (the lead's
-// ruling S16; accepted with the owner's go for wave 80 on 2026-12-02 (ADR-0030 item 26)). 2026-12-10 (OBE-152; ADR-0030
+// ruling S16; accepted with the owner's go for wave 80 on 2026-12-02 (ADR-0030 item 26)). 2026-12-22 (OBE-164, the
+// block's note of 2026-12-12): since OBE-185 such a priced offer's options are in the neutral list `extras` only, without
+// that mapping, and its four lists of options are empty (the paragraph of 2026-12-12 below). 2026-12-10 (OBE-152; ADR-0030
 // item 17 and Annex A rules 1.1 and 3.2, plan key OS-07): console scope answers neither for such a priced offer, so no
 // scope answers its supplier's payload or warnings. `netPrice` and the options' `netPrice` are the OTA's cost price:
 // until Velexis's price rules exist (OBE-192) the price Velexis sets equals the supplier's net, so the stored net
-// amounts are that cost price. A priced offer of an OTA's own source answers as before.
+// amounts are that cost price. 2026-12-22 (OBE-164, a rider of the owner's answer of 2026-12-21, "Yes, widen both
+// (Recommended)"): since OBE-192 the stored net amounts are the cost price, the supplier's net plus the adjustment of a
+// Velexis price rule when one applied (priced-offers.service.ts, its paragraph of 2026-12-19). A priced offer of an OTA's
+// own source answers as before.
 //
 // 2026-12-12 (OBE-185; ADR-0030 items 6, 12 and 17, Annex A rule 3.4, the multi-supplier plan §4.8 and §4.11, plan key
 // OS-19): every catalogue also answers its options in the neutral list `extras` (`ExtraOption`, `extraOptionOf`): the
@@ -60,12 +65,13 @@
 // reader of the priced offer's supplier (src/supply/readers/), and the offers of a priced offer are matched by their
 // supplier offer reference, which for an Amadeus offer is its Amadeus id: no answer changes. The pricing snapshot is
 // read in version 1 and version 2 alike (`snapshotOf`) and still written in version 1 (`storedSnapshotOf`); OBE-162
-// switches the writer to version 2 in a later release (conventions §9). Proposed (lead), made after the owner's go for
-// wave 74 and named in the wave's report, where the owner may change it: the names `storedSnapshotOf`,
-// `PricingSnapshotV1`, `PricingSnapshotV2` and `OfferPricingSnapshotV1`, the member `supplierOfferRef` of a version 2
-// entry, the refusal of a version 2 entry without a text `offerId` and `supplierOfferRef`, and the refusal of an
-// unknown version with the message of a missing snapshot. 2026-11-29: accepted with the owner's go for wave 75 ("keep
-// the proposals").
+// switches the writer to version 2 in a later release (conventions §9). 2026-12-22 (OBE-164, a rider of the owner's
+// answer of 2026-12-21, "Yes, widen both (Recommended)"): OBE-162 switched the writer to version 2 on 2026-12-17, the
+// paragraph of that day below. Proposed (lead), made after the owner's go for wave 74 and named in the wave's report,
+// where the owner may change it: the names `storedSnapshotOf`, `PricingSnapshotV1`, `PricingSnapshotV2` and
+// `OfferPricingSnapshotV1`, the member `supplierOfferRef` of a version 2 entry, the refusal of a version 2 entry without
+// a text `offerId` and `supplierOfferRef`, and the refusal of an unknown version with the message of a missing snapshot.
+// 2026-11-29: accepted with the owner's go for wave 75 ("keep the proposals").
 //
 // 2026-12-17 (OBE-162 step 1; the lead's ruling S12, plan key BM6-05; conventions §9): the writer switches to version 2.
 // Every new priced offer, an Amadeus one included, stores its snapshot in version 2 (`storedSnapshotOf`), each offer
@@ -77,6 +83,21 @@
 // the first deploy on, the rule binds later writers as written. A PKFare priced offer's answer is stored beside its
 // snapshot as the adapter's reader reads it (supply/adapters/pkfare/priced-offer-reader.ts).
 // 2026-12-18: accepted with the owner's go for wave 89.
+//
+// 2026-12-22 (OBE-164 step 3; multi-supplier plan §4.8 and §4.10, plan key BM6-07; the lead's rulings (b), (e) and (f) of
+// the block's note of 2026-12-22): a pricing reply may carry the texts of the fare rules its source answered with the
+// priced offer (`NeutralPricingReply.fareRuleTexts`, which only such a source's reader fills: today the PKFare reader,
+// from Penalty), and the fare rules are then those texts (`FareRulesSource.fareRuleTexts`), told by what the reply
+// carries, never by a supplier's name. The summary is unknown whatever the texts say (`refundable` and `changeable` null,
+// no penalty, `source` `unknown`: the owner's answer of 2026-12-21, "(i) Readable, terms unknown (Recommended)"), so
+// `conditions` stays what such a priced offer answered before; the set (`fareRuleSetOf`) holds no category (a text tells
+// no category's `applicable`), one fare component per text (its `key` the text's position from "1", its one note the
+// text, every other member null), `raw` empty (G7, `FareRuleSet.raw` for a Velexis source, stays open), the priced
+// offer's currency and no warning; `available` is false only when the stored answer holds no text. flights.price and
+// flights.getPricedOffer embed it when fare rules were asked, as for any source. Every answer of a reply without the
+// member is as before. Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the
+// owner may change it: the summary unknown for every text (rather than read by the wording of `notesVerdict`), the set's
+// members above, and the name `fareRuleTextSetOf`.
 import { supplyMembersOf } from "../supply/registry/supply-label";
 import { isDeepStrictEqual } from "node:util";
 import type { components } from "@velexis/api-types";
@@ -303,7 +324,10 @@ export interface OfferPricingSnapshot {
   readonly offerId: string;
   /** The offer's supplier offer reference: for an Amadeus offer its Amadeus id. */
   readonly supplierOfferRef: string;
-  /** Confirmed `grandTotal`, in the currency's minor units. */
+  /**
+   * Confirmed `grandTotal`, in the currency's minor units. 2026-12-22 (OBE-164, a rider): since OBE-192 the cost price,
+   * the confirmed `grandTotal` plus the adjustment of a Velexis price rule when one applied.
+   */
   readonly net: string;
   readonly markup: string;
   /** `net + markup`. */
@@ -1199,6 +1223,11 @@ export interface FareRulesSource {
   readonly detailedFareRules: unknown;
   readonly loadedAt: Date;
   readonly warnings: unknown;
+  /**
+   * OBE-164: the texts of the fare rules the source answered with the priced offer (`NeutralPricingReply.fareRuleTexts`),
+   * in their order; when present they alone are the fare rules (see the file header).
+   */
+  readonly fareRuleTexts?: readonly string[] | undefined;
 }
 
 const descriptionsOf = (value: unknown): FareRuleText[] =>
@@ -1329,6 +1358,16 @@ function highestPenalty(categories: readonly FareRuleCategory[]): MoneyAmount | 
  * `source` names the most authoritative source used.
  */
 export function fareRuleSummaryOf(source: FareRulesSource, currency: string): FareRuleSummary {
+  if (source.fareRuleTexts !== undefined) {
+    // OBE-164: no wording of the source's texts is read into a condition (see the file header).
+    return {
+      refundable: null,
+      changeable: null,
+      refundPenalty: null,
+      changePenalty: null,
+      source: "unknown",
+    };
+  }
   const categories = categoriesOf(source, currency);
   const notes = notesVerdict(fareComponentsOf(source.detailedFareRules));
   const used = new Set<FareRuleSummary["source"]>();
@@ -1369,8 +1408,14 @@ export function fareRuleSummaryOf(source: FareRulesSource, currency: string): Fa
   };
 }
 
-/** True when the source has any rule of the document's categories or any detailed fare note. */
+/**
+ * True when the source has any rule of the document's categories or any detailed fare note, or (OBE-164) any text of the
+ * fare rules it answered with the priced offer.
+ */
 export function hasFareRules(source: FareRulesSource): boolean {
+  if (source.fareRuleTexts !== undefined) {
+    return source.fareRuleTexts.length > 0;
+  }
   return (
     source.offers.some((offer) =>
       rulesOf(offer.fareRules).rules.some((rule) => oneOf(rule["category"], FARE_RULE_CATEGORIES)),
@@ -1384,6 +1429,9 @@ export function hasFareRules(source: FareRulesSource): boolean {
  * Penalties are in the currency of the offer's `fareRules` (no FX in the MVP).
  */
 export function fareRuleSetOf(pricedOfferId: string, currency: string, source: FareRulesSource): FareRuleSet {
+  if (source.fareRuleTexts !== undefined) {
+    return fareRuleTextSetOf(pricedOfferId, currency, source, source.fareRuleTexts);
+  }
   const categories = categoriesOf(source, currency);
   const fareComponents = fareComponentsOf(source.detailedFareRules);
   const penaltyCurrency =
@@ -1413,6 +1461,36 @@ export function fareRuleSetOf(pricedOfferId: string, currency: string, source: F
     },
     loadedAt: source.loadedAt.toISOString(),
     warnings: warningsOf(source.warnings),
+  };
+}
+
+/**
+ * OBE-164: the fare rules of a source that answered their texts with the priced offer (see the file header): the summary
+ * unknown, no category, one fare component per text, `raw` empty, in the priced offer's `currency`, with no warning.
+ */
+function fareRuleTextSetOf(
+  pricedOfferId: string,
+  currency: string,
+  source: FareRulesSource,
+  texts: readonly string[],
+): FareRuleSet {
+  return {
+    pricedOfferId,
+    currency,
+    available: texts.length > 0,
+    summary: fareRuleSummaryOf(source, currency),
+    categories: [],
+    fareComponents: texts.map((text, index): FareRuleComponent => ({
+      key: String(index + 1),
+      fareBasis: null,
+      name: null,
+      segmentId: null,
+      category: null,
+      notes: [{ descriptionType: null, text }],
+    })),
+    raw: { fareRules: [], detailedFareRules: {} },
+    loadedAt: source.loadedAt.toISOString(),
+    warnings: [],
   };
 }
 
@@ -1576,6 +1654,8 @@ export function toPricedOffer(stored: StoredPricedOffer, context: PricedOfferCon
     detailedFareRules: reply.included["detailed-fare-rules"],
     loadedAt: stored.createdAt,
     warnings: supplierWarnings,
+    // OBE-164: the texts of the fare rules a source answered with the priced offer, when its reply carries them.
+    fareRuleTexts: reply.fareRuleTexts,
   };
   const fareRulesAsked = include.includes("detailed-fare-rules") || snapshot.fareRules;
   const seats = seatDrafts(confirmed).length > 0;

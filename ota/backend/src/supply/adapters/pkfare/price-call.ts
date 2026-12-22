@@ -88,7 +88,40 @@
 // Proposed (lead), made after the owner's go for wave 89 and named in the wave's report, where the owner may change it:
 // the fee as `merchantFee` and the order amount as the rest of PKF-056's total, the debit computed apart from the price,
 // the refusal before sending and its `424`, no debit for a load, and the name `expectedDebitOf`.
-// 2026-12-19: accepted with the owner's go for wave 90.
+// 2026-12-19: accepted with the owner's go for wave 90. 2026-12-22 (OBE-164, a rider of the owner's answer of 2026-12-21,
+// "Yes, widen both (Recommended)"): the question asked of PKFare about the fee is Q53 of ota/docs/suppliers/pkfare-facts.md,
+// in the message that is not sent until the owner says so.
+//
+// 2026-12-22 (OBE-164 steps 2 to 4; multi-supplier plan §4.8, §4.10 and §4.11, plan key BM6-07; ADR-0030 items 4 and 12;
+// the lead's rulings (a) to (d) of the block's note of 2026-12-22): never sold without readable fare rules. A pricing
+// stored as a priced offer (a query with `askedAt`: flights.price, and the checkout's re-price, which a PKFare checkout
+// reaches from OBE-169 on) asks Penalty V4 (`/json/penaltyV4`, the recorded set's path; penalty.ts) for the offer right
+// after a PrecisePricing answer that confirms it and gives its debit: PKF-028 asks for Penalty within 30 minutes and only
+// suggests 10 seconds, which flights.price does not wait. Penalty goes once, never repeated, through the same client and
+// target as PrecisePricing, with the call's ids and the engine's signal, within its time-out (20 s, limits.ts); its
+// request is built from the confirmed answer's copy (penalty.ts: the answered `solutionId` and segments, `brandFare` and
+// the tags when the solution carries them, nothing of the travellers), and its own call-log row keeps the request as
+// sent and, of the answer, its code and the number of its texts, never a text. A load (no `askedAt`) asks no Penalty and
+// answers as before. The outcome then follows the table below, after the priced row above:
+//
+//   What happened                                                         Outcome      Public error
+//   (OBE-164) Penalty answers code 0 with at least one text that can be   priced       —
+//     read (penalty.ts): the copy `{ solution, penalty }` is stored
+//   (OBE-164) Penalty refused by any code but 0 (S001, P001, B002, B003,  refused      409 SOLD_OUT
+//     B023 and any other), an answer without a code or without a text
+//     that can be read; a network error, a dropped connection, any HTTP
+//     error, the client's time-out, the engine's abort; the client
+//     refused before sending for the host or the key
+// No priced offer is stored then; the call-log rows of PrecisePricing and Penalty stay, and `call` names Penalty's row
+// (none when the client refused before sending). The priced outcome's `call` stays PrecisePricing's row. A refusal that
+// the client cannot have caused (an operation or path outside its table) is a defect and is thrown, as for PrecisePricing.
+// Penalty's kept texts are answered as the priced offer's fare rules' text (the owner's answer of 2026-12-21, "(i)
+// Readable, terms unknown (Recommended)": the terms are shown as unknown, the text is kept as the fare rule's text); they
+// are the airline's rule text, not a PKFare code or error text, which still never leave the adapter.
+// Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
+// Penalty sent at once after PrecisePricing (not 10 seconds later), only for a pricing stored as a priced offer, the
+// table's rows above, `call` naming Penalty's row on its refusal, and the names `fareRulesOf`, `withoutReadableRules` and
+// `clientContextOf`.
 import { AppError, type ErrorCode } from "@velexis/errors";
 import type { Decimal } from "decimal.js";
 import type {
@@ -110,11 +143,14 @@ import {
   type PkfareRequest,
   type PkfareTarget,
 } from "./pkfare.client";
+import { PKFARE_PENALTY_PATH, penaltyRequestOf, readablePenaltyTexts, recordedPenaltyData } from "./penalty";
 import {
   confirmedPkfareOffersOf,
   readPkfarePricingReply,
   storedPricingAnswerOf,
+  withStoredPenalty,
 } from "./priced-offer-reader";
+import { priceReferenceOf } from "./price-reference";
 import { PKFARE_PRECISE_PRICING_PATH, preparePkfarePricing } from "./price-request";
 import type { PkfareTargets } from "./targets";
 
@@ -162,7 +198,15 @@ export const PKFARE_PRICE_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
 export type PkfarePriceContext = SupplyCallContext & { readonly bookingId?: string | undefined };
 
 type NotPriced = Exclude<PriceCallResult, { outcome: "priced" }>;
+type Priced = Extract<PriceCallResult, { outcome: "priced" }>;
 type JsonObject = Record<string, unknown>;
+
+/** A PrecisePricing answer that confirms the offer: its outcome without fare rules, and the solution's copy. */
+interface Confirmed {
+  readonly outcome: "confirmed";
+  readonly priced: Priced;
+  readonly stored: { readonly solution: JsonObject };
+}
 
 const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -203,6 +247,26 @@ function unreadableAnswer(call: SupplyCallRecord): NotPriced {
     outcome: "unavailable",
     error: new AppError("SUPPLIER_ERROR", { message: "The supplier's pricing answer could not be read." }),
     call,
+  };
+}
+
+/**
+ * OBE-164: the offer has no readable fare rules (Penalty failed, was late or answered what cannot be read): not sold,
+ * `refused` with `409 SOLD_OUT` in the catalogue's words, with Penalty's row when one was written (see the file header).
+ */
+function withoutReadableRules(call: SupplyCallRecord | null): NotPriced {
+  return { outcome: "refused", error: new AppError("SOLD_OUT"), call };
+}
+
+/** The client's context of a call of `context`: its ids and the engine's signal, never a body. */
+function clientContextOf(context: PkfarePriceContext) {
+  return {
+    operation: context.operation,
+    requestId: context.requestId,
+    bookingId: context.bookingId ?? null,
+    searchId: context.searchId ?? null,
+    staffId: context.staffId ?? null,
+    signal: context.signal,
   };
 }
 
@@ -304,14 +368,20 @@ function inWalletCurrency(target: PkfareTarget, offers: readonly PriceOffer[]): 
   return wallet !== null && offers.every((offer) => offer.currency === wallet);
 }
 
-/** The PKFare price call (see the file header): PrecisePricing for the offer of a price query. */
+/**
+ * The PKFare price call (see the file header): PrecisePricing for the offer of a price query, then, for a pricing stored
+ * as a priced offer, Penalty for its fare rules (OBE-164).
+ */
 export class PkfarePriceCall implements PriceCall {
   constructor(
     private readonly client: PkfareClient,
     private readonly targets: PkfareTargets,
   ) {}
 
-  /** PrecisePricing for the query's offer, its answer read by the adapter's priced-offer reader. */
+  /**
+   * PrecisePricing for the query's offer, its answer read by the adapter's priced-offer reader; with `askedAt`, Penalty
+   * after it (OBE-164).
+   */
   async send(context: PkfarePriceContext, query: PriceQuery): Promise<PriceCallResult> {
     const preparation = preparePkfarePricing(query.offers);
     if (preparation.kind === "not_combinable") {
@@ -357,14 +427,7 @@ export class PkfarePriceCall implements PriceCall {
     const started = performance.now();
     let answer: PkfareAnswer;
     try {
-      answer = await this.client.call(resolution.target, pricing, {
-        operation: context.operation,
-        requestId: context.requestId,
-        bookingId: context.bookingId ?? null,
-        searchId: context.searchId ?? null,
-        staffId: context.staffId ?? null,
-        signal: context.signal,
-      });
+      answer = await this.client.call(resolution.target, pricing, clientContextOf(context));
     } catch (error) {
       if (error instanceof PkfareRequestRefused) {
         if (error.reason === "unknown_operation" || error.reason === "bad_path") {
@@ -384,12 +447,85 @@ export class PkfarePriceCall implements PriceCall {
       }
       throw error;
     }
-    return answerOf(answer, query);
+    const read = answerOf(answer, query);
+    if (read.outcome !== "confirmed") {
+      return read;
+    }
+    // OBE-164: a pricing stored as a priced offer is never priced without readable fare rules (Penalty); a load asks none.
+    if (query.askedAt === undefined) {
+      return read.priced;
+    }
+    const rules = await this.fareRulesOf(resolution.target, context, read.stored, answer.data);
+    if (rules.outcome !== "read") {
+      return rules;
+    }
+    const response = withStoredPenalty(read.stored, rules.texts);
+    return {
+      ...read.priced,
+      pricedOffer: { ...read.priced.pricedOffer, reply: readPkfarePricingReply(response) },
+      // The answer's allow-list copy with Penalty's kept texts (priced-offer-reader.ts): no traveller, document or card.
+      response,
+    };
+  }
+
+  /**
+   * OBE-164: Penalty for the confirmed solution, right after PrecisePricing (see the file header): its kept texts, or
+   * `refused` with `409 SOLD_OUT` when it fails, is late or answers what cannot be read.
+   */
+  private async fareRulesOf(
+    target: PkfareTarget,
+    context: PkfarePriceContext,
+    stored: { readonly solution: JsonObject },
+    data: unknown,
+  ): Promise<{ readonly outcome: "read"; readonly texts: readonly string[] } | NotPriced> {
+    const reference = priceReferenceOf(stored.solution);
+    if (reference === undefined) {
+      throw new Error("a confirmed solution of the source has no price reference");
+    }
+    const request = penaltyRequestOf(reference, isRecord(data) ? data["solution"] : undefined);
+    const penalty: PkfareRequest = {
+      operation: "Penalty",
+      path: PKFARE_PENALTY_PATH,
+      body: { penalty: request.penalty },
+      // The request as sent: the confirmed offer's names, no traveller.
+      recordedRequest: request,
+      recordData: recordedPenaltyData,
+    };
+    const started = performance.now();
+    let answer: PkfareAnswer;
+    try {
+      answer = await this.client.call(target, penalty, clientContextOf(context));
+    } catch (error) {
+      if (error instanceof PkfareRequestRefused) {
+        if (error.reason === "unknown_operation" || error.reason === "bad_path") {
+          throw error;
+        }
+        return withoutReadableRules(null);
+      }
+      if (error instanceof PkfareCallError) {
+        return withoutReadableRules(
+          error.supplierRequestId === null
+            ? null
+            : {
+                supplierRequestId: error.supplierRequestId,
+                durationMs: Math.round(performance.now() - started),
+              },
+        );
+      }
+      throw error;
+    }
+    const texts = readablePenaltyTexts(answer.errorCode, answer.data);
+    return texts === undefined
+      ? withoutReadableRules({ supplierRequestId: answer.supplierRequestId, durationMs: answer.durationMs })
+      : { outcome: "read", texts };
   }
 }
 
-/** The answer of a call that came: its outcome by the table of the file header. */
-function answerOf(answer: PkfareAnswer, query: PriceQuery): PriceCallResult {
+/**
+ * The answer of a PrecisePricing call that came: its outcome by the table of the file header, or the confirmed offer
+ * with the solution's copy, for which a pricing stored as a priced offer then asks Penalty (OBE-164).
+ */
+function answerOf(answer: PkfareAnswer, query: PriceQuery): Confirmed | NotPriced {
   const call: SupplyCallRecord = {
     supplierRequestId: answer.supplierRequestId,
     durationMs: answer.durationMs,
@@ -419,12 +555,16 @@ function answerOf(answer: PkfareAnswer, query: PriceQuery): PriceCallResult {
     return unreadableAnswer(call);
   }
   return {
-    outcome: "priced",
-    pricedOffer: { offers, reply },
-    // The answer's allow-list copy (priced-offer-reader.ts): no traveller, document or card is in it.
-    response: stored,
-    call,
-    ...(supplierValidUntil === undefined ? {} : { supplierValidUntil }),
-    ...(expectedDebit === undefined ? {} : { expectedDebit }),
+    outcome: "confirmed",
+    stored,
+    priced: {
+      outcome: "priced",
+      pricedOffer: { offers, reply },
+      // The answer's allow-list copy (priced-offer-reader.ts): no traveller, document or card is in it.
+      response: stored,
+      call,
+      ...(supplierValidUntil === undefined ? {} : { supplierValidUntil }),
+      ...(expectedDebit === undefined ? {} : { expectedDebit }),
+    },
   };
 }
