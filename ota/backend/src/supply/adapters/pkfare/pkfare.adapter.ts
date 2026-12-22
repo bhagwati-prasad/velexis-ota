@@ -5,6 +5,10 @@
 // answers `unavailable` (price-call.ts); the booking actions join it with the later blocks of the plan's phase BM6.
 // 2026-12-17 (OBE-162): the price call prices with PrecisePricing (price-call.ts), and until OBE-169 a Create order whose
 // placement refuses every order with `422 offer_not_bookable` before anything is sent (create-order-call.ts).
+// 2026-12-22 (OBE-169): Create order sends PreciseBooking (create-order-call.ts, precise-booking.ts) with Velexis's
+// contact of the configuration (A35), which the adapter reads once through the global `ConfigService`
+// (`PKFARE_CONTACT_EMAIL`, `PKFARE_CONTACT_PHONE`, config.ts): the API's; the worker has neither, and no job sends an
+// order.
 // Like every file of the folder it imports no business module (X-060's rule 2): the client of OBE-159
 // (pkfare.client.ts) and the target of its calls (targets.ts), which supply.module.ts binds.
 //
@@ -46,13 +50,24 @@
 // `createOrder`, whose placement refuses every order until OBE-169 (point 3 (k) of OBE-162's note of 2026-12-17), so no
 // PKFare booking can exist before OBE-169, PKFare's PreciseBooking; PKFare stays off in every deployed environment (when
 // staff switch it on is the owner's).
+// 2026-12-22 (OBE-169): `createOrder` books with PreciseBooking, so a PKFare booking can exist where PKFare sells (today
+// the fake, in development and tests); PKFare stays off in every deployed environment, and the go-live gate of OBE-169's
+// note of 2026-12-08 holds (no real order at a supplier before OBE-173 and OBE-198). Check payable is OBE-170's: until
+// then a created PKFare order is not confirmed as payable, and its booking stays pending for the staff. Find order stays
+// `none` (the row above): until OBE-179 merges, closing the staff review of a PKFare booking whose order answer was lost
+// answers `500` for "order found" and releases the hold for "not booked", a gap the owner accepted on 2026-12-22
+// ("Accept the gap (Recommended)"; OBE-169's note of that day on dialog 4). A PKFare booking is read back through the
+// folder's snapshot reader (order-reader.ts), which src/supply/readers/ looks up under `pkfare` (the owner's word on
+// OBE-169's Files gap, wave 92), so the guest's and the staff's reads and the cancellation's read open it.
 //
 // Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
 // the class's and file's names, and each value of the table above.
 // 2026-12-17: accepted with the owner's go for wave 88.
 import { Inject, Injectable } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import type { ApiConfig } from "../../../config";
 import type { SupplierAdapter, SupplierCapabilities } from "../../interface";
-import { PkfareCreateOrderCall } from "./create-order-call";
+import { PkfareCreateOrderCall, pkfareContactOf } from "./create-order-call";
 import { PkfareClient } from "./pkfare.client";
 import { PkfarePriceCall } from "./price-call";
 import { PkfareSearchCall } from "./search-call";
@@ -90,8 +105,8 @@ export const PKFARE_CAPABILITIES: SupplierCapabilities = Object.freeze({
 });
 
 /**
- * The PKFare adapter: its declaration, its search call, its price call and, until OBE-169, a Create order that refuses
- * every order (see the file header).
+ * The PKFare adapter: its declaration, its search call, its price call and its Create order, PreciseBooking (OBE-169;
+ * see the file header).
  */
 @Injectable()
 export class PkfareAdapter implements Pick<
@@ -107,9 +122,18 @@ export class PkfareAdapter implements Pick<
   constructor(
     private readonly client: PkfareClient,
     @Inject(PKFARE_TARGETS) private readonly targets: PkfareTargets,
+    config: ConfigService<ApiConfig, true>,
   ) {
     this.search = new PkfareSearchCall(this.client, this.targets);
     this.price = new PkfarePriceCall(this.client, this.targets);
-    this.createOrder = new PkfareCreateOrderCall();
+    // Velexis's contact of every order (A35), read once; none in the worker, whose configuration has neither entry.
+    this.createOrder = new PkfareCreateOrderCall(
+      this.client,
+      this.targets,
+      pkfareContactOf(
+        config.get("PKFARE_CONTACT_EMAIL", { infer: true }),
+        config.get("PKFARE_CONTACT_PHONE", { infer: true }),
+      ),
+    );
   }
 }

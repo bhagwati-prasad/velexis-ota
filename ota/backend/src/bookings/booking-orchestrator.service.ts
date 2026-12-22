@@ -306,6 +306,30 @@
 // it from the adapter's order-failures.ts. This file imports nothing from src/supply/adapters/. And the price with
 // extras' confirmation reads the answer's extras through the priced-offer reader of the base priced offer's supplier
 // (`extrasMissingFrom` and `extraNets` take it; its block's note of 2026-12-02), as it reads the confirmed offers.
+// 2026-12-22 (OBE-169; multi-supplier plan §4.10, money rules 1 and 2, plan key BM7-03; OADR-0019 items 8 and 9;
+// OADR-0020 item 5): step 2 of a source whose price reference is used once, or that is paid from a supplier balance.
+//   - Rule 1: the placement asked before the claim (OBE-128) may ask for it (`pricesAgainBeforeOrder`, the adapter's
+//     answer, never a supplier's name): `repriceIfNeeded` then always prices again, whatever the priced offer's age,
+//     and `recordSending` consumes the re-priced offer's reference once (`PricedOffersRepository.consumePriceReference`
+//     of OBE-162) in its transaction, under the booking's lock, before anything is sent. A reference that is used,
+//     expired or without a validity is never sent: the transaction rolls back, the booking fails with the authorisation
+//     kept (as a request that never left), the error line `bookings.price_reference_not_consumed` names the booking and
+//     the priced offer, and the answer is `503 SUPPLIER_UNAVAILABLE` (`priceReferenceRefused`), so the same call may be
+//     made again and prices again.
+//   - Rule 2: for a source paid from a supplier balance (`ticketing.payment = supplier_balance`, read in step 0, the
+//     sources OBE-168's table is for), `recordSending` commits the booking's order row (kind `flight`) and its
+//     write-ahead in the same transaction, before the request leaves; a booking whose write-ahead is set never sends its
+//     order again (`504 SUPPLIER_TIMEOUT` of the pending booking, the error line `bookings.order_written_ahead`), and a
+//     restart, a replay or a second tab meets the booking of the checkout first (step 0's and the claim's
+//     `existingBookingError`). A created order's number goes to that row at once (`recordOrderRef`), before Check
+//     payable; a number that cannot be written leaves the booking pending like an order that cannot be recorded
+//     (`record_failed`, the error line `bookings.order_ref_not_recorded` with the error's name only).
+// The unknown outcome of such a source is OBE-218's (the staff's review at once, no reconciliation window, one neutral
+// alert): this task adds no alert. Until OBE-170 the PKFare adapter has no Check payable, so a created PKFare order ends
+// at `notPayable` (`504 SUPPLIER_TIMEOUT`, the booking pending with its hold, nothing captured, the alert NOT_PAYABLE).
+// Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
+// the write-ahead before the consume in the transaction, the `503` and its words, the log lines' names, the order
+// number written before Check payable, and the placement carried with the claim (`Claimed.placement`).
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -371,12 +395,14 @@ import type { ParsedOffer } from "../shopping/offers.mapper";
 import { offerReaderOf, pricedOfferReaderOf } from "../supply/readers";
 import { snapshotOf, warningsOf } from "../shopping/priced-offers.mapper";
 import { finishDraft, velexisSupplyOf, type SupplyDraft } from "../shopping/velexis-supply";
+import { PricedOffersRepository } from "../shopping/priced-offers.repository";
 import {
   PricedOffersService,
   type CheckoutPricedOffer,
   type ServicesPricing,
 } from "../shopping/priced-offers.service";
 import {
+  paidFromSupplierBalance,
   SupplyEngine,
   ticketingPolicyFrom,
   ticketingPolicyOf,
@@ -445,6 +471,7 @@ import {
   settleAirlineCardOrder,
   type AirlineCardSettlementDeps,
 } from "./reconcile.service";
+import { SupplierOrdersRepository } from "./supplier-orders.repository";
 import { recordTicketingAccepted, TICKETING_SUPPLIERS, ticketingAcceptedOf } from "./ticketing.service";
 
 export { CAPTURE_RETRY_DELAY_MS, RECONCILE_WINDOW_MS };
@@ -601,6 +628,12 @@ interface Prepared {
 interface Claimed {
   readonly booking: BookingRow;
   readonly payment: PaymentRow;
+  /**
+   * Where the source places the order, as asked before the claim (OBE-128); since OBE-169 its `pricesAgainBeforeOrder`
+   * makes step 2 price again before every order and consume the new reference (`repriceIfNeeded`, `recordSending`).
+   * Absent where the caller has none: the completion of before.
+   */
+  readonly placement?: OrderPlacement | undefined;
 }
 
 /** The travellers a re-price sends (`pricingTravelersOf`), as the pricing request takes them. */
@@ -862,6 +895,38 @@ export function offerNotBookable(): AppError {
 }
 
 /**
+ * Whether step 2 commits the booking's order row and its write-ahead before the order leaves (OBE-169, money rule 2):
+ * a source paid from a supplier balance (`ticketing.payment = supplier_balance`, the sources OBE-168's table is for), by
+ * the ticketing capability step 0 read, never by a supplier's name.
+ */
+function writesAhead(prepared: Pick<Prepared, "ticketing">): boolean {
+  return prepared.ticketing !== undefined && paidFromSupplierBalance(prepared.ticketing);
+}
+
+/**
+ * Thrown inside `recordSending`'s transaction (OBE-169, money rule 1) when the re-priced offer's reference cannot be
+ * consumed (used, expired or without a validity): the transaction rolls back and nothing is sent.
+ */
+export class PriceReferenceNotConsumed extends Error {
+  override readonly name = "PriceReferenceNotConsumed";
+
+  constructor(readonly pricedOfferId: string | undefined) {
+    super("the price reference of the order could not be consumed");
+  }
+}
+
+/**
+ * The answer to a completion whose price reference could not be consumed (OBE-169): nothing was booked or charged and
+ * the authorisation is kept, so the same call may be made again, which prices again (`503 SUPPLIER_UNAVAILABLE`, which
+ * releases the Idempotency-Key and checkout.complete lists).
+ */
+export function priceReferenceRefused(): AppError {
+  return new AppError("SUPPLIER_UNAVAILABLE", {
+    message: "The price of this offer could not be confirmed. Nothing was booked or charged; try again.",
+  });
+}
+
+/**
  * The policy a completion runs under (OBE-144): the OTA's, applied by the ticketing capability of the priced offer's
  * source when step 0 read it (supply/engine/ticketing-policy.ts), else the OTA's as it is.
  */
@@ -926,6 +991,15 @@ export class BookingOrchestrator {
    * the tests that build the orchestrator argument by argument stay as they are.
    */
   @Inject(PlatformCache) private readonly platform!: PlatformCache;
+
+  /**
+   * Step 2's money rules 1 and 2 (OBE-169): the orders of a source paid from a supplier balance (OBE-168), whose order
+   * row and write-ahead `recordSending` commits, and the single-use price reference of a priced offer (OBE-162), which
+   * it consumes. Properties, as `platform`, so the constructor and the tests that build the orchestrator argument by
+   * argument stay as they are.
+   */
+  @Inject(SupplierOrdersRepository) private readonly supplierOrders!: SupplierOrdersRepository;
+  @Inject(PricedOffersRepository) private readonly pricedOfferRows!: PricedOffersRepository;
 
   // ---- checkout.complete -------------------------------------------------------------------------------------------
 
@@ -995,7 +1069,7 @@ export class BookingOrchestrator {
       const state = await admit(prepared);
       const claim = await this.claim(tenant, prepared, state, placement);
       if (claim !== undefined) {
-        claimed = { prepared, claim, state };
+        claimed = { prepared, claim: { ...claim, placement }, state };
       }
     }
     if (claimed === undefined || placement === undefined) {
@@ -1504,6 +1578,16 @@ export class BookingOrchestrator {
       decided = await this.recordSending(prepared, claim, { repriced, issue, card: input.airline?.card });
     } catch (error) {
       // Nothing was sent: the booking fails and the authorisation is kept, as for a request that never left.
+      if (error instanceof PriceReferenceNotConsumed) {
+        // OBE-169: a price reference that is used, expired or without a validity is never sent (money rule 1).
+        this.logger.error(
+          { bookingId: booking.id, pricedOfferId: error.pricedOfferId ?? null },
+          "bookings.price_reference_not_consumed",
+        );
+        const answer = priceReferenceRefused();
+        await this.failBooking(tenant, prepared, claim, { code: answer.code, voided: false });
+        throw answer;
+      }
       await this.failBooking(tenant, prepared, claim, { code: "INTERNAL_ERROR", voided: false });
       throw error;
     }
@@ -1541,6 +1625,29 @@ export class BookingOrchestrator {
     // The neutral order, redacted by the adapter's step (OBE-127, OBE-128).
     const { order } = created;
     warnings.push(...supplierWarnings(order.warnings));
+    // OBE-169: the order number on the booking's order row of a source paid from a supplier balance, at once (Check
+    // payable and the record step come after it). An order that exists but whose number cannot be written is found
+    // again like one that cannot be recorded (OBE-043): the booking stays pending with its hold.
+    if (writesAhead(prepared)) {
+      try {
+        await this.tx.run((trx) =>
+          this.supplierOrders.recordOrderRef(
+            trx,
+            booking.id,
+            "flight",
+            order.supplierOrderRef,
+            this.clock.now(),
+          ),
+        );
+      } catch (error) {
+        // The error's name only, never its message (it may quote a value of the row).
+        this.logger.error(
+          { bookingId: booking.id, errorName: error instanceof Error ? error.name : typeof error },
+          "bookings.order_ref_not_recorded",
+        );
+        throw await this.unknownOutcome(tenant, prepared, claim, "record_failed", { repriced, issue });
+      }
+    }
 
     // Check payable (OBE-142): only `payable` goes on to the record step and the capture (see the file header).
     const payable = await this.checkPayable(tenant, booking, order);
@@ -1784,7 +1891,9 @@ export class BookingOrchestrator {
     const stale =
       priced.row.expiresAt.getTime() <= now.getTime() ||
       now.getTime() - priced.row.createdAt.getTime() > REPRICE_AFTER_MS;
-    if (!stale && !discounts) {
+    // OBE-169, money rule 1: a source whose placement asks for it is priced again before every order.
+    const always = claim.placement?.pricesAgainBeforeOrder === true;
+    if (!stale && !discounts && !always) {
       return undefined;
     }
     const travelers = discounts
@@ -2069,6 +2178,14 @@ export class BookingOrchestrator {
    * reconciliation of an adopted claim captures that total, never the first priced offer's. The checkout is moved
    * only once the order may exist (T2, or the unknown outcome): a request that is not sent leaves it on the total its
    * authorisation holds. Answers `undefined` to send, else the answer to give instead.
+   *
+   * Since OBE-169 (money rules 1 and 2 of plan §4.10), in the same transaction and under the same lock: for a source
+   * paid from a supplier balance (`writesAhead`), the booking's order row (OBE-168, kind `flight`) and its write-ahead,
+   * which only one caller sets (a booking whose write-ahead is set answers the pending booking's `504` and sends
+   * nothing again: no second order, whatever the caller); then, for a source whose placement asks for it
+   * (`pricesAgainBeforeOrder`), the re-priced offer's reference consumed once (OBE-162's step): a reference that is used,
+   * expired or without a validity throws `PriceReferenceNotConsumed`, which rolls the transaction back, so nothing is
+   * written or sent and the caller fails the booking with the authorisation kept.
    */
   private async recordSending(
     prepared: Prepared,
@@ -2097,6 +2214,33 @@ export class BookingOrchestrator {
           : booking.status === "pending"
             ? supplierTimeout(booking.id)
             : existingBookingError(booking);
+      }
+      // OBE-169, money rule 2: the order row and its write-ahead, committed before the request leaves (OBE-168's table).
+      if (writesAhead(prepared)) {
+        const order =
+          (await this.supplierOrders.orderOfBooking(trx, booking.id, "flight")) ??
+          (await this.supplierOrders.insertOrder(trx, {
+            bookingId: booking.id,
+            supplier: claim.booking.supplier,
+            supplyId: claim.booking.supplyId ?? null,
+            kind: "flight",
+            now,
+          }));
+        if (!(await this.supplierOrders.setOrderWriteAhead(trx, order.id, now))) {
+          // Its order request may have left already: never a second one.
+          this.logger.error({ bookingId: booking.id }, "bookings.order_written_ahead");
+          return supplierTimeout(booking.id);
+        }
+      }
+      // OBE-169, money rule 1: the re-priced offer's reference, used once; nothing is sent without it.
+      if (claim.placement?.pricesAgainBeforeOrder === true) {
+        const pricedOfferId = sent.repriced?.priced.row.id;
+        if (
+          pricedOfferId === undefined ||
+          !(await this.pricedOfferRows.consumePriceReference(trx, pricedOfferId, now))
+        ) {
+          throw new PriceReferenceNotConsumed(pricedOfferId);
+        }
       }
       if (sent.repriced !== undefined || booking.issueRequested !== sent.issue) {
         await this.repository.updateBooking(trx, booking.id, {

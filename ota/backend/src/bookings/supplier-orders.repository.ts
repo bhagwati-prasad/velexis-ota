@@ -22,6 +22,13 @@
 //     later inserts its case row here, in the same transaction.
 // The other columns (the order number, the hold end, the order pricing, the capture deadline, the debits and the
 // supplier's last status) get their writers with the tasks that use them (OBE-169 to OBE-175).
+// 2026-12-22 (OBE-169; plan §4.10, money rule 2, plan key BM7-03): the first writers. checkout.complete
+// (bookings/booking-orchestrator.service.ts `recordSending`) inserts the booking's flight order and sets its order
+// write-ahead (`insertOrder`, `setOrderWriteAhead`) in one transaction under the booking's lock before the order request
+// leaves, for a source paid from a supplier balance; once the source answered a created order, `recordOrderRef` writes
+// its number (`supplier_order_ref`), once. A lost answer leaves the number NULL. Proposed (lead), made after the owner's
+// go for wave 92 and named in the wave's report, where the owner may change it: the name `recordOrderRef` and its
+// write once only.
 //
 // 2026-12-01 (OBE-175): the reads of the watchdog `supply.paid_unticketed_watch` (paid-unticketed-watch.processor.ts):
 // the suppliers of the flight orders whose booking holds captured money without a ticket (`paidUnticketedSuppliers`),
@@ -237,6 +244,29 @@ export class SupplierOrdersRepository {
       .set({ order_write_ahead_at: at, updated_at: at })
       .where("id", "=", orderId)
       .where("order_write_ahead_at", "is", null)
+      .returning("id")
+      .executeTakeFirst();
+    return set !== undefined;
+  }
+
+  /**
+   * The supplier's order number of the booking's order of `kind` (OBE-169): sets `supplier_order_ref` to `ref` only
+   * where it is still NULL, in one statement. True when this caller set it; false when it was set already or the
+   * booking has no such order.
+   */
+  async recordOrderRef(
+    trx: TenantTransaction,
+    bookingId: string,
+    kind: SupplierOrderKind,
+    ref: string,
+    at: Date,
+  ): Promise<boolean> {
+    const set = await trx
+      .updateTable("booking_supplier_orders")
+      .set({ supplier_order_ref: ref, updated_at: at })
+      .where("booking_id", "=", bookingId)
+      .where("kind", "=", kind)
+      .where("supplier_order_ref", "is", null)
       .returning("id")
       .executeTakeFirst();
     return set !== undefined;

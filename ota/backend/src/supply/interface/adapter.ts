@@ -252,6 +252,17 @@
 // made after the owner's go for wave 92 and named in the wave's report, where the owner may change it: the names
 // `TravellerRules`, its members and their optionality, and the member `travellerRules` as a value, not a function.
 //
+// 2026-12-22 (OBE-169; plan §4.10, money rule 1, plan key BM7-03; OADR-0019 items 8 and 9, OADR-0020 item 5): Create
+// order's placement may ask the completion to price the offer again before every order (`pricesAgainBeforeOrder`,
+// optional): a source whose price reference is used once (OBE-162's `supplierValidUntil`) answers it, the completion
+// then always prices again, and the order consumes the new priced offer's reference once
+// (shopping/priced-offers.repository.ts `consumePriceReference`) under the booking's lock before anything is sent; a
+// reference that is used, expired or without a validity is never sent. A placement without the member, or with
+// `false`, keeps the completion of before. It is a member of the adapter's answer, not a row of the declaration
+// (capabilities.ts), so the step follows what the adapter asks, never a supplier's name (the lead's ruling (c) of the
+// block's note of 2026-12-22). Proposed (lead), made after the owner's go for wave 92 and named in the wave's report,
+// where the owner may change it: the member's name and its place on `OrderPlacement`.
+//
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that
 // only the adapter's readers open; an error's supplier issue reaches console scope only, as today (conventions §6).
@@ -754,6 +765,12 @@ export interface OrderPlacement {
   readonly connectionId: string | null;
   readonly queuingOfficeId: string | null;
   readonly ownerOfficeId: string | null;
+  /**
+   * True for a source whose price reference is used once (OBE-169, money rule 1 of plan §4.10): the completion prices
+   * the offer again before every order, and the order consumes the new priced offer's reference once, under the
+   * booking's lock, before anything is sent. Absent or false: the completion prices again only when it did before.
+   */
+  readonly pricesAgainBeforeOrder?: boolean | undefined;
 }
 
 /** Who creates an order: the interface's context and the claimed booking the order is for (OBE-128). */

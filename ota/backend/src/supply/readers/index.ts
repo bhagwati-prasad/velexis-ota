@@ -26,6 +26,10 @@
 // imports do not change. 2026-12-17 (OBE-162): the PKFare adapter's priced-offer reader (its priced-offer-reader.ts, the
 // copy of a PrecisePricing answer that a priced offer stores) joins the look-up of priced offers under `pkfare`; PKFare
 // still has no snapshot reader (PKFare bookings are OBE-169's), so that look-up refuses it as before.
+// 2026-12-22 (OBE-169, the owner's word on its Files gap, wave 92): PKFare bookings exist from OBE-169 on, so the
+// PKFare adapter's snapshot reader (its order-reader.ts) joins the look-up of booking snapshots under `pkfare`, and
+// bookings.get, console.bookings.get and the cancellation read a PKFare booking's snapshot by it instead of answering
+// `500`.
 //
 // 2026-11-29 (OBE-119): the priced-offer readers joined. A priced offer's answer (`priced_offers.response`, or a fresh
 // pricing answer for a priced offer) is read by the priced-offer reader of the priced offer's supplier
@@ -48,6 +52,7 @@ import { AMADEUS_OFFER_READER } from "../adapters/amadeus/offer-reader";
 import { AMADEUS_ORDER_SNAPSHOT_READER } from "../adapters/amadeus/order-reader";
 import { AMADEUS_PRICED_OFFER_READER } from "../adapters/amadeus/priced-offer-reader";
 import { PKFARE_OFFER_READER, PKFARE_SUPPLIER } from "../adapters/pkfare/offer-reader";
+import { PKFARE_ORDER_SNAPSHOT_READER } from "../adapters/pkfare/order-reader";
 import { PKFARE_PRICED_OFFER_READER } from "../adapters/pkfare/priced-offer-reader";
 import type {
   NeutralOffer,
@@ -74,6 +79,7 @@ const PRICED_OFFER_READERS: ReadonlyMap<string, StoredPricedOfferReader> = new M
 /** Supplier → the pure reader of its bookings' stored order snapshots. */
 const ORDER_SNAPSHOT_READERS: ReadonlyMap<string, StoredOrderReader> = new Map([
   [AMADEUS_SUPPLIER, AMADEUS_ORDER_SNAPSHOT_READER],
+  [PKFARE_SUPPLIER, PKFARE_ORDER_SNAPSHOT_READER],
 ]);
 
 /** The offer reader of `supplier`; a supplier without one is an internal error, never read with another reader. */

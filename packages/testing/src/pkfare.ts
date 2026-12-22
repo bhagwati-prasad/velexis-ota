@@ -22,6 +22,15 @@
 // the names of this module's exports, `withAddedFixtures` and its checks, and the re-exports beside those the block
 // lists (`fakeAuthentication`, `loadFixtureSet`, `FIXTURE_DIR` and the set's types).
 // 2026-12-17: accepted with the owner's go for wave 88.
+//
+// 2026-12-22 (OBE-169; the owner's answer of 2026-12-22, "Yes, OBE-169's files (Recommended)"): a running fake
+// also passes through what OBE-169's tests need of X-064's order side (tools/pkfare-stub/src/orders.ts), under the
+// fake's own names: PreciseBooking's scripts (`scriptBooking`: a recorded file by its scenario, a refusal by code, a
+// slow answer, a lost answer before or after the fake's write), `clearOrderScripts`, the order store (`orders`), its
+// counters per order and operation and of the requests that named no order (`orderCounts`), and `resetOrders`, with
+// their types re-exported. Nothing of before is removed or changes meaning (the lead's ruling (b) of OBE-169's go note
+// of 2026-12-22). Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the
+// owner may change it: which members pass through.
 import {
   createPkfareFake,
   FAKE_PARTNER_ID,
@@ -39,6 +48,12 @@ import {
   type FakeScriptKind,
   type FixtureRoute,
   type FixtureSet,
+  type FakeOrder,
+  type FakeOrderCounts,
+  type OrderOperationCounts,
+  type OrderScript,
+  type OrderScriptKind,
+  type OrderScriptOptions,
   type PkfareOperation,
   type RecordedFixture,
   type ScriptOptions,
@@ -63,6 +78,13 @@ export {
   type RecordedFixture,
   type ScriptOptions,
   type ServedOperation,
+  // X-064's order side (OBE-169).
+  type FakeOrder,
+  type FakeOrderCounts,
+  type OrderOperationCounts,
+  type OrderScript,
+  type OrderScriptKind,
+  type OrderScriptOptions,
 };
 
 /**
@@ -103,6 +125,23 @@ export interface PkfareFake {
   /** Forgets the script of `operation`, or every script. */
   clearScripts(operation?: ServedOperation): void;
   /**
+   * X-064's order side (OBE-169): the script of PreciseBooking's next requests (replacing its current one), a recorded
+   * file by its scenario, a refusal by code, a slow answer, or a lost answer before or after the fake's write
+   * (`afterWrite`); `{ times }` limits it. A script the fake cannot play throws a `TypeError` here.
+   */
+  scriptBooking(script: OrderScript, options?: OrderScriptOptions): void;
+  /** Forgets the scripts and pending status changes of one order, or of every order and PreciseBooking. */
+  clearOrderScripts(orderNum?: string): void;
+  /** The orders of the fake's store, oldest first (copies). */
+  orders(): readonly FakeOrder[];
+  /**
+   * The requests per order and operation, and those that named no order of the store (a PreciseBooking that booked
+   * none).
+   */
+  orderCounts(): FakeOrderCounts;
+  /** Empties the store: every order, its scripts and counters, and PreciseBooking's script. Numbers are not reused. */
+  resetOrders(): void;
+  /**
    * Stops listening, drops held answers and every open connection, and resolves when the port is free again.
    * Idempotent: a second call returns the same promise.
    */
@@ -132,6 +171,11 @@ export async function startPkfareFake({
     script: (operation: ServedOperation, script: FakeScript, options?: ScriptOptions) =>
       fake.script(operation, script, options),
     clearScripts: (operation?: ServedOperation) => fake.clearScripts(operation),
+    scriptBooking: (script: OrderScript, options?: OrderScriptOptions) => fake.scriptBooking(script, options),
+    clearOrderScripts: (orderNum?: string) => fake.clearOrderScripts(orderNum),
+    orders: () => fake.orders(),
+    orderCounts: () => fake.orderCounts(),
+    resetOrders: () => fake.resetOrders(),
     stop: () => (stopped ??= fake.close()),
   });
 }

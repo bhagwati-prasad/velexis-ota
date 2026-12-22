@@ -16,12 +16,12 @@
  * a shared branch would write the censor into the caller's own object.
  *
  * Known upstream limit (pino 9.14 with @pinojs/redact 0.4.0): below a key that also starts a literal path
- * (`documents`, `formOfIdentifications`, `mfa` and `oauth` at depth 1 or 2, and `req.headers` / `res.headers` when the
- * `req` and `res` serializers are replaced), the redactor copies only along that literal path. A `card`, `creditCard`
- * or `formOfPayments` object nested inside such a branch is still kept out of the line, but the censor is also written
- * into the caller's object. Realistic shapes (identity documents, forms of identification, MFA and OAuth bodies,
- * header strings) never nest card objects there, and the tests check that every realistic logged object stays
- * unchanged.
+ * (`documents`, `formOfIdentifications`, `passengers`, `mfa` and `oauth` at depth 1 or 2, `booking` at depth 2, and
+ * `req.headers` / `res.headers` when the `req` and `res` serializers are replaced), the redactor copies only along that
+ * literal path. A `card`, `creditCard` or `formOfPayments` object nested inside such a branch is still kept out of the
+ * line, but the censor is also written into the caller's object. Realistic shapes (identity documents, forms of
+ * identification, passengers, MFA and OAuth bodies, header strings) never nest card objects there, and the tests check
+ * that every realistic logged object stays unchanged.
  *
  * Identity document numbers (`documents[*].number`) and the numbers of an Amadeus flight order's forms of
  * identification (`formOfIdentifications[*].number`: passport, identity card or driving licence numbers;
@@ -55,6 +55,14 @@
  * The PKFare client logs no body; these paths are the safety net. Proposed (lead), made after the owner's go for wave 80
  * and named in the wave's report, where the owner may change it: the four keys and their two depths, the partner id
  * among them. 2026-12-03: accepted with the owner's go for wave 81.
+ *
+ * PreciseBooking's travel document numbers (OBE-169; ota/docs/suppliers/pkfare-facts.md PKF-134; the owner's answer
+ * of 2026-12-22, "Log redaction (Recommended)"): every PKFare booking request carries each passenger's document number
+ * as `cardNum` in `booking.passengers[*]`. It is censored at the depths of the identity document numbers above
+ * (`passengers[*].cardNum`, the list as the line's key, and `*.passengers[*].cardNum`, one level down, which covers
+ * the request body logged whole), and once more for the body logged as the value of a key
+ * (`*.booking.passengers[*].cardNum`). The PKFare client logs no body; these paths are the safety net. Proposed (lead),
+ * made after the owner's go for wave 92 and named in the wave's report, where the owner may change it: the three paths.
  *
  * Every path costs time on every line (about 0.1 ms per line for this list): log events, not loops.
  */
@@ -180,6 +188,7 @@ export const REDACT_PATHS: readonly string[] = Object.freeze([
   "*.creditCard.number",
   "documents[*].number",
   "formOfIdentifications[*].number",
+  "passengers[*].cardNum",
   "*.mfa.code",
   "*.mfa.state",
   "*.oauth.code",
@@ -188,17 +197,19 @@ export const REDACT_PATHS: readonly string[] = Object.freeze([
   "*.*.creditCard",
   "*.*.formOfPayments",
 
-  // Depth 4: identity document and form-of-identification numbers, card objects.
+  // Depth 4: identity document, form-of-identification and PreciseBooking document numbers, card objects.
   "*.documents[*].number",
   "*.formOfIdentifications[*].number",
+  "*.passengers[*].cardNum",
   "*.*.*.card",
   "*.*.*.creditCard",
   "*.*.*.formOfPayments",
 
-  // Depths 5 to 8: card objects.
+  // Depths 5 to 8: card objects, and PreciseBooking's document numbers of a body logged under a key (OBE-169).
   "*.*.*.*.card",
   "*.*.*.*.creditCard",
   "*.*.*.*.formOfPayments",
+  "*.booking.passengers[*].cardNum",
   "*.*.*.*.*.card",
   "*.*.*.*.*.creditCard",
   "*.*.*.*.*.formOfPayments",

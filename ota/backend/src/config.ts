@@ -257,6 +257,23 @@ export const JWT_PRIVATE_KEY_MIN_BYTES = 48;
 export const LOOPBACK_HOSTS: readonly string[] = ["127.0.0.1", "localhost", "[::1]"];
 
 /**
+ * PKFARE_CONTACT_EMAIL (OBE-169 step 4; multi-supplier plan A35): one Velexis mailbox as PreciseBooking takes it, whose
+ * page allows no special character but `@`, `_` and `-` beside the dots of the address (ota/docs/suppliers/pkfare-facts.md
+ * PKF-134; `PreciseBooking V8.md`, the contact's `email`): a dot-atom local part of letters, digits, `_` and `-`, and a
+ * domain of two or more labels, at most 254 characters. A refused value is named, never printed (@velexis/config).
+ */
+export const PKFARE_CONTACT_EMAIL_PATTERN =
+  /^(?=.{3,254}$)[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
+
+/**
+ * PKFARE_CONTACT_PHONE (OBE-169 step 4; A35): one Velexis number in the two parts PreciseBooking takes (`telCode`, the
+ * country calling code, and `mobile`), written `+<country calling code> <number>` with one space between them
+ * (`+44 7700900000`): 1 to 3 digits after the `+`, then 4 to 14 digits. The PKFare adapter reads the two parts with the
+ * same pattern (its groups 1 and 2).
+ */
+export const PKFARE_CONTACT_PHONE_PATTERN = /^\+([1-9][0-9]{0,2}) ([0-9]{4,14})$/;
+
+/**
  * An optional Amadeus base URL (`AMADEUS_BASE_URL_TEST`, `_LIVE`): the origin that every Amadeus request of that
  * environment goes to instead of the connection's (flows/amadeus-connection-and-tokens.md §2 rule 5). The client
  * secret and the access tokens travel to it, so only `https:` is accepted, or `http:` on the loopback interface (the
@@ -399,6 +416,17 @@ export const apiConfigSchema = {
   // the Amadeus overrides above; the API reads them, the worker does not.
   PKFARE_BASE_URL_TEST: amadeusBaseUrl(),
   PKFARE_BASE_URL_LIVE: amadeusBaseUrl(),
+  // Velexis's contact of every PKFare order (OBE-169 step 4; multi-supplier plan A35: every contact e-mail and phone
+  // number sent to PKFare for a Velexis source is a Velexis mailbox or number): PreciseBooking's `email` and
+  // `buyerEmail` take PKFARE_CONTACT_EMAIL, its `telCode` and `mobile`, `buyerTelCode` and `buyerMobile` the two parts of
+  // PKFARE_CONTACT_PHONE (PKFARE_CONTACT_EMAIL_PATTERN and PKFARE_CONTACT_PHONE_PATTERN above). Optional and without a
+  // default (conventions §8): empty in the deploy template until staff fill them in on the VM; without both, the PKFare
+  // adapter's Create order refuses a completion before the claim with `424 SUPPLIER_NOT_CONFIGURED`. Neither is a
+  // secret; neither reaches a log line or the call log. The API reads them, the worker does not (no job sends an
+  // order). Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may
+  // change it: the two names, the phone's form and the patterns.
+  PKFARE_CONTACT_EMAIL: env.string({ pattern: PKFARE_CONTACT_EMAIL_PATTERN, optional: true }),
+  PKFARE_CONTACT_PHONE: env.string({ pattern: PKFARE_CONTACT_PHONE_PATTERN, optional: true }),
   // The signing secrets of the Velexis account's webhook endpoints, `/webhooks/stripe/velexis/{test,live}` (OBE-039,
   // OADR-0010 point 4). Optional: an environment without its secret refuses every delivery with `400` (Stripe keeps
   // sending it, so nothing is lost once the secret is set); the live one stays empty until the M6 launch checklist.

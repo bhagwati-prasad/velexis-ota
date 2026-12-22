@@ -161,6 +161,9 @@ describe("the privileged DSNs", () => {
       // OBE-159: the optional PKFare hosts.
       "PKFARE_BASE_URL_LIVE",
       "PKFARE_BASE_URL_TEST",
+      // OBE-169: Velexis's contact of every PKFare order (A35).
+      "PKFARE_CONTACT_EMAIL",
+      "PKFARE_CONTACT_PHONE",
       // OBE-196: the platform admin's service key of the support caller.
       "PLATFORM_ADMIN_SERVICE_KEY",
       "PORT",
@@ -682,6 +685,57 @@ describe("the PKFare base URLs (OBE-159)", () => {
         ]);
         expect(error.message).not.toContain("dummy-password");
       }
+    }
+  });
+});
+
+describe("Velexis's contact of every PKFare order (OBE-169, A35)", () => {
+  /** Made-up values on reserved names: a mailbox of example.com and a number of Ofcom's drama range. */
+  const CONTACT = {
+    PKFARE_CONTACT_EMAIL: "bookings@ota.example.com",
+    PKFARE_CONTACT_PHONE: "+44 7700900123",
+  };
+
+  it("[OBE-169] are optional, without a default, and given as written; the worker reads neither", () => {
+    expect(loadApiConfig(API_ENV)).toMatchObject({
+      PKFARE_CONTACT_EMAIL: undefined,
+      PKFARE_CONTACT_PHONE: undefined,
+    });
+    expect(loadApiConfig({ ...API_ENV, ...CONTACT })).toMatchObject(CONTACT);
+    expect(loadApiConfig({ ...API_ENV, PKFARE_CONTACT_EMAIL: "", PKFARE_CONTACT_PHONE: "" })).toMatchObject({
+      PKFARE_CONTACT_EMAIL: undefined,
+      PKFARE_CONTACT_PHONE: undefined,
+    });
+    for (const [email, phone] of [
+      ["ops-desk_1.velexis@mail.ota.example.com", "+1 2025550123"],
+      ["a.b@example.net", "+358 401234"],
+    ] as const) {
+      expect(
+        loadApiConfig({ ...API_ENV, PKFARE_CONTACT_EMAIL: email, PKFARE_CONTACT_PHONE: phone }),
+      ).toMatchObject({ PKFARE_CONTACT_EMAIL: email, PKFARE_CONTACT_PHONE: phone });
+    }
+    const worker = loadWorkerConfig({ ...WORKER_ENV, ...CONTACT });
+    expect(worker).not.toHaveProperty("PKFARE_CONTACT_EMAIL");
+    expect(worker).not.toHaveProperty("PKFARE_CONTACT_PHONE");
+  });
+
+  it("[OBE-169] refuse a mailbox PreciseBooking would refuse and a number not written +<country code> <number>, never printing the value", () => {
+    for (const [name, value] of [
+      ["PKFARE_CONTACT_EMAIL", "bookings+pkfare@ota.example.com"],
+      ["PKFARE_CONTACT_EMAIL", "Velexis <bookings@ota.example.com>"],
+      ["PKFARE_CONTACT_EMAIL", "bookings@localhost"],
+      ["PKFARE_CONTACT_EMAIL", "a@b.example.com,c@d.example.com"],
+      ["PKFARE_CONTACT_PHONE", "+447700900123"],
+      ["PKFARE_CONTACT_PHONE", "44 7700900123"],
+      ["PKFARE_CONTACT_PHONE", "+44 7700 900123"],
+      ["PKFARE_CONTACT_PHONE", "+0 7700900123"],
+      ["PKFARE_CONTACT_PHONE", "+4444 7700900123"],
+      ["PKFARE_CONTACT_PHONE", "+44 123"],
+    ] as const) {
+      const error = configErrorOf(() => loadApiConfig({ ...API_ENV, ...CONTACT, [name]: value }));
+
+      expect([value, error.problems.map((problem) => problem.variable)]).toEqual([value, [name]]);
+      expect(error.message).not.toContain(value);
     }
   });
 });
@@ -1292,6 +1346,12 @@ describe("example and template files", () => {
         ]);
       }
       expect(worker).not.toHaveProperty("PKFARE_BASE_URL_TEST");
+      // OBE-169: Velexis's contact of PKFare orders on reserved names in the root file, the API's only.
+      expect([api.PKFARE_CONTACT_EMAIL, api.PKFARE_CONTACT_PHONE]).toEqual([
+        "bookings@ota.example.com",
+        "+44 7700900123",
+      ]);
+      expect(worker).not.toHaveProperty("PKFARE_CONTACT_EMAIL");
       expect(api.APP_ENV).toBe("development");
       expect(api.DATABASE_URL).toContain("velexis_ota_app");
       expect(api.PORT).toBe(4000);
@@ -1338,6 +1398,10 @@ describe("example and template files", () => {
     // OBE-159: the PKFare overrides are named and empty in the template; the account's host is used on the VM.
     expect([shared["PKFARE_BASE_URL_TEST"], shared["PKFARE_BASE_URL_LIVE"]]).toEqual(["", ""]);
     expect([api.PKFARE_BASE_URL_TEST, api.PKFARE_BASE_URL_LIVE]).toEqual([undefined, undefined]);
+    // OBE-169: Velexis's contact of PKFare orders is named and empty in the template (never CHANGE_ME, KI-004): staff
+    // fill it in on the VM; until then a PKFare completion answers 424 SUPPLIER_NOT_CONFIGURED.
+    expect([shared["PKFARE_CONTACT_EMAIL"], shared["PKFARE_CONTACT_PHONE"]]).toEqual(["", ""]);
+    expect([api.PKFARE_CONTACT_EMAIL, api.PKFARE_CONTACT_PHONE]).toEqual([undefined, undefined]);
     // Nor does the VM's storage folder (OBE-053): the template names it, the test process's folder stands in for it.
     expect(shared["STORAGE_DIR"]).toBe(DEFAULT_STORAGE_DIR);
     expect(

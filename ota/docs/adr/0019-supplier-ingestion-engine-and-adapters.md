@@ -38,7 +38,7 @@ One dated note of 2026-11-25 points here: [OADR-0001](0001-amadeus-client-design
 They would rest on proposals or open questions; nobody writes them yet.
 
 - [OADR-0001](0001-amadeus-client-design.md) point 4 and the client's folder: items 7 and 8. 2026-11-28: the folder part is OBE-111's dated note under OADR-0001 point 1; point 4 waits for OBE-216 (its step 7).
-- [OADR-0002](0002-offer-and-priced-offer-caching.md) points 2 and 4, and [OADR-0003](0003-booking-orchestration-and-supplier-timeout-recovery.md): items 8 and 9.
+- [OADR-0002](0002-offer-and-priced-offer-caching.md) point 2, and [OADR-0003](0003-booking-orchestration-and-supplier-timeout-recovery.md): items 8 and 9. 2026-12-22: point 4 is OBE-169's dated note under OADR-0002 point 4 (a source whose adapter asks for it is priced again before every order, and the order consumes the new price reference once).
 - [OADR-0005](0005-markup-and-fee-engine.md) point 2: items 12 and 13, question 1. 2026-12-19: the Velexis part of item 13 is OBE-192's dated note under OADR-0005 point 2 (Velexis's price rule turns the supplier's net price into the cost price before the markup engine); question 1, an OTA's own rule, still waits for M8.
 
 ## Consequences

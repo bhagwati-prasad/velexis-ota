@@ -104,6 +104,7 @@ import { RefundsRepository } from "../payments/refunds.repository";
 import { StripeClientFactory, stripeKeyProvider } from "../payments/stripe/stripe-client.factory";
 import { StripeGateway } from "../payments/stripe/stripe.gateway";
 import { PricingModule } from "../pricing/pricing.module";
+import { PricedOffersRepository } from "../shopping/priced-offers.repository";
 import { ShoppingModule } from "../shopping/shopping.module";
 import { TenancyModule } from "../tenancy/tenancy.module";
 import { BookingChangesRepository, BookingChangesService } from "./booking-changes.service";
@@ -173,6 +174,7 @@ import { TicketingRepository, TicketingService } from "./ticketing.service";
     BookingsRepository,
     // The orders of a source paid from a supplier balance (OBE-168).
     SupplierOrdersRepository,
+    PricedOffersRepository, // checkout.complete consumes a single-use price reference (OBE-162, OBE-169).
     OrderRecorder,
     bookingsKeyProvider,
     BookingTravelerDocuments,
