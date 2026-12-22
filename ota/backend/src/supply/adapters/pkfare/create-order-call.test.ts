@@ -4,9 +4,12 @@
 // outcome of the code table from the recorded answers (precise-booking/success.json and fare-unavailable.json) or a
 // refusal scripted by its code (named so); every failure of the client before and after the request left; and that
 // `send` never throws. No outside host: nothing leaves the process.
+// 2026-12-22 (OBE-188 step 4): no error of the code table carries `error.supplier`, so no answer of either scope holds
+// one. A PKFare source is Velexis's in this milestone (an OTA's own PKFare account moves to M8, ADR-0030 item 30), and
+// OBE-151's rule attaches the issue for a call on the OTA's own source only.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AppError } from "@velexis/errors";
+import { AppError, isAppError, toErrorEnvelope } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
 import { fakeCallContext } from "../../../../test/supply/fake-adapter";
 import { APP_DIR } from "../../../config";
@@ -344,6 +347,88 @@ describe("PreciseBooking's outcomes (OBE-169 step 5)", () => {
       });
       // The client's own refusals (4 to 8) were asked of it and sent nothing; the others never reach it.
       expect(client.call, String(index)).toHaveBeenCalledTimes(index >= 4 && index <= 8 ? 1 : 0);
+    }
+  });
+});
+
+describe("no error.supplier for a Velexis source (OBE-188 step 3; OBE-151's rule)", () => {
+  it("[OBE-188 AC3] answers every outcome of the code table, and the placement's refusal, with no supplier issue in either scope", async () => {
+    const fareUnavailable = recordedBody("precise-booking", "fare-unavailable");
+    const replies: Array<PkfareAnswer | Error> = [
+      // rejected: the recorded B011 and the refusals scripted by their codes.
+      answered(fareUnavailable.errorCode, fareUnavailable.data),
+      answered("B005"),
+      answered("B017"),
+      answered("B029"),
+      // unknown: the table's rows, an unknown code, no code, and a success without a readable order.
+      answered("B012"),
+      answered("B028"),
+      answered("B006"),
+      answered("ZZ99"),
+      answered(null),
+      answered("0", { ...recordedBody("precise-booking", "success").data, orderNum: undefined }),
+      // unknown: every failure after the request left, and any other error of the call.
+      new PkfareCallError("timeout", "PreciseBooking", null, "sreq_9"),
+      new PkfareCallError("network", "PreciseBooking", null, "sreq_9"),
+      new PkfareCallError("http", "PreciseBooking", 503, "sreq_9"),
+      new PkfareCallError("http", "PreciseBooking", 500, "sreq_9"),
+      new PkfareCallError("unreadable", "PreciseBooking", 200, "sreq_9"),
+      new Error("socket hang up"),
+      // not_sent: the client's refusals before sending.
+      new PkfareRequestRefused("bad_host"),
+      new PkfareRequestRefused("bad_path"),
+    ];
+    const errors: AppError[] = [];
+    const outcomes = new Set<string>();
+    for (const reply of replies) {
+      const answer = await harness(reply).call.send(CONTEXT, query());
+      outcomes.add(answer.outcome);
+      if (answer.outcome !== "created") {
+        errors.push(answer.error);
+      }
+    }
+    // not_sent before the client: no contact, no target, a platform that cannot be read, a request that cannot be built.
+    for (const { call } of [
+      harness(recordedBooking(), { ok: true, target: TARGET }, null),
+      harness(recordedBooking(), { ok: false, reason: "no_connection" }),
+      harness(recordedBooking(), new AppError("SERVICE_UNAVAILABLE")),
+    ]) {
+      const answer = await call.send(CONTEXT, query());
+      outcomes.add(answer.outcome);
+      if (answer.outcome !== "created") {
+        errors.push(answer.error);
+      }
+      // The placement's refusal before the claim.
+      const refused: unknown = await call.placement(fakeCallContext()).catch((error: unknown) => error);
+      if (isAppError(refused)) {
+        errors.push(refused);
+      }
+    }
+    const unbuildable = await harness().call.send(CONTEXT, query({ offers: [] }));
+    if (unbuildable.outcome !== "created") {
+      errors.push(unbuildable.error);
+    }
+    // Not vacuous: every outcome but created, and the codes of the table, were answered.
+    expect([...outcomes].sort()).toEqual(["not_sent", "rejected", "unknown"]);
+    expect(new Set(errors.map((error) => error.code))).toEqual(
+      new Set([
+        "SOLD_OUT",
+        "SUPPLIER_ERROR",
+        "PRICE_CHANGED",
+        "SUPPLIER_TIMEOUT",
+        "SUPPLIER_UNAVAILABLE",
+        "SUPPLIER_NOT_CONFIGURED",
+        "SERVICE_UNAVAILABLE",
+        "INTERNAL_ERROR",
+      ]),
+    );
+    expect(errors).toHaveLength(replies.length + 3 + 3 + 1);
+    for (const error of errors) {
+      expect(error.supplier, error.code).toBeUndefined();
+      for (const exposeSupplier of [true, false]) {
+        const { body } = toErrorEnvelope(error, "req-obe-one-eight-eight", { exposeSupplier });
+        expect(body.error, `${error.code} ${String(exposeSupplier)}`).not.toHaveProperty("supplier");
+      }
     }
   });
 });

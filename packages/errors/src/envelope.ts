@@ -29,6 +29,8 @@ export interface ErrorEnvelopeOptions {
    * error, is part of the body. Customer scope never sees it (conventions §6).
    * 2026-12-03 (wave-80 records, OBE-151): the OTA backend attaches the issue to an error only for an OTA's own
    * source, so console scope sees it for an OTA's own source only.
+   * 2026-12-22 (OBE-188): the issue of any supplier of an OTA's own account (`provider` is open), the raw Amadeus
+   * error today.
    */
   readonly exposeSupplier: boolean;
 }
@@ -56,9 +58,18 @@ function copyFieldErrors(items: readonly FieldError[]): FieldError[] {
 /**
  * A copy of the fields the `SupplierIssue` schema defines, with their schema types: `status` and `code` are
  * integers there, so `NaN` (which JSON writes as `null`) or a fraction is dropped rather than sent.
+ * 2026-12-22 (OBE-188): `provider` is copied as given (an open string since OBE-188, `amadeus` for every issue the
+ * OTA backend attaches today) and `providerCode` when it is a string. `provider` is required, so an issue whose
+ * `provider` is not a string gives `undefined` and the envelope has no `supplier`, rather than one the schema refuses.
  */
-function copySupplierIssue(issue: SupplierIssue): SupplierIssue {
-  const copy: SupplierIssue = { provider: "amadeus" };
+function copySupplierIssue(issue: SupplierIssue): SupplierIssue | undefined {
+  if (typeof issue.provider !== "string") {
+    return undefined;
+  }
+  const copy: SupplierIssue = { provider: issue.provider };
+  if (typeof issue.providerCode === "string") {
+    copy.providerCode = issue.providerCode;
+  }
   if (typeof issue.status === "number" && Number.isInteger(issue.status)) {
     copy.status = issue.status;
   }
@@ -88,7 +99,8 @@ function copySupplierIssue(issue: SupplierIssue): SupplierIssue {
  * The envelope of a thrown value:
  *
  * - an AppError gives its catalogue status and `{ code, message, status, requestId }`, plus `details` when it has
- *   them, `fieldErrors` only for a code of FIELD_ERROR_CODES, and `supplier` only when `exposeSupplier` is true;
+ *   them, `fieldErrors` only for a code of FIELD_ERROR_CODES, and `supplier` only when `exposeSupplier` is true and
+ *   the issue names its `provider` as a string;
  * - anything else (a TypeError, a string, an object that looks like an error) gives `500 INTERNAL_ERROR` with the
  *   catalogue's generic message and nothing from the thrown value;
  * - the body never holds a stack trace or a `cause`.
@@ -112,8 +124,10 @@ export function toErrorEnvelope(
   if (Array.isArray(err.fieldErrors) && isFieldErrorCode(err.code)) {
     error.fieldErrors = copyFieldErrors(err.fieldErrors);
   }
-  if (options.exposeSupplier && isObject(err.supplier)) {
-    error.supplier = copySupplierIssue(err.supplier);
+  const supplier =
+    options.exposeSupplier && isObject(err.supplier) ? copySupplierIssue(err.supplier) : undefined;
+  if (supplier !== undefined) {
+    error.supplier = supplier;
   }
   return { status, body: { error } };
 }

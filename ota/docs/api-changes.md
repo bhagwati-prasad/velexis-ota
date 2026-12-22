@@ -312,3 +312,16 @@ The words of this section are Proposed (lead), made after the owner's go for wav
 - SDK: [`extensions.md`](../sdk/docs/extensions.md) §4 and the change log's section `1.1.0 (unreleased)`; methods unchanged, a minor version (Annex A rule 4.1 for the additions, rule 4.2 for the changed meaning of today's lists).
 
 The member names `bagType`, `offerId`, `descriptions`, `netPrice`, `maxQuantity` and `requiresSeatNumber`, the order of `extras`, and the same id in both lists are Proposed (lead), made after the owner's go for wave 84 and named in the wave's report, where the owner may change them. 2026-12-13: accepted with the owner's go for wave 85.
+
+## 12. (M7) An open `SupplierIssue.provider` and the text member `providerCode` (OBE-188)
+
+**Why.** An OTA may sell from accounts of its own at other suppliers than Amadeus ([ADR-0030](../../docs/mvp/adr/0030-suppliers-supply-sources-and-ingestion-engine.md) item 3), and another supplier's error codes need not be integers. The error envelope's `error.supplier` then names that supplier, for an OTA's own source only (items 6 and 18; the multi-supplier plan §4.7 and §4.8, plan key OS-22). An OTA's own PKFare account moves to M8 (item 30), so in this milestone only an OTA's own Amadeus source attaches an issue. Built in wave 92.
+
+- `SupplierIssue.provider` (required string): loses its closed list of one value (`amadeus`). It names the supplier of the OTA's own account whose error this is, `amadeus` today, and new values may appear in a later release; a client treats a value it does not know as opaque (**Enumerations** in the document's `info.description`).
+- `SupplierIssue.providerCode` (optional string, response only): the supplier's own code of the error as text, for a supplier whose codes are not integers. `code` (an integer, Amadeus's canned-message code), the other members and the schema's own description are unchanged.
+- Unchanged: OBE-151's rule (§10, the row "Neutral error texts"). `error.supplier` is attached for a call on an OTA's own source only and shown in console scope only, so no customer answer holds it and no answer for a source Velexis supplies holds it in either scope; the PKFare adapter attaches none. An Amadeus error answers as before.
+- `@velexis/errors`: `toErrorEnvelope` copies `provider` as given and `providerCode` when it is a string, and leaves `error.supplier` out when `provider` is not a string.
+- Tables: none changed (no migration). Errors: none added. Operations: none changed.
+- SDK: [`extensions.md`](../sdk/docs/extensions.md) §4; the types follow the generated ones and the methods do not change, a minor version (Annex A rule 4.1: "A new response property or a new value of a response enumeration, also one that opens a closed enumeration such as `SupplierIssue.provider`, is a minor SDK version, since the contract test does not reject it"). The change log's line in `1.1.0 (unreleased)` is the lead's records step.
+
+The words of this section are Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change them.

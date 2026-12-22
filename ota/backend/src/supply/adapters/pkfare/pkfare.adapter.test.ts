@@ -14,7 +14,10 @@
 // placement answers `424 SUPPLIER_NOT_CONFIGURED` without Velexis's contact of the configuration (A35) or without a
 // target, and otherwise no connection or office with the offer priced again before the order, nothing sent either way;
 // the adapter reads the contact through the configuration it is given.
-import { AppError } from "@velexis/errors";
+// 2026-12-22 (OBE-188 step 4): no error of the adapter's members carries `error.supplier`, so no answer of either scope
+// holds one: a PKFare source is Velexis's in this milestone (ADR-0030 item 30) and OBE-151's rule attaches the issue for
+// a call on the OTA's own source only. create-order-call.test.ts proves the same for every row of OBE-169's code table.
+import { AppError, toErrorEnvelope } from "@velexis/errors";
 import type { PinoLogger } from "nestjs-pino";
 import { describe, expect, it, vi } from "vitest";
 import { fakeCallContext } from "../../../../test/supply/fake-adapter";
@@ -26,7 +29,7 @@ import type { SupplySource } from "../../registry/supply-registry";
 import { PKFARE_ORDER_PLACEMENT, PkfareCreateOrderCall } from "./create-order-call";
 import { DEFAULT_PKFARE_LIMITS } from "./limits";
 import { PKFARE_CAPABILITIES, PKFARE_SUPPLIER, PkfareAdapter } from "./pkfare.adapter";
-import type { PkfareClient } from "./pkfare.client";
+import { PkfareCallError, type PkfareClient } from "./pkfare.client";
 import { PkfarePriceCall } from "./price-call";
 import { PkfareSearchCall } from "./search-call";
 import type { PkfareTargets } from "./targets";
@@ -300,5 +303,91 @@ describe("the engine and the PKFare declaration [OBE-160]", () => {
         { source: SOURCE, preparation: { kind: "prepared", request: { search: { solutions: 150 } } } },
       ],
     });
+  });
+});
+
+describe("no error.supplier for a Velexis PKFare source (OBE-188 step 3; OBE-151's rule)", () => {
+  it("[OBE-188 AC3] answers the adapter's refusals of a search, a price and an order with no supplier issue in either scope", async () => {
+    const noTarget = () => Promise.resolve({ ok: false as const, reason: "no_connection" });
+    const errors: AppError[] = [];
+
+    // The search call: no PKFare source that sells (424), and a call that timed out after it left (504).
+    const search = adapter({}, noTarget).adapter.search;
+    const prepared = search.prepare(query("USD"));
+    expect(prepared.kind).toBe("prepared");
+    const request = prepared.kind === "prepared" ? prepared.request : undefined;
+    if (request === undefined) {
+      throw new Error("the search was not prepared");
+    }
+    const searched = await search.send(fakeCallContext(), request);
+    expect(searched).toMatchObject({ outcome: "failed", error: { code: "SUPPLIER_NOT_CONFIGURED" } });
+    const timedOut = adapter({}, () => Promise.resolve({ ok: true as const, target: TARGET }));
+    timedOut.client.call.mockRejectedValue(new PkfareCallError("timeout", "Shopping", null, "sreq_9"));
+    const late = await timedOut.adapter.search.send(fakeCallContext(), request);
+    expect(late).toMatchObject({ outcome: "timed_out", error: { code: "SUPPLIER_TIMEOUT" } });
+    for (const answer of [searched, late]) {
+      if (answer.outcome === "failed" || answer.outcome === "timed_out") {
+        errors.push(answer.error);
+      }
+    }
+
+    // The price call: two offers refused before sending (422).
+    const priced = await adapter().adapter.price.send(fakeCallContext({ operation: "flights.price" }), {
+      offers: [
+        { id: "off_1", supplierOfferRef: "{}", payload: {}, travelerIds: ["1"], currency: "USD" },
+        { id: "off_2", supplierOfferRef: "{}", payload: {}, travelerIds: ["1"], currency: "USD" },
+      ],
+      body: {},
+      include: [],
+      forceClass: false,
+    });
+    expect(priced).toMatchObject({ outcome: "refused", error: { code: "OFFER_COMBINATION_INVALID" } });
+    if (priced.outcome !== "priced") {
+      errors.push(priced.error);
+    }
+
+    // The Create order: the placement refused without Velexis's contact or without a target (424), and send not_sent
+    // (424 without the contact; with it, an order of no offer cannot be built, a defect of this process: 500).
+    for (const { adapter: pkfare } of [adapter({}, noTarget), adapter(CONTACT, noTarget)]) {
+      await pkfare.createOrder.placement(fakeCallContext()).catch((error: unknown) => {
+        if (error instanceof AppError) {
+          errors.push(error);
+        }
+      });
+      const sent = await pkfare.createOrder.send(
+        { ...fakeCallContext({ operation: "checkout.complete" }), bookingId: "bkg_1" },
+        {
+          offers: [],
+          travelers: [],
+          contacts: [],
+          remarks: [],
+          reference: "VXK7M2Q9",
+          queue: null,
+          queuingOfficeId: null,
+          ownerOfficeId: null,
+          issue: false,
+        },
+      );
+      if (sent.outcome !== "created") {
+        errors.push(sent.error);
+      }
+    }
+
+    expect(errors.map((error) => error.code)).toEqual([
+      "SUPPLIER_NOT_CONFIGURED",
+      "SUPPLIER_TIMEOUT",
+      "OFFER_COMBINATION_INVALID",
+      "SUPPLIER_NOT_CONFIGURED",
+      "SUPPLIER_NOT_CONFIGURED",
+      "SUPPLIER_NOT_CONFIGURED",
+      "INTERNAL_ERROR",
+    ]);
+    for (const error of errors) {
+      expect(error.supplier, error.code).toBeUndefined();
+      for (const exposeSupplier of [true, false]) {
+        const { body } = toErrorEnvelope(error, "req-obe-one-eight-eight", { exposeSupplier });
+        expect(body.error, `${error.code} ${String(exposeSupplier)}`).not.toHaveProperty("supplier");
+      }
+    }
   });
 });

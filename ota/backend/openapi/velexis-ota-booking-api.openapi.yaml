@@ -27012,8 +27012,14 @@ components:
       properties:
         provider:
           type: string
-          enum:
-            - amadeus
+          description: >-
+            Names the supplier of the OTA's own account whose error this is: `amadeus` today. New values may appear in
+            a later release, so a client treats a value it does not know as opaque (see Enumerations).
+        providerCode:
+          type: string
+          description: >-
+            The supplier's own code of the error, as text, for a supplier whose codes are not integers. Amadeus's codes
+            are integers and come in `code`.
         status:
           type: integer
         code:

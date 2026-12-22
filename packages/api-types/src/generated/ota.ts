@@ -3474,8 +3474,10 @@ export interface components {
         };
         /** @description The underlying Amadeus error (console scope, or when safe to expose), for an OTA's own supply source only: an answer for a source Velexis supplies never carries it (OBE-151, ADR-0030 item 18). */
         SupplierIssue: {
-            /** @enum {string} */
-            provider: "amadeus";
+            /** @description Names the supplier of the OTA's own account whose error this is: `amadeus` today. New values may appear in a later release, so a client treats a value it does not know as opaque (see Enumerations). */
+            provider: string;
+            /** @description The supplier's own code of the error, as text, for a supplier whose codes are not integers. Amadeus's codes are integers and come in `code`. */
+            providerCode?: string;
             status?: number;
             /** @description Amadeus canned-message code (e.g. 4926, 32171, 2552). */
             code?: number;
