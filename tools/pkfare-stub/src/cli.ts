@@ -18,8 +18,8 @@
 import { resolve } from "node:path";
 import { defineConfig, env, loadDevEnvFiles, type EnvSource } from "@velexis/config";
 import { createPkfareFake, FAKE_HOST, type FakeRequest, type PkfareFake } from "./fake";
-import { SERVED_OPERATIONS } from "./fixture-set";
-import { RECORD_COMMAND, runRecordCli } from "./record";
+import { ORDER_OPERATIONS, SERVED_OPERATIONS } from "./fixture-set";
+import { RECORD_COMMAND, runRecordCli, type PkfareOperation } from "./record";
 
 /** The port of `pnpm stub:pkfare`: the one `PKFARE_BASE_URL_TEST` names in the `.env.example` files (OBE-159). */
 export const DEFAULT_PKFARE_STUB_PORT = 4950;
@@ -80,13 +80,19 @@ export async function startFakeCli(
     port,
     onResponse: (request) => stdout.write(formatRequestLine(request)),
   });
-  const served = SERVED_OPERATIONS.flatMap((operation) => {
-    const path = fake.fixtures.fixturesOf(operation)[0]?.path;
-    return path === undefined ? [] : [`${operation} ${path}`];
-  });
+  const pathsOf = (operations: readonly PkfareOperation[]): string =>
+    operations
+      .flatMap((operation) => {
+        const path = fake.fixtures.fixturesOf(operation)[0]?.path;
+        return path === undefined ? [] : [`${operation} ${path}`];
+      })
+      .join(", ");
+  const orders = pathsOf(ORDER_OPERATIONS);
   stdout.write(
     `pkfare-stub: listening on ${fake.url} (${fake.fixtures.fixtures.length} recorded files; serves ` +
-      `${served.join(", ")}; signed with the fake's partner id and key only)\n`,
+      `${pathsOf(SERVED_OPERATIONS)}` +
+      (orders === "" ? "" : `; orders ${orders}`) +
+      `; signed with the fake's partner id and key only)\n`,
   );
   return fake;
 }

@@ -1,18 +1,23 @@
 // fake.ts: the PKFare fake (X-058; plan §4.15, plan key G1-05 with BM6-02; ADR-0015, ADR-0030 item 10): a plain Node
 // `http` server on the loopback only that answers PKFare's search, pricing, fare rules and extras pricing from the
-// fixtures the recorder wrote (X-056, X-057), for OBE-159's client and the tasks after it. It never invents a PKFare
-// answer: what no recorded file holds and no test scripted is answered with the fake's own error, which carries no
-// PKFare `errorCode`.
+// fixtures the recorder wrote (X-056, X-057), for OBE-159's client and the tasks after it, and, since X-064 (plan key
+// BM7-02 without its wallet part, X-076's), PKFare's five order operations from an order store (src/orders.ts). It
+// never invents a PKFare answer: what no recorded file holds and no test scripted is answered with the fake's own
+// error, which carries no PKFare `errorCode`.
 //
 // Every request goes through the same steps:
 //   1. the route: the path must be one that a file of the set recorded (`fixture.path`, src/fixture-set.ts); any other
 //      path, another version's included, gets the fake's 404 `unknown-path`, and a recorded path of an operation the
-//      fake does not serve (the order operations, X-064's) its 501 `not-served`, each naming the path or operation;
+//      fake does not serve (WalletBalance, X-076's; ModifyOrderStatus, the sandbox's only, PKF-104) its 501
+//      `not-served`, each naming the path or operation;
 //   2. POST only (405), a body of at most MAX_BODY_BYTES (413) that is a JSON object (400);
 //   3. the legacy signature with the fake's own synthetic partner id and key (src/sign-check.ts; PKF-004): a missing
 //      or wrong one gets the fake's 401 `signature-refused`, never PKFare's B003, which no fact gives for this case;
-//   4. the operation's script, if a test set one (`script()`): a recorded file by its scenario, a refusal by code, a
-//      slow answer, a time-out or a dropped connection;
+//   4. an order operation (ORDER_OPERATIONS: PreciseBooking, OrderPricing, Ticketing, OrderDetail, CancelOrder) goes
+//      to the order side (src/orders.ts): its own scripts, per order, and the recorded answer of the order's state,
+//      filled with the order's values. For the four operations of X-058, the operation's script, if a test set one
+//      (`script()`): a recorded file by its scenario, a refusal by code, a slow answer, a time-out or a dropped
+//      connection;
 //   5. otherwise the operation's default file (the file of the manifest entry of the operation's name; AncillaryPricing,
 //      whose entry is missing, answers its one file, the recorded refusal B069), with the status and body as recorded;
 //      an operation without one gets the fake's 501 `no-fixture`, naming it.
@@ -26,18 +31,32 @@
 // sign. Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may
 // change it: the fake's error envelope and statuses, the script kinds and their names, the default time-out hold, the
 // synthetic partner id and key, and the names of this file's exports.
-// 2026-12-16: accepted with the owner's go for wave 87.
+// 2026-12-16: accepted with the owner's go for wave 87. X-064's additions (the order side's names on the fake, its
+// options and its two errors `no-order-number` and `unknown-order`) are Proposed (lead), made after the owner's go for
+// wave 92 and named in the wave's report, where the owner may change them.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { SYSTEM_CLOCK, type FakeClock } from "./clock";
 import {
+  isOrderOperation,
   isServedOperation,
   loadFixtureSet,
+  ORDER_OPERATIONS,
   SERVED_OPERATIONS,
   type FixtureSet,
   type RecordedFixture,
   type ServedOperation,
 } from "./fixture-set";
+import {
+  createOrderSide,
+  type FakeOrder,
+  type FakeOrderCounts,
+  type OrderPlan,
+  type OrderScript,
+  type OrderScriptOptions,
+  type OrderStatusChange,
+  type PerOrderOperation,
+} from "./orders";
 import type { PkfareOperation } from "./record";
 import { hasFakeSignature } from "./sign-check";
 
@@ -66,6 +85,10 @@ export const FAKE_ERRORS = Object.freeze({
   signatureRefused: { status: 401, code: "signature-refused" },
   noFixture: { status: 501, code: "no-fixture" },
   internalError: { status: 500, code: "internal-error" },
+  /** An order operation's request without its order number (X-064). */
+  noOrderNumber: { status: 400, code: "no-order-number" },
+  /** An order operation's request whose order number names no order of the fake's store (X-064). */
+  unknownOrder: { status: 404, code: "unknown-order" },
 } as const);
 export type FakeErrorCode = (typeof FAKE_ERRORS)[keyof typeof FAKE_ERRORS]["code"];
 
@@ -131,6 +154,8 @@ export interface PkfareFakeOptions {
   readonly fixtures?: FixtureSet | undefined;
   /** Called once per request when it ended (the CLI prints a line). */
   readonly onResponse?: ((request: FakeRequest) => void) | undefined;
+  /** The hold of a new order, from its creation (X-064; default DEFAULT_ORDER_HOLD_MS, two hours, PKF-131). */
+  readonly orderHoldMs?: number | undefined;
 }
 
 export interface PkfareFake {
@@ -149,6 +174,29 @@ export interface PkfareFake {
   clearRequests(): void;
   /** Stops listening, drops held answers and open connections, and resolves when the port is free. */
   close(): Promise<void>;
+  // The order side (X-064; src/orders.ts).
+  /** Sets the script of PreciseBooking's next requests (replacing its current one); no order exists before. */
+  scriptBooking(script: OrderScript, options?: OrderScriptOptions): void;
+  /** Sets the script of `operation` for the order `orderNum` (replacing its current one). */
+  scriptOrder(
+    orderNum: string,
+    operation: PerOrderOperation,
+    script: OrderScript,
+    options?: OrderScriptOptions,
+  ): void;
+  /** A status change of the order: at once, at a clock time, or after a number of OrderDetail reads. */
+  changeOrderStatus(orderNum: string, change: OrderStatusChange): void;
+  /** The end of the order's hold, which its `lastTktTime` shows; the fake does nothing by itself once it passes. */
+  setOrderHoldEnd(orderNum: string, at: Date): void;
+  /** Forgets the scripts and pending status changes of one order, or of every order and PreciseBooking. */
+  clearOrderScripts(orderNum?: string): void;
+  /** The orders, oldest first (copies). */
+  orders(): readonly FakeOrder[];
+  order(orderNum: string): FakeOrder | undefined;
+  /** The requests per order and operation, and those that named no order of the store. */
+  orderCounts(): FakeOrderCounts;
+  /** Empties the store: every order, its scripts and counters, and PreciseBooking's script. Numbers are not reused. */
+  resetOrders(): void;
 }
 
 /** A PKFare error code a script may name: letters and digits, never `0` (PKFare's success). */
@@ -179,6 +227,34 @@ type Plan =
 interface ActiveScript {
   readonly script: FakeScript;
   remaining: number | undefined;
+}
+
+/** Why a recorded operation is not served, for the message of its 501 `not-served`. */
+const NOT_SERVED_BECAUSE: Readonly<Partial<Record<PkfareOperation, string>>> = {
+  WalletBalance: "WalletBalance and the wallet are X-076's (the recorded answer is B207 only, PKF-059)",
+  ModifyOrderStatus:
+    "ModifyOrderStatus works in PKFare's sandbox only (PKF-104); a test changes an order's status with changeOrderStatus (X-064)",
+};
+
+/** The fake's plan for an order operation's request, from the order side's (src/orders.ts). */
+function orderPlan(planned: OrderPlan): Plan {
+  switch (planned.kind) {
+    case "respond":
+      return {
+        kind: "respond",
+        response: { status: planned.status, body: planned.body },
+        delayMs: planned.delayMs,
+        outcome: planned.outcome,
+        scenario: planned.scenario,
+        errorCode: planned.errorCode,
+      };
+    case "fake-error":
+      return { ...fakeError(FAKE_ERRORS[planned.error], planned.message), delayMs: planned.delayMs };
+    case "hold":
+      return { kind: "hold", holdMs: planned.holdMs ?? TIMEOUT_HOLD_MS };
+    case "drop":
+      return { kind: "drop" };
+  }
 }
 
 const maskDigits = (text: string): string =>
@@ -253,12 +329,13 @@ export async function createPkfareFake(options: PkfareFakeOptions): Promise<Pkfa
   const clock = options.clock ?? SYSTEM_CLOCK;
   const fixtures = options.fixtures ?? loadFixtureSet(options.fixtureDir);
   const scripts = new Map<ServedOperation, ActiveScript>();
+  const orderSide = createOrderSide({ fixtures, clock, holdMs: options.orderHoldMs });
   const recorded: MutableRequest[] = [];
   /** Cancels of the held answers and holds. */
   const held = new Set<() => void>();
 
   const servedPaths = (): string => {
-    const served = SERVED_OPERATIONS.flatMap((operation) => {
+    const served = [...SERVED_OPERATIONS, ...ORDER_OPERATIONS].flatMap((operation) => {
       const path = fixtures.fixturesOf(operation)[0]?.path;
       return path === undefined ? [] : [`${operation} at ${path}`];
     });
@@ -409,11 +486,12 @@ export async function createPkfareFake(options: PkfareFakeOptions): Promise<Pkfa
     }
     const operation = route.operation;
     record.operation = operation;
-    if (!isServedOperation(operation)) {
+    if (!isServedOperation(operation) && !isOrderOperation(operation)) {
       return fakeError(
         FAKE_ERRORS.notServed,
         `${operation} (${route.path}) is recorded but not served: the fake answers ` +
-          `${SERVED_OPERATIONS.join(", ")} (X-058); the order operations are X-064's`,
+          `${SERVED_OPERATIONS.join(", ")} (X-058) and ${ORDER_OPERATIONS.join(", ")} (X-064)` +
+          (NOT_SERVED_BECAUSE[operation] === undefined ? "" : `; ${NOT_SERVED_BECAUSE[operation]}`),
       );
     }
     if (req.method !== "POST") {
@@ -437,6 +515,9 @@ export async function createPkfareFake(options: PkfareFakeOptions): Promise<Pkfa
         "the legacy sign is missing or does not match the fake's synthetic partner id and key " +
           "(FAKE_PARTNER_ID, FAKE_PARTNER_KEY of @velexis/pkfare-stub; PKF-004)",
       );
+    }
+    if (isOrderOperation(operation)) {
+      return orderPlan(orderSide.plan(operation, parsed as Record<string, unknown>));
     }
     const scripted = takeScript(operation);
     return scripted === undefined ? defaultPlan(operation, 0) : scriptedPlan(operation, scripted);
@@ -583,6 +664,15 @@ export async function createPkfareFake(options: PkfareFakeOptions): Promise<Pkfa
     clearRequests: () => {
       recorded.length = 0;
     },
+    scriptBooking: orderSide.scriptBooking,
+    scriptOrder: orderSide.scriptOrder,
+    changeOrderStatus: orderSide.changeOrderStatus,
+    setOrderHoldEnd: orderSide.setOrderHoldEnd,
+    clearOrderScripts: orderSide.clearOrderScripts,
+    orders: orderSide.orders,
+    order: orderSide.order,
+    orderCounts: orderSide.orderCounts,
+    resetOrders: orderSide.resetOrders,
     close: () => {
       closing ??= new Promise<void>((resolve, reject) => {
         for (const cancel of held) {

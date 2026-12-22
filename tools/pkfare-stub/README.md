@@ -2,7 +2,7 @@
 
 The PKFare tools of the [multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) (§4.15, plan keys G1-02 and G1-05). The package holds two tools:
 
-- **the fake** (task X-058): a server on `127.0.0.1` that answers PKFare's Shopping, PrecisePricing, Penalty and AncillaryPricing from the recorded fixtures, for tests and for the end-to-end stack ([below](#the-fake-server));
+- **the fake** (task X-058): a server on `127.0.0.1` that answers PKFare's Shopping, PrecisePricing, Penalty and AncillaryPricing from the recorded fixtures, for tests and for the end-to-end stack ([below](#the-fake-server)), and, since task X-064, PKFare's five order operations from an order store in memory ([the order side](#the-order-side));
 - **the recorder** `pnpm pkfare:record` (task X-056): it records one answer of PKFare's sandbox, scrubs it by allow-list and writes it as a fixture. X-057 recorded the fixture set with it ([`fixtures/README.md`](fixtures/README.md)).
 
 The package is a development tool and a devDependency only ([ADR-0022](../../docs/mvp/adr/0022-shared-test-support-package.md) item 2, checked by [`check-package-json.mjs`](../ci/README.md)): no app imports it, and it never runs on the VM. The fake runs in tests and in CI's end-to-end stack; the recorder never runs in CI.
@@ -46,11 +46,11 @@ By default an operation answers the file of its manifest entry of the same name;
 
 **What it builds without (R1).** PKFare's sandbox refused every AncillaryPricing call with B069 on 2026-12-15 (PKF-126), and the manifest lists the entry "AncillaryPricing" (a success, or the answer when it offers no extras) as missing. So the fake answers AncillaryPricing only with that refusal, no test of the fake prices a bag or a seat, and a task that reads an AncillaryPricing answer with extras (OBE-180's readers) waits for a later recording, after PKFare enables the API. This is the lead's reading R1 of X-058, kept by the owner's go for wave 86, which the owner may still change. 2026-12-16: accepted with the owner's go for wave 87.
 
-**Any other path.** A path that no file of the set recorded (another version's, such as the workflow image's `/json/shoppingV4`, or `/health/ready`) answers `404` `unknown-path`, naming the path and the paths served. The recorded paths of the order operations (PreciseBooking, OrderPricing, OrderDetail, CancelOrder, Ticketing, WalletBalance and ModifyOrderStatus) answer `501` `not-served`, naming the operation: they are X-064's.
+**Any other path.** A path that no file of the set recorded (another version's, such as the workflow image's `/json/shoppingV4`, or `/health/ready`) answers `404` `unknown-path`, naming the path and the paths served. The recorded paths of PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder are the order side's ([below](#the-order-side)). The recorded paths of WalletBalance and ModifyOrderStatus answer `501` `not-served`, naming the operation and why: WalletBalance and the wallet are X-076's (the set holds only its refusal B207, PKF-059), and ModifyOrderStatus works in PKFare's sandbox only (PKF-104), so a test changes an order's status with `changeOrderStatus` instead.
 
 **The signature.** A request must carry the legacy `sign` of PKF-004 in its body, `authentication: { partnerId, sign }`, with the fake's own synthetic partner id and key, `FAKE_PARTNER_ID` and `FAKE_PARTNER_KEY` (exported; `fakeAuthentication()` builds the object). They are no PKFare values and no sample of PKFare's pages (PKF-108): give them to the client under test as its account's partner id and key. This is the mode the sandbox accepted on both runs (PKF-007) and the only one OBE-159's client sends; Signature V2 (PKF-005) is not built into the fake. A missing or wrong `sign` or partner id answers `401` `signature-refused`, the fake's own error: no fact gives PKFare's answer to a wrong legacy `sign` (PKF-006 and PKF-008 give B003 for other cases), so the fake does not answer one. The answer never quotes what was sent.
 
-**A test's script** (`fake.script(operation, script, { times })`, for the four operations; `times` plays it for that many requests, else until `clearScripts`). A request refused before the script (a wrong path, method, body or sign) does not use it up.
+**A test's script** (`fake.script(operation, script, { times })`, for the four operations of X-058; `times` plays it for that many requests, else until `clearScripts`). A request refused before the script (a wrong path, method, body or sign) does not use it up. The order operations have their own scripts ([below](#the-order-side)); `script()` refuses them.
 
 | Script | What the fake does |
 |---|---|
@@ -67,17 +67,68 @@ By default an operation answers the file of its manifest entry of the same name;
 | Code | Status | When |
 |---|---|---|
 | `unknown-path` | 404 | No file of the set recorded the path |
-| `not-served` | 501 | The path is an order operation's (X-064) |
+| `not-served` | 501 | The path is WalletBalance's (X-076) or ModifyOrderStatus's (the sandbox's only, PKF-104) |
 | `method-not-allowed` | 405 | Not a POST (with `Allow: POST`) |
 | `payload-too-large` | 413 | A body over 1 MiB |
 | `invalid-json` | 400 | A body that is not a JSON object |
 | `signature-refused` | 401 | The legacy `sign` is missing or wrong |
-| `no-fixture` | 501 | The operation has no default file (it names the operation and its recorded scenarios) |
+| `no-fixture` | 501 | The operation has no default file (it names the operation and its recorded scenarios); for an order operation, the set holds no answer for the order's state (it names the gap) |
+| `no-order-number` | 400 | An order operation's request without its order number (X-064) |
+| `unknown-order` | 404 | An order number that names no order of the fake's store (X-064) |
 | `invalid-target`, `internal-error` | 400, 500 | A request target that is not a URL; an unexpected failure |
 
 **The request log** (`fake.requests()`, for assertions): method, path (a run of 13 or more digits masked to its last 4), operation, outcome (`fixture`, `refusal`, `timeout`, `drop`, `fake-error`), the scenario answered, PKFare's or the fake's code, status and times on the fake's clock. It never keeps a header or a body, so never a partner id or a sign.
 
 Proposed (lead), made after the owner's go for wave 86 and named in the wave's report, where the owner may change it: the fake's error envelope, codes and statuses; the script kinds and their names; a scripted refusal with a code the set did not record, and its default message; the default hold of a time-out; the synthetic partner id and key; the routing by the recorded paths with one path per served operation; the default answer of each operation; the package's exports and the root script `stub:pkfare`. 2026-12-16: accepted with the owner's go for wave 87.
+
+## The order side
+
+`src/orders.ts` (task X-064; plan key BM7-02 without its wallet part, which is task X-076) keeps an order store in memory and answers PKFare's five order operations at their recorded paths: PreciseBooking `/json/preciseBooking_V8`, OrderPricing `/json/orderPricingV6`, Ticketing `/json/ticketing`, OrderDetail `/json/orderDetail/v14` and CancelOrder `/json/cancel`. Each request passes the checks of the four operations above (POST, a JSON object, the fake's legacy `sign`), and each answer is a recorded file of the set, filled with the order's values: the fake invents no PKFare answer. The rulings it follows are those of X-064's note of 2026-12-22 in [`foundation-tasks.md`](../../docs/mvp/plans/foundation-tasks.md).
+
+```ts
+const fake = await createPkfareFake({ port: 0, clock });   // orderHoldMs: the hold of a new order, default 2 h
+// The client's PreciseBooking books an order; the answer carries the fake's order number in data.orderNum.
+const [order] = fake.orders();                             // { orderNum, status: "TO_BE_PAID", holdEnd, amounts, … }
+fake.scriptOrder(order.orderNum, "Ticketing", { kind: "refusal", code: "B022" }, { times: 1 });
+fake.changeOrderStatus(order.orderNum, { to: "issued", afterReads: 2 });
+expect(fake.orderCounts().orders[order.orderNum]?.Ticketing).toBe(1);   // no second Ticketing arrived
+```
+
+A request names its order where PKFare's pages put it: `orderPricing.orderNum`, `ticketing.orderNum`, `data.orderNum` (OrderDetail) and `cancel.orderNum`. Without one it gets the fake's `400` `no-order-number`; with a number the store does not hold, `404` `unknown-order`.
+
+**The store.** An accepted PreciseBooking creates an order: the fake's own order number (18 digits, the length of every recorded `orderNum`, starting with 1, so the repository's card detector `holdsCardNumber` never takes it for a card number; a sequence per fake, never reused), the amounts of the recorded answer it served, the status `TO_BE_PAID`, and a hold end on the fake's clock: its creation plus `orderHoldMs`, two hours by default, the one observation (PKF-131; how long PKFare holds an unpaid order is assumed, PKF-044). Once the hold ends the fake does nothing by itself: what PKFare does then was never recorded, so a test scripts it.
+
+**What each operation answers** without a script, by the order's state:
+
+| Operation | TO_BE_PAID | ISS_PRC or ISSED (paid) | CNCL |
+|---|---|---|---|
+| PreciseBooking | Books a new order with `precise-booking/success.json` (the manifest entry "PreciseBooking"); a test picks `order-to-cancel` or `order-paid-cancel` by its scenario | | |
+| OrderPricing | `order-pricing/success.json` | `no-fixture`: a paid order's B112 was never recorded (PKF-052) | `no-fixture` |
+| Ticketing | Pays the order (ISS_PRC, its paid time) without a balance, as the sandbox did while WalletBalance answered B207 (PKF-127): `ticketing/unpaid-order.json` or `ticketing/order-paid-cancel.json` | The recorded B001, `ticketing/already-paid.json`, where PKFare's pages give B024 (PKF-128) | `no-fixture` |
+| OrderDetail | `order-detail/to-be-paid.json` | `after-ticketing.json` or `after-paid-cancel.json` (ISS_PRC), `issued.json` (ISSED) | `order-detail/cancelled.json` |
+| CancelOrder | Cancels the order (CNCL, PKF-045): `cancel-order/success.json` | The recorded B042, `cancel-order/paid-order.json` (PKF-129) | The recorded B041, `cancel-order/already-cancelled.json` |
+
+The wallet is X-076's: until then the fake reads and debits no balance.
+
+**Filled with the order's values.** In the recorded answer the fake writes the order's number over the recorded one, its status, its amounts, its hold end in `lastTktTime` (OrderPricing's and OrderDetail's; the booking answers hold none, PKF-131) and its paid time in OrderDetail's `paidTime`, as `yyyy-MM-dd HH:mm:ss` GMT (`pkfareTime`). Every other member stays as recorded and scrubbed (`createdTime`, `postingDate`, `refOrderNum`, the flights, the scrubbed names), and no member is added. The amounts are recorded values, never computed: those of the PreciseBooking answer that booked the order and, for the members it lacks (Ticketing's `orderAmount`, OrderDetail's `buyerAmount`), those of the recorded answers of the same recorded order, or of a recorded order booked at the same amounts. Where the set holds two answers for one state, the fake picks the same recorded order's: a default booking (the recording's first order) pays with `unpaid-order`, an order booked as `order-paid-cancel` with `order-paid-cancel`. So a test that prices `order-c` books with the scenario `order-paid-cancel` (PKF-132). The recorded order numbers (`orderNum`, OrderDetail's `curOrderNum`) stay in the fixtures: no answer, view or log line carries one. OrderDetail's `refOrderNum`, PKFare's main order number (16 digits in the recordings), is one of the members kept as recorded, so every order booked from the same recorded order shows the same one: a test tells its orders apart by `orderNum`.
+
+**A test's scripts of the order side.** PreciseBooking's apply to its next requests (`fake.scriptBooking(script, { times })`), as `script()`'s do; the other four are set per order (`fake.scriptOrder(orderNum, operation, script, { times })`). A request refused before the script (a wrong path, method, body or sign) does not use it up.
+
+| Script | What the fake does |
+|---|---|
+| `{ kind: "refusal", code, message?, delayMs? }` | A refusal in the envelope of the recorded refusals: the recorded file where the set holds that code for the operation (B011 for PreciseBooking, B001 for Ticketing, B041 and B042 for CancelOrder), else `{ "errorCode": code, "errorMsg": … }` with the test's code, such as B022 or B024. Nothing is written: no order is booked, paid or cancelled |
+| `{ kind: "fixture", scenario, delayMs? }` | Another recorded file of the operation. It keeps its own status and amounts, so a test can make Ticketing report another amount than the order's (plan §4.10 rule 5), and gets the order's number and times; a success books, pays or cancels as the default answer does |
+| `{ kind: "slow", delayMs }` | The answer of the order's state, held on the fake's clock; its write is applied when the request comes |
+| `{ kind: "timeout", holdMs?, afterWrite? }` | A lost answer: the connection is held, then dropped. Without `afterWrite` nothing is written; with `afterWrite: true` the fake first books, pays or cancels as its answer would have (PreciseBooking, Ticketing and CancelOrder only) |
+| `{ kind: "drop", afterWrite? }` | A lost answer: the connection is dropped as soon as the request is read; `afterWrite` as above |
+
+A write is applied to a `TO_BE_PAID` order only, as the recordings show.
+
+**Status changes** (`fake.changeOrderStatus(orderNum, { to, at?, afterReads? })`) apply at once, when the fake's clock reaches `at`, or after `afterReads` OrderDetail reads of the order (the reads before it show the old state). `to` names an OrderDetail scenario of the set (`issued`: ISSED with ticket numbers; `cancelled`: CNCL; or one a test added with `withAddedFixtures` of `@velexis/testing/pkfare`): the order takes its recorded status, its OrderDetail answers that file, and an unpaid order moved to a file that shows a paid time is paid at the change's time. Or `to` names a state that no recording shows, `issued-without-tickets` or `rejected` (RSV_FAIL or CNCL_REIMED, which the manifest lists as missing): every answer of the order is then `no-fixture`, naming the gap, the same on every run. **The end of the hold:** `fake.setOrderHoldEnd(orderNum, at)` sets the time that `lastTktTime` shows; past it a test scripts PKFare's answer (OrderPricing's B115, PKF-043, or a status change to `cancelled`).
+
+**Views and counters.** `fake.orders()` and `fake.order(orderNum)` give copies of the orders: number, status (or the state no recording shows), the scenario it was booked as, creation, hold end, paid time and amounts. `fake.orderCounts()` counts, per order number and operation, the requests that passed the fake's checks (the PreciseBooking that created the order and every request that named it), and apart those that named no order of the store (a PreciseBooking that booked none, a missing or unknown order number), so a test can prove that no second booking, Ticketing or CancelOrder arrived. X-058's request log keeps every request beside them, with no order number. `fake.clearOrderScripts(orderNum?)` forgets scripts and pending status changes; `fake.resetOrders()` empties the store, its scripts and its counters (numbers are not reused).
+
+Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it: the order side's names (`scriptBooking`, `scriptOrder`, `changeOrderStatus`, `setOrderHoldEnd`, `clearOrderScripts`, `orders`, `order`, `orderCounts`, `resetOrders`, the option `orderHoldMs`, `ORDER_OPERATIONS`, `UNRECORDED_ORDER_STATES`, `pkfareTime` and the types); the order number's form; the choice of a recorded file by recorded order and by booked amounts, and the amounts taken from the same recorded order's answers; that a scripted recorded file keeps its own status and amounts; `afterWrite`; that a write is applied to a `TO_BE_PAID` order only; that `afterReads` counts OrderDetail reads; that a status change to a file with a paid time pays an unpaid order; the targets `issued-without-tickets` and `rejected`; the errors `no-order-number` and `unknown-order`; and the counters' two parts.
 
 ## Record a fixture from PKFare's sandbox
 
@@ -184,8 +235,9 @@ An entry names one leaf by its path from the answer's root: keys joined by dots,
 | File | What |
 |---|---|
 | `src/cli.ts` | The process: loads the development env files, starts the fake (no command; `PKFARE_STUB_PORT`) or runs `record` |
-| `src/index.ts` | The package's exports for tests: the fake, its clock, the fixture loader and the fake's partner id and key (X-058) |
-| `src/fake.ts` | The fake server: routing by the recorded paths, the signature check, the scripts, the request log, its own errors (X-058) |
+| `src/index.ts` | The package's exports for tests: the fake, its clock, the fixture loader and the fake's partner id and key (X-058), and the order side's names (X-064) |
+| `src/fake.ts` | The fake server: routing by the recorded paths, the signature check, the scripts, the request log, its own errors (X-058); the order operations' requests go to the order side (X-064) |
+| `src/orders.ts` | The order side: the order store, the five order operations' answers by state, the fill with the order's values, the scripts, the status changes and the counters (X-064) |
 | `src/fixture-set.ts` | The fake's loader of the manifest and its files, by recorded path, with each operation's default file (X-058) |
 | `src/sign-check.ts` | The fake's synthetic partner id and key and its check of the legacy `sign` (X-058) |
 | `src/clock.ts` | The fake's clock: the system clock, and `ManualClock`, which a test sets and moves (X-058) |
@@ -196,7 +248,8 @@ An entry names one leaf by its path from the answer's root: keys joined by dots,
 | `test/fixtures-scan.test.ts` | The scan of the committed fixtures for unscrubbed values (X-057; 2026-12-02, wave-79 records). 2026-12-15: since the owner's answer "Exempt, cross-checked" the rule `key-or-signature` leaves PKFare's flight and segment ids alone, an item of an id list only when it equals an id defined in the same answer ([`fixtures/README.md`](fixtures/README.md)) |
 | `test/manifest.test.ts` | The manifest against the fixture files and the facts rows that cite them (X-057; 2026-12-02, wave-79 records) |
 | `test/fake.test.ts` | The fake on `127.0.0.1`: the four operations from their files, the signature refusal, each script, the clock, the loopback bind, the paths it does not serve and its request log (X-058) |
-| `test/fixture-set.test.ts` | The loader over the committed set and over broken copies in a temporary folder (X-058) |
+| `test/orders.test.ts` | The order side: each operation's answer by state with the order's values, the signature check, each script, the status changes, the end of the hold, the same result on every run and the counters (X-064) |
+| `test/fixture-set.test.ts` | The loader over the committed set and over broken copies in a temporary folder (X-058), and the order operations' one path each (X-064) |
 | `test/cli.test.ts` | `pnpm stub:pkfare`'s port and log lines, the package's entry points, and no app that lists or imports the package (X-058) |
 | `fixtures/` | The recorded files ([`fixtures/README.md`](fixtures/README.md)); X-057 commits the set. 2026-12-02 (wave-79 records): the set of 2026-12-02 is committed (X-057, the lead's sandbox run): two refusal fixtures, `shopping/supplier-offline.json` (`B009`) and `wallet-balance/wallet-not-activated.json` (`B207`), with `manifest.json`, which marks every other entry "missing" with its reason, and `README.md`; a person records the set again once PKFare's Shopping answers and the wallet is active. 2026-12-15: the set of 2026-12-15 is committed (X-057, the lead's second sandbox run, after the owner's message of that day): 27 fixtures, among them Shopping, PrecisePricing, Penalty, PreciseBooking, OrderPricing, Ticketing, OrderDetail in TO_BE_PAID, ISS_PRC, ISSED and CNCL, CancelOrder and ModifyOrderStatus, and the refusals B069 of AncillaryPricing and B207 of WalletBalance; `manifest.json` names 13 entries still missing, each with its reason (the wallet's, an AncillaryPricing answer, B024, the OrderDetail states not reached, notifications and the statement sample). The OrderDetail files were recorded at `/json/orderDetail/v14`, because the default of that day, `/json/orderDetail/V14`, answered HTTP 404; since the owner's answer of 2026-12-15 ("Fix it now") `v14` is the default ([below](#operations-and-versions)) |
 

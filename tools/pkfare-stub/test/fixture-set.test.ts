@@ -224,3 +224,32 @@ describe("a set it cannot serve", () => {
     expect(loadError(split)).toMatch(/^Shopping: its files record 2 paths/);
   });
 });
+
+describe("the order operations' paths (X-064)", () => {
+  it("[X-064 AC1] serves each of the five order operations at the one path its files recorded, and refuses two", () => {
+    const set = loadFixtureSet();
+    // ORDER_OPERATIONS of src/fixture-set.ts, in the order of X-064's step 3 (test/orders.test.ts pins the constant).
+    const orderOperations = [
+      "PreciseBooking",
+      "OrderPricing",
+      "Ticketing",
+      "OrderDetail",
+      "CancelOrder",
+    ] as const;
+    expect(
+      orderOperations.map((operation) => [
+        operation,
+        [...new Set(set.fixturesOf(operation).map((f) => f.path))],
+      ]),
+    ).toEqual([
+      ["PreciseBooking", ["/json/preciseBooking_V8"]],
+      ["OrderPricing", ["/json/orderPricingV6"]],
+      ["Ticketing", ["/json/ticketing"]],
+      ["OrderDetail", ["/json/orderDetail/v14"]],
+      ["CancelOrder", ["/json/cancel"]],
+    ]);
+    const split = copySet(["precise-booking/success.json", "precise-booking/order-to-cancel.json"]);
+    editHeader(split, "precise-booking/order-to-cancel.json", "path", "/json/preciseBooking_V5");
+    expect(loadError(split)).toMatch(/^PreciseBooking: its files record 2 paths/);
+  });
+});
