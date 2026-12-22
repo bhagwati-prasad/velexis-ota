@@ -13,11 +13,17 @@
 //   - the currency: a Shopping request names none and each solution carries its own (PKF-016); which currencies
 //     Velexis's account quotes is assumed (PKF-017, Q17), so the declaration names the sandbox's one currency
 //     (PKFARE_SEARCH_CURRENCIES), and the engine skips a search in another currency `currency` before `prepare` runs
-//     (supply-engine.ts, `quotesCurrency`).
-// Then what PKFare's Shopping cannot serve, skipped `unsupported_query` after the limits (so the reason of a search over a
-// limit is that limit's): every ADVANCED search (plan §9.1, row A5: a source that cannot serve the advanced body is
-// skipped; Shopping takes no time windows, connection rules, cabin restrictions per leg, sources or pricing options), and
-// a SIMPLE search that excludes airlines (Shopping names airlines to search, `airline`, never airlines to leave out).
+//     (supply-engine.ts, `quotesCurrency`). 2026-12-22 (OBE-166, ruling (c) of its block's note of 2026-12-22): the
+//     interface lists `currency` among the skip reasons "as `prepare` answers it" (src/supply/interface/adapter.ts), so
+//     `prepare` itself skips a search in a currency the declaration does not name, `currency`, after the three limits
+//     above and before `unsupported_query`; the engine's skip before `prepare` stays, so the engine still never calls
+//     `prepare` for such a search (pkfare.adapter.test.ts). The conformance suite's capability case found it (a query in
+//     EUR was prepared).
+// Then what PKFare's Shopping cannot serve, skipped `unsupported_query` after the limits and the currency (so the reason
+// of a search over a limit is that limit's): every ADVANCED search (plan §9.1, row A5: a source that cannot serve the
+// advanced body is skipped; Shopping takes no time windows, connection rules, cabin restrictions per leg, sources or
+// pricing options), and a SIMPLE search that excludes airlines (Shopping names airlines to search, `airline`, never
+// airlines to leave out).
 //
 // The request is Shopping V10's `search` (`API Docs/API Reference/Air ticket booking APIs/Shopping V10.md`, its request
 // schema, and the example of tools/pkfare-stub/README.md, "Arguments"): `adults`, `children`, `infants`, `nonstop` (1 or
@@ -35,6 +41,9 @@
 // default `Economy`, `nonstop` and `airline` always sent (the page lists them as required), `solutions` as the merge's
 // limit, and the names of this file.
 // 2026-12-17: accepted with the owner's go for wave 88.
+// Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
+// the currency skip in `prepare`, its place after the limits and before `unsupported_query`, and the name
+// `otherCurrency`.
 import type { components } from "@velexis/api-types";
 import type { SearchPreparation, SearchQuery } from "../../interface";
 
@@ -161,15 +170,28 @@ function overLimit(counts: Counts): SearchPreparation<PkfareShoppingRequest> | u
 }
 
 /**
+ * OBE-166: the skip of a search in a currency the declaration does not name (PKFARE_SEARCH_CURRENCIES), or `undefined`
+ * (see the file header).
+ */
+function otherCurrency(query: SearchQuery): SearchPreparation<PkfareShoppingRequest> | undefined {
+  return PKFARE_SEARCH_CURRENCIES.includes(query.currency)
+    ? undefined
+    : { kind: "skipped", reason: "currency" };
+}
+
+/**
  * The Shopping request of `query`, or `skipped` with its reason (see the file header). Pure: the same query always gives
  * the same answer, and it never answers a problem.
  */
 export function preparePkfareShopping(query: SearchQuery): SearchPreparation<PkfareShoppingRequest> {
   const { request } = query;
   if (request.mode !== "simple") {
-    return overLimit(advancedCounts(request.query)) ?? { kind: "skipped", reason: "unsupported_query" };
+    return (
+      overLimit(advancedCounts(request.query)) ??
+      otherCurrency(query) ?? { kind: "skipped", reason: "unsupported_query" }
+    );
   }
-  const limited = overLimit(simpleCounts(request));
+  const limited = overLimit(simpleCounts(request)) ?? otherCurrency(query);
   if (limited !== undefined) {
     return limited;
   }
