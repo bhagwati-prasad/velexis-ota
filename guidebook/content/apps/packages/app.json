@@ -235,6 +235,36 @@
       "path": "/json/ancillaryPricingV7",
       "operationId": "AncillaryPricing",
       "purpose": "PKFare fake: only the recorded refusal B069 (R1); no answer with extras is recorded"
+    },
+    {
+      "method": "POST",
+      "path": "/json/preciseBooking_V8",
+      "operationId": "PreciseBooking",
+      "purpose": "PKFare fake, since X-064's order part (2026-12-22): books an order in the fake's store, the recorded answer filled with the fake's own order number, TO_BE_PAID, the amounts and the hold end; a test scripts its next answers"
+    },
+    {
+      "method": "POST",
+      "path": "/json/orderPricingV6",
+      "operationId": "OrderPricing",
+      "purpose": "PKFare fake, since X-064: the recorded answer for a TO_BE_PAID order, filled with its values; another state answers no-fixture"
+    },
+    {
+      "method": "POST",
+      "path": "/json/ticketing",
+      "operationId": "Ticketing",
+      "purpose": "PKFare fake, since X-064: pays a TO_BE_PAID order without a balance; a paid one gets the recorded B001"
+    },
+    {
+      "method": "POST",
+      "path": "/json/orderDetail/v14",
+      "operationId": "OrderDetail",
+      "purpose": "PKFare fake, since X-064: the recorded OrderDetail of the order's status, filled with its values; 400 no-order-number, 404 unknown-order"
+    },
+    {
+      "method": "POST",
+      "path": "/json/cancel",
+      "operationId": "CancelOrder",
+      "purpose": "PKFare fake, since X-064: cancels a TO_BE_PAID order; the recorded B042 for a paid one and B041 for a cancelled one"
     }
   ],
   "tags": [

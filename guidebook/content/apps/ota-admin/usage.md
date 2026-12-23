@@ -503,6 +503,9 @@ Since OBE-218 (the owner's pick 2B of 2026-12-08) a booking of a source the reco
 view at once after an unknown Create order, with one staff alert that names no supplier; **Not booked** fails it, voids
 the authorisation and e-mails `booking.not_confirmed`, whose flights are read with the booking's own supplier's reader.
 No such booking can arise yet: no source other than Amadeus creates orders before OBE-173 and OBE-198 are merged.
+2026-12-22: since OBE-169 such a booking can arise locally and in tests, for a source paid from a supplier balance,
+which stays off in every deployed environment; until OBE-179 merges, **Order found** answers `500` for it and **Not
+booked** releases its hold although an order may exist, a gap the owner accepted on 2026-12-22.
 
 ```diagram
 flow-close-review

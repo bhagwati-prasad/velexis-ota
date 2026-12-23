@@ -345,7 +345,7 @@ SUPPLIER_ERROR` for a success whose solution cannot be read or confirms another 
 an answer that is not JSON. No PKFare code or text reaches an answer (2026-12-22: since OBE-164 a PKFare priced offer's
 fare rules are Penalty's texts as answered, a text that names the supplier left out; below). A priced PKFare offer
 stores, beside its pricing snapshot, the answer's allow-list copy `{ solution }` (no `miniRuleMap`, baggages, ancillary
-availability or traveller; since OBE-164 `{ solution, penalty, velexis }`), which the priced-offer reader (`priced-offer-reader.ts`, looked up under `pkfare` in `supply/readers/`) reads back as
+availability or traveller; since OBE-164 `{ solution, penalty }`, so that `priced_offers.response` with the snapshot is `{ solution, penalty, velexis }`), which the priced-offer reader (`priced-offer-reader.ts`, looked up under `pkfare` in `supply/readers/`) reads back as
 the offer reader reads a stored offer. Every new priced offer, an Amadeus one included, now writes its pricing snapshot
 in version 2, each offer named by its supplier offer reference; `snapshotOf` still reads version 1, and no row is
 rewritten. The price reference holds 30 minutes from the time flights.price or the re-price asked, read before
@@ -650,7 +650,9 @@ with the source and the error's name only), and the Amadeus adapter answers its 
 left as `not_sent` with `500 INTERNAL_ERROR`. 2B (OADR-0003 point 5): an unknown outcome of a source the reconciliation
 cannot search goes to the staff's review at once, in the same transaction (`reconcile_outcome` and `ticketing_status`
 `manual_review`, the event `booking.reconcile_manual_review`, one neutral staff alert), with no migration; no source
-other than Amadeus creates orders before OBE-173 and OBE-198 are merged. The console's close-review settles such a booking:
+other than Amadeus creates orders before OBE-173 and OBE-198 are merged (2026-12-22: since OBE-169 PKFare's Create order
+creates orders where PKFare sells, the [[pkfare-fake]] locally and in tests, and its `unknown` outcome takes this path;
+PKFare stays off in every deployed environment, so the gate holds for real orders). The console's close-review settles such a booking:
 `not_booked` fails it, voids the authorisation and e-mails `booking.not_confirmed`, whose flights are read with the
 offer reader of the booking's own supplier (2026-12-09, the owner's word). The proof of the review is `repo:ota/backend/test/integration/supply/unknown-outcome-review.int.test.ts`. 1B and 2B are
 the owner's decisions; the engine's log line `supply.create_order_unknown` with its fields (`source`, `failure` `threw`
@@ -1361,7 +1363,10 @@ recorded answer stores a priced offer with its supplier, supply id, validity and
 scopes with no PKFare value; the recorded changed price; `sold_out`, `refused` and `unavailable` from refusals the file
 scripts on the fake by code (no PrecisePricing refusal is recorded), an unknown code, a time-out and a dropped
 connection, each with its error and nothing stored; two PKFare offers refused with `not_combinable`; one of two callers
-getting the reference, and an expired one refused; and checkout.complete's `422 offer_not_bookable` before the claim.
+getting the reference, and an expired one refused; and checkout.complete's `422 offer_not_bookable` before the claim
+(2026-12-22: since OBE-169's second commit that case is a PKFare checkout without Velexis's contact of the
+configuration, which answers `424 SUPPLIER_NOT_CONFIGURED` from the placement before the claim, with no booking and
+nothing sent or charged; OBE-162's placeholder is gone).
 `repo:ota/backend/test/integration/migrations/tenant-0015.int.test.ts` proves migration `0015` on an empty and a
 populated schema. Since OBE-163 `booking-requirements.test.ts` and
 `repo:ota/backend/test/integration/supply/pkfare-checkout-requirements.int.test.ts` prove the requirements: answered in
