@@ -1377,7 +1377,7 @@ describe("the search module's boundary [OBE-160 AC5]", () => {
 // ends it, and a `deadlineMs` broken on its own (an unbounded one, say) still passes there. This block builds a second
 // API whose client waits PKFARE_SEARCH_DEADLINE_MS + 10 s for Shopping: the source's deadline is then the constant, and
 // only the engine's deadline can end a held call before the client does. The search waits that deadline in real time
-// (30 s today; OBE-167 fixes the number, and this block follows it). Proposed (lead), made after the owner's go for
+// (8200 ms since OBE-167 fixed it, provisional; this block follows it). Proposed (lead), made after the owner's go for
 // wave 88 and named in the wave's report, where the owner may change it: a second API in this file, the held answer
 // (`timeout`) and the bound of the client's time-out minus 5 s.
 // 2026-12-18: accepted with the owner's go for wave 89.

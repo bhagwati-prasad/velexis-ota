@@ -1,11 +1,12 @@
 // Unit tests of the PKFare adapter's search call (OBE-160 steps 4, 5 and 8; search-call.ts): the target of the call,
 // Shopping through the client with the call's ids and signal, each outcome by the file header's table (`ok`, `empty`,
 // `failed`, `timed_out`) with its public error, an unreadable offer dropped and counted, the copy the call log keeps,
-// and the source's deadline, the engine's default. The client and the targets are fakes; the answers are the recorded
-// Shopping files of X-057's set, and the answers derived from them here are named as derived. 2026-12-17 (OBE-161): an
-// offer's reference is the complete price reference (price-reference.ts), so the `ok` case reads each reference back
-// to its solution's `solutionId` and `solutionKey` (an updated expectation that checks no less), and a solution without
-// a member PrecisePricing requires is dropped and counted.
+// and the source's deadline, OBE-167's number since 2026-12-23 (before, the engine's default). The client and the
+// targets are fakes; the answers are the recorded Shopping files of X-057's set, and the answers derived from them here
+// are named as derived. 2026-12-17 (OBE-161): an offer's reference is the complete price reference
+// (price-reference.ts), so the `ok` case reads each reference back to its solution's `solutionId` and `solutionKey` (an
+// updated expectation that checks no less), and a solution without a member PrecisePricing requires is dropped and
+// counted.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AppError } from "@velexis/errors";
@@ -328,18 +329,31 @@ describe("the PKFare search call: the outcomes [OBE-160]", () => {
 });
 
 describe("the PKFare search deadline [OBE-160]", () => {
-  it("starts from the engine's default deadline, 30 000 ms, until OBE-167 fixes the number", () => {
-    expect(PKFARE_SEARCH_DEADLINE_MS).toBe(DEFAULT_SEARCH_DEADLINE_MS);
-    expect(PKFARE_SEARCH_DEADLINE_MS).toBe(30_000);
-    expect(harness(answered("0")).call.deadlineMs).toBe(30_000);
+  // 2026-12-23 (OBE-167 step 4): the number of OBE-167's timed runs (ota/docs/performance.md §15), provisional until
+  // PKFare confirms it; it was the engine's default, 30 000 ms, until then. Updated expectations by design.
+  it("is 8200 ms, fixed by OBE-167 from its timed runs (provisional), below the engine's default deadline [OBE-167]", () => {
+    expect(PKFARE_SEARCH_DEADLINE_MS).toBe(8_200);
+    expect(PKFARE_SEARCH_DEADLINE_MS).toBeLessThan(DEFAULT_SEARCH_DEADLINE_MS);
+    // It lets an answer at the sandbox's 95th percentile of Shopping (8041 ms, pkfare-facts.md 14.1) through.
+    expect(PKFARE_SEARCH_DEADLINE_MS).toBeGreaterThan(8_041);
+    expect(PKFARE_SEARCH_DEADLINE_MS).toBeLessThan(DEFAULT_PKFARE_LIMITS.timeoutMs.Shopping);
+    expect(harness(answered("0")).call.deadlineMs).toBe(PKFARE_SEARCH_DEADLINE_MS);
+    expect(harness(answered("0")).call.deadlineMs).toBe(8_200);
   });
 
   it("is never later than the client's time-out of Shopping, which a test shortens through PKFARE_LIMITS", () => {
     const h = harness(answered("0"), { ok: true, target: TARGET }, { Shopping: 1_000 });
     expect(h.call.deadlineMs).toBe(1_000);
     expect(h.client.timeoutMsOf).toHaveBeenCalledWith("Shopping");
+    // A client time-out above the number leaves the number.
     expect(harness(answered("0"), { ok: true, target: TARGET }, { Shopping: 45_000 }).call.deadlineMs).toBe(
-      30_000,
+      PKFARE_SEARCH_DEADLINE_MS,
+    );
+    expect(harness(answered("0"), { ok: true, target: TARGET }, { Shopping: 8_201 }).call.deadlineMs).toBe(
+      8_200,
+    );
+    expect(harness(answered("0"), { ok: true, target: TARGET }, { Shopping: 8_199 }).call.deadlineMs).toBe(
+      8_199,
     );
   });
 });

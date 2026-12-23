@@ -35,12 +35,15 @@
 // none either. A refusal that the client cannot have caused (an operation or path outside its table) is a defect and is
 // thrown, as is any error that is not the client's.
 //
-// The deadline the engine gives the call (`deadlineMs`) is the adapter's named constant PKFARE_SEARCH_DEADLINE_MS, which
-// starts from the engine's default deadline (`DEFAULT_SEARCH_DEADLINE_MS`, 30 000 ms; search-call.test.ts holds them
-// equal), as the block's note of 2026-12-02 says while the adoption of 8041 ms (section 14.3 of the facts file) stays
-// open; OBE-167 fixes the number. It is never later than the client's own time-out of Shopping (limits.ts), so a test
-// that shortens that time-out through `PKFARE_LIMITS` shortens the source's deadline too, as the Amadeus source's
-// deadline is its client's time-out; a rule's deadline (OBE-193) replaces it in the engine.
+// The deadline the engine gives the call (`deadlineMs`) is the adapter's named constant PKFARE_SEARCH_DEADLINE_MS. It
+// started from the engine's default deadline (`DEFAULT_SEARCH_DEADLINE_MS`, 30 000 ms), as the block's note of
+// 2026-12-02 says. 2026-12-23: OBE-167 fixed it at 8200 ms from its timed runs (ota/docs/performance.md §15): the
+// smallest multiple of 100 ms at or above the slowest `duration_ms` of the PKFare `flight_search_sources` rows of its
+// two runs with every PKFare answer held 8041 ms, the sandbox's 95th percentile of Shopping. The number is provisional
+// until PKFare confirms it (section 14.3 of the facts file, PKF-014, Q28), 8041 ms itself was not adopted, and
+// search-call.test.ts holds it below the engine's default. It is never later than the client's own time-out of Shopping
+// (limits.ts), so a test that shortens that time-out through `PKFARE_LIMITS` shortens the source's deadline too, as the
+// Amadeus source's deadline is its client's time-out; a rule's deadline (OBE-193) replaces it in the engine.
 //
 // Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner may change it:
 // the class `PkfareSearchCall`, the table above, the copy of the answer the call log keeps, the deadline as the smaller of
@@ -68,10 +71,10 @@ import { PKFARE_SHOPPING_PATH, preparePkfareShopping, type PkfareShoppingRequest
 import type { PkfareTargets } from "./targets";
 
 /**
- * The PKFare source's search deadline (milliseconds): the engine's default deadline, until OBE-167 fixes the number (see
- * the file header).
+ * The PKFare source's search deadline (milliseconds): 8200 ms, fixed by OBE-167 from its timed runs, provisional until
+ * PKFare confirms it (see the file header).
  */
-export const PKFARE_SEARCH_DEADLINE_MS = 30_000;
+export const PKFARE_SEARCH_DEADLINE_MS = 8_200;
 
 /** PKFare's codes of a Shopping refusal that leave the supplier unavailable for now (see the file header). */
 export const PKFARE_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([

@@ -698,8 +698,10 @@ describe("SupplyModule", () => {
         expect((adapter.search as unknown as { targets: unknown }).targets).toBe(app.get(PKFARE_TARGETS));
         expect(typeof app.get(PKFARE_FETCH)).toBe("function");
         expect((app.get(PkfareClient) as unknown as { keys: unknown }).keys).toBe(app.get(PKFARE_KEYS));
-        // The deadline of its search: the engine's default (OBE-160's constant), the client's Shopping time-out.
-        expect(adapter.search.deadlineMs).toBe(30_000);
+        // The deadline of its search: the adapter's constant, OBE-167's number (import(): only these lines change).
+        expect(adapter.search.deadlineMs).toBe(
+          (await import("../adapters/pkfare/search-call.js")).PKFARE_SEARCH_DEADLINE_MS,
+        );
       } finally {
         await app.close();
       }
