@@ -22,7 +22,7 @@
     "jose (EdDSA JWTs), argon2 (customer passwords)",
     "stripe 18 (PaymentIntents, manual capture, webhooks)",
     "Amadeus Enterprise over fetch (12 operations)",
-    "PKFare over fetch since OBE-160 (Shopping, and since OBE-162 PrecisePricing; no booking before OBE-169; behind its switch, off by default)",
+    "PKFare over fetch since OBE-160 (Shopping, since OBE-162 PrecisePricing, since OBE-164 Penalty, since OBE-169 PreciseBooking; no booking before OBE-169; behind its switch, off by default and off in every deployed environment)",
     "nodemailer + Handlebars (safe subset) e-mail, pdfmake PDFs",
     "decimal.js money",
     "Vitest 4 (unit, contract, integration, cross-backend)"

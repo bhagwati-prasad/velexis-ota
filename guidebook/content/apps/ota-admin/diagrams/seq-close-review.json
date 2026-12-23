@@ -36,7 +36,7 @@
       "to": "ama",
       "label": "order_found: since OBE-135 through the ingestion engine's Find order; for Amadeus, read the order by record locator in the booking's queuing office",
       "kind": "call",
-      "note": "Accepted only with the remark VELEXIS <reference> (BACKOFFICE) of this booking, else remark_mismatch; 409 ORDER_ALREADY_IMPORTED; 403 OFFICE_NOT_ALLOWED"
+      "note": "Accepted only with the remark VELEXIS <reference> (BACKOFFICE) of this booking, else remark_mismatch; 409 ORDER_ALREADY_IMPORTED; 403 OFFICE_NOT_ALLOWED. 2026-12-22 (OBE-169): until OBE-179 merges, for a booking of a source whose Find order is none (a Velexis source paid from a supplier balance, bookable locally and in tests only), Order found answers 500 and Not booked releases the hold although an order may exist: a gap the owner accepted on 2026-12-22; that source stays off in every deployed environment meanwhile"
     },
     {
       "from": "api",

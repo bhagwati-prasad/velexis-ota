@@ -2,7 +2,7 @@
   "id": "seq-search-price",
   "type": "sequence",
   "title": "Search, list, upsell and price",
-  "caption": "flights.search → flights.listResults → flights.getOffer → flights.upsell → flights.price (ota/docs/flows/search-and-price.md, src/shopping). Since OBE-115 the search, since OBE-120 the price and since OBE-121 the upsell go through the ingestion engine (src/supply/engine) to the Amadeus adapter, and since OBE-160 the search, and since OBE-162 the price of a PKFare offer (PrecisePricing), also to PKFare's adapter for a tenant whose PKFare source sells (PKFare's global switch is off by default; until OBE-162 a PKFare offer's price answered 503); a source that does not declare upsell as a capability is not called and its upsell has no alternatives (`no_upsell`). Selling prices come from the pricing engine; customer scope never sees net amounts. Since OBE-192 the net a source's offer is stored and priced with is the OTA's cost price: the supplier's net plus the adjustment of a Velexis price rule, which no answer of either scope shows apart.",
+  "caption": "flights.search → flights.listResults → flights.getOffer → flights.upsell → flights.price (ota/docs/flows/search-and-price.md, src/shopping). Since OBE-115 the search, since OBE-120 the price and since OBE-121 the upsell go through the ingestion engine (src/supply/engine) to the Amadeus adapter, and since OBE-160 the search, and since OBE-162 the price of a PKFare offer (PrecisePricing, and since OBE-164 Penalty after it), also to PKFare's adapter for a tenant whose PKFare source sells (PKFare's global switch is off by default; until OBE-162 a PKFare offer's price answered 503); a source that does not declare upsell as a capability is not called and its upsell has no alternatives (`no_upsell`). Selling prices come from the pricing engine; customer scope never sees net amounts. Since OBE-192 the net a source's offer is stored and priced with is the OTA's cost price: the supplier's net plus the adjustment of a Velexis price rule, which no answer of either scope shows apart.",
   "actors": [
     { "id": "c", "label": "Storefront / SDK", "kind": "user" },
     { "id": "api", "label": "OTA API (shopping)", "kind": "api" },
@@ -39,7 +39,7 @@
     {
       "from": "api",
       "to": "pkf",
-      "label": "since OBE-160, at the same time, for a tenant whose PKFare source sells: Shopping V10 (/json/shoppingV10, the recorded set) through the PKFare client to the host and Velexis account SupplierHostResolver gives, within PKFARE_SEARCH_DEADLINE_MS (30 s, the engine's default until OBE-167); skipped with no call over PKFare's limits (2 journeys, 9 seats, no more infants than adults), for an ADVANCED search, excluded airlines, a currency other than USD or an OTA on manual_review (ticketing_policy)",
+      "label": "since OBE-160, at the same time, for a tenant whose PKFare source sells: Shopping V10 (/json/shoppingV10, the recorded set) through the PKFare client to the host and Velexis account SupplierHostResolver gives, within PKFARE_SEARCH_DEADLINE_MS (30 s, the engine's default until OBE-167; since OBE-167, 2026-12-23, 8200 ms from its timed runs, provisional until PKFare confirms it); skipped with no call over PKFare's limits (2 journeys, 9 seats, no more infants than adults), for an ADVANCED search, excluded airlines, a currency other than USD (since OBE-166 skipped by PKFare's prepare too) or an OTA on manual_review (ticketing_policy)",
       "kind": "call"
     },
     {
@@ -118,13 +118,25 @@
     {
       "from": "pkf",
       "to": "api",
-      "label": "code 0 with a solution that confirms the offer (same segments, journeys, traveller counts and currency): priced, with the answer's allow-list copy { solution } and, since OBE-163, the booking requirements (date of birth, gender and identity document of every traveller); B016, B019, B020, B021, B026: 409 SOLD_OUT; B002, B003, P001, P002, P004, P005, P009, B015, B018, B039, B068 or an unconfirmed success: 502; S001, B013, B024, B035, B046, B121, any other code or none: 503; the client's time-out: 504; no PKFare code or text reaches the answer",
+      "label": "code 0 with a solution that confirms the offer (same segments, journeys, traveller counts and currency): priced, with the answer's allow-list copy { solution } and, since OBE-163, the booking requirements (date of birth, gender and identity document of every traveller); B016, B019, B020, B021, B026: 409 SOLD_OUT; B002, B003, P001, P002, P004, P005, P009, B015, B018, B039, B068 or an unconfirmed success: 502; S001, B013, B024, B035, B046, B121, any other code or none: 503; the client's time-out: 504; no PKFare code or text reaches the answer (since OBE-164 the fare rules are Penalty's kept texts, below)",
+      "kind": "return"
+    },
+    {
+      "from": "api",
+      "to": "pkf",
+      "label": "since OBE-164, for a pricing stored as a priced offer (a load asks none), right after a PrecisePricing that confirms the offer and gives its debit: Penalty V4 (/json/penaltyV4) once, through the same client and target, within its 20 s, built from the confirmed answer (solutionId, segments, brandFare and tags when the solution carries them; nothing of the travellers)",
+      "kind": "call"
+    },
+    {
+      "from": "pkf",
+      "to": "api",
+      "label": "code 0 with at least one readable text that does not name the supplier: the texts kept in order beside the copy, { solution, penalty, velexis }, the fare rules' summary unknown (refundable and changeable null); any refusal, no code or no such text, a network error, a dropped connection, an HTTP error, the time-out or the engine's abort: 409 SOLD_OUT, nothing stored as priced, both call-log rows kept",
       "kind": "return"
     },
     {
       "from": "api",
       "to": "pg",
-      "label": "priced_offers (price_changed, selling_total = net + markup + fees, expires_at = min(now + offer_ttl_minutes, lastTicketingDate); since OBE-162 the pricing snapshot in version 2 for every new priced offer, and for a PKFare one supplier_valid_until = 30 min from before the call, never after its latestTktTime, with consumed_at empty: the reference is used once, by OBE-169's order; since OBE-165 a PKFare one also stores its expected debit, that currency and PKFare's fee, which no answer returns; since OBE-192 net_total is the cost price and an adjusted priced offer stores price_adjustment and pins its rules' ids and versions in price_rule_versions, while the pricing snapshot gains no member and the debit stays the supplier's; neither column is answered)",
+      "label": "priced_offers (price_changed, selling_total = net + markup + fees, expires_at = min(now + offer_ttl_minutes, lastTicketingDate); since OBE-162 the pricing snapshot in version 2 for every new priced offer, and for a PKFare one supplier_valid_until = 30 min from before the call, never after its latestTktTime, with consumed_at empty: the reference is used once, by OBE-169's order (since 2026-12-22 the completion prices again before every PKFare order and consumes the new reference once); since OBE-165 a PKFare one also stores its expected debit, that currency and PKFare's fee, which no answer returns; since OBE-192 net_total is the cost price and an adjusted priced offer stores price_adjustment and pins its rules' ids and versions in price_rule_versions, while the pricing snapshot gains no member and the debit stays the supplier's; neither column is answered)",
       "kind": "call"
     },
     {

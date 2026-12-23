@@ -183,16 +183,19 @@ Amadeus stub: `pnpm stub:pkfare` starts it on `127.0.0.1:4950` (`PKFARE_STUB_POR
 `PKFARE_BASE_URL_TEST` and `PKFARE_BASE_URL_LIVE` of both `.env.example` files have named since OBE-159. It answers
 PKFare's Shopping, PrecisePricing, Penalty and AncillaryPricing from the fixtures X-057 committed (27 fixtures: the set
 of 2026-12-15 and one refusal kept from 2026-12-02, with their manifest), at the paths those fixtures recorded, and
-never invents a PKFare answer.
+never invents a PKFare answer. Since X-064's order part (2026-12-22, wave 92) it also answers PKFare's five order
+operations, PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder, from an order store in memory: each
+answer is the recorded file of its operation and of the order's state, filled with the fake's own order number, status,
+amounts and times.
 
 | Behaviour | Value |
 |---|---|
 | Every search, pricing and fare-rules request | Its recorded answer, whatever was asked: the fake reads nothing of the body but its `authentication` object (the partner id and the `sign`) |
 | AncillaryPricing (extras) | Only the sandbox's recorded refusal B069 "AncillaryPricing is offline-1": no answer with extras is recorded yet (R1) |
 | Signature | The legacy `sign` of the package's synthetic partner id and key (`FAKE_PARTNER_ID`, `FAKE_PARTNER_KEY`; no PKFare values); a missing or wrong one gets the fake's own `401` |
-| The order operations (PreciseBooking, OrderPricing, OrderDetail, CancelOrder, Ticketing, WalletBalance, ModifyOrderStatus) | `501` `not-served`: they are X-064's |
-| Another path or version | `404` `unknown-path`, naming the path and the four it serves |
-| Scripted refusals, slow answers, time-outs, dropped connections | For tests that start it in-process (`createPkfareFake`), on a clock they move |
+| The order operations (PreciseBooking, OrderPricing, OrderDetail, CancelOrder, Ticketing, WalletBalance, ModifyOrderStatus) | `501` `not-served`: they are X-064's. Since X-064's order part (2026-12-22): PreciseBooking books an order in the fake's store (status `TO_BE_PAID`, a hold of two hours by default on the fake's clock), and OrderPricing, Ticketing, OrderDetail and CancelOrder answer by the order's state, Ticketing paying it without a balance; a state no recording shows gets the fake's `no-fixture`, naming the gap; an order operation without its order number `400` `no-order-number`, with an unknown one `404` `unknown-order`; WalletBalance (X-076's, the wallet) and ModifyOrderStatus (the sandbox's only) stay `501` `not-served` |
+| Another path or version | `404` `unknown-path`, naming the path and the paths it serves |
+| Scripted refusals, slow answers, time-outs, dropped connections | For tests that start it in-process (`createPkfareFake`), on a clock they move; since X-064 also an order's scripts (`scriptBooking`, `scriptOrder`, a lost answer before or after the fake's write), status changes (`changeOrderStatus`), the end of its hold (`setOrderHoldEnd`) and its counters (`orderCounts`) |
 
 Start it for PKFare work only. Since OBE-160 (2026-12-16) the OTA API searches PKFare through the
 [[ingestion-engine]] (Shopping at `/json/shoppingV10`, the recorded set, by the owner's answer to (46a)), but only for a
@@ -200,7 +203,12 @@ tenant whose PKFare source sells: PKFare's global switch is off by default (plat
 writes a PKFare account, so a local account must hold the fake's two constants to be answered. Since OBE-162
 (2026-12-18) a PKFare offer is priced with PrecisePricing at `/json/precisePricing_V12` (before, its price answered
 `503 SUPPLIER_UNAVAILABLE`), and until OBE-169 a checkout on it cannot complete: PKFare's Create order refuses every
-order with `422 UNPROCESSABLE` `offer_not_bookable` before anything is sent. Since OBE-165 (2026-12-18) that price is
+order with `422 UNPROCESSABLE` `offer_not_bookable` before anything is sent. Since OBE-164 (2026-12-22) its price also
+asks Penalty and keeps its texts as the fare rules. Since OBE-169 (2026-12-22) a checkout on it books with one
+PreciseBooking on the fake, with Velexis's contact from the root `.env.local` (`PKFARE_CONTACT_EMAIL` and
+`PKFARE_CONTACT_PHONE`, for which the root `.env.example` holds placeholders; without both the completion answers `424
+SUPPLIER_NOT_CONFIGURED`), and the booking stays `pending` with its card hold until OBE-170 brings PKFare's Check
+payable. Since OBE-165 (2026-12-18) that price is
 sent only when the account also names the offers' currency as its wallet currency (`wallet_currency`, `USD` for the
 fake's recorded answers), else it answers `424 SUPPLIER_NOT_CONFIGURED` with nothing sent, and the priced offer stores
 PKFare's expected debit, which no answer returns. With `E2E_WITH_OTA=1` the end-to-end

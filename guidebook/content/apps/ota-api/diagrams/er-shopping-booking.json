@@ -76,7 +76,10 @@
         { "name": "offer_id", "type": "text", "key": "fk" },
         { "name": "parent_priced_offer_id", "type": "text", "key": "fk" },
         { "name": "supplier / supply_id", "type": "text (0007)" },
-        { "name": "response", "type": "jsonb (Flight Offers Price; since OBE-162 PKFare's { solution })" },
+        {
+          "name": "response",
+          "type": "jsonb (Flight Offers Price; since OBE-162 PKFare's { solution }, since OBE-164 { solution, penalty, velexis })"
+        },
         { "name": "supplier_valid_until / consumed_at", "type": "timestamptz (0015)" },
         {
           "name": "expected_debit_amount / expected_debit_currency / supplier_fee_amount",

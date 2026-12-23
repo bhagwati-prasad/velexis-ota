@@ -181,7 +181,10 @@ paid from a supplier balance and that hold captured money without a ticket, or w
 
 The page shows the deadline as the API answers it and sets no number of its own: N, K and H (OADR-0020 item 7) stay
 the owner's to set. No open case can arise on the stub yet: the cases come from `booking_supplier_orders`, and nothing
-adds a row before OBE-169 to OBE-174, so every OTA sees the empty text today ([[open-case]]). The page is OADR-0020
+adds a row before OBE-169 to OBE-174, so every OTA sees the empty text today ([[open-case]]). 2026-12-22: since
+OBE-169 a checkout of a source paid from a supplier balance writes such a row, locally and in tests only, but no case
+arises from it yet: its booking stays `pending` with nothing captured until OBE-170, and the mark of an order whose
+answer was lost is OBE-173's. The page is OADR-0020
 item 9 in the part OAD-027 builds, accepted with the owner's go for wave 81 on 2026-12-03; the page's words, the menu
 entry last under Operations, a deadline equal to now counting as overdue, the order (nearest deadline, then earliest
 opening, then booking id) and a kind or state it does not know shown as the API's own value are Proposed (lead), made

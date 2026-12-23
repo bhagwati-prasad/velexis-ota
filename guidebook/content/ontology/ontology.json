@@ -3846,7 +3846,7 @@
     },
     {
       "id": "svc-pkfare",
-      "label": "PKFare (flight supplier; searched by the OTA API since OBE-160 and priced since OBE-162, not booked before OBE-169, its switch off by default; only its sandbox recorded so far)",
+      "label": "PKFare (flight supplier; searched by the OTA API since OBE-160 and priced since OBE-162, not booked before OBE-169 and booked with PreciseBooking since OBE-169 where it sells, its switch off by default and off in every deployed environment; only its sandbox recorded so far)",
       "class": "Supplier"
     },
     {

@@ -235,7 +235,11 @@ Both APIs answer errors with **one JSON [[error-envelope]]** (`repo:packages/err
 - `VALIDATION_FAILED` carries `fieldErrors: [{ path, code, message }]` (JSON pointers); messages never echo the value.
 - Unknown failures are `500 INTERNAL_ERROR` with a generic message; the stack is only in the log.
 - `supplier` (the raw Amadeus issue) appears only in console scope, and since OBE-151 only for an OTA's own supply
-  source: an answer for a source Velexis supplies never carries it.
+  source: an answer for a source Velexis supplies never carries it. Since OBE-188 (2026-12-22) its `provider` is no
+  longer a closed list: it names the supplier of the OTA's own account whose error this is, `amadeus` today, and a later
+  release may answer new values, which a client treats as opaque; the new optional `providerCode` is a supplier's own
+  code as text, for a supplier whose codes are not integers. Every answer today still gives `amadeus` and no
+  `providerCode` (a minor SDK version, ADR-0030 Annex A rule 4.1).
 - Every response carries `X-Request-Id`, and every log line of that request carries the same [[request-id]]: always
   put it in a bug report.
 
@@ -249,7 +253,7 @@ sends (`repo:packages/errors/src/generated/catalogue.ts`, generated from both co
 
 | Code | Status | Where it comes from |
 |---|---|---|
-| `SUPPLIER_REJECTED` | 422 | The supplier refused a request with a 4xx message; for an OTA's own source, `error.supplier` holds the supplier's first error (console scope). Since OBE-151 no default text of an error code names a supplier, and a source Velexis supplies never gets `error.supplier` |
+| `SUPPLIER_REJECTED` | 422 | The supplier refused a request with a 4xx message; for an OTA's own source, `error.supplier` holds the supplier's first error (console scope). Since OBE-151 no default text of an error code names a supplier, and a source Velexis supplies never gets `error.supplier`; since OBE-188 its `provider` is open and `providerCode` may carry a code that is not an integer |
 | `ANCILLARY_NOT_AVAILABLE` | 422 | A bag or seat is not offered for that traveller and segment, or the airline refused it at pricing |
 | `BOOKING_ALREADY_CANCELLED` | 409 | Cancel or change of a booking that is already cancelled |
 | `AMADEUS_OFFICE_UNAVAILABLE` | 409 | Platform admin assigns an office that is not `available`, or the [[office-pool]] is empty |

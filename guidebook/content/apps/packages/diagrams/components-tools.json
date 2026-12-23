@@ -96,7 +96,7 @@
       "group": "pkfare",
       "kind": "api",
       "term": "pkfare-fake",
-      "detail": "Node `http`, 127.0.0.1 only (`PKFARE_STUB_PORT`, default 4950; refused in production). Answers Shopping, PrecisePricing, Penalty and AncillaryPricing (its recorded refusal B069 only, R1) at the paths the files recorded; a test's script (a recorded file, a refusal by code, slow, time-out, drop); its own errors without an `errorCode`; a request log without headers or bodies. Never invents a PKFare answer."
+      "detail": "Node `http`, 127.0.0.1 only (`PKFARE_STUB_PORT`, default 4950; refused in production). Answers Shopping, PrecisePricing, Penalty and AncillaryPricing (its recorded refusal B069 only, R1) at the paths the files recorded; a test's script (a recorded file, a refusal by code, slow, time-out, drop); its own errors without an `errorCode`; a request log without headers or bodies. Never invents a PKFare answer. Since X-064's order part (2026-12-22) the requests of PKFare's five order operations go to `orders.ts`, the order side: an order store in memory (the fake's own order numbers, status, amounts, a hold on the fake's clock), each answer the recorded file of the operation and of the order's state filled with the order's values, per-order scripts, status changes and counters; WalletBalance (X-076's) and ModifyOrderStatus answer its own `501` `not-served`."
     },
     {
       "id": "pkset",
