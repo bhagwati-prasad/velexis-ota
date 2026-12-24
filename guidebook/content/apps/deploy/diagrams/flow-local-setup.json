@@ -7,7 +7,7 @@
     {
       "title": "Install PostgreSQL 16 and Redis 7.4",
       "actor": "Developer",
-      "body": "Ubuntu 24.04 (apt) or macOS (Homebrew). The script starts them if installed but stopped. On Ubuntu, Redis comes from packages.redis.io, whose signing key `deploy/scripts/apt-signing-key.sh` takes from `https://packages.redis.io/keys/deb` only with the fingerprint `7D18B3118601AE8E7164060C1DAFBC586C45B649` (local-development.md §1; Redis revoked its old key on 2026-12-16).",
+      "body": "Ubuntu 24.04 (apt) or macOS (Homebrew). The script starts them if installed but stopped. On Ubuntu, Redis comes from packages.redis.io, whose signing key `deploy/scripts/apt-signing-key.sh` takes from `https://packages.redis.io/keys/deb` only with the fingerprint `7D18B3118601AE8E7164060C1DAFBC586C45B649` (local-development.md §1; Redis revoked its old key on 2026-12-16). Since FIX-W93-DEPLOY-KEYS (2026-12-24) PostgreSQL's key from PGDG is checked the same way, with the fingerprint that PostgreSQL's download page for Ubuntu prints.",
       "expect": "`psql --version` 16.x, `redis-server --version` 7.4.x."
     },
     {

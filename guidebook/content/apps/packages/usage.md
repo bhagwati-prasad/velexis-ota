@@ -218,7 +218,9 @@ version set Velexis builds on was ADR-0030 question 21, (46a): 2026-12-16, the o
 Q37 in parallel, and by whom, stays open; the manifest's own sentence that calls (46a) open predates the answer, and the
 next recording rewrites it; 2026-12-17: the owner's answer "Draft it, I will send it": the lead drafted one plain
 message to PKFare, Q37 among its questions, and the owner sends it from their own account; until the owner says it is
-sent, nothing is sent, and who records after PKFare answers stays open). A request must carry, in its body, the legacy
+sent, nothing is sent, and who records after PKFare answers stays open; 2026-12-24: who records is the owner
+("I record it myself": the wallet, B022 and, once PKFare switches it on, AncillaryPricing), who commits the files or
+hands them to the lead). A request must carry, in its body, the legacy
 `authentication` object (`partnerId` and `sign`) of the package's synthetic partner id and key (`FAKE_PARTNER_ID` and
 `FAKE_PARTNER_KEY`, no PKFare values; give them to the client under test as its account's partner id and key); the fake
 reads nothing else of the body, so a recorded answer comes back whatever was asked. In daily work start it for PKFare
@@ -272,7 +274,9 @@ manifest lists the entry "AncillaryPricing" as missing, so no answer with extras
 bag or a seat, and OBE-180's readers wait for a later recording, after PKFare enables the API (who asks PKFare and who
 records afterwards is open; 2026-12-17: the owner's answer "Draft it, I will send it": the lead drafted one plain
 message to PKFare and the owner sends it from their own account; until the owner says it is sent, nothing is sent, and
-who records after PKFare answers stays open). R1 is the lead's reading of X-058, Proposed (lead), kept by the owner's go
+who records after PKFare answers stays open; 2026-12-24: who records is the owner ("I record it myself": the wallet,
+B022 and, once PKFare switches it on, AncillaryPricing), who commits the files or hands them to the lead). R1 is the
+lead's reading of X-058, Proposed (lead), kept by the owner's go
 for wave 86. 2026-12-16: accepted with the owner's go for wave 87, as one of the proposals the wave-86 report named ("R1
 kept").
 
@@ -323,7 +327,8 @@ proves the order side. `@velexis/testing/pkfare` passes the order side through s
 order is proven against it. The order side's names, the order number's form, the choice of a recorded file by recorded
 order and amounts, `afterWrite`, a write applied to a `TO_BE_PAID` order only, `afterReads` counting OrderDetail reads,
 the targets `issued-without-tickets` and `rejected`, the two errors and the counters' two parts are Proposed (lead),
-made after the owner's go for wave 92 and named in the wave's report, where the owner may change it.
+made after the owner's go for wave 92 and named in the wave's report, where the owner may change it. 2026-12-23:
+accepted with the owner's go for wave 93.
 
 **What it never does.** It never invents a PKFare answer or a success and never calls PKFare. It never binds an
 address but `127.0.0.1`, and `pnpm stub:pkfare` refuses to start with `APP_ENV` or `NODE_ENV` `production`, so it
@@ -405,7 +410,9 @@ open and no version set is picked (2026-12-16: the owner answered (46a) with the
 set"; row PKF-124 keeps its status, since an answer of the owner is neither a page nor a fixture, and PKFare's own word
 on the set is Q37, whose sending stays open; 2026-12-17: the owner's answer "Draft it, I will send it": the lead drafted
 one plain message to PKFare and the owner sends it from their own account; until the owner says it is sent, nothing is
-sent, and who records after PKFare answers stays open); and the owner's own parts of A6 (ADR-0030 items 5, 23 and 27)
+sent, and who records after PKFare answers stays open; 2026-12-24: who records is the owner ("I record it myself": the
+wallet, B022 and, once PKFare switches it on, AncillaryPricing), who commits the files or hands them to the lead); and
+the owner's own parts of A6 (ADR-0030 items 5, 23 and 27)
 and decision 12 are not checked. With X-058 and X-059, phase C (P1) of the multi-supplier plan is done. The section's
 place and layout, the parts of each assumption, the wording of the verdicts, naming fields of the fixtures that no row
 records, and resting A8's verdict on the plan's own reading of "unticketed" are Proposed (lead), made after the owner's
@@ -426,7 +433,8 @@ ContentSource tags, `fareType`, `category`, `platingCarrier` and OrderDetail's `
 booking code of 14.4), and answer nothing; whether and by whom they, and Q37, are sent to PKFare stays open (2026-12-17:
 the owner's answer "Draft it, I will send it": the lead drafted one plain message to PKFare and the owner sends it from
 their own account; until the owner says it is sent, nothing is sent, and who records after PKFare answers stays open;
-2026-12-18: the draft also holds Q53, below).
+2026-12-18: the draft also holds Q53, below; 2026-12-24: who records is the owner ("I record it myself": the wallet,
+B022 and, once PKFare switches it on, AncillaryPricing), who commits the files or hands them to the lead).
 Both changes are Proposed (lead), made after the owner's go for wave 87 and named in the wave's report, where the owner
 may change it: the paragraph in place of a row and its place, and the fourteen questions, their numbers, groups and
 wording. 2026-12-17: accepted with the owner's go for wave 88.
@@ -454,7 +462,11 @@ after PKFare answers stays open. OBE-165 built option (A) meanwhile (the merchan
 as the offer reader puts it); the choice of (A) or (B) waits for PKFare's answer. The question's wording, its group and
 its number are Proposed (lead), made after the owner's go for wave 89 and named in the wave's report, where the owner
 may change it. 2026-12-19: accepted with the owner's go for wave 90; the message is still the owner's to send, and
-nothing is sent until the owner says so.
+nothing is sent until the owner says so. 2026-12-24: the lead's message holds 56 questions since wave 92, when the lead
+added Q54 to Q56 (`repo:ota/docs/suppliers/pkfare-facts.md` §13); it is the owner's to send
+("Send it now (Recommended)"), from the owner's own account; until the owner says it is sent, nothing is sent, and no
+agent sends it. Who records after PKFare answers is the owner ("I record it myself": the wallet, B022 and, once PKFare
+switches it on, AncillaryPricing).
 
 | What to try | Command | What should happen |
 |---|---|---|

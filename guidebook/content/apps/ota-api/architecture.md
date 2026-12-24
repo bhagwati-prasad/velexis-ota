@@ -411,7 +411,13 @@ deployed environment the wallet's currency stays `null` until PBE-084, so a PKFa
 search still lists PKFare offers: harmless while PKFare's switch stays off until OBE-169 (2026-12-22: OBE-169 has merged,
 and PKFare stays off in every deployed environment). Open points, named in the
 wave's report and none answered: Q53 and the choice of (A) or (B); the OTA document's `424` descriptions, which do not
-name the new cause (contract text, for the owner's word); OBE-170 (OrderPricing against the debit), OBE-172 (Ticketing's
+name the new cause (contract text, for the owner's word; 2026-12-24: they do since FIX-W93-API-TEXT, `316eca5b`, by the
+owner's pack "API description wording (2–3 h)": `FailedDependency` and `PaymentFailedDependency` name it, by the
+example of flights.price and checkout.complete, as a source paid from a supplier balance whose currency is not known
+yet or is not the offers' currency, with no supplier's name, and `PaymentFailedDependency` no longer says "no active
+Amadeus connection"; descriptions only, no operation, field or value changed, and the words are Proposed (lead), made
+after the owner's go for wave 93 and named in the wave's report, where the owner may change it); OBE-170 (OrderPricing
+against the debit), OBE-172 (Ticketing's
 reported debit), OBE-177 (the daily limit in the wallet's currency), OBE-180 (the debit with extras) and OBE-192 (an
 adjustment, after which debit and cost price differ; built on 2026-12-19, below). Proposed (lead), made after the
 owner's go for wave 89 and named in the wave's report, where the owner may change it: the go note's rulings as built (the fee as `merchantFee` and the
@@ -493,7 +499,9 @@ source, one look-up per rule per read had cost about 612 more Redis GETs per jou
 fix's trial counted about 18 more. The memo per call of `rules()` rather than per request, the memo holding each look-up's
 promise, the names `SourceLookups` and `sourceOf` and the commit's type `perf(supply)` are Proposed (lead), made after
 the owner's go for wave 90 and named in the wave's report, where the owner may change it. 2026-12-21: accepted with the owner's go for wave 91.
-Open: the reader's header still says that nothing calls it, stale since OBE-190 (a later task's comment). What
+Open: the reader's header still says that nothing calls it, stale since OBE-190 (a later task's comment). 2026-12-24:
+FIX-W93-STALE-CODE (`3d36c92b`) dated it: the header now says that the supplier selection, the carrier rules, the
+price rules and the search settings read `rules`, and that `currentSupplyIdOf` still has no production caller. What
 Velexis's rules cost a search after the fix is recorded in `repo:ota/docs/performance.md` §14 (OBE-220, 2026-12-21;
 under Testing), and what a second source costs a search in §15 (OBE-167, 2026-12-23; under Testing too).
 
@@ -506,7 +514,10 @@ contact's e-mail, as for any source) and no 3-D Secure requirement, each travell
 flights.price's answer, `priced_offers.booking_requirements` and checkout.create carry the same, and the checkout
 derives its requirements from them as for any source (`requirementsOf`, which tests no supplier's name; the documents it
 accepts follow the trip, a passport for an international one); `requirements.ts`, the contract and `packages/api-types`
-did not change. Four requirements of PreciseBooking that the checkout's shape cannot express are not carried: a
+did not change (2026-12-24: since FIX-W93-API-TEXT, `316eca5b`, the OTA document's descriptions of
+`PricingBookingRequirements`, `PricingTravelerRequirement`, `CheckoutRequirements`, `CheckoutContactRequirements` and
+`CheckoutTravelerRequirement` no longer call a requirement, a flag or a traveller id Amadeus's; descriptions only, no
+field changed). Four requirements of PreciseBooking that the checkout's shape cannot express are not carried: a
 nationality for every traveller; the gender M or F only; names of English letters and spaces only, within PKFare's
 lengths (B062, B064); and, when a document is needed, its expiry at least six months after the last flight and its
 nationality (B065). How they are expressed is the owner's open question, to be answered before OBE-169 starts (the
@@ -549,10 +560,14 @@ for wave 92 as the lead reads it. Proposed (lead), made after the owner's go for
 where the owner may change it: that reading; Penalty at once after PrecisePricing and only for a pricing stored as a
 priced offer; what is readable, a text naming the supplier left out (ADR-0030 Annex A rule 1.1); the stored copy; the
 member `fareRuleTexts` and the set's members, the summary unknown for every text; the answer without a call for a priced
-offer stored without texts; and the file `penalty.ts` and its names. Open, named in the wave's report and none
+offer stored without texts; and the file `penalty.ts` and its names. 2026-12-23: accepted with the owner's go for
+wave 93. Open, named in the wave's report and none
 answered: `FareRuleSet.raw` for a Velexis source (G7); PKF-019 (Q18) and Q49, in the PKFare message, drafted and not
 sent until the owner says so; C10 after the launch; the OTA document's descriptions of `FareRuleSet` and
-`PricedOffer.fareRules`, which still name Amadeus (N2, C6).
+`PricedOffer.fareRules`, which still name Amadeus (N2, C6; 2026-12-24: since FIX-W93-API-TEXT, `316eca5b`, they say
+what a source that answers its fare rules as texts gives, one fare component per text and no category, and that
+flights.getFareRules answers the rules the source gave with the price or loads them with one more call; `raw` keeps
+"Verbatim Amadeus fare rules", now saying that it is empty for such a source, while G7 stays open).
 
 Since OBE-221 (2026-12-22; the owner's answer (d) of 2026-12-22, "Checkout now, contract later (Recommended)") the
 checkout refuses, for a PKFare priced offer, the travellers that PreciseBooking would refuse, with today's field codes
@@ -572,8 +587,11 @@ sets none (Amadeus, the tests' fake supplier) is checked as before, and the pric
 part is a later release's task, not written. Tests: `booking-requirements.test.ts`,
 `repo:ota/backend/src/checkout/requirements.test.ts` and `pkfare-checkout-requirements.int.test.ts`. Proposed (lead),
 made after the owner's go for wave 92 and named in the wave's report, where the owner may change it: the rules' names and
-members, these checks at checkout.setTravelers only, and their order. Open, named in the wave's report: the
-storefront's own words for these field codes (a possible small fix before PKFare is switched on; no task proposed), and
+members, these checks at checkout.setTravelers only, and their order. 2026-12-23: accepted with the owner's go for
+wave 93. Open, named in the wave's report: the
+storefront's own words for these field codes (a possible small fix before PKFare is switched on; no task proposed;
+2026-12-24: they stay as they are for now, by the owner's "(c) Leave for now (Recommended)", to change before PKFare
+is switched on in any deployed environment, the pilot's included), and
 B062's 40 characters and P008, points of the PKFare message.
 
 Since OBE-169 (2026-12-22; multi-supplier plan §4.9 and §4.10, money rules 1 and 2, plan key BM7-03; OADR-0002 point 4,
@@ -618,8 +636,11 @@ restart after the write-ahead, a lost answer before and after the fake's write, 
 where the owner may change it: the placement's member `pricesAgainBeforeOrder`; the write-ahead before the consume; the
 `503` of a reference not consumed; the order number written before Check payable, and once; the public error of each
 row of the code table; the document type `P` or `O`; the two configuration entries' names, the phone's form and the
-patterns; and the snapshot reader's names and the one form it reads. Open, named in the wave's report: no test pins
-`lastTktTime` to the neutral order's pay-by time (the audit's surviving mutation; no task proposed); OBE-170's Check
+patterns; and the snapshot reader's names and the one form it reads. 2026-12-23: accepted with the owner's go for
+wave 93. Open, named in the wave's report: no test pins
+`lastTktTime` to the neutral order's pay-by time (the audit's surviving mutation; no task proposed; 2026-12-24: it
+rides OBE-170, by the owner's "(a) Ride OBE-170 (Recommended)": OBE-170, the first task that reads the pay-by time,
+adds that test, with a derived deadline unless a new recording brings one); OBE-170's Check
 payable and X-076's wallet; the PKFare message's points (among them Q10, Q42, Q43 and whether PreciseBooking takes `O`
 for an identity card of a country other than China), drafted and not sent until the owner says so.
 
@@ -1260,7 +1281,7 @@ Timeouts and batch sizes are constants (`repo:ota/backend/src/supply/adapters/am
 | Contract | `repo:ota/backend/test/contract` (route parity with `x-milestone`, response conformance, migration `0002` byte check, redaction coverage) | `pnpm --filter @velexis/ota-backend test -- contract` |
 | Integration | `repo:ota/backend/test/integration` (every endpoint: success, validation, auth, two-tenant isolation; PAN absence) | `pnpm --filter @velexis/ota-backend test:int -- test/integration/bookings/cancel.int.test.ts` |
 | Cross-backend | `repo:ota/backend/test/cross-backend/m5.xb.test.ts` (built platform + OTA processes) | `pnpm --filter @velexis/ota-backend test:xb` after building both backends |
-| Load (by hand) | `repo:ota/backend/test/load/README.md` (`search-load.mjs`, `booking-load.mjs`; since OBE-194, 2026-12-20, `search-load.mjs --rules <n>` writes n Velexis rules, 0 to 1000, before the API starts, its section "The cost of rules (OBE-194)"; the timed proof of the 500 ms budget with rules is OBE-220's, done on 2026-12-21, whose series and Verify run 1000 searches since the owner's answers of that day; since OBE-167, 2026-12-23, `search-load.mjs --pkfare-delay-ms <n>` searches the [[pkfare-fake]] beside the Amadeus stub, behind a proxy that holds every answer n ms, and `--pkfare-switched-off` sets the same side up with every tenant's PKFare connection off, both with `APP_ENV` `test` and USD, its section "Two sources (OBE-167)") | See its README; results in `repo:ota/docs/performance.md` (with rules: §14, OBE-220; within 500 ms at 1000 searches, the count the owner chose after the results were known; at 200 searches 3 of 9 runs, and 4 of 9 with a longer warm-up, above it; with two sources: §15, OBE-167, every counted run within 500 ms at 1000 searches, the highest 490.6 ms) |
+| Load (by hand) | `repo:ota/backend/test/load/README.md` (`search-load.mjs`, `booking-load.mjs`; since OBE-194, 2026-12-20, `search-load.mjs --rules <n>` writes n Velexis rules, 0 to 1000, before the API starts, its section "The cost of rules (OBE-194)", since FIX-W93-STALE-DOCS (2026-12-24) "The cost of rules (OBE-194, OBE-220)"; the timed proof of the 500 ms budget with rules is OBE-220's, done on 2026-12-21, whose series and Verify run 1000 searches since the owner's answers of that day; since OBE-167, 2026-12-23, `search-load.mjs --pkfare-delay-ms <n>` searches the [[pkfare-fake]] beside the Amadeus stub, behind a proxy that holds every answer n ms, and `--pkfare-switched-off` sets the same side up with every tenant's PKFare connection off, both with `APP_ENV` `test` and USD, its section "Two sources (OBE-167)") | See its README; results in `repo:ota/docs/performance.md` (with rules: §14, OBE-220; within 500 ms at 1000 searches, the count the owner chose after the results were known; at 200 searches 3 of 9 runs, and 4 of 9 with a longer warm-up, above it; with two sources: §15, OBE-167, every counted run within 500 ms at 1000 searches, the highest 490.6 ms; since 2026-12-24 §16, the read-only looks of wave 93: at 200 searches with no rules three runs with p95s of 363.4 to 386.5 ms, none above 500 ms, a measurement and no verdict on the budget, which the owner judges at 1000 searches) |
 | End to end | `repo:tools/e2e/specs/storefront`, `repo:tools/e2e/specs/ota-admin` | `E2E_WITH_OTA=1 pnpm test:e2e -- --project=storefront specs/storefront/search.e2e.ts` |
 
 Test names end with the plan's task id and criterion (`… [OBE-031 AC2]`), which is the fastest way to find the test of
@@ -1307,7 +1328,9 @@ of the harness changed for it; the one defect the suite found, a search in a cur
 prepared, was fixed in the adapter (PKFare's `prepare` skips it with `currency`, Key flows). Part 2 against PKFare is
 OBE-184's, which extends this harness. The harness's scripts and derived answers, its two-second time-outs and the place
 of the currency skip are Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where
-the owner may change it. The folder's file names, the harness, case and
+the owner may change it. 2026-12-23: accepted with the owner's go for wave 93, whose
+"(a) Yes, derived and named (Recommended)" keeps these derived answers and also allows, at run time, answers derived
+for order states the sandbox never showed. The folder's file names, the harness, case and
 broken-fake names, the base query and the deadlines of the fake are Proposed (lead), made after the owner's
 go for wave 76 and named in the wave's report, where the owner may change it. 2026-11-30: accepted with the owner's
 go for wave 77 ("and then start wave 77").
@@ -1568,6 +1591,14 @@ named in the wave's report, where the owner may change it. 2026-12-22: accepted 
 no profile was taken: why the first searches are slow, where the rules' CPU goes, why one 100-rule run at 1000 searches
 had slow searches mid-run, and why the machine was slower than on 2026-12-19; and, for the owner, the 500 ms budget at
 200 searches without any rule (two of the three 0-rule runs with the longer warm-up were above it; no task is proposed).
+2026-12-24: LOOK-Y6, a read-only look of wave 93 (`repo:ota/docs/performance.md` §16), ran 200 searches with no rules
+three times on the 2.10 GHz machine, on the wave's head after its four merges: the three p95s of `flights.search`
+without the stub delay were 363.4, 386.5 and 366.3 ms, none above 500 ms, and one run of 1000 searches gave 161.3 ms;
+these are measurements on one machine, not a verdict on the budget, which the owner judges at 1000 searches. The runs
+support that the slow first searches are a queue of the searches that start together (the first wave's median grows with
+the visitors that start it: 112.3 to 117.8 ms at 1 visitor, 273.5 to 285.6 ms at 5, 364.5 to 398.1 ms at 10); the JIT,
+the pools, cold tenant caches and the Amadeus buckets are ruled out as its cause, and which shared part they queue on is
+not shown, since again no profile was taken. These points and the others stay open.
 
 Since OBE-167 (2026-12-23; plan key BM6-10; built with the owner's go for wave 92) `repo:ota/docs/performance.md` §15
 holds the load test of the merged search of two sources and the PKFare search deadline fixed from it. By the owner's
@@ -1595,10 +1626,19 @@ and every search answered the Amadeus offers. Proposed (lead), made after the ow
 wave's report, where the owner may change it: the go note's rulings for the runs and the number, the derived
 PrecisePricing answer `derived-load-first-offer` that confirms the page's first PKFare offer, the JSON's row durations,
 the lead's rulings for the counted runs and for §15 on two machines, and the builders', reviewers' and integrators' own
-choices. Open, named in the
+choices. 2026-12-23: accepted with the owner's go for wave 93, whose "(a) Yes, derived and named (Recommended)" keeps
+these derived answers and also allows, at run time, answers derived for order states the sandbox never showed; whether
+20822 ms is adopted stays open, by "(a) Leave it open (Recommended)". Open, named in the
 wave's report and shown by no run: whether 20822 ms is adopted; the search budget at 200 searches and why the first
 searches are slow; why the machine slowed and restarted; PKFare's real times and rate limits (PKF-014, Q28) and its
-currencies (PKF-017, Q17).
+currencies (PKF-017, Q17). 2026-12-24: LOOK-Y6 measured the search at 200 searches and its first searches (OBE-220's
+paragraph above). LOOK-Z7, a read-only look of wave 93 (§16 too), compared the OTA backend's whole `test:int` runs of
+waves 89 to 92: on 2026-12-22 the runs on the 2.30 GHz machine from 19:00 UTC took on average 223.12 s (24.2 %)
+longer than those before, on the same CPU model string, boot and code, none of it from new files and every part of
+the run grown together, and what made them slower is not shown; the 2.10 GHz runs of 2026-12-23 took on average
+264.91 s (28.8 %) longer than the runs before 19:00, of which the CPU ratio of the calibrations explains about 206 s;
+the machine restarted three times on 2026-12-22, at times that do not line up with that step. Each of these points
+stays open.
 
 In OBE-194's first round (2026-12-19) `[OBE-140 AC1]` of the Amadeus conformance suite failed once in a full run
 (`expectNoCardNumber` found a Luhn-valid run of digits in the Request ticketing call's call-log row and log line, line
