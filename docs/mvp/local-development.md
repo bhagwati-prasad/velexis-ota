@@ -10,7 +10,7 @@ Related: [`AGENTS.md`](../../AGENTS.md) §10 (command cheat sheet), [`architectu
 |---|---|---|
 | Node.js | 24 LTS (`.nvmrc`; [ADR-0029](adr/0029-nodejs-24-runtime.md)) | `nvm install` in the repository root (`brew install nvm`), then `nvm alias default 24`; moving between majors: [`runbooks/node-upgrade.md`](runbooks/node-upgrade.md) §4 |
 | pnpm | 9 (exact version in `package.json` → `packageManager`) | `corepack enable` (corepack ships with Node 24) |
-| PostgreSQL | 16 | PGDG apt repository: `sudo apt install postgresql-16` (`brew install postgresql@16`; keg-only, `dev-setup.sh` finds its `psql` itself) |
+| PostgreSQL | 16 | PGDG apt repository, with its signing key from `https://www.postgresql.org/media/keys/ACCC4CF8.asc` (fingerprint `B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8`, the one PostgreSQL's download page for Ubuntu prints, checked by `apt-signing-key.sh` as Redis's is, below; FIX-W93-DEPLOY-KEYS): `sudo apt install postgresql-16` (`brew install postgresql@16`; keg-only, `dev-setup.sh` finds its `psql` itself) |
 | Redis | 7.4 | packages.redis.io apt repository, pinned to 7.4, with its signing key from `https://packages.redis.io/keys/deb` (fingerprint `7D18B3118601AE8E7164060C1DAFBC586C45B649`, below): `sudo apt install redis-server redis-tools` (`brew install redis`) |
 | Mailpit | 1.2x | `sudo bash < <(curl -sL https://raw.githubusercontent.com/axllent/mailpit/develop/install.sh)` (`brew install mailpit`) |
 | Stripe CLI | 1.x | Stripe's apt repository or the release binary (`brew install stripe/stripe-cli/stripe`); only from M3 |

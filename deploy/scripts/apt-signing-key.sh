@@ -17,6 +17,10 @@
 # 7D18B3118601AE8E7164060C1DAFBC586C45B649; the old key of https://packages.redis.io/gpg (fingerprint
 # 54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C) is revoked. The dev-setup job of .github/workflows/ci.yml,
 # provision-vm.sh's step packages and box B2 of deploy/demo-deployment.html take Redis's key through this script.
+# Since 2026-12-24 (FIX-W93-DEPLOY-KEYS) they take PGDG's key through it too, and provision-vm.sh also NodeSource's
+# and Caddy's; each call names the key's address, its fingerprint and the keyring. PGDG's fingerprint is the one that
+# PostgreSQL's download page prints, and Caddy's ends in the key id that Cloudsmith's setup page names. NodeSource
+# publishes no fingerprint, so its call pins the key that its address served on 2026-12-24.
 # Tested by tools/ci/apt-signing-key.test.mjs, without the network.
 # =====================================================================================================
 set -euo pipefail

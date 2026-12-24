@@ -10,6 +10,13 @@
 // Then the places that take Redis's key (ci.yml's dev-setup job, provision-vm.sh's step packages, the demo page's box B2)
 // must call the script with Redis's key address and that fingerprint, the two runbooks must name it, and no file but
 // the plans' records may still download from the revoked key's address. gpg (package gnupg) must be installed.
+//
+// FIX-W93-DEPLOY-KEYS (the owner's go for wave 93 of 2026-12-23): the same script takes the keys of NodeSource, PGDG
+// and Caddy (VENDORS below), each served here from a copy of what its address served on 2026-12-24, byte for byte:
+// fixtures/nodesource-repo.asc, fixtures/pgdg-ACCC4CF8.asc and fixtures/caddy-stable.asc (public keys). Their calls in
+// provision-vm.sh's step packages, PGDG's in the dev-setup job and box B2, and the VM runbook's table and its one-off
+// line for a VM set up from packages.redis.io before 2026-12-16 are checked too, and no tracked file but the plans'
+// records may pipe a downloaded key into gpg --dearmor any more.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -261,5 +268,221 @@ describe("the places that take Redis's key", () => {
     // names the revoked address and, elsewhere on its line, curl is no download.
     const downloads = hits.filter((hit) => /\b(curl|wget)\b[^`|]*packages\.redis\.io\/gpg/.test(hit));
     assert.deepEqual(downloads, [], "a download from https://packages.redis.io/gpg");
+  });
+});
+
+// ---- FIX-W93-DEPLOY-KEYS: the keys of NodeSource, PGDG and Caddy ------------------------------------------------
+
+/**
+ * Each vendor's key address, the fingerprint its calls pin, its keyring, the committed copy of what the address served
+ * on 2026-12-24 and the number of subkeys in it (the script counts primary keys only, so subkeys are accepted).
+ * PGDG's fingerprint is the one PostgreSQL's download page for Ubuntu prints; Caddy's ends in the key id
+ * 155B6D79CA56EA34 that Cloudsmith's setup page names; NodeSource publishes none, so its fingerprint is the one of the
+ * key its address served that day.
+ */
+const VENDORS = [
+  {
+    name: "NodeSource",
+    url: "https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key",
+    fingerprint: "6F71F525282841EEDAF851B42F59B5F99B1BE0B4",
+    keyring: "/etc/apt/keyrings/nodesource.gpg",
+    fixture: join(ROOT, "tools/ci/fixtures/nodesource-repo.asc"),
+    subkeys: 1,
+  },
+  {
+    name: "PGDG",
+    url: "https://www.postgresql.org/media/keys/ACCC4CF8.asc",
+    fingerprint: "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8",
+    keyring: "/etc/apt/keyrings/pgdg.gpg",
+    fixture: join(ROOT, "tools/ci/fixtures/pgdg-ACCC4CF8.asc"),
+    subkeys: 0,
+  },
+  {
+    name: "Caddy",
+    url: "https://dl.cloudsmith.io/public/caddy/stable/gpg.key",
+    fingerprint: "65760C51EDEA2017CEA2CA15155B6D79CA56EA34",
+    keyring: "/etc/apt/keyrings/caddy.gpg",
+    fixture: join(ROOT, "tools/ci/fixtures/caddy-stable.asc"),
+    subkeys: 3,
+  },
+];
+const [, PGDG, CADDY] = VENDORS;
+const REDIS = { name: "Redis", fingerprint: REDIS_FINGERPRINT, fixture: REDIS_KEY };
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The colon records of a key file, as gpg prints them, read in a throwaway home. */
+function keyRecords(file) {
+  const home = mkdtempSync(join(scratch, "gnupg-"));
+  chmodSync(home, 0o700);
+  return execFileSync("gpg", ["--batch", "--quiet", "--show-keys", "--with-colons", file], {
+    encoding: "utf8",
+    env: { ...process.env, GNUPGHOME: home },
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+    .split("\n")
+    .map((line) => line.split(":"));
+}
+const subkeyFingerprints = (file) => {
+  const out = [];
+  let open = false;
+  for (const fields of keyRecords(file)) {
+    if (fields[0] === "pub") open = false;
+    else if (fields[0] === "sub") open = true;
+    else if (open && fields[0] === "fpr") {
+      out.push(fields[9]);
+      open = false;
+    }
+  }
+  return out;
+};
+
+describe("apt-signing-key.sh with the keys of NodeSource, PGDG and Caddy", () => {
+  it("[FIX-W93-DEPLOY-KEYS AC2] the fixtures: each copy holds one primary key with the fingerprint its calls pin, and its subkeys", () => {
+    for (const v of VENDORS) {
+      assert.deepEqual(primaryFingerprints(v.fixture), [v.fingerprint], v.name);
+      assert.equal(subkeyFingerprints(v.fixture).length, v.subkeys, v.name);
+    }
+    assert.ok(CADDY.fingerprint.endsWith("155B6D79CA56EA34"), "Caddy's key id, as Cloudsmith names it");
+    const all = [...VENDORS.map((v) => v.fingerprint), REDIS_FINGERPRINT, OTHER_FINGERPRINT];
+    assert.equal(new Set(all).size, all.length, "every key is another");
+  });
+
+  it("[FIX-W93-DEPLOY-KEYS AC2] accepts each vendor's key, subkeys and all, and writes it, dearmored, to the keyring (0644), over HTTPS only", () => {
+    for (const v of VENDORS) {
+      const r = run({ url: v.url, fingerprint: v.fingerprint, body: v.fixture });
+      assert.equal(r.status, 0, `${v.name}: ${r.stderr}`);
+      assert.match(r.stdout, new RegExp(`now holds the key ${v.fingerprint} of ${escapeRe(v.url)}\\n$`));
+      assert.deepEqual(primaryFingerprints(r.keyring), [v.fingerprint], v.name);
+      assert.deepEqual(subkeyFingerprints(r.keyring), subkeyFingerprints(v.fixture), v.name);
+      assert.notEqual(readFileSync(r.keyring, "latin1").slice(0, 5), "-----", `${v.name}: dearmored`);
+      assert.equal(statSync(r.keyring).mode & 0o777, 0o644, v.name);
+      for (const arg of ["-fsSL", "--proto", "=https", "--tlsv1.2", v.url]) {
+        assert.ok(r.curlArgs.includes(arg), `${v.name}: curl got ${arg}: ${r.curlArgs.join(" ")}`);
+      }
+    }
+  });
+
+  it("[FIX-W93-DEPLOY-KEYS AC2] refuses another key at each vendor's address, naming both fingerprints, and leaves the keyring as it was", () => {
+    // Each address serving the next vendor's key and Redis's: a key changed at the source is refused, whoever made it.
+    for (const [i, v] of VENDORS.entries()) {
+      for (const other of [VENDORS[(i + 1) % VENDORS.length], REDIS]) {
+        const r = run({ url: v.url, fingerprint: v.fingerprint, body: other.fixture });
+        assert.equal(r.status, 1, `${v.name} serving ${other.name}'s key`);
+        assert.match(
+          r.stderr,
+          new RegExp(`fingerprint ${v.fingerprint}, found 1 \\(${other.fingerprint}\\); .* was not changed`),
+        );
+        assert.equal(readFileSync(r.keyring, "utf8"), "the keyring before the run\n");
+      }
+    }
+  });
+
+  it("[FIX-W93-DEPLOY-KEYS AC2] refuses each vendor's key when the expected fingerprint has its first or its last digit changed, or is one of its subkeys'", () => {
+    const oneDigitOff = (fpr, at) => fpr.slice(0, at) + (fpr[at] === "0" ? "1" : "0") + fpr.slice(at + 1);
+    for (const v of VENDORS) {
+      for (const expected of [
+        oneDigitOff(v.fingerprint, 0),
+        oneDigitOff(v.fingerprint, 39),
+        ...subkeyFingerprints(v.fixture),
+      ]) {
+        const r = run({ url: v.url, fingerprint: expected, body: v.fixture });
+        assert.equal(r.status, 1, `${v.name}: ${expected}`);
+        assert.match(r.stderr, new RegExp(`fingerprint ${expected}, found 1 \\(${v.fingerprint}\\)`));
+        assert.equal(readFileSync(r.keyring, "utf8"), "the keyring before the run\n");
+      }
+    }
+  });
+});
+
+describe("the places that take the vendors' keys", () => {
+  const read = (file) => readFileSync(join(ROOT, file), "utf8");
+  const scriptCall = (v) => `apt-signing-key.sh ${v.url} ${v.fingerprint} ${v.keyring}`;
+
+  it("[FIX-W93-DEPLOY-KEYS AC3] provision-vm.sh's step packages takes every vendor's key through the script, before the source line that names its keyring", () => {
+    const packages =
+      read("deploy/scripts/provision-vm.sh").match(/^step_packages\(\) \{\n[\s\S]*?\n\}$/m)?.[0] ?? "";
+    const lines = packages.split("\n");
+    const redis = { url: REDIS_KEY_URL, fingerprint: REDIS_FINGERPRINT, keyring: REDIS_KEYRING };
+    for (const v of [...VENDORS, redis]) {
+      const at = lines.indexOf(
+        `  bash "$DEPLOY_DIR/scripts/apt-signing-key.sh" ${v.url} ${v.fingerprint} ${v.keyring}`,
+      );
+      assert.ok(at >= 0, `step_packages calls the script for ${v.url}`);
+      const source = lines.findIndex((line) => line.includes(`[signed-by=${v.keyring}]`));
+      assert.ok(source > at, `the source line of ${v.keyring} comes after its key`);
+    }
+    assert.equal(
+      lines.filter((line) => line.includes("apt-signing-key.sh")).length,
+      4,
+      "four keys, four calls",
+    );
+    assert.deepEqual(
+      lines.filter((line) => /\bcurl\s+-|--dearmor/.test(line)),
+      [],
+      "no other download (curl and its options), no dearmor",
+    );
+  });
+
+  it("[FIX-W93-DEPLOY-KEYS AC3] ci.yml's dev-setup job and the demo page's box B2 take PGDG's key through the script", () => {
+    const install = parseWorkflow(read(".github/workflows/ci.yml"))
+      .get("dev-setup")
+      .steps.find((s) => (s.name ?? "").startsWith("Install PostgreSQL 16 and Redis 7.4"));
+    assert.ok(install, "the dev-setup job's install step");
+    const run = install.run.split("\n");
+    assert.ok(run.includes(`sudo bash deploy/scripts/${scriptCall(PGDG)}`), install.run);
+    assert.deepEqual(
+      run.filter((line) => /\bcurl\s+-|--dearmor/.test(line)),
+      [],
+      "no other download in the step",
+    );
+    const page = read("deploy/demo-deployment.html").split("\n");
+    assert.ok(page.includes(`sudo bash deploy/scripts/${scriptCall(PGDG)}`), "box B2");
+    assert.deepEqual(
+      page.filter((line) => /--dearmor/.test(line)),
+      [],
+      "no dearmor on the page",
+    );
+  });
+
+  it("[FIX-W93-DEPLOY-KEYS AC4] the VM runbook names every vendor's key address and fingerprint, and the one-off line for an older VM", () => {
+    const runbook = read("docs/mvp/deployment-single-vm.md");
+    for (const v of VENDORS) {
+      assert.ok(
+        runbook.includes(v.url) && runbook.includes(v.fingerprint),
+        `the runbook names ${v.name}'s key`,
+      );
+    }
+    // R1, the owner's "(i) One-off runbook line (Recommended)" of 2026-12-24: the line, and no open point left.
+    const oneOff = `sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key.sh ${REDIS_KEY_URL} ${REDIS_FINGERPRINT} ${REDIS_KEYRING}`;
+    assert.ok(runbook.split("\n").includes(oneOff), "the one-off line");
+    assert.ok(
+      !runbook.includes("What such a VM must do beyond that page is not settled yet"),
+      "the open point is answered",
+    );
+    const local = read("docs/mvp/local-development.md");
+    assert.ok(
+      local.includes(PGDG.url) && local.includes(PGDG.fingerprint),
+      "local-development.md names PGDG's key",
+    );
+  });
+
+  it("[FIX-W93-DEPLOY-KEYS AC4] no tracked file but the plans' records pipes a downloaded key into gpg --dearmor", () => {
+    const grep = spawnSync(
+      "git",
+      ["grep", "-n", "-e", "--dearmor", "--", ".", ":!*/plans/*", ":!tools/ci/apt-signing-key.test.mjs"],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024, // the built guidebook's lines (see the AC3 case above)
+        env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+      },
+    );
+    assert.equal(grep.error, undefined, `git grep: ${grep.error?.message}`);
+    assert.ok(grep.status === 0 || grep.status === 1, grep.stderr);
+    const piped = grep.stdout
+      .split("\n")
+      .filter(Boolean)
+      .filter((hit) => /\b(curl|wget)\b[^`]*\|[^`]*--dearmor/.test(hit));
+    assert.deepEqual(piped, [], "a download piped into gpg --dearmor");
   });
 });
