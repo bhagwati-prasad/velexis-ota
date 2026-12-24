@@ -526,7 +526,8 @@ describe("the PKFare price call: the expected debit [OBE-165 AC1]", () => {
         throw new Error("not priced");
       }
       expect(answer.expectedDebit).toEqual({ amount: debit, currency: "USD", fee: "0" });
-      // Computed apart from the price, it equals the confirmed offer's total (until OBE-192 adjusts a price).
+      // Computed apart from the price, it equals the confirmed offer's total, as the adapter answers it: a Velexis
+      // price rule (OBE-192) adjusts the price later, in the engine, and never the debit.
       expect(answer.pricedOffer.offers[0]?.parsed.price.grandTotal).toBe(debit);
     },
   );

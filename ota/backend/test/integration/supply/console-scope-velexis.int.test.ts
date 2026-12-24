@@ -4,7 +4,9 @@
 // scope, and has a booking of that source; staff list the bookings, open the booking with its events and fare rules,
 // and ask for its verbatim order. No console answer holds an `amadeus` member that is not `null`, `diagnostics`, a
 // supplier warning, an office id, an order id, a call-log id or the actor name "Amadeus"; `netPrice` equals the stored
-// cost price (the row's net total: until OBE-192 the price Velexis sets equals the supplier's net), and
+// cost price (the row's net total: until OBE-192 the price Velexis sets equals the supplier's net; 2026-12-24,
+// FIX-W93-STALE-CODE: since OBE-192 it is the supplier's net plus the adjustment of a Velexis price rule that applied,
+// and this file writes no such rule, so it still equals the supplier's net), and
 // console.bookings.retrieve answers `409 BOOKING_NOT_MODIFIABLE` with `not_supported` and calls no supplier. The one
 // `amadeus` member kept was the mapping the contract requires on today's extras options (`AncillaryOption`), until
 // OBE-185 (the lead's ruling S16). 2026-12-12 (OBE-185): such a source's lists are empty and its options are in `extras`
@@ -567,7 +569,10 @@ async function consoleBookingAnswers(booking: BookingOf) {
   return { list, row: row ?? {}, opened, retrieved, orderReads };
 }
 
-/** The stored net total of a flight offer and of a priced offer: the OTA's cost price until OBE-192. */
+/**
+ * The stored net total of a flight offer and of a priced offer: the OTA's cost price, which equals the supplier's net
+ * here, since no Velexis price rule (OBE-192) applies in this file.
+ */
 async function storedNetOf(offerId: string, pricedOfferId: string) {
   return await tenantTx(tenantDb, "tenant_alpha", async (trx) => ({
     offer: (

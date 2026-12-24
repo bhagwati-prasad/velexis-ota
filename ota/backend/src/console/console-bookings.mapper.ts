@@ -74,6 +74,9 @@
 //     booking never shows (console-booking-actions.service.ts refuses it with `409 BOOKING_NOT_MODIFIABLE`).
 //   The net amounts (`net`, `ConsoleBookingPricing`) are the OTA's cost price (rule 3.2): until Velexis's price rules
 //   exist (OBE-192) the price Velexis sets equals the supplier's net, so the stored amounts are answered as they are.
+//   2026-12-24 (FIX-W93-STALE-CODE): since OBE-192 the stored amounts are that cost price, the supplier's net plus the
+//   adjustment of a Velexis price rule that applied (a booking's net starts at its priced offer's `net_total`), so they
+//   are still answered as they are.
 //   The actor name "Supplier" is the block's proposal, accepted with the owner's go for wave 83. Proposed (lead), made
 //   after the owner's go for wave 83 and named in the wave's report, where the owner may change it: the member and
 //   parameter `velexisSource` of each function, the events' call-log id, the empty `automatedProcess`, and the place of

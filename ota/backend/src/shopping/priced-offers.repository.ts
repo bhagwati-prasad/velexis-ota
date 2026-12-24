@@ -21,7 +21,9 @@
 // priced offer: a later pricing that answers an equal reference (PKF-132) makes another priced offer with its own
 // validity. Proposed (lead), made after the owner's go for wave 88 and named in the wave's report, where the owner may
 // change it: the name `consumePriceReference`, `updated_at` set with `consumed_at`, and the caller's time as an argument.
-// 2026-12-18: accepted with the owner's go for wave 89.
+// 2026-12-18: accepted with the owner's go for wave 89. 2026-12-24 (FIX-W93-STALE-CODE): since OBE-169 the completion
+// of a PKFare checkout calls `consumePriceReference` (`recordSending` of bookings/booking-orchestrator.service.ts) in
+// the transaction that records the sending, once per order, after pricing the offer again.
 //
 // 2026-12-18 (OBE-165 step 5; multi-supplier plan §4.10, plan key BM6-08; OADR-0020 items 1, 2 and 9; tenant migration
 // 0016): a priced offer of a source paid from a supplier balance stores the expected debit, its currency and the

@@ -24,7 +24,9 @@
 // (`auth.resendVerification`), and other failures show their state next to the button, with Retry where it may help.
 // The address `#fare-rules` (the checkout's payment step links to it) opens the "Changes and refunds" disclosure.
 // The total box says "This fare cannot be changed or refunded." exactly when the priced offer's `conditions` say both
-// `refundable: false` and `changeable: false` (OFE-033; a low-cost fare of OBE-164 answers both, OADR-0020 item 12);
+// `refundable: false` and `changeable: false` (OFE-033; a low-cost fare of OBE-164 answers both, OADR-0020 item 12;
+// 2026-12-24, FIX-W93-STALE-CODE: OBE-164 built no low-cost fare, which comes with low-cost content in a later release,
+// and a PKFare fare's conditions are not known);
 // a condition that is `true` or not known (`null`, absent) leaves the line out.
 // Every amount is the API's own: the page never adds, subtracts or multiplies prices.
 

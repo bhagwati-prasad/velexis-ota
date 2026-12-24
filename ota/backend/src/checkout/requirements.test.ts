@@ -7,6 +7,8 @@
 // and `requirementsOf`, as checkout.create does; the reader is imported, as unit tests may (eslint.config.mjs, X-060's
 // rules). They pin none of PreciseBooking's four requirements that the checkout's shape cannot express (the adapter's
 // booking-requirements.ts names them) as accepted or refused. Every case before them is unchanged.
+// 2026-12-24 (FIX-W93-STALE-CODE): "They pin none of PreciseBooking's four requirements" held until OBE-221; since then
+// the last of those cases pins the four refused (the paragraph below).
 // 2026-12-22 (OBE-221 step 6): the checkout refuses those four since OBE-221, by the owner's answer (d) of 2026-12-22.
 // The cases of "a source's traveller rules" pin each rule of the traveller checks' `sourceRules` refused with its code
 // and path, a traveller within the rules accepted, the same refused travellers accepted without rules, one error per

@@ -6,13 +6,16 @@
 //   - acceptance 1: the priced offer stores the expected debit, its currency and the fee, to the minor unit: for the
 //     recorded answer of the search's price (precise-pricing/success.json: 13.8 + 51.62 = 65.42 USD, every fee 0), and
 //     for an answer derived here from it with fees above 0 (below); the cost price (`net_total`) equals the debit until
-//     OBE-192 adds an adjustment;
+//     OBE-192 adds an adjustment (2026-12-24, FIX-W93-STALE-CODE: OBE-192 has merged, and its adjustment comes from a
+//     Velexis price rule only, of which this file writes none, so the cost price still equals the debit);
 //   - acceptance 2: the answers of flights.price, flights.getPricedOffer and checkout.get (a checkout opened on the priced
 //     offer, then read), each in customer scope (a secret key) and in console scope (`X-Velexis-Scope: console`), are
 //     walked (`findInJson`, test/support/json-walk.ts) for the known debit's and fee's two-decimal strings, which are
 //     found only at the two allowances of option (A) of the owner's question Q1 of the wave-89 report (the owner's
-//     answer of 2026-12-18, "Ask PKFare about fee": option (A) is built while PKFare is asked, the choice open): the
+//     answer of 2026-12-18, "Ask PKFare about fee": option (A) is built while PKFare is asked, the choice open;
+//     2026-12-24, FIX-W93-STALE-CODE: the question is Q53 of ota/docs/suppliers/pkfare-facts.md): the
 //     debit's value in console scope's cost-price members (`netPrice`: until OBE-192 the cost price equals the debit,
+//     and since OBE-192 it still does here, where no Velexis price rule applies (2026-12-24, FIX-W93-STALE-CODE),
 //     which acceptance 2 allows: "the only net amount in console scope is the cost price"), and the fee's in the price's
 //     supplier fee of the type `form_of_payment` (the PKFare offer reader keeps the merchant fee in the offer's price, as
 //     OBE-160 built it and the go for wave 88 accepted). No answer carries the stored debit, its currency or the fee as a
@@ -320,7 +323,8 @@ function at(body: unknown, pointer: string): unknown {
 
 /**
  * Allowance 1 of option (A) (see the file header): the debit's value in console scope, under a cost-price member
- * (`netPrice` of the priced offer and of its offers): the OTA's cost price, which equals the debit until OBE-192.
+ * (`netPrice` of the priced offer and of its offers): the OTA's cost price, which equals the debit here: no Velexis
+ * price rule (OBE-192) applies in this file.
  */
 const isCostPrice = (pointer: string): boolean => pointer.split("/").includes("netPrice");
 
@@ -443,7 +447,7 @@ describe("the expected debit stored on a PKFare priced offer [OBE-165 AC1]", () 
       expected_debit_amount: expected.amount,
       expected_debit_currency: "USD",
       supplier_fee_amount: expected.fee,
-      // The cost price, which the markup engine took as net, equals the debit until OBE-192.
+      // The cost price, which the markup engine took as net, equals the debit: no Velexis price rule (OBE-192) applies.
       net_total: expected.amount,
     });
     expect(stored.selling_total).not.toBe(expected.amount);

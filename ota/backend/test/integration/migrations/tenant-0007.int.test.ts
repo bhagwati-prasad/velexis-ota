@@ -1068,7 +1068,8 @@ describe("tenant migration 0007 on PostgreSQL (OBE-113)", () => {
         await thrown(() => tenantTx(app, schema, (trx) => searches.offerSummaries(trx, searchId))),
       ).toEqual(new Error(message));
 
-      // The upsold offers of an upsell (OFFER_COLUMNS too): an Amadeus one as before, another supplier's one an error.
+      // The upsold offers of an upsell (OFFER_COLUMNS too): an Amadeus one as before, and another supplier's one that
+      // names neither reference an error (since OBE-160 one that names its supplier_offer_ref is served, as above).
       const upsellId = newId("ups", NOW);
       const upsold = { ...helperOffer(searchId, "22"), origin: "upsell", upsell_id: upsellId };
       const otherUpsellId = newId("ups", NOW);

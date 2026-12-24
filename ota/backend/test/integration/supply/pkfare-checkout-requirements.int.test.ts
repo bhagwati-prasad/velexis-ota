@@ -19,6 +19,8 @@
 // traveller, the gender M or F only, names of English letters and spaces within PKFare's lengths, a document's expiry
 // margin and nationality) as accepted or refused: they are a stop point carried to OBE-169, the owner's open question
 // (booking-requirements.ts names them).
+// 2026-12-24 (FIX-W93-STALE-CODE): the sentence above held until OBE-221; the paragraph below says what this file pins
+// since then.
 // 2026-12-22 (OBE-221 step 6): the checkout refuses those four since OBE-221, by the owner's answer (d) of 2026-12-22,
 // "Checkout now, contract later (Recommended)". The cases of "PreciseBooking's four requirements" pin, on the same
 // priced offer (one adult, Kuala Lumpur to Bangkok Don Mueang, departing 2027-02-16), each refused by setTravelers with

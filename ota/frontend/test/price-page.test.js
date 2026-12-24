@@ -858,7 +858,8 @@ describe("price page: the confirmed price", () => {
 });
 
 // OFE-033 step 4: "This fare cannot be changed or refunded." in the total box, before checkout, exactly when the priced
-// offer's conditions say both refundable: false and changeable: false (a low-cost fare of OBE-164 answers both).
+// offer's conditions say both refundable: false and changeable: false (a low-cost fare of OBE-164 answers both;
+// 2026-12-24, FIX-W93-STALE-CODE: OBE-164 built no low-cost fare; low-cost content comes in a later release).
 describe("price page: a fare that cannot be changed or refunded (OFE-033)", () => {
   it("[OFE-033 AC3] the total box says it exactly when both conditions are false", async () => {
     const cases = /** @type {Array<[object | null, boolean]>} */ ([

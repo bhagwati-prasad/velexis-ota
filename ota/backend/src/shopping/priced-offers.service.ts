@@ -123,6 +123,8 @@
 // reference holds (`supplier_valid_until`, null for an Amadeus priced offer); the atomic step that uses the reference
 // once is PricedOffersRepository's (`consumePriceReference`), which OBE-169's order calls. The outcomes of the PKFare
 // call use only the errors flights.price lists today, and no PKFare name, code or payload reaches an answer.
+// 2026-12-24 (FIX-W93-STALE-CODE): OBE-169 has merged; that call is `recordSending`'s, in
+// bookings/booking-orchestrator.service.ts, once per order, after pricing the offer again.
 //
 // 2026-12-18 (OBE-165 steps 3 and 5; multi-supplier plan §4.10, plan key BM6-08; OADR-0020 items 1, 2 and 9; tenant
 // migration 0016): `store` writes the expected debit of the source's priced answer (`expectedDebit`, which a source paid

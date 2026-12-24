@@ -63,7 +63,11 @@
 // another supplier's offer has none and is left out. The merge's limit stays out of the single-flight key: PKFare's
 // prepared request carries it, as Amadeus's carries `max` (the block's note of 2026-11-30, point (1)). The two points of
 // the note of 2026-12-10 stay as they are: the key gains no ticketing policy, and a search that a hook or the settings
-// resolver closes answers `failed` for every source, `fail`'s rows replacing the plan's.
+// resolver closes answers `failed` for every source, `fail`'s rows replacing the plan's. 2026-12-24
+// (FIX-W93-STALE-CODE): `amadeus_request` goes by the plan's sources, not by what the search called: a search that
+// called other sources but not Amadeus's stores none only when no source of its plan (a source that is on) is an
+// Amadeus source with a prepared request, and stores that request even when the pre-action left the source out
+// (`storedRequestOf`).
 //
 // 2026-12-19 (OBE-192; plan A15 and A20; tenant migration 0017): the search's query names the minor units of its
 // currency (`SearchQuery.minorUnits`), which the price rules at Search's post-action point round an adjustment to. An
@@ -1513,9 +1517,10 @@ export function mergeLimitOf(query: SearchQuery): number {
 /**
  * The request a search row stores in `flight_searches.amadeus_request` (OBE-160; point (3) (i) of its block's note of
  * 2026-12-16, as the check of that day refined it): the preparation of the plan's source whose supplier is Amadeus, the
- * column's own supplier; none when the plan calls other sources but not Amadeus's (a search that called no Amadeus source
- * has no Amadeus request); and when no source is on, Amadeus's preparation as before, the plan's first (`prepareSearch`
- * lists the sources that are on, then the others in the registry's order, Amadeus's first).
+ * column's own supplier, none when it prepared none, whether or not the search then calls it (the pre-action may leave
+ * it out); none when the plan's sources, the sources that are on, are others only; and when no source is on, Amadeus's
+ * preparation as before, the plan's first (`prepareSearch` lists the sources that are on, then the others in the
+ * registry's order, Amadeus's first).
  */
 function storedRequestOf(plan: Extract<SearchPlan, { kind: "planned" }>): unknown {
   const amadeus = plan.sources.find(({ source }) => source.supplier === AMADEUS_SUPPLIER);
@@ -1531,7 +1536,8 @@ function storedRequestOf(plan: Extract<SearchPlan, { kind: "planned" }>): unknow
 
 /**
  * The reference columns of a stored offer of `source` (OBE-160): an Amadeus offer's in `amadeus_offer_id`, another
- * supplier's (PKFare's `solutionId`, kept whole: PKF-022) in `supplier_offer_ref`.
+ * supplier's in `supplier_offer_ref` (PKFare's complete price reference since OBE-161, one JSON text with `solutionId`
+ * whole among its members: src/supply/adapters/pkfare/price-reference.ts; PKF-022).
  */
 function offerRefColumns(
   source: SupplySource,
@@ -1590,9 +1596,9 @@ function addMinutes(at: Date, minutes: number): Date {
 
 /**
  * The Amadeus request of a search, which the criteria echo reads (`searchCriteriaOf`). `flight_searches.amadeus_request`
- * is nullable since tenant migration 0007 (OBE-113); since OBE-160 a search that called no Amadeus source stores none,
- * and the echo asks this only of a row that holds one (`searchResponse`), so a row without one is still an internal
- * error here.
+ * is nullable since tenant migration 0007 (OBE-113); since OBE-160 a search may store none (`storedRequestOf` says
+ * when), and the echo asks this only of a row that holds one (`searchResponse`), so a row without one is still an
+ * internal error here.
  */
 export function amadeusRequestOf(row: Pick<SearchRow, "id" | "amadeusRequest">): AmadeusSearchRequest {
   if (row.amadeusRequest === null || row.amadeusRequest === undefined) {
