@@ -1418,7 +1418,15 @@ supplier word; flights.price and flights.getPricedOffer embedding the same set; 
 texts (derived) answering `available: false` without a call; and a Penalty refused by scripted codes (B023, S001, P001,
 B003), held past its time-out, dropped, or answering no text that can be read (two answers derived at run time)
 answering `409 SOLD_OUT` with nothing stored; `pkfare-search.int.test.ts` and `pkfare-pricing.int.test.ts` pin the
-Penalty request after PrecisePricing and the stored copy's members. Since OBE-221 (2026-12-22)
+Penalty request after PrecisePricing and the stored copy's members. 2026-12-24 (FIX-W93-CHECKER-HOOK, OBE-164's notes of
+that day): the first `[OBE-164 AC1]` case of `priced-offers.mapper.test.ts` ("answers the recorded text as one fare
+component, …") timed out after 5 s (about 5.8 s) in GitHub's "Build and test" of CI run 51669287311 on `cb7d3e8b` (on
+wave 92's head it took about 3.2 s), so that job's later steps did not run. It was the first test of its file to call
+`responseChecker("ota")`, so it parsed the OTA document inside the test, while every package's tests ran at once. A
+`beforeAll` hook of its `describe` block now makes that first call, as the OTA backend's other unit test files that
+check answers against the OTA document do, with the 60 s budget `OPENAPI_SETUP_TIMEOUT_MS`, which only stops a hang; no
+assertion, test name or time limit changed (one test file). Proposed (lead), a fix task after wave 93; no go has
+accepted it yet. Since OBE-221 (2026-12-22)
 `pkfare-checkout-requirements.int.test.ts` also proves the traveller rules of a PKFare offer, with today's field codes.
 Since OBE-169 (2026-12-22) `pkfare-one-order-per-checkout.int.test.ts` and `pkfare-price-reference-once.int.test.ts`
 prove the PKFare order (Key flows). Run the PKFare files with
