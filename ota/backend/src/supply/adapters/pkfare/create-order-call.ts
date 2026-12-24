@@ -35,7 +35,7 @@
 // Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
 // the contact checked before the target in `placement`, the target read there (so a tenant without a PKFare source that
 // sells is refused before the claim), the public error of each not-sent and unknown case above, and the names of this
-// file's exports.
+// file's exports. 2026-12-23: accepted with the owner's go for wave 93.
 import { AppError, type ErrorCode } from "@velexis/errors";
 import { PKFARE_CONTACT_PHONE_PATTERN } from "../../../config";
 import type {

@@ -179,6 +179,7 @@
 // more call) is unchanged, and the service gains no constructor parameter. Proposed (lead), made after the owner's go
 // for wave 92 and named in the wave's report, where the owner may change it: the texts answered whatever the `include`,
 // and `available: false` without a call for a reply without texts.
+// 2026-12-23: accepted with the owner's go for wave 93.
 import { Injectable } from "@nestjs/common";
 import type { components } from "@velexis/api-types";
 import { AppError } from "@velexis/errors";

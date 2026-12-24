@@ -121,7 +121,7 @@
 // Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
 // Penalty sent at once after PrecisePricing (not 10 seconds later), only for a pricing stored as a priced offer, the
 // table's rows above, `call` naming Penalty's row on its refusal, and the names `fareRulesOf`, `withoutReadableRules` and
-// `clientContextOf`.
+// `clientContextOf`. 2026-12-23: accepted with the owner's go for wave 93.
 import { AppError, type ErrorCode } from "@velexis/errors";
 import type { Decimal } from "decimal.js";
 import type {

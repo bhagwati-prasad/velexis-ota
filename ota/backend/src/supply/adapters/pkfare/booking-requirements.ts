@@ -83,6 +83,7 @@
 //     date (ruling (e)).
 // Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
 // the name `PKFARE_TRAVELLER_RULES` and these values as the interface's members.
+// 2026-12-23: accepted with the owner's go for wave 93.
 import type { components } from "@velexis/api-types";
 import type { TravellerRules, TravellerType } from "../../interface";
 

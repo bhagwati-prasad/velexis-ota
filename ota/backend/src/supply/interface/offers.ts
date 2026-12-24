@@ -19,6 +19,7 @@
 // source's priced-offer reader fills, so no other reader or adapter changes; the priced-offer mapper and service tell
 // such a reply by that member, never by a supplier's name. Proposed (lead), made after the owner's go for wave 92 and
 // named in the wave's report, where the owner may change it: the member's name and its meaning when it is empty.
+// 2026-12-23: accepted with the owner's go for wave 93.
 import type { components } from "@velexis/api-types";
 
 type Schemas = components["schemas"];

@@ -76,6 +76,7 @@
 // synthetic contact, tools/pkfare-stub/src/record.ts, with which the sandbox booked its orders), no `name`, no
 // `multiTags` without tags, the public error of each row of the table, no record locator, the snapshot's members, an
 // unreadable `lastTktTime` read as none, and the call log's copies.
+// 2026-12-23: accepted with the owner's go for wave 93.
 import type { ErrorCode } from "@velexis/errors";
 import type {
   CreateOrderQuery,

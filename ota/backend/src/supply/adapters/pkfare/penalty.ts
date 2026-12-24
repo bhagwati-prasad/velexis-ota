@@ -27,7 +27,7 @@
 //
 // Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
 // this file and its names, `brandFare` read from the answer's solution, a text of white space only counted as empty, and
-// the number of texts as the call log's copy of the answer.
+// the number of texts as the call log's copy of the answer. 2026-12-23: accepted with the owner's go for wave 93.
 import type { PkfarePriceReference, PkfareReferenceSegment } from "./price-reference";
 
 /** Penalty V4's path of the recorded set (PKF-115; the owner's answer to (46a), 2026-12-16). */

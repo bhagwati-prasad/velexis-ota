@@ -55,7 +55,7 @@
 // (`travellerRules`, booking-requirements.ts `PKFARE_TRAVELLER_RULES`), which checkout.setTravelers reads through the
 // look-up of src/supply/readers/ by the priced offer's row's supplier; the contract's part waits for a later release.
 // Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
-// the rules through this reader.
+// the rules through this reader. 2026-12-23: accepted with the owner's go for wave 93.
 //
 // 2026-12-22 (OBE-164 steps 2 and 3; multi-supplier plan §4.8 and §4.10, plan key BM6-07; the lead's rulings (d) and (e)
 // of the block's note of 2026-12-22): a pricing stored as a priced offer stores beside the solution's copy what Penalty
@@ -69,6 +69,7 @@
 // answer of 2026-12-21 keeps ("(i) Readable, terms unknown (Recommended)"); no PKFare code or error text is in the copy.
 // Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
 // the name `withStoredPenalty`, and no texts (rather than none at all) for a copy without `penalty`.
+// 2026-12-23: accepted with the owner's go for wave 93.
 import type {
   NeutralConfirmedOffer,
   NeutralPricingReply,

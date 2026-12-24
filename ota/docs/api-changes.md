@@ -324,4 +324,4 @@ The member names `bagType`, `offerId`, `descriptions`, `netPrice`, `maxQuantity`
 - Tables: none changed (no migration). Errors: none added. Operations: none changed.
 - SDK: [`extensions.md`](../sdk/docs/extensions.md) §4; the types follow the generated ones and the methods do not change, a minor version (Annex A rule 4.1: "A new response property or a new value of a response enumeration, also one that opens a closed enumeration such as `SupplierIssue.provider`, is a minor SDK version, since the contract test does not reject it"). The change log's line in `1.1.0 (unreleased)` is the lead's records step.
 
-The words of this section are Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change them.
+The words of this section are Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change them. 2026-12-23: accepted with the owner's go for wave 93.

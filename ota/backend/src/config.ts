@@ -424,7 +424,7 @@ export const apiConfigSchema = {
   // adapter's Create order refuses a completion before the claim with `424 SUPPLIER_NOT_CONFIGURED`. Neither is a
   // secret; neither reaches a log line or the call log. The API reads them, the worker does not (no job sends an
   // order). Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may
-  // change it: the two names, the phone's form and the patterns.
+  // change it: the two names, the phone's form and the patterns. 2026-12-23: accepted with the owner's go for wave 93.
   PKFARE_CONTACT_EMAIL: env.string({ pattern: PKFARE_CONTACT_EMAIL_PATTERN, optional: true }),
   PKFARE_CONTACT_PHONE: env.string({ pattern: PKFARE_CONTACT_PHONE_PATTERN, optional: true }),
   // The signing secrets of the Velexis account's webhook endpoints, `/webhooks/stripe/velexis/{test,live}` (OBE-039,

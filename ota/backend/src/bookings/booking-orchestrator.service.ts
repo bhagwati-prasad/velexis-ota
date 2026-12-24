@@ -330,6 +330,7 @@
 // Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may change it:
 // the write-ahead before the consume in the transaction, the `503` and its words, the log lines' names, the order
 // number written before Check payable, and the placement carried with the claim (`Claimed.placement`).
+// 2026-12-23: accepted with the owner's go for wave 93.
 import { InjectQueue } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";

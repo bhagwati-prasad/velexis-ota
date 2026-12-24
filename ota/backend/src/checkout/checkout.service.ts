@@ -54,6 +54,7 @@
 // `progress.missing`, the missing fields and the completeness of checkout.createPayment and checkout.complete do not
 // change. Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the owner may
 // change it: the rules read in setTravelers only (the lead's ruling (3) (b) of the block's note of 2026-12-22).
+// 2026-12-23: accepted with the owner's go for wave 93.
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { AppError } from "@velexis/errors";

@@ -28,7 +28,7 @@
 // leaves, for a source paid from a supplier balance; once the source answered a created order, `recordOrderRef` writes
 // its number (`supplier_order_ref`), once. A lost answer leaves the number NULL. Proposed (lead), made after the owner's
 // go for wave 92 and named in the wave's report, where the owner may change it: the name `recordOrderRef` and its
-// write once only.
+// write once only. 2026-12-23: accepted with the owner's go for wave 93.
 //
 // 2026-12-01 (OBE-175): the reads of the watchdog `supply.paid_unticketed_watch` (paid-unticketed-watch.processor.ts):
 // the suppliers of the flight orders whose booking holds captured money without a ticket (`paidUnticketedSuppliers`),

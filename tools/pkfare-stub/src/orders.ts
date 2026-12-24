@@ -45,6 +45,7 @@
 // the order's number and times; that a write is applied from TO_BE_PAID only; that `afterReads` counts OrderDetail
 // requests; that a status change into a paid state sets the paid time of an unpaid order; the fake's errors
 // `no-order-number` and `unknown-order`; and the preference by recorded order and by booked amounts above.
+// 2026-12-23: accepted with the owner's go for wave 93.
 import type { FakeClock } from "./clock";
 import { ORDER_OPERATIONS, type FixtureSet, type OrderOperation, type RecordedFixture } from "./fixture-set";
 

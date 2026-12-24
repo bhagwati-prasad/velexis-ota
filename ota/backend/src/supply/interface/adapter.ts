@@ -251,6 +251,7 @@
 // later release). A reader without the member sets none, and a rule left out of the type is not set. Proposed (lead),
 // made after the owner's go for wave 92 and named in the wave's report, where the owner may change it: the names
 // `TravellerRules`, its members and their optionality, and the member `travellerRules` as a value, not a function.
+// 2026-12-23: accepted with the owner's go for wave 93.
 //
 // 2026-12-22 (OBE-169; plan §4.10, money rule 1, plan key BM7-03; OADR-0019 items 8 and 9, OADR-0020 item 5): Create
 // order's placement may ask the completion to price the offer again before every order (`pricesAgainBeforeOrder`,
@@ -262,6 +263,7 @@
 // (capabilities.ts), so the step follows what the adapter asks, never a supplier's name (the lead's ruling (c) of the
 // block's note of 2026-12-22). Proposed (lead), made after the owner's go for wave 92 and named in the wave's report,
 // where the owner may change it: the member's name and its place on `OrderPlacement`.
+// 2026-12-23: accepted with the owner's go for wave 93.
 //
 // A call never throws for a supplier's failure: it answers an outcome, with the public error the caller answers when
 // it must fail. Outcomes and offers carry no supplier name, error code or payload outside the stored payloads that

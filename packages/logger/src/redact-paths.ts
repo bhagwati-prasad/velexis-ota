@@ -63,6 +63,7 @@
  * the request body logged whole), and once more for the body logged as the value of a key
  * (`*.booking.passengers[*].cardNum`). The PKFare client logs no body; these paths are the safety net. Proposed (lead),
  * made after the owner's go for wave 92 and named in the wave's report, where the owner may change it: the three paths.
+ * 2026-12-23: accepted with the owner's go for wave 93.
  *
  * Every path costs time on every line (about 0.1 ms per line for this list): log events, not loops.
  */

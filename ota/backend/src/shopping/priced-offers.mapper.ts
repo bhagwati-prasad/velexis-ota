@@ -97,7 +97,7 @@
 // flights.getPricedOffer embed it when fare rules were asked, as for any source. Every answer of a reply without the
 // member is as before. Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the
 // owner may change it: the summary unknown for every text (rather than read by the wording of `notesVerdict`), the set's
-// members above, and the name `fareRuleTextSetOf`.
+// members above, and the name `fareRuleTextSetOf`. 2026-12-23: accepted with the owner's go for wave 93.
 import { supplyMembersOf } from "../supply/registry/supply-label";
 import { isDeepStrictEqual } from "node:util";
 import type { components } from "@velexis/api-types";

@@ -30,7 +30,7 @@
 // counters per order and operation and of the requests that named no order (`orderCounts`), and `resetOrders`, with
 // their types re-exported. Nothing of before is removed or changes meaning (the lead's ruling (b) of OBE-169's go note
 // of 2026-12-22). Proposed (lead), made after the owner's go for wave 92 and named in the wave's report, where the
-// owner may change it: which members pass through.
+// owner may change it: which members pass through. 2026-12-23: accepted with the owner's go for wave 93.
 import {
   createPkfareFake,
   FAKE_PARTNER_ID,
