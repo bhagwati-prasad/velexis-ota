@@ -19,7 +19,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { responseChecker } from "@velexis/testing";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { OPENAPI_SETUP_TIMEOUT_MS } from "../../test/helpers/openapi";
 import { APP_DIR } from "../config";
 import { Money, type FeeLine } from "../pricing/pricing.types";
 import { parseOffer } from "../supply/adapters/amadeus/offer-reader";
@@ -1304,6 +1305,14 @@ describe("the priced offer answer", () => {
 });
 
 describe("the fare rules a source answers with the priced offer [OBE-164]", () => {
+  // The response check of the tests below parses the OTA document the first time a test process asks for it: about
+  // 0.8 s alone, several times that while every package's tests run at once on a 4-CPU runner (the first test took
+  // 5801 ms, past Vitest's 5 s bound, in CI run 51669287311). Paid once here, with the budget of
+  // test/helpers/openapi.ts that only stops a hang, and not inside the first test's bound.
+  beforeAll(() => {
+    responseChecker("ota");
+  }, OPENAPI_SETUP_TIMEOUT_MS);
+
   const FIXTURES = join(APP_DIR, "..", "..", "tools", "pkfare-stub", "fixtures");
   const PRICED_OFFER_ID = "prc_01JA4CB2E7G1J4L6N9Q2S5U8W7";
   const OFFER_ID = "off_01JA4CA1Q8T1W4Z7C0F3J6M9P7";
