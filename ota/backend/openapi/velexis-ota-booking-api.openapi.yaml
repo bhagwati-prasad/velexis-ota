@@ -23428,7 +23428,11 @@ components:
                   status: 422
                   requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
     FailedDependency:
-      description: 'The OTA has no active supply source for this environment. Possible codes: SUPPLIER_NOT_CONFIGURED.'
+      description: >-
+        The OTA has no active supply source for this environment, or the source that the request needs cannot serve it
+        there. Possible codes: SUPPLIER_NOT_CONFIGURED (for example, flights.price answers it for offers of a source
+        paid from a supplier balance while that balance's currency is not known yet or is not the offers' currency:
+        nothing is converted).
       headers:
         X-Request-Id:
           $ref: '#/components/headers/X-Request-Id'
@@ -25453,9 +25457,13 @@ components:
                   requestId: req_01JA2Z9W5K7Q3M8N4P6R2T0V1X
     PaymentFailedDependency:
       description: >-
-        A required connection of the OTA is missing for this environment. Possible codes (see the operation's
-        `x-error-codes`): PAYMENT_PROVIDER_NOT_CONFIGURED (no active payment-provider connection, or the requested
-        provider / method is not connected), SUPPLIER_NOT_CONFIGURED (no active Amadeus connection).
+        A required connection of the OTA is missing for this environment, or a supply source that the request needs
+        cannot serve it there. Possible codes (see the operation's `x-error-codes`): PAYMENT_PROVIDER_NOT_CONFIGURED
+        (no active payment-provider connection, or the requested provider / method is not connected),
+        SUPPLIER_NOT_CONFIGURED (no active supply source for the request, or its source cannot serve it there; for
+        example, checkout.complete, which may price the offers again, answers it for offers of a source paid from a
+        supplier balance while that balance's currency is not known yet or is not the offers' currency: nothing is
+        converted).
       headers:
         X-Request-Id:
           $ref: '#/components/headers/X-Request-Id'
@@ -36822,8 +36830,9 @@ components:
             - type: 'null'
           description: >-
             Embedded fare rules (same shape as flights.getFareRules) when the priced offer was created with include
-            detailed-fare-rules or fareRules=true and Amadeus returned rules; null otherwise (flights.getFareRules then
-            loads them).
+            detailed-fare-rules or fareRules=true and its source returned rules; null otherwise (flights.getFareRules
+            then answers them: the rules the source gave with the price, or rules it loads with one more call to the
+            source).
         ancillaryCatalogue:
           anyOf:
             - $ref: '#/components/schemas/AncillaryCatalogue'
@@ -36933,8 +36942,8 @@ components:
     PricingBookingRequirements:
       type: object
       description: >-
-        What the airline needs at booking (Amadeus bookingRequirements). Checkout validates travellers and contacts
-        against it.
+        What the airline needs at booking, as the priced offer's supply source states it. Checkout validates travellers
+        and contacts against it.
       required:
         - emailAddressRequired
         - mobilePhoneNumberRequired
@@ -36973,13 +36982,14 @@ components:
           description: 3DS requirements per offer.
     PricingTravelerRequirement:
       type: object
-      description: Data required for one traveller (Amadeus PassengerConditions).
+      description: Data required for one traveller of the priced offer.
       required:
         - travelerId
       properties:
         travelerId:
           type: string
-          description: Amadeus traveller id.
+          description: >-
+            The traveller's id in the priced offer's offers (`offers[].travelerPricings[].travelerId`: "1", "2", …).
         genderRequired:
           type: boolean
           description: Gender required.
@@ -37575,7 +37585,9 @@ components:
       required: []
     FareRuleSet:
       type: object
-      description: 'Fare rules of a priced offer: UI shape + raw Amadeus data.'
+      description: >-
+        Fare rules of a priced offer: the UI shape (`summary`, `categories`, `fareComponents`) and the raw data
+        (`raw`).
       required:
         - pricedOfferId
         - currency
@@ -37603,19 +37615,25 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FareRuleCategory'
-          description: One entry per offer and Amadeus rule category.
+          description: >-
+            One entry per offer and rule category; empty when the source answered its fare rules as texts (they are
+            then in `fareComponents`).
         fareComponents:
           type: array
           items:
             $ref: '#/components/schemas/FareRuleComponent'
-          description: Detailed fare notes per fare basis / segment.
+          description: >-
+            Detailed fare notes per fare basis / segment; when the source answered its fare rules as texts, one entry
+            per text (`key` its position from "1", its one note the text, every other member null).
         raw:
           $ref: '#/components/schemas/FareRuleRaw'
-          description: Verbatim Amadeus fare rules.
+          description: >-
+            Verbatim Amadeus fare rules; empty (no `fareRules` entry, no `detailedFareRules` entry) when the source
+            answered its fare rules as texts.
         loadedAt:
           type: string
           format: date-time
-          description: When obtained from Amadeus.
+          description: When obtained from the source (with the price, or by a later load).
         warnings:
           type: array
           items:
@@ -38071,8 +38089,8 @@ components:
     CheckoutRequirements:
       type: object
       description: >-
-        What must be collected before checkout.complete, derived from Amadeus bookingRequirements of the priced offer
-        plus OTA rules (primary e-mail always required).
+        What must be collected before checkout.complete, derived from the priced offer's `bookingRequirements` plus
+        OTA rules (primary e-mail always required).
       required:
         - contact
         - travelers
@@ -38090,17 +38108,19 @@ components:
         threeDomainSecureRequired:
           type: boolean
           description: >-
-            Amadeus threeDomainSecureRequirements: card payments must be 3-D Secure authenticated (the PSP SDK does it;
-            storefront setting require_3ds forces it anyway).
+            From the priced offer's `bookingRequirements.threeDomainSecureRequirements`: card payments must be 3-D
+            Secure authenticated (the PSP SDK does it; storefront setting require_3ds forces it anyway).
         paymentCardRequired:
           type: boolean
-          description: 'Amadeus paymentCardRequired: the airline needs a card form of payment (card pass-through mode).'
+          description: >-
+            From the priced offer's `paymentCardRequired`: the airline needs a card form of payment (card pass-through
+            mode).
         source:
           $ref: '#/components/schemas/PricingBookingRequirements'
           description: The pricing bookingRequirements these requirements were derived from.
     CheckoutContactRequirements:
       type: object
-      description: Contact data required (Amadeus bookingRequirements booking-level flags).
+      description: Contact data required (the booking-level flags of the priced offer's `bookingRequirements`).
       required:
         - emailRequired
         - mobilePhoneRequired
@@ -38139,7 +38159,9 @@ components:
           description: Maximum number of contacts accepted.
     CheckoutTravelerRequirement:
       type: object
-      description: Data required for one traveller (Amadeus travelerRequirements + traveller type).
+      description: >-
+        Data required for one traveller (the priced offer's `bookingRequirements.travelerRequirements` + traveller
+        type).
       required:
         - travelerId
         - travelerType
@@ -38148,17 +38170,17 @@ components:
       properties:
         travelerId:
           type: string
-          description: Amadeus traveller id of the priced offer ("1", "2", …).
+          description: >-
+            The traveller's id in the priced offer's offers (`offers[].travelerPricings[].travelerId`: "1", "2", …).
         travelerType:
           $ref: '#/components/schemas/AmadeusTravelerType'
-          description: Amadeus traveller type.
+          description: The traveller's type in the priced offer's offers.
         associatedAdultId:
           type:
             - string
             - 'null'
           description: >-
-            HELD_INFANT only: Amadeus traveller id (`travelerId`, e.g. "1") of the adult carrying the infant; null
-            otherwise.
+            HELD_INFANT only: the `travelerId` (e.g. "1") of the adult carrying the infant; null otherwise.
         dateOfBirthMin:
           type:
             - string

@@ -8950,7 +8950,7 @@ export interface components {
             ancillaries: components["schemas"]["PricedOfferAncillaryAvailability"];
             /** @description Refund/change conditions at a glance. */
             conditions?: components["schemas"]["FareRuleSummary"];
-            /** @description Embedded fare rules (same shape as flights.getFareRules) when the priced offer was created with include detailed-fare-rules or fareRules=true and Amadeus returned rules; null otherwise (flights.getFareRules then loads them). */
+            /** @description Embedded fare rules (same shape as flights.getFareRules) when the priced offer was created with include detailed-fare-rules or fareRules=true and its source returned rules; null otherwise (flights.getFareRules then answers them: the rules the source gave with the price, or rules it loads with one more call to the source). */
             fareRules?: components["schemas"]["FareRuleSet"] | null;
             /** @description Embedded ancillary options (same shape as flights.getAncillaries) when the priced offer was created with include bags and/or other-services; null otherwise (flights.getAncillaries then loads them). */
             ancillaryCatalogue?: components["schemas"]["AncillaryCatalogue"] | null;
@@ -9008,7 +9008,7 @@ export interface components {
              */
             direction: "up" | "down" | "none";
         };
-        /** @description What the airline needs at booking (Amadeus bookingRequirements). Checkout validates travellers and contacts against it. */
+        /** @description What the airline needs at booking, as the priced offer's supply source states it. Checkout validates travellers and contacts against it. */
         PricingBookingRequirements: {
             /** @description An email address is required. */
             emailAddressRequired: boolean;
@@ -9029,9 +9029,9 @@ export interface components {
             /** @description 3DS requirements per offer. */
             threeDomainSecureRequirements?: components["schemas"]["PricingThreeDomainSecureRequirement"][];
         };
-        /** @description Data required for one traveller (Amadeus PassengerConditions). */
+        /** @description Data required for one traveller of the priced offer. */
         PricingTravelerRequirement: {
-            /** @description Amadeus traveller id. */
+            /** @description The traveller's id in the priced offer's offers (`offers[].travelerPricings[].travelerId`: "1", "2", …). */
             travelerId: string;
             /** @description Gender required. */
             genderRequired?: boolean;
@@ -9298,7 +9298,7 @@ export interface components {
             /** @description Other services. */
             otherServices?: components["schemas"]["AmadeusServiceName"][];
         };
-        /** @description Fare rules of a priced offer: UI shape + raw Amadeus data. */
+        /** @description Fare rules of a priced offer: the UI shape (`summary`, `categories`, `fareComponents`) and the raw data (`raw`). */
         FareRuleSet: {
             /** @description Priced offer. */
             pricedOfferId: string;
@@ -9308,15 +9308,15 @@ export interface components {
             available: boolean;
             /** @description Refund/change conditions at a glance. */
             summary: components["schemas"]["FareRuleSummary"];
-            /** @description One entry per offer and Amadeus rule category. */
+            /** @description One entry per offer and rule category; empty when the source answered its fare rules as texts (they are then in `fareComponents`). */
             categories: components["schemas"]["FareRuleCategory"][];
-            /** @description Detailed fare notes per fare basis / segment. */
+            /** @description Detailed fare notes per fare basis / segment; when the source answered its fare rules as texts, one entry per text (`key` its position from "1", its one note the text, every other member null). */
             fareComponents: components["schemas"]["FareRuleComponent"][];
-            /** @description Verbatim Amadeus fare rules. */
+            /** @description Verbatim Amadeus fare rules; empty (no `fareRules` entry, no `detailedFareRules` entry) when the source answered its fare rules as texts. */
             raw: components["schemas"]["FareRuleRaw"];
             /**
              * Format: date-time
-             * @description When obtained from Amadeus.
+             * @description When obtained from the source (with the price, or by a later load).
              */
             loadedAt?: string;
             /** @description Amadeus warnings. A priced offer of a source Velexis supplies has none, in customer and console scope (console scope since OBE-152). */
@@ -9513,20 +9513,20 @@ export interface components {
             /** @description Per-traveller fares, taxes and fees of the priced offer. */
             breakdown?: components["schemas"]["PriceBreakdown"];
         };
-        /** @description What must be collected before checkout.complete, derived from Amadeus bookingRequirements of the priced offer plus OTA rules (primary e-mail always required). */
+        /** @description What must be collected before checkout.complete, derived from the priced offer's `bookingRequirements` plus OTA rules (primary e-mail always required). */
         CheckoutRequirements: {
             /** @description Contact requirements. */
             contact: components["schemas"]["CheckoutContactRequirements"];
             /** @description One entry per traveller. */
             travelers: components["schemas"]["CheckoutTravelerRequirement"][];
-            /** @description Amadeus threeDomainSecureRequirements: card payments must be 3-D Secure authenticated (the PSP SDK does it; storefront setting require_3ds forces it anyway). */
+            /** @description From the priced offer's `bookingRequirements.threeDomainSecureRequirements`: card payments must be 3-D Secure authenticated (the PSP SDK does it; storefront setting require_3ds forces it anyway). */
             threeDomainSecureRequired: boolean;
-            /** @description Amadeus paymentCardRequired: the airline needs a card form of payment (card pass-through mode). */
+            /** @description From the priced offer's `paymentCardRequired`: the airline needs a card form of payment (card pass-through mode). */
             paymentCardRequired: boolean;
             /** @description The pricing bookingRequirements these requirements were derived from. */
             source?: components["schemas"]["PricingBookingRequirements"];
         };
-        /** @description Contact data required (Amadeus bookingRequirements booking-level flags). */
+        /** @description Contact data required (the booking-level flags of the priced offer's `bookingRequirements`). */
         CheckoutContactRequirements: {
             /** @description Primary contact e-mail (always true: confirmations and guest access). */
             emailRequired: boolean;
@@ -9545,13 +9545,13 @@ export interface components {
             /** @description Maximum number of contacts accepted. */
             maxContacts: number;
         };
-        /** @description Data required for one traveller (Amadeus travelerRequirements + traveller type). */
+        /** @description Data required for one traveller (the priced offer's `bookingRequirements.travelerRequirements` + traveller type). */
         CheckoutTravelerRequirement: {
-            /** @description Amadeus traveller id of the priced offer ("1", "2", …). */
+            /** @description The traveller's id in the priced offer's offers (`offers[].travelerPricings[].travelerId`: "1", "2", …). */
             travelerId: string;
-            /** @description Amadeus traveller type. */
+            /** @description The traveller's type in the priced offer's offers. */
             travelerType: components["schemas"]["AmadeusTravelerType"];
-            /** @description HELD_INFANT only: Amadeus traveller id (`travelerId`, e.g. "1") of the adult carrying the infant; null otherwise. */
+            /** @description HELD_INFANT only: the `travelerId` (e.g. "1") of the adult carrying the infant; null otherwise. */
             associatedAdultId?: string | null;
             /**
              * Format: date
@@ -14238,7 +14238,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description The OTA has no active supply source for this environment. Possible codes: SUPPLIER_NOT_CONFIGURED. */
+        /** @description The OTA has no active supply source for this environment, or the source that the request needs cannot serve it there. Possible codes: SUPPLIER_NOT_CONFIGURED (for example, flights.price answers it for offers of a source paid from a supplier balance while that balance's currency is not known yet or is not the offers' currency: nothing is converted). */
         FailedDependency: {
             headers: {
                 "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -16170,7 +16170,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description A required connection of the OTA is missing for this environment. Possible codes (see the operation's `x-error-codes`): PAYMENT_PROVIDER_NOT_CONFIGURED (no active payment-provider connection, or the requested provider / method is not connected), SUPPLIER_NOT_CONFIGURED (no active Amadeus connection). */
+        /** @description A required connection of the OTA is missing for this environment, or a supply source that the request needs cannot serve it there. Possible codes (see the operation's `x-error-codes`): PAYMENT_PROVIDER_NOT_CONFIGURED (no active payment-provider connection, or the requested provider / method is not connected), SUPPLIER_NOT_CONFIGURED (no active supply source for the request, or its source cannot serve it there; for example, checkout.complete, which may price the offers again, answers it for offers of a source paid from a supplier balance while that balance's currency is not known yet or is not the offers' currency: nothing is converted). */
         PaymentFailedDependency: {
             headers: {
                 "X-Request-Id": components["headers"]["X-Request-Id"];
