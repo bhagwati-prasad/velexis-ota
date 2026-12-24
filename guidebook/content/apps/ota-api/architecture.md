@@ -1598,7 +1598,9 @@ these are measurements on one machine, not a verdict on the budget, which the ow
 support that the slow first searches are a queue of the searches that start together (the first wave's median grows with
 the visitors that start it: 112.3 to 117.8 ms at 1 visitor, 273.5 to 285.6 ms at 5, 364.5 to 398.1 ms at 10); the JIT,
 the pools, cold tenant caches and the Amadeus buckets are ruled out as its cause, and which shared part they queue on is
-not shown, since again no profile was taken. These points and the others stay open.
+not shown, since again no profile was taken. The look's choices (among them `--rules 0`, its set-ups and its readings of
+the JIT and the tenant caches as ruled out) are Proposed (lead), made after the owner's go for wave 93 and named in the
+wave's report, where the owner may change it. These points and the others stay open.
 
 Since OBE-167 (2026-12-23; plan key BM6-10; built with the owner's go for wave 92) `repo:ota/docs/performance.md` §15
 holds the load test of the merged search of two sources and the PKFare search deadline fixed from it. By the owner's
@@ -1637,8 +1639,10 @@ waves 89 to 92: on 2026-12-22 the runs on the 2.30 GHz machine from 19:00 UTC to
 longer than those before, on the same CPU model string, boot and code, none of it from new files and every part of
 the run grown together, and what made them slower is not shown; the 2.10 GHz runs of 2026-12-23 took on average
 264.91 s (28.8 %) longer than the runs before 19:00, of which the CPU ratio of the calibrations explains about 206 s;
-the machine restarted three times on 2026-12-22, at times that do not line up with that step. Each of these points
-stays open.
+the machine restarted three times on 2026-12-22, at times that do not line up with that step. The look's choices
+(among them its reference runs, its rule for the fixed waits and its one calibration, taken outside its load condition
+and marked so) are Proposed (lead), made after the owner's go for wave 93 and named in the wave's report, where the
+owner may change it. Each of these points stays open.
 
 In OBE-194's first round (2026-12-19) `[OBE-140 AC1]` of the Amadeus conformance suite failed once in a full run
 (`expectNoCardNumber` found a Luhn-valid run of digits in the Request ticketing call's call-log row and log line, line

@@ -14,7 +14,7 @@ summary: The single-VM topology (hosts, ports, units, users), the release and de
 | Entry points | `repo:deploy/scripts/provision-vm.sh` (once per VM), `repo:deploy/scripts/deploy.sh` (every deploy), `repo:.github/workflows/deploy.yml` (the pipeline) |
 | Release layout | `/srv/velexis/releases/<sha>/` (read-only, `root:velexis`), `/srv/velexis/current` symlink, snapshots in `/var/lib/velexis/system/<sha>/` |
 | Config | `/etc/velexis/<app>.env` (`root:root 0600`), keys in `/etc/velexis/keys/{platform,ota}/` |
-| Tests | `deploy/scripts/test/*.test.sh`, `deploy/systemd/test/units-smoke.sh`, `deploy/caddy/test/caddy-smoke.sh`, `tools/ci/apt-signing-key.test.mjs` (since FIX-W89-REDIS-KEY, 2026-12-18; since FIX-W93-DEPLOY-KEYS, 2026-12-24, also NodeSource's, PGDG's and Caddy's keys, and `check-vm.test.sh`'s section 11 Redis's apt keyring); CI jobs Deploy files, systemd units smoke test, VM check test, Local development setup, Build and test (the key test, with the other tests of `tools/ci`) |
+| Tests | `deploy/scripts/test/*.test.sh`, `deploy/systemd/test/units-smoke.sh`, `deploy/caddy/test/caddy-smoke.sh`, `tools/ci/apt-signing-key.test.mjs` (since FIX-W89-REDIS-KEY, 2026-12-18; since FIX-W93-DEPLOY-KEYS, 2026-12-24, also NodeSource's, PGDG's and Caddy's keys, and, in `check-vm.test.sh`'s section 11, check-vm's check of Redis's apt keyring); CI jobs Deploy files, systemd units smoke test, VM check test, Local development setup, Build and test (the key test, with the other tests of `tools/ci`) |
 
 ```diagram
 topology
