@@ -151,7 +151,7 @@ If a decision is unavoidable, take the conservative, simple option for a solo de
 
 ## 10. Commands cheat sheet
 
-The root scripts below exist; the M0 foundation tasks created them. If a script name differs in `package.json`, `package.json` wins and this table is fixed in the same PR.
+The root scripts below exist in the root `package.json`: most came with the monorepo bootstrap that X-001 checked, and X-056 and X-058 added `pnpm pkfare:record` and `pnpm stub:pkfare`. If a script name differs in `package.json`, `package.json` wins and this table is fixed in the same PR.
 
 | Command | What it does |
 |---|---|

@@ -2,7 +2,7 @@
   "name": "@velexis/pkfare-stub",
   "version": "0.0.0",
   "private": true,
-  "description": "PKFare tools for development and tests (plan §4.15; ADR-0015): the PKFare fake server (X-058), which answers Shopping, PrecisePricing, Penalty and AncillaryPricing on 127.0.0.1 from the recorded fixtures, checks the legacy sign with its own synthetic partner id and key and lets a test script refusals, slow answers, time-outs and dropped connections; and the recorder of scrubbed fixtures from PKFare's sandbox (pkfare:record, X-056). devDependency only (ADR-0022).",
+  "description": "PKFare tools for development and tests (plan §4.15; ADR-0015): the PKFare fake server (X-058), which answers Shopping, PrecisePricing, Penalty and AncillaryPricing on 127.0.0.1 from the recorded fixtures and, since X-064, PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder from an order store in memory, checks the legacy sign with its own synthetic partner id and key and lets a test script refusals, slow answers, time-outs and dropped connections; and the recorder of scrubbed fixtures from PKFare's sandbox (pkfare:record, X-056). devDependency only (ADR-0022).",
   "license": "UNLICENSED",
   "type": "commonjs",
   "main": "./dist/index.js",
