@@ -406,7 +406,7 @@ the offer reader puts it there. That is option (A), built meanwhile: to the lead
 merchant fee the owner answered "Ask PKFare about fee", which keeps the price as it is and asks PKFare first; option
 (B), the fee kept out of the OTA's price (Velexis pays it from the wallet and recovers it outside the booking), is not
 built, and the choice between (A) and (B) stays open until PKFare answers Q53, which the lead added to the draft of the
-message to PKFare, beside Q25. The owner sends that message; until the owner says it is sent, nothing is sent. In a
+message to PKFare, beside Q25. The owner sends that message; until the owner says it is sent, nothing is sent (2026-12-25: the message is recorded as sent by the owner's answer "Sent already"; the day it went is not known). In a
 deployed environment the wallet's currency stays `null` until PBE-084, so a PKFare price there answers `424` while the
 search still lists PKFare offers: harmless while PKFare's switch stays off until OBE-169 (2026-12-22: OBE-169 has merged,
 and PKFare stays off in every deployed environment). Open points, named in the
@@ -416,7 +416,8 @@ owner's pack "API description wording (2–3 h)": `FailedDependency` and `Paymen
 example of flights.price and checkout.complete, as a source paid from a supplier balance whose currency is not known
 yet or is not the offers' currency, with no supplier's name, and `PaymentFailedDependency` no longer says "no active
 Amadeus connection"; descriptions only, no operation, field or value changed, and the words are Proposed (lead), made
-after the owner's go for wave 93 and named in the wave's report, where the owner may change it); OBE-170 (OrderPricing
+after the owner's go for wave 93 and named in the wave's report, where the owner may change it; 2026-12-25: accepted
+with the owner's go for wave 94); OBE-170 (OrderPricing
 against the debit), OBE-172 (Ticketing's
 reported debit), OBE-177 (the daily limit in the wallet's currency), OBE-180 (the debit with extras) and OBE-192 (an
 adjustment, after which debit and cost price differ; built on 2026-12-19, below). Proposed (lead), made after the
@@ -517,7 +518,15 @@ accepts follow the trip, a passport for an international one); `requirements.ts`
 did not change (2026-12-24: since FIX-W93-API-TEXT, `316eca5b`, the OTA document's descriptions of
 `PricingBookingRequirements`, `PricingTravelerRequirement`, `CheckoutRequirements`, `CheckoutContactRequirements` and
 `CheckoutTravelerRequirement` no longer call a requirement, a flag or a traveller id Amadeus's; descriptions only, no
-field changed). Four requirements of PreciseBooking that the checkout's shape cannot express are not carried: a
+field changed; 2026-12-25: since FIX-W94-API-TEXT, `97c137f3`, by the owner's pack "API wording (2.5–3.5 h)", the
+document's other traveller ids and types, those of the offers, the checkout, the booking, the ancillaries, the
+remarks, the tickets and the refund lines and the Checkout tag's **Traveller ids.**, say the traveller's id or type
+in the offer or order (or point to `Traveler.travelerId`), which a PKFare offer numbers from "1" and the checkout and the booking keep, and only the PNR
+lookup's `PnrOrderSummary`, an order of the OTA's own Amadeus connection, keeps "Amadeus traveller id"; and
+`PaymentThreeDSecure.required` says what the payment sets, the storefront's `require_3ds` when the payment was
+created, never the priced offer's `bookingRequirements`, and false for an airline-card payment; descriptions only, no
+operation, field or value changed, and the words are Proposed (lead), made after the owner's go for wave 94 and
+named in the wave's report, where the owner may change them). Four requirements of PreciseBooking that the checkout's shape cannot express are not carried: a
 nationality for every traveller; the gender M or F only; names of English letters and spaces only, within PKFare's
 lengths (B062, B064); and, when a document is needed, its expiry at least six months after the last flight and its
 nationality (B065). How they are expressed is the owner's open question, to be answered before OBE-169 starts (the
@@ -563,11 +572,18 @@ member `fareRuleTexts` and the set's members, the summary unknown for every text
 offer stored without texts; and the file `penalty.ts` and its names. 2026-12-23: accepted with the owner's go for
 wave 93. Open, named in the wave's report and none
 answered: `FareRuleSet.raw` for a Velexis source (G7); PKF-019 (Q18) and Q49, in the PKFare message, drafted and not
-sent until the owner says so; C10 after the launch; the OTA document's descriptions of `FareRuleSet` and
+sent until the owner says so (2026-12-25: the message is recorded as sent by the owner's answer "Sent already"; the day it went is not known); C10 after the launch; the OTA document's descriptions of `FareRuleSet` and
 `PricedOffer.fareRules`, which still name Amadeus (N2, C6; 2026-12-24: since FIX-W93-API-TEXT, `316eca5b`, they say
 what a source that answers its fare rules as texts gives, one fare component per text and no category, and that
 flights.getFareRules answers the rules the source gave with the price or loads them with one more call; `raw` keeps
-"Verbatim Amadeus fare rules", now saying that it is empty for such a source, while G7 stays open).
+"Verbatim Amadeus fare rules", now saying that it is empty for such a source, while G7 stays open; 2026-12-25: since
+FIX-W94-API-TEXT, `97c137f3`, `FareRuleSet.warnings`, `FareRuleCategory`, `FareRuleComponent` and
+`FareRuleText.descriptionType` name Amadeus only for an OTA's own Amadeus source, `BookingFareRules` and
+`BookingFareRule` describe the read of the booking's order at its source, and the descriptions of flights.price and
+checkout.create and flights.getFareRules' paragraph on where the rules come from describe any supply source;
+`FareRuleRaw` keeps its words while G7 stays open, and the rest of the Amadeus flow's wording, among it
+`AncillaryCatalogue.warnings`, stays open; descriptions only, and the words are Proposed (lead), made after the
+owner's go for wave 94 and named in the wave's report, where the owner may change them).
 
 Since OBE-221 (2026-12-22; the owner's answer (d) of 2026-12-22, "Checkout now, contract later (Recommended)") the
 checkout refuses, for a PKFare priced offer, the travellers that PreciseBooking would refuse, with today's field codes
@@ -641,8 +657,11 @@ wave 93. Open, named in the wave's report: no test pins
 `lastTktTime` to the neutral order's pay-by time (the audit's surviving mutation; no task proposed; 2026-12-24: it
 rides OBE-170, by the owner's "(a) Ride OBE-170 (Recommended)": OBE-170, the first task that reads the pay-by time,
 adds that test, with a derived deadline unless a new recording brings one); OBE-170's Check
-payable and X-076's wallet; the PKFare message's points (among them Q10, Q42, Q43 and whether PreciseBooking takes `O`
-for an identity card of a country other than China), drafted and not sent until the owner says so.
+payable and X-076's wallet (2026-12-25: X-076 and everything after it wait for the wallet and B022; if PKFare
+switches the wallet on but B022 cannot be produced, PBE-083, PBE-084, PBE-087 and the five tasks after them start on
+the recorded balance after a new prep of the lead, by the owner's "(a) Balance alone starts (Recommended)"); the
+PKFare message's points (among them Q10, Q42, Q43 and whether PreciseBooking takes `O` for an identity card of a
+country other than China), drafted and not sent until the owner says so (2026-12-25: the message is recorded as sent by the owner's answer "Sent already"; the day it went is not known).
 
 The booking orchestration in five steps — claim, call, record, money, issue
 (`repo:ota/backend/src/bookings/booking-orchestrator.service.ts`):
@@ -1426,7 +1445,10 @@ wave 92's head it took about 3.2 s), so that job's later steps did not run. It w
 `beforeAll` hook of its `describe` block now makes that first call, as the OTA backend's other unit test files that
 check answers against the OTA document do, with the 60 s budget `OPENAPI_SETUP_TIMEOUT_MS`, which only stops a hang; no
 assertion, test name or time limit changed (one test file). Proposed (lead), a fix task after wave 93; no go has
-accepted it yet. Since OBE-221 (2026-12-22)
+accepted it yet. 2026-12-25: accepted, as it was, with the owner's go for wave 94; on GitHub the test passed in CI
+run 51688478218 on `df388c37` (344 ms; the lead's own dispatch of the next run cancelled that run after "Build and
+test" had passed all 22 of its steps) and in CI run 51690701367 on `e2a7f0a5`, which passed all nine jobs, "Build
+and test" with every step (the test not named among the slow ones, so 300 ms or less). Since OBE-221 (2026-12-22)
 `pkfare-checkout-requirements.int.test.ts` also proves the traveller rules of a PKFare offer, with today's field codes.
 Since OBE-169 (2026-12-22) `pkfare-one-order-per-checkout.int.test.ts` and `pkfare-price-reference-once.int.test.ts`
 prove the PKFare order (Key flows). Run the PKFare files with
@@ -1608,7 +1630,9 @@ the visitors that start it: 112.3 to 117.8 ms at 1 visitor, 273.5 to 285.6 ms at
 the pools, cold tenant caches and the Amadeus buckets are ruled out as its cause, and which shared part they queue on is
 not shown, since again no profile was taken. The look's choices (among them `--rules 0`, its set-ups and its readings of
 the JIT and the tenant caches as ruled out) are Proposed (lead), made after the owner's go for wave 93 and named in the
-wave's report, where the owner may change it. These points and the others stay open.
+wave's report, where the owner may change it. 2026-12-25: accepted with the owner's go for wave 94; both points stay
+open for OBE-201 by the owner's "(a) Leave to OBE-201 (Recommended)" (header "First search" of the lead's wave-94
+questions), and nothing is built now. These points and the others stay open.
 
 Since OBE-167 (2026-12-23; plan key BM6-10; built with the owner's go for wave 92) `repo:ota/docs/performance.md` §15
 holds the load test of the merged search of two sources and the PKFare search deadline fixed from it. By the owner's
@@ -1650,7 +1674,9 @@ the run grown together, and what made them slower is not shown; the 2.10 GHz run
 the machine restarted three times on 2026-12-22, at times that do not line up with that step. The look's choices
 (among them its reference runs, its rule for the fixed waits and its one calibration, taken outside its load condition
 and marked so) are Proposed (lead), made after the owner's go for wave 93 and named in the wave's report, where the
-owner may change it. Each of these points stays open.
+owner may change it. 2026-12-25: accepted with the owner's go for wave 94; the open points stay open by the owner's
+"(a) Leave it (Recommended)" (header "Slow machine" of the lead's wave-94 questions), and no look runs. Each of
+these points stays open.
 
 In OBE-194's first round (2026-12-19) `[OBE-140 AC1]` of the Amadeus conformance suite failed once in a full run
 (`expectNoCardNumber` found a Luhn-valid run of digits in the Request ticketing call's call-log row and log line, line

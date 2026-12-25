@@ -83,8 +83,9 @@
     {
       "from": "lib",
       "to": "pg",
-      "label": "ALLOW_CONNECTIONS false; each app role terminates its own sessions; DROP DATABASE … WITH (FORCE); retry",
-      "kind": "call"
+      "label": "ALLOW_CONNECTIONS false; each app role terminates its own sessions; DROP DATABASE … WITH (FORCE), on 42501 the admin's own terminations and a plain DROP; retry",
+      "kind": "call",
+      "note": "Since FIX-W94-TEST-DROP (2026-12-25): when WITH (FORCE) is refused with 42501 (an autovacuum worker, or an app session still exiting), the same connection terminates the sessions of the roles velexis_test_admin has the privileges of and runs a plain DROP DATABASE IF EXISTS, which stops an autovacuum worker itself; every other retry stays."
     },
     {
       "from": "vitest",

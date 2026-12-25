@@ -14,7 +14,7 @@ summary: The single-VM topology (hosts, ports, units, users), the release and de
 | Entry points | `repo:deploy/scripts/provision-vm.sh` (once per VM), `repo:deploy/scripts/deploy.sh` (every deploy), `repo:.github/workflows/deploy.yml` (the pipeline) |
 | Release layout | `/srv/velexis/releases/<sha>/` (read-only, `root:velexis`), `/srv/velexis/current` symlink, snapshots in `/var/lib/velexis/system/<sha>/` |
 | Config | `/etc/velexis/<app>.env` (`root:root 0600`), keys in `/etc/velexis/keys/{platform,ota}/` |
-| Tests | `deploy/scripts/test/*.test.sh`, `deploy/systemd/test/units-smoke.sh`, `deploy/caddy/test/caddy-smoke.sh`, `tools/ci/apt-signing-key.test.mjs` (since FIX-W89-REDIS-KEY, 2026-12-18; since FIX-W93-DEPLOY-KEYS, 2026-12-24, also NodeSource's, PGDG's and Caddy's keys, and, in `check-vm.test.sh`'s section 11, check-vm's check of Redis's apt keyring); CI jobs Deploy files, systemd units smoke test, VM check test, Local development setup, Build and test (the key test, with the other tests of `tools/ci`) |
+| Tests | `deploy/scripts/test/*.test.sh`, `deploy/systemd/test/units-smoke.sh`, `deploy/caddy/test/caddy-smoke.sh`, `tools/ci/apt-signing-key.test.mjs` (since FIX-W89-REDIS-KEY, 2026-12-18; since FIX-W93-DEPLOY-KEYS, 2026-12-24, also NodeSource's, PGDG's and Caddy's keys, and, in `check-vm.test.sh`'s section 11, check-vm's check of Redis's apt keyring; since FIX-W94-KEYRINGS, 2026-12-25, in its section 12, check-vm's check of NodeSource's, PGDG's and Caddy's apt keyrings); CI jobs Deploy files, systemd units smoke test, VM check test, Local development setup, Build and test (the key test, with the other tests of `tools/ci`) |
 
 ```diagram
 topology
@@ -29,8 +29,8 @@ components
 | Folder / file | Job |
 |---|---|
 | `repo:deploy/scripts/provision-vm.sh` | Idempotent provisioning in steps (`packages node harden users postgres redis caddy keys database envfiles scripts caddyconf summary`; `ssh` and `egress` by name). Generates secrets once into `/etc/velexis/.provision-secrets`, never overwrites a key or env file, records steps in `/var/lib/velexis/provision/steps/`, re-baselines AIDE once. Lockout guard for SSH changes |
-| `repo:deploy/scripts/apt-signing-key.sh` | Not installed as a command (FIX-W89-REDIS-KEY, 2026-12-18): `apt-signing-key.sh <https-url> <fingerprint> <keyring>` downloads a vendor's apt signing key over HTTPS into a private temporary folder, reads it in a throwaway GnuPG home (nothing is imported into root's keyrings) and only when the file holds exactly one primary key with that fingerprint (40 hexadecimal digits in capitals) writes it, dearmored, to the keyring that the apt source's `signed-by=` names (`install -m 0644`); anything else (another key, more than one primary key or none, a failed download, a malformed argument) stops it with exit 1 and the keyring left as it was, a refused key with a message naming the expected and the found fingerprints. `provision-vm.sh`'s step `packages`, the `dev-setup` job of `repo:.github/workflows/ci.yml` and box B2 of `repo:deploy/demo-deployment.html` take Redis's key through it (Security). Since FIX-W93-DEPLOY-KEYS (2026-12-24) the step `packages` also takes NodeSource's, PGDG's and Caddy's keys through it, and the `dev-setup` job and box B2 PGDG's, each with the fingerprint written at its call (of the script itself only the header comment changed) |
-| `repo:deploy/scripts/check-vm.sh` | Read-only verifier, one `PASS`/`FAIL` per item, groups `system services audit firewall ssh database redis caddy users files envfiles`; prints no value. Since FIX-W93-DEPLOY-KEYS (2026-12-24) the group `system` also checks that `/etc/apt/keyrings/redis.gpg` holds only Redis's signing key and that no apt keyring holds the key Redis revoked, reading the keyrings with `gpg --show-keys` and no keyring of its own, so it still writes nothing (`FAIL` without `gpg`) |
+| `repo:deploy/scripts/apt-signing-key.sh` | Not installed as a command (FIX-W89-REDIS-KEY, 2026-12-18): `apt-signing-key.sh <https-url> <fingerprint> <keyring>` downloads a vendor's apt signing key over HTTPS into a private temporary folder, reads it in a throwaway GnuPG home (nothing is imported into root's keyrings) and only when the file holds exactly one primary key with that fingerprint (40 hexadecimal digits in capitals) writes it, dearmored, to the keyring that the apt source's `signed-by=` names (`install -m 0644`); anything else (another key, more than one primary key or none, a failed download, a malformed argument) stops it with exit 1 and the keyring left as it was, a refused key with a message naming the expected and the found fingerprints. `provision-vm.sh`'s step `packages`, the `dev-setup` job of `repo:.github/workflows/ci.yml` and box B2 of `repo:deploy/demo-deployment.html` take Redis's key through it (Security). Since FIX-W93-DEPLOY-KEYS (2026-12-24) the step `packages` also takes NodeSource's, PGDG's and Caddy's keys through it, and the `dev-setup` job and box B2 PGDG's, each with the fingerprint written at its call (of the script itself only the header comment changed). The runbook's one-off line for Redis's key and, since FIX-W94-KEYRINGS (2026-12-25), its line for a vendor's key, which `check-vm.sh` names when NodeSource's, PGDG's or Caddy's keyring does not hold only that vendor's key, run it by hand, as root |
+| `repo:deploy/scripts/check-vm.sh` | Read-only verifier, one `PASS`/`FAIL` per item, groups `system services audit firewall ssh database redis caddy users files envfiles`; prints no value. Since FIX-W93-DEPLOY-KEYS (2026-12-24) the group `system` also checks that `/etc/apt/keyrings/redis.gpg` holds only Redis's signing key and that no apt keyring holds the key Redis revoked, reading the keyrings with `gpg --show-keys` and no keyring of its own, so it still writes nothing (`FAIL` without `gpg`). Since FIX-W94-KEYRINGS (2026-12-25) the group `system` also checks that NodeSource's, PGDG's and Caddy's keyrings (`/etc/apt/keyrings/nodesource.gpg`, `pgdg.gpg`, `caddy.gpg`) each hold only the primary key whose fingerprint `provision-vm.sh`'s step `packages` pins for it (subkeys not counted), from its own copy of those fingerprints and of the key addresses (`VENDOR_KEYS`, `VENDOR_KEY_URLS`); such a `FAIL` names the keys found, or the missing file, and the runbook's `apt-signing-key.sh` line for that vendor's key (Security) |
 | `repo:deploy/scripts/deploy.sh` | [[velexis-deploy]]: verify, snapshot, stage, migrate, report, switch, restart, [[automatic-rollback]], activate Caddy, prune |
 | `repo:deploy/scripts/pack-release.sh` | Builds the [[release-folder]] in CI with `RELEASE.json`, [[sha256sums]] and `caddy/bin/caddy` |
 | `repo:deploy/scripts/run-as.sh` | [[velexis-run]]: one-off command as a zone user, copying the installed unit's identity, env files and sandbox |
@@ -266,16 +266,46 @@ aide-baseline-states
   the fingerprint written at its call, and the `dev-setup` job and box B2 PGDG's too: PGDG's is the one PostgreSQL's
   download page for Ubuntu prints, Caddy's ends in the key id that Cloudsmith's setup page names, and NodeSource's is
   the key its address served on 2026-12-24, since NodeSource publishes no fingerprint, so that check proves only that
-  the key is still that one (the runbook's table lists the four keys, and what to do when a vendor replaces its key).
+  the key is still that one (the runbook's table lists the four keys, and what to do when a vendor replaces its key;
+  2026-12-25: the owner keeps NodeSource's pin as built, "(a) Keep the pin (Recommended)").
   [[check-vm]]'s group `system` checks that `/etc/apt/keyrings/redis.gpg` holds only Redis's signing key and that no apt
   keyring holds the revoked one (the files of `/usr/share/keyrings/`, `/etc/apt/keyrings/` and
   `/etc/apt/trusted.gpg.d/`, and `/etc/apt/trusted.gpg`, where Redis's APT page looks), naming the keys or files it
-  finds and the one-off line; it does not check NodeSource's, PGDG's or Caddy's keyrings, an open follow-up. The task's
+  finds and the one-off line; it does not check NodeSource's, PGDG's or Caddy's keyrings, an open follow-up (2026-12-25:
+  it does since FIX-W94-KEYRINGS, below). The task's
   choices (one task for the three points; the fingerprint at each call site with the line counts of `ci.yml` and
   `provision-vm.sh` kept; the fixtures' names; NodeSource's pin; the check in the group `system` over those four places,
-  read by `gpg` with no keyring; the `FAIL` lines naming the one-off line; the test's stand-in `gpg`; box B2's and the
-  runbook's words) are Proposed (lead), made after the owner's go for wave 93 and named in the wave's report, where the
-  owner may change it.
+  read by `gpg` with no keyring; the `FAIL` lines naming the one-off line (2026-12-25: Redis's; the other three
+  keyrings' name the vendor's line, below); the test's stand-in `gpg`; box B2's and the runbook's words) are Proposed
+  (lead), made after the owner's go for wave 93 and named in the wave's report, where the owner may change it. 2026-12-25: accepted with the owner's go for wave 94; NodeSource's pin is now
+  the owner's own keep, "(a) Keep the pin (Recommended)", and the check of Redis's keyring alone stays this task's
+  scope, the other three keyrings being FIX-W94-KEYRINGS's (below).
+  2026-12-25: with the go for wave 94 ("Go: fixes, then what frees (Recommended)") the owner picked the pack
+  "Keyring checks (0.5–1 h)", and FIX-W94-KEYRINGS (`e78eddd4`, a fix task without a plan block) built it:
+  [[check-vm]]'s group `system` also checks, after Redis's two items and with `gpg --show-keys` and no keyring of its
+  own, that `/etc/apt/keyrings/nodesource.gpg`, `pgdg.gpg` and `caddy.gpg` each hold only the primary key whose
+  fingerprint the step `packages` pins for it (subkeys not counted, as for Redis's). Such a `FAIL` names the keys
+  found ("no key" for an empty file), or the missing file, and the runbook's line for a vendor's key (§ Redis 7.4),
+  `sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key.sh <key address> <fingerprint> <keyring>` with that
+  vendor's values, to run as root from a `deploy/` folder that holds `apt-signing-key.sh`, then
+  `check-vm.sh --only system`: while a keyring does not hold its vendor's key, `apt-get update` refuses that vendor's
+  repository, and the step `packages` stops at its first `apt-get update`, before its key calls, as for Redis's key.
+  The task's first review found that the way out its draft named, `provision-vm.sh --steps packages`, stops there on
+  such a VM, and the lead's ruling 15 took the vendor's own `apt-signing-key.sh` line instead. `check-vm.sh` keeps the
+  three fingerprints and the three key addresses side by side (`VENDOR_KEYS`, `VENDOR_KEY_URLS`), so a new key or
+  address changes there too, and section 12 of `check-vm.test.sh` checks both against `provision-vm.sh`'s calls;
+  `provision-vm.sh`'s comment on NodeSource's pin now names the fingerprint of the key its address served on
+  2026-12-24 (the pin itself unchanged). Redis's check is unchanged. The task's choices (Redis's form for the three
+  vendors, primary keys only; section 12's form, which reads the pins and addresses from `provision-vm.sh`; the
+  comment's words; the reason worded for a keyring that does not hold its vendor's key; the runbook's sentences, the
+  one on the three addresses in `check-vm.sh` among them; the lead's ruling 15 on the way out; the root VM test run
+  on the wave's throwaway machine, the lead's ruling 5) are Proposed (lead), made after the owner's go for wave 94 and
+  named in the wave's report, where the owner may change it. Open, and not answered here: the armored-file case;
+  NodeSource's unpublished fingerprint (once its keyring holds a new key, `check-vm.sh` reports `FAIL` until both pins
+  change); that `apt-get update` refuses a repository whose keyring lacks its key and that the vendor's line repairs
+  it, which rest on the code's order and on the runbook's statement for Redis's key until a VM shows them; the first
+  real NodeSource and Caddy downloads through the script on a VM (X-020's human steps); and GitHub's "VM check test"
+  job after the wave, the second proof of section 12.
   The fix's nine defaults (download the key and check its
   fingerprint, the fingerprint written at each call site, one shared script with a test of two committed public keys,
   the docs' wording for machines set up before 2026-12-16, strict input, a subkey not refused, the keyring written only
@@ -316,7 +346,7 @@ Error tracking is not implemented yet (M6): neither backend reads `SENTRY_DSN` a
 | `ship-logs.test.sh`, `log-review.test.sh` | `repo:deploy/scripts/test/ship-logs.test.sh`, `repo:deploy/scripts/test/log-review.test.sh` | Deploy files |
 | Caddy build + `caddy-smoke.sh` | `repo:deploy/caddy/test/caddy-smoke.sh` | Deploy files |
 | `units-smoke.sh` (real units under systemd, user boundary, alert to Mailpit, egress table in a netns) | `repo:deploy/systemd/test/units-smoke.sh` | systemd units smoke test |
-| `check-vm.test.sh` (real sshd, real nft; since FIX-W93-DEPLOY-KEYS, 2026-12-24, `gpg` too: section 11's 13 checks of Redis's apt keyring and of the revoked key in each place Redis's APT page searches, with a stand-in `gpg` that only shows keys) | `repo:deploy/scripts/test/check-vm.test.sh` | VM check test |
+| `check-vm.test.sh` (real sshd, real nft; since FIX-W93-DEPLOY-KEYS, 2026-12-24, `gpg` too: section 11's 13 checks of Redis's apt keyring and of the revoked key in each place Redis's APT page searches, with a stand-in `gpg` that only shows keys; since FIX-W94-KEYRINGS, 2026-12-25, section 12's 20 checks of NodeSource's, PGDG's and Caddy's keyrings: the four calls of the step `packages` read from `provision-vm.sh` (NodeSource, PGDG, Redis, Caddy, in that order) and each vendor's committed key, dearmored as its healthy keyring, with the fingerprint of its call; `check-vm.sh --only system` passing the three on a healthy VM; and per keyring another vendor's key, its key and another, an empty file, no file and two stand-ins one digit away, each `FAIL` line ending in the vendor's `apt-signing-key.sh` line with the address and the fingerprint read from `provision-vm.sh`; by the lead's ruling 5 of wave 94 it ran in full as root on the wave's throwaway machine, 472 PASS and 0 FAIL at the merge, with no user, group or file left behind, and GitHub's job after the wave is the second proof) | `repo:deploy/scripts/test/check-vm.test.sh` | VM check test |
 | `backup-restore.test.sh` | `repo:deploy/scripts/test/backup-restore.test.sh` | Integration tests (its last step installs age, rclone and zstd from apt, KI-040) |
 | dev-setup twice on a clean runner | `repo:deploy/scripts/dev-setup.sh` | Local development setup |
 | Release dry run | `repo:deploy/scripts/pack-release.sh` | Build and test |
@@ -348,7 +378,7 @@ Error tracking is not implemented yet (M6): neither backend reads `SENTRY_DSN` a
 | PostgreSQL / Redis tuning | `repo:deploy/postgres/velexis.conf`, `repo:deploy/redis/velexis.conf` |
 | A new env variable | `repo:deploy/env` template + a human step to add it on the VM before the deploy |
 | Hardening, users, SSH, AIDE, auditd, packages | `repo:deploy/scripts/provision-vm.sh` and the matching check in `repo:deploy/scripts/check-vm.sh` |
-| A vendor's apt signing key and its fingerprint (Redis's since FIX-W89-REDIS-KEY) | `repo:deploy/scripts/apt-signing-key.sh` and its three call sites, each with the same address, fingerprint and keyring: `step_packages` of `repo:deploy/scripts/provision-vm.sh`, the `dev-setup` job of `repo:.github/workflows/ci.yml` (owner only, ruling G5) and box B2 of `repo:deploy/demo-deployment.html`; then `repo:tools/ci/apt-signing-key.test.mjs` and the runbooks `repo:docs/mvp/local-development.md` §1 and `repo:docs/mvp/deployment-single-vm.md`. Since FIX-W93-DEPLOY-KEYS (2026-12-24) every vendor's key: the four calls of `step_packages`, PGDG's and Redis's calls in the `dev-setup` job and box B2, the runbook's table of the four keys (§ Redis 7.4), and for Redis's key also its one-off line there and the two fingerprints of `repo:deploy/scripts/check-vm.sh` |
+| A vendor's apt signing key and its fingerprint (Redis's since FIX-W89-REDIS-KEY) | `repo:deploy/scripts/apt-signing-key.sh` and its three call sites, each with the same address, fingerprint and keyring: `step_packages` of `repo:deploy/scripts/provision-vm.sh`, the `dev-setup` job of `repo:.github/workflows/ci.yml` (owner only, ruling G5) and box B2 of `repo:deploy/demo-deployment.html`; then `repo:tools/ci/apt-signing-key.test.mjs` and the runbooks `repo:docs/mvp/local-development.md` §1 and `repo:docs/mvp/deployment-single-vm.md`. Since FIX-W93-DEPLOY-KEYS (2026-12-24) every vendor's key: the four calls of `step_packages`, PGDG's and Redis's calls in the `dev-setup` job and box B2, the runbook's table of the four keys (§ Redis 7.4), and for Redis's key also its one-off line there and the two fingerprints of `repo:deploy/scripts/check-vm.sh`. Since FIX-W94-KEYRINGS (2026-12-25) `repo:deploy/scripts/check-vm.sh` also holds NodeSource's, PGDG's and Caddy's fingerprints (`VENDOR_KEYS`) and key addresses (`VENDOR_KEY_URLS`), which section 12 of `repo:deploy/scripts/test/check-vm.test.sh` checks against the calls of `step_packages`, and the runbook's line for a vendor's key takes them from its table |
 | One-off command zones | `repo:deploy/scripts/run-as.sh` |
 | Local database bootstrap | `repo:deploy/scripts/dev-setup.sh`, `repo:.env.example` |
 | Maintenance page | `repo:deploy/caddy/maintenance/index.html` |
