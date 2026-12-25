@@ -1630,9 +1630,11 @@ the visitors that start it: 112.3 to 117.8 ms at 1 visitor, 273.5 to 285.6 ms at
 the pools, cold tenant caches and the Amadeus buckets are ruled out as its cause, and which shared part they queue on is
 not shown, since again no profile was taken. The look's choices (among them `--rules 0`, its set-ups and its readings of
 the JIT and the tenant caches as ruled out) are Proposed (lead), made after the owner's go for wave 93 and named in the
-wave's report, where the owner may change it. 2026-12-25: accepted with the owner's go for wave 94; both points stay
-open for OBE-201 by the owner's "(a) Leave to OBE-201 (Recommended)" (header "First search" of the lead's wave-94
-questions), and nothing is built now. These points and the others stay open.
+wave's report, where the owner may change it. 2026-12-25: accepted with the owner's go for wave 94; what the runs do
+not show (which shared part the first searches queue on, the 26 to 31 ms start effect of a lone visitor's first
+search and the time spent in garbage collection; `repo:ota/docs/performance.md` §16) stays open for OBE-201 by the
+owner's "(a) Leave to OBE-201 (Recommended)" (header "First search" of the lead's wave-94 questions), and nothing is
+built now. These points and the others stay open.
 
 Since OBE-167 (2026-12-23; plan key BM6-10; built with the owner's go for wave 92) `repo:ota/docs/performance.md` §15
 holds the load test of the merged search of two sources and the PKFare search deadline fixed from it. By the owner's
