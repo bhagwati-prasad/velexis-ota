@@ -1111,10 +1111,10 @@ export function requestedCurrencyOf(request: FlightSearchCreateRequest): string 
  * FlightSearchCriteria of a stored search: the request as received and what was sent to Amadeus. Without the request
  * (`undefined`: a source Velexis supplies took part in the search, OBE-150) the echo names no supplier request, in both
  * scopes: `amadeusQuery` and `amadeusBody` are `null`, and the required `amadeusOperationId` mirrors `mode`. OBE-160's
- * search that sent no Amadeus request takes this branch too: since OBE-160 a search that called no Amadeus source
- * stores none (`flight_searches.amadeus_request` `null`), and its caller (searches.service.ts `searchResponse`) passes
- * `undefined` for either condition, a Velexis source took part or no Amadeus request was sent, so both answer this one
- * echo.
+ * search whose row holds no Amadeus request takes this branch too: since OBE-160 a search may store none
+ * (`flight_searches.amadeus_request` `null`; searches.service.ts `storedRequestOf` says when), and its caller
+ * (searches.service.ts `searchResponse`) passes `undefined` for either condition, a Velexis source took part or the row
+ * holds no Amadeus request, so both answer this one echo.
  */
 export function searchCriteriaOf(
   request: FlightSearchCreateRequest,

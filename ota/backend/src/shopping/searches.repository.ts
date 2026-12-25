@@ -20,7 +20,10 @@
 // another supplier, which names its own reference (`supplier_offer_ref`) and no Amadeus offer id, with `amadeusOfferId`
 // `null`: it keeps its place in the facets and has no upsell link; a row that names neither is still an internal error.
 // `insertSearchSources` replaces the search's earlier rows in its transaction: the search writes the plan's sources
-// before the fan-out, and the answer's replace them (a call with no rows writes and removes nothing).
+// before the fan-out, and the answer's replace them (a call with no rows writes and removes nothing). 2026-12-25
+// (FIX-W94-N5-WORDS): whether `amadeus_request` is `null` goes by the search's plan, not by what it called
+// (searches.service.ts `storedRequestOf`): a planned Amadeus source that the pre-action left out is not called, and
+// its prepared request is stored.
 //
 // 2026-12-19 (OBE-192; tenant migration 0017): `insertOffers` writes the adjustment of Velexis's price rules that the
 // search gives an offer (`price_adjustment`, null without one), and `listOffers` reads it as `priceAdjustment`, which
@@ -55,7 +58,11 @@ export interface SearchRow {
   readonly channel: string;
   readonly customerId: string | null;
   readonly criteria: unknown;
-  /** The Amadeus request the search sent; `null` for a search that sent none (nullable since 0007). */
+  /**
+   * The Amadeus request the search stored, which it may not have sent: a planned Amadeus source that the pre-action
+   * left out is not called, and its prepared request is stored (searches.service.ts `storedRequestOf` says when a
+   * search stores one); `null` for a search that stored none (nullable since 0007).
+   */
   readonly amadeusRequest: unknown;
   readonly currency: string | null;
   readonly status: string;

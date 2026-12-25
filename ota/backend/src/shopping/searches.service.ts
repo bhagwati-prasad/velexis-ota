@@ -1204,7 +1204,7 @@ export class SearchesService {
           status,
           mode: request.mode,
           customerId: row.customerId,
-          // OBE-160: a search that sent no Amadeus request (its row holds none) takes the same branch.
+          // OBE-160: a search whose row holds no Amadeus request (`storedRequestOf`) takes the same branch.
           criteria: searchCriteriaOf(
             request,
             velexis || row.amadeusRequest === null ? undefined : amadeusRequestOf(row),
