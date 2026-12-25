@@ -27,7 +27,9 @@
 #             (/var/lib/velexis/provision/aide-rebaseline; lead decision (22d) of 2026-11-15), and from then on
 #             /var/lib/aide/aide.db present with the SHA-256 of the record's last "rebaselined" or "manual" line
 #             (lead decision (23b) of 2026-11-15); Redis's apt keyring /etc/apt/keyrings/redis.gpg holds only Redis's
-#             signing key, and no apt keyring holds Redis's revoked key (FIX-W93-DEPLOY-KEYS; both fingerprints below)
+#             signing key, and no apt keyring holds Redis's revoked key (FIX-W93-DEPLOY-KEYS; both fingerprints below);
+#             NodeSource's, PGDG's and Caddy's apt keyrings /etc/apt/keyrings/nodesource.gpg, pgdg.gpg and caddy.gpg each
+#             hold only the signing key that provision-vm.sh's step packages pins for it (FIX-W94-KEYRINGS)
 #   services  postgresql, redis-server, caddy, velexis-backup.timer and velexis-healthcheck.timer active and enabled, the
 #             cluster postgresql@16-main active; fail2ban, auditd and chrony active and enabled; Node.js, its apt pin and
 #             its NodeSource line of provision-vm.sh's NODE_MAJOR (X-047); the security logs of X-038 (lead decision (20p)
@@ -308,6 +310,47 @@ redis_signing_key() {
   fi
 }
 
+# NodeSource's, PGDG's and Caddy's apt signing keys (FIX-W94-KEYRINGS; docs/mvp/deployment-single-vm.md, § Redis 7.4,
+# the table of the vendors' keys). provision-vm.sh's step packages writes the keyring that each vendor's source line
+# names through apt-signing-key.sh, which keeps exactly one primary key, the one whose fingerprint its call names
+# (FIX-W93-DEPLOY-KEYS). So each keyring must hold that one primary key and no other, as Redis's must (subkeys are not
+# counted: NodeSource's key has one, Caddy's three). VENDOR_KEYS: the vendor, its keyring and the fingerprint of its
+# call in provision-vm.sh; check-vm.test.sh checks that both scripts name the same fingerprints. NodeSource publishes
+# no fingerprint, so its call pins the key that its address served on 2026-12-24. gpg only shows each file, as for
+# Redis's key (key_records).
+VENDOR_KEYS=(
+  "NodeSource /etc/apt/keyrings/nodesource.gpg 6F71F525282841EEDAF851B42F59B5F99B1BE0B4"
+  "PGDG /etc/apt/keyrings/pgdg.gpg B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+  "Caddy /etc/apt/keyrings/caddy.gpg 65760C51EDEA2017CEA2CA15155B6D79CA56EA34"
+)
+# The address of each vendor's key, as at its call in provision-vm.sh. While a keyring does not hold its vendor's key,
+# apt-get update refuses that vendor's repository, and the step packages stops at its first apt-get update, before its
+# key calls (as § Redis 7.4 says for Redis's key): so a FAIL names the line that writes the key as the step does.
+declare -A VENDOR_KEY_URLS=(
+  [NodeSource]=https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+  [PGDG]=https://www.postgresql.org/media/keys/ACCC4CF8.asc
+  [Caddy]=https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+)
+vendor_signing_keys() {
+  local entry vendor keyring fpr what found fix
+  have gpg || return 0 # redis_signing_key, just before, reports it (FAIL gpg is installed)
+  for entry in "${VENDOR_KEYS[@]}"; do
+    read -r vendor keyring fpr <<<"$entry"
+    what="$vendor's apt keyring holds only $vendor's signing key $fpr ($keyring)"
+    fix="the line of deployment-single-vm.md § Redis 7.4 for a vendor's key: sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key.sh ${VENDOR_KEY_URLS[$vendor]} $fpr $keyring"
+    if [ ! -f "$R$keyring" ]; then
+      fail "$what: the file is missing ($fix)"
+      continue
+    fi
+    found="$(key_records "$R$keyring" | awk '$1 == "pub" { print $2 }' | paste -sd' ' -)"
+    if [ "$found" = "$fpr" ]; then
+      pass "$what"
+    else
+      fail "$what (found: ${found:-no key}; $fix)"
+    fi
+  done
+}
+
 group_system() {
   local os tz swaps fstab state v
   # shellcheck disable=SC1091
@@ -343,6 +386,7 @@ group_system() {
     fail "unattended-upgrades runs daily (/etc/apt/apt.conf.d/20auto-upgrades)"
   fi
   redis_signing_key
+  vendor_signing_keys
   if [ -s "$R/var/lib/aide/aide.db" ]; then
     pass "the AIDE database exists"
   elif [ -e "$R/var/lib/velexis/provision/aide-rebaseline" ] || [ -L "$R/var/lib/velexis/provision/aide-rebaseline" ]; then
