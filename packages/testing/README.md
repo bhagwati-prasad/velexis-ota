@@ -108,11 +108,11 @@ These are the development values that `dev-setup.sh` and the CI bootstrap set, n
 
 ### `drop()` with connections still open
 
-`velexis_test_admin` may terminate only the sessions of roles it is a member of (`velexis_migrator`, and through it `velexis_provisioner`), not those of `velexis_platform_app` or `velexis_ota_app`: `DROP DATABASE … WITH (FORCE)` alone would fail with `permission denied to terminate process` while an app pool is open. `drop()` (and `dropDatabase(adminUrl, name)`) therefore:
+`velexis_test_admin` may terminate only the sessions of roles it is a member of (`velexis_migrator`, and through it `velexis_provisioner`), not those of `velexis_platform_app` or `velexis_ota_app`, nor an autovacuum worker, which has no role and enters a database whatever `ALLOW_CONNECTIONS` says: `DROP DATABASE … WITH (FORCE)` alone would fail with `permission denied to terminate process` (SQLSTATE `42501`) while an app pool is open or an autovacuum worker is in the database. `drop()` (and `dropDatabase(adminUrl, name)`) therefore:
 
 1. sets `ALLOW_CONNECTIONS false`, so pools cannot reconnect;
 2. logs in as each app role that still has sessions there (to the maintenance database of `TEST_DATABASE_ADMIN_URL`, `postgres`) and terminates that role's own sessions, which every role may do, waiting until each has exited (`pg_terminate_backend(pid, 5000)`): `WITH (FORCE)` refuses while a session it may not signal is still listed, even one that is already exiting;
-3. runs `DROP DATABASE … WITH (FORCE)`, which ends the remaining sessions and waits for them;
+3. runs `DROP DATABASE … WITH (FORCE)`, which ends the remaining sessions and waits for them. When that is refused with `42501` (an autovacuum worker in the database, or an app session that is still exiting), it terminates, on the same connection, the sessions of the roles `velexis_test_admin` has the privileges of (`pg_terminate_backend(pid, 5000)`: those `WITH (FORCE)` would have ended) and runs a plain `DROP DATABASE IF EXISTS`, which stops an autovacuum worker itself and waits up to 5 s for a session that is still exiting (FIX-W94-TEST-DROP, after LOOK-Z8 of wave 93 reproduced a teardown's `permission denied to terminate process` with an autovacuum worker in the database; the `42501` case of [`test-database.test.ts`](src/test-database.test.ts));
 4. retries a few times, after a short pause, if a session slipped in meanwhile, each time on a connection of its own.
 
 Close your pools first when you can; `drop()` copes when you cannot (a failed test, a pool held by the app under test).
@@ -123,12 +123,14 @@ Every `DROP DATABASE` waits for a checkpoint and then removes the database's fil
 
 ### After an interrupted run
 
-A run stopped with Ctrl-C, or by a machine that stopped, may leave `velexis_test_*` databases behind, because the teardown never ran (a test file that crashed is covered: the teardown drops its clone). The next run does not remove them: its set-up builds a template under a run id of its own, and its teardown drops only that run's clones. A drop that was interrupted leaves its database marked invalid (`datconnlimit` -2), which the same `DROP DATABASE … WITH (FORCE)` removes. They are harmless; to remove them:
+A run stopped with Ctrl-C, or by a machine that stopped, may leave `velexis_test_*` databases behind, because the teardown never ran (a test file that crashed is covered: the teardown drops its clone). So may a drop that gave up after its last attempt, which leaves its database with `ALLOW_CONNECTIONS false`: before FIX-W94-TEST-DROP, the clean-ups of four load runs left their templates (`velexis_test_tpl_load_*`) so, each after five `permission denied to terminate process` (LOOK-Z8 of wave 93). The next run does not remove them: its set-up builds a template under a run id of its own, and its teardown drops only that run's clones. A drop that was interrupted leaves its database marked invalid (`datconnlimit` -2), which a `DROP DATABASE` still removes. They are harmless; to remove them:
 
 ```bash
 psql "$TEST_DATABASE_ADMIN_URL" -At -c "SELECT datname FROM pg_database WHERE datname LIKE 'velexis\_test\_%'"
-psql "$TEST_DATABASE_ADMIN_URL" -c 'DROP DATABASE "velexis_test_…" WITH (FORCE)'   # one by one, when no run is active
+psql "$TEST_DATABASE_ADMIN_URL" -c 'DROP DATABASE "velexis_test_…"'   # one by one, when no run is active
 ```
+
+The plain `DROP DATABASE` stops an autovacuum worker that is in the database itself, where `… WITH (FORCE)` fails with `permission denied to terminate process` (`42501`): a leftover's tables draw autovacuum workers, which can stay for seconds on a load template's large tables. `ALLOW_CONNECTIONS false` does not keep such a worker out; a database marked invalid draws none (nobody can connect to it). If the DROP answers `database "…" is being accessed by other users` (`55006`, after waiting 5 s), a session is still open there: a run, or a process of one, still holds it. *2026-12-25, FIX-W94-TEST-DROP:* the second line was `DROP DATABASE "velexis_test_…" WITH (FORCE)` until then; the note below stands.
 
 *Note (2026-11-19, lead decision (30e) of 2026-11-19, approved by the owner; FIX-W61-SHARED).* No automatic clean-up of an interrupted run's leftovers for now: neither the set-up nor the teardown removes another run's `velexis_test_*` databases, and the manual steps above stand. `TEST_DATABASE_DROP_BUDGET_MS` stays the budget of `tenant-0002.int.test.ts`'s file-level `afterAll` alone, the one hook with a measured slow drop; no other hook takes it.
 

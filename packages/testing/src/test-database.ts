@@ -71,14 +71,16 @@ const DROP_RETRY_DELAY_MS = 50;
  */
 const INVALID_DATABASE_CONNLIMIT = -2;
 /**
- * The SQLSTATEs after which `drop()` tries again, on a new connection: 42501, a session of a role velexis_test_admin
- * may not signal appeared; 55006, a session did not exit in time; 3D000, someone else dropped it meanwhile; 55000,
- * another drop marked it invalid between the check and the ALTER.
+ * The SQLSTATEs after which `drop()` tries again, on a new connection: 42501, permission denied (a `WITH (FORCE)`
+ * refused so is answered within its attempt instead: see `dropDatabase`); 55006, a session did not exit in time;
+ * 3D000, someone else dropped it meanwhile; 55000, another drop marked it invalid between the check and the ALTER.
  */
 const DROP_RETRY_STATES: readonly string[] = ["42501", "55006", "3D000", "55000"];
 /**
- * How long an app role waits for each of its terminated sessions to exit (`pg_terminate_backend(pid, timeout)`):
- * a session that is still exiting would make DROP DATABASE … WITH (FORCE) fail with "permission denied".
+ * How long `pg_terminate_backend(pid, timeout)` waits for each terminated session to exit: an app role's own sessions
+ * (`terminateForeignSessions`), and after a refused `WITH (FORCE)` the sessions velexis_test_admin may end
+ * (`dropDatabase`). A session that is still exiting would make DROP DATABASE … WITH (FORCE) fail with "permission
+ * denied".
  */
 const TERMINATE_WAIT_MS = 5_000;
 
@@ -193,8 +195,8 @@ export interface TestDatabase {
    */
   urlFor(role: TestRole): string;
   /**
-   * Drops the database with `WITH (FORCE)`, even while pools still hold connections. Idempotent. Call it in
-   * `afterAll`, after closing your pools when you can.
+   * Drops the database with `WITH (FORCE)` (or, when that is refused with 42501, with a plain DROP: `dropDatabase`),
+   * even while pools still hold connections. Idempotent. Call it in `afterAll`, after closing your pools when you can.
    */
   drop(): Promise<void>;
 }
@@ -332,6 +334,12 @@ async function terminateForeignSessions(admin: pg.Client, adminUrl: string, data
  * gets the DROP alone: it waits for the running drop's lock and then finds nothing, or removes what the interrupted
  * drop left. Every attempt opens a connection of its own, because the FATAL 55000 of an ALTER that meets such a
  * database closes the session (lead decision (29g) of 2026-11-18).
+ *
+ * `WITH (FORCE)` refuses to start (42501, "permission denied to terminate process") while an autovacuum worker is in
+ * the database: the worker has no role, so velexis_test_admin (no pg_signal_backend) may not terminate it, and it
+ * connects whatever ALLOW_CONNECTIONS says. Then the sessions `WITH (FORCE)` would have terminated are terminated
+ * here, and a plain DROP DATABASE follows, which stops autovacuum workers itself (as deploy/scripts/restore.sh's
+ * drop_db does) and waits up to 5 s for a session that is still exiting.
  */
 export async function dropDatabase(adminUrl: string, database: string): Promise<void> {
   const name = pg.escapeIdentifier(database);
@@ -350,7 +358,20 @@ export async function dropDatabase(adminUrl: string, database: string): Promise<
           await admin.query(`ALTER DATABASE ${name} WITH ALLOW_CONNECTIONS false`);
           await terminateForeignSessions(admin, adminUrl, database);
         }
-        await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+        try {
+          await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+        } catch (error) {
+          if (sqlState(error) !== "42501") {
+            throw error;
+          }
+          await admin.query(
+            "SELECT pg_terminate_backend(pid, $2) FROM pg_stat_activity " +
+              "WHERE datname = $1 AND usename IS NOT NULL AND pid <> pg_backend_pid() " +
+              "AND pg_has_role(current_user, usename, 'USAGE')",
+            [database, TERMINATE_WAIT_MS],
+          );
+          await admin.query(`DROP DATABASE IF EXISTS ${name}`);
+        }
       });
       return;
     } catch (error) {

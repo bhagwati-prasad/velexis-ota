@@ -148,6 +148,7 @@ describe("dropDatabase", () => {
   const CHECK = "SELECT datconnlimit AS connlimit FROM pg_database WHERE datname = $1";
   const ALTER = `ALTER DATABASE "${DATABASE}" WITH ALLOW_CONNECTIONS false`;
   const DROP = `DROP DATABASE IF EXISTS "${DATABASE}" WITH (FORCE)`;
+  const PLAIN_DROP = `DROP DATABASE IF EXISTS "${DATABASE}"`;
   /** The foreign-session lookup of terminateForeignSessions. */
   const isSessionLookup = (text: string): boolean => text.includes("pg_stat_activity");
 
@@ -196,6 +197,48 @@ describe("dropDatabase", () => {
       [CHECK, DROP],
     ]);
     expect(fake.connections.every((connection) => connection.ended)).toBe(true);
+  });
+
+  it("follows a WITH (FORCE) refused with 42501 (an autovacuum worker) by its own terminations and the plain DROP, and retries a 55006 as before [FIX-W94-TEST-DROP]", async () => {
+    // velexis_test_admin may not terminate an autovacuum worker, so WITH (FORCE) fails before it terminates anything;
+    // the sessions it may terminate are ended by pg_terminate_backend, and the plain DROP stops the worker itself.
+    fake.answer = (_index, text) => {
+      if (text === DROP) {
+        throw serverError("42501", "ERROR", "permission denied to terminate process");
+      }
+      return text.startsWith("SELECT datconnlimit") ? [{ connlimit: -1 }] : [];
+    };
+
+    await dropDatabase(ADMIN_URL, DATABASE);
+
+    expect(fake.connections).toHaveLength(1);
+    const statements = fake.connections[0]!.statements;
+    expect(statements).toHaveLength(6);
+    const [check, alter, lookup, drop, terminate, plainDrop] = statements;
+    expect([check, alter, drop, plainDrop]).toEqual([CHECK, ALTER, DROP, PLAIN_DROP]);
+    expect(isSessionLookup(lookup ?? "")).toBe(true);
+    expect(terminate).toBe(
+      "SELECT pg_terminate_backend(pid, $2) FROM pg_stat_activity WHERE datname = $1 AND usename IS NOT NULL " +
+        "AND pid <> pg_backend_pid() AND pg_has_role(current_user, usename, 'USAGE')",
+    );
+    expect(fake.connections[0]!.ended).toBe(true);
+
+    // Any other refusal keeps its path: a 55006 (a session did not exit in time) is tried again on a new connection,
+    // with no terminations of its own and no plain DROP.
+    fake.connections.length = 0;
+    fake.answer = (index, text) => {
+      if (text === DROP && index === 0) {
+        throw serverError("55006", "ERROR", `database "${DATABASE}" is being accessed by other users`);
+      }
+      return text.startsWith("SELECT datconnlimit") ? [{ connlimit: -1 }] : [];
+    };
+
+    await dropDatabase(ADMIN_URL, DATABASE);
+
+    expect(fake.connections.map((connection) => connection.statements)).toEqual([
+      [CHECK, ALTER, lookup, DROP],
+      [CHECK, ALTER, lookup, DROP],
+    ]);
   });
 
   it("returns at once for a missing database and rethrows an error it does not retry [FIX-W60-TESTS]", async () => {
