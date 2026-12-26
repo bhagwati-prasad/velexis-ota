@@ -534,7 +534,9 @@ payment whose provider call failed; since that task `PaymentThreeDSecure`'s own 
 reaches no supplier, and checkout.createPayment's 3-D Secure sentence says that it is asked for on every card payment
 while the storefront's `require_3ds` is on, otherwise only when the provider needs it, never from the priced offer's
 `bookingRequirements`; `CheckoutRequirements.threeDomainSecureRequired` keeps its words by the owner's "(b) Leave it
-for later", and making the 3-D Secure rule follow Amadeus's answer stays open, a plan task not written). Four requirements of PreciseBooking that the checkout's shape cannot express are not carried: a
+for later", and making the 3-D Secure rule follow Amadeus's answer stays open, a plan task not written; the words
+FIX-W95-API-TEXT wrote are Proposed (lead), made after the owner's go for wave 95 and named in the wave's report,
+where the owner may change them). Four requirements of PreciseBooking that the checkout's shape cannot express are not carried: a
 nationality for every traveller; the gender M or F only; names of English letters and spaces only, within PKFare's
 lengths (B062, B064); and, when a document is needed, its expiry at least six months after the last flight and its
 nationality (B065). How they are expressed is the owner's open question, to be answered before OBE-169 starts (the
@@ -600,7 +602,9 @@ and `BookingFareRules.loadedAt`, which now also names a read that another change
 task the rest of the Amadeus flow's wording is done for the pack's parts, `AncillaryCatalogue.warnings` (the source's
 warnings of the answer that gave the catalogue) and the shared `Warning` (a source's warning or one of Velexis's own)
 among them, while `FareRuleRaw` and `FareRuleSet.raw` (G7), the stored search's other Amadeus words, the other
-`warnings` members and the Amadeus-named descriptions outside the pack stay open).
+`warnings` members and the Amadeus-named descriptions outside the pack stay open; the words FIX-W95-API-TEXT wrote
+are Proposed (lead), made after the owner's go for wave 95 and named in the wave's report, where the owner may change
+them).
 
 Since OBE-221 (2026-12-22; the owner's answer (d) of 2026-12-22, "Checkout now, contract later (Recommended)") the
 checkout refuses, for a PKFare priced offer, the travellers that PreciseBooking would refuse, with today's field codes
