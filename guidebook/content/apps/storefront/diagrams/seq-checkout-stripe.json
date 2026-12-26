@@ -2,7 +2,7 @@
   "id": "seq-checkout-stripe",
   "type": "sequence",
   "title": "Checkout and pay by card (Stripe)",
-  "caption": "`checkout.js` → `checkout/pay-card.js` → `checkout/complete.js` → `confirmation.js` (ota/docs/flows/checkout-stripe.md). The authorisation is captured only after the Amadeus order exists.",
+  "caption": "`checkout.js` → `checkout/pay-card.js` → `checkout/complete.js` → `confirmation.js` (ota/docs/flows/checkout-stripe.md). The authorisation is captured only after the Amadeus order exists (2026-12-26: since FIX-W95-API-TEXT the OTA document says \"after the supplier's order exists\", the order at the priced offer's source; Amadeus's here).",
   "actors": [
     {
       "id": "t",

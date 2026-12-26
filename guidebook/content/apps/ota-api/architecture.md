@@ -526,7 +526,15 @@ lookup's `PnrOrderSummary`, an order of the OTA's own Amadeus connection, keeps 
 `PaymentThreeDSecure.required` says what the payment sets, the storefront's `require_3ds` when the payment was
 created, never the priced offer's `bookingRequirements`, and false for an airline-card payment; descriptions only, no
 operation, field or value changed, and the words are Proposed (lead), made after the owner's go for wave 94 and
-named in the wave's report, where the owner may change them). Four requirements of PreciseBooking that the checkout's shape cannot express are not carried: a
+named in the wave's report, where the owner may change them; 2026-12-26: accepted with the owner's go for wave 95,
+except `PaymentThreeDSecure.required`'s words, which FIX-W95-API-TEXT, `09b0aae7`, rewrote by the owner's pick "API
+wording (1.5–3 h)": it now also says that the flag stays as it was set when checkout.createPayment uses again a
+payment whose provider call failed; since that task `PaymentThreeDSecure`'s own description says that
+`payments.three_ds` holds only whether 3-D Secure was asked for, the provider's outcome and the protocol version, and
+reaches no supplier, and checkout.createPayment's 3-D Secure sentence says that it is asked for on every card payment
+while the storefront's `require_3ds` is on, otherwise only when the provider needs it, never from the priced offer's
+`bookingRequirements`; `CheckoutRequirements.threeDomainSecureRequired` keeps its words by the owner's "(b) Leave it
+for later", and making the 3-D Secure rule follow Amadeus's answer stays open, a plan task not written). Four requirements of PreciseBooking that the checkout's shape cannot express are not carried: a
 nationality for every traveller; the gender M or F only; names of English letters and spaces only, within PKFare's
 lengths (B062, B064); and, when a document is needed, its expiry at least six months after the last flight and its
 nationality (B065). How they are expressed is the owner's open question, to be answered before OBE-169 starts (the
@@ -583,7 +591,16 @@ FIX-W94-API-TEXT, `97c137f3`, `FareRuleSet.warnings`, `FareRuleCategory`, `FareR
 checkout.create and flights.getFareRules' paragraph on where the rules come from describe any supply source;
 `FareRuleRaw` keeps its words while G7 stays open, and the rest of the Amadeus flow's wording, among it
 `AncillaryCatalogue.warnings`, stays open; descriptions only, and the words are Proposed (lead), made after the
-owner's go for wave 94 and named in the wave's report, where the owner may change them).
+owner's go for wave 94 and named in the wave's report, where the owner may change them; 2026-12-26: accepted with the
+owner's go for wave 95, except the words that FIX-W95-API-TEXT, `09b0aae7`, rewrote by the owner's picks "API wording
+(1.5–3 h)" and "(a) Describe the code (Recommended)": flights.price's **Response.** paragraph, whose confirmed price
+now holds no ancillaries, which flights.price does not price, and whose `selectedAncillaries` are empty, since a
+non-empty `additionalServices` and raw `amadeusFlightOffers` are refused before any supplier call (see the operation),
+and `BookingFareRules.loadedAt`, which now also names a read that another change of the booking overtook; since that
+task the rest of the Amadeus flow's wording is done for the pack's parts, `AncillaryCatalogue.warnings` (the source's
+warnings of the answer that gave the catalogue) and the shared `Warning` (a source's warning or one of Velexis's own)
+among them, while `FareRuleRaw` and `FareRuleSet.raw` (G7), the stored search's other Amadeus words, the other
+`warnings` members and the Amadeus-named descriptions outside the pack stay open).
 
 Since OBE-221 (2026-12-22; the owner's answer (d) of 2026-12-22, "Checkout now, contract later (Recommended)") the
 checkout refuses, for a PKFare priced offer, the travellers that PreciseBooking would refuse, with today's field codes

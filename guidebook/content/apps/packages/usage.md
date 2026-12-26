@@ -163,7 +163,7 @@ The catalogue is generated: 74 OTA codes plus 29 platform-only codes (52 in the 
 |---|---|---|
 | Unit tests | `pnpm --filter @velexis/testing test` | No PostgreSQL, Redis or Mailpit needed |
 | Integration tests | `pnpm --filter @velexis/testing test:int` (after `pnpm build`) | Two files run in parallel, each on its own clone with `tenant_alpha` and `tenant_beta`; two Mailpit files never see each other's e-mail |
-| Leftovers | `psql "$TEST_DATABASE_ADMIN_URL" -At -c "SELECT datname FROM pg_database WHERE datname LIKE 'velexis\_test\_%'"` | Empty after a normal run. Drop a leftover by hand with a plain `DROP DATABASE "velexis_test_…"`, one at a time when no run is active, as `velexis_test_admin` (no superuser needed): the testing README's manual way since FIX-W94-TEST-DROP (2026-12-25), because `… WITH (FORCE)` fails with `42501` while an autovacuum worker is in the database (`repo:packages/testing/README.md`, "After an interrupted run"; the manual way is Proposed (lead), made after the owner's go for wave 94 and named in the wave's report, where the owner may change it) |
+| Leftovers | `psql "$TEST_DATABASE_ADMIN_URL" -At -c "SELECT datname FROM pg_database WHERE datname LIKE 'velexis\_test\_%'"` | Empty after a normal run. Drop a leftover by hand with a plain `DROP DATABASE "velexis_test_…"`, one at a time when no run is active, as `velexis_test_admin` (no superuser needed): the testing README's manual way since FIX-W94-TEST-DROP (2026-12-25), because `… WITH (FORCE)` fails with `42501` while an autovacuum worker is in the database (`repo:packages/testing/README.md`, "After an interrupted run"; the manual way is Proposed (lead), made after the owner's go for wave 94 and named in the wave's report, where the owner may change it; 2026-12-26: accepted with the owner's go for wave 95, and since FIX-W95-DROP-WORDS, `d3f6de5c`, the manual drops of `repo:tools/e2e/README.md` and `repo:tools/perf/README.md` are the same plain `DROP DATABASE` and cite it) |
 
 Helpers you will meet in every backend test: [[test-roles]] (`db.urlFor("ota")`), [[use-redis]] (Redis database
 `1 + VITEST_POOL_ID % 15`), [[fake-clock]], `defineBuilder`, [[expect-response-to-match]], [[mailpit]]
@@ -468,7 +468,10 @@ added Q54 to Q56 (`repo:ota/docs/suppliers/pkfare-facts.md` §13); it is the own
 agent sends it. Who records after PKFare answers is the owner ("I record it myself": the wallet, B022 and, once PKFare
 switches it on, AncillaryPricing). 2026-12-25: to the lead's question whether the message had been sent (header
 "PKFare msg"), the owner chose "Sent already", so the message is recorded as sent, dated by that answer; the day it
-went is not known. PKFare's answer, the wallet and AncillaryPricing stay open. If PKFare switches the wallet on but
+went is not known. PKFare's answer, the wallet and AncillaryPricing stay open. 2026-12-26: to the lead's question
+whether PKFare had answered the message (header "PKFare reply") the owner chose "Not yet", and to its question on a
+reminder (header "Reminder") "(c) I follow up myself": as of 2026-12-26 PKFare has not answered, as far as the owner
+said, and the owner follows PKFare up another way; no reminder is drafted. If PKFare switches the wallet on but
 B022 cannot be produced, PBE-083, PBE-084, PBE-087 and the five tasks after them (8 tasks) start on the recorded
 balance after a new prep of the lead, and X-076 and everything after it wait for B022 (the owner's "(a) Balance alone
 starts (Recommended)", header "No B022").
