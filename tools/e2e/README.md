@@ -98,8 +98,10 @@ So a variable that a later task adds to an app's `.env.example` reaches the stac
 
 ```bash
 psql "$TEST_DATABASE_ADMIN_URL" -At -c "SELECT datname FROM pg_database WHERE datname LIKE 'velexis\_e2e\_%'"
-psql "$TEST_DATABASE_ADMIN_URL" -c 'DROP DATABASE "velexis_e2e_…" WITH (FORCE)'
+psql "$TEST_DATABASE_ADMIN_URL" -c 'DROP DATABASE "velexis_e2e_…"'
 ```
+
+The drop is a plain `DROP DATABASE`, as in [`@velexis/testing`](../../packages/testing/README.md#after-an-interrupted-run) ("After an interrupted run"): it stops an autovacuum worker that is in the database itself, which `velexis_test_admin` (no superuser, no `pg_signal_backend`) may not terminate, so `… WITH (FORCE)` fails with `permission denied to terminate process` (`42501`) while one is there. If the drop answers `database "…" is being accessed by other users` (`55006`, after waiting 5 s), a process of that run still holds a session there.
 
 ### Settings
 

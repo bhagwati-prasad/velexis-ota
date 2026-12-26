@@ -137,13 +137,13 @@ A second run on the same stack works: every run makes accounts and OTAs of its o
 
 **Two runtimes on one build** (PBE-076). Build once (step 1), then repeat steps 2 to 6 for each runtime with its `bin` folder first on `PATH` for the whole run (`export PATH=/opt/node22/bin:$PATH`, say): steps 4 and 5 then start the API, the worker and the test on it, and the report's runtime table names the executable. Interleave the runtimes (A, B, A, B), so that a change in the machine's load does not fall on one of them.
 
-**6. Clean-up.**
+**6. Clean-up.** Once the API and the worker have exited, the database goes with a plain `DROP DATABASE`, as in [`@velexis/testing`](../../packages/testing/README.md#after-an-interrupted-run) ("After an interrupted run"): it stops an autovacuum worker that may still be busy on the run's tables itself, which `velexis_test_admin` (no superuser, no `pg_signal_backend`) may not terminate, so `… WITH (FORCE)` fails with `permission denied to terminate process` (`42501`) while one is there.
 
 ```bash
 kill $API_PID $WORKER_PID
 while kill -0 $API_PID 2>/dev/null || kill -0 $WORKER_PID 2>/dev/null; do sleep 0.5; done
 redis-cli -p $RP -a dev_redis --no-auth-warning shutdown nosave
-psql "$TEST_DATABASE_ADMIN_URL" -c "DROP DATABASE $DB WITH (FORCE)"
+psql "$TEST_DATABASE_ADMIN_URL" -c "DROP DATABASE $DB"
 rm -f "$ENV_FILE"
 ```
 

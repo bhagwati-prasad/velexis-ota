@@ -17,14 +17,18 @@ import {
 
 // Unit tests of task X-015 steps 2 and 3 that need no PostgreSQL: the mirrored database grants of bootstrap.sql, the
 // reference fixture, run ids and the paths the template is built from. The databases themselves are tested in
-// test/integration/test-database.int.test.ts. The statements `dropDatabase` sends for a database that another drop
-// has marked invalid (FIX-W60-TESTS) are tested here against a fake `pg` client: such a database cannot be made as
-// velexis_test_admin (NOSUPERUSER), only by a drop that is running or was interrupted.
+// test/integration/test-database.int.test.ts. The statements `dropDatabase` sends are tested here against a fake `pg`
+// client that also records their parameters, above all in two cases a real server does not give on demand: a
+// database that another drop has marked invalid (FIX-W60-TESTS), which cannot be made as velexis_test_admin
+// (NOSUPERUSER), only by a drop that is running or was interrupted; and a `WITH (FORCE)` refused with 42501
+// (FIX-W94-TEST-DROP), which an autovacuum worker in the database causes, at a moment PostgreSQL chooses, not the test.
 
-/** One connection a fake `pg.Client` opened, with the SQL it was sent in order. */
+/** One connection a fake `pg.Client` opened, with the SQL it was sent and each statement's parameters, in order. */
 interface FakeConnection {
   readonly url: string;
   readonly statements: string[];
+  /** The parameters sent with each statement, at its index in `statements`; `undefined` for one sent without. */
+  readonly values: (readonly unknown[] | undefined)[];
   /** Closed by the server after a FATAL error: every later query fails, as pg's own client does. */
   closed: boolean;
   ended: boolean;
@@ -45,7 +49,13 @@ vi.mock("pg", async (importOriginal) => {
     private readonly index: number;
 
     constructor(options: { connectionString: string }) {
-      this.connection = { url: options.connectionString, statements: [], closed: false, ended: false };
+      this.connection = {
+        url: options.connectionString,
+        statements: [],
+        values: [],
+        closed: false,
+        ended: false,
+      };
       this.index = fake.connections.push(this.connection) - 1;
     }
 
@@ -57,11 +67,15 @@ vi.mock("pg", async (importOriginal) => {
       return Promise.resolve();
     }
 
-    query(text: string): Promise<{ rows: readonly Record<string, unknown>[]; rowCount: number }> {
+    query(
+      text: string,
+      values?: readonly unknown[],
+    ): Promise<{ rows: readonly Record<string, unknown>[]; rowCount: number }> {
       if (this.connection.closed) {
         return Promise.reject(new Error("Client was closed and is not queryable"));
       }
       this.connection.statements.push(text.replace(/\s+/g, " ").trim());
+      this.connection.values.push(values === undefined ? undefined : [...values]);
       try {
         const rows = fake.answer(this.index, text);
         return Promise.resolve({ rows, rowCount: rows.length });
@@ -149,6 +163,8 @@ describe("dropDatabase", () => {
   const ALTER = `ALTER DATABASE "${DATABASE}" WITH ALLOW_CONNECTIONS false`;
   const DROP = `DROP DATABASE IF EXISTS "${DATABASE}" WITH (FORCE)`;
   const PLAIN_DROP = `DROP DATABASE IF EXISTS "${DATABASE}"`;
+  /** test-database.ts's TERMINATE_WAIT_MS (not exported): how long pg_terminate_backend waits for each session. */
+  const TERMINATE_WAIT_MS = 5_000;
   /** The foreign-session lookup of terminateForeignSessions. */
   const isSessionLookup = (text: string): boolean => text.includes("pg_stat_activity");
 
@@ -221,6 +237,8 @@ describe("dropDatabase", () => {
       "SELECT pg_terminate_backend(pid, $2) FROM pg_stat_activity WHERE datname = $1 AND usename IS NOT NULL " +
         "AND pid <> pg_backend_pid() AND pg_has_role(current_user, usename, 'USAGE')",
     );
+    // Sent with the database's name ($1), not its quoted identifier, and the wait for each session to exit ($2).
+    expect(fake.connections[0]!.values[4]).toEqual([DATABASE, TERMINATE_WAIT_MS]);
     expect(fake.connections[0]!.ended).toBe(true);
 
     // Any other refusal keeps its path: a 55006 (a session did not exit in time) is tried again on a new connection,
