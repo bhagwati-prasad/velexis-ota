@@ -266,12 +266,14 @@ tags:
   - name: Checkout
     description: >-
       A **checkout** (`chk_…`) turns a priced offer (`prc_…`, from flights.price) into a booking. It holds the
-      travellers (Amadeus `travelers`), the booking contacts (Amadeus `contacts`), the selected ancillaries (re-priced
-      with Flight Offers Price `additionalServices`), customer special requests (Amadeus `remarks.general`), the payment
-      session and the totals. Booking requirements returned by pricing (`bookingRequirements`) are turned into
-      per-traveller and contact `requirements` that every step validates. `checkout.complete` checks the payment,
-      re-prices when needed, creates the Amadeus flight order with **Flight Create Orders** and issues tickets with the
-      `issue` flag or **Flight Order Issue** according to the OTA's ticketing policy. Guest checkout (no customer
+      travellers, the booking contacts, the selected ancillaries (priced with the priced offer's offers at its source;
+      for an OTA's own Amadeus source, with Flight Offers Price `additionalServices`), customer special requests, the
+      payment session and the totals; the travellers, contacts and special requests are aligned with Amadeus
+      `travelers`, `contacts` and `remarks.general`. Booking requirements returned by pricing (`bookingRequirements`)
+      are turned into per-traveller and contact `requirements` that every step validates. `checkout.complete` checks
+      the payment, re-prices when needed, creates the order at the priced offer's source and has the tickets issued
+      according to the OTA's ticketing policy (for an OTA's own Amadeus source, the flight order with **Flight Create
+      Orders** and the tickets with its `issue` flag or **Flight Order Issue**). Guest checkout (no customer
       account) is allowed when the storefront enables it.
 
 
@@ -300,7 +302,7 @@ tags:
       Orders, and the airline charges its own price. A payment can be created before
       the card is known and its card hint (brand / BIN) set later with checkout.updatePayment, which re-quotes the
       credit-card fee and updates the amount at the provider before confirmation. Authorisations are captured only after
-      the Amadeus flight order (or, for extras bought after booking with bookings.createPayment, the order change)
+      the supplier's order (or, for extras bought after booking with bookings.createPayment, the order change)
       exists — or before, when the OTA chooses `capture_before_booking` — and are voided or refunded when booking fails.
       Payments live in the environment of the key that created them (test keys use the provider's test mode). Tables:
       `payments`, `payment_events`, `refunds`.
@@ -3252,7 +3254,8 @@ paths:
 
         **Privacy.** List items carry documents with `numberMasked` only — no full `number` and no `amadeus` projection;
         fetch a single traveller (`account.savedTravelers.get`) for the edit form, or simply pass `savedTravelerId` to
-        checkout, where the server copies the stored data (including full document numbers) into the Amadeus traveller.
+        checkout, where the server copies the stored data (including full document numbers) into the checkout's
+        traveller.
 
 
         **Use.** Traveller picker in checkout ("Who is travelling?"), account page. `expiryStatus` lets the UI warn
@@ -4820,14 +4823,15 @@ paths:
       operationId: getFlightSearch
       summary: Get a flight search
       description: >-
-        Returns a stored search: criteria (as sent by the client and as sent to Amadeus), trip summary, status, result
+        Returns a stored search: criteria (as sent by the client and, for an OTA's own Amadeus source, the request the
+        search stored for it), trip summary, status, result
         count, highlights, the **unfiltered** facets computed when the search ran, and the oneWayCombinations map.
         Offers are not embedded — page through them with flights.listResults.
 
 
         **Status.** `pending` — an asynchronous search (`resultOptions.async: true`) is still running: poll again after
         `retryAfterSeconds` (also sent as `Retry-After`); its offers are not readable yet (flights.listResults answers
-        `409 SEARCH_NOT_COMPLETED`). `completed` — results readable until `expiresAt`. `failed` — the Amadeus call
+        `409 SEARCH_NOT_COMPLETED`). `completed` — results readable until `expiresAt`. `failed` — the supplier call
         failed: `error` holds the public error (`SUPPLIER_TIMEOUT`, `SUPPLIER_ERROR`, …; `error.supplier` only in
         console scope); search again. `expired` — see Expiry.
 
@@ -4844,10 +4848,11 @@ paths:
         is the secret. Publishable and secret keys get customer scope (no `diagnostics`, selling amounts only).
 
 
-        **NestJS mapping.** `FlightSearchesController.get` → `flight_searches` row (criteria, Amadeus request, counts,
+        **NestJS mapping.** `FlightSearchesController.get` → `flight_searches` row (criteria, the stored request
+        `amadeus_request`, answered for an OTA's own Amadeus source only, counts,
         stored facets/highlights, `expires_at`); `status` comes from the row (`pending` / `completed` / `failed`,
         `error_code`) and reads `expired` once `expires_at` has passed. Dictionaries are rebuilt from `reference`
-        (airports, cities, airlines, aircraft, currencies) in the `Accept-Language` locale. No Amadeus call.
+        (airports, cities, airlines, aircraft, currencies) in the `Accept-Language` locale. No supplier call.
         `diagnostics` only in console scope. Rows recorded by flights.availability (`kind = availability`) are not
         readable here (`404`).
 
@@ -6243,13 +6248,15 @@ paths:
 
         - `offerIds` → `data.flightOffers`: the stored Amadeus offers (verbatim, net) of those ids; several offers only
         when they come from the same search (one-way combinations, multi-offer bookings) — else `422
-        OFFER_COMBINATION_INVALID`. Console scope (staff token, or secret key with `X-Velexis-Scope: console`) may
-        instead send raw `amadeusFlightOffers` (e.g. offers produced outside Velexis); in customer scope (publishable
-        keys, plain secret keys) they are refused with `403 SCOPE_NOT_ALLOWED`. Raw offers are an Amadeus tool: in
-        console scope an OTA without an active Amadeus connection of its own in the request's environment is refused
-        them with `403 FEATURE_DISABLED` (`details.feature = "console.rawAmadeus"`), before the body is checked
-        further and before Amadeus is called, as console.amadeus.quoteAirOffers is (`ConsoleTenant.supplierTools`
-        lists `amadeus` exactly when they are open; multi-supplier plan §4.7). A body of `offerIds` is not affected.
+        OFFER_COMBINATION_INVALID`. Raw `amadeusFlightOffers` (e.g. offers produced outside Velexis) are refused
+        today, before any supplier call: in customer scope (publishable keys, plain secret keys) with `403
+        SCOPE_NOT_ALLOWED`; in console scope (staff token, or secret key with `X-Velexis-Scope: console`) with `403
+        FEATURE_DISABLED` for an OTA without an active Amadeus connection of its own in the request's environment
+        (`details.feature = "console.rawAmadeus"`, before the body is checked further: raw offers are an Amadeus
+        tool, as console.amadeus.quoteAirOffers is, and `ConsoleTenant.supplierTools` lists `amadeus` exactly when
+        they are open; multi-supplier plan §4.7), and with `422 UNPROCESSABLE` (`details.reason`
+        `raw_offers_not_supported`; `400 VALIDATION_FAILED` when `offerIds` is sent too) for an OTA with one. A body
+        of `offerIds` is not affected.
 
         - `include` → query `include=credit-card-fees,bags,other-services,detailed-fare-rules`. When omitted NestJS
         requests `bags` and `other-services` if the storefront sells ancillaries, `detailed-fare-rules` if the
@@ -6264,27 +6271,23 @@ paths:
         discount eligibility e.g. Spanish resident, contact) when the fare depends on them; ids must match the offers'
         `travelerPricings[].travelerId`.
 
-        - `additionalServices[]` → merged into
-        `data.flightOffers[].travelerPricings[].fareDetailsBySegment[].additionalServices` (`chargeableCheckedBags`
-        {quantity, weight, weightUnit}, `chargeableCabinBags`, `chargeableSeat` {number} — a seat number typed by the
-        customer, since no seat map exists in the supplier scope (see flights.getAncillaries), `otherServices`
-        [PRIORITY_BOARDING, AIRPORT_CHECKIN, FAST_TRACK]) to re-price **with ancillaries**. Select by `optionId` from
-        flights.getAncillaries of an earlier priced offer of the same offers, or explicitly by
-        type/quantity/weight/serviceName/seatNumber; invalid selections → `422 ANCILLARY_NOT_AVAILABLE`
-        (`details.selectionIndex`, `details.reason`; an unknown or occupied seat number → `seat_unknown` /
-        `seat_unavailable` with `details.seatNumber`).
+        - `additionalServices[]`: refused today, for every source: a list that is not empty answers `422
+        UNPROCESSABLE` with `details.reason` `additional_services_not_supported`, before any supplier call (an empty
+        list is ignored). Extras are priced by the checkout: choose them with checkout.setAncillaries, by `optionId`
+        from flights.getAncillaries or explicitly by type/quantity/weight/serviceName/seatNumber.
 
         - `fareRules` → `data.additionalInformation.fareRules` (default true).
 
 
         **Response.** Confirmed selling price (the source's price + tenant markup, re-applied with the markup decision
-        stored on the offer so a price change reflects the source only, + `fee_rules` service fees + selected
-        ancillaries with ancillary markup), `priceChange` (old = search selling price, new = confirmed),
+        stored on the offer so a price change reflects the source only, + `fee_rules` service fees; no ancillaries,
+        which flights.price does not price), `priceChange` (old = search selling price, new = confirmed),
         `bookingRequirements`
         (emailAddressRequired, mobilePhoneNumberRequired, phone/postal/invoice/mailing address flags and per-traveller
         genderRequired, documentRequired, documentIssuanceCityRequired, dateOfBirthRequired, redressRequiredIfAny,
         airFranceDiscountRequired, spanishResidentDiscountRequired, residenceRequired, 3DS requirements),
-        `creditCardFees` per brand, selected ancillaries, a fare-condition summary, the embedded ancillary catalogue
+        `creditCardFees` per brand, `selectedAncillaries` (empty: see `additionalServices[]`), a fare-condition
+        summary, the embedded ancillary catalogue
         (`ancillaryCatalogue`, when bags/other-services were included: options per traveller and segment with selling
         prices and, for an OTA's own Amadeus source, their Amadeus additionalServices item; a source Velexis supplies
         answers its options in `extras` only) and fare rules (`fareRules`, when detailed-fare-rules / fareRules were
@@ -6754,7 +6757,7 @@ paths:
       summary: Get the fare rules of a priced offer
       description: >-
         Returns the fare rules of a priced offer in a **UI-friendly shape** — a summary (refundable / changeable,
-        maximum refund and change penalties as selling-currency Money), one entry per Amadeus rule category (REFUND,
+        maximum refund and change penalties as selling-currency Money), one entry per rule category (REFUND,
         EXCHANGE, REVALIDATION, REISSUE, REBOOK, CANCELLATION) with applicability, chargeability, maximum penalty,
         circumstances and texts, and the detailed fare notes per fare component (fare basis, segment, category,
         descriptions) — plus the **raw** Amadeus `fareRules` of each offer and the `included.detailed-fare-rules` map.
@@ -6776,9 +6779,10 @@ paths:
         airline-provided (usually English, uppercase); `Accept-Language` only localises Velexis labels.
 
 
-        **Customer vs console.** Same content in both scopes (airline penalties carry no markup); console scope (staff
-        token, or secret key with `X-Velexis-Scope: console`) additionally receives the Amadeus warnings' supplier
-        details. Publishable and plain secret-key calls are customer scope.
+        **Customer vs console.** Same content in both scopes, warnings included (airline penalties carry no markup):
+        console scope (staff token, or secret key with `X-Velexis-Scope: console`) receives nothing more, and a priced
+        offer of a source Velexis supplies answers no supplier warning in either scope (console scope since OBE-152).
+        Publishable and plain secret-key calls are customer scope.
 
 
         **Access & expiry.** Same as flights.getPricedOffer (`410 OFFER_EXPIRED` after expiry).
@@ -7126,7 +7130,7 @@ paths:
         `savedTravelerId` get `422 TRAVELER_DATA_INVALID` (`SAVED_TRAVELER_NOT_FOUND`).
 
 
-        **Validation (no Amadeus call).** Against the checkout `requirements` and the itinerary: `travelerId`s must
+        **Validation (no supplier call).** Against the checkout `requirements` and the itinerary: `travelerId`s must
         exist in the priced offer (`UNKNOWN_TRAVELER_ID`); names Latin letters/space/hyphen/apostrophe, ≤ 57 characters
         in total (`INVALID_CHARACTERS`, `NAME_TOO_LONG`); date of birth inside the traveller type's range at the travel
         dates (`AGE_MISMATCH_TRAVELER_TYPE`; a HELD_INFANT must be younger than its adult); documents present when
@@ -7153,8 +7157,9 @@ paths:
 
         **Storage.** `checkout_travelers` (documents encrypted with the tenant data key: `documents_ciphertext`,
         `encryption_key_id`); `checkouts.version` incremented. Responses return documents with `numberMasked` only. The
-        checkout must belong to the key's environment (`404` otherwise). Fare-relevant data (discountEligibility,
-        loyaltyPrograms, dates of birth) is sent to Flight Offers Price at checkout.complete, which may then answer `409
+        checkout must belong to the key's environment (`404` otherwise). When a traveller has discount data
+        (`discountEligibility`), checkout.complete prices the offers again (for an OTA's own Amadeus source with the
+        travellers' discount data and dates of birth, through Flight Offers Price), and a higher price answers `409
         PRICE_CHANGED`.
 
 
@@ -7773,10 +7778,12 @@ paths:
 
 
         **Provider call.** Stripe PaymentIntent / Adyen session / Checkout.com payment session / PayPal order for
-        `totals.total` in the checkout currency, `capture_method = manual` (authorise now, capture after the Amadeus
-        order exists) or `automatic` when `payment_timing = capture_before_booking`; 3-D Secure requested when
-        `require_3ds` or Amadeus `threeDomainSecureRequirements` say so. Metadata carries tenant key, checkout and
-        payment ids for webhooks. Provider errors → `502 PAYMENT_PROVIDER_ERROR` (nothing charged). Provider webhooks
+        `totals.total` in the checkout currency, `capture_method = manual` (authorise now, capture after the
+        supplier's order exists) or `automatic` when `payment_timing = capture_before_booking`; 3-D Secure requested
+        on every card payment while the storefront's `require_3ds` is on, otherwise only when the provider needs it
+        (never from the priced offer's `bookingRequirements`; see `PaymentThreeDSecure.required`). Metadata carries
+        tenant key, checkout and payment ids for webhooks. Provider errors → `502 PAYMENT_PROVIDER_ERROR` (nothing
+        charged). Provider webhooks
         (received on Velexis' internal webhook endpoint, outside this API) update `payments` / `payment_events`.
 
 
@@ -9455,8 +9462,10 @@ paths:
       operationId: updateBooking
       summary: Update contacts, traveller documents, loyalty numbers or special requests
       description: >-
-        Customer-allowed changes of a booking, applied at the airline through **Flight Order Management** `PATCH
-        /v1/booking/flight-orders/{id}` (patchFlightOrder):
+        Customer-allowed changes of a booking, applied at the booking's source when that source takes changes of an
+        order (a booking of a source that takes none answers `409 BOOKING_NOT_MODIFIABLE` with `details.reason`
+        `not_offered_by_airline`, before any call). For an OTA's own Amadeus source the change goes through **Flight
+        Order Management** `PATCH /v1/booking/flight-orders/{id}` (patchFlightOrder):
 
         - `contacts` → replaces `data.contacts` (same validation as checkout.setContacts, `422 CONTACT_DATA_INVALID`);
 
@@ -9484,14 +9493,15 @@ paths:
 
         **Preconditions.** Booking of the key's environment (`404` otherwise). `allowedActions` must allow each change
         (`409 BOOKING_NOT_MODIFIABLE` when pending/failed, flown or within 3 h of departure for documents; `409
-        BOOKING_ALREADY_CANCELLED`). `If-Match` (booking ETag) is required: stale → `412 PRECONDITION_FAILED`. Amadeus
-        `409` 2552 SIMULTANEOUS UPDATE (another agent changed the order) → `409 VERSION_CONFLICT`: reload with
-        bookings.get(`refresh: true`) and retry. Amadeus 4926 / 32171 on traveller data → `422 TRAVELER_DATA_INVALID`
-        with `fieldErrors`.
+        BOOKING_ALREADY_CANCELLED`). `If-Match` (booking ETag) is required: stale → `412 PRECONDITION_FAILED`. The
+        source's answer that another agent changed the order (for an OTA's own Amadeus source, Amadeus `409` 2552
+        SIMULTANEOUS UPDATE) → `409 VERSION_CONFLICT`: reload with bookings.get(`refresh: true`) and retry. For that
+        source, Amadeus 4926 / 32171 on traveller data → `422 TRAVELER_DATA_INVALID` with `fieldErrors`.
 
 
-        **After success.** The PATCH response (the updated Amadeus order) replaces `order_snapshot` after the redaction
-        rule; `booking_travelers` (re-encrypted documents, masked fields), `booking_contacts`, `booking_remarks` and
+        **After success.** The source's answer (for an OTA's own Amadeus source, the PATCH response: the updated
+        Amadeus order) replaces `order_snapshot` after the redaction rule; `booking_travelers` (re-encrypted
+        documents, masked fields), `booking_contacts`, `booking_remarks` and
         `version` are updated; `booking_events` (`booking.contacts_updated`, `booking.documents_updated`,
         `booking.loyalty_updated`, `booking.remark_added`) and a confirmation notification are written. Returns the
         updated booking with a new `ETag`. In the MVP the new primary e-mail becomes the booking's contact e-mail (guest
@@ -9500,8 +9510,9 @@ paths:
         notice to the previous one that names the booking reference only (no other booking data, no attachment).
 
 
-        **Timeout.** When the PATCH times out (the change may have been applied), the order is read back with Flight
-        Order Management GET and what Amadeus holds of the requested change is recorded as above; the answer is `504
+        **Timeout.** When the change times out at the source (it may have been applied), the order is read back from
+        the source (for an OTA's own Amadeus source, with Flight Order Management GET) and what it holds of the
+        requested change is recorded as above; the answer is `504
         SUPPLIER_TIMEOUT` all the same: reload the booking (its `ETag` moved when the change was found) before retrying.
 
 
@@ -27061,7 +27072,10 @@ components:
               type: string
     Warning:
       type: object
-      description: Amadeus warning passed through on a successful response.
+      description: >-
+        A warning on a successful response: one the source answered, passed through (for an OTA's own Amadeus
+        source, an Amadeus warning), or one of Velexis's own (such as an order the airline no longer returns, or a
+        customer not notified of a change). The member that holds the warnings says which it carries.
       required:
         - title
       properties:
@@ -34469,7 +34483,9 @@ components:
           description: Customer the search belongs to (customer token at creation), null for anonymous or server-side searches.
         criteria:
           $ref: '#/components/schemas/FlightSearchCriteria'
-          description: Criteria as received and as sent to Amadeus.
+          description: >-
+            Criteria as received and, for an OTA's own Amadeus source, the request the search stored for it (see
+            FlightSearchCriteria).
         summary:
           $ref: '#/components/schemas/FlightSearchSummary'
           description: Normalised trip description (trip type, legs, traveller counts, cabin).
@@ -34556,9 +34572,10 @@ components:
     FlightSearchCriteria:
       type: object
       description: >-
-        Search criteria as received from the client and as sent to Amadeus. When a source Velexis supplies took part
-        in the search, the echo names no supplier request, in both scopes: `amadeusQuery` and `amadeusBody` are null and
-        `amadeusOperationId` only mirrors `mode`.
+        Search criteria as received from the client and, for an OTA's own Amadeus source, the request the search
+        prepared for that source (defaults applied), as the search stored it. When a source Velexis supplies took part
+        in the search, or the search stored no Amadeus request, the echo names no supplier request, in both scopes:
+        `amadeusQuery` and `amadeusBody` are null and `amadeusOperationId` only mirrors `mode`.
       required:
         - mode
         - request
@@ -34579,9 +34596,9 @@ components:
             - getFlightOffers
             - searchFlightOffers
           description: >-
-            Amadeus operation used: getFlightOffers (GET, simple mode) or searchFlightOffers (POST, advanced mode). When
-            a source Velexis supplies took part in the search, it only mirrors `mode` (getFlightOffers for simple,
-            searchFlightOffers for advanced).
+            The Amadeus operation of the stored request: getFlightOffers (GET, simple mode) or searchFlightOffers (POST,
+            advanced mode). When a source Velexis supplies took part in the search, or the search stored no Amadeus
+            request, it only mirrors `mode` (getFlightOffers for simple, searchFlightOffers for advanced).
         amadeusQuery:
           type:
             - object
@@ -34589,15 +34606,17 @@ components:
           additionalProperties:
             type: string
           description: >-
-            Query parameters sent to Amadeus GET /v2/shopping/flight-offers (simple mode), null otherwise. Null too
-            when a source Velexis supplies took part in the search.
+            The query parameters of the stored request for Amadeus GET /v2/shopping/flight-offers (simple mode), as
+            strings; null otherwise. Null too when a source Velexis supplies took part in the search or the search
+            stored no Amadeus request.
         amadeusBody:
           anyOf:
             - $ref: '#/components/schemas/FlightSearchAdvancedQuery'
             - type: 'null'
           description: >-
-            Body sent to Amadeus POST /v2/shopping/flight-offers after defaults (advanced mode), null otherwise. Null too
-            when a source Velexis supplies took part in the search.
+            The body of the stored request for Amadeus POST /v2/shopping/flight-offers, defaults applied (advanced
+            mode); null otherwise. Null too when a source Velexis supplies took part in the search or the search stored
+            no Amadeus request.
     FlightSearchSummary:
       type: object
       description: Normalised trip description for headings and "modify search" forms.
@@ -35472,7 +35491,7 @@ components:
       properties:
         id:
           type: string
-          description: Amadeus segment id (used in fare details, ancillaries and fare rules).
+          description: The segment's id in the offer (used in fare details, ancillaries and fare rules).
         departure:
           $ref: '#/components/schemas/SegmentEndpoint'
           description: Departure airport, terminal and local time.
@@ -35706,7 +35725,7 @@ components:
       properties:
         segmentId:
           type: string
-          description: Amadeus segment id.
+          description: The segment's id in the offer (Segment.id).
         cabin:
           anyOf:
             - $ref: '#/components/schemas/AmadeusTravelClass'
@@ -36633,7 +36652,9 @@ components:
         - detailed-fare-rules
     PricingRequest:
       type: object
-      description: Body of flights.price. Exactly one of offerIds (everyone) or amadeusFlightOffers (console scope only).
+      description: >-
+        Body of flights.price: the offers to price, by `offerIds`. Raw `amadeusFlightOffers` and a non-empty
+        `additionalServices` are refused today (see the operation).
       additionalProperties: false
       properties:
         offerIds:
@@ -36652,9 +36673,10 @@ components:
           items:
             $ref: '#/components/schemas/AmadeusFlightOffer'
           description: >-
-            Console scope only (staff token, or secret key with `X-Velexis-Scope: console`): raw Amadeus offers to price
-            instead of offerIds. They are stored as offers of a synthetic advanced search so the priced offer can be
-            checked out.
+            Raw Amadeus offers to price instead of offerIds: refused today, before any supplier call. Outside console
+            scope `403 SCOPE_NOT_ALLOWED`; in console scope (staff token, or secret key with `X-Velexis-Scope:
+            console`) `403 FEATURE_DISABLED` for an OTA without an active Amadeus connection of its own, otherwise `422
+            UNPROCESSABLE` (`details.reason` `raw_offers_not_supported`). See the operation.
         include:
           type: array
           uniqueItems: true
@@ -36689,7 +36711,9 @@ components:
           maxItems: 108
           items:
             $ref: '#/components/schemas/AncillarySelection'
-          description: Ancillaries to include in the price (merged into fareDetailsBySegment[].additionalServices).
+          description: >-
+            Ancillaries to include in the price: refused today when the list is not empty (`422 UNPROCESSABLE`,
+            `details.reason` `additional_services_not_supported`); extras are priced by checkout.setAncillaries.
         fareRules:
           type: boolean
           description: 'Amadeus data.additionalInformation.fareRules: return the fare rules (penalties) of each offer. Default true.'
@@ -36734,7 +36758,9 @@ components:
           minItems: 1
           items:
             type: string
-          description: 'Amadeus segment ids; default: the segments of the option, or all segments of the offer.'
+          description: >-
+            The segments' ids in the priced offer (Segment.id); default: the segments of the option, or all segments
+            of the offer.
         quantity:
           type: integer
           minimum: 1
@@ -37298,8 +37324,9 @@ components:
           items:
             $ref: '#/components/schemas/Warning'
           description: >-
-            Amadeus warnings. A priced offer of a source Velexis supplies has none, in customer and console scope
-            (console scope since OBE-152).
+            The source's warnings of the answer that gave the catalogue (the pricing, or the load of
+            flights.getAncillaries): for an OTA's own Amadeus source, Amadeus's warnings. A priced offer of a source
+            Velexis supplies has none, in customer and console scope (console scope since OBE-152).
     AncillaryTraveler:
       type: object
       description: Traveller of the priced offer.
@@ -37326,7 +37353,7 @@ components:
       properties:
         segmentId:
           type: string
-          description: Amadeus segment id.
+          description: The segment's id in the priced offer (Segment.id).
         offerId:
           type: string
           pattern: ^off_[0-9A-Za-z]{16,40}$
@@ -38929,7 +38956,7 @@ components:
           type: array
           items:
             type: string
-          description: Amadeus segment ids covered.
+          description: The ids of the segments covered (Segment.id).
         quantity:
           type:
             - integer
@@ -39153,8 +39180,8 @@ components:
             - automatic
             - manual
           description: >-
-            `manual` (default): authorised now, captured after the Amadeus order exists; `automatic` when payment_timing
-            = capture_before_booking.
+            `manual` (default): authorised now, captured after the supplier's order exists; `automatic` when
+            payment_timing = capture_before_booking.
         amount:
           $ref: '#/components/schemas/Money'
           description: >-
@@ -39324,18 +39351,21 @@ components:
         - required
         - status
       description: >-
-        3-D Secure handled by the provider SDK. The outcome (version, ECI, CAVV, DS transaction id, ARes/CRes status) is
-        stored in payments.three_ds and forwarded to Amadeus
-        (formOfPayments[].creditCard.paymentOperationContext.threeDomainSecure) only in card pass-through mode.
+        3-D Secure of a payment, handled by the provider's SDK in the browser. Velexis stores in `payments.three_ds`
+        only whether it was asked for (`required`), the provider's outcome (`status`) and the protocol version
+        (`version`), and sends none of it to a supplier. An airline-card payment (`provider` `airline`) runs no 3-D
+        Secure: `required` false, `status` `not_required`, `version` null.
       properties:
         required:
           type: boolean
           description: >-
             True when the storefront's `require_3ds` setting was on when the payment was created: the provider is then
             asked to authenticate every card payment (with the setting off, the provider authenticates only when it is
-            needed). It stays as it was set for the life of the payment and is never taken from the priced offer's
-            `bookingRequirements` (`CheckoutRequirements.threeDomainSecureRequired`). Always false for an airline-card
-            payment (`provider` `airline`), which runs no 3-D Secure.
+            needed). It stays as it was set for the life of the payment, also when checkout.createPayment uses again a
+            payment whose provider call failed (the provider is then asked as the setting stands at that time), and it
+            is never taken from the priced offer's `bookingRequirements`
+            (`CheckoutRequirements.threeDomainSecureRequired`). Always false for an airline-card payment (`provider`
+            `airline`), which runs no 3-D Secure.
         status:
           type: string
           enum:
@@ -39834,7 +39864,7 @@ components:
       properties:
         id:
           type: string
-          description: Amadeus segment id (referenced by tickets, ancillaries, remarks).
+          description: The segment's id in the booked offers (referenced by tickets, ancillaries, remarks).
         flightOfferId:
           type: string
           description: >-
@@ -41200,8 +41230,8 @@ components:
           type: string
           format: date-time
           description: >-
-            When the rules were read from the booking's source; the time of the answer when none were ever read (no
-            order to read).
+            When the rules were read from the booking's source; the time of the answer when no read stored any (no
+            order to read, or a read that another change of the booking overtook).
     BookingTicketingStatus:
       type: object
       description: >-
@@ -41345,7 +41375,7 @@ components:
           type: array
           items:
             type: string
-          description: Amadeus segment ids (BookingSegment.id) it covers.
+          description: The ids of the segments it covers (BookingSegment.id).
         bookableByItinerary:
           type: boolean
           description: Bookable per itinerary (else for all itineraries at once).
