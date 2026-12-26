@@ -554,6 +554,8 @@ describe("the PKFare price call: the expected debit [OBE-165 AC1]", () => {
     // The offer reader keeps the fee in the offer's price, as before, while PKFare is asked about it (the owner's answer
     // of 2026-12-18, "Ask PKFare about fee"; the choice stays open until PKFare answers). 2026-12-22 (OBE-164, a rider):
     // the question is Q53 of ota/docs/suppliers/pkfare-facts.md, in the message not sent until the owner says so.
+    // 2026-12-26 (FIX-W95-COMMENTS): the message is recorded as sent by the owner's answer "Sent already" of 2026-12-25
+    // (the day it went is not known); as of 2026-12-26 PKFare has not answered it (the owner's answer "Not yet").
     expect(answer.pricedOffer.offers[0]?.parsed.price).toMatchObject({
       grandTotal: "69.19",
       fees: [

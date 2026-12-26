@@ -90,7 +90,9 @@
 // the refusal before sending and its `424`, no debit for a load, and the name `expectedDebitOf`.
 // 2026-12-19: accepted with the owner's go for wave 90. 2026-12-22 (OBE-164, a rider of the owner's answer of 2026-12-21,
 // "Yes, widen both (Recommended)"): the question asked of PKFare about the fee is Q53 of ota/docs/suppliers/pkfare-facts.md,
-// in the message that is not sent until the owner says so.
+// in the message that is not sent until the owner says so. 2026-12-26 (FIX-W95-COMMENTS): the message is recorded as
+// sent by the owner's answer "Sent already" of 2026-12-25 (the day it went is not known); as of 2026-12-26 PKFare has
+// not answered it (the owner's answer "Not yet").
 //
 // 2026-12-22 (OBE-164 steps 2 to 4; multi-supplier plan §4.8, §4.10 and §4.11, plan key BM6-07; ADR-0030 items 4 and 12;
 // the lead's rulings (a) to (d) of the block's note of 2026-12-22): never sold without readable fare rules. A pricing

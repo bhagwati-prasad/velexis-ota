@@ -8,6 +8,9 @@
 // 2026-12-16 (OBE-160): the criteria echo of a search that sent no Amadeus request, and a stored PKFare offer read by
 // the look-up of src/supply/readers/ (the PKFare reader) into the API's FlightOffer; the stored payload is built from the
 // recorded Shopping answer of X-057's set by the PKFare adapter's copy (unit tests may import an adapter, X-060).
+// 2026-12-26 (FIX-W95-COMMENTS): that echo's case is a search whose row holds no Amadeus request; whether a row holds
+// one goes by the search's plan, not by what it called (searches.service.ts `storedRequestOf`): a planned Amadeus
+// source that the pre-action left out is not called, and its prepared request is stored.
 // 2026-12-19 (OBE-192; the owner's answer of 2026-12-19 on its Files, gap E): a stored offer of a Velexis source that a
 // Velexis price rule adjusted carries the adjustment (`priceAdjustment`), which the selling price folds with the markup
 // over the supplier's reading, so its amounts add up to the selling total and none is the supplier's own; console
@@ -735,7 +738,7 @@ describe("search requests", () => {
     });
   });
 
-  it("echoes no supplier request for a search that sent no Amadeus request, in both modes: the operation mirrors the mode [OBE-160]", () => {
+  it("echoes no supplier request for a search whose row holds no Amadeus request, in both modes: the operation mirrors the mode [OBE-160]", () => {
     // A search that called PKFare alone stores no Amadeus request (`flight_searches.amadeus_request` is null), and
     // searches.service.ts passes none to the echo, as for a search a Velexis source took part in (OBE-150's branch).
     for (const [request, operation] of [
