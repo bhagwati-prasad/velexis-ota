@@ -29,7 +29,9 @@
 #             (lead decision (23b) of 2026-11-15); Redis's apt keyring /etc/apt/keyrings/redis.gpg holds only Redis's
 #             signing key, and no apt keyring holds Redis's revoked key (FIX-W93-DEPLOY-KEYS; both fingerprints below);
 #             NodeSource's, PGDG's and Caddy's apt keyrings /etc/apt/keyrings/nodesource.gpg, pgdg.gpg and caddy.gpg each
-#             hold only the signing key that provision-vm.sh's step packages pins for it (FIX-W94-KEYRINGS)
+#             hold only the signing key that provision-vm.sh's step packages pins for it (FIX-W94-KEYRINGS); each of
+#             these four keyrings dearmored, as apt-signing-key.sh writes it: an ASCII-armored copy of the right key
+#             fails (FIX-W95-KEYRING-NITS)
 #   services  postgresql, redis-server, caddy, velexis-backup.timer and velexis-healthcheck.timer active and enabled, the
 #             cluster postgresql@16-main active; fail2ban, auditd and chrony active and enabled; Node.js, its apt pin and
 #             its NodeSource line of provision-vm.sh's NODE_MAJOR (X-047); the security logs of X-038 (lead decision (20p)
@@ -283,6 +285,10 @@ key_records() { # keyring file -> "pub <fingerprint>" or "sub <fingerprint>" per
              open != "" && $1 == "fpr" { print open, $10; open = "" }
              END { if (open != "") print open, "unknown" }'
 }
+# apt-signing-key.sh writes a keyring dearmored (gpg --dearmor). gpg shows an ASCII-armored copy of a key as that
+# key, so only its armor header line tells the two apart: redis_signing_key and vendor_signing_keys report FAIL for
+# an armored copy of the right key (FIX-W95-KEYRING-NITS). grep only reads the file.
+armored() { grep -qaF -e '-----BEGIN PGP PUBLIC KEY BLOCK-----' -- "$1" 2>/dev/null; } # keyring file -> 0 when armored
 redis_signing_key() {
   local what found f holders=""
   if ! have gpg; then fail "gpg is installed (package gnupg; it reads the apt keyrings)"; return; fi
@@ -291,7 +297,9 @@ redis_signing_key() {
     fail "$what: the file is missing (the one-off line of deployment-single-vm.md § Redis 7.4: $REDIS_KEY_LINE)"
   else
     found="$(key_records "$REDIS_KEYRING" | awk '$1 == "pub" { print $2 }' | paste -sd' ' -)"
-    if [ "$found" = "$REDIS_KEY_FPR" ]; then
+    if [ "$found" = "$REDIS_KEY_FPR" ] && armored "$REDIS_KEYRING"; then
+      fail "$what (found: $found, ASCII-armored, not dearmored as apt-signing-key.sh writes it; the one-off line of deployment-single-vm.md § Redis 7.4: $REDIS_KEY_LINE)"
+    elif [ "$found" = "$REDIS_KEY_FPR" ]; then
       pass "$what"
     else
       fail "$what (found: ${found:-no key}; the one-off line of deployment-single-vm.md § Redis 7.4: $REDIS_KEY_LINE)"
@@ -325,7 +333,9 @@ VENDOR_KEYS=(
 )
 # The address of each vendor's key, as at its call in provision-vm.sh. While a keyring does not hold its vendor's key,
 # apt-get update refuses that vendor's repository, and the step packages stops at its first apt-get update, before its
-# key calls (as § Redis 7.4 says for Redis's key): so a FAIL names the line that writes the key as the step does.
+# key calls (as § Redis 7.4 says for Redis's key): so a FAIL names the line that writes the key as the step does. A
+# vendor of VENDOR_KEYS without an address here is a FAIL naming the missing address, and the check goes on (under
+# set -u the missing entry would stop it; FIX-W95-KEYRING-NITS).
 declare -A VENDOR_KEY_URLS=(
   [NodeSource]=https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
   [PGDG]=https://www.postgresql.org/media/keys/ACCC4CF8.asc
@@ -337,13 +347,19 @@ vendor_signing_keys() {
   for entry in "${VENDOR_KEYS[@]}"; do
     read -r vendor keyring fpr <<<"$entry"
     what="$vendor's apt keyring holds only $vendor's signing key $fpr ($keyring)"
+    if [ -z "${VENDOR_KEY_URLS[$vendor]:-}" ]; then
+      fail "$what: check-vm.sh holds no key address for $vendor (VENDOR_KEY_URLS[$vendor], the address of $vendor's apt-signing-key.sh call in provision-vm.sh's step packages)"
+      continue
+    fi
     fix="the line of deployment-single-vm.md § Redis 7.4 for a vendor's key: sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key.sh ${VENDOR_KEY_URLS[$vendor]} $fpr $keyring"
     if [ ! -f "$R$keyring" ]; then
       fail "$what: the file is missing ($fix)"
       continue
     fi
     found="$(key_records "$R$keyring" | awk '$1 == "pub" { print $2 }' | paste -sd' ' -)"
-    if [ "$found" = "$fpr" ]; then
+    if [ "$found" = "$fpr" ] && armored "$R$keyring"; then
+      fail "$what (found: $found, ASCII-armored, not dearmored as apt-signing-key.sh writes it; $fix)"
+    elif [ "$found" = "$fpr" ]; then
       pass "$what"
     else
       fail "$what (found: ${found:-no key}; $fix)"

@@ -5,7 +5,8 @@
 # its lockout guard, and check-vm.sh's check of AIDE's daily timer (lead decisions (13k) and (13j) of 2026-11-10), and
 # the guard's check of the SSH source address against SSH_ALLOW_FROM (lead decision (15d) of 2026-11-11), and the
 # envfiles group's refusal of values still at the templates' CHANGE_ME placeholders (KI-004), and check-vm.sh's check
-# of Redis's apt signing key (FIX-W93-DEPLOY-KEYS) and of NodeSource's, PGDG's and Caddy's (FIX-W94-KEYRINGS).
+# of Redis's apt signing key (FIX-W93-DEPLOY-KEYS) and of NodeSource's, PGDG's and Caddy's (FIX-W94-KEYRINGS), with its
+# refusal of an ASCII-armored keyring and of a vendor without a key address (FIX-W95-KEYRING-NITS).
 #
 #   sudo bash deploy/scripts/test/check-vm.test.sh
 #
@@ -45,7 +46,8 @@
 # rules (lead decision (25h) of 2026-11-16) in [FIX-W56-SHARED 25h], and the Node.js major (task X-047) in [X-047 AC3]
 # and [X-047 AC4], and the CHANGE_ME placeholders (KI-004) in [FIX-W67-KI004 AC2] and [FIX-W67-KI004 AC3], and
 # Redis's apt signing key (FIX-W93-DEPLOY-KEYS) in [FIX-W93-DEPLOY-KEYS AC5], and NodeSource's, PGDG's and Caddy's
-# (FIX-W94-KEYRINGS) in [FIX-W94-KEYRINGS AC1] and [FIX-W94-KEYRINGS AC2].
+# (FIX-W94-KEYRINGS) in [FIX-W94-KEYRINGS AC1] and [FIX-W94-KEYRINGS AC2], and the ASCII-armored keyrings and a vendor
+# without a key address (FIX-W95-KEYRING-NITS) in [FIX-W95-KEYRING-NITS AC1] and [FIX-W95-KEYRING-NITS AC2].
 #
 # What it proves:
 #   1. Two runs of provision-vm.sh --steps users,keys,envfiles: the second changes no key, env or secrets file
@@ -190,9 +192,17 @@
 #      fingerprints of provision-vm.sh's four calls of apt-signing-key.sh (read from its step packages) are those of
 #      the committed keys; check-vm.sh (group system) reports PASS for /etc/apt/keyrings/nodesource.gpg, pgdg.gpg and
 #      caddy.gpg each holding its vendor's key as the step packages writes it (tools/ci/fixtures, dearmored, subkeys
-#      and all) with the fingerprint of its call; and FAIL, naming the fingerprints found and the vendor's line of
-#      apt-signing-key.sh, for each keyring holding another vendor's key, its own and another, a key one digit away
-#      from its own (first or last digit), no key (an empty file) or missing.
+#      and all) with the fingerprint of its call; and FAIL, naming the vendor's line of apt-signing-key.sh and the
+#      fingerprints found (for a missing keyring, that the file is missing), for each keyring holding another vendor's
+#      key, its own and another, a key one digit away from its own (first or last digit), no key (an empty file) or
+#      missing.
+#  13. ASCII-armored keyrings and a vendor without a key address (FIX-W95-KEYRING-NITS, [FIX-W95-KEYRING-NITS AC1] and
+#      AC2): check-vm.sh (group system) reports FAIL, naming the key found and the line that writes the keyring
+#      dearmored (Redis's one-off line, the vendor's line of apt-signing-key.sh), for Redis's, NodeSource's, PGDG's and
+#      Caddy's keyring each holding its own committed key as the ASCII-armored file of tools/ci/fixtures (dearmored,
+#      the same keys pass: items 11 and 12); and, run as a copy that lacks one vendor's address in VENDOR_KEY_URLS
+#      (check-vm.sh itself unchanged), FAIL for that vendor's item, naming the missing address, while the other
+#      vendors' items, the rest of the group and the total line follow.
 # =====================================================================================================
 set -euo pipefail
 umask 022
@@ -3278,10 +3288,16 @@ for move in "$NODE_OTHER up" "$PROVISION_NODE_MAJOR down"; do
   fi
 done
 healthy
-# A malformed NODE_MAJOR, and a VM without NodeSource's key (the step packages not run): refused before anything.
+# A malformed NODE_MAJOR, and a VM without NodeSource's key (the step packages not run, or the keyring lost later):
+# refused before anything. The refusal names the step packages and NodeSource's line for a vendor's key, with the
+# address and the fingerprint of the step packages' call (read from provision-vm.sh).
+# shellcheck disable=SC2016 # provision-vm.sh's own text, not expanded
+NODESOURCE_CALL="$(sed -n '/^step_packages() {/,/^}/p' "$PROVISION" |
+  sed -n 's#^  bash "\$DEPLOY_DIR/scripts/apt-signing-key\.sh" \(https://[^ ]* [0-9A-F]\{40\} /etc/apt/keyrings/nodesource\.gpg\)$#\1#p')"
+[ -n "$NODESOURCE_CALL" ] || die "the step packages' call of apt-signing-key.sh for NodeSource's key was not found in provision-vm.sh"
 for refusal in "v$NODE_OTHER:NODE_MAJOR must be the number of a Node.js major version (found: v$NODE_OTHER)" \
   "$NODE_OTHER.1:NODE_MAJOR must be the number of a Node.js major version (found: $NODE_OTHER.1)" \
-  "nokey:NodeSource's key /etc/apt/keyrings/nodesource.gpg is missing: run the step packages first"; do
+  "nokey:NodeSource's key /etc/apt/keyrings/nodesource.gpg is missing or empty: on a new VM run the step packages first; on a provisioned VM the line of deployment-single-vm.md § Redis 7.4 for a vendor's key writes it: sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key.sh $NODESOURCE_CALL"; do
   name="${refusal%%:*}"
   node_step_new_vm "$SNR/$name" "$name"
   major="$name"
@@ -3391,9 +3407,10 @@ done
 
 # ---- 12. NodeSource's, PGDG's and Caddy's apt signing keys (FIX-W94-KEYRINGS) ----------------------------------------
 step "NodeSource's, PGDG's and Caddy's apt keyrings each hold only the key that provision-vm.sh's step packages pins (FIX-W94-KEYRINGS)"
-# check-vm.sh compares each keyring with the fingerprint that provision-vm.sh's step packages gives apt-signing-key.sh
-# for it, read here from provision-vm.sh. The keyrings are the committed public keys of tools/ci/fixtures, dearmored,
-# as in section 11; keys one digit away are stand-ins.
+# check-vm.sh compares each keyring with its own copy of the fingerprint of its call (VENDOR_KEYS) and names its own
+# copy of the call's key address (VENDOR_KEY_URLS). This section reads both from provision-vm.sh's step packages and
+# checks check-vm.sh's PASS lines (b) and FAIL lines (c) against them. The keyrings are the committed public keys of
+# tools/ci/fixtures, dearmored, as in section 11; keys one digit away are stand-ins.
 healthy
 TAG="FIX-W94-KEYRINGS AC1"
 # One "<keyring name> <fingerprint> <key address>" line per call of the step packages, in its order.
@@ -3471,6 +3488,61 @@ for v in $VENDOR_KEYRINGS; do
     healthy
   done
   prev="$fixture"
+done
+
+# ---- 13. ASCII-armored keyrings and a vendor without a key address (FIX-W95-KEYRING-NITS) ---------------------------
+step "an ASCII-armored keyring fails, and a vendor without a key address fails without stopping check-vm.sh (FIX-W95-KEYRING-NITS)"
+# apt-signing-key.sh writes each keyring dearmored (gpg --dearmor, then install). gpg shows an ASCII-armored copy of the
+# right key as that key, so only the armor tells the two apart: check-vm.sh reports FAIL for it, naming the key found
+# and the line that writes the keyring dearmored. The dearmored keyrings of the healthy VM pass (sections 2, 11 and 12).
+healthy
+TAG="FIX-W95-KEYRING-NITS AC1"
+# a. Redis's keyring, then each vendor's, holding its own committed key as the armored file of tools/ci/fixtures.
+install -m 0644 "$KEY_FIXTURES/redis-deb.asc" "$REDIS_KEYRING_FIXTURE"
+broken "Redis's own key ASCII-armored in its keyring" system "$KEY_ITEM \\(found: $REDIS_FPR, ASCII-armored, not dearmored as apt-signing-key\\.sh writes it; $ONE_OFF" "$TAG"
+healthy
+for v in $VENDOR_KEYRINGS; do
+  k="${v%%:*}"
+  name="${v#*:}"
+  name="${name%%:*}"
+  fixture="${v##*:}"
+  fpr="$(pin_of "$k")"
+  item="$name's apt keyring holds only $name's signing key $fpr \\(/etc/apt/keyrings/$k\\.gpg\\)"
+  line="the line of deployment-single-vm\\.md § Redis 7\\.4 for a vendor's key: sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key\\.sh $(url_of "$k" | sed 's/[.]/\\./g') $fpr /etc/apt/keyrings/$k\\.gpg\\)\$"
+  install -m 0644 "$KEY_FIXTURES/$fixture.asc" "$ROOT/etc/apt/keyrings/$k.gpg"
+  broken "$name's own key ASCII-armored in its keyring" system "$item \\(found: $fpr, ASCII-armored, not dearmored as apt-signing-key\\.sh writes it; $line" "$TAG"
+  healthy
+done
+# b. A vendor of VENDOR_KEYS without its address in VENDOR_KEY_URLS (a later change that adds a vendor and forgets its
+# address): check-vm.sh runs as a copy that lacks one vendor's address line, the script itself unchanged. That item
+# fails, naming the missing address, and check-vm.sh goes on under its set -u: the other vendors' items, the rest of
+# the group and the total line follow, with no other FAIL.
+TAG="FIX-W95-KEYRING-NITS AC2"
+install -d -m 0755 "$PREFIX/no-address"
+for v in $VENDOR_KEYRINGS; do
+  k="${v%%:*}"
+  name="${v#*:}"
+  name="${name%%:*}"
+  copy="$PREFIX/no-address/check-vm-$k.sh"
+  sed "/^  \\[$name\\]=https:\\/\\//d" "$CHECK" >"$copy"
+  out="$OUT/no-address-$k.out"
+  if CHECK="$copy" run_check "$out" --only system; then rc=0; else rc=$?; fi
+  ok=1
+  [ "$(diff "$CHECK" "$copy" | grep -c '^[<>] ')" = 1 ] || ok=0 # the copy lacks exactly that one line
+  grep -qxF "FAIL $name's apt keyring holds only $name's signing key $(pin_of "$k") (/etc/apt/keyrings/$k.gpg): check-vm.sh holds no key address for $name (VENDOR_KEY_URLS[$name], the address of $name's apt-signing-key.sh call in provision-vm.sh's step packages)" "$out" || ok=0
+  for w in $VENDOR_KEYRINGS; do
+    [ "${w%%:*}" != "$k" ] || continue
+    other="${w#*:}"
+    other="${other%%:*}"
+    grep -qxF "PASS $other's apt keyring holds only $other's signing key $(pin_of "${w%%:*}") (/etc/apt/keyrings/${w%%:*}.gpg)" "$out" || ok=0
+  done
+  if [ "$rc" = 1 ] && [ "$ok" = 1 ] && grep -qx 'PASS the AIDE database exists' "$out" &&
+    [ "$(grep -c '^FAIL ' "$out")" = 1 ] && grep -qE '^check-vm: [0-9]+ PASS, 1 FAIL$' "$out"; then
+    pass "a copy of check-vm.sh without $name's key address: $name's item fails naming VENDOR_KEY_URLS[$name], and the other vendors' items, the group and the total follow [$TAG]"
+  else
+    indent "$out"
+    fail "a copy of check-vm.sh without $name's key address: $name's item fails naming the missing address, and check-vm.sh goes on (exit $rc) [$TAG]"
+  fi
 done
 
 # ---- 7. no secret in any output ------------------------------------------------------------------------------

@@ -1044,7 +1044,7 @@ step_node() {
   local apt="$VELEXIS_ROOT/etc/apt" changed=0
   [[ "$NODE_MAJOR" =~ ^[1-9][0-9]*$ ]] || die "NODE_MAJOR must be the number of a Node.js major version (found: $NODE_MAJOR)"
   log "Node.js ${NODE_MAJOR} and pnpm ${PNPM_VERSION}"
-  [ -s "$apt/keyrings/nodesource.gpg" ] || die "NodeSource's key /etc/apt/keyrings/nodesource.gpg is missing: run the step packages first"
+  [ -s "$apt/keyrings/nodesource.gpg" ] || die "NodeSource's key /etc/apt/keyrings/nodesource.gpg is missing or empty: on a new VM run the step packages first; on a provisioned VM the line of deployment-single-vm.md § Redis 7.4 for a vendor's key writes it: sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key.sh https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key 6F71F525282841EEDAF851B42F59B5F99B1BE0B4 /etc/apt/keyrings/nodesource.gpg"
   if node_apt_file "$apt/sources.list.d/nodesource.list" \
       "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main"; then
     changed=1
