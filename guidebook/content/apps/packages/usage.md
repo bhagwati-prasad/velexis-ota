@@ -471,7 +471,7 @@ switches it on, AncillaryPricing). 2026-12-25: to the lead's question whether th
 went is not known. PKFare's answer, the wallet and AncillaryPricing stay open. 2026-12-26: to the lead's question
 whether PKFare had answered the message (header "PKFare reply") the owner chose "Not yet", and to its question on a
 reminder (header "Reminder") "(c) I follow up myself": as of 2026-12-26 PKFare has not answered, as far as the owner
-said, and the owner follows PKFare up another way; no reminder is drafted. 2026-12-27: to the lead's question whether PKFare had answered the message (header "PKFare reply") the owner chose "Not yet": as of 2026-12-27 PKFare has not answered, as far as the owner said; the owner's "(c) I follow up myself" of 2026-12-26 stands, and no reminder is drafted. If PKFare switches the wallet on but
+said, and the owner follows PKFare up another way; no reminder is drafted. 2026-12-27: to the lead's question whether PKFare had answered the message (header "PKFare reply") the owner chose "Not yet": as of 2026-12-27 PKFare has not answered, as far as the owner said; the owner's "(c) I follow up myself" of 2026-12-26 stands, and no reminder is drafted. In the second dialog of 2026-12-27 (answered at about 08:54 UTC) the owner chose "Not yet" again (header "PKFare reply"): PKFare has still not answered, as far as the owner said; "(c) I follow up myself" stands, and no reminder is drafted. If PKFare switches the wallet on but
 B022 cannot be produced, PBE-083, PBE-084, PBE-087 and the five tasks after them (8 tasks) start on the recorded
 balance after a new prep of the lead, and X-076 and everything after it wait for B022 (the owner's "(a) Balance alone
 starts (Recommended)", header "No B022").

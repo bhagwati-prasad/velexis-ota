@@ -25,13 +25,13 @@
     {
       "title": "Decide",
       "actor": "Owner",
-      "body": "Choose the licence (H-14), approve the draft by its SHA-256, create the npm organisation and the GitHub environment `npm` with a short-lived `NPM_TOKEN` (1.0.0 only).",
+      "body": "Choose the licence (H-14), approve the draft by its SHA-256, create the npm organisation and the GitHub environment `npm` with a short-lived `NPM_TOKEN` (1.0.0 only). 2026-12-27: by the owner's answer \"Let it slip to 2027\" a later wave first adds a staging path to the draft, whose changed lines are approved too, by their SHA-256, and whether this token still applies for 1.0.0 is re-read before that wave (Proposed (lead)); the npm organisation is still advised now (H-09).",
       "expect": "An agent then moves the draft to `.github/workflows/sdk-publish.yml` (deleting only its two DRAFT lines) and makes the release commit (removes `private`, sets `license` and `repository`, dates the CHANGELOG)."
     },
     {
       "title": "Tag, dry run, publish",
       "actor": "Owner",
-      "body": "On `main`: `git tag -a sdk-v1.0.0 -m \"@velexis/ota-sdk 1.0.0\"` and push the tag; Actions → *SDK publish* → Run workflow on the tag with `dry_run` on, then off with `credential: npm-token`.",
+      "body": "On `main`: `git tag -a sdk-v1.0.0 -m \"@velexis/ota-sdk 1.0.0\"` and push the tag; Actions → *SDK publish* → Run workflow on the tag with `dry_run` on, then off with `credential: npm-token`. 2026-12-27: by the owner's answer \"Let it slip to 2027\", 1.0.0 is not published before January 2027: the owner runs the workflow with the staging path that a later wave adds and approves the staged 1.0.0 on npmjs.com with two-factor authentication; whether npm can stage a package that does not exist yet was never tried (`ota/sdk/release/CHANGES.md` §5).",
       "expect": "Dry run: tests, build, pack, `npm publish --dry-run`, no release. Real run: the package on npm with provenance and a GitHub release with the tarball integrity and the IIFE's SRI hash."
     },
     {
