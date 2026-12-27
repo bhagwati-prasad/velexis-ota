@@ -536,7 +536,7 @@ while the storefront's `require_3ds` is on, otherwise only when the provider nee
 `bookingRequirements`; `CheckoutRequirements.threeDomainSecureRequired` keeps its words by the owner's "(b) Leave it
 for later", and making the 3-D Secure rule follow Amadeus's answer stays open, a plan task not written; the words
 FIX-W95-API-TEXT wrote are Proposed (lead), made after the owner's go for wave 95 and named in the wave's report,
-where the owner may change them). Four requirements of PreciseBooking that the checkout's shape cannot express are not carried: a
+where the owner may change them; 2026-12-27: accepted with the owner's go for wave 96). Four requirements of PreciseBooking that the checkout's shape cannot express are not carried: a
 nationality for every traveller; the gender M or F only; names of English letters and spaces only, within PKFare's
 lengths (B062, B064); and, when a document is needed, its expiry at least six months after the last flight and its
 nationality (B065). How they are expressed is the owner's open question, to be answered before OBE-169 starts (the
@@ -604,7 +604,7 @@ warnings of the answer that gave the catalogue) and the shared `Warning` (a sour
 among them, while `FareRuleRaw` and `FareRuleSet.raw` (G7), the stored search's other Amadeus words, the other
 `warnings` members and the Amadeus-named descriptions outside the pack stay open; the words FIX-W95-API-TEXT wrote
 are Proposed (lead), made after the owner's go for wave 95 and named in the wave's report, where the owner may change
-them).
+them; 2026-12-27: accepted with the owner's go for wave 96).
 
 Since OBE-221 (2026-12-22; the owner's answer (d) of 2026-12-22, "Checkout now, contract later (Recommended)") the
 checkout refuses, for a PKFare priced offer, the travellers that PreciseBooking would refuse, with today's field codes

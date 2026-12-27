@@ -67,7 +67,7 @@ ran `check-vm.test.sh` as root on the wave's throwaway cloud machine, all but st
 stands. 2026-12-26: by the lead's ruling 5 of wave 95, in the same form, FIX-W95-KEYRING-NITS's builder, reviewer,
 integrator and auditor ran it as root on the wave's cloud machine too, all but step 6's real-sshd checks (479 PASS
 and 0 FAIL at the merge, section 13's 7 new checks among them, with no user, group or file left behind); GitHub's "VM
-check test" job is the second proof.
+check test" job is the second proof (2026-12-27: its job of CI run 51987294923 on `2236e37a`, wave 95's head, passed, with 486 PASS lines and no FAIL, section 13's 7 checks and the real-sshd checks among them).
 ```
 
 3. **A throwaway Ubuntu 24.04 VM** (at least 4 GB RAM) for the real thing: provisioning, `check-vm.sh`, a Deploy run.
