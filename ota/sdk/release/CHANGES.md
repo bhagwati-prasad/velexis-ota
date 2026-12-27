@@ -532,13 +532,14 @@ no live use of these actions carries another pin:
   `npm stage` documentation says the package must exist (npm-stage.md:53); this was never tried here. If staging
   cannot publish 1.0.0, the records name no other way to publish it, which the launch needs (the OTA launch
   checklist's item A6), and the lead asks the owner again.
-- **The draft's lines that state the old date, not edited now.** Lines 18 and 19 of `sdk-publish.draft.yml`, the end
-  of the header's credential paragraph: "npm ends direct publishing with granular tokens in January 2027, so 1.0.0 is
+- **The draft's lines that state the old date, not edited now.** Lines 18 and 19 of `sdk-publish.draft.yml`, the end of
+  the header's credential paragraph: "npm ends direct publishing with granular tokens in January 2027, so 1.0.0 is
   published before then (lead decision (31f))." The `credential` input's description at line 37 ("npm credential:
   trusted-publishing, or npm-token (the environment npm's NPM_TOKEN, 1.0.0 only)") states no date, but names (30h)'s
   token for 1.0.0, which a stage-only token may replace. Proposed (lead), where the owner may change it: neither is
-  edited now, since the owner approves the draft by its SHA-256, which stays wave 65's (above); the staging-path wave
-  changes them, with its own section here and the new SHA-256. The draft is byte for byte unchanged by this section.
+  edited now, since the owner approves the draft by its SHA-256, which stays wave 65's, `9ee7ae72…2098` (above); the
+  staging-path wave changes them, with its own section here and the new SHA-256. The draft is byte for byte unchanged by
+  this section.
 - **Before that wave (Proposed (lead), where the owner may change it).** It first re-reads npm's current pages: the
   staging rules, whether staging works for a package that does not exist yet, and whether (30h)'s short-lived granular
   token for 1.0.0 still applies or the stage-only token replaces it. The staging path is SDK-015's own work, whose
