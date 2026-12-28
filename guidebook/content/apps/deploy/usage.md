@@ -151,7 +151,10 @@ On Google Cloud Compute Engine (since X-077, 2026-12-28) the owner follows `repo
 opened from disk, which carries these steps with the Google Cloud ones, every command from Cloud Shell: first in
 Rehearsal mode on a throwaway VM, then in Production mode on the production VM. Use the copy in the commit of the
 release tag you deploy, and run CI by hand on that tag before the Deploy (CI runs on pull requests, on pushes to `main`
-and by hand, not on every commit of the default branch); its test checks the page against that commit.
+and by hand, not on every commit of the default branch); its test checks the page against that commit. Open: the
+rehearsal carries neither X-021's unit checks on the throwaway VM (`units-smoke.sh`) nor the VM checklist of
+`repo:docs/mvp/runbooks/node-upgrade.md` §5 that lead decision (25n) joins to the throwaway-VM steps, and the guide
+says so in the rehearsal (its gap G20, the owner's decision).
 
 ```note
 The first daily AIDE report after setup lists your own changes (env files, SSH second factor, backup files): this is
