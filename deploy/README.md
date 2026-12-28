@@ -4,6 +4,8 @@ This folder holds everything that runs Velexis on its single VM without Docker: 
 
 For a **demo** (GitHub Codespaces or your own Ubuntu computer; no VM, no domain, fake data), open [`demo-deployment.html`](demo-deployment.html) in a browser instead: it is a copy-paste guide for non-engineers that also writes every config file the demo needs, and explains why the free tiers of Render and Vercel cannot run the stack yet.
 
+For **Google Cloud** (one Compute Engine VM, test mode), open [`gcp-deployment/index.html`](gcp-deployment/index.html): an offline copy-paste guide for the rehearsal and the production VM, from Cloud Shell, that fills the env files by paste (task X-077). Its test checks it against the scripts and templates of the same commit, so deploy a release tag whose commit holds the page, run CI by hand on that tag first (CI runs on pull requests, on pushes to `main` and by hand, not on every commit of the default branch), and work from that commit's copy (the page's release and code steps say how).
+
 Read first: [`docs/mvp/deployment-single-vm.md`](../docs/mvp/deployment-single-vm.md) (the operations guide). Related: [`docs/mvp/architecture.md`](../docs/mvp/architecture.md) §3 (hosts and ports), [`docs/mvp/decisions.md`](../docs/mvp/decisions.md) §4 (placeholder hosts), [ADR-0023](../docs/mvp/adr/0023-release-artefact-and-deploy-user.md) (release layout and the deploy user), [ADR-0026](../docs/mvp/adr/0026-system-users-per-trust-zone.md) (users per trust zone), [ADR-0027](../docs/mvp/adr/0027-pci-scope-and-vm-controls.md) (PCI scope and controls).
 
 ## How the files map to the VM
@@ -70,6 +72,7 @@ flowchart LR
 | `redis/velexis.conf` | `/etc/redis/velexis.conf` (included by `redis.conf`) | `provision-vm.sh` | Password, `noeviction`, AOF. |
 | `journald/velexis.conf` | `/etc/systemd/journald.conf.d/velexis.conf` | `provision-vm.sh` | 4 GB, 30 days. |
 | `logrotate/velexis` | `/etc/logrotate.d/velexis` | `provision-vm.sh` | Deploy and backup logs in `/var/log/velexis/`. |
+| `gcp-deployment/index.html` | not installed | the owner, in a browser from disk | The guide for one Google Cloud VM (task X-077); tested by `tools/ci/gcp-deployment.test.mjs`. |
 
 ## Units, ports and env files
 
