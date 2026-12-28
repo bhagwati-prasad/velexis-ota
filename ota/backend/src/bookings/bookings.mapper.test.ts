@@ -203,6 +203,10 @@ describe("the Amadeus order in customer scope", () => {
 // 2026-11-29 (OBE-134): the snapshot is read by the snapshot reader of the booking's supplier (supply/readers
 // `orderSnapshotReaderOf`), so the fake supplier, which has no reader in the look-up, is refused with the look-up's
 // message instead of the Amadeus-only guard's (ruling T: the expected message changes by design; the refusal stays).
+// 2026-12-22 (OBE-169, the owner's word on its second Files gap, wave 92): the PKFare snapshot reader joins the
+// look-up, so `pkfare` leaves the list of suppliers without a reader below, by design: a mis-cased `"PKFare"` takes its
+// place, as in supply/readers/index.test.ts, and a PKFare booking's reader finds no order and no offer in an Amadeus
+// snapshot.
 describe("the offers of a stored order, read for their caller's supplier", () => {
   const snapshot = buildCreatedOrderBody()["data"];
   const input = { snapshot, dictionaries: null, markupAmount: "0.00", minorUnits: 2, visibleRemarks: [] };
@@ -230,12 +234,15 @@ describe("the offers of a stored order, read for their caller's supplier", () =>
     expect(snapshotOffersOf(fakeSnapshot, AMADEUS_SUPPLIER)).toEqual([]);
     expect(customerOrderOf({ ...input, snapshot: fakeSnapshot }, AMADEUS_SUPPLIER)).toBeNull();
     // An unknown supplier is refused whatever its snapshot, never read with the Amadeus reader.
-    for (const supplier of ["pkfare", "", "Amadeus"]) {
+    for (const supplier of ["PKFare", "", "Amadeus"]) {
       expect(() => snapshotOffersOf(snapshot, supplier)).toThrow(
         `no order snapshot reader reads the supplier ${JSON.stringify(supplier)}`,
       );
       expect(() => customerOrderOf(input, supplier)).toThrow("no order snapshot reader");
     }
+    // A PKFare booking (OBE-169) is read by the PKFare reader, which finds no order and no offer in this snapshot.
+    expect(snapshotOffersOf(snapshot, "pkfare")).toEqual([]);
+    expect(customerOrderOf(input, "pkfare")).toBeNull();
   });
 });
 

@@ -3,6 +3,9 @@
 // advanced body skipped `unsupported_query` after the limits, the Shopping request of a SIMPLE search, the merge's
 // limit carried in what it prepares by the rule of `mergeLimitOf`, and purity (no problem ever, the same answer for the
 // same query). The currency is the engine's skip (supply-engine.ts `quotesCurrency`), shown in pkfare.adapter.test.ts.
+// 2026-12-22 (OBE-166, ruling (c) of its block's note of 2026-12-22): `prepare` also skips a search in a currency the
+// declaration does not name, `currency`, after the three limits and before `unsupported_query`; the engine's skip
+// before `prepare` stays (pkfare.adapter.test.ts).
 import { describe, expect, it } from "vitest";
 import { MAX_OFFERS_PER_SEARCH, parseSearchDefaults } from "../../../shopping/offers.mapper";
 import { mergeLimitOf } from "../../../shopping/searches.service";
@@ -29,10 +32,10 @@ const SIMPLE = {
 
 const query = (
   request: Request = SIMPLE,
-  options: { scope?: SearchQuery["scope"]; defaults?: unknown } = {},
+  options: { scope?: SearchQuery["scope"]; defaults?: unknown; currency?: string } = {},
 ): SearchQuery => ({
   request,
-  currency: "USD",
+  currency: options.currency ?? "USD",
   defaults: parseSearchDefaults(options.defaults ?? {}),
   scope: options.scope ?? "customer",
 });
@@ -123,6 +126,42 @@ describe("the PKFare search limits of the facts file [OBE-160]", () => {
       kind: "skipped",
       reason: "travellers",
     });
+  });
+
+  it("skips a search in a currency the declaration does not name with `currency`, after the limits and before `unsupported_query` [OBE-166]", () => {
+    for (const currency of ["EUR", "GBP", "usd"]) {
+      const other = { currency };
+      expect(preparePkfareShopping(query(SIMPLE, other)), currency).toEqual({
+        kind: "skipped",
+        reason: "currency",
+      });
+      // Before `unsupported_query`: an ADVANCED search within the limits, a SIMPLE one that excludes airlines.
+      expect(preparePkfareShopping(query(advanced(1, ["ADULT"]), other)), currency).toEqual({
+        kind: "skipped",
+        reason: "currency",
+      });
+      expect(
+        preparePkfareShopping(query({ ...SIMPLE, excludedAirlineCodes: ["AK"] } as Request, other)),
+        currency,
+      ).toEqual({ kind: "skipped", reason: "currency" });
+      // After the limits: the reason of a search over a limit stays that limit's.
+      expect(preparePkfareShopping(query(advanced(3, ["ADULT"]), other))).toEqual({
+        kind: "skipped",
+        reason: "journeys",
+      });
+      expect(preparePkfareShopping(query({ ...SIMPLE, adults: 9, children: 1 } as Request, other))).toEqual({
+        kind: "skipped",
+        reason: "travellers",
+      });
+      expect(preparePkfareShopping(query({ ...SIMPLE, adults: 1, infants: 2 } as Request, other))).toEqual({
+        kind: "skipped",
+        reason: "infants",
+      });
+    }
+    // Every currency the declaration names is prepared.
+    for (const currency of PKFARE_SEARCH_CURRENCIES) {
+      expect(preparePkfareShopping(query(SIMPLE, { currency })).kind).toBe("prepared");
+    }
   });
 
   it("skips every ADVANCED search within the limits and a SIMPLE search that excludes airlines with `unsupported_query`", () => {

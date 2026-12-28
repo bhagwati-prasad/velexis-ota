@@ -89,6 +89,8 @@ describe("pnpm stub:pkfare", () => {
     expect(listening).toBe(
       `pkfare-stub: listening on http://127.0.0.1:${port} (${listedFiles()} recorded files; serves Shopping /json/shoppingV10, ` +
         "PrecisePricing /json/precisePricing_V12, Penalty /json/penaltyV4, AncillaryPricing /json/ancillaryPricingV7; " +
+        "orders PreciseBooking /json/preciseBooking_V8, OrderPricing /json/orderPricingV6, Ticketing /json/ticketing, " +
+        "OrderDetail /json/orderDetail/v14, CancelOrder /json/cancel; " +
         "signed with the fake's partner id and key only)",
     );
     expect(shopping).toMatch(

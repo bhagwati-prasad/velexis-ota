@@ -45,9 +45,13 @@ refusals for an OTA without an Amadeus connection of its own (OBE-149), the cons
 (FIX-W84-CONSOLE) and the changed meanings of Annex A rule 4.2, and since OBE-185 (wave 84, 2026-12-12) the optional neutral
 extras list `extras` of the new `ExtraOption` on `AncillaryCatalogue` (answered by `flights.getAncillaries` and a
 priced offer's `ancillaryCatalogue`) and on `BookingAncillaryOptions` (which no handler answers before OBE-213, M8) with
-the changed meaning of today's four extras lists, empty for a source Velexis supplies (Annex A rule 3.4); the SDK's
+the changed meaning of today's four extras lists, empty for a source Velexis supplies (Annex A rule 3.4), and since
+OBE-188 (wave 92, 2026-12-22; the CHANGELOG's line since the wave-92 records of 2026-12-23) `SupplierIssue.provider`
+(`error.supplier`, console scope only) no longer a closed list, `amadeus` today with new values possible later, which
+code treats as opaque, and its new optional text member `providerCode` (an opened response enumeration and a new
+response member, Annex A rule 4.1; every answer today still gives `amadeus` and no `providerCode`); the SDK's
 methods do not change (`repo:ota/sdk/CHANGELOG.md`; `repo:ota/docs/api-changes.md` §10 for SDK-021's rows of the customer API (its console rows are §11 of
-`repo:ota/docs/api-changes-console-and-internal.md`) and §11 for OBE-185's, by the owner's answer 14 of 2026-12-12, since SDK-021 merged before OBE-185 by a slip in the run order). The
+`repo:ota/docs/api-changes-console-and-internal.md`) and §11 for OBE-185's, by the owner's answer 14 of 2026-12-12, since SDK-021 merged before OBE-185 by a slip in the run order; §12 for OBE-188's). The
 build-your-own-frontend guide's §14 explains these changes to integrators
 (`repo:ota/frontend/docs/build-your-own-frontend.md`; its extras bullet has a dated update of 2026-12-12 for OBE-185).
 SDK-021 landed its steps 2 to 6 only, by the owner's answer 4 of 2026-12-10, and its sentences gated on counsel's

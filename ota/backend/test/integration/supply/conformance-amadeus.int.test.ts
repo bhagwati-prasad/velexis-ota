@@ -59,6 +59,7 @@ import {
   type PlatformDatabase,
   type TenantDb,
 } from "@velexis/db";
+import { holdsCardNumber, REQUEST_ID_PATTERN } from "@velexis/logger";
 import { createTestDatabase, useRedis, type TestDatabase, type TestRedis } from "@velexis/testing";
 import {
   NO_OFFERS_DESTINATION,
@@ -69,7 +70,7 @@ import {
   type AmadeusStub,
   type StubScenario,
 } from "@velexis/testing/amadeus";
-import { afterAll, beforeAll, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { newId } from "../../../src/common/ids";
 import { jobTenant } from "../../../src/jobs/fan-out";
 import { AmadeusAdapter } from "../../../src/supply/adapters/amadeus/amadeus.adapter";
@@ -302,8 +303,22 @@ async function writePlatformRows(): Promise<void> {
   );
 }
 
-/** A fresh request id of the file's calls. */
-const requestId = (): string => `conformance-${randomBytes(6).toString("hex")}`;
+/** The 16 letters that write the random bits of a request id, 4 bits each: never a digit (see `requestIdOf`). */
+const REQUEST_ID_LETTERS = "ghijklmnopqrstuv";
+
+/**
+ * The request id of the file's calls for `bytes`: `conformance-` and two letters of REQUEST_ID_LETTERS per byte. A
+ * call's request id is in its call-log row and its log line, which the redaction cases of both parts scan with
+ * `holdsCardNumber`, so it holds no digit: as 12 random hex characters it was all decimal, from 2 to 6 and
+ * Luhn-valid in about one draw in 5,600, which read as a card number (FIX-W91-REQUEST-ID).
+ */
+const requestIdOf = (bytes: Uint8Array): string =>
+  `conformance-${[...bytes]
+    .map((byte) => `${REQUEST_ID_LETTERS.charAt(byte >> 4)}${REQUEST_ID_LETTERS.charAt(byte & 15)}`)
+    .join("")}`;
+
+/** A fresh request id of the file's calls: 48 random bits (`requestIdOf`); the request ids' case checks one. */
+const requestId = (): string => requestIdOf(randomBytes(6));
 
 /** The harness of the Amadeus adapter (see the file header). */
 async function amadeusHarness(): Promise<ConformanceHarnessPart2> {
@@ -532,6 +547,25 @@ afterAll(async () => {
   await otaPool?.end();
   await migratorPool?.end();
   await db?.drop();
+});
+
+describe("the harness's request ids", () => {
+  it("hold no digit, so a call's row or log line never reads as a card number by chance [FIX-W91-REQUEST-ID]", () => {
+    expect(requestId()).toMatch(/^conformance-[g-v]{12}$/);
+    // Every byte value, at each of the 6 places: two letters, never a digit, and 256 different pairs.
+    const ids = Array.from({ length: 256 }, (_, value) => requestIdOf(new Uint8Array(6).fill(value)));
+    const unfit = ids.filter((id) => !/^conformance-[g-v]{12}$/.test(id) || !REQUEST_ID_PATTERN.test(id));
+    expect(unfit).toEqual([]);
+    expect(new Set(ids).size).toBe(256);
+    // The 6 bytes whose hex is a made-up run of 12 digits that starts with 4 and passes the Luhn check (one check
+    // digit of ten): as hex, the id reads as a card number in a log line; as this file's id, it does not.
+    const runs = [..."0123456789"].map((check) => `40000000000${check}`);
+    const shaped = runs.filter((run) => holdsCardNumber(run));
+    expect(shaped).toHaveLength(1);
+    const bytes = Buffer.from(shaped[0] ?? "", "hex");
+    expect(holdsCardNumber(JSON.stringify({ requestId: `conformance-${bytes.toString("hex")}` }))).toBe(true);
+    expect(holdsCardNumber(JSON.stringify({ requestId: requestIdOf(bytes) }))).toBe(false);
+  });
 });
 
 conformancePart1("the Amadeus adapter with its stub", () => harness);

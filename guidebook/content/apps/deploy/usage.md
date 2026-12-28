@@ -56,11 +56,19 @@ flow-local-setup
 | Caddyfile end to end | `bash deploy/caddy/test/caddy-smoke.sh` | the Caddy build in `/tmp/caddy-build`, Node 24 |
 | Release folder | `RELEASE_SHA=$(git rev-parse HEAD) bash deploy/scripts/pack-release.sh /tmp/release` | a built workspace |
 | Shell lint | `shellcheck -S style deploy/scripts/*.sh deploy/scripts/test/*.sh deploy/systemd/test/*.sh deploy/caddy/test/*.sh deploy/caddy/build/*.sh` | shellcheck |
-| Apt signing key (`apt-signing-key.sh`, FIX-W89-REDIS-KEY) | `node --test tools/ci/apt-signing-key.test.mjs` (no root, no network: a stand-in `curl` serves two committed public keys) | Node 24, `gpg` (the test fails, rather than skips, without it) |
+| Apt signing key (`apt-signing-key.sh`, FIX-W89-REDIS-KEY) | `node --test tools/ci/apt-signing-key.test.mjs` (no root, no network: a stand-in `curl` serves two committed public keys; since FIX-W93-DEPLOY-KEYS, 2026-12-24, five, with NodeSource's, PGDG's and Caddy's, in 18 cases) | Node 24, `gpg` (the test fails, rather than skips, without it) |
+| Google Cloud guide (`repo:deploy/gcp-deployment/index.html`, since X-077, 2026-12-28) | `node --test tools/ci/gcp-deployment.test.mjs` (no root, no network: the page against the scripts, templates, Caddyfile, allow-list and runbooks of the same commit, its setter and its boxes run in `bash` and a pty, 100 mutations of a scratch copy; about 75 s); after a change to a file the page cites, `node tools/ci/gcp-deployment.test.mjs --refs`, and `--refs --fix` when it reports a note (its line numbers; never a CI step) | Node 24, `git`, `bash`, `awk`, `script` (util-linux) |
 
 ```warning
 `sudo bash deploy/scripts/test/check-vm.test.sh` and `deploy/systemd/test/units-smoke.sh` need root, systemd as PID 1,
 `nft` and PostgreSQL/Redis/Mailpit: run them only on a CI runner or a throwaway VM, never on the production VM.
+2026-12-25: by the lead's ruling 5 of wave 94, FIX-W94-KEYRINGS's builder, fixer, reviewers, integrator and auditor
+ran `check-vm.test.sh` as root on the wave's throwaway cloud machine, all but step 6's real-sshd checks (no sshd there;
+472 PASS and 0 FAIL at the merge, with no user, group or file left behind); on your own computer the advice above
+stands. 2026-12-26: by the lead's ruling 5 of wave 95, in the same form, FIX-W95-KEYRING-NITS's builder, reviewer,
+integrator and auditor ran it as root on the wave's cloud machine too, all but step 6's real-sshd checks (479 PASS
+and 0 FAIL at the merge, section 13's 7 new checks among them, with no user, group or file left behind); GitHub's "VM
+check test" job is the second proof (2026-12-27: its job of CI run 51987294923 on `2236e37a`, wave 95's head, passed, with 486 PASS lines and no FAIL, section 13's 7 checks and the real-sshd checks among them).
 ```
 
 3. **A throwaway Ubuntu 24.04 VM** (at least 4 GB RAM) for the real thing: provisioning, `check-vm.sh`, a Deploy run.
@@ -86,8 +94,8 @@ should happen.
 | `sudo velexis-shiplogs --status` (`repo:deploy/scripts/ship-logs.sh`) | Last shipment, failure, cursor, daily files | run it | last verified shipment < 2 h old |
 | `sudo velexis-logreview --status` / `--summary` (`repo:deploy/scripts/log-review.sh`) | Each review check's state; a summary now | `--summary` | one `security log review <date>` e-mail |
 | `sudo velexis-egress refresh` / `validate <file>` (`repo:deploy/scripts/egress.sh`) | Load/refresh the nftables table; validate a list | `validate /etc/velexis/egress/allowed-hosts.conf` | exit 0, no output |
-| `sudo bash …/check-vm.sh [--only g1,g2] [--templates dir]` (`repo:deploy/scripts/check-vm.sh`) | Read-only `PASS`/`FAIL` per hardening item, groups `system services audit firewall ssh database redis caddy users files envfiles` | `--only envfiles` | all `PASS`, exit 0; never a value |
-| `sudo bash …/provision-vm.sh [--steps …]` (`repo:deploy/scripts/provision-vm.sh`) | Idempotent provisioning; steps `packages node harden users postgres redis caddy keys database envfiles scripts caddyconf summary`, plus `ssh`, `egress` by name. Since FIX-W89-REDIS-KEY (2026-12-18) the step `packages` takes Redis's apt signing key from `https://packages.redis.io/keys/deb` through `apt-signing-key.sh`, only when its fingerprint is `7D18B3118601AE8E7164060C1DAFBC586C45B649`, else the run stops there naming both fingerprints | `--steps envfiles` on a provisioned VM | lists missing env variables; never rewrites an env file or key |
+| `sudo bash …/check-vm.sh [--only g1,g2] [--templates dir]` (`repo:deploy/scripts/check-vm.sh`) | Read-only `PASS`/`FAIL` per hardening item, groups `system services audit firewall ssh database redis caddy users files envfiles`; since FIX-W93-DEPLOY-KEYS (2026-12-24) the group `system` also checks, with `gpg`, that Redis's apt keyring holds only Redis's signing key and that no apt keyring holds the revoked one; since FIX-W94-KEYRINGS (2026-12-25) also that NodeSource's, PGDG's and Caddy's keyrings each hold only the key whose fingerprint the step `packages` pins for it, a `FAIL` naming the runbook's `apt-signing-key.sh` line for that vendor's key; since FIX-W95-KEYRING-NITS (2026-12-26) an ASCII-armored copy of the right key in any of the four keyrings is a `FAIL` too (the keyring must be dearmored, as `apt-signing-key.sh` writes it), naming the key found and the same line, and a vendor without a key address in `check-vm.sh` is a `FAIL`, not a stop | `--only envfiles` | all `PASS`, exit 0; never a value |
+| `sudo bash …/provision-vm.sh [--steps …]` (`repo:deploy/scripts/provision-vm.sh`) | Idempotent provisioning; steps `packages node harden users postgres redis caddy keys database envfiles scripts caddyconf summary`, plus `ssh`, `egress` by name. Since FIX-W89-REDIS-KEY (2026-12-18) the step `packages` takes Redis's apt signing key from `https://packages.redis.io/keys/deb` through `apt-signing-key.sh`, only when its fingerprint is `7D18B3118601AE8E7164060C1DAFBC586C45B649`, else the run stops there naming both fingerprints; since FIX-W93-DEPLOY-KEYS (2026-12-24) it takes NodeSource's, PGDG's and Caddy's keys the same way, each with the fingerprint written at its call (`repo:docs/mvp/deployment-single-vm.md`, the table of the four keys) | `--steps envfiles` on a provisioned VM | lists missing env variables; never rewrites an env file or key |
 
 ### Timers (all `velexis-*.timer`, root-owned services)
 
@@ -118,7 +126,7 @@ should happen.
 
 | Workflow | When | What to look at |
 |---|---|---|
-| CI (`repo:.github/workflows/ci.yml`) | every PR and push to `main` | Jobs Plan lint, Deploy files, systemd units smoke test, VM check test, Local development setup, Build and test, Integration tests, Integration tests on other hosts and ports, SDK on Node.js 22.12 |
+| CI (`repo:.github/workflows/ci.yml`) | every PR and push to `main`, and by hand (since X-077, 2026-12-28, the Google Cloud guide has it run by hand on the release tag before the Deploy) | Jobs Plan lint, Deploy files, systemd units smoke test, VM check test, Local development setup, Build and test, Integration tests, Integration tests on other hosts and ports, SDK on Node.js 22.12 |
 | E2E (`repo:.github/workflows/e2e.yml`) | nightly 02:23 UTC, on demand, label `e2e`, called by Deploy | Projects `portal`, `platform-admin`, `storefront`, `ota-admin`; `storefront-stripe`/`portal-stripe` with Stripe test secrets; artefact `e2e-<run id>-<attempt>` on failure |
 | Deploy (`repo:.github/workflows/deploy.yml`) | Actions > Deploy > Run workflow, `main` or `v*` only | build (no secrets) + e2e → deploy (environment `production`, approval) → smoke check |
 
@@ -139,6 +147,15 @@ Steps (deployment guide §3): create the VM and DNS; generate the deploy key; co
 set up backups and the log bucket; run [[check-vm]] until every line is `PASS`; back up `/etc/velexis` offline (it
 holds the [[kek|master key]]).
 
+On Google Cloud Compute Engine (since X-077, 2026-12-28) the owner follows `repo:deploy/gcp-deployment/index.html`,
+opened from disk, which carries these steps with the Google Cloud ones, every command from Cloud Shell: first in
+Rehearsal mode on a throwaway VM, then in Production mode on the production VM. Use the copy in the commit of the
+release tag you deploy, and run CI by hand on that tag before the Deploy (CI runs on pull requests, on pushes to `main`
+and by hand, not on every commit of the default branch); its test checks the page against that commit. Open: the
+rehearsal carries neither X-021's unit checks on the throwaway VM (`units-smoke.sh`) nor the VM checklist of
+`repo:docs/mvp/runbooks/node-upgrade.md` §5 that lead decision (25n) joins to the throwaway-VM steps, and the guide
+says so in the rehearsal (its gap G20, the owner's decision).
+
 ```note
 The first daily AIDE report after setup lists your own changes (env files, SSH second factor, backup files): this is
 expected after the one-time [[aide-re-baseline]]. Review them, then re-baseline by hand (deployment guide §12).
@@ -149,6 +166,12 @@ expected after the one-time [[aide-re-baseline]]. Review them, then re-baseline 
 ```diagram
 flow-first-deploy
 ```
+
+2026-12-27: the first Deploy runs on a `v*` tag of a tested commit of the default branch, which the owner creates in
+GitHub's web page (the owner's answer "Tag a v release now (Recommended)", X-023's note of that day): `main`
+(`9f2f3c81` of 2026-10-13) is behind the integration branch, and its `.nvmrc` says 22, which a Node.js 24 VM refuses.
+Since X-077 (2026-12-28) the Google Cloud guide gives that route: it asks for the tag and its 40-hex commit, and never
+offers a hand-run `velexis-deploy` of a local build.
 
 ### Deploy a release and verify it
 
@@ -201,6 +224,9 @@ seq-backup
    `MANIFEST.txt`.
 3. `date -u -d "@$(sudo cat /var/lib/velexis/backup-last-success)"` is today.
 4. A delete of a canary object with the VM's key must fail with `AccessDenied` (deployment guide §10 step 5).
+   Since X-077 (2026-12-28), open: on Backblaze B2, where the Google Cloud guide puts the bucket, a delete by name
+   needs only the key's `writeFiles` and hides the file, so the canary cannot get `AccessDenied` there and X-024's
+   acceptance 4 cannot pass as written; the guide has a B2 variant of the canary. Its gap G2, the owner's decision.
 
 ### Restore (drill or real)
 
@@ -348,6 +374,7 @@ flow-ci-pull-request
 | "Operation not permitted" to Stripe/Amadeus/SMTP/bucket | `journalctl -k -g VELEXIS-EGRESS-DENY --since -1h` | allow-list PR + `--steps egress`; emergency opening for an outage |
 | Backup alert | `journalctl -u velexis-backup -n 50` | fix credentials/space; `systemctl start velexis-backup` |
 | No admin SSH login works | backup key or TOTP scratch code; provider console | `repo:docs/mvp/runbooks/ssh-access.md` §4–§5 |
-| `apt-signing-key.sh: refused the key of https://packages.redis.io/keys/deb` or `could not download …` (provision-vm.sh's step `packages`, the `dev-setup` job, box B2) | a refusal names the expected and the found fingerprints, a failed download the address; either way the keyring was not changed | Stop and do not install Redis from that source (box B2 says the same); the expected fingerprint is the one Redis's APT page names. A failed download is a network question: on the VM packages.redis.io is on the outbound allow-list |
-| `apt-get update` refuses Redis's repository with `NO_PUBKEY 1DAFBC586C45B649` | the machine installed Redis from packages.redis.io before 2026-12-16 and holds the revoked key (`54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C`) | Redis's APT page says how to find and remove every file that holds the old key (the loop is quoted in `repo:docs/mvp/local-development.md` §1), then to proceed with the installation, which that runbook reads, for a development machine, as the install step of the `dev-setup` job (box B2 of the demo page). On a VM the step `packages` stops at its first `apt-get update`, before it writes the new key, and what such a VM must do beyond Redis's page is not settled yet (`repo:docs/mvp/deployment-single-vm.md`, Redis) |
+| `apt-signing-key.sh: refused the key of https://packages.redis.io/keys/deb` or `could not download …` (provision-vm.sh's step `packages`, the `dev-setup` job, box B2) | a refusal names the expected and the found fingerprints, a failed download the address; either way the keyring was not changed | Stop and do not install Redis from that source (box B2 says the same); the expected fingerprint is the one Redis's APT page names. A failed download is a network question: on the VM packages.redis.io is on the outbound allow-list. 2026-12-24: since FIX-W93-DEPLOY-KEYS the same refusal can name NodeSource's, PGDG's or Caddy's key address too (the step `packages`; PGDG's also in the `dev-setup` job and box B2): stop there, and compare the key with that vendor's own page before the fingerprint at its calls changes (`repo:docs/mvp/deployment-single-vm.md`, the table of the four keys). 2026-12-25: since FIX-W94-KEYRINGS the line that `check-vm.sh` names for NodeSource's, PGDG's or Caddy's keyring, run by hand, can print the same refusal for that vendor's key: stop there too, and compare the key with the vendor's own page before the fingerprint changes at its calls and in `check-vm.sh` |
+| `apt-get update` refuses Redis's repository with `NO_PUBKEY 1DAFBC586C45B649` | the machine installed Redis from packages.redis.io before 2026-12-16 and holds the revoked key (`54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C`) | Redis's APT page says how to find and remove every file that holds the old key (the loop is quoted in `repo:docs/mvp/local-development.md` §1), then to proceed with the installation, which that runbook reads, for a development machine, as the install step of the `dev-setup` job (box B2 of the demo page). On a VM the step `packages` stops at its first `apt-get update`, before it writes the new key, and what such a VM must do beyond Redis's page is not settled yet (`repo:docs/mvp/deployment-single-vm.md`, Redis). 2026-12-24: settled by the owner's "(i) One-off runbook line (Recommended)" and built in FIX-W93-DEPLOY-KEYS: before its next run of the step `packages` such a VM runs the runbook's one-off `apt-signing-key.sh` line once, as root (§ Redis 7.4); it worked when it prints that the keyring now holds the key and exits 0; then the step `packages`, then `check-vm.sh --only system` from a `deploy/` folder of FIX-W93-DEPLOY-KEYS or later, which names any other file that still holds the revoked key. 2026-12-25: the same case can arise for NodeSource's, PGDG's and Caddy's repositories, and since FIX-W94-KEYRINGS `check-vm.sh` names its way out: while such a keyring does not hold its vendor's key, the step `packages` stops at its first `apt-get update`, and `check-vm.sh --only system` reports `FAIL` naming the keys found, or the missing file, and the runbook's line for that vendor's key (§ Redis 7.4), which you run once, as root, from a `deploy/` folder that holds `apt-signing-key.sh`, then `check-vm.sh --only system`; no VM has shown it yet (the task's runs had no apt) |
+| `NodeSource's key /etc/apt/keyrings/nodesource.gpg is missing or empty` (`provision-vm.sh`'s step `node`, since FIX-W95-KEYRING-NITS, 2026-12-26) | whether `/var/lib/velexis/provision/steps/` records the step `packages` (each step that completes records it there); `check-vm.sh --only system` reports the same keyring | On a new VM run the step `packages` first. On a provisioned VM that lost the keyring the step `packages` stops at its first `apt-get update`, so run, once, as root, the line the message gives, the runbook's line for a vendor's key (§ Redis 7.4) with NodeSource's address and fingerprint, from a `deploy/` folder that holds `apt-signing-key.sh`, then `check-vm.sh --only system`; no VM has shown it yet (the task's runs had no apt) |
 | `dev-setup.sh` summary shows `FAILED` and ends `ERROR: a check failed (see FAILED above)` | the row names the role, or `password required FAILED` for Redis | another PostgreSQL on 5432, or a role password changed by hand: re-run the script (it resets the four role passwords); Redis with another password shows `other` and needs `REDIS_URL` in `.env.local` |

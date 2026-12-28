@@ -56,6 +56,7 @@
 // `priceAdjustmentOf`, the rule of another currency skipped for the next one, the facts of the carrier rules and no
 // other, the percentage of `price.total`, the floor at minus the smallest amount of the price, an adjustment of 0 that
 // names no rule, and the loads left as they are.
+// 2026-12-21: accepted with the owner's go for wave 91.
 import { Injectable } from "@nestjs/common";
 import { Clock } from "../../common/clock";
 import { Money, type MoneyValue } from "../../pricing/pricing.types";

@@ -44,6 +44,7 @@
 // accounts rather than a third tenant schema; the rules of each case, their conditions (the carriers TP and IB, the
 // origin BCN) and markers; the operations walked; and step 3's pending direction named here and in the comment above
 // the cases rather than as a test.
+// 2026-12-21: accepted with the owner's go for wave 91.
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { Global, Module, type DynamicModule } from "@nestjs/common";
 import { encryptValue, hashApiKey, sha256Hex, type KeyProvider } from "@velexis/crypto";

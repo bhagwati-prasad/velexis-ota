@@ -4,12 +4,14 @@
 # master-key rotation of provision-vm.sh's step keys (task X-040), the SSH second factor of its step ssh (X-037) and
 # its lockout guard, and check-vm.sh's check of AIDE's daily timer (lead decisions (13k) and (13j) of 2026-11-10), and
 # the guard's check of the SSH source address against SSH_ALLOW_FROM (lead decision (15d) of 2026-11-11), and the
-# envfiles group's refusal of values still at the templates' CHANGE_ME placeholders (KI-004).
+# envfiles group's refusal of values still at the templates' CHANGE_ME placeholders (KI-004), and check-vm.sh's check
+# of Redis's apt signing key (FIX-W93-DEPLOY-KEYS) and of NodeSource's, PGDG's and Caddy's (FIX-W94-KEYRINGS), with its
+# refusal of an ASCII-armored keyring and of a vendor without a key address (FIX-W95-KEYRING-NITS).
 #
 #   sudo bash deploy/scripts/test/check-vm.test.sh
 #
-# Needs root and Ubuntu 24.04 (provision-vm.sh refuses anything else), openssl, visudo and python3 (for one unix
-# socket). It needs no systemd, PostgreSQL, Redis or Caddy, and it never touches a service:
+# Needs root and Ubuntu 24.04 (provision-vm.sh refuses anything else), openssl, visudo, python3 (for one unix
+# socket) and gpg (package gnupg). It needs no systemd, PostgreSQL, Redis or Caddy, and it never touches a service:
 #   - provision-vm.sh runs only its steps users, keys, envfiles, ssh and egress, under a temporary VELEXIS_ROOT (the
 #     five zone users, the group velexis, a test deploy user and a test admin user are real, as in
 #     deploy/systemd/test/units-smoke.sh; /etc/ssh, /etc/pam.d/sshd, /etc/apt, /etc/systemd/system and
@@ -18,9 +20,11 @@
 #   - check-vm.sh runs with that VELEXIS_ROOT and fake system tools first on PATH (systemctl, ufw, nft, sshd, swapon,
 #     ss, sysctl, timedatectl, runuser, psql, redis-cli, caddy, node; getent and chronyc for velexis-egress). Each fake
 #     answers from a fixture file that the test edits, logs its command line, and records as a violation any call that
-#     could change something. The step ssh uses the fakes sshd and systemctl too; the fake systemctl records its reloads
-#     of ssh instead of refusing them, and the step egress's daemon-reload and enable of its two units; the fake nft
-#     keeps the table velexis-egress loads (nft -f) and lists it as nft 1.0.9 does.
+#     could change something. The fake gpg hands every call to the real gpg (on the test's real keyrings) but refuses
+#     any call that is not --show-keys with no keyring, and shows a stand-in file as the key it names (Redis's revoked
+#     key, of which no copy is at hand). The step ssh uses the fakes sshd and systemctl too; the fake systemctl records
+#     its reloads of ssh instead of refusing them, and the step egress's daemon-reload and enable of its two units; the
+#     fake nft keeps the table velexis-egress loads (nft -f) and lists it as nft 1.0.9 does.
 #   - A real nft checks the outbound allow-list in a private network namespace (unshare -n): CHECKVM_NFT=<command>,
 #     else /usr/sbin/nft (package nftables). It never touches the host's own rules. Without one that works here the
 #     test fails (lead decision (17a) of 2026-11-11, owner-approved): a FAIL line and the last line name the real-nft
@@ -40,7 +44,10 @@
 # after that re-baseline (lead decision (23b) of 2026-11-15) in [FIX-W54-SHARED 23b], and auditd's watches of AIDE's
 # own baseline (task X-045, lead decision (24c) of 2026-11-15) in [X-045 AC2], and the step caddy's reload of auditd's
 # rules (lead decision (25h) of 2026-11-16) in [FIX-W56-SHARED 25h], and the Node.js major (task X-047) in [X-047 AC3]
-# and [X-047 AC4], and the CHANGE_ME placeholders (KI-004) in [FIX-W67-KI004 AC2] and [FIX-W67-KI004 AC3].
+# and [X-047 AC4], and the CHANGE_ME placeholders (KI-004) in [FIX-W67-KI004 AC2] and [FIX-W67-KI004 AC3], and
+# Redis's apt signing key (FIX-W93-DEPLOY-KEYS) in [FIX-W93-DEPLOY-KEYS AC5], and NodeSource's, PGDG's and Caddy's
+# (FIX-W94-KEYRINGS) in [FIX-W94-KEYRINGS AC1] and [FIX-W94-KEYRINGS AC2], and the ASCII-armored keyrings and a vendor
+# without a key address (FIX-W95-KEYRING-NITS) in [FIX-W95-KEYRING-NITS AC1] and [FIX-W95-KEYRING-NITS AC2].
 #
 # What it proves:
 #   1. Two runs of provision-vm.sh --steps users,keys,envfiles: the second changes no key, env or secrets file
@@ -173,6 +180,29 @@
 #      the default back down (which apt does only for a pin above priority 999 and with --allow-downgrades), and
 #      check-vm.sh passes with the same NODE_MAJOR each time; it refuses a malformed NODE_MAJOR and a missing NodeSource
 #      key before it writes anything ([X-047 AC4]).
+#  11. Redis's apt signing key (FIX-W93-DEPLOY-KEYS, [FIX-W93-DEPLOY-KEYS AC5]): check-vm.sh (group system) reports PASS
+#      for /etc/apt/keyrings/redis.gpg holding Redis's key as provision-vm.sh's step packages writes it (the committed
+#      copy tools/ci/fixtures/redis-deb.asc, dearmored) and for no apt keyring holding the revoked key, with gpg writing
+#      no file; and FAIL, naming the fingerprints found and the runbook's one-off line, for that keyring holding another
+#      key, Redis's and another, a key one digit away from Redis's (first or last digit), the revoked key, no key (an
+#      empty file) or missing; and FAIL, naming the file, for the revoked key in /etc/apt/keyrings/redis.gpg,
+#      /etc/apt/trusted.gpg.d/, /usr/share/keyrings/ or /etc/apt/trusted.gpg (the places Redis's APT page searches),
+#      while the keyring item still passes when only another file holds it.
+#  12. NodeSource's, PGDG's and Caddy's apt signing keys (FIX-W94-KEYRINGS, [FIX-W94-KEYRINGS AC1] and AC2): the
+#      fingerprints of provision-vm.sh's four calls of apt-signing-key.sh (read from its step packages) are those of
+#      the committed keys; check-vm.sh (group system) reports PASS for /etc/apt/keyrings/nodesource.gpg, pgdg.gpg and
+#      caddy.gpg each holding its vendor's key as the step packages writes it (tools/ci/fixtures, dearmored, subkeys
+#      and all) with the fingerprint of its call; and FAIL, naming the vendor's line of apt-signing-key.sh and the
+#      fingerprints found (for a missing keyring, that the file is missing), for each keyring holding another vendor's
+#      key, its own and another, a key one digit away from its own (first or last digit), no key (an empty file) or
+#      missing.
+#  13. ASCII-armored keyrings and a vendor without a key address (FIX-W95-KEYRING-NITS, [FIX-W95-KEYRING-NITS AC1] and
+#      AC2): check-vm.sh (group system) reports FAIL, naming the key found and the line that writes the keyring
+#      dearmored (Redis's one-off line, the vendor's line of apt-signing-key.sh), for Redis's, NodeSource's, PGDG's and
+#      Caddy's keyring each holding its own committed key as the ASCII-armored file of tools/ci/fixtures (dearmored,
+#      the same keys pass: items 11 and 12); and, run as a copy that lacks one vendor's address in VENDOR_KEY_URLS
+#      (check-vm.sh itself unchanged), FAIL for that vendor's item, naming the missing address, while the other
+#      vendors' items, the rest of the group and the total line follow.
 # =====================================================================================================
 set -euo pipefail
 umask 022
@@ -192,9 +222,13 @@ indent() { sed 's/^/     /' "$@"; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
 [ ! -e /etc/velexis ] || die "/etc/velexis exists: this looks like a provisioned Velexis VM; run the test on a CI runner or a development machine"
-for tool in openssl visudo python3 useradd userdel groupdel gpasswd getent sha256sum dpkg; do
+for tool in openssl visudo python3 useradd userdel groupdel gpasswd getent sha256sum dpkg gpg; do
   command -v "$tool" >/dev/null || die "$tool is missing"
 done
+# The real gpg, behind the fake one of check-vm.sh's runs, and the committed public keys (FIX-W93-DEPLOY-KEYS).
+CHECKVM_REAL_GPG="$(command -v gpg)"
+export CHECKVM_REAL_GPG
+KEY_FIXTURES="$(cd "$HERE/../../../tools/ci/fixtures" && pwd)"
 # provision-vm.sh's NODE_MAJOR default (task X-047): the major of the healthy VM below. Both scripts read NODE_MAJOR from
 # the environment, so it is set only where a case says so.
 # shellcheck disable=SC2016 # provision-vm.sh's own line, not expanded
@@ -702,6 +736,40 @@ fake chronyc <<'EOF'
 [ "$*" = "-n -c sources" ] || refuse "$@"
 cat "$F/chronyc-sources"
 EOF
+# check-vm.sh may only show keys (FIX-W93-DEPLOY-KEYS): --show-keys with no keyring, which imports and writes nothing.
+# A stand-in file (standin_key) shows as one primary key with the fingerprint its first line names: Redis's revoked key,
+# of which no copy is at hand (its address answers 403, and nothing here downloads), and keys that differ from a
+# vendor's key in one digit, which no real key does. The real gpg reads every other file.
+fake gpg <<'EOF'
+case " $* " in *" --show-keys "*) ;; *) refuse "$@" ;; esac
+case " $* " in *" --no-keyring "*) ;; *) refuse "$@" ;; esac
+file="${!#}"
+first="$(head -n 1 "$file" 2>/dev/null)"
+case "$first" in
+  "check-vm.test.sh: a stand-in for the key "*)
+    fpr="${first##* }"
+    printf 'pub:-:::%s::::::::scSC:\nfpr:::::::::%s:\n' "${fpr: -16}" "$fpr"
+    exit 0 ;;
+esac
+exec "$CHECKVM_REAL_GPG" "$@"
+EOF
+standin_key() { printf 'check-vm.test.sh: a stand-in for the key %s\n' "$2" >"$1"; } # file fingerprint
+# The keyrings of a healthy VM as the step packages writes them (dearmored): Redis's, PGDG's, NodeSource's and Caddy's.
+install -d -m 0700 "$PREFIX/gnupg"
+install -d -m 0755 "$PREFIX/keyrings.healthy"
+for k in redis-deb:redis pgdg-ACCC4CF8:pgdg nodesource-repo:nodesource caddy-stable:caddy; do
+  GNUPGHOME="$PREFIX/gnupg" "$CHECKVM_REAL_GPG" --batch --quiet --yes --dearmor -o "$PREFIX/keyrings.healthy/${k#*:}.gpg" \
+    "$KEY_FIXTURES/${k%%:*}.asc"
+done
+apt_keyrings_healthy() { # the four vendors' keyrings in place, and no stand-in of the revoked key anywhere
+  local k
+  install -d -m 0755 "$ROOT/etc/apt/keyrings" "$ROOT/etc/apt/trusted.gpg.d" "$ROOT/usr/share/keyrings"
+  for k in redis pgdg nodesource caddy; do
+    cmp -s "$PREFIX/keyrings.healthy/$k.gpg" "$ROOT/etc/apt/keyrings/$k.gpg" ||
+      install -m 0644 "$PREFIX/keyrings.healthy/$k.gpg" "$ROOT/etc/apt/keyrings/$k.gpg"
+  done
+  rm -f "$ROOT/etc/apt/trusted.gpg" "$ROOT/etc/apt/trusted.gpg.d/redis.gpg" "$ROOT/usr/share/keyrings/redis-archive-keyring.gpg"
+}
 
 # The effective sshd settings of one user's login (X-037), as sshd -T -C user=<u> prints them for 01-velexis-mfa.conf.
 ALL_PUBKEY_ALGS="ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256"
@@ -805,6 +873,7 @@ EOF
     || install -D -m 0644 "$PREFIX/velexis-nodejs" "$ROOT/etc/apt/preferences.d/velexis-nodejs"
   [ ! -f "$PREFIX/nodesource.list" ] || cmp -s "$PREFIX/nodesource.list" "$ROOT/etc/apt/sources.list.d/nodesource.list" \
     || install -m 0644 "$PREFIX/nodesource.list" "$ROOT/etc/apt/sources.list.d/nodesource.list"
+  apt_keyrings_healthy # FIX-W93-DEPLOY-KEYS
   # The table the step egress loaded (X-041), once it has run below.
   rm -rf "$FAKE/nft"
   [ ! -d "$FAKE/nft.healthy" ] || cp -a "$FAKE/nft.healthy" "$FAKE/nft"
@@ -981,6 +1050,11 @@ PASS velexis-healthcheck.timer is active and enabled
 PASS /usr/local/sbin/velexis-healthcheck is root:root 755
 PASS the AIDE database exists
 PASS dailyaidecheck.timer is active and enabled (AIDE's daily check)
+PASS Redis's apt keyring holds only Redis's signing key 7D18B3118601AE8E7164060C1DAFBC586C45B649 (/etc/apt/keyrings/redis.gpg)
+PASS no apt keyring holds Redis's revoked key 54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C
+PASS NodeSource's apt keyring holds only NodeSource's signing key 6F71F525282841EEDAF851B42F59B5F99B1BE0B4 (/etc/apt/keyrings/nodesource.gpg)
+PASS PGDG's apt keyring holds only PGDG's signing key B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 (/etc/apt/keyrings/pgdg.gpg)
+PASS Caddy's apt keyring holds only Caddy's signing key 65760C51EDEA2017CEA2CA15155B6D79CA56EA34 (/etc/apt/keyrings/caddy.gpg)
 PASS AIDE's 90_velexis details added entries and relaxes apt's lists (report_level=added_removed_entries; /var/lib/apt/lists/[^/]+$ f VarFile)
 PASS AIDE's database was re-baselined once after the first full provisioning (2026-01-02T03:04:05Z
 PASS AIDE's database is the one its last recorded re-baseline installed (/var/lib/aide/aide.db has the SHA-256 of the record's last 'rebaselined' line,
@@ -3214,10 +3288,16 @@ for move in "$NODE_OTHER up" "$PROVISION_NODE_MAJOR down"; do
   fi
 done
 healthy
-# A malformed NODE_MAJOR, and a VM without NodeSource's key (the step packages not run): refused before anything.
+# A malformed NODE_MAJOR, and a VM without NodeSource's key (the step packages not run, or the keyring lost later):
+# refused before anything. The refusal names the step packages and NodeSource's line for a vendor's key, with the
+# address and the fingerprint of the step packages' call (read from provision-vm.sh).
+# shellcheck disable=SC2016 # provision-vm.sh's own text, not expanded
+NODESOURCE_CALL="$(sed -n '/^step_packages() {/,/^}/p' "$PROVISION" |
+  sed -n 's#^  bash "\$DEPLOY_DIR/scripts/apt-signing-key\.sh" \(https://[^ ]* [0-9A-F]\{40\} /etc/apt/keyrings/nodesource\.gpg\)$#\1#p')"
+[ -n "$NODESOURCE_CALL" ] || die "the step packages' call of apt-signing-key.sh for NodeSource's key was not found in provision-vm.sh"
 for refusal in "v$NODE_OTHER:NODE_MAJOR must be the number of a Node.js major version (found: v$NODE_OTHER)" \
   "$NODE_OTHER.1:NODE_MAJOR must be the number of a Node.js major version (found: $NODE_OTHER.1)" \
-  "nokey:NodeSource's key /etc/apt/keyrings/nodesource.gpg is missing: run the step packages first"; do
+  "nokey:NodeSource's key /etc/apt/keyrings/nodesource.gpg is missing or empty: on a new VM run the step packages first; on a provisioned VM the line of deployment-single-vm.md § Redis 7.4 for a vendor's key writes it: sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key.sh $NODESOURCE_CALL"; do
   name="${refusal%%:*}"
   node_step_new_vm "$SNR/$name" "$name"
   major="$name"
@@ -3240,6 +3320,230 @@ else
   grep -n 'nodesource\|velexis-nodejs' "$PROVISION" | indent
   fail "provision-vm.sh writes NodeSource's line in the steps packages and node only, and pins nodejs in the step node only [X-047 AC4]"
 fi
+
+# ---- 11. Redis's apt signing key (FIX-W93-DEPLOY-KEYS) --------------------------------------------------------------
+step "Redis's apt signing key: the keyring of redis.list holds only Redis's key, and no keyring the revoked one (FIX-W93-DEPLOY-KEYS)"
+# check-vm.sh (group system) reads each keyring with gpg --show-keys: the real gpg, behind the fake one, which refuses
+# any other call. The keyrings here are real keys, dearmored (the committed public keys of tools/ci/fixtures), but for
+# the revoked key: a stand-in file that the fake gpg shows as that key.
+healthy
+REDIS_FPR=7D18B3118601AE8E7164060C1DAFBC586C45B649
+REVOKED_FPR=54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C
+real_fingerprints() { # key file -> the fingerprints of its primary keys, as the real gpg prints them
+  "$CHECKVM_REAL_GPG" --batch --quiet --no-options --no-keyring --trust-model always --show-keys --with-colons -- "$1" |
+    awk -F: '$1 == "pub" { open = 1; next } open && $1 == "fpr" { print $10; open = 0 }' | paste -sd' ' -
+}
+OTHER_FPR="$(real_fingerprints "$KEY_FIXTURES/not-redis.asc")"
+dearmor_to() { # armored key files... keyring -> the keyring holding them, dearmored
+  local out="${!#}"
+  cat "${@:1:$#-1}" | GNUPGHOME="$PREFIX/gnupg" "$CHECKVM_REAL_GPG" --batch --quiet --yes --dearmor -o "$out"
+}
+REDIS_KEYRING_FIXTURE="$ROOT/etc/apt/keyrings/redis.gpg"
+KEY_ITEM="Redis's apt keyring holds only Redis's signing key $REDIS_FPR \\(/etc/apt/keyrings/redis\\.gpg\\)"
+ONE_OFF="the one-off line of deployment-single-vm\\.md § Redis 7\\.4: sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key\\.sh https://packages\\.redis\\.io/keys/deb $REDIS_FPR /etc/apt/keyrings/redis\\.gpg\\)\$"
+REVOKED_ITEM="an apt keyring holds Redis's revoked key $REVOKED_FPR:"
+TAG="FIX-W93-DEPLOY-KEYS AC5"
+if [ "$(real_fingerprints "$REDIS_KEYRING_FIXTURE")" = "$REDIS_FPR" ] && [ -n "$OTHER_FPR" ] && [ "$OTHER_FPR" != "$REDIS_FPR" ]; then
+  pass "the healthy fixture's Redis keyring is Redis's committed key, dearmored, and the other key is another [$TAG]"
+else
+  fail "the healthy fixture's Redis keyring is Redis's committed key, dearmored (found: $(real_fingerprints "$REDIS_KEYRING_FIXTURE")) [$TAG]"
+fi
+# a. A healthy VM: both items pass, gpg makes no file (an absent GNUPGHOME stays absent, nothing appears in HOME), and
+# the fake gpg saw only calls it allows.
+out="$OUT/redis-key-healthy.out"
+install -d -m 0700 "$PREFIX/gpg-home"
+if GNUPGHOME="$PREFIX/gnupg-absent" HOME="$PREFIX/gpg-home" run_check "$out" --only system; then rc=0; else rc=$?; fi
+if [ "$rc" = 0 ] &&
+  grep -qx "PASS Redis's apt keyring holds only Redis's signing key $REDIS_FPR (/etc/apt/keyrings/redis.gpg)" "$out" &&
+  grep -qx "PASS no apt keyring holds Redis's revoked key $REVOKED_FPR" "$out" &&
+  [ ! -e "$PREFIX/gnupg-absent" ] && [ -z "$(ls -A "$PREFIX/gpg-home")" ] &&
+  grep -q '^gpg .*--show-keys.* -- .*/etc/apt/keyrings/redis\.gpg$' "$FAKE/calls.log" && [ ! -e "$FAKE/violations" ]; then
+  pass "check-vm.sh --only system passes Redis's keyring and finds no revoked key, and gpg writes no file (its home stays absent) [$TAG]"
+else
+  indent "$out"
+  fail "check-vm.sh --only system passes Redis's keyring and finds no revoked key, and gpg writes no file (exit $rc) [$TAG]"
+fi
+# b. Redis's keyring broken: each gives its FAIL line, with the fingerprints found and the runbook's one-off line.
+dearmor_to "$KEY_FIXTURES/not-redis.asc" "$REDIS_KEYRING_FIXTURE"
+broken "Redis's keyring holding another key" system "$KEY_ITEM \\(found: $OTHER_FPR; $ONE_OFF" "$TAG"
+healthy
+dearmor_to "$KEY_FIXTURES/redis-deb.asc" "$KEY_FIXTURES/not-redis.asc" "$REDIS_KEYRING_FIXTURE"
+broken "Redis's keyring holding Redis's key and another" system "$KEY_ITEM \\(found: $REDIS_FPR $OTHER_FPR; $ONE_OFF" "$TAG"
+healthy
+: >"$REDIS_KEYRING_FIXTURE"
+broken "an empty Redis keyring (the old download line after the 403)" system "$KEY_ITEM \\(found: no key; $ONE_OFF" "$TAG"
+healthy
+mv "$REDIS_KEYRING_FIXTURE" "$PREFIX/redis.gpg.away"
+broken "no Redis keyring" system "$KEY_ITEM: the file is missing \\($ONE_OFF" "$TAG"
+healthy
+# A key that differs from Redis's in its first or its last digit (a stand-in): a check of a key id or of a prefix of
+# the fingerprint would pass one of them.
+for near in "0${REDIS_FPR:1}" "${REDIS_FPR:0:39}8"; do
+  standin_key "$REDIS_KEYRING_FIXTURE" "$near"
+  broken "Redis's keyring holding a key one digit away from Redis's ($near)" system "$KEY_ITEM \\(found: $near; $ONE_OFF" "$TAG"
+  healthy
+done
+# c. The revoked key in Redis's keyring (a VM set up from packages.redis.io before 2026-12-16): both items fail.
+standin_key "$REDIS_KEYRING_FIXTURE" "$REVOKED_FPR"
+broken "the revoked key in Redis's keyring" system "$KEY_ITEM \\(found: $REVOKED_FPR; $ONE_OFF" "$TAG"
+broken "the revoked key in Redis's keyring, named by the revoked-key item" system "$REVOKED_ITEM /etc/apt/keyrings/redis\\.gpg \\(" "$TAG"
+healthy
+# d. The revoked key in another file of the places Redis's APT page searches: only the revoked-key item fails, naming
+# that file and no other.
+for place in /etc/apt/trusted.gpg.d/redis.gpg /usr/share/keyrings/redis-archive-keyring.gpg /etc/apt/trusted.gpg; do
+  standin_key "$ROOT$place" "$REVOKED_FPR"
+  out="$OUT/redis-revoked-$(basename "$place").out"
+  if run_check "$out" --only system; then rc=0; else rc=$?; fi
+  if [ "$rc" = 1 ] &&
+    grep -qx "PASS Redis's apt keyring holds only Redis's signing key $REDIS_FPR (/etc/apt/keyrings/redis.gpg)" "$out" &&
+    grep -qF "FAIL $REVOKED_ITEM $place (Redis's APT page: " "$out"; then
+    pass "the revoked key in $place: check-vm.sh names that file, and Redis's keyring still passes [$TAG]"
+  else
+    indent "$out"
+    fail "the revoked key in $place: check-vm.sh names that file, and Redis's keyring still passes (exit $rc) [$TAG]"
+  fi
+  healthy
+done
+
+# ---- 12. NodeSource's, PGDG's and Caddy's apt signing keys (FIX-W94-KEYRINGS) ----------------------------------------
+step "NodeSource's, PGDG's and Caddy's apt keyrings each hold only the key that provision-vm.sh's step packages pins (FIX-W94-KEYRINGS)"
+# check-vm.sh compares each keyring with its own copy of the fingerprint of its call (VENDOR_KEYS) and names its own
+# copy of the call's key address (VENDOR_KEY_URLS). This section reads both from provision-vm.sh's step packages and
+# checks check-vm.sh's PASS lines (b) and FAIL lines (c) against them. The keyrings are the committed public keys of
+# tools/ci/fixtures, dearmored, as in section 11; keys one digit away are stand-ins.
+healthy
+TAG="FIX-W94-KEYRINGS AC1"
+# One "<keyring name> <fingerprint> <key address>" line per call of the step packages, in its order.
+# shellcheck disable=SC2016 # provision-vm.sh's own text, not expanded
+PINS="$(sed -n '/^step_packages() {/,/^}/p' "$PROVISION" |
+  sed -n 's#^  bash "\$DEPLOY_DIR/scripts/apt-signing-key\.sh" \(https://[^ ]*\) \([0-9A-F]\{40\}\) /etc/apt/keyrings/\([a-z]*\)\.gpg$#\3 \2 \1#p')"
+pin_of() { awk -v k="$1" '$1 == k { print $2 }' <<<"$PINS"; } # keyring name -> the fingerprint of its call
+url_of() { awk -v k="$1" '$1 == k { print $3 }' <<<"$PINS"; } # keyring name -> the key address of its call
+other_digit() { if [ "$1" = 0 ]; then echo 1; else echo 0; fi; } # a hex digit -> another one
+VENDOR_KEYRINGS="nodesource:NodeSource:nodesource-repo pgdg:PGDG:pgdg-ACCC4CF8 caddy:Caddy:caddy-stable" # keyring:vendor:fixture
+# a. The pins: four calls (NodeSource, PGDG, Redis, Caddy), and each healthy keyring, like its committed key, has the
+# fingerprint of its call; Redis's is section 11's.
+ok=1
+[ "$(awk '{ print $1 }' <<<"$PINS" | paste -sd' ' -)" = "nodesource pgdg redis caddy" ] && [ "$(pin_of redis)" = "$REDIS_FPR" ] || ok=0
+for v in $VENDOR_KEYRINGS; do
+  k="${v%%:*}"
+  fixture="${v##*:}"
+  { [ -n "$(pin_of "$k")" ] && [ "$(real_fingerprints "$ROOT/etc/apt/keyrings/$k.gpg")" = "$(pin_of "$k")" ] &&
+    [ "$(real_fingerprints "$KEY_FIXTURES/$fixture.asc")" = "$(pin_of "$k")" ]; } || ok=0
+done
+if [ "$ok" = 1 ]; then
+  pass "provision-vm.sh's step packages pins four keys, and the healthy keyrings of NodeSource, PGDG and Caddy are their committed keys with the fingerprints of their calls, dearmored [FIX-W94-KEYRINGS AC2]"
+else
+  printf '%s\n' "$PINS" | indent
+  fail "provision-vm.sh's step packages pins four keys, and the healthy keyrings of NodeSource, PGDG and Caddy are their committed keys with the fingerprints of their calls [FIX-W94-KEYRINGS AC2]"
+fi
+# b. A healthy VM: the three items pass with those fingerprints (subkeys not counted), gpg makes no file, and the fake
+# gpg saw only calls it allows.
+out="$OUT/vendor-keys-healthy.out"
+if GNUPGHOME="$PREFIX/gnupg-absent" HOME="$PREFIX/gpg-home" run_check "$out" --only system; then rc=0; else rc=$?; fi
+ok=1
+for v in $VENDOR_KEYRINGS; do
+  k="${v%%:*}"
+  name="${v#*:}"
+  name="${name%%:*}"
+  grep -qxF "PASS $name's apt keyring holds only $name's signing key $(pin_of "$k") (/etc/apt/keyrings/$k.gpg)" "$out" || ok=0
+done
+if [ "$rc" = 0 ] && [ "$ok" = 1 ] && [ ! -e "$PREFIX/gnupg-absent" ] && [ -z "$(ls -A "$PREFIX/gpg-home")" ] &&
+  [ ! -e "$FAKE/violations" ]; then
+  pass "check-vm.sh --only system passes NodeSource's, PGDG's and Caddy's keyrings with the fingerprints of provision-vm.sh's calls, subkeys and all, and gpg writes no file [$TAG]"
+else
+  indent "$out"
+  fail "check-vm.sh --only system passes NodeSource's, PGDG's and Caddy's keyrings with the fingerprints of provision-vm.sh's calls (exit $rc) [$TAG]"
+fi
+# c. Each keyring broken: its FAIL line names the fingerprints found (or the missing file) and the line that writes
+# the key as the step packages does (the step stops at its first apt-get update while the keyring does not hold its
+# vendor's key).
+prev=caddy-stable # the key of the vendor before, in each keyring: Caddy's in NodeSource's, NodeSource's in PGDG's, PGDG's in Caddy's
+for v in $VENDOR_KEYRINGS; do
+  k="${v%%:*}"
+  name="${v#*:}"
+  name="${name%%:*}"
+  fixture="${v##*:}"
+  fpr="$(pin_of "$k")"
+  keyring="$ROOT/etc/apt/keyrings/$k.gpg"
+  item="$name's apt keyring holds only $name's signing key $fpr \\(/etc/apt/keyrings/$k\\.gpg\\)"
+  line="the line of deployment-single-vm\\.md § Redis 7\\.4 for a vendor's key: sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key\\.sh $(url_of "$k" | sed 's/[.]/\\./g') $fpr /etc/apt/keyrings/$k\\.gpg\\)\$"
+  dearmor_to "$KEY_FIXTURES/$prev.asc" "$keyring"
+  broken "$name's keyring holding another vendor's key ($prev)" system "$item \\(found: $(real_fingerprints "$KEY_FIXTURES/$prev.asc"); $line" "$TAG"
+  healthy
+  dearmor_to "$KEY_FIXTURES/$fixture.asc" "$KEY_FIXTURES/not-redis.asc" "$keyring"
+  broken "$name's keyring holding its key and another" system "$item \\(found: $fpr $OTHER_FPR; $line" "$TAG"
+  healthy
+  : >"$keyring"
+  broken "an empty $name keyring" system "$item \\(found: no key; $line" "$TAG"
+  healthy
+  mv "$keyring" "$PREFIX/$k.gpg.away"
+  broken "no $name keyring" system "$item: the file is missing \\($line" "$TAG"
+  healthy
+  # A key that differs from the pinned one in its first or its last digit (a stand-in): a check of a key id or of a
+  # prefix of the fingerprint would pass one of them.
+  for near in "$(other_digit "${fpr:0:1}")${fpr:1}" "${fpr:0:39}$(other_digit "${fpr:39:1}")"; do
+    standin_key "$keyring" "$near"
+    broken "$name's keyring holding a key one digit away from $name's ($near)" system "$item \\(found: $near; $line" "$TAG"
+    healthy
+  done
+  prev="$fixture"
+done
+
+# ---- 13. ASCII-armored keyrings and a vendor without a key address (FIX-W95-KEYRING-NITS) ---------------------------
+step "an ASCII-armored keyring fails, and a vendor without a key address fails without stopping check-vm.sh (FIX-W95-KEYRING-NITS)"
+# apt-signing-key.sh writes each keyring dearmored (gpg --dearmor, then install). gpg shows an ASCII-armored copy of the
+# right key as that key, so only the armor tells the two apart: check-vm.sh reports FAIL for it, naming the key found
+# and the line that writes the keyring dearmored. The dearmored keyrings of the healthy VM pass (sections 2, 11 and 12).
+healthy
+TAG="FIX-W95-KEYRING-NITS AC1"
+# a. Redis's keyring, then each vendor's, holding its own committed key as the armored file of tools/ci/fixtures.
+install -m 0644 "$KEY_FIXTURES/redis-deb.asc" "$REDIS_KEYRING_FIXTURE"
+broken "Redis's own key ASCII-armored in its keyring" system "$KEY_ITEM \\(found: $REDIS_FPR, ASCII-armored, not dearmored as apt-signing-key\\.sh writes it; $ONE_OFF" "$TAG"
+healthy
+for v in $VENDOR_KEYRINGS; do
+  k="${v%%:*}"
+  name="${v#*:}"
+  name="${name%%:*}"
+  fixture="${v##*:}"
+  fpr="$(pin_of "$k")"
+  item="$name's apt keyring holds only $name's signing key $fpr \\(/etc/apt/keyrings/$k\\.gpg\\)"
+  line="the line of deployment-single-vm\\.md § Redis 7\\.4 for a vendor's key: sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key\\.sh $(url_of "$k" | sed 's/[.]/\\./g') $fpr /etc/apt/keyrings/$k\\.gpg\\)\$"
+  install -m 0644 "$KEY_FIXTURES/$fixture.asc" "$ROOT/etc/apt/keyrings/$k.gpg"
+  broken "$name's own key ASCII-armored in its keyring" system "$item \\(found: $fpr, ASCII-armored, not dearmored as apt-signing-key\\.sh writes it; $line" "$TAG"
+  healthy
+done
+# b. A vendor of VENDOR_KEYS without its address in VENDOR_KEY_URLS (a later change that adds a vendor and forgets its
+# address): check-vm.sh runs as a copy that lacks one vendor's address line, the script itself unchanged. That item
+# fails, naming the missing address, and check-vm.sh goes on under its set -u: the other vendors' items, the rest of
+# the group and the total line follow, with no other FAIL.
+TAG="FIX-W95-KEYRING-NITS AC2"
+install -d -m 0755 "$PREFIX/no-address"
+for v in $VENDOR_KEYRINGS; do
+  k="${v%%:*}"
+  name="${v#*:}"
+  name="${name%%:*}"
+  copy="$PREFIX/no-address/check-vm-$k.sh"
+  sed "/^  \\[$name\\]=https:\\/\\//d" "$CHECK" >"$copy"
+  out="$OUT/no-address-$k.out"
+  if CHECK="$copy" run_check "$out" --only system; then rc=0; else rc=$?; fi
+  ok=1
+  [ "$(diff "$CHECK" "$copy" | grep -c '^[<>] ')" = 1 ] || ok=0 # the copy lacks exactly that one line
+  grep -qxF "FAIL $name's apt keyring holds only $name's signing key $(pin_of "$k") (/etc/apt/keyrings/$k.gpg): check-vm.sh holds no key address for $name (VENDOR_KEY_URLS[$name], the address of $name's apt-signing-key.sh call in provision-vm.sh's step packages)" "$out" || ok=0
+  for w in $VENDOR_KEYRINGS; do
+    [ "${w%%:*}" != "$k" ] || continue
+    other="${w#*:}"
+    other="${other%%:*}"
+    grep -qxF "PASS $other's apt keyring holds only $other's signing key $(pin_of "${w%%:*}") (/etc/apt/keyrings/${w%%:*}.gpg)" "$out" || ok=0
+  done
+  if [ "$rc" = 1 ] && [ "$ok" = 1 ] && grep -qx 'PASS the AIDE database exists' "$out" &&
+    [ "$(grep -c '^FAIL ' "$out")" = 1 ] && grep -qE '^check-vm: [0-9]+ PASS, 1 FAIL$' "$out"; then
+    pass "a copy of check-vm.sh without $name's key address: $name's item fails naming VENDOR_KEY_URLS[$name], and the other vendors' items, the group and the total follow [$TAG]"
+  else
+    indent "$out"
+    fail "a copy of check-vm.sh without $name's key address: $name's item fails naming the missing address, and check-vm.sh goes on (exit $rc) [$TAG]"
+  fi
+done
 
 # ---- 7. no secret in any output ------------------------------------------------------------------------------
 step "no generated secret, key or env value in any output, command line or log"

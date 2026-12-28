@@ -2,7 +2,7 @@
   "id": "release-states",
   "type": "state",
   "title": "Release of @velexis/ota-sdk 1.0.0",
-  "caption": "README §9, ota/sdk/release/CHANGES.md. Today (2026-11-20) the package is prepared (version 1.0.0, CHANGELOG \"1.0.0 (unreleased)\") but private: true and licence UNLICENSED, and the publish workflow is a draft that never runs. Target: tag and publish by about 18 December 2026, 31 December at the latest.",
+  "caption": "README §9, ota/sdk/release/CHANGES.md. Today (2026-11-20) the package is prepared (version 1.0.0, CHANGELOG \"1.0.0 (unreleased)\") but private: true and licence UNLICENSED, and the publish workflow is a draft that never runs. Target: tag and publish by about 18 December 2026, 31 December at the latest. 2026-12-27: by the owner's answer \"Let it slip to 2027\" (header \"SDK publish\"), 1.0.0 is not published before January 2027. The target of about 4 December for the merge into `main` passed with the integration branch not on `main`; the merge waits for the owner's deep review (H-15) and `main`'s protection (H-20). Before 1.0.0 a later wave adds a staging path (`npm stage publish`) to the draft, whose changed lines the owner approves too; SDK-015's dates move into 2027, with no new date set.",
   "states": [
     {
       "id": "workspace",
@@ -39,7 +39,7 @@
       "id": "published",
       "label": "published with provenance + GitHub release",
       "kind": "normal",
-      "detail": "1.0.0 only with `credential: npm-token` (environment `npm`'s `NPM_TOKEN`); the release names the tarball integrity and the IIFE's SRI hash."
+      "detail": "1.0.0 only with `credential: npm-token` (environment `npm`'s `NPM_TOKEN`); the release names the tarball integrity and the IIFE's SRI hash. 2026-12-27: by the owner's answer \"Let it slip to 2027\", 1.0.0 is not published before January 2027, and a later wave first adds a staging path: the owner runs the workflow and approves the staged 1.0.0 on npmjs.com with two-factor authentication. Whether npm can stage a package that does not exist yet was never tried, and whether this token still applies for 1.0.0 is re-read before that wave (Proposed (lead))."
     },
     {
       "id": "trusted",

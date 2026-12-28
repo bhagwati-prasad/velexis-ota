@@ -3,8 +3,11 @@
 // apply to a tenant in one environment from the platform cache (`PlatformCache.velexisSupplyRules`,
 // `supply:rules:<tenantId>:<env>`, 60 s; the platform's `supply_rule` event deletes the entries of every tenant) and
 // turns each into a `SupplyRule` with the parser of OBE-189. It applies none: OBE-190 to OBE-193 bind the rules to the
-// engine's hooks, so nothing calls this reader yet. A refused rule is skipped and logged by its id and the parser's
-// reason, never with its content; the others are still answered.
+// engine's hooks, so nothing calls this reader yet (2026-12-24, FIX-W93-STALE-CODE: they have bound them, and `rules`
+// is read by the supplier selection, the carrier rules, the price rules and the search settings, supplier-selection.ts,
+// carrier-rules.ts, price-rules.ts and search-settings.ts; `currentSupplyIdOf` still has no production caller,
+// below). A refused rule is skipped and logged by its id and the parser's reason, never with its content; the others
+// are still answered.
 //
 // A rule keeps its sources as `supply_sources` rows (PBE-089; the lead's ruling S14), so the reader writes each source
 // back as its current supply id, as the rule model stores it: `conditions.supplyIds` for the `condition` sources and

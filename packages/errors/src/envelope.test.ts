@@ -18,6 +18,11 @@ import {
 // Tests of task X-009: toErrorEnvelope. Envelopes are validated with Ajv against the `ErrorResponse` and `Error`
 // schemas of the OTA document itself (parsed here with `yaml`), the way the backends' response checks validate
 // them (ADR-0006: Ajv 2020 and ajv-formats).
+// 2026-12-22 (OBE-188): `SupplierIssue.provider` is an open string and `providerCode` an optional text member, so the
+// validator's case of a `provider` outside the old closed list (`sabre`) changes by design: a new value of an opened
+// enumeration is valid (ADR-0030 Annex A rule 4.1). The validator keeps its strength with issues that break the schema
+// in other ways (no `provider`, a `provider` or a `providerCode` that is no string), and the case marked [OBE-188]
+// covers both members.
 
 const REPO_ROOT = join(__dirname, "..", "..", "..");
 const OTA_DOCUMENT = join(REPO_ROOT, "ota/backend/openapi/velexis-ota-booking-api.openapi.yaml");
@@ -151,7 +156,16 @@ describe("toErrorEnvelope", () => {
     expect(validateResponse({ error: { ...body, code: "not_found" } })).toBe(false);
     expect(validateResponse({ error: { ...body, requestId: undefined } })).toBe(false);
     expect(validateResponse({ error: { ...body, fieldErrors: [{ code: "format" }] } })).toBe(false);
-    expect(validateResponse({ error: { ...body, supplier: { provider: "sabre" } } })).toBe(false);
+    // OBE-188: any `provider` string is valid; an issue without one, or with a member of the wrong type, is not.
+    expect(validateResponse({ error: { ...body, supplier: { provider: "sabre" } } })).toBe(true);
+    expect(
+      validateResponse({ error: { ...body, supplier: { provider: "sabre", providerCode: "E1042" } } }),
+    ).toBe(true);
+    expect(validateResponse({ error: { ...body, supplier: {} } })).toBe(false);
+    expect(validateResponse({ error: { ...body, supplier: { provider: 42 } } })).toBe(false);
+    expect(
+      validateResponse({ error: { ...body, supplier: { provider: "sabre", providerCode: 1042 } } }),
+    ).toBe(false);
     expect(validateResponse(body)).toBe(false);
 
     // Every field the schema has: details, fieldErrors of a field-error code, supplier in console scope.
@@ -364,6 +378,70 @@ describe("toErrorEnvelope", () => {
         },
       },
     });
+  });
+
+  it("[OBE-188] copies provider as given and providerCode when it is a string, and drops a providerCode that is no string", () => {
+    // Another supplier's issue (a made-up supplier and code): both members kept, in console scope only.
+    const other: SupplierIssue = {
+      provider: "sabre",
+      providerCode: "E1042",
+      status: 400,
+      title: "INVALID FORMAT",
+      detail: "The first name is too long.",
+    };
+    const err = new AppError("SUPPLIER_REJECTED", { supplier: other });
+    const consoleScope = toErrorEnvelope(err, REQUEST_ID, { exposeSupplier: true });
+    expectValid(consoleScope);
+    expect(consoleScope.body.error.supplier).toEqual(other);
+    expect(consoleScope.body.error.supplier).not.toBe(other);
+    const customer = toErrorEnvelope(err, REQUEST_ID, { exposeSupplier: false });
+    expectValid(customer);
+    expect(customer.body.error).not.toHaveProperty("supplier");
+
+    // A `providerCode` that is no string is dropped; the rest of the issue stays.
+    for (const providerCode of [1042, null, { code: "E1042" }, ["E1042"], true]) {
+      const envelope = toErrorEnvelope(
+        new AppError("SUPPLIER_REJECTED", {
+          supplier: { ...other, providerCode } as unknown as SupplierIssue,
+        }),
+        REQUEST_ID,
+        { exposeSupplier: true },
+      );
+      expectValid(envelope);
+      expect(envelope.body.error.supplier, JSON.stringify(providerCode)).toEqual({
+        provider: "sabre",
+        status: 400,
+        title: other.title,
+        detail: other.detail,
+      });
+    }
+
+    // `provider` is required: an issue whose `provider` is no string gives no `supplier` at all, rather than one the
+    // schema refuses; the rest of the error is answered as without an issue.
+    for (const provider of [undefined, null, 42, { name: "sabre" }]) {
+      const envelope = toErrorEnvelope(
+        new AppError("SUPPLIER_REJECTED", {
+          supplier: { ...other, provider } as unknown as SupplierIssue,
+        }),
+        REQUEST_ID,
+        { exposeSupplier: true },
+      );
+      expectValid(envelope);
+      expect(envelope.body.error, JSON.stringify(provider)).toEqual({
+        code: "SUPPLIER_REJECTED",
+        message: ERROR_CATALOGUE.SUPPLIER_REJECTED.description,
+        status: ERROR_CATALOGUE.SUPPLIER_REJECTED.status,
+        requestId: REQUEST_ID,
+      });
+    }
+
+    // An Amadeus issue answers as before: `provider` `amadeus`, its integer `code`, no `providerCode`.
+    const amadeus = toErrorEnvelope(new AppError("SUPPLIER_REJECTED", { supplier }), REQUEST_ID, {
+      exposeSupplier: true,
+    });
+    expectValid(amadeus);
+    expect(amadeus.body.error.supplier).toEqual(supplier);
+    expect(amadeus.body.error.supplier).not.toHaveProperty("providerCode");
   });
 
   it("allows fieldErrors for exactly the codes the documents' examples answer with fieldErrors", () => {

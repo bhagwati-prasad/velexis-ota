@@ -177,7 +177,7 @@ in the wave's report, where the owner may change it. 2026-12-13: accepted with t
 | Continue with guest checkout off and no session | Sign-in first (`next` back to this page) |
 | Continue when the OTA requires verification and the customer is unverified | "Verify your e-mail address to book" with "Send the link again" |
 | A priced offer of an OTA on Velexis supply with `features.ancillaries` on | "Available in checkout" lists the bags, the other services and (with `features.seatSelection`) the seats from `extras` (OBE-185); a catalogue whose `extras` is empty shows no section |
-| A fare whose `conditions` say both `refundable: false` and `changeable: false` (a low-cost fare of OBE-164 does; 2026-12-17: that low-cost part waits for a later release, by the owner's answer to ADR-0030 question 6) | The total box says "This fare cannot be changed or refunded." before Continue; a condition that is `true` or not known leaves the line out (OFE-033) |
+| A fare whose `conditions` say both `refundable: false` and `changeable: false` (a low-cost fare of OBE-164 does; 2026-12-17: that low-cost part waits for a later release, by the owner's answer to ADR-0030 question 6; 2026-12-22: OBE-164 merged without it, by the owner's answer "(α) Not built now (Recommended)": the low-cost part is recorded for that later release and not built) | The total box says "This fare cannot be changed or refunded." before Continue; a condition that is `true` or not known leaves the line out (OFE-033) |
 
 Code: `repo:ota/frontend/src/pages/price.js`, `repo:ota/frontend/src/components/price-breakdown.js`.
 

@@ -265,7 +265,7 @@ jobs:
           # Only our definitions of the two vendor repositories: the runner image may ship its own.
           { sudo grep -rlE 'apt\.postgresql\.org|packages\.redis\.io' /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
           sudo install -d -m 0755 /etc/apt/keyrings
-          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --yes -o /etc/apt/keyrings/pgdg.gpg
+          sudo bash deploy/scripts/apt-signing-key.sh https://www.postgresql.org/media/keys/ACCC4CF8.asc B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 /etc/apt/keyrings/pgdg.gpg
           echo "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo bash deploy/scripts/apt-signing-key.sh https://packages.redis.io/keys/deb 7D18B3118601AE8E7164060C1DAFBC586C45B649 /etc/apt/keyrings/redis.gpg

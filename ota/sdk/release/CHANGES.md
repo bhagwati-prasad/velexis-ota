@@ -507,3 +507,46 @@ no live use of these actions carries another pin:
   `9ee7ae72…2098` (above), which replaces wave 64's `ee3408f8…c235`. Line 26 is the only line that differs from the
   file wave 64 recorded. Wave 64's rule for a later pin change stands: an agent copies the new pin into the draft and
   adds a section here with the new SHA-256.
+
+## 2026-12-27: the owner's answer
+
+- **The answer.** In the second dialog of 2026-12-27 (answered at about 08:54 UTC), to the lead's question on the
+  SDK's first npm release (header "SDK publish"), the owner chose "Let it slip to 2027" (its text, the lead's:
+  "Nothing is due from you by 31 Dec, as the plan already foresees (your page still advises creating the npm
+  organisation now, H-09). Before 1.0.0, a later wave adds a staging path to the draft workflow (you approve the
+  changed lines too); you run it and approve the staged 1.0.0 on npmjs.com with two-factor authentication. The risk:
+  npm's pages disagree on whether a package that does not exist yet can be staged (the website says yes, as a
+  placeholder version 0.0.0-stage, which would then be on npm too; the command's page says no), and it was never tried
+  here. If it cannot, the records name no other way to publish 1.0.0, which the launch needs, and I would ask you
+  again. SDK-015's own dates move into 2027; no other task or wave moves."). The lead had recommended "Placeholder by
+  31 Dec (Recommended)", its own option, which the owner did not take.
+- **What it changes.** The lead's decision (31f) of 2026-11-19 and the December chain of (32a) of 2026-11-20 (both
+  approved by the owner; sections "Wave 62" and "Wave 63" above, which stay as written then): 1.0.0 is not published
+  before January 2027, so section 5's "Decision needed: January 2027" applies. Nothing is due from the owner by 31
+  December 2026 (the owner's page still advises creating the npm organisation now). Before 1.0.0, a later wave adds a
+  staging path (`npm stage publish`) to the draft; the owner approves the changed lines too, by the new SHA-256 that
+  the wave records here, runs the workflow and approves the staged 1.0.0 on npmjs.com with two-factor authentication.
+  SDK-015's own dates move into 2027, and no new date is set; no other task or wave moves.
+- **The risk.** Section 5's lines: npm's website says that staging a package that does not exist yet publishes a
+  placeholder version `0.0.0-stage` (staged-publishing.mdx:9), which would then be on npm too, while npm 11.19.1's
+  `npm stage` documentation says the package must exist (npm-stage.md:53); this was never tried here. If staging
+  cannot publish 1.0.0, the records name no other way to publish it, which the launch needs (the OTA launch
+  checklist's item A6), and the lead asks the owner again.
+- **The draft's lines that state the old date, not edited now.** Lines 18 and 19 of `sdk-publish.draft.yml`, the end of
+  the header's credential paragraph: "npm ends direct publishing with granular tokens in January 2027, so 1.0.0 is
+  published before then (lead decision (31f))." The `credential` input's description at line 37 ("npm credential:
+  trusted-publishing, or npm-token (the environment npm's NPM_TOKEN, 1.0.0 only)") states no date, but names (30h)'s
+  token for 1.0.0, which a stage-only token may replace. Proposed (lead), where the owner may change it: neither is
+  edited now, since the owner approves the draft by its SHA-256, which stays wave 65's, `9ee7ae72…2098` (above); the
+  staging-path wave changes them, with its own section here and the new SHA-256. The draft is byte for byte unchanged by
+  this section.
+- **Before that wave (Proposed (lead), where the owner may change it).** It first re-reads npm's current pages: the
+  staging rules, whether staging works for a package that does not exist yet, and whether (30h)'s short-lived granular
+  token for 1.0.0 still applies or the stage-only token replaces it. The staging path is SDK-015's own work, whose
+  Files hold this file and the draft, so no new plan block.
+- **The checkpoint.** The lead's lapse: the checkpoint of Friday 11 December 2026 passed with the integration branch
+  not on `main`, and the lead neither made nor recorded the choice it owed there (a staging-path wave or a placeholder
+  publish) nor asked the owner; the lead raised it on 2026-12-27 (header "SDK publish"), recommended a placeholder
+  publish by 31 December (the lead's option "Placeholder by 31 Dec (Recommended)"), and the owner chose "Let it slip
+  to 2027". (The checkpoint is in section "Wave 63" above; the SDK-015 block of `ota/docs/plans/agent-tasks.md` has
+  the same note, of 2026-12-27.)

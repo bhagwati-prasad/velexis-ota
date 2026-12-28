@@ -31,7 +31,7 @@
     {
       "title": "Clean up",
       "actor": "Developer",
-      "body": "Stop the processes, `redis-cli -p 6390 -a dev_redis shutdown nosave`, `DROP DATABASE velexis_perf_<ts> WITH (FORCE)`.",
+      "body": "Stop the processes and wait until they have exited, `redis-cli -p 6390 -a dev_redis shutdown nosave`, then a plain `DROP DATABASE velexis_perf_<ts>` (since FIX-W95-DROP-WORDS, 2026-12-26, as in packages/testing's README, \"After an interrupted run\": the drop stops an autovacuum worker itself, which `velexis_test_admin` may not terminate, so `… WITH (FORCE)` fails with `42501` while one is there).",
       "expect": ""
     }
   ]

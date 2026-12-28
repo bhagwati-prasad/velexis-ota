@@ -51,6 +51,7 @@
 // (the go note's ruling (c), and the builder's own choices): the rules of the money case and their markers, the
 // console operations it runs, the second failing variant of each closed action (the price rules' read), the observers'
 // name and the request the built engine's actions get.
+// 2026-12-21: accepted with the owner's go for wave 91.
 import { randomBytes, randomUUID } from "node:crypto";
 import { Global, Module, type DynamicModule } from "@nestjs/common";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";

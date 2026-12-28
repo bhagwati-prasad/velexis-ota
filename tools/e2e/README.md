@@ -66,7 +66,7 @@ Settings of every project: traces kept and screenshots taken for failed tests on
 | Portal | `platform/frontend/.next/standalone/platform/frontend/server.js` | 3000 |
 | Platform admin | `platform/admin/.next/standalone/platform/admin/server.js` | 3001 |
 | Amadeus stub (`E2E_WITH_OTA=1`) | `tools/amadeus-stub/dist/cli.js` | 4900 |
-| PKFare fake (`E2E_WITH_OTA=1`, X-058) | `tools/pkfare-stub/dist/cli.js`, which answers PKFare's Shopping, PrecisePricing, Penalty and AncillaryPricing from the recorded fixtures ([`tools/pkfare-stub/README.md`](../pkfare-stub/README.md#the-fake-server)) | 4950 (`PKFARE_STUB_PORT`) |
+| PKFare fake (`E2E_WITH_OTA=1`, X-058) | `tools/pkfare-stub/dist/cli.js`, which answers PKFare's Shopping, PrecisePricing, Penalty and AncillaryPricing from the recorded fixtures ([`tools/pkfare-stub/README.md`](../pkfare-stub/README.md#the-fake-server)) and, since X-064, PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder from an order store in memory, which lives as long as the stack ([the order side](../pkfare-stub/README.md#the-order-side)) | 4950 (`PKFARE_STUB_PORT`) |
 | OTA worker (`E2E_WITH_OTA=1`) | `ota/backend/dist/worker.js` | 4001 (health) |
 | OTA API (`E2E_WITH_OTA=1`) | `ota/backend/dist/main.js` | 4000 |
 | OTA admin (`E2E_WITH_OTA=1`, OAD-016) | `ota/admin/.next/standalone/ota/admin/server.js` | 3002 |
@@ -98,8 +98,10 @@ So a variable that a later task adds to an app's `.env.example` reaches the stac
 
 ```bash
 psql "$TEST_DATABASE_ADMIN_URL" -At -c "SELECT datname FROM pg_database WHERE datname LIKE 'velexis\_e2e\_%'"
-psql "$TEST_DATABASE_ADMIN_URL" -c 'DROP DATABASE "velexis_e2e_…" WITH (FORCE)'
+psql "$TEST_DATABASE_ADMIN_URL" -c 'DROP DATABASE "velexis_e2e_…"'
 ```
+
+The drop is a plain `DROP DATABASE`, as in [`@velexis/testing`](../../packages/testing/README.md#after-an-interrupted-run) ("After an interrupted run"): it stops an autovacuum worker that is in the database itself, which `velexis_test_admin` (no superuser, no `pg_signal_backend`) may not terminate, so `… WITH (FORCE)` fails with `permission denied to terminate process` (`42501`) while one is there. If the drop answers `database "…" is being accessed by other users` (`55006`, after waiting 5 s), a process of that run still holds a session there.
 
 ### Settings
 

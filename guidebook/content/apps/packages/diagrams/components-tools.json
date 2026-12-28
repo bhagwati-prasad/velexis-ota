@@ -96,7 +96,7 @@
       "group": "pkfare",
       "kind": "api",
       "term": "pkfare-fake",
-      "detail": "Node `http`, 127.0.0.1 only (`PKFARE_STUB_PORT`, default 4950; refused in production). Answers Shopping, PrecisePricing, Penalty and AncillaryPricing (its recorded refusal B069 only, R1) at the paths the files recorded; a test's script (a recorded file, a refusal by code, slow, time-out, drop); its own errors without an `errorCode`; a request log without headers or bodies. Never invents a PKFare answer."
+      "detail": "Node `http`, 127.0.0.1 only (`PKFARE_STUB_PORT`, default 4950; refused in production). Answers Shopping, PrecisePricing, Penalty and AncillaryPricing (its recorded refusal B069 only, R1) at the paths the files recorded; a test's script (a recorded file, a refusal by code, slow, time-out, drop); its own errors without an `errorCode`; a request log without headers or bodies. Never invents a PKFare answer. Since X-064's order part (2026-12-22) the requests of PKFare's five order operations go to `orders.ts`, the order side: an order store in memory (the fake's own order numbers, status, amounts, a hold on the fake's clock), each answer the recorded file of the operation and of the order's state filled with the order's values, per-order scripts, status changes and counters; WalletBalance (X-076's) and ModifyOrderStatus answer its own `501` `not-served`."
     },
     {
       "id": "pkset",
@@ -125,7 +125,7 @@
       "label": "fixtures/",
       "group": "pkfare",
       "kind": "db",
-      "detail": "`fixtures/<folder>/<scenario>.json` and `manifest.json` (X-057): the 27 fixtures of the sets of 2026-12-02 and 2026-12-15 (Shopping, PrecisePricing, Penalty, PreciseBooking, OrderPricing, Ticketing, OrderDetail, CancelOrder and ModifyOrderStatus; among the refusals Shopping B009 of 2026-12-02, AncillaryPricing B069 and WalletBalance B207), 13 entries still missing with their reasons; since X-058 the fake serves the files of Shopping, PrecisePricing, Penalty and AncillaryPricing."
+      "detail": "`fixtures/<folder>/<scenario>.json` and `manifest.json` (X-057): the 27 fixtures of the sets of 2026-12-02 and 2026-12-15 (Shopping, PrecisePricing, Penalty, PreciseBooking, OrderPricing, Ticketing, OrderDetail, CancelOrder and ModifyOrderStatus; among the refusals Shopping B009 of 2026-12-02, AncillaryPricing B069 and WalletBalance B207), 13 entries still missing with their reasons; since X-058 the fake serves the files of Shopping, PrecisePricing, Penalty and AncillaryPricing, and since X-064's order part (2026-12-22) those of PreciseBooking, OrderPricing, Ticketing, OrderDetail and CancelOrder, filled with the values of an order of its store; the fixtures, the manifest and the recorder did not change."
     },
     {
       "id": "pwcfg",
@@ -195,7 +195,7 @@
       "group": "scripts",
       "kind": "lib",
       "term": "check-package-json",
-      "detail": "check-package-json, check-no-hardcoded-hosts, check-pci-refs/fix-pci-refs, workflow tests."
+      "detail": "check-package-json, check-no-hardcoded-hosts, check-pci-refs/fix-pci-refs, workflow tests; since X-077 the Google Cloud guide's test and its line command (--refs)."
     },
     {
       "id": "planlint",

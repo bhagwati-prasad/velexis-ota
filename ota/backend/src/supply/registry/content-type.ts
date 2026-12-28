@@ -6,9 +6,12 @@
 // Amadeus connection of the OTA's own.
 //   - A Velexis source's offer: `velexisContentTypeOf`, one pure function, where the first row that matches decides
 //     (Annex A rule 2.4, which wins over the block's step 4): the supplier marks the offer as low-cost, `LCC` (the
-//     neutral offer's low-cost flag, which OBE-161 adds; until then no offer carries it); the supplier's value `GDS`,
-//     `GDS`; `NDC`, `NDC`; any other value, Amadeus's `EAC`, `LTC` and `PYTON` among them, or none, `OTHER`. A Velexis
-//     source never answers `LTC`, `PYTON` or `EAC`: they are Amadeus's own names and would name the supplier.
+//     neutral offer's low-cost flag, which OBE-161 adds; until then no offer carries it; 2026-12-24,
+//     FIX-W93-STALE-CODE: OBE-161 added none, since low-cost content comes in a later release and no offer is flagged
+//     low-cost in the first, ADR-0030 item 12 as changed on 2026-12-17, so no offer carries it in this release); the
+//     supplier's value `GDS`, `GDS`; `NDC`, `NDC`; any other value, Amadeus's `EAC`, `LTC` and `PYTON` among them, or
+//     none, `OTHER`. A Velexis source never answers `LTC`, `PYTON` or `EAC`: they are Amadeus's own names and would
+//     name the supplier.
 //   - An OTA's own source keeps its supplier's value (`contentTypeOf`).
 // Velexis or own is decided by source, through OBE-148's helper (`supplySourceLabelOf`, supply-label.ts), never by a
 // supplier's name. The search and the upsell read the owner of each source that answered outside the tenant transaction
@@ -38,7 +41,10 @@ export type VelexisContentType = Extract<OfferContentType, "GDS" | "NDC" | "LCC"
 export interface ContentTypeInput {
   /** The supplier's value of the offer's content (the neutral offer's `source`), or none. */
   readonly source?: string | null | undefined;
-  /** The supplier marks the offer as low-cost (the neutral offer's flag of OBE-161). */
+  /**
+   * The supplier marks the offer as low-cost: a flag the neutral offer does not have in this release (OBE-161 added
+   * none; ADR-0030 item 12), so no production caller sets it today.
+   */
   readonly lowCost?: boolean | undefined;
 }
 

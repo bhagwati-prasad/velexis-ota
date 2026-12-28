@@ -201,6 +201,7 @@ export function checkRefusal(result: unknown): Checked<never> {
  * whose price the result changed, by its supplier offer reference (OBE-192; empty when the result names none).
  * Proposed (lead), made after the owner's go for wave 90 and named in the wave's report, where the owner may change it:
  * the name `KeptOffers` and its members.
+ * 2026-12-21: accepted with the owner's go for wave 91.
  */
 export interface KeptOffers {
   readonly offers: readonly DeepReadonly<NeutralOffer>[];

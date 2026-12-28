@@ -35,6 +35,7 @@ M6 includes "monitoring and alerting". The stack must be cheap and simple to run
   - `password`, `newPassword`, `currentPassword`, `mfaCode`;
   - `accessToken`, `refreshToken`, `portalToken`, `bookingToken`, `token`, `clientSecret`, `secret`, `apiKey`;
   - `number` (any field named `number` under `card`, `creditCard` or `documents`), `securityCode`, `cvc`, `cardNumber`, `certificateNumber`;
+  - 2026-12-23 (the wave-92 records): PreciseBooking's travel document number `cardNum` under `passengers` (`passengers[*].cardNum`, `*.passengers[*].cardNum` and `*.booking.passengers[*].cardNum`; OBE-169, by the owner's answer "Log redaction (Recommended)" of 2026-12-22; `packages/logger/src/redact-paths.ts`);
   - the whole `card`, `creditCard` and `formOfPayments` objects, at every depth the apps log (pino paths are not recursive, so each depth is spelt out, plus a censor that walks error causes);
   - `authorization`, `cookie`.
 - The `err` serializer keeps type, message, stack and `code`, and never request or response bodies (an Amadeus or Stripe error's body can hold card data).

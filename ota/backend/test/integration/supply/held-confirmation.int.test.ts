@@ -19,6 +19,10 @@
 // Each is recorded with the API graph's OrderRecorder in a TenantTx transaction of `tenant_alpha` (createTestApp: no
 // worker consumes the queued e-mails and documents); the traveller's view is read through the API graph's
 // CustomerBookingsService with the booking access of a guest token. pg_locks is read as velexis_migrator.
+// 2026-12-24 (FIX-W93-STALE-CODE): OBE-169 has merged, and the completion of a checkout of a source paid from a
+// supplier balance now writes that order row with its write-ahead before the order is sent (`recordSending` of
+// bookings/booking-orchestrator.service.ts); this file records its bookings with OrderRecorder, without a checkout, so
+// it still writes the row itself.
 import { randomBytes } from "node:crypto";
 import {
   createPlatformDb,
@@ -140,7 +144,10 @@ async function insertPendingBooking(): Promise<PendingBooking> {
   return { id, reference, email };
 }
 
-/** The booking's flight order row, as OBE-169's write-ahead commits it before the order is sent. */
+/**
+ * The booking's flight order row, as OBE-169's completion inserts it before the order is sent; the write-ahead mark it
+ * then sets (`order_write_ahead_at`) is left out, since the held confirmation reads of this row only that it exists.
+ */
 async function insertOrderRow(bookingId: string): Promise<void> {
   await tx((trx) =>
     orders.insertOrder(trx, {

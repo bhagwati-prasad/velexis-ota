@@ -361,22 +361,38 @@ describe("what the fake has no recorded file for (X-058 step 5)", () => {
       expect(error.message, path).toContain(path);
       expect(error.message).toContain("Shopping at /json/shoppingV10");
     }
+    // Since X-064 the five order operations answer from the order side (test/orders.test.ts): PreciseBooking books an
+    // order, and the other four, given no order number, answer the fake's 400. WalletBalance (X-076's) and
+    // ModifyOrderStatus (the sandbox's only, PKF-104) keep the 501 `not-served`, naming why.
     const orders: Readonly<Record<string, string>> = {
       PreciseBooking: "/json/preciseBooking_V8",
       OrderPricing: "/json/orderPricingV6",
       OrderDetail: "/json/orderDetail/v14",
       CancelOrder: "/json/cancel",
       Ticketing: "/json/ticketing",
-      WalletBalance: "/json/walletBalance",
-      ModifyOrderStatus: "/json/buyer/fake/modifyOrder",
     };
     for (const [operation, path] of Object.entries(orders)) {
+      const response = await post(fake, path, signed());
+      expect(response.status, operation).toBe(operation === "PreciseBooking" ? 200 : 400);
+      const body = (await response.json()) as Record<string, unknown>;
+      if (operation === "PreciseBooking") {
+        expect(body["errorCode"]).toBe("0");
+      } else {
+        expect((body as unknown as FakeErrorBody).pkfareStub.error, operation).toBe("no-order-number");
+      }
+    }
+    const notServed: Readonly<Record<string, readonly [string, string]>> = {
+      WalletBalance: ["/json/walletBalance", "X-076"],
+      ModifyOrderStatus: ["/json/buyer/fake/modifyOrder", "PKF-104"],
+    };
+    for (const [operation, [path, why]] of Object.entries(notServed)) {
       const response = await post(fake, path, signed());
       expect(response.status, operation).toBe(501);
       const error = await fakeError(response);
       expect(error.error).toBe("not-served");
       expect(error.message).toContain(`${operation} (${path})`);
       expect(error.message).toContain("X-064");
+      expect(error.message).toContain(why);
     }
     // A path the messages cannot quote, and a long run of digits, which the request log masks.
     const odd = await post(fake, "/json/4111111111111111?x=1", signed());

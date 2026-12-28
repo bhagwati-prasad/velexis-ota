@@ -8,7 +8,8 @@
 #
 # It prints one PASS or FAIL line per item and a total, and exits 0 when every item passes, 1 when one fails and 2
 # on a usage error. It changes nothing and writes no file: it reads files and asks systemctl, ufw, nft (list only), sshd,
-# swapon, sysctl, timedatectl, ss, psql (as postgres), redis-cli, caddy (as caddy) and auditctl (-l only). It never prints a value of an env
+# swapon, sysctl, timedatectl, ss, psql (as postgres), redis-cli, caddy (as caddy), auditctl (-l only) and gpg
+# (--show-keys only, with no keyring and no trust database). It never prints a value of an env
 # file, a key file or .provision-secrets: env files are compared with their templates by variable name only (a value
 # still at a CHANGE_ME placeholder is named by its variable), key copies with cmp, the Redis password reaches redis-cli
 # through its environment, and caddy's messages are shown only with every value of caddy.env replaced by <redacted>
@@ -25,7 +26,12 @@
 #             2026-11-13); AIDE's database re-baselined once after the first full provisioning, or later by hand
 #             (/var/lib/velexis/provision/aide-rebaseline; lead decision (22d) of 2026-11-15), and from then on
 #             /var/lib/aide/aide.db present with the SHA-256 of the record's last "rebaselined" or "manual" line
-#             (lead decision (23b) of 2026-11-15)
+#             (lead decision (23b) of 2026-11-15); Redis's apt keyring /etc/apt/keyrings/redis.gpg holds only Redis's
+#             signing key, and no apt keyring holds Redis's revoked key (FIX-W93-DEPLOY-KEYS; both fingerprints below);
+#             NodeSource's, PGDG's and Caddy's apt keyrings /etc/apt/keyrings/nodesource.gpg, pgdg.gpg and caddy.gpg each
+#             hold only the signing key that provision-vm.sh's step packages pins for it (FIX-W94-KEYRINGS); each of
+#             these four keyrings dearmored, as apt-signing-key.sh writes it: an ASCII-armored copy of the right key
+#             fails (FIX-W95-KEYRING-NITS)
 #   services  postgresql, redis-server, caddy, velexis-backup.timer and velexis-healthcheck.timer active and enabled, the
 #             cluster postgresql@16-main active; fail2ban, auditd and chrony active and enabled; Node.js, its apt pin and
 #             its NodeSource line of provision-vm.sh's NODE_MAJOR (X-047); the security logs of X-038 (lead decision (20p)
@@ -261,6 +267,106 @@ aide_database() {
   fi
 }
 
+# Redis's apt signing key (FIX-W93-DEPLOY-KEYS; docs/mvp/deployment-single-vm.md, § Redis 7.4). Since 2026-12-16
+# packages.redis.io is signed with the key REDIS_KEY_FPR, and the old key REDIS_REVOKED_FPR is revoked. provision-vm.sh's
+# step packages writes REDIS_KEYRING, the keyring that redis.list names, through apt-signing-key.sh, which keeps exactly
+# that one primary key; a VM set up from packages.redis.io before 2026-12-16 may still hold the revoked key there (the
+# runbook's one-off line replaces it) or in a file that Redis's own instructions wrote. So the keyring must hold exactly
+# one primary key, REDIS_KEY_FPR (its subkeys, if any, are not counted), and no file of the four places that Redis's APT
+# page searches may hold REDIS_REVOKED_FPR, as a primary key or a subkey. gpg only shows each file (--show-keys, with no
+# keyring and no trust database): it imports nothing and writes no file, not even its home folder.
+REDIS_KEYRING="$R/etc/apt/keyrings/redis.gpg"
+REDIS_KEY_FPR=7D18B3118601AE8E7164060C1DAFBC586C45B649
+REDIS_REVOKED_FPR=54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C
+REDIS_KEY_LINE="sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key.sh https://packages.redis.io/keys/deb $REDIS_KEY_FPR /etc/apt/keyrings/redis.gpg"
+key_records() { # keyring file -> "pub <fingerprint>" or "sub <fingerprint>" per key of the file; nothing for no key
+  gpg --batch --quiet --no-options --no-keyring --trust-model always --show-keys --with-colons -- "$1" 2>/dev/null |
+    awk -F: '$1 == "pub" || $1 == "sub" { if (open != "") print open, "unknown"; open = $1; next }
+             open != "" && $1 == "fpr" { print open, $10; open = "" }
+             END { if (open != "") print open, "unknown" }'
+}
+# apt-signing-key.sh writes a keyring dearmored (gpg --dearmor). gpg shows an ASCII-armored copy of a key as that
+# key, so only its armor header line tells the two apart: redis_signing_key and vendor_signing_keys report FAIL for
+# an armored copy of the right key (FIX-W95-KEYRING-NITS). grep only reads the file.
+armored() { grep -qaF -e '-----BEGIN PGP PUBLIC KEY BLOCK-----' -- "$1" 2>/dev/null; } # keyring file -> 0 when armored
+redis_signing_key() {
+  local what found f holders=""
+  if ! have gpg; then fail "gpg is installed (package gnupg; it reads the apt keyrings)"; return; fi
+  what="Redis's apt keyring holds only Redis's signing key $REDIS_KEY_FPR ($(show "$REDIS_KEYRING"))"
+  if [ ! -f "$REDIS_KEYRING" ]; then
+    fail "$what: the file is missing (the one-off line of deployment-single-vm.md § Redis 7.4: $REDIS_KEY_LINE)"
+  else
+    found="$(key_records "$REDIS_KEYRING" | awk '$1 == "pub" { print $2 }' | paste -sd' ' -)"
+    if [ "$found" = "$REDIS_KEY_FPR" ] && armored "$REDIS_KEYRING"; then
+      fail "$what (found: $found, ASCII-armored, not dearmored as apt-signing-key.sh writes it; the one-off line of deployment-single-vm.md § Redis 7.4: $REDIS_KEY_LINE)"
+    elif [ "$found" = "$REDIS_KEY_FPR" ]; then
+      pass "$what"
+    else
+      fail "$what (found: ${found:-no key}; the one-off line of deployment-single-vm.md § Redis 7.4: $REDIS_KEY_LINE)"
+    fi
+  fi
+  for f in "$R"/usr/share/keyrings/* "$R"/etc/apt/keyrings/* "$R"/etc/apt/trusted.gpg "$R"/etc/apt/trusted.gpg.d/*; do
+    [ -f "$f" ] || continue
+    if key_records "$f" | awk -v k="$REDIS_REVOKED_FPR" '$2 == k { hit = 1 } END { exit !hit }'; then
+      holders="$holders $(show "$f")"
+    fi
+  done
+  if [ -z "$holders" ]; then
+    pass "no apt keyring holds Redis's revoked key $REDIS_REVOKED_FPR"
+  else
+    fail "an apt keyring holds Redis's revoked key $REDIS_REVOKED_FPR:$holders (Redis's APT page: remove each such file, but for /etc/apt/trusted.gpg run sudo apt-key del 5F4349D6BF53AA0C; for /etc/apt/keyrings/redis.gpg the one-off line of deployment-single-vm.md § Redis 7.4)"
+  fi
+}
+
+# NodeSource's, PGDG's and Caddy's apt signing keys (FIX-W94-KEYRINGS; docs/mvp/deployment-single-vm.md, § Redis 7.4,
+# the table of the vendors' keys). provision-vm.sh's step packages writes the keyring that each vendor's source line
+# names through apt-signing-key.sh, which keeps exactly one primary key, the one whose fingerprint its call names
+# (FIX-W93-DEPLOY-KEYS). So each keyring must hold that one primary key and no other, as Redis's must (subkeys are not
+# counted: NodeSource's key has one, Caddy's three). VENDOR_KEYS: the vendor, its keyring and the fingerprint of its
+# call in provision-vm.sh; check-vm.test.sh checks that both scripts name the same fingerprints. NodeSource publishes
+# no fingerprint, so its call pins the key that its address served on 2026-12-24. gpg only shows each file, as for
+# Redis's key (key_records).
+VENDOR_KEYS=(
+  "NodeSource /etc/apt/keyrings/nodesource.gpg 6F71F525282841EEDAF851B42F59B5F99B1BE0B4"
+  "PGDG /etc/apt/keyrings/pgdg.gpg B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+  "Caddy /etc/apt/keyrings/caddy.gpg 65760C51EDEA2017CEA2CA15155B6D79CA56EA34"
+)
+# The address of each vendor's key, as at its call in provision-vm.sh. While a keyring does not hold its vendor's key,
+# apt-get update refuses that vendor's repository, and the step packages stops at its first apt-get update, before its
+# key calls (as § Redis 7.4 says for Redis's key): so a FAIL names the line that writes the key as the step does. A
+# vendor of VENDOR_KEYS without an address here is a FAIL naming the missing address, and the check goes on (under
+# set -u the missing entry would stop it; FIX-W95-KEYRING-NITS).
+declare -A VENDOR_KEY_URLS=(
+  [NodeSource]=https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+  [PGDG]=https://www.postgresql.org/media/keys/ACCC4CF8.asc
+  [Caddy]=https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+)
+vendor_signing_keys() {
+  local entry vendor keyring fpr what found fix
+  have gpg || return 0 # redis_signing_key, just before, reports it (FAIL gpg is installed)
+  for entry in "${VENDOR_KEYS[@]}"; do
+    read -r vendor keyring fpr <<<"$entry"
+    what="$vendor's apt keyring holds only $vendor's signing key $fpr ($keyring)"
+    if [ -z "${VENDOR_KEY_URLS[$vendor]:-}" ]; then
+      fail "$what: check-vm.sh holds no key address for $vendor (VENDOR_KEY_URLS[$vendor], the address of $vendor's apt-signing-key.sh call in provision-vm.sh's step packages)"
+      continue
+    fi
+    fix="the line of deployment-single-vm.md § Redis 7.4 for a vendor's key: sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key.sh ${VENDOR_KEY_URLS[$vendor]} $fpr $keyring"
+    if [ ! -f "$R$keyring" ]; then
+      fail "$what: the file is missing ($fix)"
+      continue
+    fi
+    found="$(key_records "$R$keyring" | awk '$1 == "pub" { print $2 }' | paste -sd' ' -)"
+    if [ "$found" = "$fpr" ] && armored "$R$keyring"; then
+      fail "$what (found: $found, ASCII-armored, not dearmored as apt-signing-key.sh writes it; $fix)"
+    elif [ "$found" = "$fpr" ]; then
+      pass "$what"
+    else
+      fail "$what (found: ${found:-no key}; $fix)"
+    fi
+  done
+}
+
 group_system() {
   local os tz swaps fstab state v
   # shellcheck disable=SC1091
@@ -295,6 +401,8 @@ group_system() {
   else
     fail "unattended-upgrades runs daily (/etc/apt/apt.conf.d/20auto-upgrades)"
   fi
+  redis_signing_key
+  vendor_signing_keys
   if [ -s "$R/var/lib/aide/aide.db" ]; then
     pass "the AIDE database exists"
   elif [ -e "$R/var/lib/velexis/provision/aide-rebaseline" ] || [ -L "$R/var/lib/velexis/provision/aide-rebaseline" ]; then

@@ -8,7 +8,7 @@
       "title": "Start",
       "actor": "Developer",
       "body": "`pnpm stub:pkfare` (or `PKFARE_STUB_PORT=4951 pnpm stub:pkfare`, changing `PKFARE_BASE_URL_TEST` and `_LIVE` of `.env.local` with it). For PKFare work only: since OBE-160 the OTA API searches PKFare, and since OBE-162 prices its offers with PrecisePricing, only for a tenant whose PKFare source sells, PKFare's global switch is off by default, and no seed writes a PKFare account.",
-      "expect": "`pkfare-stub: listening on http://127.0.0.1:4950 (27 recorded files; serves Shopping /json/shoppingV10, PrecisePricing /json/precisePricing_V12, Penalty /json/penaltyV4, AncillaryPricing /json/ancillaryPricingV7; signed with the fake's partner id and key only)`, then one line per request, such as `pkfare-stub: POST /json/penaltyV4 200 [Penalty, fixture, success, code 0] 5 ms`. With `APP_ENV=production`: `pkfare-stub: the PKFare fake never runs in production (ADR-0025 item 7)`, exit 1."
+      "expect": "`pkfare-stub: listening on http://127.0.0.1:4950 (27 recorded files; serves Shopping /json/shoppingV10, PrecisePricing /json/precisePricing_V12, Penalty /json/penaltyV4, AncillaryPricing /json/ancillaryPricingV7; orders PreciseBooking /json/preciseBooking_V8, OrderPricing /json/orderPricingV6, Ticketing /json/ticketing, OrderDetail /json/orderDetail/v14, CancelOrder /json/cancel; signed with the fake's partner id and key only)` (the order operations since X-064's order part, 2026-12-22), then one line per request, such as `pkfare-stub: POST /json/penaltyV4 200 [Penalty, fixture, success, code 0] 5 ms`. With `APP_ENV=production`: `pkfare-stub: the PKFare fake never runs in production (ADR-0025 item 7)`, exit 1."
     },
     {
       "title": "The sign",
@@ -32,7 +32,7 @@
       "title": "What it does not serve",
       "actor": "Developer",
       "body": "The same request to `/json/orderDetail/v14` (an order operation) and to `/json/shoppingV4` (another version).",
-      "expect": "`501` `{\"pkfareStub\":{\"error\":\"not-served\",…}}` naming OrderDetail (the order operations are X-064's); `404` `unknown-path` naming the path and the four paths served. Neither carries an `errorCode`."
+      "expect": "`501` `{\"pkfareStub\":{\"error\":\"not-served\",…}}` naming OrderDetail (the order operations are X-064's); `404` `unknown-path` naming the path and the four paths served. Neither carries an `errorCode`. Since X-064's order part (2026-12-22) OrderDetail is the order side's: a request without its order number gets the fake's `400` `no-order-number`, one with a number the store does not hold `404` `unknown-order`, and an order booked first through `/json/preciseBooking_V8` its recorded OrderDetail filled with the order's values; WalletBalance (X-076's) and ModifyOrderStatus (the sandbox's only) still answer `501` `not-served`, and `/json/shoppingV4` `404` `unknown-path`, naming the path and the paths served."
     },
     {
       "title": "Refusals",

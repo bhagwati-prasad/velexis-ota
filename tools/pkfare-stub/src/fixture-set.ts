@@ -7,14 +7,15 @@
 //
 // It fails at once, naming the file and never quoting its content, when the manifest or a file cannot be read, when a
 // file's header disagrees with its place in the folder, and when one path is recorded by two operations or an
-// operation the fake serves has files recorded at two paths.
+// operation the fake serves (X-058's four, or the order side's five, X-064) has files recorded at two paths.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FIXTURE_DIR, findOperation, PKFARE_OPERATIONS, type PkfareOperation } from "./record";
 
 /**
- * The operations the fake answers (X-058 step 5). The order operations (PreciseBooking, OrderPricing, OrderDetail,
- * CancelOrder, Ticketing, WalletBalance, ModifyOrderStatus) are X-064's: their recorded paths get the fake's own error.
+ * The operations the fake answers from its recorded files alone (X-058 step 5), each with the scripts of `script()`.
+ * The order operations the fake answers from its order store are ORDER_OPERATIONS (X-064); WalletBalance (X-076's)
+ * and ModifyOrderStatus (the sandbox's only, PKF-104) get the fake's own error.
  */
 export const SERVED_OPERATIONS = Object.freeze([
   "Shopping",
@@ -26,6 +27,23 @@ export type ServedOperation = (typeof SERVED_OPERATIONS)[number];
 
 export function isServedOperation(name: string): name is ServedOperation {
   return (SERVED_OPERATIONS as readonly string[]).includes(name);
+}
+
+/**
+ * The order operations the fake answers from its order store (X-064 step 3), in the order of the step: each answers
+ * the recorded file of the operation and the order's state, filled with the stored order's values (src/orders.ts).
+ */
+export const ORDER_OPERATIONS = Object.freeze([
+  "PreciseBooking",
+  "OrderPricing",
+  "Ticketing",
+  "OrderDetail",
+  "CancelOrder",
+] as const satisfies readonly PkfareOperation[]);
+export type OrderOperation = (typeof ORDER_OPERATIONS)[number];
+
+export function isOrderOperation(name: string): name is OrderOperation {
+  return (ORDER_OPERATIONS as readonly string[]).includes(name);
 }
 
 /** The manifest of the fixtures folder. */
@@ -222,7 +240,7 @@ export function loadFixtureSet(dir: string = FIXTURE_DIR): FixtureSet {
       route.fixtures.push(fixture);
     }
   }
-  for (const operation of SERVED_OPERATIONS) {
+  for (const operation of [...SERVED_OPERATIONS, ...ORDER_OPERATIONS]) {
     const paths = new Set(fixtures.filter((f) => f.operation === operation).map((f) => f.path));
     if (paths.size > 1) {
       throw new FixtureSetError(

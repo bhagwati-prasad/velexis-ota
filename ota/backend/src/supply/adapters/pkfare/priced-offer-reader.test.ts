@@ -8,6 +8,9 @@
 // currency, another booking code, two solutions) are named as derived; the recorded files are read, never written.
 // 2026-12-18 (OBE-163): the reply's case pins PreciseBooking's requirements in place of OBE-162's none (an updated
 // expectation); booking-requirements.test.ts tests the requirements themselves.
+// 2026-12-22 (OBE-164 steps 2 and 3): the reply answers the fare rules' texts of the copy (`fareRuleTexts`), none for a
+// copy without Penalty's texts, so the reply's case expects that member too (an updated expectation); added: the copy
+// with Penalty's kept texts (`withStoredPenalty`) and their lenient reading.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -21,6 +24,7 @@ import {
   PKFARE_PRICED_OFFER_READER,
   readPkfarePricingReply,
   storedPricingAnswerOf,
+  withStoredPenalty,
 } from "./priced-offer-reader";
 
 const FIXTURES = join(APP_DIR, "..", "..", "tools", "pkfare-stub", "fixtures");
@@ -152,6 +156,8 @@ describe("the reply of a stored copy [OBE-162]", () => {
       included: {},
       dictionaries: undefined,
       warnings: undefined,
+      // OBE-164: a copy without Penalty's texts has none.
+      fareRuleTexts: [],
     });
     expect(PKFARE_PRICED_OFFER_READER.readPricingReply).toBe(readPkfarePricingReply);
     expect(PKFARE_PRICED_OFFER_READER).not.toHaveProperty("extraChargesOf");
@@ -168,7 +174,60 @@ describe("the reply of a stored copy [OBE-162]", () => {
       { solution: "x" },
       { data: { flightOffers: [{}] } },
     ]) {
-      expect(readPkfarePricingReply(nothing)).toMatchObject({ data: {}, flightOffers: [], included: {} });
+      expect(readPkfarePricingReply(nothing)).toMatchObject({
+        data: {},
+        flightOffers: [],
+        included: {},
+        fareRuleTexts: [],
+      });
+    }
+  });
+});
+
+describe("the copy with Penalty's kept texts [OBE-164]", () => {
+  const TEXT = "Be subjected to airline rules.;";
+
+  it("stores the texts beside the solution's copy, and nothing else of Penalty's answer", () => {
+    const copy = storedCopy("success");
+    const stored = withStoredPenalty(copy, [TEXT]);
+
+    expect(stored).toEqual({ solution: copy.solution, penalty: { penalties: [TEXT] } });
+    expect(Object.keys(stored)).toEqual(["solution", "penalty"]);
+    // The solution's copy of a PrecisePricing answer alone stays `{ solution }`.
+    expect(Object.keys(storedPricingAnswerOf(recorded("precise-pricing", "success")) ?? {})).toEqual([
+      "solution",
+    ]);
+  });
+
+  it("reads them back, through JSON as the jsonb column gives them, as the fare rules' texts, the rest of the reply unchanged", () => {
+    const copy = storedCopy("success");
+    const stored = JSON.parse(
+      JSON.stringify({ ...withStoredPenalty(copy, [TEXT, "Change: permitted."]), velexis: { version: 2 } }),
+    ) as unknown;
+
+    const reply = readPkfarePricingReply(stored);
+
+    expect(reply.fareRuleTexts).toEqual([TEXT, "Change: permitted."]);
+    expect({ ...reply, fareRuleTexts: [] }).toEqual(
+      readPkfarePricingReply({ ...copy, velexis: { version: 2 } }),
+    );
+    expect(
+      PKFARE_PRICED_OFFER_READER.confirmedOffers([requested()], reply)?.map((offer) => offer.payload),
+    ).toEqual([copy.solution]);
+  });
+
+  it("reads them leniently: only texts it keeps, never throwing (derived)", () => {
+    const copy = storedCopy("success");
+    for (const [penalty, texts] of [
+      [undefined, []],
+      ["x", []],
+      [{}, []],
+      [{ penalties: TEXT }, []],
+      [{ penalties: [TEXT, "", 1, "pkfare"] }, [TEXT]],
+    ] as const) {
+      expect(readPkfarePricingReply({ ...copy, penalty }).fareRuleTexts, JSON.stringify(penalty)).toEqual(
+        texts,
+      );
     }
   });
 });

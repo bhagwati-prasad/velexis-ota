@@ -22,20 +22,39 @@
 //      conditions that no search and no offer of the run matches, so every journey answers and stores as without
 //      rules and the run measures reading, parsing and matching them wherever the API reads them (`writeRules`);
 //      after the warm-up it checks that the API read them (each tenant's cached list, `supply:rules:<tenantId>:test`,
-//      holds n), else it exits 1 before measuring. Without --rules nothing of this runs;
+//      holds n), else it exits 1 before measuring. Without --rules nothing of this runs. With --pkfare-delay-ms or
+//      --pkfare-switched-off (OBE-167, the merged search) every storefront searches in USD, the one currency PKFare's
+//      declaration names, and the fixed markup rule is net + 5.00 USD; the run then writes Velexis's PKFare account as
+//      the platform writes it (@velexis/testing's `insertVelexisSupplierAccount`: the fake's synthetic partner id, its
+//      partner key encrypted with the run's keys, wallet currency USD), switches PKFare on in `test` (its global
+//      switch) and writes each tenant's PKFare connection on the account's source through the same shared rows
+//      (`insertConnectionWithSource`), switched off with --pkfare-switched-off (`writePkfare`);
 //   2. a child process with the Amadeus stub (@velexis/testing/amadeus) behind a proxy that holds every answer for
 //      --stub-delay-ms (300 ms) and moves every last ticketing day 60 days ahead, as the M2 integration tests do, so no
-//      run depends on the fixture's calendar date. The stub answers every search with the 5 offers of its fixture;
+//      run depends on the fixture's calendar date. The stub answers every search in EUR, so the proxy names the offers
+//      of a search that asks for another currency in that currency (OBE-167, as the relay of pkfare-search.int.test.ts
+//      in test/integration/supply/ does). The stub answers every search with the 5 offers of its fixture;
 //      --offers n makes the proxy answer with n (the stub's repeated, each with its own id), since Amadeus answers up
 //      to 250. As Amadeus does, the proxy never answers more offers than the search asked for: `max` of a GET search,
 //      `searchCriteria.maxFlightOffers` of a POST search, 250 when it names none. The API asks for the storefront's
 //      `maxResults`, 150 by default since lead decision (15i) of 2026-11-11 (175 since OBE-096 before it;
 //      ota/docs/performance.md §5), so `--offers 250` gives answers of 150 offers at a storefront without its own
 //      `maxResults`, which is every tenant of the run;
+//   2b. with --pkfare-delay-ms n (OBE-167): a child process with the PKFare fake of X-058 (@velexis/testing/pkfare,
+//      its recorded answers) behind a proxy that holds every answer n ms, which the API reaches through
+//      PKFARE_BASE_URL_TEST (OBE-159), as it reaches the Amadeus stub; the proxy counts the calls per operation, the
+//      fake's statuses and PKFare codes, and the held answers the API stopped waiting for (past the source's deadline).
+//      Shopping answers as recorded, all eight offers; PrecisePricing answers one answer derived at run time from the
+//      recorded ones (`derivedPricingOf`, scenario `derived-load-first-offer`, never written under the fake's
+//      fixtures), which confirms PKFare's first offer, the one a journey prices when its page holds no offer from the
+//      searched origin (step 4). With --pkfare-switched-off the same process runs and holds nothing, and the engine
+//      never calls it;
 //   3. the built API (`ota/backend/dist/main.js`) in a child process on a free port, started as the VM starts it
 //      (APP_ENV and NODE_ENV production, `--enable-source-maps` and the flags of the NODE_OPTIONS of
 //      deploy/systemd/velexis-ota-api.service, read from the unit file by tools/perf/unit-node-options.mjs since
-//      X-050; --app-env test turns on the development checks such as the search_path leak guard), with random key
+//      X-050; --app-env test turns on the development checks such as the search_path leak guard; --pkfare-delay-ms
+//      and --pkfare-switched-off run it with APP_ENV test, since with APP_ENV production the host guard refuses every
+//      PKFare host but PKFare's own, the fake's loopback override included), with random key
 //      files, edge secret and service key of its own, Redis database --redis-db, and a preload (written into the
 //      run's temporary folder) that measures without changing anything: the INSERT and UPDATE statements of the
 //      shopping tables, the waits for a connection of the API's pool, the RSS, the event-loop delay, the API
@@ -50,21 +69,38 @@
 //      sends it, and --think-ms between two calls. Visitor i shops at tenant i mod --tenants; each search has its own
 //      route and day, so no two share one Amadeus call (single flight). A `429 RATE_LIMITED` is retried after its
 //      Retry-After with the same Idempotency-Key, at most --max-retries times (the SDK's default, 2); a journey still
-//      refused counts as refused, which is the buckets doing their job, not an error;
+//      refused counts as refused, which is the buckets doing their job, not an error. With PKFare (OBE-167; the
+//      owner's answer of 2026-12-22, "Amadeus's offer (Recommended)", as the lead's ruling 19 reads it) every search
+//      departs from Madrid, where every offer of the stub departs (PKFARE_RUN_ROUTES), and the journey prices the first
+//      offer of the page that departs from the searched origin, an offer of the stub; if the page holds none (Amadeus
+//      refused the search and PKFare answered), the page's first offer, PKFare's, through the derived PrecisePricing
+//      answer of step 2b (`offerToPrice`): load-test devices, which the README names. The run also
+//      checks after the warm-up that PKFare answered every warm-up search (the fake counted one Shopping request per
+//      search, and each search's PKFare `flight_search_sources` row says `ok`, or `timed_out` when n is not below the
+//      source's deadline), or with --pkfare-switched-off that nothing reached it, else it exits 1 before measuring;
 //   5. the report: latency per operation (2xx answers), `flights.search` without the stub delay and without the whole
 //      Amadeus call (the search row's `duration_ms`), the 429 answers, the Amadeus calls per second the proxy let
 //      through and the offers the searches asked for and got, the statement times, rows and table sizes, the API's
 //      CPU time per completed journey, RSS (its peak against the MemoryMax of velexis-ota-api.service, read from the
 //      unit file, and the headroom under it), pool waits, event-loop delay and garbage collection (its share of the
 //      phase, of the API's CPU time and of the worst minute), and the run (date, commit, Node, `nproc`, load average
-//      before and after). --json <file> writes the same figures as JSON.
+//      before and after). With PKFare (OBE-167) also per source: the calls, the outcomes of its `flight_search_sources`
+//      rows, the offers kept and dropped, its share of the merged list, the median and the slowest `duration_ms` of
+//      its rows and `flights.price` of its offers; the journeys that priced an offer from the searched origin and
+//      those that priced the page's first; and `flights.search` without the suppliers' delays, each search
+//      less max(--stub-delay-ms, min(n, D)) with D the PKFare source's deadline read from the built adapter
+//      (`PKFARE_SEARCH_DEADLINE_MS`), which the budget then judges, beside the measured figure, each search less the
+//      longest `duration_ms` of its source rows; the line without the Amadeus call is then named without the longest
+//      answered call (the search row's `duration_ms`). --json <file> writes the same figures as JSON; with PKFare
+//      its `sources.<source>.durationMs` also lists the rows' `duration_ms` in ascending order (`values`; 2026-12-22).
 // Everything is removed at the end, also after Ctrl-C or a SIGTERM (to the process group or to this process alone):
-// both processes, the database, the Redis database's keys and the temporary folder.
+// every process, the database, the Redis database's keys and the temporary folder.
 //
 // Exit codes: 0 every answer was expected (2xx, or a 429 of the Amadeus buckets) and the p95 of `flights.search`
-// without the stub delay is within --p95-budget-ms; 1 an unexpected answer (a search answer of the proxy with more
-// offers than asked for counts as one), the budget missed, or the run could not be set up; 2 a usage error; 130
-// interrupted. Nothing it prints or writes carries a key, a password, a token or a connection string.
+// without the stub delay (with PKFare: without the suppliers' delays) is within --p95-budget-ms; 1 an unexpected
+// answer (a search answer of the proxy with more offers than asked for counts as one), the budget missed, or the run
+// could not be set up; 2 a usage error (--pkfare-delay-ms or --pkfare-switched-off with --app-env production among
+// them); 130 interrupted. Nothing it prints or writes carries a key, a password, a token or a connection string.
 //
 // booking-load.mjs (OBE-088, the M6 mixed traffic with the worker running) imports the exported parts of this file:
 // the helpers, the stub and its proxy (with a hook that picks a stub scenario per request), the measuring preload (with
@@ -114,9 +150,37 @@ export const BUILT_FILES = [
   "packages/testing/dist/index.js",
   "tools/amadeus-stub/dist/index.js",
 ];
+/**
+ * The built files the PKFare side needs (OBE-167), checked only with --pkfare-delay-ms or --pkfare-switched-off, so
+ * BUILT_FILES, which booking-load.mjs checks too, stays as it was: the adapter whose deadline the report reads, and the
+ * fake as @velexis/testing/pkfare starts it. The same build command builds them.
+ */
+const PKFARE_BUILT_FILES = Object.freeze([
+  "ota/backend/dist/supply/adapters/pkfare/search-call.js",
+  "packages/testing/dist/pkfare.js",
+  "tools/pkfare-stub/dist/index.js",
+]);
 
 /** The internal role of the child process that runs the stub and its proxy (`--role amadeus`). */
 const AMADEUS_ROLE = "amadeus";
+/** The internal role of the child process that runs the PKFare fake and its proxy (`--role pkfare`, OBE-167). */
+const PKFARE_ROLE = "pkfare";
+/** The suppliers' names as the API stores them (`flight_search_sources.supplier`, `priced_offers.supplier`). */
+const AMADEUS_SUPPLIER = "amadeus";
+const PKFARE_SUPPLIER = "pkfare";
+/** The currency of every amount of the Amadeus stub's fixtures. */
+const STUB_CURRENCY = "EUR";
+/**
+ * The storefronts' currency of a run with PKFare (OBE-167): the one currency PKFare's declaration names
+ * (src/supply/adapters/pkfare/pkfare.adapter.ts, PKF-016; PKF-017 assumed). The engine skips a source whose declaration
+ * lacks the search's currency, and the merge drops an offer in another one.
+ */
+const PKFARE_CURRENCY = "USD";
+/**
+ * How many PKFare calls a PKFare offer's flights.price makes, each held by the proxy: PrecisePricing, then Penalty
+ * (OBE-164: flights.price stores a priced offer, so it asks Penalty).
+ */
+const PKFARE_PRICE_CALLS = 2;
 /** `<key>.<base>` is a tenant's storefront host (the value of the `.env.example` files). */
 export const STOREFRONT_BASE_DOMAIN = "ota.example.com";
 /**
@@ -148,6 +212,24 @@ const DAYS = 300;
 /** The route and day of the warm-up searches, which no measured search uses. */
 const WARMUP_ROUTE = Object.freeze(["ORY", "MAD"]);
 const WARMUP_DAY = 15;
+/**
+ * The airport every offer of the stub departs from, whatever the route searched: the proxy answers every search with
+ * the offers of the stub's fixture (tools/amadeus-stub/fixtures/flight-offers-search/success.json: Madrid to Paris,
+ * one of them through Lisbon). PKFare's recorded offers depart from Kuala Lumpur
+ * (tools/pkfare-stub/fixtures/shopping/success.json).
+ */
+const STUB_ORIGIN = "MAD";
+/**
+ * The routes of a run with PKFare (OBE-167, the pick of the lead's ruling 19; see `offerToPrice`): ROUTES's
+ * destinations, each from the stub's origin, so every offer of the stub departs from the searched origin and no
+ * recorded PKFare offer does; the warm-up's from the stub's origin to Paris Charles de Gaulle, which no measured search
+ * of such a run uses. Days as in a run without PKFare. Without PKFare the routes are ROUTES and WARMUP_ROUTE, as before.
+ */
+const PKFARE_RUN_ROUTES = Object.freeze({
+  measured: Object.freeze(ROUTES.map(([, destination]) => Object.freeze([STUB_ORIGIN, destination]))),
+  warmup: Object.freeze([STUB_ORIGIN, "CDG"]),
+});
+const RUN_ROUTES = Object.freeze({ measured: ROUTES, warmup: WARMUP_ROUTE });
 /** The storefront's first results page (ota/frontend/src/pages/search.js) and its `include` of flights.price (offer.js). */
 export const RESULTS_LIMIT = 20;
 export const PRICE_INCLUDE = Object.freeze(["bags", "other-services", "detailed-fare-rules"]);
@@ -162,13 +244,17 @@ const LAST_TICKETING_DAYS = 60;
  * `maxFlightOffers` (Flight Offers Search: "Max 250", default 250). --offers has the same bound.
  */
 export const AMADEUS_MAX_OFFERS = 250;
-/** The tenant tables whose statements the preload times and whose rows and sizes the report shows. */
+/**
+ * The tenant tables whose statements the preload times and whose rows and sizes the report shows. `flight_search_sources`
+ * since OBE-167 (the note of 2026-12-02 after OBE-123): the search writes its rows before the fan-out and again after it.
+ */
 const MEASURED_TABLES = Object.freeze([
   "flight_searches",
   "flight_offers",
   "priced_offers",
   "supplier_requests",
   "idempotency_keys",
+  "flight_search_sources",
 ]);
 /** `application_name` of the API's pool (OTA_POOL_MAX of src/tenancy/tenancy.module.ts). */
 export const API_POOL = "ota-api";
@@ -208,7 +294,14 @@ const USAGE = `Usage: node ota/backend/test/load/search-load.mjs [options]
   --redis-db <n>       the Redis database of the run, 1 to 15, emptied before and after (default 14)
   --rules <n>          write n of Velexis's supply rules before the run, 0 to 1000, each naming the run's
                        source and matching no search or offer of it (default: none written)
-  --app-env <env>      APP_ENV of the API: production (as on the VM) or test (default production)
+  --pkfare-delay-ms <n>  search PKFare beside Amadeus (OBE-167): the PKFare fake behind a proxy that
+                       holds every answer n ms, 0 to 60000; the API runs with APP_ENV test, every
+                       storefront searches in USD from Madrid, and a journey prices the first offer
+                       from the searched origin, else the page's first (default: no PKFare)
+  --pkfare-switched-off  PKFare's side set up as with --pkfare-delay-ms, every tenant's PKFare
+                       connection switched off: Amadeus alone in the PKFare runs' mode and currency
+  --app-env <env>      APP_ENV of the API: production (as on the VM) or test (default production;
+                       test with --pkfare-delay-ms or --pkfare-switched-off, which refuse production)
   --json <file>        also write the figures as JSON
   -h, --help           this text
 
@@ -255,6 +348,9 @@ const INTEGER_OPTIONS = Object.freeze([
   ["p95-budget-ms", 500, 1, 600_000],
   ["redis-db", 14, 1, 15],
   ["rules", 0, 0, 1_000],
+  // OBE-167: at most the SDK's time-out of a call (REQUEST_TIMEOUT_MS); 35 000 holds past the deadline (30 s in
+  // OBE-167's rounds; 8200 ms since its step 4, provisional).
+  ["pkfare-delay-ms", 0, 0, 60_000],
 ]);
 
 const camel = (name) => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
@@ -269,6 +365,7 @@ function parseOptions(argv) {
       allowPositionals: false,
       options: {
         ...Object.fromEntries(INTEGER_OPTIONS.map(([name]) => [name, { type: "string" }])),
+        "pkfare-switched-off": { type: "boolean" },
         "app-env": { type: "string" },
         json: { type: "string" },
         role: { type: "string" },
@@ -301,12 +398,38 @@ function parseOptions(argv) {
       "--rules needs a warm-up (--warmup 1 or more): after it the run checks that the API read them",
     );
   }
-  const appEnv = values["app-env"] ?? "production";
+  // --pkfare-delay-ms and --pkfare-switched-off (OBE-167): `pkfare` is undefined without them, so such a run sets up,
+  // checks and prints nothing of PKFare and runs as before.
+  const delayed = values["pkfare-delay-ms"] !== undefined;
+  const switchedOff = values["pkfare-switched-off"] === true;
+  options.pkfareDelayMs = delayed ? options.pkfareDelayMs : undefined;
+  options.pkfare =
+    delayed || switchedOff ? Object.freeze({ delayMs: options.pkfareDelayMs, switchedOff }) : undefined;
+  if (delayed && switchedOff) {
+    throw new UsageError(
+      "--pkfare-delay-ms and --pkfare-switched-off exclude each other: with its connections switched off nothing calls PKFare",
+    );
+  }
+  if (options.pkfare !== undefined) {
+    const option = delayed ? "--pkfare-delay-ms" : "--pkfare-switched-off";
+    if (values["app-env"] === "production") {
+      throw new UsageError(
+        `${option} runs the API with APP_ENV test: with APP_ENV production its host guard refuses every PKFare host ` +
+          "but PKFare's own, so PKFare would never be called (leave --app-env out, or give test)",
+      );
+    }
+    if (options.warmup === 0) {
+      throw new UsageError(
+        `${option} needs a warm-up (--warmup 1 or more): after it the run checks what reached PKFare`,
+      );
+    }
+  }
+  const appEnv = values["app-env"] ?? (options.pkfare === undefined ? "production" : "test");
   if (appEnv !== "production" && appEnv !== "test") {
     throw new UsageError("--app-env must be production or test");
   }
   options.appEnv = appEnv;
-  if (options.role !== undefined && options.role !== AMADEUS_ROLE) {
+  if (options.role !== undefined && options.role !== AMADEUS_ROLE && options.role !== PKFARE_ROLE) {
     throw new UsageError(`unknown --role ${options.role}`);
   }
   if (options.json === "") {
@@ -498,12 +621,50 @@ function maxOffersOf(url, body) {
 }
 
 /**
+ * The currency a search request asks for (OBE-167): `currencyCode` of a GET search's query or of a POST search's body;
+ * `undefined` when it names none.
+ */
+function askedCurrencyOf(url, body) {
+  const fromQuery = new URL(url, "http://stub").searchParams.get("currencyCode");
+  if (fromQuery !== null) {
+    return fromQuery;
+  }
+  try {
+    const asked = JSON.parse(body.toString("utf8"))?.currencyCode;
+    return typeof asked === "string" ? asked : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `value` with every `currency` that the stub wrote (STUB_CURRENCY) named `currency` instead (OBE-167), as the relay of
+ * test/integration/supply/pkfare-search.int.test.ts names the stub's offers: the amounts stay as they are.
+ */
+function inCurrency(value, currency) {
+  if (Array.isArray(value)) {
+    return value.map((item) => inCurrency(item, currency));
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        key === "currency" && item === STUB_CURRENCY ? currency : inCurrency(item, currency),
+      ]),
+    );
+  }
+  return value;
+}
+
+/**
  * A search answer of the stub with `offers` offers (the stub's repeated, each with its own id; 0 keeps the stub's) but
  * never more than `max`, what the search asked for (maxOffersOf), as Amadeus answers; every last ticketing day is set
- * to `lastTicketingDate`. Returns the payload and its number of offers; anything that is not a list of offers is
- * returned as it is, with `offers: undefined`.
+ * to `lastTicketingDate`. A search that asks for another `currency` than the stub's gets its offers named in that
+ * currency (OBE-167; the stub, like the merge, converts nothing), so an EUR search answers as before. Returns the
+ * payload and its number of offers; anything that is not a list of offers is returned as it is, with
+ * `offers: undefined`.
  */
-function reshapeSearchAnswer(payload, { offers, max, lastTicketingDate }) {
+function reshapeSearchAnswer(payload, { offers, max, lastTicketingDate, currency }) {
   let answer;
   try {
     answer = JSON.parse(payload.toString("utf8"));
@@ -515,9 +676,10 @@ function reshapeSearchAnswer(payload, { offers, max, lastTicketingDate }) {
     return { payload, offers: undefined };
   }
   const count = Math.min(offers === 0 ? source.length : offers, max);
+  const named = currency === undefined || currency === STUB_CURRENCY ? source : inCurrency(source, currency);
   const data = Array.from({ length: count }, (_, index) => ({
-    ...source[index % source.length],
-    id: offers === 0 ? source[index].id : String(index + 1),
+    ...named[index % named.length],
+    id: offers === 0 ? named[index].id : String(index + 1),
     lastTicketingDate,
   }));
   return {
@@ -638,6 +800,7 @@ export async function serveAmadeus(options, hooks = {}) {
                 offers: options.offers,
                 max,
                 lastTicketingDate,
+                currency: askedCurrencyOf(req.url ?? "/", body),
               });
               payload = reshaped.payload;
               if (reshaped.offers !== undefined) {
@@ -710,24 +873,27 @@ export async function startAmadeus(
     ],
   } = {},
 ) {
-  const logFile = join(runDir, "amadeus.log");
+  return await startRole(script, args, join(runDir, "amadeus.log"), "the Amadeus stub process");
+}
+
+/**
+ * Forks `script` with `args` (a child process of a `--role`, its output in `logFile`) and resolves once it sent its
+ * `ready` message with its URL: the URL, and its `stats`, `reset` and `stop`. `name` names the process in an error.
+ */
+async function startRole(script, args, logFile, name) {
   const log = openSync(logFile, "a");
   const child = fork(script, args, { env: {}, execArgv: [], stdio: ["ignore", log, log, "ipc"] });
   closeSync(log);
   const url = await new Promise((resolveUrl, reject) => {
     const onExit = (code) =>
-      reject(
-        new Error(
-          `the Amadeus stub process exited (${code}) before it listened:\n${tail(logFile, LOG_TAIL_LINES)}`,
-        ),
-      );
+      reject(new Error(`${name} exited (${code}) before it listened:\n${tail(logFile, LOG_TAIL_LINES)}`));
     child.once("exit", onExit);
     child.once("message", (message) => {
       child.off("exit", onExit);
       if (message?.type === "ready" && typeof message.url === "string") {
         resolveUrl(message.url);
       } else {
-        reject(new Error("the Amadeus stub process sent something unexpected"));
+        reject(new Error(`${name} sent something unexpected`));
       }
     });
   });
@@ -737,6 +903,342 @@ export async function startAmadeus(
     reset: () => ask(child, "reset"),
     stop: () => stopProcess(child),
   };
+}
+
+// ---- The PKFare side (OBE-167): the fake behind a holding proxy (child process, --role pkfare) ----------------------
+
+/**
+ * The PKFare counters of the proxy: per operation the calls, the fake's statuses and PKFare codes, the fake's own time,
+ * and the held answers the API stopped waiting for (it closed the connection first: a source past its deadline).
+ */
+function newPkfareCounters() {
+  return { startedAt: Date.now(), operations: new Map() };
+}
+
+function summarizePkfare(counters) {
+  const operations = {};
+  for (const [name, entry] of counters.operations) {
+    operations[name] = {
+      calls: entry.calls,
+      statuses: entry.statuses,
+      codes: entry.codes,
+      closedBeforeAnswer: entry.closedBeforeAnswer,
+      fakeMs: rounded(summarize(entry.fakeMs)),
+    };
+  }
+  return { seconds: round1(Math.max((Date.now() - counters.startedAt) / 1000, 0.001)), operations };
+}
+
+/**
+ * PKFare's `errorCode` of an answer (`0` is a success), the fake's own error as `fake:<code>` (its errors carry no
+ * `errorCode`), or `none`.
+ */
+function pkfareCodeOf(payload) {
+  try {
+    const answer = JSON.parse(payload.toString("utf8"));
+    if (typeof answer?.errorCode === "string" || typeof answer?.errorCode === "number") {
+      return String(answer.errorCode);
+    }
+    return typeof answer?.pkfareStub?.error === "string" ? `fake:${answer.pkfareStub.error}` : "none";
+  } catch {
+    return "none";
+  }
+}
+
+/**
+ * The scenario of the PrecisePricing answer that a run with PKFare derives at run time (OBE-167, `derivedPricingOf`):
+ * served beside the recorded set (`withAddedFixtures`), never written under the fake's `fixtures/`, and not PKFare's.
+ */
+const DERIVED_PRICING_SCENARIO = "derived-load-first-offer";
+
+/** Two JSON values with the same text. */
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * How the default `best` sort weighs a recorded Shopping solution (src/shopping/facets.ts: price, total duration,
+ * stops): PKF-056's total in cents (per traveller type its fare, tax and `tktFee` times its count, plus
+ * `platformServiceFee` and `merchantFee`, which is the offer's `grandTotal`: src/supply/adapters/pkfare/price-call.ts,
+ * the expected debit), the sum of its flights' `journeyTime` and its stops; `undefined` when one cannot be read.
+ */
+function bestOrderMembersOf(solution, flightsById) {
+  const cents = (member) => {
+    const value = Number(solution?.[member] ?? 0);
+    return Number.isFinite(value) ? Math.round(value * 100) : Number.NaN;
+  };
+  const count = (member) => Number(solution?.[member] ?? 0);
+  const total =
+    (cents("adtFare") + cents("adtTax") + cents("tktFee")) * count("adults") +
+    (cents("chdFare") + cents("chdTax") + cents("tktFee")) * count("children") +
+    (cents("infFare") + cents("infTax") + cents("tktFee")) * count("infants") +
+    cents("platformServiceFee") +
+    cents("merchantFee");
+  const flights = Object.values(solution?.journeys ?? {})
+    .flat()
+    .map((id) => flightsById.get(id));
+  if (flights.length === 0 || flights.some((flight) => flight === undefined) || !Number.isFinite(total)) {
+    return undefined;
+  }
+  const minutes = flights.reduce((sum, flight) => sum + Number(flight.journeyTime), 0);
+  const stops = flights.reduce((sum, flight) => sum + (flight.segmengtIds?.length ?? 0) - 1, 0);
+  return Number.isFinite(minutes) && Number.isFinite(stops) ? { total, minutes, stops } : undefined;
+}
+
+/**
+ * A PrecisePricing answer derived at run time from the recorded set (OBE-167; the lead's ruling 19 after the owner's
+ * answer of 2026-12-22, "Amadeus's offer (Recommended)") that confirms the recorded Shopping answer's first offer: the
+ * offer a journey prices when its page holds no offer from the searched origin (`offerToPrice`), PKFare's first, since
+ * the default sort `best` ranks it first among PKFare's offers whatever else the page holds. That offer is the solution
+ * no worse than every other in price, total duration and stops, and better than each in one of them; when no
+ * solution is, which offer comes first depends on the sort's weights or its order of ties, and the derivation refuses.
+ * The recorded PrecisePricing answer (precise-pricing/success.json) confirms another solution of the same Shopping
+ * answer and echoes that solution's searched members, its flights and its segments (each segment's members, the
+ * flights' `segmentIds` as Shopping's `segmengtIds`). The derived answer is that answer with every member it echoes
+ * taken from the first offer's searched values instead, and every other member (`baggageMap`, `miniRuleMap`,
+ * `baggages`, `bookingWithoutCard`, `ancillaryAvailability`) as recorded. It refuses, so the PKFare process does not
+ * start and the run exits 1, when such a member's searched value differs between the two offers, when their journeys,
+ * flights or segments differ in shape, or when the recorded answer holds anything of another offer. The answer is
+ * Velexis's, derived; the fake serves it under its own scenario on the recorded path (`withAddedFixtures`), never as a
+ * recorded file. Penalty answers as recorded: its answer is read by its code and its texts only (penalty.ts). No
+ * value of an answer appears in an error.
+ */
+function derivedPricingOf(set) {
+  const shoppingFixture = set.defaultOf("Shopping");
+  const pricingFixture = set.defaultOf("PrecisePricing");
+  const shopping = shoppingFixture?.body?.data;
+  const pricing = pricingFixture?.body?.data;
+  const refuse = (why) => {
+    throw new Error(`the derived PrecisePricing answer cannot be made: ${why}`);
+  };
+  if (
+    !Array.isArray(shopping?.solutions) ||
+    !Array.isArray(shopping?.flights) ||
+    !Array.isArray(shopping?.segments) ||
+    pricing?.solution === undefined ||
+    !Array.isArray(pricing?.flights) ||
+    !Array.isArray(pricing?.segments)
+  ) {
+    refuse("the recorded Shopping or PrecisePricing answer has no solutions, flights or segments");
+  }
+  const flightsById = new Map(shopping.flights.map((flight) => [flight.flightId, flight]));
+  const segmentsById = new Map(shopping.segments.map((segment) => [segment.segmentId, segment]));
+  const ranked = shopping.solutions.map((solution) => ({
+    solution,
+    members: bestOrderMembersOf(solution, flightsById),
+  }));
+  if (ranked.some((entry) => entry.members === undefined)) {
+    refuse("a recorded Shopping solution's price, duration or stops cannot be read");
+  }
+  const noWorse = (a, b) => a.total <= b.total && a.minutes <= b.minutes && a.stops <= b.stops;
+  const target = ranked.find((entry) =>
+    ranked.every(
+      (other) =>
+        other === entry || (noWorse(entry.members, other.members) && !noWorse(other.members, entry.members)),
+    ),
+  )?.solution;
+  if (target === undefined) {
+    refuse("no recorded Shopping solution comes first in every order of the best sort");
+  }
+  const source = shopping.solutions.find((solution) => solution.solutionId === pricing.solution.solutionId);
+  if (source === undefined) {
+    refuse("the recorded PrecisePricing answer echoes no solution of the recorded Shopping answer");
+  }
+  // A member of the answer: the target's searched value where the recorded answer echoes the source's, else as
+  // recorded, which the target's searched value must not contradict.
+  const derive = (answered, searchedSource, searchedTarget, member, searchedMember = member) => {
+    if (sameJson(answered, searchedSource[searchedMember])) {
+      if (searchedTarget[searchedMember] === undefined) {
+        refuse(`the first offer has no ${searchedMember}, which the recorded answer echoes`);
+      }
+      return structuredClone(searchedTarget[searchedMember]);
+    }
+    if (!sameJson(searchedSource[searchedMember], searchedTarget[searchedMember])) {
+      refuse(`${searchedMember} differs between the two offers, and the recorded answer does not echo it`);
+    }
+    return structuredClone(answered);
+  };
+  const derivedEach = (answered, searchedSource, searchedTarget, renamed = {}) =>
+    Object.fromEntries(
+      Object.entries(answered).map(([member, value]) => [
+        member,
+        derive(value, searchedSource, searchedTarget, member, renamed[member] ?? member),
+      ]),
+    );
+  const journeyNames = Object.keys(source.journeys ?? {});
+  if (!sameJson(journeyNames, Object.keys(target.journeys ?? {}))) {
+    refuse("the two offers' journeys differ");
+  }
+  const flights = [];
+  const segments = [];
+  for (const name of journeyNames) {
+    const sourceIds = source.journeys[name];
+    const targetIds = target.journeys[name];
+    if (!Array.isArray(sourceIds) || !Array.isArray(targetIds) || sourceIds.length !== targetIds.length) {
+      refuse("the two offers' flights differ in number");
+    }
+    sourceIds.forEach((sourceId, position) => {
+      const sourceFlight = flightsById.get(sourceId);
+      const targetFlight = flightsById.get(targetIds[position]);
+      const answeredFlight = pricing.flights.find((flight) => flight.flightId === sourceId);
+      const sourceSegmentIds = sourceFlight?.segmengtIds;
+      const targetSegmentIds = targetFlight?.segmengtIds;
+      if (
+        answeredFlight === undefined ||
+        !Array.isArray(sourceSegmentIds) ||
+        !Array.isArray(targetSegmentIds) ||
+        sourceSegmentIds.length !== targetSegmentIds.length
+      ) {
+        refuse("the two offers' segments differ in number, or the recorded answer lacks a flight");
+      }
+      flights.push(derivedEach(answeredFlight, sourceFlight, targetFlight, { segmentIds: "segmengtIds" }));
+      sourceSegmentIds.forEach((segmentId, index) => {
+        const answeredSegment = pricing.segments.find((segment) => segment.segmentId === segmentId);
+        const targetSegment = segmentsById.get(targetSegmentIds[index]);
+        if (answeredSegment === undefined || targetSegment === undefined) {
+          refuse("the recorded answer or the first offer lacks a segment");
+        }
+        segments.push(derivedEach(answeredSegment, segmentsById.get(segmentId), targetSegment));
+      });
+    });
+  }
+  if (flights.length !== pricing.flights.length || segments.length !== pricing.segments.length) {
+    refuse("the recorded answer holds flights or segments of another offer");
+  }
+  const data = {
+    ...structuredClone(pricing),
+    solution: derivedEach(pricing.solution, source, target),
+    flights,
+    segments,
+  };
+  return Object.freeze({
+    ...pricingFixture,
+    file: `derived/${DERIVED_PRICING_SCENARIO}.json (derived at run time from ${pricingFixture.file} and ${shoppingFixture.file})`,
+    scenario: DERIVED_PRICING_SCENARIO,
+    entry: null,
+    body: { ...structuredClone(pricingFixture.body), data },
+  });
+}
+
+/**
+ * Runs the PKFare fake (@velexis/testing/pkfare: the fake of X-058 on a free loopback port, answering from its recorded
+ * set) and a proxy in front of it that holds every answer `options.pkfareDelayMs` ms, until the parent disconnects or
+ * sends SIGTERM (the `--role pkfare` process, OBE-167). The operation of a request is its recorded path's. Shopping
+ * answers as recorded, all eight offers; PrecisePricing answers the answer `derivedPricingOf` derives, served beside the
+ * recorded set (only a journey that prices a PKFare offer asks it: `offerToPrice`); every other operation as recorded.
+ */
+async function servePkfare(options) {
+  const { loadFixtureSet, startPkfareFake, withAddedFixtures } = require("@velexis/testing/pkfare");
+  const recorded = loadFixtureSet();
+  const fake = await startPkfareFake({
+    fixtures: withAddedFixtures(recorded, [derivedPricingOf(recorded)]),
+  });
+  fake.script("PrecisePricing", { kind: "fixture", scenario: DERIVED_PRICING_SCENARIO });
+  const upstream = new URL(fake.url);
+  const holdMs = options.pkfareDelayMs ?? 0;
+  let counters = newPkfareCounters();
+  const entryOf = (operation) => {
+    let entry = counters.operations.get(operation);
+    if (entry === undefined) {
+      entry = { calls: 0, statuses: {}, codes: {}, closedBeforeAnswer: 0, fakeMs: [] };
+      counters.operations.set(operation, entry);
+    }
+    return entry;
+  };
+
+  const server = createHttpServer((req, res) => {
+    const received = performance.now();
+    const operation = fake.fixtures.route((req.url ?? "/").split("?")[0])?.operation ?? "other";
+    const entry = entryOf(operation);
+    entry.calls += 1;
+    let timer;
+    res.once("close", () => {
+      if (!res.writableFinished) {
+        clearTimeout(timer);
+        entry.closedBeforeAnswer += 1;
+      }
+    });
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      const headers = Object.fromEntries(
+        Object.entries(req.headers).filter(([name]) => name !== "connection"),
+      );
+      const forward = httpRequest(
+        { host: upstream.hostname, port: upstream.port, method: req.method, path: req.url, headers },
+        (answer) => {
+          const parts = [];
+          answer.on("data", (part) => parts.push(part));
+          answer.on("end", () => {
+            const status = answer.statusCode ?? 502;
+            const payload = Buffer.concat(parts);
+            const code = pkfareCodeOf(payload);
+            entry.statuses[status] = (entry.statuses[status] ?? 0) + 1;
+            entry.codes[code] = (entry.codes[code] ?? 0) + 1;
+            entry.fakeMs.push(performance.now() - received);
+            timer = setTimeout(() => {
+              if (!res.destroyed) {
+                res.writeHead(status, relayedHeaders(answer.headers, payload.length));
+                res.end(payload);
+              }
+            }, holdMs);
+          });
+        },
+      );
+      forward.on("error", () => {
+        if (!res.destroyed) {
+          res.writeHead(502, { "content-type": "application/json" });
+          res.end("{}");
+        }
+      });
+      forward.end(Buffer.concat(chunks));
+    });
+  });
+  await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+
+  process.on("message", (message) => {
+    if (message === null || typeof message !== "object") {
+      return;
+    }
+    if (message.type === "stats") {
+      process.send({ id: message.id, body: summarizePkfare(counters) });
+    } else if (message.type === "reset") {
+      counters = newPkfareCounters();
+      process.send({ id: message.id, body: null });
+    }
+  });
+  let stopping = false;
+  const stop = () => {
+    if (stopping) {
+      return;
+    }
+    stopping = true;
+    server.close();
+    server.closeAllConnections();
+    void fake.stop().finally(() => process.exit(0));
+  };
+  process.once("SIGTERM", stop);
+  process.once("disconnect", stop);
+  process.send({ type: "ready", url: `http://127.0.0.1:${server.address().port}` });
+}
+
+/** Starts the `--role pkfare` child process (OBE-167); resolves once its proxy listens. */
+async function startPkfare(options, runDir) {
+  const args = ["--role", PKFARE_ROLE, "--pkfare-delay-ms", String(options.pkfare.delayMs ?? 0)];
+  return await startRole(SCRIPT, args, join(runDir, "pkfare.log"), "the PKFare fake process");
+}
+
+/**
+ * The PKFare source's search deadline D (ms), read from the built adapter (`PKFARE_SEARCH_DEADLINE_MS`,
+ * src/supply/adapters/pkfare/search-call.ts), never a copy (OBE-167): the hold the figure without the suppliers' delays
+ * takes off a search is max(--stub-delay-ms, min(--pkfare-delay-ms, D)).
+ */
+function pkfareSearchDeadlineMs() {
+  const { PKFARE_SEARCH_DEADLINE_MS: deadline } = require(
+    join(BACKEND_DIR, "dist", "supply", "adapters", "pkfare", "search-call.js"),
+  );
+  if (!Number.isSafeInteger(deadline) || deadline <= 0) {
+    throw new Error("the built PKFare adapter names no search deadline (PKFARE_SEARCH_DEADLINE_MS)");
+  }
+  return deadline;
 }
 
 // ---- The API process and its measuring preload --------------------------------------------------------------------
@@ -988,7 +1490,10 @@ if (typeof process.send === "function") {
 }
 `;
 
-/** The variables of the API process: its `.env.example` files without the DSNs, and the run's own values. */
+/**
+ * The variables of the API process: its `.env.example` files without the DSNs, and the run's own values; with the
+ * PKFare side (OBE-167, `run.pkfareUrl`) PKFare's test host is its proxy.
+ */
 export function apiEnv(options, run) {
   const production = options.appEnv === "production";
   const values = exampleEnv([".env.example", "ota/backend/.env.example"]);
@@ -1015,6 +1520,7 @@ export function apiEnv(options, run) {
     OTA_ADMIN_SERVICE_KEY: run.keys.serviceKey,
     AMADEUS_BASE_URL_TEST: run.amadeusUrl,
     AMADEUS_BASE_URL_LIVE: run.amadeusUrl,
+    ...(run.pkfareUrl === undefined ? {} : { PKFARE_BASE_URL_TEST: run.pkfareUrl }),
     STOREFRONT_BASE_DOMAIN,
     PUBLIC_OTA_API_URL,
     SENTRY_DSN: "",
@@ -1219,8 +1725,11 @@ export function writeKeyFiles(runDir) {
   };
 }
 
-/** The markup rule of the tenant at `index`: net + 10 %, or net + 5.00 EUR per booking, in turn. */
-function markupRule(index, newId) {
+/**
+ * The markup rule of the tenant at `index`: net + 10 %, or net + 5.00 per booking in the storefronts' `currency` (EUR;
+ * USD in a run with PKFare, OBE-167: a fixed amount in another currency than the offer's does not apply), in turn.
+ */
+function markupRule(index, newId, currency = STUB_CURRENCY) {
   const rule = {
     id: newId("mkr"),
     scope: JSON.stringify({}),
@@ -1233,10 +1742,10 @@ function markupRule(index, newId) {
     ? { ...rule, name: "Ten percent", calculation: "percentage", percentage: "10" }
     : {
         ...rule,
-        name: "Five euros",
+        name: currency === STUB_CURRENCY ? "Five euros" : `Five ${currency}`,
         calculation: "fixed",
         fixed_amount: "5.00",
-        fixed_currency: "EUR",
+        fixed_currency: currency,
         applies_per: "booking",
       };
 }
@@ -1245,9 +1754,12 @@ function markupRule(index, newId) {
  * The tenants of the run, written as the platform and provisioning write them (see the file header, step 1): the
  * platform rows as velexis_migrator, the tenant rows through tenantTx as velexis_ota_app. booking-load.mjs passes
  * `extra`: `amadeusBaseUrl`, the shared account's `base_url` (the worker has no AMADEUS_BASE_URL_* override and calls
- * it), and `platformRows(platform, tenant)` and `tenantRows(trx, tenant)`, which add its own rows of each tenant.
+ * it), and `platformRows(platform, tenant)` and `tenantRows(trx, tenant)`, which add its own rows of each tenant. This
+ * script's run with PKFare passes `currency` (OBE-167): the storefronts' default currency and the fixed markup rule's,
+ * EUR without it.
  */
 export async function seedTenants(packages, run, count, extra = {}) {
+  const currency = extra.currency ?? STUB_CURRENCY;
   const { createPlatformDb, createPool, createTenantDb, tenantTx } = packages.db;
   const { encryptValue, LocalFileKeyProvider, newId } = packages.crypto;
   const quiet = { error: () => undefined };
@@ -1317,11 +1829,14 @@ export async function seedTenants(packages, run, count, extra = {}) {
       await tenantTx(tenantDb, tenant.schema, async (trx) => {
         await packages.seeds.seedStorefrontSettings(trx, {
           name: `${key} Travel`,
-          defaultCurrency: "EUR",
+          defaultCurrency: currency,
           defaultLocale: "en",
         });
         await packages.seeds.seedDefaultMarkupRule(trx);
-        await trx.insertInto("markup_rules").values(markupRule(index, newId)).execute();
+        await trx
+          .insertInto("markup_rules")
+          .values(markupRule(index, newId, currency))
+          .execute();
         await extra.tenantRows?.(trx, tenant);
       });
       tenants.push(tenant);
@@ -1332,11 +1847,129 @@ export async function seedTenants(packages, run, count, extra = {}) {
   }
 }
 
+// ---- Set-up: PKFare's rows (--pkfare-delay-ms, --pkfare-switched-off; OBE-167) --------------------------------------
+
+/**
+ * Writes PKFare's platform rows as velexis_migrator, as the platform writes them (OBE-159 step 8, X-075's shared rows of
+ * @velexis/testing): Velexis's PKFare account in `test` (`insertVelexisSupplierAccount`, with its new source and first
+ * supply id: the fake's synthetic partner id, its partner key encrypted with the run's keys as the platform encrypts
+ * it, wallet currency USD, which a priced PKFare offer needs, and a loopback host where nothing listens, so the API's
+ * PKFARE_BASE_URL_TEST, the proxy, is what it calls); PKFare's global switch on in `test` (it starts off, platform
+ * migration 0005), as staff would switch it; and each tenant's PKFare connection on the account's source
+ * (`insertConnectionWithSource`), `active` and switched on, or switched off (`sales_enabled` false) with
+ * `switchedOff`, so the engine never calls PKFare.
+ */
+async function writePkfare(packages, run, tenants, { switchedOff }) {
+  const { createPool } = packages.db;
+  const { encryptValue, LocalFileKeyProvider, newId } = packages.crypto;
+  // The fake's synthetic partner id and key, read here without starting it (the child process starts it).
+  const { FAKE_PARTNER_ID, FAKE_PARTNER_KEY } = require("@velexis/testing/pkfare");
+  const pool = createPool(run.migratorUrl, {
+    applicationName: "ota-load-seed",
+    logger: { error: () => undefined },
+    max: 1,
+  });
+  try {
+    const keys = await LocalFileKeyProvider.fromDir(run.keys.dir, "local:v1");
+    const accountId = newId("sac");
+    const { ciphertext, kekId } = await encryptValue(FAKE_PARTNER_KEY, {
+      aad: `platform.supplier_accounts.partner_key_ciphertext:${accountId}`,
+      keys,
+    });
+    const { sourceId } = await packages.testing.insertVelexisSupplierAccount(pool, {
+      id: accountId,
+      supplier_id: PKFARE_SUPPLIER,
+      environment: "test",
+      host: "http://127.0.0.1:9",
+      partner_id: FAKE_PARTNER_ID,
+      partner_key_ciphertext: ciphertext,
+      encryption_key_id: kekId,
+      status: "active",
+      wallet_currency: PKFARE_CURRENCY,
+    });
+    await pool.query(
+      "UPDATE platform.supplier_environments SET sales_enabled = true WHERE supplier_id = $1 AND environment = 'test'",
+      [PKFARE_SUPPLIER],
+    );
+    for (const tenant of tenants) {
+      await packages.testing.insertConnectionWithSource(pool, {
+        id: newId("sc"),
+        tenant_id: tenant.id,
+        provider: PKFARE_SUPPLIER,
+        environment: "test",
+        credential_source: "velexis",
+        supply_source_id: sourceId,
+        status: "active",
+        sales_enabled: !switchedOff,
+      });
+    }
+  } finally {
+    await pool.end();
+  }
+}
+
+/**
+ * After the warm-up (OBE-167): what reached PKFare. With --pkfare-delay-ms n every warm-up search has one PKFare
+ * `flight_search_sources` row, `ok` when n is below the source's deadline `deadlineMs` and `timed_out` otherwise (the
+ * answer held past it), and the fake counted one Shopping request per search; with --pkfare-switched-off nothing reached
+ * the fake and no PKFare row says it was called. Else it throws and the run exits 1 before measuring.
+ */
+async function checkPkfareAnswered(packages, run, tenants, pkfare, side, deadlineMs) {
+  const { createPool, createTenantDb, sql, tenantTx } = packages.db;
+  const pool = createPool(run.otaUrl, {
+    applicationName: "ota-load-report",
+    logger: { error: () => undefined },
+    max: 1,
+  });
+  let searches = 0;
+  const outcomes = {};
+  try {
+    const tenantDb = createTenantDb(pool, { appEnv: "test" });
+    for (const tenant of tenants) {
+      await tenantTx(tenantDb, tenant.schema, async (trx) => {
+        const { rows: counted } = await sql`SELECT count(*)::int AS n FROM flight_searches`.execute(trx);
+        searches += counted[0].n;
+        const { rows } = await sql`
+          SELECT outcome, count(*)::int AS n FROM flight_search_sources WHERE supplier = ${PKFARE_SUPPLIER}
+          GROUP BY outcome
+        `.execute(trx);
+        for (const row of rows) {
+          outcomes[row.outcome] = (outcomes[row.outcome] ?? 0) + row.n;
+        }
+      });
+    }
+  } finally {
+    await pool.end();
+  }
+  const stats = await side.stats();
+  const requests = Object.values(stats.operations).reduce((total, entry) => total + entry.calls, 0);
+  const shopping = stats.operations.Shopping?.calls ?? 0;
+  const seen = `${searches} warm-up searches; PKFare rows ${JSON.stringify(outcomes)}; ${requests} requests at the fake, ${shopping} of them Shopping`;
+  if (pkfare.switchedOff) {
+    const called = Object.entries(outcomes)
+      .filter(([outcome]) => outcome !== "skipped")
+      .reduce((total, [, n]) => total + n, 0);
+    if (requests > 0 || called > 0) {
+      throw new Error(`--pkfare-switched-off: the warm-up reached PKFare (${seen})`);
+    }
+    return;
+  }
+  const expected = pkfare.delayMs < deadlineMs ? "ok" : "timed_out";
+  if (searches === 0 || outcomes[expected] !== searches || shopping !== searches) {
+    throw new Error(
+      `--pkfare-delay-ms ${pkfare.delayMs}: after the warm-up PKFare did not answer every search ` +
+        `(each search's PKFare row ${expected}, held ${pkfare.delayMs} ms against the deadline of ${deadlineMs} ms, ` +
+        `and one Shopping request per search): ${seen}`,
+    );
+  }
+}
+
 // ---- Set-up: Velexis's supply rules (--rules, OBE-194) --------------------------------------------------------------
 
 /**
- * The origin of every rule's conditions: no route of the run (`ROUTES`, `WARMUP_ROUTE`) departs from it, and no offer
- * of the stub does (they all depart from Madrid), so no rule matches a search or an offer of the run.
+ * The origin of every rule's conditions: no route of the run (`ROUTES`, `WARMUP_ROUTE`, and with PKFare
+ * `PKFARE_RUN_ROUTES`) departs from it, and no offer of the stub does (they all depart from Madrid, STUB_ORIGIN), so no
+ * rule matches a search or an offer of the run.
  */
 const RULES_ORIGIN = "ZRH";
 
@@ -1464,8 +2097,13 @@ async function checkRulesRead(redis, tenants, count) {
   }
 }
 
-/** Rows and sizes of the measured tables (all tenants together), and each search's status and Amadeus time. */
-export async function databaseFigures(packages, run, tenants) {
+/**
+ * Rows and sizes of the measured tables (all tenants together), and each search's status and Amadeus time. With
+ * `sourcesSince` (a run with PKFare, OBE-167; the start of the measured phase) also the `flight_search_sources` rows of
+ * the searches created since then (`sources`: supplier, outcome, offers received, kept and dropped, `duration_ms`, by
+ * search) and the supplier of every priced offer (`pricedBy`, by priced offer id).
+ */
+export async function databaseFigures(packages, run, tenants, { sourcesSince } = {}) {
   const { createPool, createTenantDb, sql, tenantTx } = packages.db;
   const pool = createPool(run.otaUrl, {
     applicationName: "ota-load-report",
@@ -1478,6 +2116,8 @@ export async function databaseFigures(packages, run, tenants) {
       MEASURED_TABLES.map((table) => [table, { rows: 0, tableBytes: 0, indexBytes: 0, totalBytes: 0 }]),
     );
     const searches = new Map();
+    const sources = [];
+    const pricedBy = new Map();
     for (const tenant of tenants) {
       await tenantTx(tenantDb, tenant.schema, async (trx) => {
         for (const table of MEASURED_TABLES) {
@@ -1503,9 +2143,31 @@ export async function databaseFigures(packages, run, tenants) {
             durationMs: row.duration_ms,
           });
         }
+        if (sourcesSince !== undefined) {
+          const { rows: sourceRows } = await sql`
+            SELECT s.search_id, s.supplier, s.outcome, s.offers_received, s.offers_kept, s.offers_dropped, s.duration_ms
+              FROM flight_search_sources AS s JOIN flight_searches AS f ON f.id = s.search_id
+             WHERE f.created_at >= ${sourcesSince}
+          `.execute(trx);
+          for (const row of sourceRows) {
+            sources.push({
+              searchId: row.search_id,
+              supplier: row.supplier,
+              outcome: row.outcome,
+              offersReceived: row.offers_received,
+              offersKept: row.offers_kept,
+              offersDropped: row.offers_dropped,
+              durationMs: row.duration_ms,
+            });
+          }
+          const { rows: priced } = await sql`SELECT id, supplier FROM priced_offers`.execute(trx);
+          for (const row of priced) {
+            pricedBy.set(row.id, row.supplier);
+          }
+        }
       });
     }
-    return { tables, searches };
+    return sourcesSince === undefined ? { tables, searches } : { tables, searches, sources, pricedBy };
   } finally {
     await pool.end();
   }
@@ -1519,9 +2181,14 @@ export function visitorAddress(index, warmup) {
   return `198.${18 + ((n >> 16) & 1)}.${(n >> 8) & 255}.${n & 255}`;
 }
 
-/** The SIMPLE search of journey `index`: its own route and day (see ROUTES); the warm-up has its own. */
-function searchCriteria(index, warmup) {
-  const [origin, destination] = warmup ? WARMUP_ROUTE : ROUTES[Math.floor(index / DAYS) % ROUTES.length];
+/**
+ * The SIMPLE search of journey `index`: its own route and day (see ROUTES); the warm-up has its own. `routes` are the
+ * run's (RUN_ROUTES, or PKFARE_RUN_ROUTES in a run with PKFare).
+ */
+function searchCriteria(index, warmup, routes = RUN_ROUTES) {
+  const [origin, destination] = warmup
+    ? routes.warmup
+    : routes.measured[Math.floor(index / DAYS) % routes.measured.length];
   return {
     mode: "simple",
     originLocationCode: origin,
@@ -1601,7 +2268,26 @@ export function stopped(operation, answer) {
   return { outcome: "failed", detail: `${operation} ${answer.status} ${answer.code ?? ""}`.trim() };
 }
 
-/** One visitor's journey at `tenant`: search, the first results page, the price of the first offer. */
+/**
+ * The offer of the results page `page` that a journey prices. Without PKFare (`origin` undefined) the page's first
+ * offer, as before. In a run with PKFare (OBE-167; the owner's answer of 2026-12-22, "Amadeus's offer (Recommended)",
+ * as the lead's ruling 19 reads it) the first offer of the page that departs from the searched `origin`: an offer of
+ * the stub, since such a run searches from the stub's origin and no recorded PKFare offer departs from it
+ * (PKFARE_RUN_ROUTES); if the page holds none, the page's first offer, a PKFare offer (Amadeus refused the search and
+ * PKFare answered), which the derived PrecisePricing answer of the PKFare side confirms (`derivedPricingOf`). A
+ * load-test device: the storefront's visitor picks by what they see, not by the departure airport.
+ */
+function offerToPrice(page, origin) {
+  if (origin === undefined) {
+    return page[0];
+  }
+  return page.find((offer) => offer?.itineraries?.[0]?.originCode === origin) ?? page[0];
+}
+
+/**
+ * One visitor's journey at `tenant`: search, the first results page, the price of the first offer (in a run with
+ * PKFare, of the offer `offerToPrice` picks).
+ */
 async function journey(context, tenant, index, warmup, record) {
   const csrf = randomBytes(32).toString("base64url");
   const read = {
@@ -1620,11 +2306,12 @@ async function journey(context, tenant, index, warmup, record) {
     "Idempotency-Key": randomUUID(),
   });
   const pause = () => (context.thinkMs > 0 ? pauseFor(context.thinkMs) : undefined);
+  const criteria = searchCriteria(index, warmup, context.routes);
   const search = await call(context, record, {
     operation: "flights.search",
     method: "POST",
     path: "/v1/flight-searches",
-    body: searchCriteria(index, warmup),
+    body: criteria,
     headers: write(),
   });
   if (search.status !== 201 || typeof search.payload?.id !== "string") {
@@ -1637,10 +2324,16 @@ async function journey(context, tenant, index, warmup, record) {
     path: `/v1/flight-searches/${encodeURIComponent(search.payload.id)}/offers?limit=${RESULTS_LIMIT}`,
     headers: read,
   });
-  const offerId = Array.isArray(results.payload?.data) ? results.payload.data[0]?.id : undefined;
+  const page = Array.isArray(results.payload?.data) ? results.payload.data : [];
+  const offer = offerToPrice(page, context.pickFromOrigin ? criteria.originLocationCode : undefined);
+  const offerId = offer?.id;
   if (results.status !== 200 || typeof offerId !== "string") {
     return stopped("flights.listResults", results);
   }
+  // In a run with PKFare (OBE-167): whether the journey priced an offer from the searched origin or the page's first.
+  const pick = context.pickFromOrigin
+    ? { pick: offer?.itineraries?.[0]?.originCode === criteria.originLocationCode ? "origin" : "first" }
+    : {};
   await pause();
   const price = await call(context, record, {
     operation: "flights.price",
@@ -1650,9 +2343,9 @@ async function journey(context, tenant, index, warmup, record) {
     headers: write(),
   });
   if (price.status !== 201) {
-    return stopped("flights.price", price);
+    return { ...stopped("flights.price", price), ...pick };
   }
-  return { outcome: "completed" };
+  return { outcome: "completed", ...pick };
 }
 
 // ---- The run -----------------------------------------------------------------------------------------------------
@@ -1723,6 +2416,97 @@ async function runVisitors(context, tenants, { visitors, journeys, warmup }) {
   return { records, outcomes };
 }
 
+/**
+ * The figures of the PKFare side of a run (OBE-167; `side`: the proxy's counters, the source's deadline `deadlineMs`,
+ * the hold `holdMs` taken off each search): the searches without the suppliers' delays and without their sources'
+ * calls, flights.price per source (each without the holds of its source's calls), and per source its calls, the
+ * outcomes of its `flight_search_sources` rows of the measured phase, the offers received, kept and dropped, its share
+ * of the merged list (its kept offers of every source's) and the median and slowest `duration_ms` of its rows, with
+ * the JSON's ascending list of those durations (`durationMs.values`, as many as `count`: the rows that give the
+ * median and the slowest), so that a median over the rows of several runs can be taken (OBE-167's step 4; the lead's
+ * ruling 23 of 2026-12-22). The text report prints the median and the slowest only.
+ */
+function pkfareFiguresOf({ options, records, amadeus, database, side }) {
+  const searches = records.filter(
+    (r) => r.operation === "flights.search" && r.status >= 200 && r.status < 300,
+  );
+  const longest = new Map();
+  for (const row of database.sources) {
+    if (typeof row.durationMs === "number") {
+      longest.set(row.searchId, Math.max(longest.get(row.searchId) ?? 0, row.durationMs));
+    }
+  }
+  const measured = searches.filter((r) => longest.has(r.searchId)).map((r) => r.ms - longest.get(r.searchId));
+  const holdOf = (supplier) =>
+    supplier === PKFARE_SUPPLIER ? PKFARE_PRICE_CALLS * (options.pkfare.delayMs ?? 0) : options.stubDelayMs;
+  const priced = records.filter((r) => r.operation === "flights.price" && r.status >= 200 && r.status < 300);
+  const pricedBy = (r) => database.pricedBy.get(r.searchId) ?? "unknown";
+  // Both suppliers always (PKFare's zeros show that nothing reached it with --pkfare-switched-off), then any other.
+  const suppliers = [
+    ...new Set([
+      AMADEUS_SUPPLIER,
+      PKFARE_SUPPLIER,
+      ...database.sources.map((row) => row.supplier),
+      ...priced.map(pricedBy),
+    ]),
+  ];
+  const latency = {
+    "flights.search without the suppliers' delays": rounded(
+      summarize(searches.map((r) => r.ms - side.holdMs)),
+    ),
+    "flights.search without the sources' calls": rounded(summarize(measured)),
+  };
+  for (const supplier of suppliers) {
+    const own = priced.filter((r) => pricedBy(r) === supplier).map((r) => r.ms);
+    if (own.length > 0) {
+      latency[`flights.price of ${supplier}`] = rounded(summarize(own));
+      latency[`flights.price of ${supplier} without its delays`] = rounded(
+        summarize(own.map((ms) => ms - holdOf(supplier))),
+      );
+    }
+  }
+  const keptInAll = database.sources.reduce((total, row) => total + row.offersKept, 0);
+  const calls = {
+    [AMADEUS_SUPPLIER]: Object.fromEntries(
+      Object.entries(amadeus.operations).map(([operation, entry]) => [operation, entry.calls]),
+    ),
+    [PKFARE_SUPPLIER]: Object.fromEntries(
+      Object.entries(side.stats.operations).map(([operation, entry]) => [operation, entry.calls]),
+    ),
+  };
+  const sources = {};
+  for (const supplier of suppliers) {
+    const rows = database.sources.filter((row) => row.supplier === supplier);
+    const outcomes = {};
+    for (const row of rows) {
+      outcomes[row.outcome] = (outcomes[row.outcome] ?? 0) + 1;
+    }
+    const sum = (member) => rows.reduce((total, row) => total + row[member], 0);
+    const durationValues = rows
+      .map((row) => row.durationMs)
+      .filter((ms) => typeof ms === "number")
+      .sort((a, b) => a - b);
+    const durations = summarize(durationValues);
+    sources[supplier] = {
+      calls: calls[supplier] ?? {},
+      rows: rows.length,
+      outcomes,
+      offersReceived: sum("offersReceived"),
+      offersKept: sum("offersKept"),
+      offersDropped: sum("offersDropped"),
+      shareOfMergedListPercent: keptInAll === 0 ? undefined : round1((sum("offersKept") / keptInAll) * 100),
+      durationMs: {
+        count: durations.count,
+        median: durations.p50,
+        slowest: durations.max,
+        values: durationValues,
+      },
+      priced: priced.filter((r) => pricedBy(r) === supplier).length,
+    };
+  }
+  return { latency, sources };
+}
+
 /** The figures of a run, from what the visitors, the proxy, the API and the database saw. */
 function figuresOf({
   options,
@@ -1735,6 +2519,7 @@ function figuresOf({
   apiEnd,
   apiMemoryMaxBytes,
   database,
+  pkfare,
 }) {
   const { records, outcomes } = visits;
   const ok = (operation) =>
@@ -1746,12 +2531,19 @@ function figuresOf({
       typeof durationMs === "number" ? searches[index].ms - durationMs : undefined,
     )
     .filter((value) => value !== undefined);
+  // The search row's `duration_ms` is the longest call of the sources that answered (`durationOf`,
+  // src/shopping/searches.service.ts): the Amadeus call of a run with one source; with PKFare (OBE-167) PKFare's call
+  // whenever PKFare answered after the stub, so that line is named for what it takes off.
+  const answeredCallFigure =
+    pkfare === undefined
+      ? "flights.search without the Amadeus call"
+      : "flights.search without the longest answered call";
   const latency = {
     "flights.search": rounded(summarize(ok("flights.search"))),
     "flights.search without the stub delay": rounded(
       summarize(ok("flights.search").map((ms) => ms - options.stubDelayMs)),
     ),
-    "flights.search without the Amadeus call": rounded(summarize(amadeusTimes)),
+    [answeredCallFigure]: rounded(summarize(amadeusTimes)),
     "flights.listResults": rounded(summarize(ok("flights.listResults"))),
     "flights.price": rounded(summarize(ok("flights.price"))),
     "flights.price without the stub delay": rounded(
@@ -1809,7 +2601,16 @@ function figuresOf({
       },
     ]),
   );
-  const p95 = latency["flights.search without the stub delay"].p95;
+  // With PKFare (OBE-167) the budget judges flights.search without the suppliers' delays (ruling (e) of OBE-167's go
+  // note); without it, as before, without the stub delay.
+  const side =
+    pkfare === undefined ? undefined : pkfareFiguresOf({ options, records, amadeus, database, side: pkfare });
+  Object.assign(latency, side?.latency ?? {});
+  const budgetFigure =
+    side === undefined
+      ? "flights.search without the stub delay"
+      : "flights.search without the suppliers' delays";
+  const p95 = latency[budgetFigure].p95;
   const peakRss = Math.max(apiEnd.peakRssBytes, apiEnd.maxRssBytes);
   return {
     load: {
@@ -1823,16 +2624,45 @@ function figuresOf({
       appEnv: options.appEnv,
       // Only with --rules (OBE-194): the rules written before the run.
       ...(options.rules === undefined ? {} : { rules: options.rules }),
+      // Only with --pkfare-delay-ms or --pkfare-switched-off (OBE-167): the PKFare side, the storefronts' currency, the
+      // source's deadline read from the built adapter and the hold taken off each search.
+      ...(pkfare === undefined
+        ? {}
+        : {
+            currency: PKFARE_CURRENCY,
+            pkfare: {
+              delayMs: options.pkfare.delayMs ?? null,
+              switchedOff: options.pkfare.switchedOff,
+              searchDeadlineMs: pkfare.deadlineMs,
+              suppliersDelaysMs: pkfare.holdMs,
+              // The pick of a run with PKFare (`offerToPrice`): the searches' origin and the derived PrecisePricing
+              // answer's scenario (`derivedPricingOf`).
+              searchesFrom: STUB_ORIGIN,
+              derivedPricing: DERIVED_PRICING_SCENARIO,
+            },
+          }),
     },
     phase: {
       seconds: round1(phaseMs / 1000),
       journeys: { completed: completedJourneys, refused: count("refused"), failed: count("failed") },
       journeysPerSecond: round1(completedJourneys / (phaseMs / 1000)),
       inFlightRequests: { mean: round1(context.busyMs / phaseMs), max: context.maxInFlight },
+      // Only with PKFare (OBE-167): the journeys that asked flights.price, by the offer `offerToPrice` picked: one from
+      // the searched origin, or the page's first (no offer from the searched origin on the page).
+      ...(pkfare === undefined
+        ? {}
+        : {
+            picks: {
+              fromSearchedOrigin: outcomes.filter((o) => o.pick === "origin").length,
+              firstOfPage: outcomes.filter((o) => o.pick === "first").length,
+            },
+          }),
     },
     latencyMs: latency,
     answers,
     amadeus,
+    // Only with PKFare (OBE-167): its proxy's counters, and per source the figures of pkfareFiguresOf.
+    ...(pkfare === undefined ? {} : { pkfare: pkfare.stats, sources: side.sources }),
     statementsMs: statements,
     api: {
       // The API process's CPU time over the measured phase (user and system), and per completed journey: the
@@ -1861,6 +2691,7 @@ function figuresOf({
       p95Ms: p95,
       budgetMs: options.p95BudgetMs,
       within: p95 !== undefined && p95 <= options.p95BudgetMs,
+      ...(pkfare === undefined ? {} : { figure: budgetFigure }),
     },
     unexpected,
   };
@@ -1872,6 +2703,68 @@ const pad = (value, width) => String(value ?? "-").padStart(width);
 const SUMMARY_HEADER = `${pad("count", 7)}${pad("mean", 9)}${pad("p50", 9)}${pad("p90", 9)}${pad("p95", 9)}${pad("p99", 9)}${pad("max", 9)}`;
 const summaryLine = (label, s, width) =>
   `  ${label.padEnd(width)}${pad(s.count, 7)}${pad(s.mean, 9)}${pad(s.p50, 9)}${pad(s.p90, 9)}${pad(s.p95, 9)}${pad(s.p99, 9)}${pad(s.max, 9)}\n`;
+
+/**
+ * The report's part on the sources of a run with PKFare (OBE-167): per source the outcomes of its `flight_search_sources`
+ * rows of the measured phase, the offers received, kept and dropped, its share of the merged list, the median and the
+ * slowest `duration_ms` of its rows, its priced offers and its calls; then PKFare's calls at its proxy.
+ */
+function sourcesText(figures) {
+  const lines = [];
+  const outcomeNames = ["ok", "empty", "failed", "timed_out", "skipped"];
+  lines.push("\nSources of the measured phase's searches (their flight_search_sources rows, all tenants)\n");
+  lines.push(
+    `  ${"source".padEnd(9)}${pad("rows", 6)}${outcomeNames.map((name) => pad(name, name.length + 2)).join("")}` +
+      `${pad("received", 10)}${pad("kept", 8)}${pad("dropped", 9)}${pad("share %", 9)}${pad("duration p50", 14)}` +
+      `${pad("slowest", 9)}${pad("priced", 8)}\n`,
+  );
+  for (const [supplier, s] of Object.entries(figures.sources)) {
+    lines.push(
+      `  ${supplier.padEnd(9)}${pad(s.rows, 6)}` +
+        `${outcomeNames.map((name) => pad(s.outcomes[name] ?? 0, name.length + 2)).join("")}` +
+        `${pad(s.offersReceived, 10)}${pad(s.offersKept, 8)}${pad(s.offersDropped, 9)}` +
+        `${pad(s.shareOfMergedListPercent, 9)}${pad(s.durationMs.median, 14)}${pad(s.durationMs.slowest, 9)}` +
+        `${pad(s.priced, 8)}\n`,
+    );
+  }
+  const { fromSearchedOrigin, firstOfPage } = figures.phase.picks;
+  lines.push(
+    `  offers the journeys priced: ${fromSearchedOrigin} the first from the searched origin, ${firstOfPage} the ` +
+      "page's first (no offer from the searched origin on the page)\n",
+  );
+  const callText = (calls) =>
+    Object.entries(calls)
+      .map(([operation, n]) => `${operation} ${n}`)
+      .join(", ") || "none";
+  lines.push(
+    `  calls of the measured phase: ${Object.entries(figures.sources)
+      .map(([supplier, s]) => `${supplier} ${callText(s.calls)}`)
+      .join("; ")}\n`,
+  );
+  const held = figures.load.pkfare.switchedOff
+    ? "nothing held"
+    : `every answer held ${figures.load.pkfare.delayMs} ms`;
+  lines.push(
+    `\nPKFare at its proxy (${held}; the fake answers from its recorded set, PrecisePricing with ` +
+      `${figures.load.pkfare.derivedPricing})\n`,
+  );
+  const operations = Object.entries(figures.pkfare.operations);
+  if (operations.length === 0) {
+    lines.push("  no request\n");
+  }
+  for (const [operation, entry] of operations) {
+    const counts = (map) =>
+      Object.entries(map)
+        .map(([key, n]) => `${key}: ${n}`)
+        .join(", ");
+    lines.push(
+      `  ${operation.padEnd(15)} ${pad(entry.calls, 6)} calls (fake status ${counts(entry.statuses) || "-"}; ` +
+        `code ${counts(entry.codes) || "-"}); ${entry.closedBeforeAnswer} closed by the API before the held answer; ` +
+        `fake time p95 ${entry.fakeMs.p95 ?? "-"} ms\n`,
+    );
+  }
+  return lines.join("");
+}
 
 function report(run, figures) {
   const lines = [];
@@ -1895,12 +2788,30 @@ function report(run, figures) {
       `APP_ENV ${load.appEnv}` +
       `${load.rules === undefined ? "" : `, ${load.rules} of Velexis's rules (each naming the run's source, matching no search)`}\n`,
   );
+  if (load.pkfare !== undefined) {
+    const { delayMs, switchedOff, searchDeadlineMs, suppliersDelaysMs, searchesFrom, derivedPricing } =
+      load.pkfare;
+    add(
+      `  pkfare    ${
+        switchedOff
+          ? "set up with every tenant's connection switched off (Amadeus alone)"
+          : `beside Amadeus, every answer held ${delayMs} ms`
+      }; searches in ${load.currency}; the source's search deadline ${searchDeadlineMs} ms (the built adapter); ` +
+        `the suppliers' delays taken off each search ${suppliersDelaysMs} ms\n`,
+    );
+    add(
+      `  pick      searches from ${searchesFrom}; a journey prices the first offer from the searched origin, else ` +
+        `the page's first (a PKFare offer, PrecisePricing answering ${derivedPricing}, derived from the recorded set)\n`,
+    );
+  }
   add(
     `  phase     ${phase.seconds} s: ${phase.journeys.completed} journeys completed, ${phase.journeys.refused} ` +
       `refused (429 after ${load.maxRetries} retries), ${phase.journeys.failed} failed; ${phase.journeysPerSecond} ` +
       `journeys/s; requests in flight: mean ${phase.inFlightRequests.mean}, max ${phase.inFlightRequests.max}\n`,
   );
-  const width = 42;
+  // The PKFare lines of a run with PKFare (OBE-167) have longer labels, the longest "flights.search without the
+  // longest answered call".
+  const width = figures.pkfare === undefined ? 42 : 50;
   add(`\nLatency of the 2xx answers (ms)${" ".repeat(width - 29)}${SUMMARY_HEADER}\n`);
   for (const [label, summary] of Object.entries(figures.latencyMs)) {
     add(summaryLine(label, summary, width));
@@ -1929,6 +2840,9 @@ function report(run, figures) {
     `  search answers with offers: ${answered.count}; offers asked for (max, maxFlightOffers) ${p50AndMax(asked)}; ` +
       `offers answered ${p50AndMax(answered)}; answers with more than asked for: ${moreThanAsked}\n`,
   );
+  if (figures.pkfare !== undefined) {
+    add(sourcesText(figures));
+  }
   add(`\nStatements of the API (pg client, ms)${" ".repeat(width - 35)}${SUMMARY_HEADER}  rows\n`);
   for (const [key, summary] of Object.entries(figures.statementsMs).sort(([a], [b]) => a.localeCompare(b))) {
     add(`${summaryLine(key, summary, width).trimEnd()}${pad(summary.meanRows, 6)}\n`);
@@ -1957,8 +2871,12 @@ function report(run, figures) {
     );
   }
   const { budget } = figures;
+  const judged =
+    budget.figure === undefined
+      ? "flights.search p95 without the stub delay"
+      : `${budget.figure.replace("flights.search", "flights.search p95")} (${load.pkfare.suppliersDelaysMs} ms off each search)`;
   add(
-    `\nflights.search p95 without the stub delay: ${budget.p95Ms ?? "-"} ms, budget ${budget.budgetMs} ms: ` +
+    `\n${judged}: ${budget.p95Ms ?? "-"} ms, budget ${budget.budgetMs} ms: ` +
       `${budget.within ? "within the budget" : "OVER THE BUDGET"}\n`,
   );
   if (figures.unexpected.length > 0) {
@@ -1970,8 +2888,16 @@ function report(run, figures) {
 // ---- Main --------------------------------------------------------------------------------------------------------
 
 async function run(options) {
-  checkBuilt();
+  checkBuilt(options.pkfare === undefined ? BUILT_FILES : [...BUILT_FILES, ...PKFARE_BUILT_FILES]);
   const packages = loadPackages();
+  // OBE-167: the PKFare source's deadline D, read from the built adapter, and the hold the figure without the
+  // suppliers' delays takes off each search, max(--stub-delay-ms, min(n, D)); the stub's delay alone when nothing calls
+  // PKFare (--pkfare-switched-off).
+  const pkfareDeadlineMs = options.pkfare === undefined ? undefined : pkfareSearchDeadlineMs();
+  const suppliersDelaysMs =
+    options.pkfare === undefined || options.pkfare.switchedOff
+      ? options.stubDelayMs
+      : Math.max(options.stubDelayMs, Math.min(options.pkfare.delayMs, pkfareDeadlineMs));
   const { defineConfig, env, loadDevEnvFiles } = packages.config;
   loadDevEnvFiles({ appDir: BACKEND_DIR });
   const settings = defineConfig({
@@ -2056,16 +2982,32 @@ async function run(options) {
       healthPort: await freePort(),
       amadeusUrl: "",
     };
-    const tenants = await seedTenants(packages, run, options.tenants);
+    const tenants = await seedTenants(
+      packages,
+      run,
+      options.tenants,
+      options.pkfare === undefined ? {} : { currency: PKFARE_CURRENCY },
+    );
     throwIfInterrupted();
     if (options.rules !== undefined) {
       await writeRules(packages, run, options.rules);
+      throwIfInterrupted();
+    }
+    if (options.pkfare !== undefined) {
+      await writePkfare(packages, run, tenants, options.pkfare);
       throwIfInterrupted();
     }
     const amadeus = await startAmadeus(options, runDir);
     cleanups.push(() => amadeus.stop());
     throwIfInterrupted();
     run.amadeusUrl = amadeus.url;
+    let pkfare;
+    if (options.pkfare !== undefined) {
+      pkfare = await startPkfare(options, runDir);
+      cleanups.push(() => pkfare.stop());
+      throwIfInterrupted();
+      run.pkfareUrl = pkfare.url;
+    }
     const api = await startApi(options, run);
     cleanups.push(() => api.stop());
     throwIfInterrupted();
@@ -2079,6 +3021,9 @@ async function run(options) {
       maxInFlight: 0,
       busyMs: 0,
       startedAt: performance.now(),
+      // OBE-167: a run with PKFare searches from the stub's origin and prices the offer `offerToPrice` picks.
+      routes: options.pkfare === undefined ? RUN_ROUTES : PKFARE_RUN_ROUTES,
+      pickFromOrigin: options.pkfare !== undefined,
     };
 
     if (options.warmup > 0) {
@@ -2105,12 +3050,17 @@ async function run(options) {
       if (options.rules !== undefined) {
         await checkRulesRead(redis, tenants, options.rules);
       }
+      if (options.pkfare !== undefined) {
+        await checkPkfareAnswered(packages, run, tenants, options.pkfare, pkfare, pkfareDeadlineMs);
+      }
       await pauseFor(BUCKET_REFILL_MS);
       throwIfInterrupted();
     }
     out(`search-load: warm-up done; ${options.searches} journeys…\n`);
-    await Promise.all([amadeus.reset(), api.reset()]);
+    await Promise.all([amadeus.reset(), api.reset(), pkfare?.reset()]);
     Object.assign(context, { inFlight: 0, maxInFlight: 0, busyMs: 0, startedAt: performance.now() });
+    // OBE-167: the searches the API creates from now on are the measured phase's (their `created_at`).
+    const phaseStartedAt = new Date();
     const phaseStarted = performance.now();
     const visits = await runVisitors(context, tenants, {
       visitors: options.visitors,
@@ -2119,7 +3069,11 @@ async function run(options) {
     });
     throwIfInterrupted();
     const phaseMs = performance.now() - phaseStarted;
-    const [amadeusFigures, apiEnd] = await Promise.all([amadeus.stats(), api.stats()]);
+    const [amadeusFigures, apiEnd, pkfareFigures] = await Promise.all([
+      amadeus.stats(),
+      api.stats(),
+      pkfare?.stats(),
+    ]);
     runInfo.loadAverage.end = loadAverage();
     const versionPool = packages.db.createPool(run.otaUrl, {
       applicationName: "ota-load-report",
@@ -2139,7 +3093,16 @@ async function run(options) {
       apiStart,
       apiEnd,
       apiMemoryMaxBytes,
-      database: await databaseFigures(packages, run, tenants),
+      database: await databaseFigures(
+        packages,
+        run,
+        tenants,
+        options.pkfare === undefined ? {} : { sourcesSince: phaseStartedAt },
+      ),
+      pkfare:
+        options.pkfare === undefined
+          ? undefined
+          : { stats: pkfareFigures, deadlineMs: pkfareDeadlineMs, holdMs: suppliersDelaysMs },
     });
     out(report(runInfo, figures));
     if (options.json !== undefined) {
@@ -2192,6 +3155,10 @@ async function main() {
   }
   if (options.role === AMADEUS_ROLE) {
     await serveAmadeus(options);
+    return undefined;
+  }
+  if (options.role === PKFARE_ROLE) {
+    await servePkfare(options);
     return undefined;
   }
   return await run(options);

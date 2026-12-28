@@ -181,7 +181,10 @@ paid from a supplier balance and that hold captured money without a ticket, or w
 
 The page shows the deadline as the API answers it and sets no number of its own: N, K and H (OADR-0020 item 7) stay
 the owner's to set. No open case can arise on the stub yet: the cases come from `booking_supplier_orders`, and nothing
-adds a row before OBE-169 to OBE-174, so every OTA sees the empty text today ([[open-case]]). The page is OADR-0020
+adds a row before OBE-169 to OBE-174, so every OTA sees the empty text today ([[open-case]]). 2026-12-22: since
+OBE-169 a checkout of a source paid from a supplier balance writes such a row, locally and in tests only, but no case
+arises from it yet: its booking stays `pending` with nothing captured until OBE-170, and the mark of an order whose
+answer was lost is OBE-173's. The page is OADR-0020
 item 9 in the part OAD-027 builds, accepted with the owner's go for wave 81 on 2026-12-03; the page's words, the menu
 entry last under Operations, a deadline equal to now counting as overdue, the order (nearest deadline, then earliest
 opening, then booking id) and a kind or state it does not know shown as the API's own value are Proposed (lead), made
@@ -500,6 +503,9 @@ Since OBE-218 (the owner's pick 2B of 2026-12-08) a booking of a source the reco
 view at once after an unknown Create order, with one staff alert that names no supplier; **Not booked** fails it, voids
 the authorisation and e-mails `booking.not_confirmed`, whose flights are read with the booking's own supplier's reader.
 No such booking can arise yet: no source other than Amadeus creates orders before OBE-173 and OBE-198 are merged.
+2026-12-22: since OBE-169 such a booking can arise locally and in tests, for a source paid from a supplier balance,
+which stays off in every deployed environment; until OBE-179 merges, **Order found** answers `500` for it and **Not
+booked** releases its hold although an order may exist, a gap the owner accepted on 2026-12-22.
 
 ```diagram
 flow-close-review

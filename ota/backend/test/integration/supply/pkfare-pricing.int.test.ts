@@ -15,11 +15,14 @@
 //   - the atomic step (PricedOffersRepository.consumePriceReference, through tenantTx as velexis_ota_app): of two callers
 //     one gets a PKFare priced offer's reference, and a consumed or expired one is refused (acceptance 4);
 //   - two PKFare offers together refused `422 OFFER_COMBINATION_INVALID` `not_combinable` before any call;
-//   - a checkout opened on a PKFare priced offer and paid: checkout.complete answers `422 UNPROCESSABLE`
-//     `offer_not_bookable` from the PKFare Create order's placement until OBE-169 (point 3 (k) of OBE-162's note of
-//     2026-12-17), before the claim: no booking, the checkout and the payment unchanged, no Stripe or PKFare call. Its
-//     traveller carries a date of birth, a gender and a passport with its expiry and nationality, so the completeness
-//     check that runs before the placement passes under OBE-163's requirements too.
+//   - a checkout opened on a PKFare priced offer and paid: since OBE-169 the PKFare Create order books with
+//     PreciseBooking (pkfare-one-order-per-checkout.int.test.ts), and its placement needs Velexis's contact of the
+//     configuration (A35), which this file's API does not have: checkout.complete answers `424 SUPPLIER_NOT_CONFIGURED`
+//     from the placement, before the claim: no booking, the checkout and the payment unchanged, no Stripe or PKFare
+//     call. Its traveller carries a date of birth, a gender and a passport with its expiry and nationality, so the
+//     completeness check that runs before the placement passes under OBE-163's requirements too. 2026-12-22 (OBE-169;
+//     the owner's answer of 2026-12-22, "Yes, OBE-169 may (Recommended)"): this case pinned OBE-162's placeholder
+//     (`422 UNPROCESSABLE` `offer_not_bookable` until OBE-169) and changed with it, in a commit of its own.
 //
 // The rows are those of pkfare-search.int.test.ts (X-075's and OBE-159's builders): Velexis's PKFare account with the
 // fake's synthetic partner id and its partner key sealed as the platform seals it, PKFare's global switch on in `test`
@@ -29,6 +32,11 @@
 // own host is a loopback port where nothing listens, so the environment's override (the fake) is shown to win and nothing
 // leaves the machine. The client's time-out of PrecisePricing is short here (`PKFARE_LIMITS`). No answer is derived:
 // every PrecisePricing answer is a recorded file or a refusal this file scripts, named as scripted.
+// 2026-12-22 (OBE-164; the owner's answer of 2026-12-21, "Yes, widen both (Recommended)", puts this file in its Files
+// for what it pins of the new Penalty call): a PKFare priced offer's stored answer holds Penalty's kept texts beside the
+// solution's copy (`penalty`, answered by the fake's recorded penalty/success.json), so the members of the stored answer
+// are `penalty`, `solution` and `velexis`; Penalty's own outcomes are pkfare-fare-rules.int.test.ts's. Nothing else of the
+// file changes: its request lists filter by operation, and a refused PrecisePricing sends no Penalty.
 import { randomBytes, randomUUID } from "node:crypto";
 import { Global, Module, type DynamicModule } from "@nestjs/common";
 import { encryptValue, hashApiKey, type KeyProvider } from "@velexis/crypto";
@@ -454,9 +462,10 @@ describe("priced: flights.price of a PKFare offer [OBE-162 AC1]", () => {
     const validUntil = row.supplier_valid_until?.getTime() ?? 0;
     expect(validUntil).toBeGreaterThanOrEqual(before + VALIDITY_MS);
     expect(validUntil).toBeLessThanOrEqual(row.created_at.getTime() + VALIDITY_MS);
-    // The answer's allow-list copy beside the version 2 snapshot, which names the stored offer by its reference.
+    // The answer's allow-list copy beside the version 2 snapshot, which names the stored offer by its reference; since
+    // OBE-164 with Penalty's kept texts (`penalty`) beside it.
     const response = row.response as { solution: Record<string, unknown>; velexis: Record<string, unknown> };
-    expect(Object.keys(response).sort()).toEqual(["solution", "velexis"]);
+    expect(Object.keys(response).sort()).toEqual(["penalty", "solution", "velexis"]);
     expect(response.solution["solutionId"]).toBe(solution.solutionId);
     expect(response.solution).not.toHaveProperty("miniRuleMap");
     expect(response.velexis).toMatchObject({
@@ -629,8 +638,8 @@ describe("the single-use price reference [OBE-162 AC4]", () => {
   });
 });
 
-describe("a checkout of a PKFare priced offer before OBE-169 (point 3 (k) of OBE-162's note)", () => {
-  it("[OBE-162] answers checkout.complete 422 UNPROCESSABLE offer_not_bookable from the placement, before the claim: no booking, nothing sent or charged", async () => {
+describe("a checkout of a PKFare priced offer without Velexis's contact of the configuration (OBE-169; OBE-162's placeholder before it)", () => {
+  it("[OBE-169] answers checkout.complete 424 SUPPLIER_NOT_CONFIGURED from the placement, before the claim: no booking, nothing sent or charged", async () => {
     const offer = await pricedOfferOfSearch();
     const priced = await post("/v1/priced-offers", betaKeys.sk, { offerIds: [offer.id] });
     expect(priced.status).toBe(201);
@@ -691,10 +700,10 @@ describe("a checkout of a PKFare priced offer before OBE-169 (point 3 (k) of OBE
 
     const res = await post(`/v1/checkouts/${checkoutId}/complete`, betaKeys.sk, {});
 
-    expect(res.status).toBe(422);
+    expect(res.status).toBe(424);
     expectResponseToMatch("completeCheckout", res);
-    const error = (res.body as { error: { code: string; details: unknown } }).error;
-    expect([error.code, error.details]).toEqual(["UNPROCESSABLE", { reason: "offer_not_bookable" }]);
+    const error = (res.body as { error: { code: string; details?: unknown } }).error;
+    expect([error.code, error.details]).toEqual(["SUPPLIER_NOT_CONFIGURED", undefined]);
     expectNoPkfareValue(res.body);
     // Nothing claimed, sent or charged: no booking, no Stripe or PKFare call, the checkout and the payment unchanged.
     expect(
@@ -707,8 +716,8 @@ describe("a checkout of a PKFare priced offer before OBE-169 (point 3 (k) of OBE
     expect(fake.requests()).toEqual([]);
     expect(await checkoutRow()).toEqual(checkoutBefore);
     expect(await paymentRow()).toEqual(paymentBefore);
-    // The refusal is the PKFare Create order's placement, not the ticketing policy's (the OTA is on
-    // issue_after_payment, and the policy's refusal logs bookings.offer_not_bookable).
+    // The refusal is the PKFare Create order's placement (no contact of the configuration), not the ticketing policy's
+    // (the OTA is on issue_after_payment, and the policy's refusal logs bookings.offer_not_bookable).
     expect(
       api.sink
         .records()

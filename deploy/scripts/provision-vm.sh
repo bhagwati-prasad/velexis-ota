@@ -246,12 +246,12 @@ step_packages() {
     nftables
   install -d -m 0755 /etc/apt/keyrings
 
-  # Node.js (NodeSource)
-  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
+  # Node.js (NodeSource). Its key only with the fingerprint of the key its address served on 2026-12-24 (none published; FIX-W93-DEPLOY-KEYS)
+  bash "$DEPLOY_DIR/scripts/apt-signing-key.sh" https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key 6F71F525282841EEDAF851B42F59B5F99B1BE0B4 /etc/apt/keyrings/nodesource.gpg
   echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" \
     > /etc/apt/sources.list.d/nodesource.list
-  # PostgreSQL (PGDG)
-  curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor --yes -o /etc/apt/keyrings/pgdg.gpg
+  # PostgreSQL (PGDG). Its key only with the fingerprint of PostgreSQL's download page (FIX-W93-DEPLOY-KEYS)
+  bash "$DEPLOY_DIR/scripts/apt-signing-key.sh" https://www.postgresql.org/media/keys/ACCC4CF8.asc B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 /etc/apt/keyrings/pgdg.gpg
   echo "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${CODENAME}-pgdg main" \
     > /etc/apt/sources.list.d/pgdg.list
   # Redis (packages.redis.io), pinned to 7.4. Its signing key only if it is the one of Redis's APT page (FIX-W89-REDIS-KEY)
@@ -260,8 +260,8 @@ step_packages() {
     > /etc/apt/sources.list.d/redis.list
   printf 'Package: redis redis-server redis-tools\nPin: version %s\nPin-Priority: 1001\n' "$REDIS_PIN" \
     > /etc/apt/preferences.d/velexis-redis
-  # Caddy (official repository), pinned to 2.8
-  curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/caddy.gpg
+  # Caddy (official repository), pinned to 2.8. Its key only with the fingerprint of the key Cloudsmith names (FIX-W93-DEPLOY-KEYS)
+  bash "$DEPLOY_DIR/scripts/apt-signing-key.sh" https://dl.cloudsmith.io/public/caddy/stable/gpg.key 65760C51EDEA2017CEA2CA15155B6D79CA56EA34 /etc/apt/keyrings/caddy.gpg
   echo "deb [signed-by=/etc/apt/keyrings/caddy.gpg] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" \
     > /etc/apt/sources.list.d/caddy.list
   printf 'Package: caddy\nPin: version %s\nPin-Priority: 1001\n' "$CADDY_PIN" > /etc/apt/preferences.d/velexis-caddy
@@ -1044,7 +1044,7 @@ step_node() {
   local apt="$VELEXIS_ROOT/etc/apt" changed=0
   [[ "$NODE_MAJOR" =~ ^[1-9][0-9]*$ ]] || die "NODE_MAJOR must be the number of a Node.js major version (found: $NODE_MAJOR)"
   log "Node.js ${NODE_MAJOR} and pnpm ${PNPM_VERSION}"
-  [ -s "$apt/keyrings/nodesource.gpg" ] || die "NodeSource's key /etc/apt/keyrings/nodesource.gpg is missing: run the step packages first"
+  [ -s "$apt/keyrings/nodesource.gpg" ] || die "NodeSource's key /etc/apt/keyrings/nodesource.gpg is missing or empty: on a new VM run the step packages first; on a provisioned VM the line of deployment-single-vm.md § Redis 7.4 for a vendor's key writes it: sudo bash /srv/velexis/current/deploy/scripts/apt-signing-key.sh https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key 6F71F525282841EEDAF851B42F59B5F99B1BE0B4 /etc/apt/keyrings/nodesource.gpg"
   if node_apt_file "$apt/sources.list.d/nodesource.list" \
       "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main"; then
     changed=1

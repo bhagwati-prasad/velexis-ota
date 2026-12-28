@@ -13,6 +13,9 @@ This page records measured figures of the OTA backend and the decisions taken fr
 - OBE-104 ran the API and the worker for three hours on Node.js 24, with every heap figure, a table per 30 minutes, least-squares slopes and a rule for whether their memory settles, compared heap snapshots of both, and found that every checkout keeps its search's offers for good (§11).
 - OBE-123 proved phase D of the multi-supplier work: the golden comparison of search, price and upsell is byte-equal with its first recording, and the search load test ran three times before phase D and three times after it, through the ingestion engine (§12).
 - OBE-141 proved phase E: the golden booking files are byte-equal with OBE-124's first recording, no business file imports a supplier adapter any more, and the booking load test ran before phase E and after it, through the ingestion engine, within every budget of §6 on both sides (§13).
+- OBE-220 measured the cost of Velexis's rules on search first, with no code change (option (B) of the go for wave 91): three series of nine `search-load.mjs` runs with 0, 10 and 100 rules (200 searches, the count of OBE-220's step 1 before the owner's answers of 2026-12-21; 200 after a longer warm-up; 1 000 searches), a calibration of the machine before and after each, and the start-time breakdown of every run, wave 90's included (§14). The owner then chose "(D) Change the count (Recommended)" and "All of 1000 searches (Recommended)": OBE-220's 500 ms p95 counts every search of a run of 1 000 searches, the start included, a count changed after the results were known ("it changes the test after the results are known", the chosen option's own text). Under that count every run of the long series, at 0, 10 and 100 rules, and both Verify runs, the builder's and the reviewer's, were within 500 ms (the highest 408.2 ms); at 200 searches, the count of OBE-220's step 1 before that answer, 3 of the control series' 9 runs and 4 of the warm-up series' 9 were above it, and this page does not say that the budget is met at 200 searches. OBE-220's proof is met only if both Verify runs are within 500 ms at 1 000 searches; both were (200.6 and 197.3 ms), so it is met under the count the owner chose. The plan's Status of OBE-220 is the lead's records step after the merge.
+- OBE-167 load-tested the merged search of two sources, PKFare's fake behind a delaying proxy beside the Amadeus stub (`search-load.mjs --pkfare-delay-ms <n>` and `--pkfare-switched-off`), in rounds of five set-ups of 1 000 searches each, every search counted, the start included, under the search deadline then in force (30 000 ms), and fixed the PKFare search deadline from its runs at 8200 ms, provisional until PKFare confirms it (§15). A restart of the machine cut its third round; by the owner's answer "Keep the runs so far (Recommended)" the 13 runs taken before it count, all on the 2.30 GHz machine of §14 (three each of N, A and M, two each of P and H), and each had a `flights.search` p95 without the suppliers' delays within 500 ms (148.3 to 490.6 ms; H, PKFare held past its deadline, 469.9 and 490.6 ms). OBE-167's proof is met only if both Verify runs, the builder's VB and the reviewer's VR, are within 500 ms at 1 000 searches and no run of M, P or H that counts is above it; both Verify runs were, on the 2.10 GHz machine after the restart and the code that holds the number (VB 236.9 ms and VR 266.6 ms, each line exit 0), and no such run was (the highest, H-2, 490.6 ms), so it is met. The plan's Status of OBE-167 is the lead's records step after the merge.
+- Two read-only looks of wave 93, with no code change, measured the search at 200 searches with no rules on the 2.10 GHz machine (LOOK-Y6: Y200's three p95s 363.4, 386.5 and 366.3 ms and Y1000's 161.3 ms; the slow first searches are a queue of the searches that start together) and compared the OTA backend's `test:int` runs of waves 89 to 92 (LOOK-Z7: what made them about 20 to 24 % slower from 19:00 UTC on 2026-12-22 is not shown) (§16).
 
 Related:
 
@@ -706,6 +709,9 @@ The task's review (12 November 2026) made the 10 s of waits a budget per job, al
 | OBE-105 (M6, after the launch) | Added by the lead on 2026-11-19 (decision (30d)), from §11's offers finding: every checkout keeps its search's 150 to 250 offers in `flight_offers` for good, about 0.34 to 0.48 MiB per checkout, 12 to 17 GiB a year at 100 checkouts a day. It lets `offers.purge` delete the offers no checkout references, per [OADR-0002](adr/0002-offer-and-priced-offer-caching.md) point 6's revision of 2026-11-19. A launch exception under [ADR-0025](../../docs/mvp/adr/0025-roadmap-scheduling-and-tracking.md) item 4; until it runs, [deployment §14](../../docs/mvp/deployment-single-vm.md#14-capacity-limits-of-one-vm)'s capacity watch includes the size of `flight_offers`. |
 | OBE-123 (M7) | From the [multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) (plan key E2-16, the exit of P2, phase D of the task files): the golden comparison of OBE-109 stays byte-equal, and the search load test is repeated through the ingestion engine, before and after phase D, against the 500 ms budget; a budget met before and missed after stops for the lead. **Done (§12):** the 40 golden files are byte-equal with OBE-109's first recording. In three runs each of `9fb19a9a` (before) and `764873f9` (after), the `flights.search` p95 without the stub delay was 272–345 ms before and 364–400 ms after (medians 308 and 375 ms, +21.7 %); the review's six re-runs gave 286–340 and 378–411 ms (+30.9 %). The API's CPU per journey did not change beyond the spread between runs (+12.4 % in the medians of the first series, −1.6 % in the review's). The budget holds on both sides, with at least 89 ms to spare after in the twelve runs (56 ms in the review's Verify run on a busier machine), so no decision is needed. |
 | OBE-141 (M7) | From the [multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) (plan key E3-18, the exit of P3, phase E of the task files): the golden booking comparison of OBE-124 stays byte-equal, no file of `ota/backend/src` outside `src/supply/` imports an adapter (X-060's list deleted), and `booking-load.mjs` is repeated before and after phase E against the budgets of §6; a budget met before and missed after stops for the lead. **Done (§13):** the booking golden files are byte-equal with OBE-124's recording (`b45d01fd`). One 30-minute run each of `04f59f12` (before) and the task's head (after: the wave-84 base `a6fde4c9` with the task's code) met every budget on both sides: API RSS peak 371 and 380 MiB of 768, worker 208 and 210 MiB of 512 (at least 302 MiB of headroom), longest `ota-ticketing` wait 1.6 and 1.5 s and `ota-bookings` 15.9 and 15.7 s against 60 s, garbage collection at most 0.75 %, 17 connections, Redis 6.1 MiB, and `flights.search` p95 without the stub delay 106 and 109 ms. No decision is needed. |
+| OBE-220 (M7) | Added by the lead on 2026-12-20 from OBE-194's step 5, by the owner's answer "Merge tests, time later" ("becomes its own task, still with the 500 ms budget"): the `flights.search` p95 without the stub delay with 0, 10 and 100 of Velexis's rules against the 500 ms budget. **Measured first (§14), option (B) of the go for wave 91, no code change:** in the medians of three at 0, 10 and 100 rules, C (`--searches 200`, step 1's command before the owner's answers of 2026-12-21) gave 403.4, 473.0 and 508.0 ms (+69.6 and +104.6 against 0 rules), W (`--warmup 5`) 518.8, 465.1 and 497.0 ms (−53.7 and −21.8), and L (`--searches 1000`) 188.0, 189.2 and 219.5 ms (+1.2 and +31.5); 3 of C's 9 runs, 4 of W's 9 and none of L's had a p95 above 500 ms. In every run of C and W, every search at or above the p95 started in the first 2 s; the p95 of the searches that started from 2 s on was 193.1–319.2 ms in them, and the median of the ten that started first 341.6–650.1 ms. The calibrations' least integer part was 10.5–10.8 ms (none above 11.7 ms) and the steal 0.52–0.59 % per series. **The owner's answers of 2026-12-21:** "(D) Change the count (Recommended)" and "All of 1000 searches (Recommended)": the Verify is the same command with `--searches 1000`, and its p95 counts every search, the start included, with the 500 ms budget unchanged; the count was changed after the results were known ("it changes the test after the results are known"), and L counts as step 1's series (the lead's reading). **Met at 1000 searches (§14):** under the count the owner chose, all of 1000 searches, L's nine runs at 0, 10 and 100 rules (165.2–408.2 ms, the highest 91.8 ms below the budget) and both Verify runs, the builder's (200.6 ms) and the reviewer's (197.3 ms), were within 500 ms; at 200 searches, the count of step 1 before those answers, 3 of C's 9 runs and 4 of W's 9 were above it, and no pass at 200 searches is claimed. OBE-220's proof is met only if both Verify runs are within 500 ms at 1000 searches; both were, so it is met. The plan's Status of OBE-220 is the lead's records step after the merge. |
+| OBE-167 (M7) | From the [multi-supplier plan](../../docs/mvp/plans/multi-supplier-plan.md) (plan key BM6-10, §4.1, §9.2 and §9.6 item 5): `search-load.mjs` searches PKFare's fake beside the Amadeus stub against the 500 ms budget, and the PKFare search deadline becomes one number from the runs; a miss with two sources stops for the lead. **Measured (§15):** rounds of N (one source, as before), A (Amadeus alone in the set-up of the runs with PKFare), M and P (PKFare held 1262 and 8041 ms, the sandbox's median and 95th percentile of Shopping) and H (held past the deadline), 1000 searches each, every search counted, the start included (the owner's answer of 2026-12-21, "(A) All of 1000 searches (Recommended)"), under the deadline then in force, 30 000 ms. A restart cut round 3; by the owner's answer of 2026-12-23, "Keep the runs so far (Recommended)", the 13 runs before it count, all on the 2.30 GHz machine: the `flights.search` p95 without the suppliers' delays was 185.4–206 ms in N (median 196.3), 188.6–208.4 in A (202.5), 148.3–220.2 in M (200), 281.1–326.6 in P (303.85) and 469.9–490.6 in H (480.25), none above 500 ms; in both H runs every search answered the Amadeus offers. **The deadline:** 8200 ms, the smallest multiple of 100 ms at or above the slowest PKFare row of P-1 and P-2 (8148 ms; median 8055 ms over the 2000 rows), provisional until PKFare confirms it, PKF-014 left `assumed` (the owner's answers "(ii) Leave it to OBE-167 (Recommended)" and "Assumed, number provisional (Recommended)"); `PKFARE_SEARCH_DEADLINE_MS` holds it. **Done (§15):** OBE-167's proof is met only if both Verify runs, VB and VR, are within 500 ms at 1000 searches and no run of M, P or H that counts is above it; both Verify runs were, on the 2.10 GHz machine after the restart (VB 236.9 ms and VR 266.6 ms, each line exit 0), and no such run was (the highest, H-2, 490.6 ms), so it is met. The plan's Status of OBE-167 is the lead's records step after the merge. |
+| LOOK-Y6, LOOK-Z7 (wave 93) | Read-only looks of the owner's pack "Read-only looks" (the go for wave 93), no plan block and no code change: the search budget at 200 searches with no rules and why the first searches are slow (LOOK-Y6), and why the OTA backend's `test:int` grew (LOOK-Z7). **Recorded (§16):** Y200's three `flights.search` p95s without the stub delay 363.4, 386.5 and 366.3 ms, none above 500 ms, and Y1000's 161.3 ms, a measurement, since the owner judges the budget at 1000 searches; the first searches queue when they start together, and which part they queue on is not shown (no profile); what made the run +223.12 s slower from 19:00 UTC on 2026-12-22, on the same model string, boot and code, is not shown. Both stay open. |
 
 ## 10. Node.js 24 (OBE-103, 18 November 2026)
 
@@ -1157,3 +1163,555 @@ The task's Verify run, with the defaults of §6 (120 shopper, 4 booker and 30 st
 2. **The booking flow through the engine costs nothing the runs can see.** The completion's p95 was 502 ms before and 479 ms after, the API's CPU 331 and 329 s, the worker's 61 and 59 s, and the queue waits within 0.3 s of each other. The API's RSS was about 9 MiB higher after from the start of the phase to its end, and the worker's at the start (190 against 168 MiB) with the same peak; one run per side cannot tell that from the spread between runs (§6's V1 and V2 differed by 6 MiB).
 3. **The sync's longest wait is twice §6's, on both sides.** `ota-bookings` waited at most 15.9 s before and 15.7 s after, against §6's 6.8 s, with about as many `booking.sync` jobs (214 and 198 against §6's 221). Each sync job ran longer: its run p95 was 1.6 s before and 1.4 s after, against §6's 0.5 s, so the queue's 4 workers took longer to work through a scan's burst. The runs do not show why a sync job runs longer than on 11 November; it is the same before and after phase E, and the longest wait is a quarter of the budget.
 4. **The runs do not say which change costs what.** The after code holds every task merged since `04f59f12`, not phase E alone (Set-up). The before run met a burst of another agent's work (1-minute load average up to 16.7 in its 18th to 24th minute); its completion p95 of that window (744 ms) is the one figure it moved.
+
+## 14. The cost of Velexis's rules on search: measured first, then within the 500 ms budget at 1000 searches (OBE-220, 21 December 2026)
+
+OBE-194 added `--rules <n>` to `search-load.mjs`; its timed series of step 5 became OBE-220 (§9). Wave 90 took that series twice (OBE-194's notes of 2026-12-20 in the agent task plan): on OBE-192's merge, 8 of 10 runs at 100 rules missed the 500 ms budget; on FIX-W90-RULES-MEMO's merge all three 100-rule runs and the review's Verify run did, while the 0-rule runs had grown slower. The owner's go for wave 91 chose option (B): measure first, with no code change, then choose (A), (C), (D) or (E). This section records that measurement: three series, a calibration of the machine before and after each, and the start-time breakdown of every run of wave 90 and of this section. The measurement changed no code and claimed nothing about the budget: only OBE-220's step 1, under the owner's choice, could. On 2026-12-21 the owner then chose "(D) Change the count (Recommended)", "All of 1000 searches (Recommended)", "Yes, merge the record (Recommended)" and "Yes, widen to the README (Recommended)": OBE-220's Verify runs 1000 searches and its p95 counts every search, the start included, with the 500 ms budget unchanged; this record merges; and the load README's series command runs 1000 searches. The last subsection quotes the answers, gives the lead's readings of them and records the Verify runs taken under them.
+
+### Set-up
+
+| Item | Value |
+|---|---|
+| Code | `03d29cda02db`, the dev tip after FIX-W91-REQUEST-ID's merge, with OBE-194 (`d19d71cb`) and FIX-W90-RULES-MEMO (`f8afcf5e`). Its load path is that of wave 90's round 2: `search-load.mjs` is the same file, and `ota/backend/src` differs from round 2's by four comment lines (`git diff --stat b46dad55 03d29cda -- ota/backend/src ota/backend/test/load tools/perf tools/amadeus-stub packages deploy/systemd` prints nothing). Every run printed `03d29cda02db` without `+changes`: the series ran before this page was touched. |
+| Build | One forced build at 13:29 UTC (`pnpm build --filter=@velexis/ota-backend... --force`: 12 tasks, none from the cache, 21.4 s), on Node v24.23.0, before the first series; no `db:migrate` and no `dev:keys` (the script builds its own database and key files). The API ran with the unit's `NODE_OPTIONS` (`--max-old-space-size=640 --max-semi-space-size=32`) and `MemoryMax=768M`, read from `deploy/systemd/velexis-ota-api.service`. |
+| Machine | 4 vCPUs (`nproc` 4; Intel Xeon Processor @ 2.30 GHz, every CPU at 2300 MHz in `/proc/cpuinfo` at every calibration), 15.7 GiB RAM, Linux 6.18.44 x64, up since about 10:55 UTC; PostgreSQL 16.16 and Redis 7.4.12 in containers (the script's database 14), as every run's JSON names them. Wave 90's 29 runs named 2.10 GHz in their CPU model, so this section's own 0-rule runs and calibrations are its baseline, and wave 90's figures are context. |
+| Calibration | Before and after each series, without a lock and outside the timed runs (about 3 s): `nproc`, the CPU model and the MHz of every CPU (`/proc/cpuinfo`), `uptime`, `/proc/loadavg`, the first line of `/proc/stat`, and the command below three times, in three processes. Each process runs one untimed and nine timed repeats of the same work in one JavaScript thread (an integer hash loop of 10 million steps, then 200 JSON round trips of 150 offer-like objects and 60 sorts of 2 000 numbers from a fixed seed) and prints the median of the nine, the medians of the integer part and of the JSON-and-sort part, and a check value that is the same on every run. The calibration gives two readings: the least of the three medians, and the least integer part, the core's speed alone. Only a least integer part above about 11.7 ms (10 % above the 10.6 ms of the prep's trial) reads as a change of the machine. The least of the three is reported but never used alone as evidence: in the prep's 30 calibrations on this machine, quiet and without a lock, it was 67.6 to 94.3 ms while the least integer part stayed at 10.5 to 10.9 ms, because the JSON-and-sort part of one process can take much longer than another's seconds apart (57.0 to 107.4 ms in the prep's first ten calibrations). The steal share of a series is the steal ticks over the ticks of fields 2 to 9 of `/proc/stat`'s `cpu` line, from the calibration before to the one after; a run's own share is taken the same way around it. |
+| The lock and the load | Each series first waited, without the locks, for a 1-minute load average below 1.0, polled every 10 s; each wait ended at its first poll (C at 0.76 at 13:29:55, W at 0.39 at 13:38:04, L at 0.49 at 13:46:43 UTC). Then it took the lock of the root test suites and the end-to-end lock, at once each time, and ran the calibration, its nine runs back to back and the calibration again in one command, with the load average sampled every 5 s beside it; the locks were released between the series. No other agent's heavy work ran during a series. The most sampled 1-minute load average of a run, from 5 s before its start to its end, was 1.07 to 1.59 in C, 0.62 to 1.63 in W and 0.80 to 2.03 in L. No run passed a load average of 6, above which it would have been run again, and no run failed, so none was run again. |
+| Options | All: `node ota/backend/test/load/search-load.mjs --visitors 10 --offers 150 --rules <n> --json <file>` from the worktree's root, n = 0, 10 and 100 in turn, three times (0, 10, 100, 0, 10, 100, 0, 10, 100), the other options at their defaults (2 tenants, the stub's 300 ms, no think time, 2 retries, `APP_ENV` `production`, Redis database 14, the 500 ms budget). **C** (control): `--searches 200` with the default warm-up of one journey per visitor (10 in all): the method and command of OBE-220's step 1 before the owner's answers of 2026-12-21, with `--json`, and its 100-rule runs are OBE-220's Verify command before those answers, with `--json`. **W** (warm-up): `--searches 200 --warmup 5` (50 warm-up journeys), then the same 3 s pause and the same start of all ten visitors at once. **L** (long): `--searches 1000` with the default warm-up. Series in that order: C at 13:29:55 to 13:36:49, W at 13:38:04 to 13:46:01, L at 13:46:43 to 14:15:49 UTC. A run's measured phase took 34.6 to 37.0 s in C, 34.0 to 37.2 s in W and 179.7 to 186.0 s in L. `--offers 150` gives the answers of `--offers 250` (§10, §12). The JSON names no warm-up, so each file name carries its series' letter. |
+
+The calibration's command (Node.js 24):
+
+```bash
+node -e 'const o=[];for(let i=0;i<150;i++)o.push({id:"off_"+i,price:{total:(i*7.31+40).toFixed(2),currency:"EUR"},legs:[{from:"MAD",to:"ORY",day:i%28+1,carrier:"IB"},{from:"ORY",to:"MAD",day:i%28+3,carrier:"IB"}]});const now=()=>Number(process.hrtime.bigint())/1e6,w=[],a=[],b=[],c=[];let x=0;for(let r=0;r<10;r++){const t=now(),u=process.cpuUsage();let h=2166136261;for(let i=0;i<1e7;i++)h=Math.imul(h^i,16777619)>>>0;const m=now();for(let k=0;k<200;k++)x=(x+JSON.parse(JSON.stringify(o)).length)>>>0;let s=7;for(let k=0;k<60;k++){const q=[];for(let i=0;i<2000;i++){s=(Math.imul(s,1103515245)+12345)>>>0;q.push(s)}q.sort((p,v)=>p-v);x=(x+q[999])>>>0}x=(x^h)>>>0;const e=now(),d=process.cpuUsage(u);w.push(e-t);a.push(m-t);b.push(e-m);c.push((d.user+d.system)/1e3)}const md=v=>{v.shift();v.sort((p,q)=>p-q);return v};md(w);md(a);md(b);md(c);console.log("calibration: median "+w[4].toFixed(1)+" ms (least "+w[0].toFixed(1)+", most "+w[8].toFixed(1)+") of 9 repeats, integer part "+a[4].toFixed(1)+" ms, JSON and sort part "+b[4].toFixed(1)+" ms, CPU median "+c[4].toFixed(1)+" ms, node "+process.version+", check "+x)'
+```
+
+### The calibrations
+
+Times in ms. The two readings are in bold: the least of the three medians and the least integer part. Every calibration printed the check value `503474076` in all three processes. The steal over a series is on its first row.
+
+| Series | Calibration | Time (UTC) | Load avg 1 min | MHz (4 CPUs) | Three medians (ms) | **Least of the three** (ms) | Integer parts (ms) | **Least integer part** (ms) | JSON and sort parts (ms) | Check | Steal over the series |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| C | before | 13:29:55 | 0.76 | 2300 | 95.0 / 93.6 / 68.9 | **68.9** | 11.0 / 11.0 / 10.5 | **10.5** | 83.6 / 79.3 / 58.1 | 503474076 | 0.57 % (933 of 164170 ticks) |
+| C | after | 13:36:46 | 1.09 | 2300 | 82.5 / 99.7 / 77.8 | **77.8** | 10.8 / 10.8 / 11.0 | **10.8** | 72.0 / 88.9 / 66.7 | 503474076 |  |
+| W | before | 13:38:04 | 0.39 | 2300 | 72.5 / 107.5 / 107.7 | **72.5** | 10.7 / 10.9 / 10.8 | **10.7** | 61.9 / 96.0 / 96.9 | 503474076 | 0.52 % (974 of 189074 ticks) |
+| W | after | 13:45:58 | 1.04 | 2300 | 69.1 / 93.7 / 69.2 | **69.1** | 10.6 / 10.9 / 10.5 | **10.5** | 58.4 / 81.2 / 58.7 | 503474076 |  |
+| L | before | 13:46:43 | 0.49 | 2300 | 99.4 / 68.5 / 74.5 | **68.5** | 10.8 / 10.5 / 10.8 | **10.5** | 88.7 / 57.6 / 63.7 | 503474076 | 0.59 % (4061 of 692389 ticks) |
+| L | after | 14:15:46 | 1.10 | 2300 | 95.8 / 80.2 / 101.7 | **80.2** | 10.7 / 10.7 / 11.1 | **10.7** | 85.0 / 68.7 / 89.7 | 503474076 |  |
+
+### The runs: C, `--searches 200` (the method of OBE-220's step 1)
+
+Each figure is a `flights.search` time without the stub delay in ms unless the column says otherwise. "From 2 s": the searches that started 2 s or more into the measured phase. "First ten": the median of the ten searches that started first (in every run of this section all ten started within 5.1 ms of the phase's start). "After 5 s": the median of those that started 5 s or more in. "At or above the p95": of the searches at or above the p95, how many started in the first 2 s. The load averages are the run's own at its start and end, the sample nearest its middle, and the most sampled from 5 s before its start to its end. "Steal": the run's own steal share. Under each table, the range and median of the three runs of each rule count.
+
+| Run | Rules | Started (UTC) | Load avg 1 min: start / middle / end; most sampled | Journeys completed / refused / failed | search p50 −delay | **search p95 −delay** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | price p95 −delay | CPU per journey (ms) | GC share of the phase | `429` share of the search attempts | Steal | Exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| C-rules-0-1 | 0 | 13:29:58 | 0.78 / 0.7 / 0.87; 1.12 | 179 / 21 / 0 | 117 | **338.5** | 199.5 | 341.6 | 107.7 | 10 of 10 | 200.9 | 102.1 | 2.0 % | 38.9 % | 0.56 % | 0 |
+| C-rules-10-1 | 10 | 13:30:44 | 0.87 / 0.76 / 0.98; 1.07 | 174 / 26 / 0 | 118.3 | **473** | 200.8 | 500.4 | 114.4 | 10 of 10 | 193.5 | 114 | 2.4 % | 40.3 % | 0.58 % | 0 |
+| C-rules-100-1 | 100 | 13:31:28 | 0.98 / 1 / 1.21; 1.21 | 173 / 27 / 0 | 127.8 | **489.6** | 267.1 | 475.6 | 114.3 | 10 of 10 | 176.7 | 111.4 | 2.2 % | 40.6 % | 0.61 % | 0 |
+| C-rules-0-2 | 0 | 13:32:12 | 1.19 / 1.5 / 1.46; 1.59 | 181 / 19 / 0 | 110.3 | **415.1** | 219.4 | 420.0 | 100.2 | 10 of 10 | 171.7 | 99.3 | 1.9 % | 40.1 % | 0.49 % | 0 |
+| C-rules-10-2 | 10 | 13:32:58 | 1.46 / 1.19 / 1.20; 1.59 | 177 / 23 / 0 | 124.3 | **522.4** | 242.4 | 534.4 | 113.8 | 10 of 10 | 158.6 | 107.7 | 2.1 % | 41.1 % | 0.53 % | 1 |
+| C-rules-100-2 | 100 | 13:33:43 | 1.20 / 1 / 1.10; 1.24 | 182 / 18 / 0 | 137.4 | **582.5** | 270.5 | 603.1 | 122.6 | 10 of 10 | 183.4 | 110.6 | 2.2 % | 38.3 % | 0.43 % | 1 |
+| C-rules-0-3 | 0 | 13:34:29 | 1.10 / 0.99 / 1.06; 1.17 | 185 / 15 / 0 | 114 | **403.4** | 214.8 | 429.3 | 101.9 | 10 of 10 | 196.6 | 97.1 | 1.9 % | 36.4 % | 0.60 % | 0 |
+| C-rules-10-3 | 10 | 13:35:16 | 1.06 / 0.82 / 0.99; 1.15 | 182 / 18 / 0 | 119.8 | **393.2** | 207.1 | 349.2 | 111.7 | 10 of 10 | 158.8 | 105.1 | 1.9 % | 37.8 % | 0.67 % | 0 |
+| C-rules-100-3 | 100 | 13:36:02 | 0.99 / 0.92 / 1.09; 1.11 | 171 / 29 / 0 | 121.1 | **508** | 213.6 | 479.4 | 112.2 | 10 of 10 | 161.7 | 115.1 | 2.2 % | 42.7 % | 0.67 % | 1 |
+
+| Series | Rules | Runs | search p95 −delay: range, median | CPU per journey: range, median |
+|---|---|---|---|---|
+| C | 0 | 3 | 338.5–415.1, median 403.4 | 97.1–102.1, median 99.3 |
+| C | 10 | 3 | 393.2–522.4, median 473 | 105.1–114, median 107.7 |
+| C | 100 | 3 | 489.6–582.5, median 508 | 110.6–115.1, median 111.4 |
+
+### The runs: W, `--searches 200 --warmup 5`
+
+| Run | Rules | Started (UTC) | Load avg 1 min: start / middle / end; most sampled | Journeys completed / refused / failed | search p50 −delay | **search p95 −delay** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | price p95 −delay | CPU per journey (ms) | GC share of the phase | `429` share of the search attempts | Steal | Exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| W-rules-0-1 | 0 | 13:38:08 | 0.44 / 0.47 / 0.48; 0.62 | 182 / 18 / 0 | 104.2 | **372.5** | 201.2 | 387.4 | 95.5 | 10 of 10 | 152.8 | 90.4 | 1.8 % | 38.7 % | 0.56 % | 0 |
+| W-rules-10-1 | 10 | 13:39:01 | 0.48 / 0.8 / 1.30; 1.06 | 185 / 15 / 0 | 128 | **465.1** | 275.8 | 476.6 | 117.4 | 10 of 10 | 180 | 103.1 | 1.9 % | 40.6 % | 0.63 % | 0 |
+| W-rules-100-1 | 100 | 13:39:53 | 1.30 / 0.98 / 1.25; 1.36 | 166 / 34 / 0 | 128.3 | **491.4** | 209.2 | 504.8 | 120.1 | 10 of 10 | 146.4 | 117.3 | 2.2 % | 37.1 % | 0.51 % | 0 |
+| W-rules-0-2 | 0 | 13:40:44 | 1.25 / 1.25 / 1.05; 1.61 | 176 / 24 / 0 | 118.5 | **518.8** | 193.1 | 539.6 | 106.2 | 10 of 10 | 139.4 | 103.6 | 2.0 % | 35.1 % | 0.55 % | 1 |
+| W-rules-10-2 | 10 | 13:41:35 | 1.05 / 1.38 / 1.27; 1.63 | 183 / 17 / 0 | 121.8 | **444.9** | 237.5 | 453.8 | 112.1 | 10 of 10 | 177.4 | 104.5 | 2.0 % | 38.2 % | 0.59 % | 0 |
+| W-rules-100-2 | 100 | 13:42:28 | 1.27 / 0.98 / 0.78; 1.38 | 176 / 24 / 0 | 126.9 | **583.2** | 295.0 | 532.3 | 115.0 | 10 of 10 | 208.2 | 113.2 | 2.2 % | 37.3 % | 0.48 % | 1 |
+| W-rules-0-3 | 0 | 13:43:21 | 0.78 / 1.43 / 1.38; 1.43 | 186 / 14 / 0 | 112.9 | **535.5** | 196.2 | 554.8 | 106.6 | 10 of 10 | 196.1 | 97.3 | 1.9 % | 38.5 % | 0.36 % | 1 |
+| W-rules-10-3 | 10 | 13:44:15 | 1.38 / 1.04 / 0.92; 1.38 | 174 / 26 / 0 | 138 | **625.7** | 319.2 | 650.1 | 123.2 | 10 of 10 | 192.4 | 114.1 | 2.2 % | 39.0 % | 0.43 % | 1 |
+| W-rules-100-3 | 100 | 13:45:07 | 0.92 / 0.91 / 1.04; 1.17 | 176 / 24 / 0 | 132.3 | **497** | 269.0 | 480.8 | 119.2 | 10 of 10 | 179.6 | 112.3 | 2.2 % | 42.3 % | 0.53 % | 0 |
+
+| Series | Rules | Runs | search p95 −delay: range, median | CPU per journey: range, median |
+|---|---|---|---|---|
+| W | 0 | 3 | 372.5–535.5, median 518.8 | 90.4–103.6, median 97.3 |
+| W | 10 | 3 | 444.9–625.7, median 465.1 | 103.1–114.1, median 104.5 |
+| W | 100 | 3 | 491.4–583.2, median 497 | 112.3–117.3, median 113.2 |
+
+### The runs: L, `--searches 1000`
+
+| Run | Rules | Started (UTC) | Load avg 1 min: start / middle / end; most sampled | Journeys completed / refused / failed | search p50 −delay | **search p95 −delay** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | price p95 −delay | CPU per journey (ms) | GC share of the phase | `429` share of the search attempts | Steal | Exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| L-rules-0-1 | 0 | 13:46:46 | 0.49 / 0.56 / 0.67; 0.8 | 896 / 104 / 0 | 100.9 | **188** | 176.8 | 399.6 | 99.3 | 20 of 48 | 108.2 | 92.3 | 1.8 % | 40.8 % | 0.54 % | 0 |
+| L-rules-10-1 | 10 | 13:49:59 | 0.67 / 0.99 / 0.95; 1.25 | 907 / 93 / 0 | 100.2 | **189.2** | 173.8 | 584.1 | 98.8 | 20 of 48 | 107.7 | 93.1 | 1.7 % | 40.5 % | 0.49 % | 0 |
+| L-rules-100-1 | 100 | 13:53:15 | 0.95 / 1.06 / 0.85; 1.55 | 913 / 87 / 0 | 96.3 | **165.2** | 155.4 | 396.2 | 95.5 | 20 of 49 | 99.5 | 93.2 | 1.7 % | 40.3 % | 0.51 % | 0 |
+| L-rules-0-2 | 0 | 13:56:29 | 0.86 / 1.48 / 0.87; 1.82 | 906 / 94 / 0 | 100.7 | **179.7** | 166.1 | 382.2 | 100.1 | 20 of 48 | 106.1 | 90.1 | 1.7 % | 40.2 % | 0.52 % | 0 |
+| L-rules-10-2 | 10 | 13:59:43 | 0.87 / 1.16 / 1.21; 1.56 | 893 / 107 / 0 | 105.8 | **201.8** | 184.7 | 426.7 | 104.1 | 20 of 48 | 114.1 | 97.4 | 1.8 % | 41.8 % | 0.58 % | 0 |
+| L-rules-100-2 | 100 | 14:02:55 | 1.21 / 1.3 / 1.09; 1.53 | 874 / 126 / 0 | 118.9 | **408.2** | 293.6 | 512.7 | 116.5 | 20 of 47 | 162.5 | 111.9 | 2.0 % | 41.2 % | 0.55 % | 0 |
+| L-rules-0-3 | 0 | 14:06:05 | 1.09 / 0.81 / 1.08; 1.23 | 899 / 101 / 0 | 103.3 | **209.2** | 188.3 | 542.1 | 102.3 | 20 of 48 | 116.4 | 98.5 | 1.9 % | 40.9 % | 0.75 % | 0 |
+| L-rules-10-3 | 10 | 14:09:19 | 0.99 / 1.42 / 1.69; 1.83 | 892 / 108 / 0 | 112.1 | **185.4** | 179.0 | 500.8 | 110.9 | 20 of 48 | 114.2 | 103.5 | 1.9 % | 39.6 % | 0.83 % | 0 |
+| L-rules-100-3 | 100 | 14:12:34 | 1.69 / 1.64 / 1.10; 2.03 | 888 / 112 / 0 | 116.6 | **219.5** | 200.3 | 468.0 | 115.1 | 20 of 48 | 120.1 | 106 | 2.0 % | 39.4 % | 0.52 % | 0 |
+
+| Series | Rules | Runs | search p95 −delay: range, median | CPU per journey: range, median |
+|---|---|---|---|---|
+| L | 0 | 3 | 179.7–209.2, median 188 | 90.1–98.5, median 92.3 |
+| L | 10 | 3 | 185.4–201.8, median 189.2 | 93.1–103.5, median 97.4 |
+| L | 100 | 3 | 165.2–408.2, median 219.5 | 93.2–111.9, median 106 |
+
+### The start-time breakdown
+
+The medians of each series and rule count (`breakdown.py` over the 56 runs: this section's 27 and wave 90's 29 from their saved JSONs: round 1's build on `450c4d1f` and its review on `acc6c337`, both on OBE-192's merge `a08f4619`; FIX-W90-RULES-MEMO's trial on `634f680e` with round 1's commit; round 2 on `051996b1`, on `f8afcf5e`). Nearest-rank percentiles over the 2xx answers, as §1, computed from each JSON's records; the p95 of all 56 runs equals the p95 of the run's own JSON. The medians of two or four runs are the mean of the middle two. Wave 90's figures ran on the 2.10 GHz machine and are context.
+
+| Series | Rules | Runs | p95 (all) | p95 from 2 s | First ten (median) | After 5 s (median) | p50 | CPU per journey | Runs whose top all started in the first 2 s |
+|---|---|---|---|---|---|---|---|---|---|
+| C | 0 | 3 | 403.4 | 214.8 | 420.0 | 101.9 | 114.0 | 99.3 | 3 of 3 |
+| C | 10 | 3 | 473.0 | 207.1 | 500.4 | 113.8 | 119.8 | 107.7 | 3 of 3 |
+| C | 100 | 3 | 508.0 | 267.1 | 479.4 | 114.3 | 127.8 | 111.4 | 3 of 3 |
+| W | 0 | 3 | 518.8 | 196.2 | 539.6 | 106.2 | 112.9 | 97.3 | 3 of 3 |
+| W | 10 | 3 | 465.1 | 275.8 | 476.6 | 117.4 | 128.0 | 104.5 | 3 of 3 |
+| W | 100 | 3 | 497.0 | 269.0 | 504.8 | 119.2 | 128.3 | 113.2 | 3 of 3 |
+| L | 0 | 3 | 188.0 | 176.8 | 399.6 | 100.1 | 100.9 | 92.3 | 0 of 3 |
+| L | 10 | 3 | 189.2 | 179.0 | 500.8 | 104.1 | 105.8 | 97.4 | 0 of 3 |
+| L | 100 | 3 | 219.5 | 200.3 | 468.0 | 115.1 | 116.6 | 106.0 | 0 of 3 |
+| r1-build | 0 | 3 | 356.6 | 172.6 | 354.4 | 85.6 | 89.3 | 80.4 | 3 of 3 |
+| r1-build | 10 | 3 | 409.5 | 201.0 | 412.6 | 105.9 | 114.3 | 89.9 | 3 of 3 |
+| r1-build | 100 | 3 | 501.3 | 243.0 | 507.4 | 143.3 | 153.0 | 117.4 | 3 of 3 |
+| r1-review | 0 | 3 | 377.4 | 188.9 | 390.6 | 99.3 | 108.1 | 94.5 | 3 of 3 |
+| r1-review | 100 | 4 | 654.5 | 535.0 | 603.5 | 207.3 | 223.6 | 143.2 | 2 of 4 |
+| trial | 0 | 2 | 408.1 | 191.6 | 415.0 | 112.1 | 121.0 | 104.0 | 2 of 2 |
+| trial | 100 | 2 | 477.2 | 297.8 | 455.2 | 117.0 | 125.5 | 118.7 | 2 of 2 |
+| r2 | 0 | 3 | 469.6 | 275.1 | 465.9 | 129.1 | 137.5 | 121.6 | 3 of 3 |
+| r2 | 10 | 3 | 498.6 | 298.3 | 494.1 | 129.9 | 139.6 | 126.7 | 3 of 3 |
+| r2 | 100 | 3 | 557.2 | 291.3 | 570.3 | 135.6 | 140.8 | 128.4 | 3 of 3 |
+
+The changes against the series' own 0-rule medians:
+
+| Series | Rules | p95 (all): change against 0 rules | p95 from 2 s: change against 0 rules | first ten: change against 0 rules | after 5 s: change against 0 rules | p50: change against 0 rules | CPU per journey: change against 0 rules |
+|---|---|---|---|---|---|---|---|
+| C | 10 | +69.6 | -7.7 | +80.4 | +11.9 | +5.8 | +8.4 |
+| C | 100 | +104.6 | +52.3 | +59.4 | +12.4 | +13.8 | +12.1 |
+| W | 10 | -53.7 | +79.6 | -63.1 | +11.2 | +15.1 | +7.2 |
+| W | 100 | -21.8 | +72.8 | -34.9 | +13.0 | +15.4 | +15.9 |
+| L | 10 | +1.2 | +2.2 | +101.2 | +4.0 | +4.9 | +5.1 |
+| L | 100 | +31.5 | +23.5 | +68.4 | +15.1 | +15.7 | +13.7 |
+| r1-build | 10 | +52.9 | +28.4 | +58.2 | +20.3 | +25.0 | +9.5 |
+| r1-build | 100 | +144.7 | +70.4 | +153.0 | +57.7 | +63.7 | +37.0 |
+| r1-review | 100 | +277.1 | +346.1 | +212.9 | +108.0 | +115.5 | +48.8 |
+| trial | 100 | +69.1 | +106.3 | +40.2 | +4.9 | +4.5 | +14.6 |
+| r2 | 10 | +29.0 | +23.2 | +28.2 | +0.8 | +2.1 | +5.1 |
+| r2 | 100 | +87.6 | +16.2 | +104.4 | +6.4 | +3.3 | +6.8 |
+
+The per-run breakdown of wave 90's 29 runs (this section's 27 are in the run tables above):
+
+| Series | Run | Started (UTC) | Rules | 2xx searches | **p95** | p95 from 2 s | First ten (median) | After 5 s (median) | p50 | At or above the p95, started in the first 2 s | CPU per journey |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| r1-build | rules-0-1 | 19:56:05 | 0 | 191 | **334.9** | 141.5 | 344.9 | 82.9 | 88.0 | 10 of 10 | 78.0 |
+| r1-build | rules-10-1 | 19:56:50 | 10 | 191 | **371.7** | 171.9 | 390.3 | 98.9 | 102.1 | 10 of 10 | 83.1 |
+| r1-build | rules-100-1 | 19:57:35 | 100 | 193 | **523.1** | 360.9 | 516.0 | 164.1 | 193.9 | 10 of 10 | 117.4 |
+| r1-build | rules-0-2 | 19:58:21 | 0 | 190 | **364.1** | 180.7 | 367.4 | 85.6 | 89.3 | 10 of 10 | 83.3 |
+| r1-build | rules-10-2 | 19:59:07 | 10 | 196 | **409.5** | 208.8 | 412.6 | 105.9 | 114.3 | 10 of 10 | 89.9 |
+| r1-build | rules-100-2 | 19:59:53 | 100 | 181 | **487.2** | 206.4 | 491.4 | 143.3 | 153.0 | 10 of 10 | 124.3 |
+| r1-build | rules-0-3 | 20:00:35 | 0 | 190 | **356.6** | 172.6 | 354.4 | 92.8 | 96.6 | 10 of 10 | 80.4 |
+| r1-build | rules-10-3 | 20:01:20 | 10 | 186 | **437.7** | 201.0 | 443.6 | 107.9 | 115.4 | 10 of 10 | 96.7 |
+| r1-build | rules-100-3 | 20:02:04 | 100 | 180 | **501.3** | 243.0 | 507.4 | 140.2 | 150.5 | 10 of 10 | 113.8 |
+| r1-review | rules-0-1 | 20:36:14 | 0 | 185 | **519.4** | 188.9 | 529.5 | 99.3 | 108.1 | 10 of 10 | 94.5 |
+| r1-review | rules-100-1 | 20:36:59 | 100 | 193 | **619.6** | 560.7 | 607.6 | 218.5 | 233.6 | 8 of 10 | 142.1 |
+| r1-review | rules-100-2 | 20:37:45 | 100 | 193 | **689.4** | 689.4 | 599.5 | 220.1 | 243.2 | 1 of 10 | 144.6 |
+| r1-review | rules-100-3 | 20:38:33 | 100 | 192 | **715.4** | 509.2 | 730.9 | 196.2 | 213.6 | 10 of 10 | 144.4 |
+| r1-review | rules-0-2 | 20:39:57 | 0 | 188 | **377.4** | 189.1 | 390.6 | 103.6 | 110.0 | 10 of 10 | 97.1 |
+| r1-review | rules-100-4 | 20:40:41 | 100 | 175 | **529.0** | 326.3 | 534.6 | 143.6 | 150.6 | 9 of 9 | 121.2 |
+| r1-review | rules-0-3 | 20:41:23 | 0 | 192 | **361.9** | 145.7 | 375.9 | 87.2 | 91.4 | 10 of 10 | 80.5 |
+| trial | run-1-rules-0 | 04:38:14 | 0 | 193 | **423.5** | 191.3 | 433.9 | 111.2 | 120.3 | 10 of 10 | 102.5 |
+| trial | run-2-rules-100 | 04:39:02 | 100 | 175 | **470.1** | 280.9 | 433.8 | 115.3 | 122.8 | 9 of 9 | 116.1 |
+| trial | run-3-rules-0 | 04:39:44 | 0 | 192 | **392.7** | 191.8 | 396.0 | 113.0 | 121.7 | 10 of 10 | 105.6 |
+| trial | run-4-rules-100 | 04:40:29 | 100 | 185 | **484.4** | 314.8 | 476.7 | 118.7 | 128.2 | 10 of 10 | 121.3 |
+| r2 | rules-0-1 | 06:01:04 | 0 | 187 | **478.8** | 266.0 | 443.1 | 129.1 | 137.5 | 10 of 10 | 131.5 |
+| r2 | rules-10-1 | 06:01:49 | 10 | 187 | **445.6** | 234.4 | 449.1 | 135.4 | 140.7 | 10 of 10 | 135.7 |
+| r2 | rules-100-1 | 06:02:34 | 100 | 184 | **561.5** | 369.2 | 576.4 | 153.5 | 179.7 | 10 of 10 | 128.4 |
+| r2 | rules-0-2 | 06:03:19 | 0 | 181 | **450.4** | 325.3 | 465.9 | 135.3 | 152.0 | 10 of 10 | 121.6 |
+| r2 | rules-10-2 | 06:04:04 | 10 | 176 | **499.1** | 325.9 | 494.1 | 129.9 | 139.6 | 9 of 9 | 126.7 |
+| r2 | rules-100-2 | 06:04:47 | 100 | 186 | **557.2** | 291.3 | 570.3 | 135.6 | 140.8 | 10 of 10 | 134.1 |
+| r2 | rules-0-3 | 06:05:33 | 0 | 191 | **469.6** | 275.1 | 484.2 | 128.3 | 137.5 | 10 of 10 | 120.7 |
+| r2 | rules-10-3 | 06:06:19 | 10 | 178 | **498.6** | 298.3 | 505.4 | 122.5 | 131.9 | 9 of 9 | 118.5 |
+| r2 | rules-100-3 | 06:07:03 | 100 | 192 | **522.8** | 277.1 | 504.8 | 115.2 | 122.1 | 10 of 10 | 115.2 |
+
+### What the runs show
+
+1. **The p95 at 0, 10 and 100 rules.** The `flights.search` p95 without the stub delay was, at 0, 10 and 100 rules, in C (the method and command of OBE-220's step 1 before the owner's answers of 2026-12-21): 338.5–415.1 ms (median 403.4), 393.2–522.4 ms (473.0) and 489.6–582.5 ms (508.0); in W: 372.5–535.5 ms (518.8), 444.9–625.7 ms (465.1) and 491.4–583.2 ms (497.0); in L: 179.7–209.2 ms (188.0), 185.4–201.8 ms (189.2) and 165.2–408.2 ms (219.5).
+2. **The runs above 500 ms.** 3 of C's 9 runs had a p95 above 500 ms: none of the three at 0 rules, one at 10 (C-rules-10-2, 522.4 ms) and two at 100 (C-rules-100-2, 582.5 ms; C-rules-100-3, 508.0 ms); each of the three exited 1. 4 of W's 9 did: two at 0 rules (W-rules-0-2, 518.8 ms; W-rules-0-3, 535.5 ms), one at 10 (W-rules-10-3, 625.7 ms) and one at 100 (W-rules-100-2, 583.2 ms). None of L's 9 did; its highest was 408.2 ms (L-rules-100-2). All 27 runs had 0 unexpected answers and no failed journey, and all ran at a 1-minute load average of at most 2.03.
+3. **Where the slowest searches started.** In each of the 27 runs, 20 searches started in the first 2 s of the measured phase. In all 18 runs of C and W, every search at or above the p95 (10 of 10) started in those 2 s, as in 27 of wave 90's 29 runs. The p95 of the searches that started 2 s or more in was 199.5–270.5 ms in C and 193.1–319.2 ms in W; the median of the ten that started first was 341.6–603.1 ms in C and 387.4–650.1 ms in W; the median of the searches that started 5 s or more in was 100.2–122.6 ms in C and 95.5–123.2 ms in W. In L, the p95 is the 47th or 48th slowest of 934 to 957 searches (47 to 49 searches were at or above it: in L-rules-100-1 a second search had the p95's 165.2 ms), and in every run all 20 searches of the first 2 s were at or above it; the median of L's first ten was 382.2–584.1 ms.
+4. **The changes against 0 rules** (medians of three, at 10 and at 100 rules). C: the p95 +69.6 and +104.6 ms; the p95 from 2 s −7.7 and +52.3; the first ten +80.4 and +59.4; after 5 s +11.9 and +12.4; the p50 +5.8 and +13.8; the CPU per journey +8.4 and +12.1. W: the p95 −53.7 and −21.8 ms (its 0-rule median, 518.8 ms, is above its 10- and 100-rule medians); from 2 s +79.6 and +72.8; the first ten −63.1 and −34.9; after 5 s +11.2 and +13.0; the p50 +15.1 and +15.4; the CPU +7.2 and +15.9. L: the p95 +1.2 and +31.5 ms; from 2 s +2.2 and +23.5; the first ten +101.2 and +68.4; after 5 s +4.0 and +15.1; the p50 +4.9 and +15.7; the CPU +5.1 and +13.7.
+5. **L against C.** L's p95 medians (188.0, 189.2 and 219.5 ms) were 215.4, 283.8 and 288.5 ms below C's at 0, 10 and 100 rules, and below C's medians of the p95 from 2 s (214.8, 207.1 and 267.1 ms). L's medians of the first ten (399.6, 500.8 and 468.0 ms) were within 20.4 ms of C's (420.0, 500.4 and 479.4); its medians after 5 s (100.1, 104.1 and 115.1 ms) within 9.7 ms of C's; its p50 medians (100.9, 105.8 and 116.6 ms) 11.2 to 14.0 ms below C's; and its CPU per journey (92.3, 97.4 and 106.0 ms) 5.4 to 10.3 ms below C's. One L run, L-rules-100-2, had a p95 of 408.2 ms and L's highest p95 from 2 s (293.6 ms), p50 (118.9 ms) and CPU per journey (111.9 ms); of its 47 searches at or above the p95, 20 started in the first 2 s, 14 at 3.65 to 5.01 s and 13 at 18.63 to 21.54 s into the phase, the slowest at 1 084.9 ms (from its JSON's records).
+6. **W against C.** With five warm-up journeys per visitor (50 in all) instead of one, W's medians of the first ten were 539.6, 476.6 and 504.8 ms at 0, 10 and 100 rules, against C's 420.0, 500.4 and 479.4, and its p95 medians 518.8, 465.1 and 497.0 ms against C's 403.4, 473.0 and 508.0. Its medians after 5 s were 3.6 to 4.9 ms above C's, its p50 medians within 8.2 ms of C's and its CPU per journey within 3.2 ms of C's.
+7. **C against wave 90** (context: another CPU model string). C's 0-rule medians, a p95 of 403.4 ms and 99.3 ms of CPU per journey, lie between round 1's build (356.6 and 80.4) and round 2 (469.6 and 121.6); at 100 rules C's 508.0 ms lies between round 1's build's 501.3 (before FIX-W90-RULES-MEMO) and round 2's 557.2. From 0 to 100 rules, C's medians changed by +104.6 ms at the p95, +12.4 after 5 s, +13.8 at the p50 and +12.1 of CPU per journey, against round 2's +87.6, +6.4, +3.3 and +6.8.
+8. **The calibrations and the steal.** In all six calibrations every CPU read 2300 MHz in `/proc/cpuinfo`. The least integer part was 10.5 and 10.8 ms around C, 10.7 and 10.5 around W and 10.5 and 10.7 around L: none above the 11.7 ms that would read as a change of the machine. The least of the three was 68.9 and 77.8 ms around C, 72.5 and 69.1 around W and 68.5 and 80.2 around L, within the 67.6–94.3 ms of the prep's 30 calibrations. The 18 single medians were 68.5–107.7 ms (11 above 80 ms), with integer parts of 10.5–11.1 ms and JSON-and-sort parts of 57.6–96.9 ms. The steal was 0.57 % over C, 0.52 % over W and 0.59 % over L, and 0.36–0.83 % per run. The calibrations give the machine's speed around each series, not the cause of any run's figure.
+9. **What the runs do not show.** No profile of the API was taken (`search-load.mjs` passes no profiling flag), so the runs do not show where the API spends the first searches' time or the rules' CPU per journey, nor why the searches of L-rules-100-2 that started 3.65 to 5.01 s and 18.63 to 21.54 s in were slow.
+
+### The owner's answers (2026-12-21) and the Verify runs
+
+After the three series and the check of their figures, the lead asked the owner four questions on 2026-12-21, three in one decision dialog and one in a second; each time the owner chose an offered option and wrote no text of their own. The questions, the options chosen and their texts, verbatim (OBE-220's note of 2026-12-21 in the agent task plan also names the options not chosen):
+
+1. Question 1, header "OBE-220": "OBE-220's 27 timed runs are done, with no code change. Step 1's own command missed 500 ms in 3 of 9 runs. With a longer warm-up, 4 of 9 missed, 2 of them with no rules. At 1000 searches, 0 of 9 missed. Every miss came from the 10 searches that start at the same instant. How should OBE-220 go on?" The owner chose "(D) Change the count (Recommended)", whose text was "Keep the 500 ms budget but change what its p95 counts (the next question picks how). It is your word on what the budget means, and it changes the test after the results are known. The data points this way: 100 rules add only about 12–15 ms per search, and the misses come from the start."
+2. Question 2, header "If (D)": "If you choose (D) for OBE-220: what should its 500 ms p95 count? (Ignored if you choose (A), (C) or (E).)" The owner chose "All of 1000 searches (Recommended)", whose text was "The Verify becomes the same command with 1000 searches instead of 200, and every search counts, the start included. Today: 9 of 9 runs within 500 ms (165–408 ms). No code change. One fresh Verify run would finish OBE-220 in this wave."
+3. Question 3, header "Record": "Should today's OBE-220 measurements merge into the dev branch now, as a new §14 of ota/docs/performance.md? It holds facts only, and OBE-220 stays open unless it passes." The owner chose "Yes, merge the record (Recommended)", whose text was "The 27 runs, the machine speed checks and the start-time breakdown go into performance.md, and its §9 row says OBE-220 is not done. Under (D) with 1000 searches, this record merges anyway as OBE-220's proof."
+4. Question 4, header "README": "One file outside OBE-220's Files goes out of date with your 1000-search answer. The load tests' README (ota/backend/test/load/README.md, section "The cost of rules") still gives OBE-220's series as --searches 200. May OBE-220 also change that paragraph and its command to 1000 searches?" The owner chose "Yes, widen to the README (Recommended)", whose text was "OBE-220's Files gain ota/backend/test/load/README.md. Only the paragraph and the command of its series change, to 1000 searches, in the same merge as performance.md. No code changes."
+
+**What the answers change.** OBE-220's Verify is now `node ota/backend/test/load/search-load.mjs --visitors 10 --searches 1000 --offers 150 --rules 100`, the earlier command with `--searches 1000` for `--searches 200`, as the second answer's text says. The budget stays 500 ms, and the p95 it bounds is the script's own, unchanged: nearest-rank over every 2xx `flights.search` of the measured phase, without the stub delay (§1), the first searches of the run included. OBE-220's Files gain the load README, whose series command now runs 1000 searches (the fourth answer), and this section merges with OBE-220 (the third). No code and no script changed.
+
+**The lead's readings** (each Proposed (lead), made after the owner's answers of 2026-12-21 and named in the wave's report, where the owner may change it; OBE-220's note of 2026-12-21 gives them in full):
+
+- **Step 1 at the Verify's count.** OBE-220's step 1 takes its series at the Verify's count, `search-load.mjs --visitors 10 --searches 1000 --offers 150 --rules <n>` (the lead's reading of "every search counts"); its method is unchanged. Step 3's stop stays, at that count: a run of step 1's series or a Verify run whose `flights.search` p95 without the stub delay is above 500 ms within §1's load rule stops OBE-220 for the lead.
+- **Series L is step 1's series.** L followed step 1's method (one forced build; the wait without the locks for a 1-minute load average below 1.0; the nine runs at 0, 10 and 100 rules, three times, in one command under both locks, with the load sampled) at `--searches 1000`, which is step 1's command under the reading above, with `--json` and a calibration before and after. The chosen option's text named its result ("Today: 9 of 9 runs within 500 ms (165–408 ms).") and said "One fresh Verify run would finish OBE-220 in this wave.", so no new series was taken. C and W stay above as recorded facts.
+- **Two Verify runs.** The builder takes one Verify run (VB) and the reviewer one of its own (VR), the standard re-run of the Verify, each alone and by the series' method; OBE-220 is done only if both are within 500 ms. The chosen option's text named one fresh Verify run; both are recorded here.
+
+The Verify runs' set-up, where it differs from the series' (Set-up above):
+
+| Item | Value |
+|---|---|
+| Code | VB printed `0f08b971982c` without `+changes`: `03d29cda` with only this section's first draft added (`git diff --stat 03d29cda 0f08b971` names only `ota/docs/performance.md`). VR printed `dc2a492b06b0` without `+changes`: `03d29cda` with this section's second draft and the load README's change (`git diff --stat 03d29cda dc2a492b` names only `ota/backend/test/load/README.md` and `ota/docs/performance.md`, both Markdown). So the code both runs ran is the series' code. |
+| Build | One forced build before each run (`pnpm build --filter=@velexis/ota-backend... --force`: 12 tasks, none from the cache), on Node v24.23.0, then `ensure-services.sh`: before VB from 15:46:45 to 15:47:04 UTC (18.9 s), before VR from 16:07:25 to 16:07:46 UTC (21.1 s); no `db:migrate` and no `dev:keys`. |
+| Machine | As the series': 4 vCPUs (Intel Xeon Processor @ 2.30 GHz, every CPU at 2300 MHz at each of the four calibrations), 15.7 GiB RAM, Linux 6.18.44 x64, PostgreSQL 16.16 and Redis 7.4.12, as VB's and VR's JSONs name them. The machine had restarted after the series, at 15:21:59 UTC, and not again before VR. |
+| The lock and the load | Each wait without the locks ended at its first poll (VB's at 0.38 at 15:47:14 UTC; VR's at 0.91 at 16:07:51 UTC, 5 s after its forced build ended); both locks were then taken at once each time, and the calibration, the one run and the calibration again ran in one command, the load average sampled every 5 s beside it. The most sampled 1-minute load average was 1.22 in VB and 2.05 in VR; neither passed a load average of 6 or failed, so neither was run again. |
+| Command | `node ota/backend/test/load/search-load.mjs --visitors 10 --searches 1000 --offers 150 --rules 100 --json <file>` from the worktree's root: the Verify with `--json`. VB's measured phase took 182.6 s and VR's 180.5 s. |
+
+The calibrations around the Verify runs (columns as in the series' calibration table):
+
+| Series | Calibration | Time (UTC) | Load avg 1 min | MHz (4 CPUs) | Three medians (ms) | **Least of the three** (ms) | Integer parts (ms) | **Least integer part** (ms) | JSON and sort parts (ms) | Check | Steal over the series |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| VB | before | 15:47:14 | 0.38 | 2300 | 68.0 / 90.4 / 68.0 | **68.0** | 10.6 / 10.8 / 10.5 | **10.5** | 56.8 / 77.3 / 56.4 | 503474076 | 0.27 % (214 of 78159 ticks) |
+| VB | after | 15:50:30 | 1.20 | 2300 | 93.0 / 65.7 / 66.9 | **65.7** | 10.7 / 10.5 / 10.6 | **10.5** | 72.1 / 55.1 / 55.3 | 503474076 |  |
+| VR | before | 16:07:51 | 0.91 | 2300 | 88.8 / 94.0 / 78.2 | **78.2** | 10.7 / 10.8 / 10.7 | **10.7** | 70.5 / 80.0 / 61.3 | 503474076 | 0.27 % (204 of 76745 ticks) |
+| VR | after | 16:11:04 | 1.81 | 2300 | 65.1 / 66.2 / 66.4 | **65.1** | 10.5 / 10.5 / 10.5 | **10.5** | 53.5 / 55.7 / 54.9 | 503474076 |  |
+
+In both of VB's calibrations the least integer part was 10.5 ms, none above the 11.7 ms that would read as a change of the machine. The least of the three was 68.0 and 65.7 ms; 65.7 ms is below the least of the prep's 30 calibrations (67.6 ms), and the least of the three is never used alone as evidence. The six single medians were 65.7–93.0 ms (two above 80 ms), with integer parts of 10.5–10.8 ms and JSON-and-sort parts of 55.1–77.3 ms. The steal was 0.27 % from the calibration before to the one after and 0.28 % around the run. Around VR the least integer part was 10.7 and 10.5 ms, none above 11.7 ms either. The least of the three was 78.2 and 65.1 ms: 78.2 ms, in the calibration that began 5 s after VR's forced build ended, is within the prep's 67.6–94.3 ms, and 65.1 ms is below the prep's least, as VB's 65.7 ms was. The six single medians were 65.1–94.0 ms (two above 80 ms), with integer parts of 10.5–10.8 ms and JSON-and-sort parts of 53.5–80.0 ms. The steal was 0.27 % from the calibration before to the one after and 0.27 % around the run.
+
+The Verify runs (columns as in the series' run tables):
+
+| Run | Rules | Started (UTC) | Load avg 1 min: start / middle / end; most sampled | Journeys completed / refused / failed | search p50 −delay | **search p95 −delay** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | price p95 −delay | CPU per journey (ms) | GC share of the phase | `429` share of the search attempts | Steal | Exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| VB-rules-100-1 | 100 | 15:47:17 | 0.43 / 0.98 / 1.20; 1.22 | 892 / 108 / 0 | 112.1 | **200.6** | 183.2 | 517.6 | 110.5 | 20 of 48 | 119.1 | 107.2 | 2.0 % | 40.8 % | 0.28 % | 0 |
+| VR-rules-100-1 | 100 | 16:07:54 | 0.92 / 1.83 / 1.81; 2.05 | 871 / 129 / 0 | 112 | **197.3** | 183.3 | 400.1 | 110.3 | 20 of 47 | 115.3 | 108 | 2 % | 40.4 % | 0.27 % | 0 |
+
+Of VB's 942 searches answered 2xx, 20 started in the first 2 s of the measured phase, the first ten within 4.5 ms of its start. The p95, 200.6 ms, is the 48th slowest. The 48 searches at or above it hold all 20 of the first 2 s, as in every run of L, 8 that started at 2.84 to 2.87 s and 20 that started at 6.43 to 174.90 s. The median of the ten that started first was 517.6 ms and the p95 of the searches that started from 2 s on 183.2 ms. 16 searches took more than 500 ms: 15 started in the first 2 s and one at 2.87 s; the slowest took 546.3 ms. VB's p95 and its CPU per journey (107.2 ms) lie within the ranges of L's three 100-rule runs (165.2–408.2 and 93.2–111.9 ms).
+
+Of VR's 937 searches answered 2xx, 20 started in the first 2 s of the measured phase, the first ten within 4.3 ms of its start. The p95, 197.3 ms, is the 47th slowest. The 47 searches at or above it hold all 20 of the first 2 s, 11 that started at 2.45 to 4.61 s, 3 at 7.61 to 7.62 s and 13 at 55.64 to 169.59 s. The median of the ten that started first was 400.1 ms and the p95 of the searches that started from 2 s on 183.3 ms. No search took more than 500 ms; the slowest took 458.6 ms (started at 1.21 s). VR's p95 and its CPU per journey (108 ms) lie within the ranges of L's three 100-rule runs (165.2–408.2 and 93.2–111.9 ms).
+
+**The result.**
+
+1. Under the count the owner chose on 2026-12-21, all of 1000 searches (every search counted, the start included), every run at 1000 searches was within 500 ms: L's nine runs at 0, 10 and 100 rules (165.2–408.2 ms; medians 188.0, 189.2 and 219.5 ms) and both Verify runs, the builder's VB (200.6 ms) and the reviewer's VR (197.3 ms).
+2. At 200 searches, the count of OBE-220's step 1 before that answer, 3 of C's 9 runs and 4 of W's 9 had a p95 above 500 ms (items 1 and 2 above). This section does not say that the budget is met at 200 searches.
+3. The count was changed after these results were known, as the chosen option's own text says: "it changes the test after the results are known".
+4. The room left: the highest p95 at 1000 searches was L-rules-100-2's 408.2 ms, 91.8 ms below the budget; VB's 200.6 ms was 299.4 ms below it and VR's 197.3 ms 302.7 ms.
+5. L-rules-100-2 had slow searches mid-run whose cause is not shown: of its 47 searches at or above its p95, 14 started 3.65 to 5.01 s and 13 started 18.63 to 21.54 s into the phase, the slowest at 1 084.9 ms (items 5 and 9 above); no profile was taken.
+6. OBE-220's proof is met only if both Verify runs are within 500 ms at 1000 searches (the lead's reading above); VB and VR both were, so it is met under the count the owner chose. The plan's Status of OBE-220 is the lead's records step after the merge, not this section's.
+
+## 15. Two sources: the merged search under load and the PKFare search deadline (OBE-167, 22 and 23 December 2026)
+
+OBE-167 added `--pkfare-delay-ms <n>` and `--pkfare-switched-off` to `search-load.mjs` (the load README, section "Two sources (OBE-167)"): PKFare's fake, behind a proxy that holds every answer n ms, is searched beside the Amadeus stub for every tenant of the run, and the 500 ms budget judges the `flights.search` p95 without the suppliers' delays. This section records the task's timed runs and the PKFare search deadline fixed from them. Five set-ups ran at the Verify's options, 1000 searches each, every search counted, the start included (the owner's answer of 2026-12-21, quoted in the last subsections): N, the script as before (one source, the link to §14); A, Amadeus alone in the set-up of the runs with PKFare; M and P, both sources, PKFare held at the sandbox's median (1262 ms) and 95th percentile (8041 ms) of Shopping ([`pkfare-facts.md`](suppliers/pkfare-facts.md) 14.1); and H, PKFare held past its deadline. They ran in rounds of N, A, M, P and H, back to back, under the search deadline then in force, 30 000 ms. Rounds 1 and 2 ended. A restart of the machine cut round 3 during its P run, and the machine came back with another CPU model string (2.10 GHz instead of 2.30 GHz) and a slower calibration. By the owner's answer of 2026-12-23, "Keep the runs so far (Recommended)", the runs that count are the 13 taken before the restart, all on the 2.30 GHz machine of §14: three each of N, A and M and two each of P and H. Each of the 13 had a p95 within 500 ms (148.3 to 490.6 ms). From the two P runs the PKFare search deadline is fixed at **8200 ms**, provisional until PKFare confirms it. The Verify runs, the builder's VB and the reviewer's VR, ran on the machine that was there at the time, the 2.10 GHz one; the last three subsections record VB, VR and the result: both were within 500 ms (236.9 and 266.6 ms).
+
+### Set-up
+
+| Item | Value |
+|---|---|
+| Code | `ced5a9e13b08` (`ced5a9e13b08c631094e729886d8f30cea492595`): the dev tip after OBE-169's and OBE-188's merges (`d9f6bbc1952f`) with this task's first part, the load script's PKFare side, the load README's section and the facts file's riders, committed and reviewed before the rounds. Every run printed `ced5a9e13b08` without `+changes`. The search deadline in force was 30 000 ms: every JSON of A, M, P and H read `PKFARE_SEARCH_DEADLINE_MS` from the built adapter as 30000 (`load.pkfare.searchDeadlineMs`). The number of step 4, its tests, the facts file's step-4 paragraphs and this section came after the rounds, on the same branch. |
+| Build | One forced build before round 1, ended at 22:49:34 UTC on 2026-12-22 (`pnpm build --filter=@velexis/ota-backend... --force`: 12 tasks, none from the cache, 17.9 s), on Node v24.23.0, then `ensure-services.sh`; no `db:migrate` and no `dev:keys` (the script builds its own database and key files). The API ran with the unit's `NODE_OPTIONS` (`--max-old-space-size=640 --max-semi-space-size=32`) and `MemoryMax=768M`, read from `deploy/systemd/velexis-ota-api.service`. |
+| Machine of the rounds | 4 vCPUs (`nproc` 4; "Intel(R) Xeon(R) Processor @ 2.30GHz", every CPU at 2300 MHz in `/proc/cpuinfo` at each of the rounds' five calibrations), 15.7 GiB RAM, Linux 6.18.44 x64, PostgreSQL 16.16 and Redis 7.4.12 in containers (the script's database 14), as every run's JSON names them; up since about 17:19 UTC on 2026-12-22 (`uptime` read 5:31 at 22:50:38 UTC). The CPU model string is that of §14's runs. |
+| The restart | Round 3 took N-3, A-3 and M-3; P-3 started at 01:46:45 UTC on 2026-12-23 and was cut by a restart of the machine between 02:00:07 UTC, the last load sample of round 3, and about 02:00:09 UTC (at 02:00:34 UTC the system's first process was 25 s old). `P-3.txt` holds only the run's two set-up lines, with no JSON and no `.meta`, so it is no run; H-3 and round 3's calibration after never ran, and round 3's log has no end. Nothing of this section offers a cause for the restart or for the slower machine. Every file of round 3 is kept with the runs, outside the repository. |
+| Machine after the restart | 4 vCPUs, "Intel(R) Xeon(R) Processor @ 2.10GHz", 2100 MHz on each of the 4 CPUs. The lead's calibration at 02:06:05 UTC (the table below) read a least integer part of 12.3 ms, above the 11.7 ms that reads as a change of the machine, and a least of the three medians of 78.3 ms, against 67.0 to 68.7 ms in the rounds. No run that counts comes from this machine; VB and VR ran on it. |
+| Calibration | §14's command (§14's Set-up), three processes, under the rounds' locks before and after each round; the same two readings (the least of the three medians, and the least integer part, where only a least integer part above about 11.7 ms reads as a change of the machine) and the same steal share. |
+| The mode and the currency | N: `APP_ENV` `production` (the script's default), EUR, one source, the script's routes as before. A, M, P and H: `APP_ENV` `test` and USD, as both options set them (the load README's "Two sources (OBE-167)": the host guard refuses the fake's loopback host in production mode, and PKFare's declaration names USD only); every search from Madrid to ORY, LHR, JFK and LAX, the warm-up's to Paris CDG (the owner's answer of 2026-12-22, "Keep Madrid routes (Recommended)"), and the pick of the first offer from the searched origin (the owner's answer of 2026-12-22, "Amadeus's offer (Recommended)"), else the page's first, a PKFare offer priced through the derived PrecisePricing answer `derived-load-first-offer`. Test mode adds the development checks and is not `NODE_ENV=production`. |
+| The lock and the load | Each round first waited, without the locks, for a 1-minute load average below 1.0, polled every 10 s; each wait ended at its first poll (round 1 at 0.42 at 22:50:38, round 2 at 0.05 at 00:15:36, round 3 at 0.01 at 01:37:00 UTC). Then it took the lock of the root test suites and the end-to-end lock, at once each time, and ran the calibration, its five runs back to back and the calibration again in one command, with the load average sampled every 5 s beside it. No other agent's heavy work ran during a round. The most sampled 1-minute load average of a run, from 5 s before its start to its end, was 1.05 to 2.18 (N 1.05–2.18, A 1.16–2.07, M 1.21–1.91, P 1.05–1.3, H 1.07–1.2). No run passed a load average of 6 and no run failed, so none was run again or retried. |
+| Options | All: `node ota/backend/test/load/search-load.mjs --visitors 10 --searches 1000 --offers 150 <set-up> --json <file>` from the worktree's root, the other options at their defaults (2 tenants, the stub's 300 ms, no think time, 2 retries, one warm-up journey per visitor, Redis database 14, the 500 ms budget). N: no option. A: `--pkfare-switched-off`. M: `--pkfare-delay-ms 1262`. P: `--pkfare-delay-ms 8041`. H: `--pkfare-delay-ms 35000`. Round 1 ran from 22:50:38 to 00:07:23 UTC and round 2 from 00:15:36 to 01:32:26 UTC (76.75 and 76.8 minutes, against ruling (h)'s estimate of about 79); round 3 from 01:37:00 UTC until the restart. A run's measured phase took 182.0 to 186.6 s in N, 182.4 to 183.4 s in A, 188.0 to 192.2 s in M, 867.4 to 868.4 s in P and 3090.4 to 3091.8 s in H. |
+
+### Which runs count
+
+| Round | Locks taken (UTC) | N | A | M | P | H | Calibration after | End |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 2026-12-22 22:50:38 | N-1 | A-1 | M-1 | P-1 | H-1 | 00:07:21 | 00:07:23, nothing to stop for |
+| 2 | 2026-12-23 00:15:36 | N-2 | A-2 | M-2 | P-2 | H-2 | 01:32:23 | 01:32:26, nothing to stop for |
+| 3 | 2026-12-23 01:37:00 | N-3 | A-3 | M-3 | P-3 cut by the restart: no run | not run | not taken | cut by the restart |
+
+The runs that count are exactly N-1, N-2, N-3, A-1, A-2, A-3, M-1, M-2, M-3, P-1, P-2, H-1 and H-2, each on its first try (no `-again` or `-retry` run): three each of N, A and M, two each of P and H, by the owner's answer of 2026-12-23 quoted below. All 13 ran on the 2.30 GHz machine.
+
+### The calibrations
+
+Times in ms. The two readings are in bold: the least of the three medians and the least integer part. Every calibration printed the check value `503474076` in all three processes. The steal over a round is on its first row; round 3 has none, since its calibration after was never taken.
+
+| Machine | Calibration | Time (UTC) | Load avg 1 min | MHz (4 CPUs) | Three medians (ms) | **Least of the three** (ms) | Integer parts (ms) | **Least integer part** (ms) | JSON and sort parts (ms) | Check | Steal over the round |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2.30 GHz | round 1, before | 2026-12-22 22:50:38 | 0.42 | 2300 | 68.5 / 84.0 / 68.8 | **68.5** | 10.5 / 10.8 / 10.5 | **10.5** | 57.8 / 59.7 / 58.0 | 503474076 | 0.06 % (1147 of 1835311 ticks) |
+| 2.30 GHz | round 1, after | 2026-12-23 00:07:21 | 0.24 | 2300 | 68.5 / 68.0 / 67.7 | **67.7** | 10.5 / 10.6 / 10.5 | **10.5** | 58.0 / 57.1 / 57.0 | 503474076 |  |
+| 2.30 GHz | round 2, before | 2026-12-23 00:15:36 | 0.05 | 2300 | 67.3 / 67.0 / 67.3 | **67.0** | 10.6 / 10.6 / 10.6 | **10.6** | 56.3 / 56.3 / 56.7 | 503474076 | 0.05 % (1004 of 1836985 ticks) |
+| 2.30 GHz | round 2, after | 2026-12-23 01:32:23 | 0.79 | 2300 | 68.7 / 68.3 / 102.9 | **68.3** | 10.6 / 10.6 / 11.4 | **10.6** | 58.1 / 57.7 / 90.1 | 503474076 |  |
+| 2.30 GHz | round 3, before | 2026-12-23 01:37:00 | 0.01 | 2300 | 70.7 / 68.7 / 68.8 | **68.7** | 11.1 / 10.5 / 10.6 | **10.5** | 58.6 / 57.8 / 58.3 | 503474076 | none |
+| 2.10 GHz | the lead's, after the restart | 2026-12-23 02:06:05 | 0.05 | 2100 | 79.9 / 78.3 / 81.0 | **78.3** | 12.3 / 12.4 / 12.5 | **12.3** | 67.5 / 65.9 / 68.3 | 503474076 |  |
+
+### The runs
+
+Columns as in §14's run tables. "−delays": each search less the hold it waited for, the stub's 300 ms for N ("without the stub delay", §14's figure), and for A, M, P and H the suppliers' delays, max(stub delay, min(n, D)) with D the deadline the run read (300, 1262, 8041 and 30000 ms); the budget judges this p95. "price p95 −delay": Amadeus's `flights.price` less the stub's hold. The second table of each set-up gives the per-source figures of the JSON: "search p95 without the sources' calls" is each search less the longest `duration_ms` of its source rows; a PKFare price is less 2 × n (PrecisePricing, then Penalty). Under the tables, the figures per set-up.
+
+**N** (no option):
+
+| Run | Started (UTC) | Load avg 1 min: start / middle / end; most sampled | Journeys completed / refused / failed | search p50 −delays | **search p95 −delays** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | price p95 −delay | CPU per journey (ms) | GC share of the phase | `429` share of the search attempts | Steal | Exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| N-1 | 22:50:40 | 0.47 / 0.84 / 0.68; 1.12 | 893 / 107 / 0 | 102.3 | **196.3** | 175.2 | 403.7 | 100.9 | 20 of 47 | 102.3 | 96.1 | 1.75 % | 42.0 % | 0.21 % | 0 |
+| N-2 | 00:15:39 | 0.12 / 0.51 / 0.74; 1.05 | 920 / 80 / 0 | 94.3 | **185.4** | 170.9 | 325.15 | 92.9 | 20 of 48 | 99.2 | 93.3 | 2.08 % | 39.6 % | 0.16 % | 0 |
+| N-3 | 01:37:03 | 0.09 / 0.81 / 2.07; 2.18 | 900 / 100 / 0 | 106.4 | **206** | 186.2 | 281.1 | 105.8 | 20 of 48 | 108.4 | 97.2 | 1.65 % | 41.1 % | 0.14 % | 0 |
+
+**A** (`--pkfare-switched-off`):
+
+| Run | Started (UTC) | Load avg 1 min: start / middle / end; most sampled | Journeys completed / refused / failed | search p50 −delays | **search p95 −delays** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | price p95 −delay | CPU per journey (ms) | GC share of the phase | `429` share of the search attempts | Steal | Exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| A-1 | 22:53:52 | 0.68 / 0.82 / 1.11; 1.61 | 894 / 106 / 0 | 104.2 | **202.5** | 185.4 | 470.3 | 102.8 | 20 of 48 | 120.7 | 92.8 | 1.71 % | 40.2 % | 0.17 % | 0 |
+| A-2 | 00:18:54 | 0.74 / 0.94 / 0.68; 1.16 | 897 / 103 / 0 | 94.3 | **188.6** | 167.7 | 353.5 | 93.1 | 20 of 48 | 97.4 | 83.8 | 1.57 % | 39.6 % | 0.17 % | 0 |
+| A-3 | 01:40:16 | 2.07 / 1.63 / 0.74; 2.07 | 889 / 111 / 0 | 106.5 | **208.4** | 195.4 | 409.1 | 105.7 | 20 of 48 | 118.6 | 96 | 1.77 % | 40.3 % | 0.16 % | 0 |
+
+| Run | Mode, currency | PKFare held / deadline D / off each search (ms) | search p95 without the sources' calls | Amadeus rows: outcomes; share of the merged list; duration p50 / slowest | PKFare rows: outcomes; share; duration p50 / slowest | price p95 −delays, Amadeus (priced) | price p95 −delays, PKFare (priced) | Picks: from the searched origin / the page's first | PKFare calls at its proxy (closed by the API before the held answer) |
+|---|---|---|---|---|---|---|---|---|---|
+| A-1 | test, USD | switched off / 30000 / 300 | 164.9 | 1583 rows: failed 637, ok 946; 100 %; 318 / 497 | 0 rows: none; 0 %; - / - | 120.7 (894) | - (0) | 946 / 0 | none |
+| A-2 | test, USD | switched off / 30000 / 300 | 153.5 | 1568 rows: failed 621, ok 947; 100 %; 316 / 453 | 0 rows: none; 0 %; - / - | 97.4 (897) | - (0) | 947 / 0 | none |
+| A-3 | test, USD | switched off / 30000 / 300 | 167.4 | 1577 rows: failed 635, ok 942; 100 %; 317 / 432 | 0 rows: none; 0 %; - / - | 118.6 (889) | - (0) | 942 / 0 | none |
+
+**M** (`--pkfare-delay-ms 1262`):
+
+| Run | Started (UTC) | Load avg 1 min: start / middle / end; most sampled | Journeys completed / refused / failed | search p50 −delays | **search p95 −delays** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | price p95 −delay | CPU per journey (ms) | GC share of the phase | `429` share of the search attempts | Steal | Exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| M-1 | 22:57:05 | 1.11 / 1.19 / 0.7; 1.91 | 1000 / 0 / 0 | 112.4 | **220.2** | 215.4 | 261.7 | 111.8 | 10 of 51 | 130.5 | 81.2 | 1.69 % | 0.0 % | 0.17 % | 0 |
+| M-2 | 00:22:07 | 0.68 / 1.12 / 0.64; 1.21 | 1000 / 0 / 0 | 111.5 | **200** | 194.4 | 213.75 | 109.8 | 14 of 51 | 132.3 | 73.6 | 1.59 % | 0.0 % | 0.14 % | 0 |
+| M-3 | 01:43:29 | 0.74 / 1.26 / 0.95; 1.5 | 1000 / 0 / 0 | 72.7 | **148.3** | 132.1 | 293.35 | 72 | 12 of 51 | 86.3 | 68 | 1.48 % | 0.0 % | 0.09 % | 0 |
+
+| Run | Mode, currency | PKFare held / deadline D / off each search (ms) | search p95 without the sources' calls | Amadeus rows: outcomes; share of the merged list; duration p50 / slowest | PKFare rows: outcomes; share; duration p50 / slowest | price p95 −delays, Amadeus (priced) | price p95 −delays, PKFare (priced) | Picks: from the searched origin / the page's first | PKFare calls at its proxy (closed by the API before the held answer) |
+|---|---|---|---|---|---|---|---|---|---|
+| M-1 | test, USD | 1262 / 30000 / 1262 | 193.2 | 1000 rows: failed 44, ok 956; 94.4 %; 329 / 453 | 1000 rows: ok 1000; 5.6 %; 1274 / 1371 | 130.5 (956) | 121 (44) | 956 / 44 | Shopping 1000 (0), PrecisePricing 44 (0), Penalty 44 (0) |
+| M-2 | test, USD | 1262 / 30000 / 1262 | 182.5 | 1000 rows: failed 46, ok 954; 94.4 %; 328 / 432 | 1000 rows: ok 1000; 5.6 %; 1273 / 1341 | 132.3 (954) | 129.2 (46) | 954 / 46 | Shopping 1000 (0), PrecisePricing 46 (0), Penalty 46 (0) |
+| M-3 | test, USD | 1262 / 30000 / 1262 | 133.3 | 1000 rows: failed 59, ok 941; 94.4 %; 319 / 428 | 1000 rows: ok 1000; 5.6 %; 1270 / 1337 | 86.3 (941) | 71.3 (59) | 941 / 59 | Shopping 1000 (0), PrecisePricing 59 (0), Penalty 59 (0) |
+
+**P** (`--pkfare-delay-ms 8041`):
+
+| Run | Started (UTC) | Load avg 1 min: start / middle / end; most sampled | Journeys completed / refused / failed | search p50 −delays | **search p95 −delays** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | price p95 −delay | CPU per journey (ms) | GC share of the phase | `429` share of the search attempts | Steal | Exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| P-1 | 23:00:27 | 0.7 / 0.28 / 0.63; 1.3 | 1000 / 0 / 0 | 150.8 | **326.6** | 326.6 | 297.6 | 148.8 | 1 of 51 | 163.4 | 99.8 | 0.5 % | 0.0 % | 0.09 % | 0 |
+| P-2 | 00:25:28 | 0.67 / 0.68 / 0.57; 1.05 | 1000 / 0 / 0 | 177.2 | **281.1** | 272 | 367.65 | 175.75 | 10 of 52 | 178.8 | 96.6 | 0.5 % | 0.0 % | 0.06 % | 0 |
+
+| Run | Mode, currency | PKFare held / deadline D / off each search (ms) | search p95 without the sources' calls | Amadeus rows: outcomes; share of the merged list; duration p50 / slowest | PKFare rows: outcomes; share; duration p50 / slowest | price p95 −delays, Amadeus (priced) | price p95 −delays, PKFare (priced) | Picks: from the searched origin / the page's first | PKFare calls at its proxy (closed by the API before the held answer) |
+|---|---|---|---|---|---|---|---|---|---|
+| P-1 | test, USD | 8041 / 30000 / 8041 | 298.4 | 1000 rows: ok 1000; 94.7 %; 339 / 549 | 1000 rows: ok 1000; 5.3 %; 8054 / 8148 | 163.4 (1000) | - (0) | 1000 / 0 | Shopping 1000 (0) |
+| P-2 | test, USD | 8041 / 30000 / 8041 | 255.4 | 1000 rows: ok 1000; 94.7 %; 349 / 451 | 1000 rows: ok 1000; 5.3 %; 8055 / 8112 | 178.8 (1000) | - (0) | 1000 / 0 | Shopping 1000 (0) |
+
+**H** (`--pkfare-delay-ms 35000`):
+
+| Run | Started (UTC) | Load avg 1 min: start / middle / end; most sampled | Journeys completed / refused / failed | search p50 −delays | **search p95 −delays** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | price p95 −delay | CPU per journey (ms) | GC share of the phase | `429` share of the search attempts | Steal | Exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| H-1 | 23:15:12 | 0.63 / 0.04 / 0.24; 1.07 | 1000 / 0 / 0 | 364.7 | **469.9** | 470.7 | 373.05 | 364.45 | 0 of 51 | 225.6 | 155.5 | 0.32 % | 0.0 % | 0.03 % | 0 |
+| H-2 | 00:40:13 | 0.61 / 0.14 / 0.79; 1.2 | 1000 / 0 / 0 | 367.7 | **490.6** | 490.6 | 442.3 | 367.4 | 1 of 51 | 232.7 | 157 | 0.33 % | 0.0 % | 0.03 % | 0 |
+
+| Run | Mode, currency | PKFare held / deadline D / off each search (ms) | search p95 without the sources' calls | Amadeus rows: outcomes; share of the merged list; duration p50 / slowest | PKFare rows: outcomes; share; duration p50 / slowest | price p95 −delays, Amadeus (priced) | price p95 −delays, PKFare (priced) | Picks: from the searched origin / the page's first | PKFare calls at its proxy (closed by the API before the held answer) |
+|---|---|---|---|---|---|---|---|---|---|
+| H-1 | test, USD | 35000 / 30000 / 30000 | 465.9 | 1000 rows: ok 1000; 100 %; 401 / 517 | 1000 rows: timed_out 1000; 0 %; 30003 / 30036 | 225.6 (1000) | - (0) | 1000 / 0 | Shopping 1000 (1000) |
+| H-2 | test, USD | 35000 / 30000 / 30000 | 485.9 | 1000 rows: ok 1000; 100 %; 405 / 576 | 1000 rows: timed_out 1000; 0 %; 30003 / 30029 | 232.7 (1000) | - (0) | 1000 / 0 | Shopping 1000 (1000) |
+
+**Per set-up**, over the runs that count:
+
+| Set-up | Runs that count | search p95 −delays: range, median | price p95 −delay, Amadeus: range, median | price p95 −delays, PKFare: range, median | CPU per journey: range, median | `429` share: range, median | Runs above 500 ms |
+|---|---|---|---|---|---|---|---|
+| N | 3 | 185.4–206, median 196.3 | 99.2–108.4, median 102.3 | - | 93.3–97.2, median 96.1 | 39.6–42.0 %, median 41.1 % | none |
+| A | 3 | 188.6–208.4, median 202.5 | 97.4–120.7, median 118.6 | - | 83.8–96, median 92.8 | 39.6–40.3 %, median 40.2 % | none |
+| M | 3 | 148.3–220.2, median 200 | 86.3–132.3, median 130.5 | 71.3–129.2, median 121 | 68–81.2, median 73.6 | 0.0 % | none |
+| P | 2 | 281.1–326.6, median 303.85 | 163.4–178.8, median 171.1 | - | 96.6–99.8, median 98.2 | 0.0 % | none |
+| H | 2 | 469.9–490.6, median 480.25 | 225.6–232.7, median 229.15 | - | 155.5–157, median 156.25 | 0.0 % | none |
+
+**The visitors' search times at M, P and H**, `flights.search` as the visitors timed it, the holds included (ms):
+
+| Run | p50 / p95 / max | p95 −delays | PKFare rows: duration p50 / slowest |
+|---|---|---|---|
+| M-1 | 1374.4 / 1482.2 / 1569.4 | 220.2 | 1274 / 1371 |
+| M-2 | 1373.5 / 1462 / 1533.1 | 200 | 1273 / 1341 |
+| M-3 | 1334.7 / 1410.3 / 1584.3 | 148.3 | 1270 / 1337 |
+| P-1 | 8191.8 / 8367.6 / 8526.2 | 326.6 | 8054 / 8148 |
+| P-2 | 8218.2 / 8322.1 / 8457.8 | 281.1 | 8055 / 8112 |
+| H-1 | 30364.7 / 30469.9 / 30613.6 | 469.9 | 30003 / 30036 |
+| H-2 | 30367.7 / 30490.6 / 30617 | 490.6 | 30003 / 30029 |
+
+### The PKFare search deadline (step 4)
+
+The deadline lets an answer at the sandbox's 95th percentile of Shopping through with Velexis's own time on top (the go note's ruling (i)): the smallest multiple of 100 ms at or above the slowest `duration_ms` of the PKFare `flight_search_sources` rows of the P runs that count, whose proxy held every PKFare answer 8041 ms (14.1 of the facts file). By the owner's answer of 2026-12-23 those are the two P runs, P-1 and P-2.
+
+```text
+deadline = the smallest multiple of 100 ms at or above the slowest duration_ms of the PKFare rows of P-1 and P-2
+         = ⌈8148 / 100⌉ × 100 ms   (P-1: 1000 rows, all ok, the slowest 8148 ms; P-2: 1000 rows, all ok, the slowest 8112 ms)
+         = 8200 ms
+```
+
+- **The rows.** The 2000 rows were all `ok`, from 8047 to 8148 ms: the 8041 ms hold plus 6 to 107 ms of the fake's, the proxy's and Velexis's own time. The median over the 2000 pooled rows was **8055 ms** (nearest-rank, as the script's own median); the median of the two runs' medians (8054 and 8055 ms) is 8054.5 ms. The 95th percentile of the pooled rows was 8079 ms (P-1's 8084, P-2's 8075).
+- **Not taken** (the go note's ruling (i) names them): 8041 ms itself, which every one of the 2000 rows exceeded, so an answer at the 95th percentile would have missed by Velexis's own time; the 95th percentile of the durations, 8079 ms, which 93 of the 2000 rows exceeded (63 of P-1's, 30 of P-2's); and a round number with a margin. Rounded up to 100 ms from the slowest, 8200 ms leaves 52 ms above P-1's slowest row; at 8100 ms, 24 of the rows (22 of P-1's, 2 of P-2's) would have taken longer than the deadline.
+- **In the code.** `PKFARE_SEARCH_DEADLINE_MS` (`ota/backend/src/supply/adapters/pkfare/search-call.ts`) is 8200 ms, marked provisional; the search's deadline is the smaller of it and the client's time-out of Shopping, which stays 30 s (`limits.ts`), so 8200 ms. `search-call.test.ts`'s deadline case pins the number and that it is below the engine's default (30 000 ms) and above 8041 ms; `supply-registry.test.ts` reads the constant (the owner's answer of 2026-12-22 on that file); `pkfare-search.int.test.ts`'s FIX-W88-DEADLINE-INT case follows the constant, so it waits about 8.2 s in real time instead of about 30 s.
+- **Provisional.** The number rests on the sandbox's times of 2026-12-15 (one first call at 8041 ms among 21 successes, 14.1) and on the fake's and the agents' machine's times, not on production times (plan §9.2); it stays provisional until PKFare confirms it (PKF-014, Q28), and PKF-014 stays `assumed` (the facts file's rule 4, 14.3 and 14.4, by the owner's answer of 2026-12-22 on the evidence rule).
+- **The rounds ran before the number.** M, P and H ran with D = 30 000 ms. P's hold, 8041 ms, is below both deadlines, so P's figures do not depend on which one was in force. H held every answer past both (35 000 ms): it ran with every search waiting 30 000 ms for PKFare, and with 8200 ms a search of H would wait about 8.2 s; no run of H was taken at 8200 ms.
+
+### What the runs show
+
+All runs below are from one machine, the 2.30 GHz machine of the rounds. VB and VR ran on the 2.10 GHz machine after the restart and are not compared with them.
+
+1. **Every run that counts was within 500 ms.** The `flights.search` p95 without the suppliers' delays (N: without the stub delay) was 185.4–206 ms in N (median 196.3), 188.6–208.4 ms in A (202.5), 148.3–220.2 ms in M (200), 281.1–326.6 ms in P (303.85) and 469.9–490.6 ms in H (480.25). The highest was H-2's 490.6 ms, 9.4 ms below the budget. Every run had 0 unexpected answers, no failed journey and exit code 0, and ran at a most sampled 1-minute load average of at most 2.18.
+2. **A against N.** A's median was 6.2 ms above N's (202.5 against 196.3 ms), its CPU per journey 3.3 ms below (92.8 against 96.1 ms) and its Amadeus price p95 16.3 ms above (118.6 against 102.3 ms); its `429` share was 40.2 % against 41.1 %. A differs from N in its mode (test against production), its currency (USD against EUR), its routes (from Madrid), the pick and PKFare's side set up with its connections switched off; A's searches reached no PKFare: 0 PKFare rows, no request at the proxy.
+3. **M, P and H against A** (medians). The p95 without the suppliers' delays: M −2.5 ms (200 against 202.5), P +101.35 ms (303.85), H +277.75 ms (480.25). The Amadeus price p95: M +11.9 ms (130.5), P +52.5 ms (171.1), H +110.55 ms (229.15). The CPU per journey: M −19.2 ms (73.6), P +5.4 ms (98.2), H +63.45 ms (156.25). The search p95 without the sources' calls (each search less its longest source row) was 133.3–193.2 ms in M, 255.4–298.4 ms in P and 465.9–485.9 ms in H, against 153.5–167.4 ms in A.
+4. **The `429` share and the pace.** N and A had 39.6 to 42.0 % of their search attempts refused `429` (80 to 111 journeys refused after their retries); M, P and H had none, and every journey completed. Their journeys per second were 4.9 in N and A, 5.2 to 5.3 in M, 1.2 in P and 0.3 in H, and the Amadeus calls the buckets let through came at a mean of 9.9 to 10.1 a second in N, A and M, 2.3 in P and 0.6 in H (each search of M, P and H waits for PKFare's held answer or the deadline).
+5. **PKFare's side.** In M and P every search had one PKFare row, `ok`, with 8 offers received and kept (5.6 % of the merged list in M, 5.3 % in P); the PKFare rows took 1266 to 1371 ms in M (the medians 1270–1274 ms) and 8054–8055 ms in P (the slowest 8112–8148 ms). In M, Amadeus's row failed in 44, 46 and 59 searches; those searches answered PKFare's offers alone, and their journeys priced the page's first offer, a PKFare offer (PrecisePricing and Penalty each 44, 46 and 59 times at the proxy), with a PKFare price p95 without its delays of 121, 129.2 and 71.3 ms. In P and H every journey priced Amadeus's offer from the searched origin. In H every PKFare row was `timed_out`, after 29999 to 30036 ms (the median 30003 ms in both runs), the API closed all 1000 held Shopping calls before the answer, and every search answered with Amadeus's offers (Amadeus 100 % of the merged list), so acceptance 2's "every search still answers the Amadeus offers" held in both H runs.
+6. **Where the slowest searches started.** In N and A 20 searches started in the first 2 s of the measured phase, and all 20 were at or above the p95 (20 of 47 or 48, the p95 the 47th or 48th slowest of 938 to 958 searches answered 2xx). In M 12 to 14 searches started in the first 2 s, and 10, 14 and 12 of the 51 at or above the p95 did; in P and H 10 started there, and of the searches at or above the p95 1 of 51 did in P-1, 10 of 52 in P-2, 0 of 51 in H-1 and 1 of 51 in H-2. In H 21 (H-1) and 43 (H-2) searches took more than 500 ms without the suppliers' delays, the slowest 613.6 and 617.0 ms, started 278.5 and 804.0 s into the phase; one of H-2's 43 started in the first 2 s. In N, M and P no search took more than 500 ms; in A one did (A-1, 527.8 ms, in the first 2 s).
+7. **N against §14's long series** (the same CPU model string; another code, §14's `03d29cda02db` against this section's `ced5a9e13b08`). N's p95 median, 196.3 ms, was 8.3 ms above that of §14's L runs at 0 rules (188.0 ms; 179.7–209.2), and its CPU per journey, 96.1 ms, 3.8 ms above (92.3 ms; 90.1–98.5).
+8. **M-3.** M-3's p95 (148.3 ms), p50 (72.7 ms), median after 5 s (72.0 ms), Amadeus price p95 (86.3 ms) and CPU per journey (68 ms) were the lowest of M's three and below A's three; its PKFare rows took as long as M-1's and M-2's (1270 ms at the median). This section gives no cause.
+9. **The calibrations and the steal.** In the rounds' five calibrations every CPU read 2300 MHz; the least integer part was 10.5 or 10.6 ms (none above 11.7 ms) and the least of the three 67.0 to 68.7 ms. The steal was 0.06 % over round 1 and 0.05 % over round 2, and 0.03 to 0.21 % per run. After the restart the lead's calibration read 2100 MHz, a least integer part of 12.3 ms (above 11.7 ms: a change of the machine) and a least of the three of 78.3 ms; that comparison of two machines is the only one this list makes, and it is of the calibrations, not of runs.
+10. **What the runs do not show.** No profile of the API was taken, so the runs do not show where the API spends the first searches' time, why M-3 ran faster than M-1 and M-2, or why some of H's searches took more than 500 ms mid-run. The fake and its proxy stand in for PKFare: the runs show the cost of a second source to Velexis, not PKFare's times. Why the machine restarted and why it came back slower is not shown.
+
+### The owner's answers
+
+The lead asked the owner seven dialogs of questions with fixed options for wave 92 (2026-12-21 to 2026-12-23); each time the owner chose an offered option and wrote no text of their own. The questions and the options chosen for this task, with their texts, verbatim (OBE-167's notes in the agent task plan also name the options not chosen):
+
+1. Dialog 1 (2026-12-21), question 3, header "OBE-167": "OBE-167 (PKFare searched beside Amadeus; it fixes PKFare's search deadline) stops if the search p95 misses 500 ms, and its Verify runs 200 searches. On today's machine, 2 of 6 runs at 200 searches missed 500 ms with no rules at all; at 1000 searches every run was within. What should OBE-167's 500 ms p95 count?" The owner chose "(A) All of 1000 searches (Recommended)", whose text was "As you chose for OBE-220: its Verify and timed runs at 1000 searches, every search counted, the start included; the budget stays 500 ms. No extra agent-hours, about 2 to 4 hours of machine time. It is again a count chosen after the 200-search results are known, which its record will say." So the count was chosen after the 200-search results of §14 were known, as the chosen option's own text says, and this section claims nothing at 200 searches.
+2. Dialog 2 (2026-12-22), question 4, header "Deadline": "OBE-167 fixes PKFare's search deadline as one number from its own timed runs. The sandbox's 95th percentile was 8041 ms; today's code waits 30 s. Should 8041 ms be adopted now, before OBE-167?" The owner chose "(ii) Leave it to OBE-167 (Recommended)", whose text was "OBE-167's step 4 sets the number from its own runs, provisional, in this wave. No extra task."
+3. Dialog 3 (2026-12-22), question 3, header "Evidence": "OBE-167 will mark PKFare's search deadline in the PKFare facts file. The sandbox's search times exist only as timing lines in committed run logs; no PKFare document states them. How should a row backed only by such timings be marked?" The owner chose "Assumed, number provisional (Recommended)", whose text was "The row stays assumed and the deadline is marked provisional until PKFare confirms it. The lead's reading; OBE-167's step 4 already calls the number provisional."
+4. Dialog 4 (2026-12-22), question 4, header "OBE-167 file": "OBE-167 sets PKFare's search deadline to one measured number. A unit test outside its files, supply-registry.test.ts (lines 701-702), expects today's 30 000 ms, so it fails once the number changes. May OBE-167 change those two lines to read the new constant?" The owner chose "Yes, OBE-167's files (Recommended)", whose text was "The test joins OBE-167's files for those two lines only. OBE-167 also updates the comment in pkfare-search.int.test.ts that says '30 s today; OBE-167 fixes the number'."
+5. Dialog 5 (2026-12-22), question 2, header "OBE-167": the owner chose "Amadeus's offer (Recommended)", whose text was "In the PKFare runs the visitor prices the first offer from the searched origin, which is always Amadeus's. If Amadeus refused the search, it prices PKFare's offer through an answer derived from the recorded one. This measures what was planned, in about 4 hours of machine time, for about 0.5 to 1 agent-hour more."
+6. Dialog 6 (2026-12-22), question 2, header "OBE-167": the owner chose "Keep Madrid routes (Recommended)", whose text was "The runs with PKFare search from Madrid. Nothing else changes, and the about 4 hours of timed runs start after OBE-169 and OBE-188 have merged."
+7. Dialog 7 (2026-12-23), question 1, header "OBE-167": "OBE-167 (load test with both suppliers): the machine restarted during round 3 and came back as a different, slower one (2.10 GHz instead of 2.30 GHz). Its calibration is about 15% slower, which the plan's own test reads as a change of machine. The plan asks for three runs of each set-up on one machine. Before the restart every run was within 500 ms: N, A and M three times each, P and H twice (H's highest was 490.6 ms). OBE-169 and OBE-188 are merged and audited; OBE-167 is not merged. How should OBE-167 go on?" The owner chose "Keep the runs so far (Recommended)", whose text was "Every counted run stays on the first machine, the one performance.md's earlier figures come from: N, A and M three times, P and H twice. The deadline comes from the two P runs: their slowest PKFare answer, 8148 ms, gives 8200 ms. Only the two Verify runs remain, about 20 minutes on the new machine. Section 15 names both machines."
+
+**What the answers settle here.** The budget stays 500 ms, over every search of a run of 1000 searches, the start included; the number is OBE-167's own, provisional, with PKF-014 left `assumed`; the registry test reads the constant; the runs with PKFare search from Madrid and price Amadeus's offer from the searched origin; and step 3's "Three runs each" and the go note's "the three P runs" of step 4 are read, by the owner's choice of dialog 7, as the runs so far: three each of N, A and M, two each of P and H, all on the 2.30 GHz machine (OBE-167's note of 2026-12-23). The option's "about 20 minutes on the new machine" is an estimate, not a measurement.
+
+### The builder's Verify run VB
+
+After the step-4 commit, on it, the builder took VB: the block's Verify line exactly as written, with `--json <file>` added to its search-load command only, alone on the machine and by the rounds' method (the go note's ruling (k)), on the machine that was there at the time (the lead's ruling 28), the 2.10 GHz one.
+
+| Item | Value |
+|---|---|
+| Code | VB printed `bcc4c896c60e` (`bcc4c896c60e64978b136f7f0be9a08eee5db9f4`) without `+changes`: this task's commit with step 4 and this section up to the subsection before this one. Its JSON read `PKFARE_SEARCH_DEADLINE_MS` from the built adapter as 8200 (`load.pkfare.searchDeadlineMs`). The amend after VB added this subsection and the lines that give VB's result, all in this page. |
+| Build | One forced build before it, from 06:54:03 to 06:54:26 UTC on 2026-12-23 (`pnpm build --filter=@velexis/ota-backend... --force`: 12 tasks, none from the cache, 21.9 s), on Node v24.23.0, then `ensure-services.sh`; no `db:migrate` and no `dev:keys`. |
+| Machine | 4 vCPUs (`nproc` 4; "Intel(R) Xeon(R) Processor @ 2.10GHz", every CPU at 2100 MHz at both calibrations), 15.7 GiB RAM, Linux 6.18.44 x64 (`6.18.44-fc-v5705`, where the rounds' JSONs named `6.18.44-fc-v4990`), PostgreSQL 16.16 and Redis 7.4.12, as VB's JSON names them; up since about 05:34 UTC (`uptime` read 1:20 at 06:54:37 UTC), so it had restarted again after the lead's calibration of 02:06:05 UTC, when it had been up 5 minutes. |
+| The lock and the load | The wait without the locks ended at its first poll (0.83 at 06:54:37 UTC); both locks were then taken at once, and the calibration, the line once and the calibration again ran in one command, the load average sampled every 5 s beside it. No other agent's heavy work ran. The most sampled 1-minute load average of the search-load command was 1.81; it passed no load of 6 and did not fail, so it was not run again. |
+| The line | `node --check ota/backend/test/load/booking-load.mjs && node --test tools/perf/*.test.mjs && node ota/backend/test/load/search-load.mjs --visitors 10 --searches 1000 --offers 150 --pkfare-delay-ms 300 && pnpm --filter @velexis/ota-backend lint`, with `--json <file>` after `--pkfare-delay-ms 300`, from 06:54:41 to 06:57:53 UTC: exit 0. In turn: `node --check` exit 0; `tools/perf` 66 of 66; the search-load command from 06:54:42 to 06:56:55 UTC, its measured phase 123.4 s, exit 0; the backend's lint exit 0. The search-load command ran both sources with every PKFare answer held 300 ms, in test mode and USD, from Madrid with the pick, D = 8200 ms, and took 300 ms off each search. |
+
+VB's calibrations (columns as in the calibration table above):
+
+| Machine | Calibration | Time (UTC) | Load avg 1 min | MHz (4 CPUs) | Three medians (ms) | **Least of the three** (ms) | Integer parts (ms) | **Least integer part** (ms) | JSON and sort parts (ms) | Check | Steal over the run |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2.10 GHz | VB, before | 2026-12-23 06:54:37 | 0.83 | 2100 | 136.3 / 103.7 / 87.0 | **87.0** | 13.8 / 13.5 / 13.4 | **13.4** | 123.1 / 80.8 / 73.1 | 503474076 | 0.30 % (241 of 79936 ticks) |
+| 2.10 GHz | VB, after | 2026-12-23 06:57:53 | 1.45 | 2100 | 83.2 / 85.2 / 84.8 | **83.2** | 13.2 / 13.4 / 12.8 | **12.8** | 69.9 / 71.8 / 70.1 | 503474076 |  |
+
+Both least integer parts, 13.4 and 12.8 ms, are above 11.7 ms, as the lead's 12.3 ms after the restart was: by §14's reading this is not the rounds' machine. The least of the three was 87.0 and 83.2 ms, against the lead's 78.3 ms at 02:06:05 UTC on the same CPU model string.
+
+VB (columns as in the run tables above):
+
+| Run | Started (UTC) | Load avg 1 min: start / middle / end; most sampled | Journeys completed / refused / failed | search p50 −delays | **search p95 −delays** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | price p95 −delay | CPU per journey (ms) | GC share of the phase | `429` share of the search attempts | Steal | Exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| VB-1 | 06:54:42 | 0.85 / 1.29 / 1.31; 1.81 | 935 / 65 / 0 | 115.8 | **236.9** | 192.7 | 686.65 | 113.3 | 20 of 51 | 145 | 79.9 | 2.03 % | 0.0 % | 0.39 % | 0 |
+
+| Run | Mode, currency | PKFare held / deadline D / off each search (ms) | search p95 without the sources' calls | Amadeus rows: outcomes; share of the merged list; duration p50 / slowest | PKFare rows: outcomes; share; duration p50 / slowest | price p95 −delays, Amadeus (priced) | price p95 −delays, PKFare (priced) | Picks: from the searched origin / the page's first | PKFare calls at its proxy (closed by the API before the held answer) |
+|---|---|---|---|---|---|---|---|---|---|
+| VB-1 | test, USD | 300 / 8200 / 300 | 185.3 | 1000 rows: failed 347, ok 653; 92.1 %; 325 / 565 | 1000 rows: ok 1000; 7.9 %; 313 / 553 | 145 (588) | 121.5 (347) | 653 / 347 | Shopping 1000 (0), PrecisePricing 347 (0), Penalty 347 (0) |
+
+All 1000 of VB's searches answered 201; 20 started in the first 2 s of the measured phase, the first ten within 3.7 ms of each other, and all 20 were at or above the p95, the 51st slowest. 35 searches took more than 500 ms without the suppliers' delays (the slowest 750.1 ms), all of them started in the first 4.52 s of the phase, 17 of them in the first 2 s. In 347 searches Amadeus's row failed and the search answered PKFare's offers alone; those journeys priced the page's first offer, a PKFare offer (PrecisePricing and Penalty 347 times each at the proxy), and the other 653 priced Amadeus's offer from the searched origin. Of the 1301 price attempts 366 were refused `429` (the search's `429` share was 0.0 %), and 65 journeys were refused at the price after their retries. The visitors timed the search at 415.8 ms at the median, 536.9 ms at the p95 and 1050.1 ms at the most, the 300 ms hold included. VB ran on another machine than the rounds' runs and is not compared with them (the lead's ruling 28).
+
+**VB's result.** VB's `flights.search` p95 without the suppliers' delays was 236.9 ms, within 500 ms (263.1 ms below it), and its Verify line exited 0, so VB passed.
+
+### The reviewer's Verify run VR
+
+After VB and the reviewer's checks of this section, on the same commit's code, the reviewer took VR in the same way: the block's Verify line exactly as written, with `--json <file>` added to its search-load command only, alone on the machine and by the rounds' method (the go note's ruling (k)), on the machine that was there at the time (the lead's ruling 28), the 2.10 GHz one.
+
+| Item | Value |
+|---|---|
+| Code | VR printed `c6eacfe42cf1` (`c6eacfe42cf1e9495b5dd5f761c422855386980a`) without `+changes`: this task's commit with step 4, this section and VB's subsection. Its JSON read `PKFARE_SEARCH_DEADLINE_MS` from the built adapter as 8200 (`load.pkfare.searchDeadlineMs`). The code is that of VB's commit: the amends between them changed only this page. The amend after VR added this subsection, the next one and the lines that give VR's result, all in this page. |
+| Build | One forced build before it, from 07:47:25 to 07:47:49 UTC on 2026-12-23 (`pnpm build --filter=@velexis/ota-backend... --force`: 12 tasks, none from the cache, 23.5 s), on Node v24.23.0, after `ensure-services.sh`; no `db:migrate` and no `dev:keys`. |
+| Machine | 4 vCPUs (`nproc` 4; "Intel(R) Xeon(R) Processor @ 2.10GHz", every CPU at 2100 MHz at both calibrations), 15.7 GiB RAM, Linux 6.18.44 x64 (`6.18.44-fc-v5705`), PostgreSQL 16.16 and Redis 7.4.12, as VR's JSON names them; up since about 05:34 UTC (`uptime` read 2:14 at 07:48:08 UTC), so with no restart since VB. |
+| The lock and the load | The wait without the locks ended at its second poll (1.05 at 07:47:58 UTC, then 0.89 at 07:48:08 UTC); both locks were then taken at once, and the calibration, the line once and the calibration again ran in one command, the load average sampled every 5 s beside it. No other agent's heavy work ran. The most sampled 1-minute load average of the search-load command was 1.51; it passed no load of 6 and did not fail, so it was not run again. |
+| The line | `node --check ota/backend/test/load/booking-load.mjs && node --test tools/perf/*.test.mjs && node ota/backend/test/load/search-load.mjs --visitors 10 --searches 1000 --offers 150 --pkfare-delay-ms 300 && pnpm --filter @velexis/ota-backend lint`, with `--json <file>` after `--pkfare-delay-ms 300`, from 07:48:11 to 07:51:52 UTC: exit 0. In turn: `node --check` exit 0; `tools/perf` 66 of 66; the search-load command from 07:48:12 to 07:50:29 UTC, its measured phase 125.6 s, exit 0; the backend's lint exit 0. The search-load command ran both sources with every PKFare answer held 300 ms, in test mode and USD, from Madrid with the pick, D = 8200 ms, and took 300 ms off each search. |
+
+VR's calibrations (columns as in the calibration table above):
+
+| Machine | Calibration | Time (UTC) | Load avg 1 min | MHz (4 CPUs) | Three medians (ms) | **Least of the three** (ms) | Integer parts (ms) | **Least integer part** (ms) | JSON and sort parts (ms) | Check | Steal over the run |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2.10 GHz | VR, before | 2026-12-23 07:48:08 | 0.89 | 2100 | 125.8 / 92.9 / 87.3 | **87.3** | 13.2 / 13.4 / 13.1 | **13.1** | 112.5 / 79.2 / 73.7 | 503474076 | 0.28 % (261 of 92247 ticks) |
+| 2.10 GHz | VR, after | 2026-12-23 07:51:52 | 1.39 | 2100 | 118.9 / 130.7 / 136.0 | **118.9** | 13.5 / 13.7 / 13.6 | **13.5** | 105.2 / 116.8 / 122.5 | 503474076 |  |
+
+Both least integer parts, 13.1 and 13.5 ms, are above 11.7 ms: by §14's reading this is not the rounds' machine. The calibration after VR was slower than the one before it (the least of the three 118.9 against 87.3 ms, with a 1-minute load average of 1.39 against 0.89); this section offers no cause.
+
+VR (columns as in the run tables above):
+
+| Run | Started (UTC) | Load avg 1 min: start / middle / end; most sampled | Journeys completed / refused / failed | search p50 −delays | **search p95 −delays** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | price p95 −delay | CPU per journey (ms) | GC share of the phase | `429` share of the search attempts | Steal | Exit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| VR-1 | 07:48:13 | 0.9 / 1.07 / 1.28; 1.51 | 965 / 35 / 0 | 134.3 | **266.6** | 240.3 | 569.3 | 132.45 | 20 of 51 | 150.1 | 85.2 | 2.18 % | 0.0 % | 0.25 % | 0 |
+
+| Run | Mode, currency | PKFare held / deadline D / off each search (ms) | search p95 without the sources' calls | Amadeus rows: outcomes; share of the merged list; duration p50 / slowest | PKFare rows: outcomes; share; duration p50 / slowest | price p95 −delays, Amadeus (priced) | price p95 −delays, PKFare (priced) | Picks: from the searched origin / the page's first | PKFare calls at its proxy (closed by the API before the held answer) |
+|---|---|---|---|---|---|---|---|---|---|
+| VR-1 | test, USD | 300 / 8200 / 300 | 207.7 | 1000 rows: failed 350, ok 650; 92 %; 328 / 522 | 1000 rows: ok 1000; 8 %; 315 / 492 | 150.1 (615) | 153.8 (350) | 650 / 350 | Shopping 1000 (0), PrecisePricing 350 (0), Penalty 350 (0) |
+
+All 1000 of VR's searches answered 201; 20 started in the first 2 s of the measured phase, the first ten within 4.5 ms of each other, and all 20 were at or above the p95, the 51st slowest. 14 searches took more than 500 ms without the suppliers' delays (the slowest 615.8 ms), all of them started in the first 1.48 s of the phase. In 350 searches Amadeus's row failed and the search answered PKFare's offers alone; those journeys priced the page's first offer, a PKFare offer (PrecisePricing and Penalty 350 times each at the proxy), and the other 650 priced Amadeus's offer from the searched origin. Of the 1283 price attempts 318 were refused `429` (the search's `429` share was 0.0 %), and 35 journeys were refused at the price after their retries. The visitors timed the search at 434.3 ms at the median, 566.6 ms at the p95 and 915.8 ms at the most, the 300 ms hold included. VR ran on another machine than the rounds' runs and is not compared with them (the lead's ruling 28).
+
+**VR's result.** VR's `flights.search` p95 without the suppliers' delays was 266.6 ms, within 500 ms (233.4 ms below it), and its Verify line exited 0, so VR passed.
+
+### The result
+
+OBE-167's proof is met only if both Verify runs, VB and VR, are within 500 ms at 1000 searches with their lines exiting 0 (the go note's ruling (k)), and no run of M, P or H that counts is above 500 ms (step 5 and the go note's ruling (j)). Both Verify runs were within it, VB at 236.9 ms and VR at 266.6 ms, each line with exit 0, both on the 2.10 GHz machine after the restart; and no run of M, P or H that counts was above it (the highest, H-2, 490.6 ms, on the 2.30 GHz machine). So OBE-167's proof is met, at 1000 searches, every search counted, the start included, the count the owner chose. The plan's Status of OBE-167 is the lead's records step after the merge, not this section's.
+
+## 16. Read-only looks of wave 93: LOOK-Y6 and LOOK-Z7 (2026-12-24)
+
+Two read-only looks of wave 93 (the pack "Read-only looks" of the owner's go for wave 93, "Go: fixes, then what frees (Recommended)") measured the search at 200 searches with no rules (LOOK-Y6) and compared the OTA backend's whole `test:int` runs of waves 89 to 92 (LOOK-Z7). Neither committed anything or changed code, a test, the load script or the budget. This section records their figures as the looks' reports give them. The owner judges the 500 ms budget at 1000 searches (§14 and §15), so a figure at 200 searches is a measurement here, not a verdict. §14 and §15 are not edited.
+
+### The machine
+
+| Item | Value |
+|---|---|
+| Machine | 4 vCPUs (`nproc` 4), "Intel(R) Xeon(R) Processor @ 2.10GHz", 2100 MHz on each CPU, 16087 MiB RAM, no swap, kernel `6.18.44-fc-v5705`, up since 10:01:23 UTC on 2026-12-24, with no restart during either look. PostgreSQL 16.16 and Redis 7.4.12 in containers. |
+| A stray process | From 10:21:35 to about 16:24 UTC on 2026-12-24 one orphaned `python3` process, left by a prep agent's text comparison whose stop command missed it, held one of the four CPUs at about 100 %. It ran beside every timed figure taken in that window (the wave's fix tasks' test runs, LOOK-Z8's runs and LOOK-Z7's one calibration) and kept the 1-minute load at or above 1.00, so LOOK-Y6's first attempt (15:12 to 16:18 UTC) timed out in its 60-minute wait for a load below 1.0 and took no figure. The lead stopped the process at about 16:24 UTC, by its pid. LOOK-Y6's second attempt ran from 16:28 UTC, with no process above 5 % CPU but its own. No tool or test of the repository was involved. |
+| LOOK-Y6's calibrations | §14's command, under both locks. Before the series (16:29:31 UTC, load 0.27): medians 79.9 / 80.1 / 81.6 ms, **least of the three 79.9 ms**; integer parts 12.4 / 12.4 / 12.4 ms, **least integer part 12.4 ms**. After it (16:38:53 UTC, load 0.86): 79.9 / 79.9 / 79.7 ms, **79.7 ms**; 12.4 / 12.4 / 12.6 ms, **12.4 ms**. Check `503474076` in all six processes; steal 0.05 % over the series. |
+| LOOK-Z7's calibration | At 14:58:55 UTC, outside the look's load condition (load 1.01, the stray process busy): **least of the three 81.0 ms**, **least integer part 12.5 ms**. |
+
+### LOOK-Y6: the set-ups
+
+On `68690f547250`, the dev tip after the wave's four merges, under the lock of the root test suites and the end-to-end lock (16:29:31 to 16:38:56 UTC), after a wait without the locks that ended at its first poll (load 0.27): `node ota/backend/test/load/search-load.mjs --visitors <v> --searches <n> --offers 150 --rules 0 --json <file>` from the worktree's root, the other options at their defaults (2 tenants, the stub's 300 ms, no think time, 2 retries, a warm-up of `max(visitors, tenants)` journeys, `APP_ENV` production, the 500 ms budget). Y200: 10 visitors, 200 searches, three runs. V1: 1 visitor, 50 searches, three runs (tenant alpha only). V5: 5 visitors, 100 searches, three runs. Y1000: 10 visitors, 1000 searches, one run. Order: calibration, Y200-1, V1-1, V5-1, Y200-2, V1-2, V5-2, Y200-3, V1-3, V5-3, Y1000-1, calibration. Every run printed `68690f547250` without `+changes` and exited 0; the 1-minute load sampled every 5 s was at most 1.61.
+
+### LOOK-Y6: the runs
+
+Columns as in §14's run tables; "−delay" is without the stub's 300 ms.
+
+| Run | Started (UTC) | Journeys completed / refused / failed | search p50 −delay | **search p95 −delay** | p95 from 2 s | First ten (median) | After 5 s (median) | At or above the p95, started in the first 2 s | CPU per journey (ms) | `429` share of the search attempts |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Y200-1 | 16:29:34 | 184 / 16 / 0 | 105 | **363.4** | 153.1 | 364.5 | 98.5 | 10 of 10 | 97.6 | 40.8 % |
+| Y200-2 | 16:31:35 | 180 / 20 / 0 | 111 | **386.5** | 174.8 | 398.1 | 105.5 | 11 of 11 | 93.7 | 39.5 % |
+| Y200-3 | 16:33:35 | 188 / 12 / 0 | 106.4 | **366.3** | 167.9 | 367.3 | 102.3 | 10 of 10 | 92.4 | 40.1 % |
+| Y1000-1 | 16:35:37 | 919 / 81 / 0 | 97.3 | **161.3** | 152.9 | 374.8 | 96.9 | 20 of 49 | 88.4 | 40.4 % |
+| V1-1 | 16:30:19 | 50 / 0 / 0 | 87.1 | **112.3** | 103.5 | 100.3 | 86.2 | 2 of 3 | 111.2 | 0.0 % |
+| V1-2 | 16:32:20 | 50 / 0 / 0 | 87.8 | **108.8** | 96.6 | 96.7 | 86.9 | 2 of 3 | 109.2 | 0.0 % |
+| V1-3 | 16:34:22 | 50 / 0 / 0 | 88.8 | **112.7** | 95.4 | 93.9 | 86.8 | 3 of 3 | 111.5 | 0.0 % |
+| V5-1 | 16:31:06 | 100 / 0 / 0 | 159.6 | **262.7** | 207.9 | 254.2 | 140.6 | 5 of 6 | 95.8 | 4.8 % |
+| V5-2 | 16:33:06 | 100 / 0 / 0 | 135.9 | **246.9** | 228.5 | 256.1 | 131.0 | 5 of 6 | 94.7 | 7.4 % |
+| V5-3 | 16:35:08 | 100 / 0 / 0 | 138.4 | **239.1** | 219.1 | 242.9 | 118.8 | 5 of 6 | 92.6 | 5.7 % |
+
+### LOOK-Y6: what the runs show
+
+1. **The figure at 200 searches.** Y200's three p95s without the stub delay were 363.4, 386.5 and 366.3 ms (median 366.3); none was above 500 ms, the least margin 113.5 ms. Y1000's p95 was 161.3 ms. This is a measurement on one machine; it judges nothing about the budget, which the owner judges at 1000 searches.
+2. **Where the p95 comes from.** At 200 searches the p95 is the 10th slowest of the 188 to 191 searches answered, and all 10, 11 and 10 searches at or above it started in the first 2 s, where 20 answered searches started in every 10-visitor run. At 1000 searches the p95 is the 49th slowest of 960, 20 of those 49 started there, and later searches set it (the p95 from 2 s 152.9 ms).
+3. **The first searches queue.** The first wave's median grows with the visitors that start it: 112.3 to 117.8 ms at 1 visitor, 273.5 to 285.6 ms at 5 and 364.5 to 398.1 ms at 10 (374.8 ms in Y1000), and the searches of one wave take about as long as each other. So the slow first searches are a queue of the searches that start together.
+4. **Ruled out as the cause of the slow first wave:** the JIT (a lone visitor's first search only 26.1 to 31.0 ms above its median from 5 s), the pools (V1's pool wait at most 0.4 ms), cold tenant caches (both tenants' first searches in the first wave and alike) and the Amadeus buckets (no `429` search attempt in the first 2 s).
+5. **What the runs do not show.** No profile of the API was taken, so the runs do not show which shared part the first searches queue on (the API's event loop and CPU, or the database), what the 26 to 31 ms start effect of a lone visitor's first search is, or the time spent in garbage collection by time (the JSON gives it for the whole phase and per minute only). A profile needs a change of `search-load.mjs` and a Files decision. An independent check re-derived every figure from the saved runs: "the measurements stand". 2026-12-25: these points stay open for OBE-201 by the owner's "(a) Leave to OBE-201 (Recommended)" (header "First search" of the lead's wave-94 questions); nothing is built now (OBE-201's note of 2026-12-25).
+6. **Context only.** §14's runs and the 13 runs that count in §15 ran on the 2.30 GHz machine (least integer parts 10.5 to 10.8 ms), not this one. §15's Verify runs VB and VR ran on the 2.10 GHz machine (least integer parts 12.8 to 13.5 ms, within 10 % of this look's 12.4 ms) but in another set-up (two sources, PKFare held 300 ms, `APP_ENV` test, 1000 searches). No p95 here is compared with theirs as faster or slower.
+
+### LOOK-Z7: the growth of the OTA backend's `test:int`
+
+From the saved logs of 36 whole runs (wave 92's 18, its final CI among them, the final CIs of waves 89 to 91, and 15 earlier runs of waves 90 and 91 as context) and the four final CIs' per-file figures. The CPU ratio is §14's least integer part between the runs' own boots; fixed waits (25 tests in 13 files, 7 fixed-wait files, and the PKFare deadline case) are kept out of it.
+
+| Comparison | Growth | New and changed files | CPU ratio | Left |
+|---|---|---|---|---|
+| A. 2.30 GHz before 19:00 UTC → from 19:00 (2026-12-22; the same model string, boot and code) | 921.03 → 1144.14 s (means), +223.12 s (+24.2 %) | 0 s | 0 s | +223.12 s |
+| B. 2.30 GHz before 19:00 → 2.10 GHz (2026-12-23) | 921.03 → 1185.93 s (means), +264.91 s (+28.8 %) | −21.79 s (OBE-167's shorter PKFare deadline) | +206.20 s | +80.49 s |
+| C. Final CI, wave 91 (2.30 GHz) → wave 92 (2.10 GHz) | 911.63 → 1182.82 s, +271.19 s (+29.7 %) | +26.37 s (the five files added in wave 92, 48.16 s; the deadline, −21.79 s); other fixed waits +0.79 s | +203.95 s | +40.09 s |
+
+What it shows and does not show:
+
+1. **A.** The step at 19:00 is not the new files, the CPU model string or a restart, and every part of the run grew together (transform ×1.37, import ×1.30, tests ×1.23); what made it slower is not shown.
+2. **B and C.** The CPU ratio explains about 206 s of B's 265 s and about 204 s of C's 271 s, and the files about 26 s of C; about 80 s (B) and 40 s (C) are left, and why import and transform grew more than any calibration ratio is not shown.
+3. **The fixed waits and the restarts.** The fixed waits cannot make a run 20 % slower. The machine restarted three times on 2026-12-22 (about 06:25, 14:12 and 17:19 UTC); the restarts do not line up with the step at 19:00. The look's step 6, a timed five-file run, was not run: no run now can measure the step of 2026-12-22, and the machine was not quiet.
+4. **The lead's check, as the lead's.** In the lead's session transcripts, the only commands moved to the background by the 120 s time-out between 17:30 and 22:30 UTC on 2026-12-22 were a text comparison at 17:38, stopped the same minute (its output ends "Terminated"), and three sleep-and-poll commands that ended; so no stray process like that of 2026-12-24 is shown in that window. Commands started in the background on purpose were not checked.
+5. **Open.** What made the whole run about 20 to 24 % slower from 19:00 UTC on 2026-12-22 on the same model string, boot and code; why the machine restarts and came back on another CPU model string; whether the calibration's slow allocation-heavy part at 22:28 to 22:31 UTC held during 19:00 to 21:22; why import and transform grew more than any calibration ratio; the 40 s (C) and 80 s (B) left. 2026-12-25: they stay open by the owner's "(a) Leave it (Recommended)" (header "Slow machine" of the lead's wave-94 questions); no look runs.
+
+The looks' own choices (LOOK-Y6's `--rules 0`, its set-ups V1, V5 and one Y1000, its reading of "the same machine", and its readings of the JIT and the tenant caches as ruled out with the start effect not shown; LOOK-Z7's reference runs, its fixed-wait rule, its calibration taken outside its condition and marked so, and step 6 not run) and the lead's stop of the stray process and LOOK-Y6's second attempt are Proposed (lead), made after the owner's go for wave 93 and named in the wave's report, where the owner may change it.

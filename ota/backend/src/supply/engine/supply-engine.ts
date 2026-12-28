@@ -265,6 +265,7 @@
 // for wave 90 and named in the wave's report, where the owner may change it: `priceRule` answered only for an offer
 // whose price the hooks changed and whose rule a handler named, and the rules of later handlers added to those of
 // earlier ones by the offer's reference.
+// 2026-12-21: accepted with the owner's go for wave 91.
 //
 // Create order through the engine (OBE-128; plan §4.1, the row "Create order", plan key E3-05; OADR-0003 point 9,
 // OADR-0004): Create order joined the adapter interface (`createOrder`), and two methods here run it for

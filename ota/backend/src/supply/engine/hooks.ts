@@ -66,6 +66,7 @@
 // services store the adjustment and the pins from it; neither the rule nor the amount reaches an answer. Proposed
 // (lead), made after the owner's go for wave 90 and named in the wave's report, where the owner may change it: the
 // member `rules`, `HookPriceRule` and `AppliedPriceRule`.
+// 2026-12-21: accepted with the owner's go for wave 91.
 import type { AppError } from "@velexis/errors";
 import type { TenantEnvironment } from "../../tenancy/tenant-context";
 import type {

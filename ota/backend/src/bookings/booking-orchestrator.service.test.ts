@@ -45,6 +45,15 @@
 // 2026-12-19 (OBE-192; the owner's answer of 2026-12-19 on its Files, gap F): a booking's net base is the cost price's,
 // the supplier's base fares plus the priced offer's adjustment of Velexis's price rules (`netAmountsOf`), so the net
 // amounts add up to the priced offer's net total; a priced offer without an adjustment gives the amounts of before.
+// 2026-12-22 (OBE-169; money rules 1 and 2 of plan §4.10): step 2 of a source whose placement asks to price again before
+// the order, or that is paid from a supplier balance. `recordSending` runs on a transaction fake that commits a write
+// only when its work resolves (a throw rolls it back): the order row and its write-ahead before the consume of the
+// re-priced reference, a write-ahead already set answering the pending booking's `504` with nothing consumed, and a
+// reference that cannot be consumed rolling everything back; `repriceIfNeeded` prices a fresh priced offer again when the
+// placement asks for it; `afterClaim` fails the booking with the authorisation kept (`503`) when the reference cannot be
+// consumed, and writes the created order's number on the order row before Check payable. Ruling T: the harness of Create
+// order gains two options (the source's ticketing capability and the order rows' repository), which its cases leave out,
+// so they keep their path and assertions.
 import { redactPayload } from "@velexis/logger";
 import { AppError } from "@velexis/errors";
 import { describe, expect, it, vi } from "vitest";
@@ -65,6 +74,8 @@ import {
   airlineCardDeclined,
   airlineCardNotTaken,
   BookingOrchestrator,
+  PriceReferenceNotConsumed,
+  priceReferenceRefused,
   CAPTURE_RETRY_DELAY_MS,
   NOT_PAYABLE,
   NOT_PAYABLE_EVENT,
@@ -1167,6 +1178,10 @@ function createOrderHarness(
     readonly recorded?: { readonly status: string; readonly coverage: string };
     /** The staff recipients (OBE-142); unreached by default. */
     readonly staffRecipients?: { readonly enqueue: (...args: unknown[]) => Promise<void> };
+    /** The ticketing capability step 0 read (OBE-169); none by default, as before OBE-144. */
+    readonly ticketing?: SupplierCapabilities["ticketing"];
+    /** The order rows' repository (OBE-169); unreached by default. */
+    readonly supplierOrders?: { readonly recordOrderRef: (...args: unknown[]) => Promise<boolean> };
   } = {},
 ) {
   const fake = new FakeAdapter();
@@ -1218,6 +1233,7 @@ function createOrderHarness(
     payment: { id: "pay_01JA4H1A3C5E7G9J1L3N5Q7S9U", method: "card" },
     minorUnits: 2,
     locale: "en",
+    ...(options.ticketing === undefined ? {} : { ticketing: options.ticketing }),
   };
   const claim = { booking, payment: prepared.payment };
   const updateBooking = vi.fn((_trx: unknown, _id: string, _values: Record<string, unknown>) =>
@@ -1268,6 +1284,9 @@ function createOrderHarness(
     logger as never,
     { get: () => "example.test" } as never,
   );
+  if (options.supplierOrders !== undefined) {
+    Object.assign(orchestrator, { supplierOrders: options.supplierOrders });
+  }
   const internals = orchestrator as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
   vi.spyOn(internals, "repriceIfNeeded").mockResolvedValue(undefined);
   vi.spyOn(internals, "recordSending").mockResolvedValue(undefined);
@@ -2499,5 +2518,338 @@ describe("the replay of a completion by the booking's source (OBE-129)", () => {
       expect(h.capabilitiesOf, supplier).toHaveBeenCalledWith({ supplier, supplyId: null });
       expect(h.logger.error, supplier).not.toHaveBeenCalled();
     }
+  });
+});
+
+/**
+ * `recordSending` of a claimed booking (OBE-169), on a transaction fake that commits its writes only when the work
+ * resolves: a throw rolls them back, as PostgreSQL does. The order rows' repository and the priced offers' consume are
+ * fakes that write into the transaction; `repricedBookingValues` is stubbed (its amounts are OBE-042's).
+ */
+function sendingHarness(
+  options: {
+    /** The source's ticketing payment, as step 0 read it. */
+    readonly payment?: "agency" | "supplier_balance";
+    /** The placement's member (`pricesAgainBeforeOrder`); absent by default. */
+    readonly pricesAgain?: boolean;
+    /** The order row the booking already has, and whether its write-ahead is set. */
+    readonly existingOrder?: { readonly writtenAhead: boolean };
+    /** What the consume answers. */
+    readonly consumed?: boolean;
+    /** Whether the re-price ran (an accepted re-price's priced offer). */
+    readonly repriced?: boolean;
+  } = {},
+) {
+  type Write = readonly [string, ...unknown[]];
+  const committed: Write[] = [];
+  const now = new Date("2027-01-01T10:00:00Z");
+  const tx = {
+    run: async (work: (trx: { writes: Write[] }) => Promise<unknown>) => {
+      const trx = { writes: [] as Write[] };
+      const result = await work(trx);
+      committed.push(...trx.writes);
+      return result;
+    },
+  };
+  const order = { id: "bso_01JA4H1A3C5E7G9J1L3N5Q7S9U" };
+  let writtenAhead = options.existingOrder?.writtenAhead ?? false;
+  const supplierOrders = {
+    orderOfBooking: vi.fn((_trx: unknown, _bookingId: string, _kind: string) =>
+      Promise.resolve(options.existingOrder === undefined ? undefined : order),
+    ),
+    insertOrder: vi.fn((trx: { writes: Write[] }, row: Record<string, unknown>) => {
+      trx.writes.push(["insertOrder", row]);
+      return Promise.resolve(order);
+    }),
+    setOrderWriteAhead: vi.fn((trx: { writes: Write[] }, id: string, at: Date) => {
+      if (writtenAhead) {
+        return Promise.resolve(false);
+      }
+      writtenAhead = true;
+      trx.writes.push(["setOrderWriteAhead", id, at]);
+      return Promise.resolve(true);
+    }),
+  };
+  const pricedOfferRows = {
+    consumePriceReference: vi.fn((trx: { writes: Write[] }, id: string, at: Date) => {
+      if (options.consumed === false) {
+        return Promise.resolve(false);
+      }
+      trx.writes.push(["consumePriceReference", id, at]);
+      return Promise.resolve(true);
+    }),
+  };
+  const updateBooking = vi.fn((trx: { writes: Write[] }, id: string, values: Record<string, unknown>) => {
+    trx.writes.push(["updateBooking", id, values]);
+    return Promise.resolve();
+  });
+  const locked = {
+    id: "bkg_01JA4H1A3C5E7G9J1L3N5Q7S9U",
+    status: "pending",
+    reconcileOutcome: null,
+    issueRequested: false,
+  };
+  const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const unreached = new Proxy(
+    {},
+    {
+      get: (_target, name) => {
+        throw new Error(`not reached in this case: ${String(name)}`);
+      },
+    },
+  ) as never;
+  const orchestrator = new BookingOrchestrator(
+    tx as never,
+    unreached, // tenants
+    unreached, // callers
+    unreached, // requestContext
+    unreached, // customers
+    { updateBooking } as never,
+    unreached, // checkouts
+    unreached, // payments
+    unreached, // checkoutDocuments
+    unreached, // bookingDocuments
+    unreached, // recorder
+    unreached, // pricedOffers
+    engineOf({}),
+    unreached, // gateway
+    unreached, // staffRecipients
+    unreached, // paymentsQueue
+    unreached, // bookingsQueue
+    { lock: vi.fn(() => Promise.resolve(locked)) } as never,
+    unreached, // guestAccess
+    { now: () => now } as never,
+    unreached, // ids
+    logger as never,
+    { get: () => "example.test" } as never,
+  );
+  Object.assign(orchestrator, { supplierOrders, pricedOfferRows });
+  const internals = orchestrator as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  vi.spyOn(internals, "repricedBookingValues").mockReturnValue({ priced_offer_id: "prc_repriced" } as never);
+  const prepared = {
+    ticketing: {
+      issuance: "later",
+      payment: options.payment ?? "supplier_balance",
+      ticketNumbersMayBeAbsent: false,
+    },
+  };
+  const claim = {
+    booking: { id: locked.id, supplier: "pkfare", supplyId: "sup_0000000000000001" },
+    payment: { id: "pay_01JA4H1A3C5E7G9J1L3N5Q7S9U" },
+    placement: {
+      connectionId: null,
+      queuingOfficeId: null,
+      ownerOfficeId: null,
+      ...(options.pricesAgain === undefined ? {} : { pricesAgainBeforeOrder: options.pricesAgain }),
+    },
+  };
+  const sent = {
+    repriced: options.repriced === false ? undefined : { priced: { row: { id: "prc_repriced" } } },
+    issue: false,
+    card: undefined,
+  };
+  const run = async (): Promise<unknown> => {
+    try {
+      return await internals["recordSending"]?.(prepared, claim, sent);
+    } catch (error) {
+      return error;
+    }
+  };
+  return { run, committed, supplierOrders, pricedOfferRows, updateBooking, logger, now, order, locked };
+}
+
+describe("step 2's money rules 1 and 2 in recordSending (OBE-169)", () => {
+  it("[OBE-169 AC1] commits the order row and its write-ahead, then consumes the re-priced reference, in one transaction before anything is sent", async () => {
+    const h = sendingHarness({ pricesAgain: true });
+
+    expect(await h.run()).toBeUndefined();
+    expect(h.committed).toEqual([
+      [
+        "insertOrder",
+        {
+          bookingId: h.locked.id,
+          supplier: "pkfare",
+          supplyId: "sup_0000000000000001",
+          kind: "flight",
+          now: h.now,
+        },
+      ],
+      ["setOrderWriteAhead", h.order.id, h.now],
+      ["consumePriceReference", "prc_repriced", h.now],
+      [
+        "updateBooking",
+        h.locked.id,
+        { priced_offer_id: "prc_repriced", issue_requested: false, updated_at: h.now },
+      ],
+    ]);
+  });
+
+  it("[OBE-169 AC2] never sends the order of a booking whose write-ahead is set: the pending booking's 504, nothing consumed or written", async () => {
+    const h = sendingHarness({ pricesAgain: true, existingOrder: { writtenAhead: true } });
+
+    expect(await h.run()).toMatchObject({
+      code: "SUPPLIER_TIMEOUT",
+      status: 504,
+      details: { bookingId: h.locked.id },
+    });
+    expect(h.supplierOrders.insertOrder).not.toHaveBeenCalled();
+    expect(h.pricedOfferRows.consumePriceReference).not.toHaveBeenCalled();
+    expect(h.committed).toEqual([]);
+    expect(h.logger.error).toHaveBeenCalledExactlyOnceWith(
+      { bookingId: h.locked.id },
+      "bookings.order_written_ahead",
+    );
+  });
+
+  it("[OBE-169 AC1] sends no reference that is used, expired or without a validity: the transaction rolls back, write-ahead included", async () => {
+    const h = sendingHarness({ pricesAgain: true, consumed: false });
+
+    const answer = await h.run();
+
+    expect(answer).toBeInstanceOf(PriceReferenceNotConsumed);
+    expect((answer as PriceReferenceNotConsumed).pricedOfferId).toBe("prc_repriced");
+    expect(h.pricedOfferRows.consumePriceReference).toHaveBeenCalledOnce();
+    expect(h.committed).toEqual([]);
+    // And a placement that asks for it with no re-priced offer is never sent either.
+    const unpriced = sendingHarness({ pricesAgain: true, repriced: false });
+    expect(await unpriced.run()).toBeInstanceOf(PriceReferenceNotConsumed);
+    expect(unpriced.pricedOfferRows.consumePriceReference).not.toHaveBeenCalled();
+    expect(unpriced.committed).toEqual([]);
+  });
+
+  it("[OBE-169] writes ahead by the capability alone: a source paid from a supplier balance without the member consumes nothing, an agency source writes no order row", async () => {
+    const balance = sendingHarness({ repriced: false });
+    expect(await balance.run()).toBeUndefined();
+    expect(balance.committed.map(([write]) => write)).toEqual(["insertOrder", "setOrderWriteAhead"]);
+    expect(balance.pricedOfferRows.consumePriceReference).not.toHaveBeenCalled();
+
+    const agency = sendingHarness({ payment: "agency", repriced: false, pricesAgain: false });
+    expect(await agency.run()).toBeUndefined();
+    expect(agency.committed).toEqual([]);
+    expect(agency.supplierOrders.orderOfBooking).not.toHaveBeenCalled();
+    expect(agency.pricedOfferRows.consumePriceReference).not.toHaveBeenCalled();
+  });
+});
+
+describe("step 2's re-price and order number (OBE-169)", () => {
+  it("[OBE-169] prices a fresh priced offer again when the placement asks for it, and not otherwise", async () => {
+    for (const pricesAgain of [true, false, undefined]) {
+      const h = createOrderHarness([]);
+      const repriceIfNeeded = h.internals["repriceIfNeeded"] as unknown as { mockRestore: () => void };
+      repriceIfNeeded.mockRestore();
+      const repriceFlights = vi
+        .spyOn(h.internals, "repriceFlights")
+        .mockRejectedValue(new StopAfterRecord("priced again"));
+      const now = new Date("2027-01-01T10:00:00Z");
+      const prepared = {
+        priced: { row: { expiresAt: new Date(now.getTime() + 60_000), createdAt: now } },
+        checkout: { totalAmount: "98.47" },
+        minorUnits: 2,
+        travelers: [],
+        children: { ancillaries: [] },
+      };
+      const claim = {
+        booking: h.booking,
+        payment: {},
+        placement: {
+          connectionId: null,
+          queuingOfficeId: null,
+          ownerOfficeId: null,
+          ...(pricesAgain === undefined ? {} : { pricesAgainBeforeOrder: pricesAgain }),
+        },
+      };
+      const answer = await h.internals["repriceIfNeeded"]?.({}, {}, prepared, claim, {}).catch(
+        (error: unknown) => error,
+      );
+      expect(repriceFlights, String(pricesAgain)).toHaveBeenCalledTimes(pricesAgain === true ? 1 : 0);
+      expect(answer, String(pricesAgain)).toEqual(
+        pricesAgain === true ? new StopAfterRecord("priced again") : undefined,
+      );
+    }
+  });
+
+  it("[OBE-169] fails the booking with the authorisation kept and answers 503 when the reference cannot be consumed: nothing sent", async () => {
+    const h = createOrderHarness([]);
+    vi.mocked(h.internals["recordSending"]!).mockRejectedValueOnce(
+      new PriceReferenceNotConsumed("prc_repriced"),
+    );
+
+    const answer = await h.run();
+
+    expect(answer).toEqual(priceReferenceRefused());
+    expect(answer).toMatchObject({ code: "SUPPLIER_UNAVAILABLE", status: 503 });
+    expect(h.failBooking.mock.calls[0]?.[3]).toEqual({ code: "SUPPLIER_UNAVAILABLE", voided: false });
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.fake.callsOf("createOrder.create")).toEqual([]);
+    expect(h.logger.error).toHaveBeenCalledWith(
+      { bookingId: h.booking.id, pricedOfferId: "prc_repriced" },
+      "bookings.price_reference_not_consumed",
+    );
+  });
+
+  it("[OBE-169] writes a created order's number on the order row of a source paid from a supplier balance, before Check payable", async () => {
+    const steps: string[] = [];
+    const recordOrderRef = vi.fn((..._args: unknown[]) => {
+      steps.push("recordOrderRef");
+      return Promise.resolve(true);
+    });
+    const h = createOrderHarness([], {
+      ticketing: { issuance: "later", payment: "supplier_balance", ticketNumbersMayBeAbsent: false },
+      supplierOrders: { recordOrderRef },
+    });
+    vi.spyOn(h.internals, "checkPayable").mockImplementation(() => {
+      steps.push("checkPayable");
+      return Promise.reject(new StopAfterRecord("stop at Check payable"));
+    });
+
+    await h.run();
+
+    expect(steps).toEqual(["recordOrderRef", "checkPayable"]);
+    expect(recordOrderRef).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      h.booking.id,
+      "flight",
+      "fake-order-of-VXK7M2Q9",
+      new Date("2027-01-01T10:00:00Z"),
+    );
+    // An agency source writes none (the harness's default, as every case above).
+    const agency = createOrderHarness([]);
+    const unreached = vi
+      .spyOn(agency.internals, "checkPayable")
+      .mockRejectedValue(new StopAfterRecord("stop"));
+    await agency.run();
+    expect(unreached).toHaveBeenCalledOnce();
+  });
+
+  it("[OBE-169 AC2] leaves the booking pending with its hold when a created order's number cannot be written: found again like an order that cannot be recorded", async () => {
+    const enqueue = vi.fn((..._args: unknown[]) => Promise.resolve());
+    const h = createOrderHarness([], {
+      staffRecipients: { enqueue },
+      ticketing: { issuance: "later", payment: "supplier_balance", ticketNumbersMayBeAbsent: false },
+      supplierOrders: {
+        recordOrderRef: () => Promise.reject(new Error("the order row of fake-order-of-VXK7M2Q9")),
+      },
+    });
+
+    const answer = await h.run();
+
+    expect(answer).toMatchObject({
+      code: "SUPPLIER_TIMEOUT",
+      status: 504,
+      details: { bookingId: h.booking.id },
+    });
+    expect(h.gatewayVoid).not.toHaveBeenCalled();
+    expect(h.failBooking).not.toHaveBeenCalled();
+    expect(h.fake.callsOf("checkPayable.check")).toEqual([]);
+    expect(h.event.mock.calls[0]?.[2]).toMatchObject({
+      type: "booking.supplier_timeout",
+      data: { reason: "record_failed" },
+    });
+    // The error's name only: the order number of the message never reaches the line.
+    expect(h.logger.error).toHaveBeenCalledWith(
+      { bookingId: h.booking.id, errorName: "Error" },
+      "bookings.order_ref_not_recorded",
+    );
+    expect(JSON.stringify(h.logger.error.mock.calls)).not.toContain("fake-order-of-VXK7M2Q9");
   });
 });

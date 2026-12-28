@@ -12,7 +12,9 @@
 // Amadeus row's payload or offer id is no PKFare offer or reference. 2026-12-17 (OBE-162): the PKFare priced-offer
 // reader joins the look-up of priced offers, so the module imports it and `pkfare` leaves the list of suppliers without
 // a priced-offer reader, by design (ruling T); it stays in the list of the snapshot look-up, which has no PKFare reader
-// yet.
+// yet. 2026-12-22 (OBE-169, the owner's word on its Files gap, wave 92): the PKFare snapshot reader joins the look-up
+// of booking snapshots, so the module imports it and `pkfare` leaves the list of suppliers without a snapshot reader,
+// by design: a mis-cased `"PKFare"` takes its place, and a case of its own pins the PKFare reader.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -29,6 +31,7 @@ import {
   storedSolutionOf,
 } from "../adapters/pkfare/offer-reader";
 import { decodePkfarePriceReference } from "../adapters/pkfare/price-reference";
+import { PKFARE_ORDER_SNAPSHOT_READER } from "../adapters/pkfare/order-reader";
 import { PKFARE_PRICED_OFFER_READER, storedPricingAnswerOf } from "../adapters/pkfare/priced-offer-reader";
 import {
   AMADEUS_SUPPLIER,
@@ -182,9 +185,47 @@ describe("the look-up from a booking's supplier to its snapshot reader [OBE-134 
     }
   });
 
+  it("[OBE-169] answers the PKFare snapshot reader for a PKFare booking: the booked solution and its order number, none for another form", () => {
+    const reader = orderSnapshotReaderOf("pkfare");
+    expect(reader).toBe(PKFARE_ORDER_SNAPSHOT_READER);
+    const recorded = JSON.parse(
+      readFileSync(
+        join(APP_DIR, "..", "..", "tools", "pkfare-stub", "fixtures", "precise-booking", "success.json"),
+        "utf8",
+      ),
+    ) as { body: { data: Record<string, unknown> } };
+    const solution = storedPricingAnswerOf(recorded.body.data)?.solution;
+    const pkfareSnapshot = { orderNum: recorded.body.data["orderNum"], solution };
+    expect(reader.orderRefOf(pkfareSnapshot)).toBe(recorded.body.data["orderNum"]);
+    expect(reader.readOffers(pkfareSnapshot)).toEqual([
+      { payload: solution, offer: PKFARE_OFFER_READER.readOffer(solution) },
+    ]);
+    // Any other form: another supplier's, nothing, and a PKFare-like snapshot without one of its two members or with
+    // one of another type (the review of 2026-12-22: each check of the reader is pinned on its own).
+    const { orderNum } = recorded.body.data;
+    for (const other of [
+      snapshot,
+      undefined,
+      null,
+      "x",
+      [],
+      {},
+      { orderNum },
+      { solution },
+      { orderNum: "", solution },
+      { orderNum: 7, solution },
+      { orderNum, solution: [] },
+      { orderNum, solution: "x" },
+    ]) {
+      expect(reader.orderRefOf(other)).toBeUndefined();
+      expect(reader.readOffers(other)).toEqual([]);
+    }
+    expect(orderSnapshotReaderOf(AMADEUS_SUPPLIER).readOffers(pkfareSnapshot)).toEqual([]);
+  });
+
   it("refuses a supplier without a snapshot reader, whatever the snapshot: never another supplier's reader", () => {
     const fake = new FakeAdapter();
-    for (const supplier of [FAKE_SUPPLIER, "pkfare", "", "Amadeus"]) {
+    for (const supplier of [FAKE_SUPPLIER, "PKFare", "", "Amadeus"]) {
       expect(() => orderSnapshotReaderOf(supplier)).toThrow(
         `no order snapshot reader reads the supplier ${JSON.stringify(supplier)}`,
       );
@@ -216,6 +257,7 @@ describe("the module", () => {
       ["value", "../adapters/amadeus/order-reader"],
       ["value", "../adapters/amadeus/priced-offer-reader"],
       ["value", "../adapters/pkfare/offer-reader"],
+      ["value", "../adapters/pkfare/order-reader"],
       ["value", "../adapters/pkfare/priced-offer-reader"],
       ["type", "../interface"],
     ]);

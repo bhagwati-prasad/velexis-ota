@@ -1101,6 +1101,80 @@ describe("PKFare's partner id, partner key and sign (OBE-159)", () => {
   });
 });
 
+/** PreciseBooking's travel document number paths (OBE-169): the passengers' `cardNum` at three depths. */
+const PRECISE_BOOKING_PATHS = [
+  "passengers[*].cardNum",
+  "*.passengers[*].cardNum",
+  "*.booking.passengers[*].cardNum",
+] as const;
+
+describe("PreciseBooking's travel document numbers (OBE-169)", () => {
+  // Test values only: made-up document numbers of the synthetic travellers of a PreciseBooking body.
+  const passport = "PX73920418";
+  const identityCard = "IDK4417203";
+  /** PreciseBooking's body as the PKFare adapter builds it (precise-booking.ts), with no authentication. */
+  const preciseBooking = () => ({
+    booking: {
+      passengers: [
+        {
+          passengerIndex: 1,
+          birthday: "1990-04-12",
+          cardType: "P",
+          cardNum: passport,
+          cardExpiredDate: "2031-05-01",
+          firstName: "ALEX",
+          lastName: "HARRISON",
+          nationality: "SE",
+          psgType: "ADT",
+          sex: "M",
+        },
+        { passengerIndex: 2, cardType: "O", cardNum: identityCard, psgType: "ADT", sex: "F" },
+      ],
+      solution: { solutionId: "fake-solution", journeys: {} },
+      buyerOrder: "VXK7M2Q9",
+    },
+  });
+
+  it("lists the passengers' cardNum at the depths of the identity document numbers and one more, shallow to deep [OBE-169]", () => {
+    for (const path of PRECISE_BOOKING_PATHS) {
+      expect(REDACT_PATHS).toContain(path);
+    }
+    const depthOf = (path: string): number => path.split(/\.|\[/).length;
+    expect(PRECISE_BOOKING_PATHS.map(depthOf)).toEqual([3, 4, 5]);
+    expect(PRECISE_BOOKING_PATHS.slice(0, 2).map(depthOf)).toEqual(
+      REDACT_PATHS.filter((path) => path.includes("documents")).map(depthOf),
+    );
+    const depths = REDACT_PATHS.map(depthOf);
+    expect(depths).toEqual([...depths].sort((a, b) => a - b));
+  });
+
+  it("logs a PreciseBooking body whole, under a key, or its passengers alone without a document number, and leaves the caller's object unchanged [OBE-169]", () => {
+    const { logger, sink } = testLogger();
+    const body = preciseBooking();
+    const snapshot = structuredClone(body);
+
+    logger.info(body, "pkfare.booking");
+    logger.warn({ request: body, operation: "PreciseBooking" }, "pkfare.booking");
+    logger.warn({ passengers: body.booking.passengers }, "pkfare.passengers");
+
+    const text = sink.lines.join("\n");
+    expect(text).not.toContain(passport);
+    expect(text).not.toContain(identityCard);
+    const [whole, nested, alone] = sink.records();
+    const censored = [
+      { passengerIndex: 1, cardType: "P", cardNum: REDACT_CENSOR, psgType: "ADT" },
+      { passengerIndex: 2, cardType: "O", cardNum: REDACT_CENSOR, psgType: "ADT" },
+    ];
+    expect(whole).toMatchObject({ booking: { passengers: censored, buyerOrder: "VXK7M2Q9" } });
+    expect(nested).toMatchObject({
+      request: { booking: { passengers: censored, buyerOrder: "VXK7M2Q9" } },
+      operation: "PreciseBooking",
+    });
+    expect(alone).toMatchObject({ passengers: censored });
+    expect(body).toEqual(snapshot);
+  });
+});
+
 describe("package README", () => {
   it('states the rule "a new sensitive field = a new path here plus a test" [X-003 AC5]', () => {
     const readme = readFileSync(join(__dirname, "..", "README.md"), "utf8");

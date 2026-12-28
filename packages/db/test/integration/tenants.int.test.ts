@@ -246,7 +246,9 @@ const DROP_RETRY_DELAY_MS = 100;
  * DROP DATABASE … WITH (FORCE), retried while a session that velexis_test_admin may not terminate is on the
  * database (42501): an autovacuum worker, which visits the template during the file's run, or an app role's session
  * that is still exiting; or while a session did not exit in time (55006). Both end by themselves, as in
- * @velexis/testing's dropDatabase.
+ * @velexis/testing's dropDatabase (2026-12-26, FIX-W95-DROP-WORDS: which since FIX-W94-TEST-DROP answers a refused
+ * WITH (FORCE)'s 42501 within the attempt, by terminating the sessions it may end and a plain DROP; it still retries
+ * a 55006).
  */
 async function dropDatabase(admin: string, name: string): Promise<void> {
   await withClient(admin, async (client) => {

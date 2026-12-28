@@ -28,7 +28,7 @@
       "id": "invalid",
       "label": "Invalid (datconnlimit -2)",
       "kind": "error",
-      "detail": "Only DROP DATABASE IF EXISTS … WITH (FORCE) works on it."
+      "detail": "Nobody can connect and ALTER DATABASE refuses it (55000): drop() runs only DROP DATABASE IF EXISTS … WITH (FORCE) (since FIX-W94-TEST-DROP, on 42501 a plain DROP), and a plain DROP DATABASE by hand removes it too."
     },
     {
       "id": "dropped",
@@ -37,9 +37,9 @@
     },
     {
       "id": "leftover",
-      "label": "Left over after Ctrl-C / crashed machine",
+      "label": "Left over after Ctrl-C / crashed machine / a drop that gave up",
       "kind": "error",
-      "detail": "Harmless; the next run does not remove it. Drop by hand when no run is active."
+      "detail": "Harmless; the next run does not remove it. Drop by hand when no run is active: a plain DROP DATABASE, one at a time, as velexis_test_admin (since FIX-W94-TEST-DROP, 2026-12-25; packages/testing/README.md, \"After an interrupted run\")."
     }
   ],
   "transitions": [
@@ -61,7 +61,7 @@
     {
       "from": "closing",
       "to": "dropped",
-      "label": "DROP DATABASE … WITH (FORCE)"
+      "label": "DROP DATABASE … WITH (FORCE); on 42501 the admin's terminations and a plain DROP"
     },
     {
       "from": "closing",
@@ -71,12 +71,17 @@
     {
       "from": "invalid",
       "to": "dropped",
-      "label": "DROP … IF EXISTS WITH (FORCE)"
+      "label": "DROP … IF EXISTS WITH (FORCE), on 42501 a plain DROP"
     },
     {
       "from": "inuse",
       "to": "leftover",
       "label": "run killed before teardown"
+    },
+    {
+      "from": "closing",
+      "to": "leftover",
+      "label": "drop gave up after its last attempt (ALLOW_CONNECTIONS false)"
     },
     {
       "from": "leftover",
