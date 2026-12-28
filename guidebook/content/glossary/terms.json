@@ -2634,7 +2634,7 @@
     "term": "Off-site bucket",
     "aliases": ["backup bucket", "S3 bucket"],
     "category": "operations",
-    "definition": "The S3-compatible bucket at another provider that holds the VM's `daily/`, `monthly/` and `logs/` objects (encrypted backups and shipped security logs). Its lifecycle rules and object lock enforce retention, and the VM's key may put, list and read but never delete.",
+    "definition": "The S3-compatible bucket at another provider that holds the VM's `daily/`, `monthly/` and `logs/` objects (encrypted backups and shipped security logs). Its lifecycle rules and object lock enforce retention, and the VM's key may put, list and read but never delete. Since X-077 (2026-12-28), open: on Backblaze B2, where the Google Cloud deployment guide puts it, the key's `writeFiles` can hide any file and the lifecycle rules delete a hidden version a day later once its 14-day lock has ended, so root on the VM can get `monthly/` sets and `logs/` files older than 14 days deleted (the guide's gap G19, the owner's decision, to be checked on the rehearsal VM).",
     "apps": ["deploy"],
     "related": ["backup-set", "security-log-shipment", "restore-drill", "age-encryption", "single-vm"],
     "see": ["docs/mvp/deployment-single-vm.md"],

@@ -2,7 +2,7 @@
   "id": "backup-set-states",
   "type": "state",
   "title": "A backup set from the VM to expiry",
-  "caption": "deploy/scripts/backup.sh and the bucket's lifecycle rules (deployment §10). The VM key cannot delete; retention is the bucket's.",
+  "caption": "deploy/scripts/backup.sh and the bucket's lifecycle rules (deployment §10). The VM key cannot delete; retention is the bucket's. Since X-077 (2026-12-28), open: on Backblaze B2 the key can hide files, which the lifecycle rules then delete a day later once their 14-day lock has ended (gap G19 of the Google Cloud guide, the owner's decision).",
   "states": [
     { "id": "staging", "label": "Local set /var/backups/velexis/<UTC stamp>/", "kind": "initial" },
     {

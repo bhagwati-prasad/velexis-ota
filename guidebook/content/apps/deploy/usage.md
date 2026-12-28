@@ -57,6 +57,7 @@ flow-local-setup
 | Release folder | `RELEASE_SHA=$(git rev-parse HEAD) bash deploy/scripts/pack-release.sh /tmp/release` | a built workspace |
 | Shell lint | `shellcheck -S style deploy/scripts/*.sh deploy/scripts/test/*.sh deploy/systemd/test/*.sh deploy/caddy/test/*.sh deploy/caddy/build/*.sh` | shellcheck |
 | Apt signing key (`apt-signing-key.sh`, FIX-W89-REDIS-KEY) | `node --test tools/ci/apt-signing-key.test.mjs` (no root, no network: a stand-in `curl` serves two committed public keys; since FIX-W93-DEPLOY-KEYS, 2026-12-24, five, with NodeSource's, PGDG's and Caddy's, in 18 cases) | Node 24, `gpg` (the test fails, rather than skips, without it) |
+| Google Cloud guide (`repo:deploy/gcp-deployment/index.html`, since X-077, 2026-12-28) | `node --test tools/ci/gcp-deployment.test.mjs` (no root, no network: the page against the scripts, templates, Caddyfile, allow-list and runbooks of the same commit, its setter and its boxes run in `bash` and a pty, 100 mutations of a scratch copy; about 75 s); after a change to a file the page cites, `node tools/ci/gcp-deployment.test.mjs --refs`, and `--refs --fix` when it reports a note (its line numbers; never a CI step) | Node 24, `git`, `bash`, `awk`, `script` (util-linux) |
 
 ```warning
 `sudo bash deploy/scripts/test/check-vm.test.sh` and `deploy/systemd/test/units-smoke.sh` need root, systemd as PID 1,
@@ -125,7 +126,7 @@ should happen.
 
 | Workflow | When | What to look at |
 |---|---|---|
-| CI (`repo:.github/workflows/ci.yml`) | every PR and push to `main` | Jobs Plan lint, Deploy files, systemd units smoke test, VM check test, Local development setup, Build and test, Integration tests, Integration tests on other hosts and ports, SDK on Node.js 22.12 |
+| CI (`repo:.github/workflows/ci.yml`) | every PR and push to `main`, and by hand (since X-077, 2026-12-28, the Google Cloud guide has it run by hand on the release tag before the Deploy) | Jobs Plan lint, Deploy files, systemd units smoke test, VM check test, Local development setup, Build and test, Integration tests, Integration tests on other hosts and ports, SDK on Node.js 22.12 |
 | E2E (`repo:.github/workflows/e2e.yml`) | nightly 02:23 UTC, on demand, label `e2e`, called by Deploy | Projects `portal`, `platform-admin`, `storefront`, `ota-admin`; `storefront-stripe`/`portal-stripe` with Stripe test secrets; artefact `e2e-<run id>-<attempt>` on failure |
 | Deploy (`repo:.github/workflows/deploy.yml`) | Actions > Deploy > Run workflow, `main` or `v*` only | build (no secrets) + e2e → deploy (environment `production`, approval) → smoke check |
 
@@ -146,6 +147,15 @@ Steps (deployment guide §3): create the VM and DNS; generate the deploy key; co
 set up backups and the log bucket; run [[check-vm]] until every line is `PASS`; back up `/etc/velexis` offline (it
 holds the [[kek|master key]]).
 
+On Google Cloud Compute Engine (since X-077, 2026-12-28) the owner follows `repo:deploy/gcp-deployment/index.html`,
+opened from disk, which carries these steps with the Google Cloud ones, every command from Cloud Shell: first in
+Rehearsal mode on a throwaway VM, then in Production mode on the production VM. Use the copy in the commit of the
+release tag you deploy, and run CI by hand on that tag before the Deploy (CI runs on pull requests, on pushes to `main`
+and by hand, not on every commit of the default branch); its test checks the page against that commit. Open: the
+rehearsal carries neither X-021's unit checks on the throwaway VM (`units-smoke.sh`) nor the VM checklist of
+`repo:docs/mvp/runbooks/node-upgrade.md` §5 that lead decision (25n) joins to the throwaway-VM steps, and the guide
+says so in the rehearsal (its gap G20, the owner's decision).
+
 ```note
 The first daily AIDE report after setup lists your own changes (env files, SSH second factor, backup files): this is
 expected after the one-time [[aide-re-baseline]]. Review them, then re-baseline by hand (deployment guide §12).
@@ -156,6 +166,12 @@ expected after the one-time [[aide-re-baseline]]. Review them, then re-baseline 
 ```diagram
 flow-first-deploy
 ```
+
+2026-12-27: the first Deploy runs on a `v*` tag of a tested commit of the default branch, which the owner creates in
+GitHub's web page (the owner's answer "Tag a v release now (Recommended)", X-023's note of that day): `main`
+(`9f2f3c81` of 2026-10-13) is behind the integration branch, and its `.nvmrc` says 22, which a Node.js 24 VM refuses.
+Since X-077 (2026-12-28) the Google Cloud guide gives that route: it asks for the tag and its 40-hex commit, and never
+offers a hand-run `velexis-deploy` of a local build.
 
 ### Deploy a release and verify it
 
@@ -208,6 +224,9 @@ seq-backup
    `MANIFEST.txt`.
 3. `date -u -d "@$(sudo cat /var/lib/velexis/backup-last-success)"` is today.
 4. A delete of a canary object with the VM's key must fail with `AccessDenied` (deployment guide §10 step 5).
+   Since X-077 (2026-12-28), open: on Backblaze B2, where the Google Cloud guide puts the bucket, a delete by name
+   needs only the key's `writeFiles` and hides the file, so the canary cannot get `AccessDenied` there and X-024's
+   acceptance 4 cannot pass as written; the guide has a B2 variant of the canary. Its gap G2, the owner's decision.
 
 ### Restore (drill or real)
 

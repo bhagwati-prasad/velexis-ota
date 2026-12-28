@@ -33,6 +33,12 @@
       "actor": "Developer",
       "body": "`node tools/ci/check-pci-refs.mjs` then, if needed, `node tools/ci/fix-pci-refs.mjs --dry-run`.",
       "expect": "`N references checked, 0 problems`."
+    },
+    {
+      "title": "Google Cloud guide's line numbers (on demand)",
+      "actor": "Developer",
+      "body": "After a change to a file that `deploy/gcp-deployment/index.html` cites (X-077): `node tools/ci/gcp-deployment.test.mjs --refs`, then, if it reports a note, `--refs --fix` and `pnpm exec prettier --write deploy/gcp-deployment/index.html`; read every `CHECK` and `CANNOT PLACE` line.",
+      "expect": "`N notes checked, 0 problems`."
     }
   ]
 }
