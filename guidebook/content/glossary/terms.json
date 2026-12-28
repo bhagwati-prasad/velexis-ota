@@ -4078,7 +4078,7 @@
     "term": "Request id",
     "aliases": ["X-Request-Id", "requestId", "error.requestId"],
     "category": "operations",
-    "definition": "The id that ties one API request's log lines, error and rows together: `pinoHttpOptions` of `@velexis/logger` keeps a valid incoming `X-Request-Id` (`^[A-Za-z0-9._-]{8,128}$`) or generates a UUID, returns it as `X-Request-Id` on every answer and puts it in every log line and every [[error-envelope]] (`requestId`). The OTA API also stores it on staff actions, supplier requests and events, the OTA admin shows it with every error message, and the SDK exposes it as `error.requestId` and to `onResponse`.",
+    "definition": "The id that ties one API request's log lines, error and rows together: `pinoHttpOptions` of `@velexis/logger` keeps a valid incoming `X-Request-Id` (`^[A-Za-z0-9._-]{8,128}$`) or generates a UUID, returns it as `X-Request-Id` on every answer and puts it in every log line and every [[error-envelope]] (`requestId`). The OTA API also stores it on staff actions, supplier requests and events, the OTA admin shows it with every error message, and the SDK exposes it as `error.requestId` and to `onResponse`. Since FIX-W98-REQID-CARD (2026-12-28) an OTA backend test that scans a refused call's answer for a card number's digits sends its own id, `letterRequestId()` of `ota/backend/test/helpers/request-id.ts` (`vxt-` and 32 of the letters g to v, never a digit), and checks that the answer carries it, because the generated UUID spells \"4111\" in about 1 id in 2,114.",
     "apps": ["packages", "platform-api", "ota-api", "sdk", "ota-admin", "portal", "platform-admin"],
     "related": [
       "error-envelope",
@@ -4092,7 +4092,8 @@
     "see": [
       "packages/logger/src/http.ts",
       "ota/backend/src/common/http/request-context.ts",
-      "ota/admin/src/components/error-state.tsx"
+      "ota/admin/src/components/error-state.tsx",
+      "ota/backend/test/helpers/request-id.ts"
     ],
     "classOf": "HttpHeader"
   },

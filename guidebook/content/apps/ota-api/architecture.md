@@ -1725,6 +1725,33 @@ wave's report: the same generator in the fake's harness and a sentence in the su
 harness (option 3 of the failures' trace), and a caller's own `X-Request-Id`, which ADR-0016 keeps as sent and which
 could carry a card-shaped number into the logs (a change needs ADR-0016 and the owner's word; no task is proposed).
 
+The same flaw reached the API's own request id. GitHub's CI run 52273326441 on `4a900a27` (2026-12-28, X-077's head)
+failed `[FIX-W67-KI001 AC5]` of `repo:ota/backend/test/integration/console/issue-cancel.int.test.ts` once, in the job
+"Integration tests" (`not to contain '4111'`; the job's one re-run passed): the `400` `card_data` answer held no card
+number, but its `requestId`, the random version-4 UUID the API draws for a call without `X-Request-Id`, was
+`2f67ab2f-88b1-4111-8813-7c7ab53e5066`. Such a UUID spells "4111" in about 1 id in 2,114, so the 12 places where a test
+scans a refused call's answer for "4111" (14 answers, in 9 integration test files) failed about 1 CI run in 76. Since
+FIX-W98-REQID-CARD (2026-12-28; a fix task without a plan block, planned by the owner's "Plan the fix task." and built
+with the owner's go "Build both fixes" of the same day; 13 files, all of them tests but two pages of the PCI pack, whose
+3 links moved by one line) each of those calls sends a request id of the new helper
+`repo:ota/backend/test/helpers/request-id.ts`: `letterRequestId()` gives `vxt-` and 32 of the letters g to v
+(FIX-W91-REQUEST-ID's alphabet, 128 random bits, 36 characters like a UUID, never a digit), which the API keeps as sent.
+Just before each unchanged negative check, one check per answer asks that its `X-Request-Id` header and its body's
+`requestId` are that id, and a new pure case, `[FIX-W98-REQID-CARD]`, checks a real id, all 256 byte values and the
+CI's id as the helper writes it. The same flaw without a request id, the two `not.toContain("2098")` checks of
+`repo:ota/backend/src/supply/adapters/amadeus/create-order-call.test.ts` over a request that keeps the test traveller's
+random passport number (about 1 unit run in 978), now uses the passport number `XNODIGITS`, with one check each that
+the request holds it. No assertion, scanned text, detector, time-out or production file changed. Its choices (the id and
+the tag, the helper and its names, the letters g to v and the id's form, one check per answer, the new case in the CI's
+failing file, `create-order-call.test.ts` in the task, the 3 PCI moves in its own commit, the comments' wording and the
+merged note in OBE-063's block only) are Proposed (lead), named in the report of the go that builds it, where the owner
+may change it. Open, named in OBE-063's merged note: the same kind of check on "2098" in
+`create-order-engine.int.test.ts` (about 1 CI run in 4,350), on "1414" in `stripe.gateway.test.ts` and on "88231" in
+the platform's `admin-domains.int.test.ts` (each about 5 in 100,000 CI runs); a product finding for the owner, not the
+task's: `holdsCardNumber` reads about 1 random version-4 UUID in 369 as a card number, so a staff text that holds a
+pasted UUID is refused as `card_data` at that rate (a change needs the owner's word; no task is proposed); and a later
+test that scans an answer for a card number's digits pins its id the same way (`repo:ota/backend/README.md` §8).
+
 Since X-063 two end-to-end specs check the same promise from the browser. `repo:tools/e2e/specs/ota-admin/no-supplier-crawl.e2e.ts`
 crawls the OTA admin of an OTA on Velexis supply (every menu entry and link, each page once, up to 150 pages), opens
 each dialog of three bookings' pages (ticketed, ticketing failed, lost) and fails on a supplier word in a title, a
