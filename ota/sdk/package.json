@@ -36,6 +36,7 @@
     "clean": "rm -rf dist coverage"
   },
   "devDependencies": {
+    "@types/node": "24.19.5",
     "@velexis/api-types": "workspace:*",
     "@velexis/config": "workspace:*",
     "@velexis/testing": "workspace:*",

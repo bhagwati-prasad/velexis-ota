@@ -7,7 +7,9 @@
 // a tracked package.json and every @types/node@ entry of pnpm-lock.yaml, and the nvm commands of the demo page. Every
 // actions/setup-node step of .github/workflows/*.yml reads `node-version-file: .nvmrc` and sets no `node-version`,
 // except in the jobs of EXEMPT_JOBS. Each failure names the file, the line and both majors. Without this test a
-// mismatch shows only on the VM, when velexis-deploy refuses a release built on another major.
+// mismatch shows only on the VM, when velexis-deploy refuses a release built on another major. It also fails when an
+// importer of pnpm-lock.yaml gets @types/node only as the peer of vite or vitest and its package.json declares none
+// (FIX-W98-TYPES-PEER): Dependabot's update of @types/node then moved that peer to another major (pull request #78).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -272,6 +274,82 @@ function majorProblems(root, { exemptJobs = EXEMPT_JOBS } = {}) {
     }
   }
   return { major, problems };
+}
+
+/** The fields that declare @types/node for the package itself (peerDependencies names what its users must give it). */
+const DECLARING_FIELDS = ["dependencies", "devDependencies", "optionalDependencies"];
+
+/**
+ * The importers of pnpm-lock.yaml that get @types/node only as a peer (FIX-W98-TYPES-PEER). vite, vitest,
+ * @vitest/mocker and @tailwindcss/vite have an optional @types/node peer, and the lockfile writes the version it
+ * resolved into the importer's entry as an `(@types/node@<version>)` suffix. For an importer whose package.json
+ * declares no @types/node, an update of @types/node by name (Dependabot's `pnpm update @types/node@<version> -r`)
+ * re-resolves that peer to the newest version its range allows, another major (pull requests #64 and #78), or leaves
+ * it on the old version. So every importer whose entry carries the suffix must declare @types/node itself.
+ * Returns { peered: the importers whose entry carries the suffix, problems: [{ file, line, message }] }.
+ */
+function typesPeerProblems(root) {
+  const lines = readFileSync(join(root, LOCKFILE), "utf8").split("\n");
+  const start = lines.indexOf("importers:");
+  if (start < 0) {
+    return {
+      peered: [],
+      problems: [
+        { file: LOCKFILE, line: 0, message: "no importers: section: this test would check nothing" },
+      ],
+    };
+  }
+  const end = lines.findIndex((line, i) => i > start && /^\S/.test(line));
+  const section = lines.slice(start + 1, end < 0 ? lines.length : end);
+  const problems = [];
+  /** Each importer's path, the line (1-based) of its first version with the suffix, and the dependencies with it. */
+  const importers = [];
+  let dependency = null;
+  let read = 0;
+  section.forEach((content, i) => {
+    const header = /^ {2}([^\s'].*):$/.exec(content);
+    const name = /^ {6}(?:'([^']+)'|([^\s'][^:]*)):$/.exec(content);
+    const version = /^ {8}version: (.*)$/.exec(content);
+    if (header) {
+      importers.push({ path: header[1], line: 0, dependencies: [] });
+      dependency = null;
+    } else if (name) {
+      dependency = name[1] ?? name[2];
+    } else if (version && dependency && importers.length > 0 && version[1].includes("(@types/node@")) {
+      const importer = importers.at(-1);
+      importer.line ||= start + 2 + i;
+      importer.dependencies.push(dependency);
+      read += 1;
+    }
+  });
+  if (importers.length === 0) {
+    problems.push({ file: LOCKFILE, line: start + 1, message: "no importer: this test would check nothing" });
+  }
+  // Every line of the section that holds the suffix is a version this test read, so none escapes the check.
+  const holding = section.filter((content) => content.includes("(@types/node@")).length;
+  if (read !== holding) {
+    problems.push({
+      file: LOCKFILE,
+      line: start + 1,
+      message: `the importers hold ${holding} line(s) with an (@types/node@…) peer, but ${read} of them are dependency versions this test can read`,
+    });
+  }
+  for (const { path, line, dependencies } of importers.filter((importer) => importer.line > 0)) {
+    const file = path === "." ? "package.json" : `${path}/package.json`;
+    const json = JSON.parse(readFileSync(join(root, file), "utf8"));
+    if (!DECLARING_FIELDS.some((field) => json[field]?.["@types/node"] !== undefined)) {
+      const peers =
+        dependencies.length > 1
+          ? `${dependencies.slice(0, -1).join(", ")} and ${dependencies.at(-1)}`
+          : dependencies[0];
+      problems.push({
+        file: LOCKFILE,
+        line,
+        message: `the importer ${path} gets @types/node only as the peer of ${peers}, but ${file} declares no @types/node: declare the exact version the other package.json files declare, or an update of @types/node re-resolves that peer to another version (pull requests #64 and #78)`,
+      });
+    }
+  }
+  return { peered: importers.filter((importer) => importer.line > 0).map(({ path }) => path), problems };
 }
 
 const format = ({ file, line, message }) => `${file}${line > 0 ? `:${line}` : ""}: ${message}`;
@@ -554,6 +632,123 @@ describe("the Node.js major of .nvmrc", () => {
     assert.deepEqual(majorProblems(scratchCopy({ [DEMO]: demo })).problems.map(format), [
       `${DEMO}:${demoText.split("\n").length}: an nvm command names Node.js ${OTHER}, .nvmrc names ${MAJOR}`,
     ]);
+  });
+});
+
+/** The importers of a lockfile text whose entry holds an (@types/node@…) peer, by plain text search. */
+function importersWithPeer(text) {
+  const lines = text.split("\n");
+  const start = lines.indexOf("importers:");
+  const end = lines.indexOf("packages:");
+  const found = [];
+  let importer = null;
+  for (const line of lines.slice(start + 1, end)) {
+    if (/^ {2}\S/.test(line)) {
+      importer = line.trim().replace(/:$/, "");
+    } else if (line.includes("(@types/node@") && !found.includes(importer)) {
+      found.push(importer);
+    }
+  }
+  return found;
+}
+
+/** The lines (1-based) of the importer's entry in a lockfile text that include every one of the strings. */
+function importerLinesWith(text, importer, ...strings) {
+  const lines = text.split("\n");
+  const start = lines.indexOf(`  ${importer}:`);
+  const end = lines.findIndex((line, i) => i > start && /^ {0,2}\S/.test(line));
+  return lines
+    .slice(start, end)
+    .flatMap((line, i) => (strings.every((s) => line.includes(s)) ? [start + i + 1] : []));
+}
+
+describe("the @types/node peer of the lockfile's importers", () => {
+  const lockText = readFileSync(join(ROOT, LOCKFILE), "utf8");
+
+  it("[FIX-W98-TYPES-PEER] every importer whose entry holds an @types/node peer (vite, vitest, @tailwindcss/vite) declares @types/node in its own package.json", () => {
+    const { peered, problems } = typesPeerProblems(ROOT);
+    assert.deepEqual(problems.map(format), []);
+    assert.deepEqual(peered, importersWithPeer(lockText));
+    // The two that had none until FIX-W98-TYPES-PEER, so pull requests #64 and #78 failed.
+    for (const importer of ["ota/frontend", "ota/sdk"]) {
+      assert.ok(peered.includes(importer), `${importer} is checked: ${peered.join(", ")}`);
+    }
+  });
+
+  it("[FIX-W98-TYPES-PEER] a copy whose ota/frontend or ota/sdk declares no @types/node fails, naming the importer's first peer line, also with pull request #78's peers of another major", () => {
+    for (const importer of ["ota/frontend", "ota/sdk"]) {
+      const pkg = `${importer}/package.json`;
+      const pkgText = readFileSync(join(ROOT, pkg), "utf8");
+      const undeclared = pkgText.replace(/^ *"@types\/node": "[^"]*",?\n/m, "");
+      assert.notEqual(undeclared, pkgText, `${pkg} declares @types/node`);
+      const wanted = (text) =>
+        `${LOCKFILE}:${importerLinesWith(text, importer, "(@types/node@")[0]}: the importer ${importer} gets @types/node only as the peer of `;
+      // The dependencies the message names: each version line with the peer, the name two lines above it.
+      const peersOf = (text) => {
+        const all = text.split("\n");
+        const names = importerLinesWith(text, importer, "version: ", "(@types/node@").map((line) =>
+          all[line - 3].trim().replace(/^'|'?:$/g, ""),
+        );
+        return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+      };
+      // The manifest alone: the lockfile as it is.
+      const plain = typesPeerProblems(scratchCopy({ [pkg]: undeclared })).problems.map(format);
+      assert.equal(plain.length, 1, plain.join("\n"));
+      assert.ok(plain[0].startsWith(wanted(lockText)), plain[0]);
+      assert.match(plain[0], new RegExp(`, but ${pkg} declares no @types/node: `));
+      assert.ok(plain[0].includes(` only as the peer of ${peersOf(lockText)}, but ${pkg} `), plain[0]);
+      // Pull request #78's lockfile: the importer without its own entry, its peers on the newest major.
+      const lines = lockText.split("\n");
+      const at = lines.indexOf(`  ${importer}:`);
+      const own = lines.findIndex((line, i) => i > at && line === "      '@types/node':");
+      const after = lines.findIndex((line, i) => i > at && /^ {0,2}\S/.test(line));
+      assert.ok(
+        at > 0 && own > at && own < after,
+        `the lockfile entry of ${importer} holds its own @types/node`,
+      );
+      const pr78 = [...lines.slice(0, own), ...lines.slice(own + 3)];
+      const next = pr78.findIndex((line, i) => i > at && /^ {0,2}\S/.test(line));
+      for (let i = at; i < next; i += 1) {
+        pr78[i] = pr78[i].replaceAll(/@types\/node@[0-9]+\.[0-9]+\.[0-9]+/g, `@types/node@${OTHER}.6.12`);
+      }
+      const pr78Text = pr78.join("\n");
+      const dir = scratchCopy({ [pkg]: undeclared, [LOCKFILE]: pr78Text });
+      const peer = typesPeerProblems(dir).problems.map(format);
+      assert.equal(peer.length, 1, peer.join("\n"));
+      assert.ok(peer[0].startsWith(wanted(pr78Text)), peer[0]);
+      assert.ok(peer[0].includes(` only as the peer of ${peersOf(pr78Text)}, but ${pkg} `), peer[0]);
+      // The major check names the same lines, as it did on pull request #78.
+      assert.deepEqual(
+        majorProblems(dir).problems.map(format),
+        importerLinesWith(pr78Text, importer, `@types/node@${OTHER}.`).map(
+          (line) =>
+            `${LOCKFILE}:${line}: an @types/node@ entry names Node.js ${OTHER}, .nvmrc names ${MAJOR}`,
+        ),
+      );
+    }
+  });
+
+  it("[FIX-W98-TYPES-PEER] a lockfile whose importers this test cannot read fails instead of checking nothing", () => {
+    const without = lockText.replace(/^importers:\n/m, "");
+    assert.deepEqual(typesPeerProblems(scratchCopy({ [LOCKFILE]: without })).problems.map(format), [
+      `${LOCKFILE}: no importers: section: this test would check nothing`,
+    ]);
+    // An importers: section that holds no importer fails too.
+    const all = lockText.split("\n");
+    const at = all.indexOf("importers:");
+    const empty = [...all.slice(0, at + 1), "", ...all.slice(all.indexOf("packages:"))].join("\n");
+    assert.deepEqual(typesPeerProblems(scratchCopy({ [LOCKFILE]: empty })).problems.map(format), [
+      `${LOCKFILE}:${at + 1}: no importer: this test would check nothing`,
+    ]);
+    // A peer line in another shape (here one more space of indent) is counted, not skipped.
+    const [line] = importerLinesWith(lockText, "ota/frontend", "version: ", "(@types/node@");
+    const lines = lockText.split("\n");
+    lines[line - 1] = ` ${lines[line - 1]}`;
+    const { problems } = typesPeerProblems(scratchCopy({ [LOCKFILE]: lines.join("\n") }));
+    assert.ok(
+      problems.some((p) => p.message.includes("line(s) with an (@types/node@…) peer, but")),
+      problems.map(format).join("\n"),
+    );
   });
 });
 
