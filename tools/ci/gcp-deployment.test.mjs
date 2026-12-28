@@ -5563,11 +5563,26 @@ describe("the line command (--refs) on small trees", () => {
 });
 
 describe("the line command (--refs) on a copy of the repository", () => {
+  // These tests start from the page as --refs --fix places it on an unchanged copy (the page itself while every note
+  // stands on its lines), so a line added above a cited one, which S12 lets pass, leaves them green too.
+  let placed = null;
+  /** { html, page }: the page once the command placed its notes on an unchanged copy. */
+  const start = () => {
+    if (placed === null) {
+      const root = scratchCopy({});
+      refs(root, "--fix");
+      const html = pageOf(root);
+      placed = { html, page: parsePage(html) };
+    }
+    return placed;
+  };
+  /** A copy of the repository with the placed page and `files`. */
+  const copyOf = (files = {}) => scratchCopy({ [PAGE]: start().html, ...files });
   let baseline = null;
-  const base = () => (baseline ??= pageProblems(scratchCopy({})));
+  const base = () => (baseline ??= pageProblems(copyOf()));
   /** The command's output on a fresh unchanged copy, once fixed when `fix`: the baseline of each comparison. */
   const unchanged = (...args) => {
-    const root = scratchCopy({});
+    const root = copyOf();
     return { root, ...refs(root, ...args) };
   };
 
@@ -5576,7 +5591,7 @@ describe("the line command (--refs) on a copy of the repository", () => {
    * alone, its text ending in that line, and no other note of the file at or below it.
    */
   function lastNoteOfAFile() {
-    const notes = sourceNotes(THE_PAGE);
+    const notes = sourceNotes(start().page);
     const index = notes.findIndex((n) => {
       if (n.path === null || !n.path.endsWith(".md") || n.path === RUNBOOK || n.has === undefined)
         return false;
@@ -5584,7 +5599,7 @@ describe("the line command (--refs) on a copy of the repository", () => {
       const lines = fileLines(readFileSync(join(ROOT, n.path), "utf8"));
       return (
         same(linesHolding(lines, n.has), [n.first]) &&
-        THE_PAGE.text(n.el).trim().endsWith(`:${n.first}`) &&
+        start().page.text(n.el).trim().endsWith(`:${n.first}`) &&
         notes.every((o) => o === n || o.path !== n.path || o.last < n.first)
       );
     });
@@ -5601,12 +5616,12 @@ describe("the line command (--refs) on a copy of the repository", () => {
     const where = `index.html:${n.el.line}`;
 
     assert.deepEqual(
-      added(base(), pageProblems(scratchCopy(files))).map(format),
+      added(base(), pageProblems(copyOf(files))).map(format),
       [],
       "S12 and every other check pass",
     );
 
-    const copy = scratchCopy(files);
+    const copy = copyOf(files);
     const check = refs(copy);
     const before = unchanged();
     assert.equal(check.status, 1, check.out);
@@ -5617,7 +5632,7 @@ describe("the line command (--refs) on a copy of the repository", () => {
     assert.match(check.lines.at(-1), /^\d+ notes checked, [1-9]\d* problems$/);
 
     const dry = refs(copy, "--fix", "--dry-run");
-    assert.equal(pageOf(copy), PAGE_HTML, "--dry-run writes nothing");
+    assert.equal(pageOf(copy), start().html, "--dry-run writes nothing");
     assert.deepEqual(linesNotIn(dry, unchanged("--fix", "--dry-run")), [
       `${where}: ${n.path}:${n.first} -> ${n.first + 1}`,
       dry.lines.at(-1),
@@ -5661,10 +5676,10 @@ describe("the line command (--refs) on a copy of the repository", () => {
     const lines = readFileSync(join(ROOT, PROVISION), "utf8").split("\n");
     lines.splice(2, 0, ...Array.from({ length: 25 }, (_, i) => `# moved ${i + 1}`));
     const files = { [PROVISION]: lines.join("\n") };
-    assert.deepEqual(added(base(), pageProblems(scratchCopy(files))).map(format), []);
+    assert.deepEqual(added(base(), pageProblems(copyOf(files))).map(format), []);
 
     const before = unchanged();
-    const check = refs(scratchCopy(files));
+    const check = refs(copyOf(files));
     assert.equal(check.status, 1, check.out);
     const reported = linesNotIn(check, before).slice(0, -1);
     assert.ok(reported.length > 0, "the command reports a note");
@@ -5673,7 +5688,7 @@ describe("the line command (--refs) on a copy of the repository", () => {
     // Every one-line note into the script whose piece stood on its line alone, at line 3 or below, is reported with
     // its line 25 lines further down.
     const original = fileLines(readFileSync(join(ROOT, PROVISION), "utf8"));
-    const expected = sourceNotes(THE_PAGE)
+    const expected = sourceNotes(start().page)
       .filter((n) => n.path === PROVISION && n.has !== undefined && n.first === n.last && n.first >= 3)
       .filter((n) => same(linesHolding(original, n.has), [n.first]))
       .map(
@@ -5689,7 +5704,7 @@ describe("the line command (--refs) on a copy of the repository", () => {
   });
 
   it("[X-077 AC6] a note's data-src set to a line its piece is not on (its text unchanged): S12 passes; the command names the line that holds the piece; --fix gives the page back", () => {
-    const n = sourceNotes(THE_PAGE).find(
+    const n = sourceNotes(start().page).find(
       (o) =>
         o.path === PROVISION &&
         o.first === o.last &&
@@ -5699,15 +5714,15 @@ describe("the line command (--refs) on a copy of the repository", () => {
         ]),
     );
     assert.ok(n, "a note into provision-vm.sh to move");
-    const open = PAGE_HTML.slice(n.el.start, n.el.openEnd);
+    const open = start().html.slice(n.el.start, n.el.openEnd);
     const wrong =
-      PAGE_HTML.slice(0, n.el.start) +
+      start().html.slice(0, n.el.start) +
       open.replace(`"${n.src}"`, `"${n.path}:1"`) +
-      PAGE_HTML.slice(n.el.openEnd);
-    assert.notEqual(wrong, PAGE_HTML);
+      start().html.slice(n.el.openEnd);
+    assert.notEqual(wrong, start().html);
     const where = `index.html:${n.el.line}`;
 
-    const copy = scratchCopy({ [PAGE]: wrong });
+    const copy = copyOf({ [PAGE]: wrong });
     assert.deepEqual(added(base(), pageProblems(copy)).map(format), [], "S12 passes");
     const check = refs(copy);
     assert.equal(check.status, 1, check.out);

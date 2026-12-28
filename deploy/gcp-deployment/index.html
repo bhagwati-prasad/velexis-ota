@@ -4706,7 +4706,10 @@ ls -l ~/.google_authenticator</code></pre>
                 <span class="fill" data-fill="ADMIN_USER" data-q="raw">&lt;admin&gt;</span> is not
                 applied</code
               >, the enrolment is missing or wrong
-              <span class="src" data-src="deploy/scripts/provision-vm.sh:905" data-has="is not applied"
+              <span
+                class="src"
+                data-src="deploy/scripts/provision-vm.sh:905"
+                data-has="the SSH second factor of $ADMIN_USER is not applied"
                 >provision-vm.sh:905</span
               >. Go back to <a href="#s-totp">the second factor</a>, then run the box above again.
             </p>
@@ -8004,7 +8007,7 @@ cloudshell download ~/velexis-records-<span class="fill" data-fill="VM_NAME" dat
               <span class="src" data-src="deploy/scripts/deploy.sh:228-233" data-has="wait_healthy() {"
                 >deploy.sh:228-233</span
               >
-              <span class="src" data-src="deploy/scripts/deploy.sh:101" data-has="HEALTH_TIMEOUT"
+              <span class="src" data-src="deploy/scripts/deploy.sh:101" data-has="HEALTH_TIMEOUT:-90"
                 >deploy.sh:101</span
               >.
             </p>

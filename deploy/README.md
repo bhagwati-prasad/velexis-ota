@@ -72,7 +72,7 @@ flowchart LR
 | `redis/velexis.conf` | `/etc/redis/velexis.conf` (included by `redis.conf`) | `provision-vm.sh` | Password, `noeviction`, AOF. |
 | `journald/velexis.conf` | `/etc/systemd/journald.conf.d/velexis.conf` | `provision-vm.sh` | 4 GB, 30 days. |
 | `logrotate/velexis` | `/etc/logrotate.d/velexis` | `provision-vm.sh` | Deploy and backup logs in `/var/log/velexis/`. |
-| `gcp-deployment/index.html` | not installed | the owner, in a browser from disk | The guide for one Google Cloud VM (task X-077); tested by `tools/ci/gcp-deployment.test.mjs`. It cites lines of the files here; after changing one, run `node tools/ci/gcp-deployment.test.mjs --refs` and, when it reports a note, `--refs --fix` ([`tools/ci/README.md`](../tools/ci/README.md)): CI checks only that each cited piece is still in its file. |
+| `gcp-deployment/index.html` | not installed | the owner, in a browser from disk | The guide for one Google Cloud VM (task X-077); tested by `tools/ci/gcp-deployment.test.mjs`. It cites lines of the files here; after changing one, run `node tools/ci/gcp-deployment.test.mjs --refs` and, when it reports a note, `--refs --fix` ([`tools/ci/README.md`](../tools/ci/README.md)): CI checks only that each cited file exists, that its cited lines are within it and that its piece is still in it. |
 
 ## Units, ports and env files
 
