@@ -22,6 +22,14 @@
 // It needs git, bash 5, awk, coreutils and script (util-linux), never root and never the network. Every sample is a
 // reserved name (example.org, example.net, 203.0.113.10); secret samples are built at run time, so this file holds no
 // real-looking value.
+//
+// S12 checks that every cited file exists, every cited line is within it and every piece (data-has) occurs in it; it
+// does not check that the piece stands on the cited lines, so a line added above a cited one never turns CI red. That
+// placement is a command, run by hand as fix-pci-refs.mjs is for the PCI pack (lead decision (33i); tools/ci/README.md):
+//
+//   node tools/ci/gcp-deployment.test.mjs --refs [--fix [--dry-run]] [--root <dir>]
+//
+// A run with an option is that command (refsCommand below) and registers no test; node --test passes no option.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
@@ -40,11 +48,38 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { after, describe, it } from "node:test";
+import * as nodeTest from "node:test";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import vm from "node:vm";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/**
+ * The options of a direct run (node tools/ci/gcp-deployment.test.mjs --refs …), or null for the tests: node --test
+ * gives this file no argument (nor, without process isolation, one that starts with "-"). An unknown option, and an
+ * option without --refs or a --dry-run without --fix, stop the run before it reads or writes anything.
+ */
+function commandOf(args) {
+  if (!args.some((a) => a.startsWith("-"))) return null;
+  const { values } = parseArgs({
+    args,
+    options: {
+      refs: { type: "boolean" },
+      fix: { type: "boolean" },
+      "dry-run": { type: "boolean" },
+      root: { type: "string" },
+    },
+  });
+  if (values.refs !== true || (values["dry-run"] === true && values.fix !== true)) {
+    throw new Error("usage: node tools/ci/gcp-deployment.test.mjs --refs [--fix [--dry-run]] [--root <dir>]");
+  }
+  return values;
+}
+const COMMAND = commandOf(process.argv.slice(2));
+// The command registers no test, so a direct run with an option runs none.
+const { after, describe, it } = COMMAND === null ? nodeTest : { after() {}, describe() {}, it() {} };
+
 const PAGE = "deploy/gcp-deployment/index.html";
 const DEMO = "deploy/demo-deployment.html";
 const ENV_DIR = "deploy/env";
@@ -57,6 +92,7 @@ const CADDYFILE = "deploy/caddy/Caddyfile";
 const ALLOW_LIST = "deploy/egress/allowed-hosts.conf";
 const SYSTEMD = "deploy/systemd";
 const RUNBOOK = "docs/mvp/deployment-single-vm.md";
+const SSH_ACCESS = "docs/mvp/runbooks/ssh-access.md";
 const OTA_CONFIG = "ota/backend/src/config.ts";
 const PLATFORM_CONFIG = "platform/backend/src/config.ts";
 const ADMIN_CLI = "platform/backend/src/admin/admin-cli.commands.ts";
@@ -972,6 +1008,38 @@ function reader(root, record) {
   };
 }
 
+/**
+ * The source notes of a page, { el, src, path, first, last, has }, one per element with data-src or the class src:
+ * data-src is path:line or path:first-last, data-has the piece of the cited lines. path is null when data-src has
+ * neither form, a "..", a line 0 or a range that ends before it starts.
+ */
+function sourceNotes(page) {
+  return page.elements
+    .filter((e) => e.attrs["data-src"] !== undefined || page.classes(e).includes("src"))
+    .map((el) => {
+      const src = el.attrs["data-src"] ?? "";
+      const m = /^([A-Za-z0-9._@/-]+):([0-9]+)(?:-([0-9]+))?$/.exec(src);
+      const [first, last] = m ? [Number(m[2]), Number(m[3] ?? m[2])] : [0, 0];
+      const ok = m !== null && !m[1].split("/").includes("..") && first >= 1 && last >= first;
+      return { el, src, path: ok ? m[1] : null, first, last, has: el.attrs["data-has"] };
+    });
+}
+/** The lines of a file's text (no empty last line after its final line break). */
+function fileLines(body) {
+  const lines = body.split("\n");
+  if (body.endsWith("\n")) lines.pop();
+  return lines;
+}
+/** Whether the piece stands within the note's cited lines, every one of them a line of the file. */
+const onItsLines = (lines, { first, last, has }) =>
+  last <= lines.length &&
+  lines
+    .slice(first - 1, last)
+    .join("\n")
+    .includes(has);
+/** The numbers of the lines that hold the piece. */
+const linesHolding = (lines, has) => lines.flatMap((line, i) => (line.includes(has) ? [i + 1] : []));
+
 // ---- The static checks -----------------------------------------------------------------------------------------------
 
 /**
@@ -1577,41 +1645,26 @@ function pageProblems(root, { record } = {}) {
   });
 
   check("S12", (problem) => {
-    const counts = new Map();
-    const linesOf = (body) => body.split("\n").length - (body.endsWith("\n") ? 1 : 0);
-    for (const note of page.elements.filter(
-      (e) => e.attrs["data-src"] !== undefined || page.classes(e).includes("src"),
-    )) {
-      const src = note.attrs["data-src"] ?? "";
-      const m = /^([A-Za-z0-9._@/-]+):([0-9]+)(?:-([0-9]+))?$/.exec(src);
-      if (!m || m[1].split("/").includes("..")) {
-        problem(`${at(note)}: data-src="${src}" is not path:line or path:first-last`);
+    for (const { el, src, path, last, has } of sourceNotes(page)) {
+      if (path === null) {
+        problem(`${at(el)}: data-src="${src}" is not path:line or path:first-last`);
         continue;
       }
-      if (!repo.isFile(m[1])) {
-        problem(`${at(note)}: data-src="${src}": the path ${m[1]} does not exist`);
+      if (!repo.isFile(path)) {
+        problem(`${at(el)}: data-src="${src}": the path ${path} does not exist`);
         continue;
       }
-      const body = repo.read(m[1]);
-      if (!counts.has(m[1])) counts.set(m[1], linesOf(body));
-      const count = counts.get(m[1]);
-      const [first, last] = [Number(m[2]), Number(m[3] ?? m[2])];
-      if (first < 1 || last < first || last > count) {
-        problem(
-          `${at(note)}: data-src="${src}": the line ${last > count ? last : first} is not within ${m[1]} (${count} lines)`,
-        );
+      const body = repo.read(path);
+      const count = fileLines(body).length;
+      if (last > count) {
+        problem(`${at(el)}: data-src="${src}": the line ${last} is not within ${path} (${count} lines)`);
       }
-      // The piece must stand within the cited lines, not only somewhere in the file: a stale line number fails.
-      const has = note.attrs["data-has"];
-      const cited = body
-        .split("\n")
-        .slice(first - 1, last)
-        .join("\n");
-      if (has !== undefined && !cited.includes(has)) {
+      // The piece must occur in the cited file. Whether it stands on the cited lines is the line command's to check
+      // and fix (--refs, at the top of this file), not CI's: a line added above a cited one must not fail a pull
+      // request, while a cited fact that leaves its file does.
+      if (has !== undefined && !body.includes(has)) {
         problem(
-          body.includes(has)
-            ? `${at(note)}: data-src="${src}": data-has "${has}" is not within the cited lines`
-            : `${at(note)}: data-has "${has}" does not occur in ${m[1]}`,
+          `${at(el)}: data-src="${src}": data-has "${has}" does not occur in ${path}: the cited fact changed or moved to another file; correct the page's text or its citation`,
         );
       }
     }
@@ -2515,14 +2568,148 @@ function pageProblems(root, { record } = {}) {
 
 const format = ({ item, message }) => `${item}: ${message}`;
 
+// ---- The line command (a direct run with --refs; never a CI step) --------------------------------------------------
+
+/** A note's lines, `n` or `first-last`. */
+const linesSpec = (first, last) => (first === last ? `${first}` : `${first}-${last}`);
+
+/**
+ * The line command on the page under root (tools/ci/README.md says when to run it), modelled on check-pci-refs.mjs
+ * and fix-pci-refs.mjs. It returns the exit code.
+ *
+ * --refs prints `PROBLEM index.html:<page line>: <path>:<lines> "<piece>" is not on that line` (or `those lines`, with
+ * `(no such line)` when the file ends before them) and where the piece is now: `now on line N`, `on lines a, b` when
+ * several lines hold it, or `no line has it`; and a note whose data-src is no path:line or path:first-last, whose file
+ * does not exist or that has no data-has. It ends with `N notes checked, M problems` and exits 1 on a problem.
+ *
+ * --refs --fix moves each such note to the nearest place that holds its piece, in data-src and, when the note's text
+ * ends with the same `:<lines>`, in its text; a range keeps its length and moves by the fewest lines that bring the
+ * piece within it (and the range within the file). It prints each move, `CHECK …` for a move to the nearest of
+ * several lines that hold the piece (read it, and correct it by hand when the nearest is not the right one), and
+ * `CANNOT PLACE …` for a note it leaves as it was (no line holds the piece, two places are as near, the file does not
+ * exist, or the note has no piece or no line). It ends with `N notes moved (C of them to CHECK by reading), U could
+ * not be placed` and exits 1 when U is not 0. --dry-run prints the same and writes nothing. It writes only the page,
+ * and changes nothing else in it: no line is added or removed.
+ */
+function refsCommand({ root = ROOT, fix = false, "dry-run": dry = false }) {
+  const html = readFileSync(join(root, PAGE), "utf8");
+  const page = parsePage(html);
+  const texts = new Map();
+  const linesOfFile = (path) => {
+    if (!texts.has(path)) {
+      let lines = null;
+      try {
+        if (statSync(join(root, path)).isFile()) lines = fileLines(readFileSync(join(root, path), "utf8"));
+      } catch {
+        lines = null;
+      }
+      texts.set(path, lines);
+    }
+    return texts.get(path);
+  };
+  const out = [];
+  const edits = [];
+  let [checked, problems, moved, toCheck, unplaced] = [0, 0, 0, 0, 0];
+  for (const note of sourceNotes(page)) {
+    const { el, src, path, first, last, has } = note;
+    const where = `index.html:${el.line}`;
+    checked += 1;
+    const lines = path === null ? null : linesOfFile(path);
+    const broken =
+      path === null
+        ? `data-src="${src}" is not path:line or path:first-last`
+        : lines === null
+          ? `${src}: no such file`
+          : has === undefined
+            ? `${src}: no data-has piece`
+            : null;
+    if (broken !== null) {
+      problems += 1;
+      unplaced += 1;
+      out.push(fix ? `CANNOT PLACE ${where}: ${broken}` : `PROBLEM ${where}: ${broken}`);
+      continue;
+    }
+    if (onItsLines(lines, note)) continue;
+    const hits = linesHolding(lines, has);
+    const piece = JSON.stringify(has);
+    if (!fix) {
+      problems += 1;
+      const those = `${first === last ? "that line" : "those lines"}${last > lines.length ? " (no such line)" : ""}`;
+      const now =
+        hits.length === 0
+          ? "no line has it"
+          : hits.length === 1
+            ? `now on line ${hits[0]}`
+            : `on lines ${hits.join(", ")}`;
+      out.push(`PROBLEM ${where}: ${src} ${piece} is not on ${those}: ${now}`);
+      continue;
+    }
+    // Each first line that brings a hit within the range, the range within the file, nearest to the old one.
+    const size = last - first + 1;
+    const places = new Map();
+    for (const h of hits) {
+      const [lo, hi] = [Math.max(1, h - size + 1), Math.min(h, lines.length - size + 1)];
+      if (lo > hi) continue;
+      const to = Math.min(Math.max(first, lo), hi);
+      places.set(to, [...(places.get(to) ?? []), h]);
+    }
+    const distances = [...places.keys()].map((to) => Math.abs(to - first));
+    const nearest = [...places.keys()].filter((to) => Math.abs(to - first) === Math.min(...distances));
+    if (nearest.length !== 1) {
+      unplaced += 1;
+      const why =
+        hits.length === 0
+          ? "no line has it"
+          : nearest.length === 0
+            ? `the range is longer than the file`
+            : `lines ${nearest.flatMap((to) => places.get(to)).join(", ")} are as near`;
+      out.push(`CANNOT PLACE ${where}: ${src} ${piece} (${why})`);
+      continue;
+    }
+    const [to] = nearest;
+    const [from, spec] = [linesSpec(first, last), linesSpec(to, to + size - 1)];
+    moved += 1;
+    if (hits.length > 1) {
+      toCheck += 1;
+      out.push(
+        `CHECK ${where}: ${path}:${from} -> ${spec} ${piece} (nearest of lines ${hits.join(", ")}: read it)`,
+      );
+    } else {
+      out.push(`${where}: ${path}:${from} -> ${spec}`);
+    }
+    const open = html
+      .slice(el.start, el.openEnd)
+      .replace(/(\sdata-src\s*=\s*)(["']?)[^"'\s>]*\2/, (_, name, q) => `${name}${q}${path}:${spec}${q}`);
+    const inner = html
+      .slice(el.openEnd, el.contentEnd)
+      .replace(new RegExp(`:${from}(\\s*)$`), (_, space) => `:${spec}${space}`);
+    edits.push({ start: el.start, end: el.contentEnd, text: open + inner });
+  }
+  if (fix) {
+    let text = html;
+    for (const { start, end, text: note } of edits.reverse())
+      text = text.slice(0, start) + note + text.slice(end);
+    if (!dry && text !== html) writeFileSync(join(root, PAGE), text);
+    out.push(
+      `${moved} notes moved (${toCheck} of them to CHECK by reading), ${unplaced} could not be placed${dry ? " (dry run: nothing written)" : ""}`,
+    );
+  } else {
+    out.push(`${checked} notes checked, ${problems} problems`);
+  }
+  console.log(out.join("\n"));
+  return (fix ? unplaced : problems) === 0 ? 0 : 1;
+}
+if (COMMAND !== null) process.exitCode = refsCommand(COMMAND);
+
 // ---- Scratch copies ------------------------------------------------------------------------------------------------
 
-const scratch = mkdtempSync(join(tmpdir(), "x077-gcp-deployment-"));
+// A run of the command (above) makes no scratch folder.
+const scratch = COMMAND === null ? mkdtempSync(join(tmpdir(), "x077-gcp-deployment-")) : "";
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** pageProblems(ROOT), and every file it read (and every folder it listed), learnt from that run. */
 let realProblems = null;
-const guarded = new Set(["deploy/README.md"]); // and the file of the line mutation
+const guarded = new Set(["deploy/README.md"]); // the file of a mutation's note; the rest is learnt from the run
 function problemsOfPage() {
   realProblems ??= pageProblems(ROOT, { record: guarded });
   return realProblems;
@@ -4353,27 +4540,14 @@ const MUTATIONS = [
     message: /dns\.caa/,
   },
   {
-    what: 'a note\'s line moved: data-src="deploy/scripts/provision-vm.sh:47", its piece at line 472',
-    mutate: (t) =>
-      replaceOnce(
-        t,
-        'data-src="deploy/scripts/provision-vm.sh:472"',
-        'data-src="deploy/scripts/provision-vm.sh:47"',
-      ),
-    items: ["S12"],
-    message:
-      /data-src="deploy\/scripts\/provision-vm\.sh:47": data-has "AuthorizedKeysFile \.ssh\/authorized_keys" is not within the cited lines$/,
-  },
-  {
-    what: "25 comment lines at the top of provision-vm.sh (its cited lines move)",
+    what: "a cited piece removed from its file (ssh-access.md): the cited fact changed",
     files: () => {
-      const lines = readFileSync(join(ROOT, PROVISION), "utf8").split("\n");
-      lines.splice(2, 0, ...Array.from({ length: 25 }, (_, i) => `# moved ${i + 1}`));
-      return { [PROVISION]: lines.join("\n") };
+      const note = sourceNotes(THE_PAGE).find((n) => n.path === SSH_ACCESS && n.has !== undefined);
+      return { [SSH_ACCESS]: readFileSync(join(ROOT, SSH_ACCESS), "utf8").replaceAll(note.has, "(removed)") };
     },
     items: ["S12"],
     message:
-      /data-src="deploy\/scripts\/provision-vm\.sh:[0-9-]+": data-has ".*" is not within the cited lines$/,
+      /data-has ".*" does not occur in docs\/mvp\/runbooks\/ssh-access\.md: the cited fact changed or moved to another file; correct the page's text or its citation$/,
   },
   {
     what: "the ssh config names IdentityFile ~/.ssh/velexis-admin",
@@ -5206,4 +5380,344 @@ describe("a copy of the page with one wrong item", () => {
       }
     });
   }
+});
+
+// ---- Tests: the line command (--refs), on copies -------------------------------------------------------------------
+
+/** The line command (a direct run of this file with --refs and `args`) on the tree under root. */
+function refs(root, ...args) {
+  const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--refs", ...args, "--root", root], {
+    encoding: "utf8",
+    timeout: CHILD_TIMEOUT,
+  });
+  return {
+    status: r.status,
+    out: `${r.stdout}${r.stderr}`,
+    err: r.stderr,
+    lines: r.stdout.trimEnd().split("\n"),
+  };
+}
+const pageOf = (root) => readFileSync(join(root, PAGE), "utf8");
+/** The lines of `a` that `b` does not have. */
+const linesNotIn = (a, b) => a.lines.filter((line) => !b.lines.includes(line));
+
+describe("the line command (--refs) on small trees", () => {
+  let trees = 0;
+  /** A tree with deploy/app.conf (or `conf`) and a page of the given notes, one per line from line 3. */
+  function tree(notes, conf = ["# app.conf", "alpha=1", "beta=2", "gamma=3", "delta=4"]) {
+    const root = join(scratch, `refs-${(trees += 1)}`);
+    mkdirSync(join(root, "deploy", "gcp-deployment"), { recursive: true });
+    writeFileSync(join(root, "deploy", "app.conf"), `${conf.join("\n")}\n`);
+    writeFileSync(join(root, PAGE), `<!doctype html>\n<main>\n${notes.join("\n")}\n</main>\n`);
+    return root;
+  }
+  /** A note as the page writes them; its text is the file's name and the lines unless given. */
+  const note = (lines, has, text = `app.conf:${lines}`, path = "deploy/app.conf") =>
+    `<p><span class="src" data-src="${path}:${lines}"${has === undefined ? "" : ` data-has="${has}"`}>${text}</span></p>`;
+  /** app.conf after two lines were added under its first line: alpha=1 moved from line 2 to line 4. */
+  const MOVED = ["# app.conf", "# added", "# added", "alpha=1", "beta=2", "gamma=3", "delta=4"];
+
+  it("[X-077 AC6] passes a page whose pieces stand on their lines (a line, a range, an entity), and a direct run with --refs runs no test", () => {
+    const root = tree(
+      [note("2", "alpha=1"), note("2-4", "gamma=3"), note("6", "a &amp; b"), note("7", "name=&quot;x&quot;")],
+      ["# app.conf", "alpha=1", "beta=2", "gamma=3", "delta=4", "a & b", 'name="x"'],
+    );
+    const r = refs(root);
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.lines, ["4 notes checked, 0 problems"]);
+    assert.equal(r.err, "", "no test output, no warning");
+  });
+
+  it("[X-077 AC6] reports a piece that left its lines with the line that holds it now, every line that holds it, or none; a line past the end; a missing file, a data-src without a line and a note without a piece; exits 1", () => {
+    const root = tree(
+      [
+        note("3", "alpha=1"),
+        note("4-5", "beta=2"),
+        note("2", "dup=1"),
+        note("2", "zeta=9"),
+        note("99", "gamma=3"),
+        note("1", "x", "missing.conf:1", "deploy/missing.conf"),
+        '<p><span class="src" data-src="deploy/app.conf" data-has="alpha=1">app.conf</span></p>',
+        note("2", undefined),
+      ],
+      ["# app.conf", "alpha=1", "beta=2", "dup=1", "gamma=3", "dup=1"],
+    );
+    const r = refs(root);
+    assert.equal(r.status, 1, r.out);
+    assert.deepEqual(r.lines, [
+      'PROBLEM index.html:3: deploy/app.conf:3 "alpha=1" is not on that line: now on line 2',
+      'PROBLEM index.html:4: deploy/app.conf:4-5 "beta=2" is not on those lines: now on line 3',
+      'PROBLEM index.html:5: deploy/app.conf:2 "dup=1" is not on that line: on lines 4, 6',
+      'PROBLEM index.html:6: deploy/app.conf:2 "zeta=9" is not on that line: no line has it',
+      'PROBLEM index.html:7: deploy/app.conf:99 "gamma=3" is not on that line (no such line): now on line 5',
+      "PROBLEM index.html:8: deploy/missing.conf:1: no such file",
+      'PROBLEM index.html:9: data-src="deploy/app.conf" is not path:line or path:first-last',
+      "PROBLEM index.html:10: deploy/app.conf:2: no data-has piece",
+      "8 notes checked, 8 problems",
+    ]);
+  });
+
+  it("[X-077 AC6] --fix moves each note to the nearest line that holds its piece, a range keeping its length, in data-src and in the note's text; then the check passes", () => {
+    const root = tree(
+      [
+        note("2", "alpha=1"),
+        note("3-4", "gamma=3", "app.conf:3-4"),
+        note("3-4", "beta=2", "lines 3 and 4"),
+        note("5", "delta=4", "app.conf §2"),
+        note("4", "alpha=1", "app.conf:4 stays"),
+      ],
+      MOVED,
+    );
+    const r = refs(root, "--fix");
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.lines, [
+      "index.html:3: deploy/app.conf:2 -> 4",
+      "index.html:4: deploy/app.conf:3-4 -> 5-6",
+      "index.html:5: deploy/app.conf:3-4 -> 4-5",
+      "index.html:6: deploy/app.conf:5 -> 7",
+      "4 notes moved (0 of them to CHECK by reading), 0 could not be placed",
+    ]);
+    assert.equal(
+      pageOf(root),
+      `<!doctype html>\n<main>\n${[
+        note("4", "alpha=1"),
+        note("5-6", "gamma=3", "app.conf:5-6"),
+        note("4-5", "beta=2", "lines 3 and 4"),
+        note("7", "delta=4", "app.conf §2"),
+        note("4", "alpha=1", "app.conf:4 stays"),
+      ].join("\n")}\n</main>\n`,
+    );
+    const again = refs(root);
+    assert.equal(again.status, 0, again.out);
+    assert.deepEqual(again.lines, ["5 notes checked, 0 problems"]);
+  });
+
+  it("[X-077 AC6] --fix moves to the nearest of several lines that hold the piece and prints CHECK with every one of them", () => {
+    const root = tree(
+      [note("4", "dup=1")],
+      ["# app.conf", "alpha=1", "dup=1", "beta=2", "gamma=3", "x", "x", "dup=1"],
+    );
+    const r = refs(root, "--fix");
+    assert.equal(r.status, 0, r.out);
+    assert.deepEqual(r.lines, [
+      'CHECK index.html:3: deploy/app.conf:4 -> 3 "dup=1" (nearest of lines 3, 8: read it)',
+      "1 notes moved (1 of them to CHECK by reading), 0 could not be placed",
+    ]);
+    assert.equal(pageOf(root), `<!doctype html>\n<main>\n${note("3", "dup=1")}\n</main>\n`);
+  });
+
+  it("[X-077 AC6] --fix prints CANNOT PLACE when no line holds the piece, two places are as near (a line, a range) or the file is gone, changes nothing and exits 1", () => {
+    const root = tree(
+      [
+        note("2", "zeta=9"),
+        note("5", "dup=1"),
+        note("4-6", "dup=1"),
+        note("1", "x", "gone:1", "deploy/gone.conf"),
+      ],
+      ["# app.conf", "alpha=1", "dup=1", "beta=2", "gamma=3", "x", "dup=1"],
+    );
+    const before = pageOf(root);
+    const r = refs(root, "--fix");
+    assert.equal(r.status, 1, r.out);
+    assert.deepEqual(r.lines, [
+      'CANNOT PLACE index.html:3: deploy/app.conf:2 "zeta=9" (no line has it)',
+      'CANNOT PLACE index.html:4: deploy/app.conf:5 "dup=1" (lines 3, 7 are as near)',
+      'CANNOT PLACE index.html:5: deploy/app.conf:4-6 "dup=1" (lines 3, 7 are as near)',
+      "CANNOT PLACE index.html:6: deploy/gone.conf:1: no such file",
+      "0 notes moved (0 of them to CHECK by reading), 4 could not be placed",
+    ]);
+    assert.equal(pageOf(root), before);
+  });
+
+  it("[X-077 AC6] --fix --dry-run prints the same and writes nothing", () => {
+    const root = tree([note("2", "alpha=1"), note("2", "zeta=9")], MOVED);
+    const before = pageOf(root);
+    const r = refs(root, "--fix", "--dry-run");
+    assert.equal(r.status, 1, r.out);
+    assert.deepEqual(r.lines, [
+      "index.html:3: deploy/app.conf:2 -> 4",
+      'CANNOT PLACE index.html:4: deploy/app.conf:2 "zeta=9" (no line has it)',
+      "1 notes moved (0 of them to CHECK by reading), 1 could not be placed (dry run: nothing written)",
+    ]);
+    assert.equal(pageOf(root), before);
+  });
+
+  it("[X-077 AC6] refuses an unknown option, an option without --refs and --dry-run without --fix, before it reads or writes anything, and runs no test", () => {
+    const root = tree([note("2", "alpha=1")], MOVED);
+    const before = pageOf(root);
+    for (const [args, error] of [
+      [["--refs", "--fix", "--dryrun"], /Unknown option '--dryrun'/],
+      [["--fix"], /usage: node tools\/ci\/gcp-deployment\.test\.mjs --refs \[--fix \[--dry-run\]\]/],
+      [["--refs", "--dry-run"], /usage: node tools\/ci\/gcp-deployment\.test\.mjs --refs/],
+    ]) {
+      const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...args, "--root", root], {
+        encoding: "utf8",
+        timeout: CHILD_TIMEOUT,
+      });
+      assert.equal(r.status, 1, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, error);
+      assert.equal(r.stdout, "", `${args.join(" ")} prints nothing on stdout (no test ran)`);
+      assert.equal(pageOf(root), before);
+    }
+  });
+});
+
+describe("the line command (--refs) on a copy of the repository", () => {
+  let baseline = null;
+  const base = () => (baseline ??= pageProblems(scratchCopy({})));
+  /** The command's output on a fresh unchanged copy, once fixed when `fix`: the baseline of each comparison. */
+  const unchanged = (...args) => {
+    const root = scratchCopy({});
+    return { root, ...refs(root, ...args) };
+  };
+
+  /**
+   * A note into a Markdown file that only S12 reads, for a line added above it: one line, its piece on that line
+   * alone, its text ending in that line, and no other note of the file at or below it.
+   */
+  function lastNoteOfAFile() {
+    const notes = sourceNotes(THE_PAGE);
+    const index = notes.findIndex((n) => {
+      if (n.path === null || !n.path.endsWith(".md") || n.path === RUNBOOK || n.has === undefined)
+        return false;
+      if (n.first !== n.last || !existsSync(join(ROOT, n.path))) return false;
+      const lines = fileLines(readFileSync(join(ROOT, n.path), "utf8"));
+      return (
+        same(linesHolding(lines, n.has), [n.first]) &&
+        THE_PAGE.text(n.el).trim().endsWith(`:${n.first}`) &&
+        notes.every((o) => o === n || o.path !== n.path || o.last < n.first)
+      );
+    });
+    assert.ok(index >= 0, "a note to move");
+    return { ...notes[index], index };
+  }
+
+  it("[X-077 AC6] a line added above a cited line: S12 still passes; the command reports the note with its new line; --fix --dry-run writes nothing; --fix moves data-src and the note's text; the copy then checks as an unchanged copy does", () => {
+    const n = lastNoteOfAFile();
+    const lines = readFileSync(join(ROOT, n.path), "utf8").split("\n");
+    lines.splice(n.first - 1, 0, "A line added above the cited one.");
+    const files = { [n.path]: lines.join("\n") };
+    const piece = JSON.stringify(n.has);
+    const where = `index.html:${n.el.line}`;
+
+    assert.deepEqual(
+      added(base(), pageProblems(scratchCopy(files))).map(format),
+      [],
+      "S12 and every other check pass",
+    );
+
+    const copy = scratchCopy(files);
+    const check = refs(copy);
+    const before = unchanged();
+    assert.equal(check.status, 1, check.out);
+    assert.deepEqual(linesNotIn(check, before), [
+      `PROBLEM ${where}: ${n.src} ${piece} is not on that line: now on line ${n.first + 1}`,
+      check.lines.at(-1),
+    ]);
+    assert.match(check.lines.at(-1), /^\d+ notes checked, [1-9]\d* problems$/);
+
+    const dry = refs(copy, "--fix", "--dry-run");
+    assert.equal(pageOf(copy), PAGE_HTML, "--dry-run writes nothing");
+    assert.deepEqual(linesNotIn(dry, unchanged("--fix", "--dry-run")), [
+      `${where}: ${n.path}:${n.first} -> ${n.first + 1}`,
+      dry.lines.at(-1),
+    ]);
+
+    const fixed = refs(copy, "--fix");
+    const other = unchanged("--fix");
+    assert.equal(fixed.status, other.status, fixed.out);
+    assert.deepEqual(linesNotIn(fixed, other), [
+      `${where}: ${n.path}:${n.first} -> ${n.first + 1}`,
+      fixed.lines.at(-1),
+    ]);
+    const page = parsePage(pageOf(copy));
+    const moved = sourceNotes(page)[n.index];
+    assert.equal(moved.src, `${n.path}:${n.first + 1}`);
+    assert.ok(
+      page
+        .text(moved.el)
+        .trim()
+        .endsWith(`:${n.first + 1}`),
+      page.text(moved.el),
+    );
+    const theirs = parsePage(pageOf(other.root));
+    const at = sourceNotes(theirs)[n.index].el;
+    assert.equal(
+      pageOf(copy),
+      theirs.html.slice(0, at.start) +
+        page.html.slice(moved.el.start, moved.el.contentEnd) +
+        theirs.html.slice(at.contentEnd),
+      "the note is the only change",
+    );
+    assert.deepEqual(
+      refs(copy).lines,
+      refs(other.root).lines,
+      "then the copy checks as an unchanged copy does",
+    );
+    assert.deepEqual(added(base(), pageProblems(copy)).map(format), [], "and S12 still passes");
+  });
+
+  it("[X-077 AC6] 25 comment lines at the top of provision-vm.sh: S12 still passes, and the command reports the notes into it whose pieces left their lines, each with the line that holds it now", () => {
+    const lines = readFileSync(join(ROOT, PROVISION), "utf8").split("\n");
+    lines.splice(2, 0, ...Array.from({ length: 25 }, (_, i) => `# moved ${i + 1}`));
+    const files = { [PROVISION]: lines.join("\n") };
+    assert.deepEqual(added(base(), pageProblems(scratchCopy(files))).map(format), []);
+
+    const before = unchanged();
+    const check = refs(scratchCopy(files));
+    assert.equal(check.status, 1, check.out);
+    const reported = linesNotIn(check, before).slice(0, -1);
+    assert.ok(reported.length > 0, "the command reports a note");
+    for (const line of reported)
+      assert.match(line, /^PROBLEM index\.html:\d+: deploy\/scripts\/provision-vm\.sh:/);
+    // Every one-line note into the script whose piece stood on its line alone, at line 3 or below, is reported with
+    // its line 25 lines further down.
+    const original = fileLines(readFileSync(join(ROOT, PROVISION), "utf8"));
+    const expected = sourceNotes(THE_PAGE)
+      .filter((n) => n.path === PROVISION && n.has !== undefined && n.first === n.last && n.first >= 3)
+      .filter((n) => same(linesHolding(original, n.has), [n.first]))
+      .map(
+        (n) =>
+          `PROBLEM index.html:${n.el.line}: ${n.src} ${JSON.stringify(n.has)} is not on that line: now on line ${n.first + 25}`,
+      );
+    assert.ok(expected.length > 0, "notes to report");
+    assert.deepEqual(
+      expected.filter((line) => !reported.includes(line)),
+      [],
+      "the notes not reported",
+    );
+  });
+
+  it("[X-077 AC6] a note's data-src set to a line its piece is not on (its text unchanged): S12 passes; the command names the line that holds the piece; --fix gives the page back", () => {
+    const n = sourceNotes(THE_PAGE).find(
+      (o) =>
+        o.path === PROVISION &&
+        o.first === o.last &&
+        o.first > 1 &&
+        same(linesHolding(fileLines(readFileSync(join(ROOT, PROVISION), "utf8")), o.has ?? "\u0000"), [
+          o.first,
+        ]),
+    );
+    assert.ok(n, "a note into provision-vm.sh to move");
+    const open = PAGE_HTML.slice(n.el.start, n.el.openEnd);
+    const wrong =
+      PAGE_HTML.slice(0, n.el.start) +
+      open.replace(`"${n.src}"`, `"${n.path}:1"`) +
+      PAGE_HTML.slice(n.el.openEnd);
+    assert.notEqual(wrong, PAGE_HTML);
+    const where = `index.html:${n.el.line}`;
+
+    const copy = scratchCopy({ [PAGE]: wrong });
+    assert.deepEqual(added(base(), pageProblems(copy)).map(format), [], "S12 passes");
+    const check = refs(copy);
+    assert.equal(check.status, 1, check.out);
+    assert.deepEqual(linesNotIn(check, unchanged()), [
+      `PROBLEM ${where}: ${n.path}:1 ${JSON.stringify(n.has)} is not on that line: now on line ${n.first}`,
+      check.lines.at(-1),
+    ]);
+    const fixed = refs(copy, "--fix");
+    const other = unchanged("--fix");
+    assert.deepEqual(linesNotIn(fixed, other), [`${where}: ${n.path}:1 -> ${n.first}`, fixed.lines.at(-1)]);
+    assert.equal(pageOf(copy), pageOf(other.root), "the page as an unchanged copy, fixed, has it");
+  });
 });

@@ -57,7 +57,7 @@ flow-local-setup
 | Release folder | `RELEASE_SHA=$(git rev-parse HEAD) bash deploy/scripts/pack-release.sh /tmp/release` | a built workspace |
 | Shell lint | `shellcheck -S style deploy/scripts/*.sh deploy/scripts/test/*.sh deploy/systemd/test/*.sh deploy/caddy/test/*.sh deploy/caddy/build/*.sh` | shellcheck |
 | Apt signing key (`apt-signing-key.sh`, FIX-W89-REDIS-KEY) | `node --test tools/ci/apt-signing-key.test.mjs` (no root, no network: a stand-in `curl` serves two committed public keys; since FIX-W93-DEPLOY-KEYS, 2026-12-24, five, with NodeSource's, PGDG's and Caddy's, in 18 cases) | Node 24, `gpg` (the test fails, rather than skips, without it) |
-| Google Cloud guide (`repo:deploy/gcp-deployment/index.html`, since X-077, 2026-12-28) | `node --test tools/ci/gcp-deployment.test.mjs` (no root, no network: the page against the scripts, templates, Caddyfile, allow-list and runbooks of the same commit, its setter and its boxes run in `bash` and a pty, 101 mutations of a scratch copy; about 75 s) | Node 24, `git`, `bash`, `awk`, `script` (util-linux) |
+| Google Cloud guide (`repo:deploy/gcp-deployment/index.html`, since X-077, 2026-12-28) | `node --test tools/ci/gcp-deployment.test.mjs` (no root, no network: the page against the scripts, templates, Caddyfile, allow-list and runbooks of the same commit, its setter and its boxes run in `bash` and a pty, 100 mutations of a scratch copy; about 75 s); after a change to a file the page cites, `node tools/ci/gcp-deployment.test.mjs --refs`, and `--refs --fix` when it reports a note (its line numbers; never a CI step) | Node 24, `git`, `bash`, `awk`, `script` (util-linux) |
 
 ```warning
 `sudo bash deploy/scripts/test/check-vm.test.sh` and `deploy/systemd/test/units-smoke.sh` need root, systemd as PID 1,
