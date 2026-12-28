@@ -46,6 +46,7 @@ import type { OtaPool } from "../../../src/tenancy/tenancy.module";
 import { journeyAmadeusLimitsModule } from "../../helpers/amadeus-limits";
 import { newApiKey, testApiCredentials, testKeyProvider } from "../../helpers/api-env";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
+import { letterRequestId } from "../../helpers/request-id";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
 type Role = "owner" | "admin" | "agent" | "finance" | "viewer";
@@ -722,14 +723,17 @@ describe("console.settings.markupRules", () => {
     const owner = await signIn(alphaId, "owner");
     const key = randomUUID();
     const body = markupBody({ name: "Card notes", description: "Paid by 4111 1111 1111 1111 at the desk." });
+    // A request id without digits on the refused call: the API's own UUID can spell "4111" (FIX-W98-REQID-CARD).
+    const requestId = letterRequestId();
 
-    const refused = await owner.post(MARKUP, body, key);
+    const refused = await owner.post(MARKUP, body, key).set("X-Request-Id", requestId);
 
     expect(answer(refused)).toEqual([400, "VALIDATION_FAILED"]);
     expectResponseToMatch("consoleCreateMarkupRule", refused);
     expect(refused.body.error.fieldErrors).toEqual([
       { path: "/description", code: "card_data", message: "A note never holds a card number: remove it." },
     ]);
+    expect([refused.headers["x-request-id"], refused.body.error.requestId]).toEqual([requestId, requestId]);
     expect(refused.text).not.toContain("4111");
     const stored = await tenantTx(tenantDb, "tenant_alpha", async (trx) => ({
       rules: await trx.selectFrom("markup_rules").select("id").where("name", "=", "Card notes").execute(),

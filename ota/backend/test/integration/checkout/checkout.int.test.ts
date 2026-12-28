@@ -67,6 +67,7 @@ import {
   testKeyProvider,
 } from "../../helpers/api-env";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
+import { letterRequestId } from "../../helpers/request-id";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
 const ALPHA_HOST = "alpha.ota.example.com";
@@ -1402,10 +1403,13 @@ describe("a card number in the customer's free text of a checkout (FIX-W68-CARDT
     const opened = created.body as CheckoutBody;
     stub.clearRequests();
     const emergencyContact = { addresseeName: "ERIK BERG", countryCode: "SE", number: "701234567" };
+    // Request ids without digits on the refused calls: the API's own UUID can spell "4111" (FIX-W98-REQID-CARD).
+    const remarksRequestId = letterRequestId();
+    const travelersRequestId = letterRequestId();
 
     const remarks = await put(edgeWrite(customer.token), opened.id, "remarks", {
       remarks: [buildRemarkInput(), { text: "PAY WITH 4111 1111 1111 1111", travelerIds: ["1"] }],
-    });
+    }).set("X-Request-Id", remarksRequestId);
     expect(remarks.status).toBe(400);
     expectResponseToMatch("setCheckoutRemarks", remarks);
     expect((remarks.body as ErrorBody).error).toMatchObject({
@@ -1418,13 +1422,17 @@ describe("a card number in the customer's free text of a checkout (FIX-W68-CARDT
         },
       ],
     });
+    expect([remarks.headers["x-request-id"], remarks.body.error.requestId]).toEqual([
+      remarksRequestId,
+      remarksRequestId,
+    ]);
     expect(remarks.text).not.toContain("4111");
 
     const travelers = await put(edgeWrite(customer.token), opened.id, "travelers", {
       travelers: [
         buildTravelerInput({ emergencyContact: { ...emergencyContact, text: "Card 4111-1111-1111-1111" } }),
       ],
-    });
+    }).set("X-Request-Id", travelersRequestId);
     expect(travelers.status).toBe(400);
     expectResponseToMatch("setCheckoutTravelers", travelers);
     expect((travelers.body as ErrorBody).error).toMatchObject({
@@ -1437,6 +1445,10 @@ describe("a card number in the customer's free text of a checkout (FIX-W68-CARDT
         },
       ],
     });
+    expect([travelers.headers["x-request-id"], travelers.body.error.requestId]).toEqual([
+      travelersRequestId,
+      travelersRequestId,
+    ]);
     expect(travelers.text).not.toContain("4111");
 
     // Nothing was written: the checkout keeps its version and has no request, no row holds the text, no supplier call.

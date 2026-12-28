@@ -15,6 +15,7 @@ import {
   buildOrderContact,
   buildOrderRequestInput,
   buildOrderTraveler,
+  buildStoredPassport,
   pricedFlightOffer,
 } from "../../../../test/builders/bookings";
 import { SensitiveCard } from "../../../payments/airline-card/sensitive-card";
@@ -58,6 +59,14 @@ const card = (): SensitiveCard =>
     expiryYear: 2098,
     securityCode: "123",
   });
+
+/**
+ * Traveller 1 with a passport number of letters only. The airline card's tests look for the card's expiry year "2098" in
+ * a body that keeps the traveller's document, and the builders' passport number is `X` and 8 random digits, which hold
+ * "2098" about once in 1,957 draws (FIX-W98-REQID-CARD).
+ */
+const travelerWithoutDigits = () =>
+  buildOrderTraveler({ travelerId: "1", documents: [buildStoredPassport({ number: "XNODIGITS" })] });
 
 /** The query of the builder's default input: offer 2 of the stub's pricing answer, one traveller, one contact. */
 function query(overrides: Partial<CreateOrderQuery> = {}): CreateOrderQuery {
@@ -280,7 +289,7 @@ describe("the airline card of the Amadeus Create order call [OBE-128 step 6]", (
     const { call, createFlightOrders } = harness(() =>
       Promise.resolve({ body: buildCreatedOrderBody({ tickets: "full" }), call: CALL }),
     );
-    const q = query({ issue: true });
+    const q = query({ issue: true, travelers: [travelerWithoutDigits()] });
     const sensitive = card();
 
     const answer = await call.sendWithAirlineCard(CONTEXT, q, sensitive);
@@ -303,6 +312,7 @@ describe("the airline card of the Amadeus Create order call [OBE-128 step 6]", (
     expect(options).toEqual({
       redactedRequest: redactedAirlineCardOrderBody(request.body, sensitive, ["2"]),
     });
+    expect(JSON.stringify(sent)).toContain('"number":"XNODIGITS"');
     const stored = JSON.stringify(options);
     expect(stored).not.toContain(TEST_PAN);
     expect(stored).not.toContain('"123"');
@@ -367,7 +377,9 @@ describe("the Amadeus Create order call never throws after the engine's hook [OB
 });
 
 describe("the Flight Create Orders of an airline-card booking (OBE-051)", () => {
-  const built = buildCreateOrderRequest(buildOrderRequestInput({ issue: true }));
+  const built = buildCreateOrderRequest(
+    buildOrderRequestInput({ issue: true, travelers: [travelerWithoutDigits()] }),
+  );
 
   it("pays the offers with the card: brand, holder in upper case, YYYY-MM expiry, ECOMMERCE, no 3-D Secure [OBE-051 AC1]", () => {
     const body = airlineCardOrderBody(built.body, card(), ["1"]);
@@ -397,6 +409,7 @@ describe("the Flight Create Orders of an airline-card booking (OBE-051)", () => 
   it("keeps for supplier_requests a copy built from the card with the brand and the last 4 digits only: no holder, no expiry, no code [FIX-W29-SECURITY AC2]", () => {
     const redacted = redactedAirlineCardOrderBody(built.body, card(), ["1"]);
     const text = JSON.stringify(redacted);
+    expect(JSON.stringify(built.body)).toContain('"number":"XNODIGITS"');
 
     expect(redacted.data["formOfPayments"]).toEqual([
       {

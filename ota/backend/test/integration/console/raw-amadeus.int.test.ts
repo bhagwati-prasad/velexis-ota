@@ -66,6 +66,7 @@ import {
 import { setAmadeusConnection } from "../../helpers/amadeus-connection";
 import { testApiCredentials, testKeyProvider } from "../../helpers/api-env";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
+import { letterRequestId } from "../../helpers/request-id";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
 type JsonObject = Record<string, unknown>;
@@ -838,17 +839,22 @@ describe("console.amadeus shopping reads", () => {
 
   it("[FIX-W67-KI001 AC5] refuses a reason that holds a card number at /reason before Amadeus, the supplier log and the audit", async () => {
     const agent = await staffSession(alphaId, "agent");
+    // A request id without digits on the refused call: the API's own UUID can spell "4111" (FIX-W98-REQID-CARD).
+    const requestId = letterRequestId();
 
-    const res = await agent.post(SEARCH, {
-      amadeus: searchQuery(),
-      reason: "Caller paid with 4111 1111 1111 1111 last time",
-    });
+    const res = await agent
+      .post(SEARCH, {
+        amadeus: searchQuery(),
+        reason: "Caller paid with 4111 1111 1111 1111 last time",
+      })
+      .set("X-Request-Id", requestId);
 
     expect(answer(res)).toEqual([400, "VALIDATION_FAILED"]);
     expectResponseToMatch("consoleAmadeusSearchFlightOffers", res);
     expect(res.body.error.fieldErrors).toEqual([
       { path: "/reason", code: "card_data", message: "A reason never holds a card number: remove it." },
     ]);
+    expect([res.headers["x-request-id"], res.body.error.requestId]).toEqual([requestId, requestId]);
     expect(res.text).not.toContain("4111");
     // No Amadeus call (the stub saw nothing but a token request, if any), no supplier_requests row, and only the audit
     // interceptor's row of the refused call, without the reason.

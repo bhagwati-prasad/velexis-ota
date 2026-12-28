@@ -32,7 +32,7 @@ import {
   type TenantDb,
   type TenantSchema,
 } from "@velexis/db";
-import { redactPayload } from "@velexis/logger";
+import { REQUEST_ID_PATTERN, redactPayload } from "@velexis/logger";
 import {
   createTestDatabase,
   expectResponseToMatch,
@@ -85,6 +85,7 @@ import { MemorySink } from "../../helpers/log-sink";
 import { runDelayedPaymentJob } from "../../helpers/payment-jobs";
 import { useNextApplicationLoggerOutsideRequests } from "../../helpers/nest-pino";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
+import { letterRequestId, requestIdLettersOf } from "../../helpers/request-id";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
 type JsonObject = Record<string, unknown>;
@@ -1627,27 +1628,38 @@ describe("a cancel or issue reason that holds a card number (FIX-W67-KI001)", ()
     stub.clearRequests();
     const cancelKey = randomUUID();
     const issueKey = randomUUID();
+    // Request ids without digits on the refused calls: the API's own UUID can spell "4111" (FIX-W98-REQID-CARD).
+    const cancelRequestId = letterRequestId();
+    const issueRequestId = letterRequestId();
 
-    const cancel = await owner.cancel(
-      booking.id,
-      etag,
-      {
-        reasonCode: "customer_request",
-        reason: "Refund to card 4111 1111 1111 1111 as the traveller asked",
-        refund: { mode: "full" },
-      },
-      cancelKey,
-    );
-    const issue = await owner.issue(booking.id, etag, { reason: "Paid with 4111111111111111" }, issueKey);
+    const cancel = await owner
+      .cancel(
+        booking.id,
+        etag,
+        {
+          reasonCode: "customer_request",
+          reason: "Refund to card 4111 1111 1111 1111 as the traveller asked",
+          refund: { mode: "full" },
+        },
+        cancelKey,
+      )
+      .set("X-Request-Id", cancelRequestId);
+    const issue = await owner
+      .issue(booking.id, etag, { reason: "Paid with 4111111111111111" }, issueKey)
+      .set("X-Request-Id", issueRequestId);
 
     expect(answer(cancel)).toEqual([400, "VALIDATION_FAILED"]);
     expectResponseToMatch("consoleCancelBooking", cancel);
     expect(answer(issue)).toEqual([400, "VALIDATION_FAILED"]);
     expectResponseToMatch("consoleIssueBooking", issue);
-    for (const res of [cancel, issue]) {
+    for (const [res, requestId] of [
+      [cancel, cancelRequestId],
+      [issue, issueRequestId],
+    ] as const) {
       expect(res.body.error.fieldErrors).toEqual([
         { path: "/reason", code: "card_data", message: "A reason never holds a card number: remove it." },
       ]);
+      expect([res.headers["x-request-id"], res.body.error.requestId]).toEqual([requestId, requestId]);
       expect(res.text).not.toContain("4111");
     }
     // Nothing sent, cancelled, refunded, issued or written: the booking, its events, refunds and payment as they were,
@@ -1696,6 +1708,27 @@ describe("a cancel or issue reason that holds a card number (FIX-W67-KI001)", ()
       status: "cancelled",
       cancel_reason: "customer_request: Refund as the traveller asked",
     });
+  });
+});
+
+// GitHub CI run 52273326441 (2026-12-28) failed the case above once: the API's own request id of a refused call was
+// 2f67ab2f-88b1-4111-8813-7c7ab53e5066, whose third group is the version nibble 4 and then 111. So the card-number
+// refusals of the integration tests pin request ids of test/helpers/request-id.ts, which hold no digit.
+describe("the pinned request ids of the card-number refusals (FIX-W98-REQID-CARD)", () => {
+  it("hold no digit, so a refusal's answer never holds a card number's digits by chance [FIX-W98-REQID-CARD]", () => {
+    // A real id of the helper: `vxt-` and 32 letters of g to v, which a UUID (hex) never matches.
+    expect(letterRequestId()).toMatch(/^vxt-[g-v]{32}$/);
+    // Every byte value, at each of the 16 places: two letters, never a digit, a valid X-Request-Id, 256 different ids.
+    const ids = Array.from({ length: 256 }, (_, byte) => requestIdLettersOf(new Uint8Array(16).fill(byte)));
+    expect(ids.filter((id) => !/^vxt-[g-v]{32}$/.test(id) || !REQUEST_ID_PATTERN.test(id))).toEqual([]);
+    expect(new Set(ids).size).toBe(256);
+    // The CI's id holds "4111"; the same 16 bytes written by the helper do not.
+    const ciRequestId = "2f67ab2f-88b1-4111-8813-7c7ab53e5066";
+    const pinned = requestIdLettersOf(Buffer.from(ciRequestId.replaceAll("-", ""), "hex"));
+    expect([ciRequestId.includes("4111"), pinned.includes("4111")]).toEqual([true, false]);
+    expect(pinned).toMatch(/^vxt-[g-v]{32}$/);
+    // Letter for letter its hex, 0 to f read as g to v: each byte's high 4 bits first, as `toString("hex")`.
+    expect(pinned).toBe("vxt-ivmnqrivoorhkhhhoohjnsnqrljulgmm");
   });
 });
 

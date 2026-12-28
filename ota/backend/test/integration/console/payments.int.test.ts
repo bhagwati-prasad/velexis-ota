@@ -61,6 +61,7 @@ import { probeLockOrder, type LockOrderObservation } from "../../helpers/lock-or
 import { MemorySink } from "../../helpers/log-sink";
 import { useNextApplicationLoggerOutsideRequests } from "../../helpers/nest-pino";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
+import { letterRequestId } from "../../helpers/request-id";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
 type Role = "owner" | "admin" | "agent" | "finance" | "viewer";
@@ -1190,22 +1191,29 @@ describe("a payment reason that holds a card number (FIX-W67-KI001)", () => {
     stripe.reset();
     const captureKey = randomUUID();
     const refundKey = randomUUID();
+    // Request ids without digits on the refused calls: the API's own UUID can spell "4111" (FIX-W98-REQID-CARD).
+    const captureRequestId = letterRequestId();
+    const refundRequestId = letterRequestId();
 
-    const capture = await agent.capture(
-      authorized.id,
-      '"1"',
-      { reason: "Traveller confirmed card 4111 1111 1111 1111 by phone" },
-      captureKey,
-    );
-    const refund = await finance.refund(
-      captured.id,
-      {
-        amount: { amount: "10.00", currency: "EUR" },
-        reason: "goodwill",
-        reasonNote: "Refund to 4111-1111-1111-1111",
-      },
-      refundKey,
-    );
+    const capture = await agent
+      .capture(
+        authorized.id,
+        '"1"',
+        { reason: "Traveller confirmed card 4111 1111 1111 1111 by phone" },
+        captureKey,
+      )
+      .set("X-Request-Id", captureRequestId);
+    const refund = await finance
+      .refund(
+        captured.id,
+        {
+          amount: { amount: "10.00", currency: "EUR" },
+          reason: "goodwill",
+          reasonNote: "Refund to 4111-1111-1111-1111",
+        },
+        refundKey,
+      )
+      .set("X-Request-Id", refundRequestId);
 
     expect(answer(capture)).toEqual([400, "VALIDATION_FAILED"]);
     expectResponseToMatch("consoleCapturePayment", capture);
@@ -1217,7 +1225,11 @@ describe("a payment reason that holds a card number (FIX-W67-KI001)", () => {
     expect(refund.body.error.fieldErrors).toEqual([
       { path: "/reasonNote", code: "card_data", message: "A reason never holds a card number: remove it." },
     ]);
-    for (const res of [capture, refund]) {
+    for (const [res, requestId] of [
+      [capture, captureRequestId],
+      [refund, refundRequestId],
+    ] as const) {
+      expect([res.headers["x-request-id"], res.body.error.requestId]).toEqual([requestId, requestId]);
       expect(res.text).not.toContain("4111");
     }
     // Nothing asked of Stripe, captured or refunded, no idempotency record, and no row that holds the text: the audit

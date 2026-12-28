@@ -62,6 +62,7 @@ import { buildOrderRequestInput, buildStoredPassport, pricedFlightOffer } from "
 import { journeyAmadeusLimitsModule } from "../../helpers/amadeus-limits";
 import { newApiKey, testApiCredentials, testKeyProvider } from "../../helpers/api-env";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
+import { letterRequestId } from "../../helpers/request-id";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
 type JsonObject = Record<string, unknown>;
@@ -1748,18 +1749,19 @@ describe("a console free text that holds a card number (FIX-W67-KI001)", () => {
     const key = randomUUID();
     const path = `/v1/console/bookings/${bookingId}/notes`;
     const eventsBefore = await eventsOf(bookingId);
+    // A request id without digits on the refused call: the API's own UUID can spell "4111" (FIX-W98-REQID-CARD).
+    const requestId = letterRequestId();
 
-    const refused = await agent.post(
-      path,
-      { text: `Traveller read out ${CARD} on the phone.` },
-      { "Idempotency-Key": key },
-    );
+    const refused = await agent
+      .post(path, { text: `Traveller read out ${CARD} on the phone.` }, { "Idempotency-Key": key })
+      .set("X-Request-Id", requestId);
 
     expect(answer(refused)).toEqual([400, "VALIDATION_FAILED"]);
     expectResponseToMatch("consoleAddBookingNote", refused);
     expect(refused.body.error.fieldErrors).toEqual([
       { path: "/text", code: "card_data", message: "A note never holds a card number: remove it." },
     ]);
+    expect([refused.headers["x-request-id"], refused.body.error.requestId]).toEqual([requestId, requestId]);
     expect(refused.text).not.toContain("4111");
     // Nothing written: no note, no idempotency record, and no row of the use case; the audit interceptor's own row of
     // the refused call holds its action, target and outcome only (OADR-0011 point 8), never the text.
@@ -1797,16 +1799,20 @@ describe("a console free text that holds a card number (FIX-W67-KI001)", () => {
     const eventsBefore = await eventsOf(bookingId);
     // The order was made through the stub's own API above: only what the patch sends counts from here.
     stub.clearRequests();
+    // A request id without digits on the refused call: the API's own UUID can spell "4111" (FIX-W98-REQID-CARD).
+    const requestId = letterRequestId();
 
-    const refused = await agent.patch(bookingId, etag, {
-      remarks: {
-        general: [
-          { subType: "GENERAL_MISCELLANEOUS", text: "WINDOW SEAT" },
-          { subType: "GENERAL_MISCELLANEOUS", text: `CC ${DIGITS}` },
-        ],
-      },
-      reason: `Caller gave card ${CARD.replaceAll(" ", "-")}`,
-    });
+    const refused = await agent
+      .patch(bookingId, etag, {
+        remarks: {
+          general: [
+            { subType: "GENERAL_MISCELLANEOUS", text: "WINDOW SEAT" },
+            { subType: "GENERAL_MISCELLANEOUS", text: `CC ${DIGITS}` },
+          ],
+        },
+        reason: `Caller gave card ${CARD.replaceAll(" ", "-")}`,
+      })
+      .set("X-Request-Id", requestId);
 
     expect(answer(refused)).toEqual([400, "VALIDATION_FAILED"]);
     expectResponseToMatch("consolePatchBooking", refused);
@@ -1818,6 +1824,7 @@ describe("a console free text that holds a card number (FIX-W67-KI001)", () => {
       },
       { path: "/reason", code: "card_data", message: "A reason never holds a card number: remove it." },
     ]);
+    expect([refused.headers["x-request-id"], refused.body.error.requestId]).toEqual([requestId, requestId]);
     expect(refused.text).not.toContain("4111");
     expect(stub.requests()).toEqual([]);
     expect(await bookingRow(bookingId)).toEqual(before);

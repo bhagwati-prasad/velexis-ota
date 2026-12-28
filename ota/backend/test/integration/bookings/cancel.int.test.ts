@@ -110,6 +110,7 @@ import {
 import { MemorySink } from "../../helpers/log-sink";
 import { useNextApplicationLoggerOutsideRequests } from "../../helpers/nest-pino";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
+import { letterRequestId } from "../../helpers/request-id";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
 type JsonObject = Record<string, unknown>;
@@ -3395,6 +3396,8 @@ describe("a cancellation comment that holds a card number (FIX-W68-CARDTEXT, lea
     stripe.reset();
     const before = await bookingRow(booking.id);
     const key = idempotencyKey();
+    // A request id without digits on the refused call: the API's own UUID can spell "4111" (FIX-W98-REQID-CARD).
+    const requestId = letterRequestId();
 
     const refused = await cancel(
       booking.id,
@@ -3402,13 +3405,14 @@ describe("a cancellation comment that holds a card number (FIX-W68-CARDTEXT, lea
       '"1"',
       cancellation(quoted.body.estimatedRefund, { comment: "Refund to my card 4111 1111 1111 1111 please" }),
       key,
-    );
+    ).set("X-Request-Id", requestId);
 
     expect(answer(refused)).toEqual([400, "VALIDATION_FAILED"]);
     expectResponseToMatch("cancelBooking", refused);
     expect(refused.body.error.fieldErrors).toEqual([
       { path: "/comment", code: "card_data", message: "A comment never holds a card number: remove it." },
     ]);
+    expect([refused.headers["x-request-id"], refused.body.error.requestId]).toEqual([requestId, requestId]);
     expect(refused.text).not.toContain("4111");
     // No Amadeus DELETE, no Stripe call, the booking as it was, no refund, no event, and no idempotency record.
     expect(stub.requests()).toEqual([]);

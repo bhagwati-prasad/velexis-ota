@@ -63,6 +63,7 @@ import {
 import { setAmadeusConnection } from "../../helpers/amadeus-connection";
 import { testApiCredentials, testKeyProvider } from "../../helpers/api-env";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
+import { letterRequestId } from "../../helpers/request-id";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
 type JsonObject = Record<string, unknown>;
@@ -1116,7 +1117,10 @@ describe("console.bookings.import", () => {
       reason: "Card 4111-1111-1111-1111 per the traveller",
     };
 
-    const refused = await agent.import(body, key);
+    // A request id without digits on the refused call: the API's own UUID can spell "4111" (FIX-W98-REQID-CARD).
+    const requestId = letterRequestId();
+
+    const refused = await agent.import(body, key).set("X-Request-Id", requestId);
 
     expect(answer(refused)).toEqual([400, "VALIDATION_FAILED"]);
     expectResponseToMatch("consoleImportBooking", refused);
@@ -1124,6 +1128,7 @@ describe("console.bookings.import", () => {
       { path: "/note", code: "card_data", message: "A note never holds a card number: remove it." },
       { path: "/reason", code: "card_data", message: "A reason never holds a card number: remove it." },
     ]);
+    expect([refused.headers["x-request-id"], refused.body.error.requestId]).toEqual([requestId, requestId]);
     expect(refused.text).not.toContain("4111");
     // No Amadeus call, no booking, no idempotency record, and no row that holds the text: the audit interceptor's own
     // row of the refused call names its action and outcome only.
@@ -1175,13 +1180,17 @@ describe("console.bookings.import", () => {
       reason: "Attach terminal booking",
     };
 
-    const refused = await agent.import(body, key);
+    // A request id without digits on the refused call: the API's own UUID can spell "4111" (FIX-W98-REQID-CARD).
+    const requestId = letterRequestId();
+
+    const refused = await agent.import(body, key).set("X-Request-Id", requestId);
 
     expect(answer(refused)).toEqual([400, "VALIDATION_FAILED"]);
     expectResponseToMatch("consoleImportBooking", refused);
     expect(refused.body.error.fieldErrors).toEqual([
       { path: "/tags/1", code: "card_data", message: "A tag never holds a card number: remove it." },
     ]);
+    expect([refused.headers["x-request-id"], refused.body.error.requestId]).toEqual([requestId, requestId]);
     expect(refused.text).not.toContain("4111");
     expect(stub.requests()).toEqual([]);
     expect(await bookingsOf("tenant_alpha", order.recordLocator)).toEqual([]);

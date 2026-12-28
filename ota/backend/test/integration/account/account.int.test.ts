@@ -72,6 +72,7 @@ import {
 import { MemorySink } from "../../helpers/log-sink";
 import { useNextApplicationLoggerOutsideRequests } from "../../helpers/nest-pino";
 import { OPENAPI_SETUP_TIMEOUT_MS, preloadOpenApiDocument } from "../../helpers/openapi";
+import { letterRequestId } from "../../helpers/request-id";
 import { createTestApp, type TestApp } from "../../support/create-test-app";
 
 /**
@@ -644,10 +645,16 @@ class KeyClient {
     };
   }
 
-  post(path: string, body: unknown, accessToken?: string, idempotencyKey = randomUUID()): Promise<Response> {
+  post(
+    path: string,
+    body: unknown,
+    accessToken?: string,
+    idempotencyKey = randomUUID(),
+    extra: Readonly<Record<string, string>> = {},
+  ): Promise<Response> {
     return request(api.server)
       .post(path)
-      .set(this.headers(accessToken, { "Idempotency-Key": idempotencyKey }))
+      .set(this.headers(accessToken, { "Idempotency-Key": idempotencyKey, ...extra }))
       .send(body as object);
   }
 
@@ -1651,6 +1658,8 @@ describe("[FIX-W70-API AC5] a card number in the deletion's comment (lead decisi
   // nothing of the account changes. The same key then serves the same body without the number.
   const email = uniqueEmail("fixw70-delete-card");
   const key = randomUUID();
+  // A request id without digits on the refused call: the API's own UUID can spell "4111" (FIX-W98-REQID-CARD).
+  const refusedRequestId = letterRequestId();
   let customerId = "";
   const answers: Record<string, Response> = {};
   let before: Awaited<ReturnType<typeof customerState>>;
@@ -1668,6 +1677,7 @@ describe("[FIX-W70-API AC5] a card number in the deletion's comment (lead decisi
       { currentPassword: PASSWORD, reason: "other", comment: "Please refund 4111 1111 1111 1111 first" },
       session.accessToken,
       key,
+      { "X-Request-Id": refusedRequestId },
     );
     afterRefusal = await customerState("tenant_alpha", customerId);
     recordAfterRefusal = await inTenant("tenant_alpha", (trx) =>
@@ -1691,6 +1701,10 @@ describe("[FIX-W70-API AC5] a card number in the deletion's comment (lead decisi
     expectResponseToMatch("deleteAccount", refused);
     expect(refused.body.error.fieldErrors).toEqual([
       { path: "/comment", code: "card_data", message: "A comment never holds a card number: remove it." },
+    ]);
+    expect([refused.headers["x-request-id"], refused.body.error.requestId]).toEqual([
+      refusedRequestId,
+      refusedRequestId,
     ]);
     expect(JSON.stringify(refused.body)).not.toMatch(/4111/);
     // No idempotency record (so no hash of the request), and the account, its sessions and its e-mails are unchanged.
