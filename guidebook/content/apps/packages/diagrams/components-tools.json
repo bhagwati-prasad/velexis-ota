@@ -195,7 +195,7 @@
       "group": "scripts",
       "kind": "lib",
       "term": "check-package-json",
-      "detail": "check-package-json, check-no-hardcoded-hosts, check-pci-refs/fix-pci-refs, workflow tests; since X-077 the Google Cloud guide's test and its line command (--refs)."
+      "detail": "check-package-json, check-no-hardcoded-hosts, check-pci-refs/fix-pci-refs, workflow tests; since X-077 the Google Cloud guide's test and its line command (--refs); since X-078 the minimal toy-VM guide's test."
     },
     {
       "id": "planlint",

@@ -77,6 +77,7 @@
     "deploy/README.md",
     "docs/mvp/deployment-single-vm.md",
     "deploy/gcp-deployment/index.html",
+    "deploy/gcp-deployment/gcp-minimal.html",
     "docs/mvp/runbooks/outbound-allow-list.md",
     "docs/mvp/runbooks/restore-drill.md",
     "docs/mvp/runbooks/ssh-access.md",

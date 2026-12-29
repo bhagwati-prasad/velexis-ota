@@ -58,6 +58,7 @@ flow-local-setup
 | Shell lint | `shellcheck -S style deploy/scripts/*.sh deploy/scripts/test/*.sh deploy/systemd/test/*.sh deploy/caddy/test/*.sh deploy/caddy/build/*.sh` | shellcheck |
 | Apt signing key (`apt-signing-key.sh`, FIX-W89-REDIS-KEY) | `node --test tools/ci/apt-signing-key.test.mjs` (no root, no network: a stand-in `curl` serves two committed public keys; since FIX-W93-DEPLOY-KEYS, 2026-12-24, five, with NodeSource's, PGDG's and Caddy's, in 18 cases) | Node 24, `gpg` (the test fails, rather than skips, without it) |
 | Google Cloud guide (`repo:deploy/gcp-deployment/index.html`, since X-077, 2026-12-28) | `node --test tools/ci/gcp-deployment.test.mjs` (no root, no network: the page against the scripts, templates, Caddyfile, allow-list and runbooks of the same commit, its setter and its boxes run in `bash` and a pty, 100 mutations of a scratch copy; about 75 s); after a change to a file the page cites, `node tools/ci/gcp-deployment.test.mjs --refs`, and `--refs --fix` when it reports a note (its line numbers; never a CI step) | Node 24, `git`, `bash`, `awk`, `script` (util-linux) |
+| Minimal Google Cloud guide (`repo:deploy/gcp-deployment/gcp-minimal.html`, since X-078, 2026-12-29) | `node --test tools/ci/gcp-minimal.test.mjs` (no root, no network: the page against the env templates, `provision-vm.sh`, `pack-release.sh`, both backends' `config.ts`, CI's Mailpit image and the full guide of the same commit, 172 mutations of a scratch copy; about 20 s); no line command, since the page cites files, never lines | Node 24, `git` |
 
 ```warning
 `sudo bash deploy/scripts/test/check-vm.test.sh` and `deploy/systemd/test/units-smoke.sh` need root, systemd as PID 1,
@@ -156,6 +157,13 @@ rehearsal carries neither X-021's unit checks on the throwaway VM (`units-smoke.
 `repo:docs/mvp/runbooks/node-upgrade.md` §5 that lead decision (25n) joins to the throwaway-VM steps, and the guide
 says so in the rehearsal (its gap G20, the owner's decision).
 
+For a toy Google Cloud VM that only tries the apps in test mode (since X-078, 2026-12-29), the owner follows
+`repo:deploy/gcp-deployment/gcp-minimal.html` instead, opened from disk, every command in the VM's SSH window. It runs
+`provision-vm.sh` in three `--steps` runs without the step `harden` (nor `ssh` or `egress`), so the lockout guard
+(`runner_in_allowusers`) never runs, and it has no step for the second factor, backups, the log bucket or
+[[check-vm]]. Its code box pins the VM's clone to the page's last commit on `origin/HEAD`, so the page must be on
+GitHub's default branch first. Such a run counts as neither X-020's nor X-023's human step.
+
 ```note
 The first daily AIDE report after setup lists your own changes (env files, SSH second factor, backup files): this is
 expected after the one-time [[aide-re-baseline]]. Review them, then re-baseline by hand (deployment guide §12).
@@ -172,6 +180,12 @@ GitHub's web page (the owner's answer "Tag a v release now (Recommended)", X-023
 (`9f2f3c81` of 2026-10-13) is behind the integration branch, and its `.nvmrc` says 22, which a Node.js 24 VM refuses.
 Since X-077 (2026-12-28) the Google Cloud guide gives that route: it asks for the tag and its 40-hex commit, and never
 offers a hand-run `velexis-deploy` of a local build.
+Since X-078 (2026-12-29) the minimal toy-VM guide does, for its toy VM only: it builds and packs the release on the VM
+(`pnpm install --frozen-lockfile`, `pnpm build`, `pack-release.sh`), copies it with `cp -a` into
+`/srv/velexis/incoming/` and runs `velexis-deploy` by hand. By X-078's reading (2), Proposed (lead) after the owner's
+answer "Build on the VM (Recommended)" of 2026-12-28, where the owner may change it, this overrides ADR-0023's
+rejected alternative "Build on the VM" and the lead's reading in X-023's note of 2026-12-27 for this toy VM only; the
+production VM keeps the `v*` tag and the Deploy workflow.
 
 ### Deploy a release and verify it
 
